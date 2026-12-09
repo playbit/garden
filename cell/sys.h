@@ -264,8 +264,9 @@
 #define SYS_OBJ_SPACE   3 /* a persistent space: blocks on the store (docs/m2.md 1) */
 #define SYS_OBJ_DISPLAY 4 /* the display: a mode, two frame buffers, presents (docs/m4.md 2) */
 #define SYS_OBJ_INPUT   5 /* the input devices as one source of records (docs/m5.md 3) */
-#define SYS_OBJ_SYSTEM \
-    6 /* the system: READ is the inspector, WRITE changes what runs (docs/m6.md 1) */
+#define SYS_OBJ_INSTANCE \
+    6 /* the instance: this running Garden. READ is the inspector, WRITE changes */
+      /* what runs (docs/m6.md 1)                                                */
 #define SYS_OBJ_CELL \
     7 /* a cell SPAWN started: WRITE and TRANSFER, whose drop ends the cell (docs/mailbox.md 6) */
 
@@ -380,7 +381,7 @@
 /* A space is mapped, dirtied and committed in blocks of 2 MiB. */
 #define SYS_BLOCK_SIZE SYS_U64(0x200000)
 
-/* SPACE_OPEN with d != 0: booted init's System WRITE at a, label at b of
+/* SPACE_OPEN with d != 0: booted init's Instance WRITE at a, label at b of
  * c bytes excluding NUL (1..SYS_BOOT_PATH_MAX-1), kind at d, e=f=0.
  * Returns the labelled root with READ, WRITE and DELEGATE. With RETIRE,
  * require an existing, unheld root and return only WRITE. Init can name
@@ -752,212 +753,212 @@
  * room. Refusal publishes nothing. SYNC waits for durability, otherwise
  * COMMITTED announces it at or past the returned generation. */
 #define SYS_OP_COMMIT       15
-#define SYS_OP_DISPLAY_INFO 16    /* a = Display handle, b = IPA of a struct    */
-                                  /* sys_display_info that sv fills. result = 0 */
-#define SYS_OP_DISPLAY_MAP 17     /* a = Display handle (WRITE), b = buffer, 0  */
-                                  /* or 1, c = IPA of a struct sys_mem_info     */
-                                  /* that sv fills. result = IPA of the buffer  */
-                                  /* in the Memory window region, writable; the */
-                                  /* same IPA again for a buffer already mapped.*/
-#define SYS_OP_DISPLAY_PRESENT 18 /* a = Display handle (WRITE), b = buffer,  */
-                                  /* 0 or 1. result = the number of the frame   */
-                                  /* the buffer becomes, at the next vblank;    */
-                                  /* SYS_E_FULL while the previous present is   */
-                                  /* not on screen yet. SYS_EVENT_FRAME comes   */
-                                  /* when it is (docs/m4.md 2).                 */
-#define SYS_OP_HALT 19            /* a = System handle (WRITE), b = 0 or        */
-                                  /* SYS_HALT_RESTART. The run ends as when     */
-                                  /* every cell has exited: the reports, a due  */
-                                  /* flush, the power off (docs/m6.md 2); with  */
-                                  /* RESTART, sv executes itself with no binary */
-                                  /* instead and boots the boot space           */
-                                  /* (docs/store.md, "The boot space"). Does    */
-                                  /* not return.                                */
-#define SYS_HALT_RESTART   1      /* HALT's b: restart, do not power off        */
-#define SYS_OP_INPUT_WRITE 20     /* a = Input handle (WRITE), b = IPA of struct */
-                                  /* sys_input records with time_ns 0, c = their */
-                                  /* count, 1..SYS_INPUT_WRITE_MAX. Each is what */
-                                  /* a device would have said (docs/m6.md 4):   */
-                                  /* sv stamps the time, a move sets the pointer*/
-                                  /* and the rest carry it, and the holder gets */
-                                  /* them in order. result = c; a record with a */
-                                  /* bad kind, code, value, pointer or time     */
-                                  /* refuses them all with SYS_E_INVALID.       */
-#define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
-                                  /* c = sizeof(struct sys_cell_start), d =     */
-                                  /* optional blob Memory (READ on the image's  */
-                                  /* catalog, else READ and DUPLICATE on a      */
-                                  /* frozen blob table, cell/assets.h),         */
-                                  /* e = 0 or SYS_START_CHECK_IMAGE,            */
-                                  /* f = 0. The child gets READ                 */
-                                  /* and the starter keeps the handle. A cell   */
-                                  /* in its slot, or the lowest free one, runs  */
-                                  /* the binary. Heap, store, boot and sync    */
-                                  /* handles leave the starter's table         */
-                                  /* for the new cell's, with their rights, and */
-                                  /* appear in its boot info (docs/m6.md 5).     */
-                                  /* result = its index; SYS_E_FULL with no free*/
-                                  /* slot, no room for its spaces, or a host    */
-                                  /* that refuses it a thread, its RAM or a VM, */
-                                  /* with no handle moved and nothing of the    */
-                                  /* cell written; SYS_E_BUSY                   */
-                                  /* when the replicator writes its heap or     */
-                                  /* store, or for SYS_BINARY_ONE_WRITER when a */
-                                  /* store WRITE remains in a table or message  */
-                                  /* after discounting the incoming grant and  */
-                                  /* the replicator's. sv reports the reason.   */
-                                  /* SYS_E_INVALID for an occupied slot, bad    */
-                                  /* handles or name, a binary that does not fit*/
-                                  /* or declares an unknown flag, a RAM share   */
-                                  /* outside its block or size limits, or       */
-                                  /* REPLICATOR while a replicator lives.       */
-#define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
-                                  /* index, c = the incarnation the cell there  */
-                                  /* must be, as the inspector said it, or 0    */
-                                  /* for whichever runs there. The cell ends as */
-                                  /* if it had exited with SYS_EXIT_STOPPED;    */
-                                  /* SYS_E_INVALID for a slot not running or    */
-                                  /* init's (first=), or one whose cell is not  */
-                                  /* of incarnation c: it ended, and another    */
-                                  /* may have started there since. result = 0.  */
-#define SYS_CELL_CLIENT     1     /* CELL_START: a client of the compositor, for the inspector */
-#define SYS_CELL_REPLICATOR 2     /* CELL_START: the replicator, whom the exclusion rule of   */
-                                  /* docs/kvr.md 2 exempts                                   */
-#define SYS_CELL_DISCARD 4        /* CELL_START, and the boot info's flags: a development     */
-                                  /* start, whose runtime reads a persistent root whose      */
-                                  /* stored value is of another form as its zero value and   */
-                                  /* says so in the log; damage still ends the cell          */
-                                  /* (docs/lang.md 3, "A type that changed"); sv's           */
-                                  /* discard=<cell> for a cell of the line                   */
-#define SYS_OP_INSPECT 23         /* a = System handle (READ), b = IPA of a     */
-                                  /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
-                                  /* e = for CELLS and SPACES the index to      */
-                                  /* start from, for CAPS the cell's index, for */
-                                  /* DISPLAY a rectangle; f = for CAPS the slot */
-                                  /* to start from, else 0. As many whole       */
-                                  /* records as fit, in the order of their      */
-                                  /* indices (docs/m6.md 6). result = their     */
-                                  /* count, for CELLS, CAPS and SPACES 0 when   */
-                                  /* there is none from where the page starts,  */
-                                  /* which ends a listing; SYS_E_INVALID when   */
-                                  /* the buffer holds none or e names no cell's */
-                                  /* table.                                     */
-#define SYS_INSPECT_CELLS 1       /* a struct sys_inspect_cell per slot in use   */
-                                  /* with an index of e or above: the next page  */
-                                  /* starts at the last record's index + 1       */
-#define SYS_INSPECT_CAPS 2        /* a struct sys_inspect_cap per capability     */
-                                  /* in a slot of f or above: the next page      */
-                                  /* starts at the last record's slot + 1        */
-#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space with   */
-                                  /* an index of e or above, 512 at the most, a  */
-                                  /* record given back passed: the next page     */
-                                  /* starts at the last record's index + 1       */
-#define SYS_INSPECT_DISPLAY 4     /* the frame presented last, as the Display's  */
-                                  /* buffer holds it: a struct                   */
-                                  /* sys_inspect_display, then the rows of the   */
-                                  /* rectangle e names, w * 4 bytes each, the    */
-                                  /* buffer's own bytes, XRGB8888. e is x, y, w  */
-                                  /* and the rows, 16 bits each from the low     */
-                                  /* end; 0 asks for the header alone. Every row */
-                                  /* or none: result = the rows, 0 when nothing  */
-                                  /* was presented yet; SYS_E_INVALID for a      */
-                                  /* rectangle not within the display or with a  */
-                                  /* side of 0, SYS_E_FULL for a buffer the rows */
-                                  /* do not fit.                                 */
-#define SYS_OP_TIME 24            /* a = 0, or the IPA of a struct sys_zone that  */
-                                  /* sv fills with the time zone in force then.   */
-                                  /* result = the wall clock in ns since          */
-                                  /* 1970-01-01 UTC (docs/time.md): the kernel's  */
-                                  /* CLOCK_REALTIME, which a time source keeps    */
-                                  /* right and may step, back as well as forward. */
-#define SYS_OP_MSG_RECV 25        /* a = endpoint handle (RECV), b = credits to   */
-                                  /* add, 1..SYS_CQ_ENTRIES; flags =              */
-                                  /* SYS_RECV_CANCEL with b = 0 clears them;     */
-                                  /* SYS_RECV_IF_SENT pulls when the doorbell's  */
-                                  /* send before it completes, if it does. The   */
-                                  /* cell is counted on the endpoint from its     */
-                                  /* first MSG_RECV (docs/mailbox.md 4). result = */
-                                  /* the credits outstanding once what they let   */
-                                  /* in is on the CQ; SYS_E_CLOSED when no SEND on */
-                                  /* the peer exists and the queue is empty, the  */
-                                  /* credits then one SYS_EVENT_CLOSED on the CQ, */
-                                  /* so that a pull pushed with a WAIT ends it;   */
-                                  /* SYS_E_INVALID when they would exceed         */
-                                  /* SYS_CQ_ENTRIES.                              */
-#define SYS_OP_CAP_CLONE 26       /* a = handle with DUPLICATE, b = granted rights. */
-                                  /* A nonzero subset of the handle's rights that */
-                                  /* its object kind permits for duplication.     */
-                                  /* Space READ may instead grant SNAPSHOT alone  */
-                                  /* plus any held delegation rights.             */
-                                  /* Returns a new handle with those rights and   */
-                                  /* no mapping. SYS_E_RIGHTS for denied rights,  */
-                                  /* SYS_E_FULL if the table cannot grow and has */
-                                  /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
-                                  /* 5).                                          */
-#define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
-                                  /* its size, d = IPA of sys_attachment[e]       */
-                                  /* or 0, e = their count, as MSG_SEND's; f = 0, */
-                                  /* or the IPA of a word, SYS_SPAWN_WORD_MAX     */
-                                  /* bytes holding its NUL, in RAM's first GiB,   */
-                                  /* below SYS_BOOT_END, as an op's buffer is. A  */
-                                  /* new cell from a copy of this cell's binary,  */
-                                  /* with boot_cap 0 and entry a, on this         */
-                                  /* binary's heap; with f = 0 named by this      */
-                                  /* cell's name, "#" and a, on this binary's     */
-                                  /* store; with a word named by this cell's      */
-                                  /* name, "." and the word, on its table, a      */
-                                  /* store whose id is chained from this cell's   */
-                                  /* table or its starter's descendant key, and   */
-                                  /* the word (docs/mailbox.md 6). flags select   */
-                                  /* its namespace slots, exactly its external    */
-                                  /* reads, with no external writes. A binding    */
-                                  /* requires a word.                             */
-                                  /* Its first event is the message. result = a  */
-                                  /* Cell handle with WRITE and TRANSFER; its drop ends the      */
-                                  /* cell; SYS_E_FULL with no free slot, object   */
-                                  /* or handle slot, or a host that refuses the   */
-                                  /* cell a thread, its RAM or a VM, the handles  */
-                                  /* left in this table. MSG_SEND's argument      */
-                                  /* errors apply. SYS_E_INVALID for a bad word,  */
-                                  /* a word from an unnamed worker, a name past   */
-                                  /* SYS_BOOT_PATH_MAX, or a heap and store that  */
-                                  /* resolve to one Space. SYS_E_BOUNDS for a     */
-                                  /* word outside RAM. SYS_E_BUSY if a live named */
-                                  /* cell holds the table, or a named one-writer  */
-                                  /* child's table has a WRITE grant in a cell or */
-                                  /* queue (except a replicator watch). A writable */
-                                  /* replicator window on either space also gives */
-                                  /* SYS_E_BUSY (docs/kvr.md 2). The holder of    */
-                                  /* the Cell capability, wherever it moves, gets */
-                                  /* SYS_EVENT_STARTED when the cell rings        */
-                                  /* STARTED and SYS_EVENT_ENDED when it ends.    */
-#define SYS_OP_STARTED 28         /* a .. f = 0: the cell's start is done and its */
-                                  /* program's entry runs next; the runtime rings */
-                                  /* it alone, so that it reaches sv before the   */
-                                  /* program runs (docs/mailbox.md 6). The holder */
-                                  /* of its Cell capability gets                  */
-                                  /* SYS_EVENT_STARTED, and its EXITED does not   */
-                                  /* carry SYS_BOOT_EXITED_START. result = 0;     */
-                                  /* SYS_E_INVALID for a nonzero argument or      */
-                                  /* flag, or the second time.                    */
-#define SYS_OP_CELL_PAUSE 29      /* a = a Cell handle, or the System handle, b = */
-                                  /* with the System the cell's index, else 0;    */
-                                  /* c = SYS_PAUSE or SYS_RESUME; d = with the    */
-                                  /* System the incarnation the cell must be, or  */
-                                  /* 0 for whichever runs there, as CELL_STOP's   */
-                                  /* c, else 0: a Cell capability names its own.  */
-                                  /* The cell is paused or resumed ("Pausing a    */
-                                  /* cell" below: a result of 0 is the pause      */
-                                  /* asked, and a cell running on another CPU is  */
-                                  /* off it a moment later). result = 0; 1 when   */
-                                  /* it was so already: a pause of a paused cell, */
-                                  /* a resume of one not paused. SYS_E_RIGHTS for */
-                                  /* a handle without WRITE; SYS_E_INVALID for    */
-                                  /* any other argument, a slot not running, a    */
-                                  /* cell of another incarnation than d, a cell   */
-                                  /* being stopped or ended (a Cell handle to it  */
-                                  /* is inert), init's cell (first=) and the      */
-                                  /* caller's own.                                */
+#define SYS_OP_DISPLAY_INFO 16     /* a = Display handle, b = IPA of a struct    */
+                                   /* sys_display_info that sv fills. result = 0 */
+#define SYS_OP_DISPLAY_MAP 17      /* a = Display handle (WRITE), b = buffer, 0  */
+                                   /* or 1, c = IPA of a struct sys_mem_info     */
+                                   /* that sv fills. result = IPA of the buffer  */
+                                   /* in the Memory window region, writable; the */
+                                   /* same IPA again for a buffer already mapped.*/
+#define SYS_OP_DISPLAY_PRESENT 18  /* a = Display handle (WRITE), b = buffer,  */
+                                   /* 0 or 1. result = the number of the frame   */
+                                   /* the buffer becomes, at the next vblank;    */
+                                   /* SYS_E_FULL while the previous present is   */
+                                   /* not on screen yet. SYS_EVENT_FRAME comes   */
+                                   /* when it is (docs/m4.md 2).                 */
+#define SYS_OP_INSTANCE_HALT 19    /* a = Instance handle (WRITE), b = 0 or      */
+                                   /* SYS_HALT_RESTART. The run ends as when     */
+                                   /* every cell has exited: the reports, a due  */
+                                   /* flush, the power off (docs/m6.md 2); with  */
+                                   /* RESTART, sv executes itself with no binary */
+                                   /* instead and boots the boot space           */
+                                   /* (docs/store.md, "The boot space"). Does    */
+                                   /* not return.                                */
+#define SYS_HALT_RESTART   1       /* INSTANCE_HALT's b: restart, do not power off */
+#define SYS_OP_INPUT_WRITE 20      /* a = Input handle (WRITE), b = IPA of struct */
+                                   /* sys_input records with time_ns 0, c = their */
+                                   /* count, 1..SYS_INPUT_WRITE_MAX. Each is what */
+                                   /* a device would have said (docs/m6.md 4):   */
+                                   /* sv stamps the time, a move sets the pointer*/
+                                   /* and the rest carry it, and the holder gets */
+                                   /* them in order. result = c; a record with a */
+                                   /* bad kind, code, value, pointer or time     */
+                                   /* refuses them all with SYS_E_INVALID.       */
+#define SYS_OP_CELL_START 21       /* a = Instance WRITE, b = start struct IPA,  */
+                                   /* c = sizeof(struct sys_cell_start), d =     */
+                                   /* optional blob Memory (READ on the image's  */
+                                   /* catalog, else READ and DUPLICATE on a      */
+                                   /* frozen blob table, cell/assets.h),         */
+                                   /* e = 0 or SYS_START_CHECK_IMAGE,            */
+                                   /* f = 0. The child gets READ                 */
+                                   /* and the starter keeps the handle. A cell   */
+                                   /* in its slot, or the lowest free one, runs  */
+                                   /* the binary. Heap, store, boot and sync    */
+                                   /* handles leave the starter's table         */
+                                   /* for the new cell's, with their rights, and */
+                                   /* appear in its boot info (docs/m6.md 5).     */
+                                   /* result = its index; SYS_E_FULL with no free*/
+                                   /* slot, no room for its spaces, or a host    */
+                                   /* that refuses it a thread, its RAM or a VM, */
+                                   /* with no handle moved and nothing of the    */
+                                   /* cell written; SYS_E_BUSY                   */
+                                   /* when the replicator writes its heap or     */
+                                   /* store, or for SYS_BINARY_ONE_WRITER when a */
+                                   /* store WRITE remains in a table or message  */
+                                   /* after discounting the incoming grant and  */
+                                   /* the replicator's. sv reports the reason.   */
+                                   /* SYS_E_INVALID for an occupied slot, bad    */
+                                   /* handles or name, a binary that does not fit*/
+                                   /* or declares an unknown flag, a RAM share   */
+                                   /* outside its block or size limits, or       */
+                                   /* REPLICATOR while a replicator lives.       */
+#define SYS_OP_CELL_STOP 22        /* a = Instance handle (WRITE), b = a cell's   */
+                                   /* index, c = the incarnation the cell there  */
+                                   /* must be, as the inspector said it, or 0    */
+                                   /* for whichever runs there. The cell ends as */
+                                   /* if it had exited with SYS_EXIT_STOPPED;    */
+                                   /* SYS_E_INVALID for a slot not running or    */
+                                   /* init's (first=), or one whose cell is not  */
+                                   /* of incarnation c: it ended, and another    */
+                                   /* may have started there since. result = 0.  */
+#define SYS_CELL_CLIENT     1      /* CELL_START: a client of the compositor, for the inspector */
+#define SYS_CELL_REPLICATOR 2      /* CELL_START: the replicator, whom the exclusion rule of   */
+                                   /* docs/kvr.md 2 exempts                                   */
+#define SYS_CELL_DISCARD 4         /* CELL_START, and the boot info's flags: a development     */
+                                   /* start, whose runtime reads a persistent root whose      */
+                                   /* stored value is of another form as its zero value and   */
+                                   /* says so in the log; damage still ends the cell          */
+                                   /* (docs/lang.md 3, "A type that changed"); sv's           */
+                                   /* discard=<cell> for a cell of the line                   */
+#define SYS_OP_INSTANCE_INSPECT 23 /* a = Instance handle (READ), b = IPA of a   */
+                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
+                                   /* e = for CELLS and SPACES the index to      */
+                                   /* start from, for CAPS the cell's index, for */
+                                   /* DISPLAY a rectangle; f = for CAPS the slot */
+                                   /* to start from, else 0. As many whole       */
+                                   /* records as fit, in the order of their      */
+                                   /* indices (docs/m6.md 6). result = their     */
+                                   /* count, for CELLS, CAPS and SPACES 0 when   */
+                                   /* there is none from where the page starts,  */
+                                   /* which ends a listing; SYS_E_INVALID when   */
+                                   /* the buffer holds none or e names no cell's */
+                                   /* table.                                     */
+#define SYS_INSPECT_CELLS 1        /* a struct sys_inspect_cell per slot in use   */
+                                   /* with an index of e or above: the next page  */
+                                   /* starts at the last record's index + 1       */
+#define SYS_INSPECT_CAPS 2         /* a struct sys_inspect_cap per capability     */
+                                   /* in a slot of f or above: the next page      */
+                                   /* starts at the last record's slot + 1        */
+#define SYS_INSPECT_SPACES 3       /* a struct sys_inspect_space per space with   */
+                                   /* an index of e or above, 512 at the most, a  */
+                                   /* record given back passed: the next page     */
+                                   /* starts at the last record's index + 1       */
+#define SYS_INSPECT_DISPLAY 4      /* the frame presented last, as the Display's  */
+                                   /* buffer holds it: a struct                   */
+                                   /* sys_inspect_display, then the rows of the   */
+                                   /* rectangle e names, w * 4 bytes each, the    */
+                                   /* buffer's own bytes, XRGB8888. e is x, y, w  */
+                                   /* and the rows, 16 bits each from the low     */
+                                   /* end; 0 asks for the header alone. Every row */
+                                   /* or none: result = the rows, 0 when nothing  */
+                                   /* was presented yet; SYS_E_INVALID for a      */
+                                   /* rectangle not within the display or with a  */
+                                   /* side of 0, SYS_E_FULL for a buffer the rows */
+                                   /* do not fit.                                 */
+#define SYS_OP_TIME 24             /* a = 0, or the IPA of a struct sys_zone that  */
+                                   /* sv fills with the time zone in force then.   */
+                                   /* result = the wall clock in ns since          */
+                                   /* 1970-01-01 UTC (docs/time.md): the kernel's  */
+                                   /* CLOCK_REALTIME, which a time source keeps    */
+                                   /* right and may step, back as well as forward. */
+#define SYS_OP_MSG_RECV 25         /* a = endpoint handle (RECV), b = credits to   */
+                                   /* add, 1..SYS_CQ_ENTRIES; flags =              */
+                                   /* SYS_RECV_CANCEL with b = 0 clears them;     */
+                                   /* SYS_RECV_IF_SENT pulls when the doorbell's  */
+                                   /* send before it completes, if it does. The   */
+                                   /* cell is counted on the endpoint from its     */
+                                   /* first MSG_RECV (docs/mailbox.md 4). result = */
+                                   /* the credits outstanding once what they let   */
+                                   /* in is on the CQ; SYS_E_CLOSED when no SEND on */
+                                   /* the peer exists and the queue is empty, the  */
+                                   /* credits then one SYS_EVENT_CLOSED on the CQ, */
+                                   /* so that a pull pushed with a WAIT ends it;   */
+                                   /* SYS_E_INVALID when they would exceed         */
+                                   /* SYS_CQ_ENTRIES.                              */
+#define SYS_OP_CAP_CLONE 26        /* a = handle with DUPLICATE, b = granted rights. */
+                                   /* A nonzero subset of the handle's rights that */
+                                   /* its object kind permits for duplication.     */
+                                   /* Space READ may instead grant SNAPSHOT alone  */
+                                   /* plus any held delegation rights.             */
+                                   /* Returns a new handle with those rights and   */
+                                   /* no mapping. SYS_E_RIGHTS for denied rights,  */
+                                   /* SYS_E_FULL if the table cannot grow and has */
+                                   /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
+                                   /* 5).                                          */
+#define SYS_OP_SPAWN 27            /* a = the entry index, b = payload IPA, c =    */
+                                   /* its size, d = IPA of sys_attachment[e]       */
+                                   /* or 0, e = their count, as MSG_SEND's; f = 0, */
+                                   /* or the IPA of a word, SYS_SPAWN_WORD_MAX     */
+                                   /* bytes holding its NUL, in RAM's first GiB,   */
+                                   /* below SYS_BOOT_END, as an op's buffer is. A  */
+                                   /* new cell from a copy of this cell's binary,  */
+                                   /* with boot_cap 0 and entry a, on this         */
+                                   /* binary's heap; with f = 0 named by this      */
+                                   /* cell's name, "#" and a, on this binary's     */
+                                   /* store; with a word named by this cell's      */
+                                   /* name, "." and the word, on its table, a      */
+                                   /* store whose id is chained from this cell's   */
+                                   /* table or its starter's descendant key, and   */
+                                   /* the word (docs/mailbox.md 6). flags select   */
+                                   /* its namespace slots, exactly its external    */
+                                   /* reads, with no external writes. A binding    */
+                                   /* requires a word.                             */
+                                   /* Its first event is the message. result = a  */
+                                   /* Cell handle with WRITE and TRANSFER; its drop ends the      */
+                                   /* cell; SYS_E_FULL with no free slot, object   */
+                                   /* or handle slot, or a host that refuses the   */
+                                   /* cell a thread, its RAM or a VM, the handles  */
+                                   /* left in this table. MSG_SEND's argument      */
+                                   /* errors apply. SYS_E_INVALID for a bad word,  */
+                                   /* a word from an unnamed worker, a name past   */
+                                   /* SYS_BOOT_PATH_MAX, or a heap and store that  */
+                                   /* resolve to one Space. SYS_E_BOUNDS for a     */
+                                   /* word outside RAM. SYS_E_BUSY if a live named */
+                                   /* cell holds the table, or a named one-writer  */
+                                   /* child's table has a WRITE grant in a cell or */
+                                   /* queue (except a replicator watch). A writable */
+                                   /* replicator window on either space also gives */
+                                   /* SYS_E_BUSY (docs/kvr.md 2). The holder of    */
+                                   /* the Cell capability, wherever it moves, gets */
+                                   /* SYS_EVENT_STARTED when the cell rings        */
+                                   /* STARTED and SYS_EVENT_ENDED when it ends.    */
+#define SYS_OP_STARTED 28          /* a .. f = 0: the cell's start is done and its */
+                                   /* program's entry runs next; the runtime rings */
+                                   /* it alone, so that it reaches sv before the   */
+                                   /* program runs (docs/mailbox.md 6). The holder */
+                                   /* of its Cell capability gets                  */
+                                   /* SYS_EVENT_STARTED, and its EXITED does not   */
+                                   /* carry SYS_BOOT_EXITED_START. result = 0;     */
+                                   /* SYS_E_INVALID for a nonzero argument or      */
+                                   /* flag, or the second time.                    */
+#define SYS_OP_CELL_PAUSE 29       /* a = a Cell handle, or the Instance handle,   */
+                                   /* b = with the Instance the cell's index, else */
+                                   /* 0; c = SYS_PAUSE or SYS_RESUME; d = with the */
+                                   /* Instance the incarnation the cell must be,   */
+                                   /* or 0 for whichever runs there, as CELL_STOP's*/
+                                   /* c, else 0: a Cell capability names its own.  */
+                                   /* The cell is paused or resumed ("Pausing a    */
+                                   /* cell" below: a result of 0 is the pause      */
+                                   /* asked, and a cell running on another CPU is  */
+                                   /* off it a moment later). result = 0; 1 when   */
+                                   /* it was so already: a pause of a paused cell, */
+                                   /* a resume of one not paused. SYS_E_RIGHTS for */
+                                   /* a handle without WRITE; SYS_E_INVALID for    */
+                                   /* any other argument, a slot not running, a    */
+                                   /* cell of another incarnation than d, a cell   */
+                                   /* being stopped or ended (a Cell handle to it  */
+                                   /* is inert), init's cell (first=) and the      */
+                                   /* caller's own.                                */
 /* STACK_UNMAP revokes a page-aligned range wholly within one usable
  * stack, a = VA and b = bytes. Stack growth uses a fault event and leaves
  * the ring pending. SPACE_UNMAP releases the windows of space handle a,
@@ -992,7 +993,7 @@
  * until commit or last close; FULL or IO is recoverable without a fault. */
 #define SYS_OP_SPACE_PREPARE 37
 
-/* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
+/* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
  * blob Memory as CELL_START takes one and d = 0, bind it once for named
  * spawns. A frozen Memory's single allocation is charged to the catalog
@@ -1002,14 +1003,14 @@
 #define SYS_OP_PROGRAM_ASSETS 38
 /* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
  * a private reply endpoint. Its single int64 is zero on publication.
- * PUBLISH(a=init System WRITE, b=frozen image, c=byte size, d=identity IPA,
+ * PUBLISH(a=init Instance WRITE, b=frozen image, c=byte size, d=identity IPA,
  * e=blob Memory as CELL_START takes one, or zero) returns the immutable
  * catalog index. */
 #define SYS_OP_PROGRAM_RESOLVE 40
 #define SYS_OP_PROGRAM_PUBLISH 41
 /* A blob table's objects (cell/assets.h): what a program's blob constants
  * are read from when they are not all in the image's catalog.
- * ASSETS_BIND(a = System WRITE, b = the frozen Memory of a blob table, READ
+ * ASSETS_BIND(a = Instance WRITE, b = the frozen Memory of a blob table, READ
  * and DUPLICATE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
  * catalog with READ; e = f = 0) binds the objects to the Memory, in that
@@ -1036,7 +1037,7 @@
 
 /* Pausing a cell (SYS_OP_CELL_PAUSE). Who may: whoever may end the cell,
  * by the same handles and rights: the holder of its Cell capability, a
- * spawned cell's, and the System's holder of WRITE, by index, as with
+ * spawned cell's, and the Instance's holder of WRITE, by index, as with
  * CELL_STOP; init's cell is refused as its stop is. A cell does not pause
  * itself: nothing it holds would resume it, and a pause it asked for in
  * a doorbell would leave the rest of that doorbell served for a cell that
@@ -1082,7 +1083,7 @@
  * with one capability at most, but for CLIENT's and GPU_CELL's two, each
  * in the slot of its kind (struct sys_cap_slot). sv sends them on the boot endpoint of init,
  * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
- * SYSTEM, AGENT when the line has gateway= (a root's init: when the agent
+ * INSTANCE, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
  * when the peer port is open), GPU_RING and GPU when it has gpu= (a
  * root's init: when its line has gpu= and the GPU port is open), WORDS
@@ -1123,12 +1124,12 @@
  * every cell's from sv and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
- * is the agent port, with SEND and RECV; SYSTEM, the System with READ.
- * Init gets the System with READ and WRITE. In a quic= boot its second
- * capability is the network Channel, kept beside SYSTEM so every boot
+ * is the agent port, with SEND and RECV; INSTANCE, the Instance with READ.
+ * Init gets the Instance with READ and WRITE. In a quic= boot its second
+ * capability is the network Channel, kept beside INSTANCE so every boot
  * message still fits the queue before init runs. */
-#define SYS_BOOT_AGENT  6
-#define SYS_BOOT_SYSTEM 7
+#define SYS_BOOT_AGENT    6
+#define SYS_BOOT_INSTANCE 7
 /* TREE, to the compositor with READ and WRITE and to the gateway with
  * READ: the Memory object of SYS_TREE_SIZE the compositor writes its
  * scene into after every composite and the inspector reads (docs/m6.md
@@ -1141,7 +1142,7 @@
                           header */
 /* PEER, to the replicator (docs/kvr.md 3), with its index as the cell:
  * its end of the Channel whose peer is the peer port, SEND and RECV; its
- * SYSTEM message carries the System with READ. EXITED follows for every
+ * INSTANCE message carries the Instance with READ. EXITED follows for every
  * other cell's end, as to the gateway. */
 #define SYS_BOOT_PEER 9
 /* OWNER, to the replicator (docs/kvr.md 5): the replicator's end of a
@@ -1603,7 +1604,7 @@ struct sys_boot_message {
      * RECV, which a program in the language holds as a wchan and an
      * rchan; GPU_CELL's two likewise, in slots of their own, since a
      * slot's handle has one type in the language and the notes of
-     * cell/gpu.h are not a client's messages. The System, a space and a
+     * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel with both rights have no slot, since no program in the
      * language receives one yet: they go beside the payload with no tag
      * set. */
@@ -1724,29 +1725,29 @@ struct sys_input { /* 32 bytes */
     uint64_t time_ns;      /* when sv read it, CLOCK_MONOTONIC */
 };
 
-    /* What INSPECT writes (docs/m6.md 6). */
-    #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
-                                        /* another live cell holds when the replicator   */
-                                        /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
-                                        /* table a live named cell holds; a counted      */
-                                        /* store WRITE in a table or a queued message    */
-                                        /* (SYS_BINARY_ONE_WRITER); the gateway's SHOT:  */
-                                        /* ask again (cell/agent.h)                      */
-    #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
-    #define SYS_CELL_STATE_RUNNABLE   1
-    #define SYS_CELL_STATE_WAITING    2
-    #define SYS_CELL_STATE_DONE       3  /* exited; its EXITED waits for room in init's queue */
-    #define SYS_CELL_STATE_PAUSED     4  /* paused, running or in WAIT (SYS_OP_CELL_PAUSE) */
-    #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display, with WRITE */
-    #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder: with READ */
-    #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System, with WRITE: init */
-    #define SYS_INSPECT_CLIENT        8  /* a client of the compositor, SYS_CELL_CLIENT */
-    #define SYS_INSPECT_REPLICATOR    16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
+    /* What INSTANCE_INSPECT writes (docs/m6.md 6). */
+    #define SYS_E_BUSY (-7)              /* a space the replicator maps with WRITE, or one */
+                                         /* another live cell holds when the replicator   */
+                                         /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
+                                         /* table a live named cell holds; a counted      */
+                                         /* store WRITE in a table or a queued message    */
+                                         /* (SYS_BINARY_ONE_WRITER); the gateway's SHOT:  */
+                                         /* ask again (cell/agent.h)                      */
+    #define SYS_CELL_STATE_FREE        0 /* no cell in the slot */
+    #define SYS_CELL_STATE_RUNNABLE    1
+    #define SYS_CELL_STATE_WAITING     2
+    #define SYS_CELL_STATE_DONE        3  /* exited; its EXITED waits for room in init's queue */
+    #define SYS_CELL_STATE_PAUSED      4  /* paused, running or in WAIT (SYS_OP_CELL_PAUSE) */
+    #define SYS_INSPECT_HOLDS_DISPLAY  1  /* flags of a cell: the Display, with WRITE */
+    #define SYS_INSPECT_HOLDS_INPUT    2  /* the Input, as its holder: with READ */
+    #define SYS_INSPECT_HOLDS_INSTANCE 4  /* the Instance, with WRITE: init */
+    #define SYS_INSPECT_CLIENT         8  /* a client of the compositor, SYS_CELL_CLIENT */
+    #define SYS_INSPECT_REPLICATOR     16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
     #define SYS_INSPECT_NO_OBJECT 0xffffffffu /* a space's object: none, no capability names it */
 
 /* A cell's record. Its incarnation is the whole of sv's count of the
  * starts in the slot (docs/mailbox.md 6), from 1, which CELL_STOP and
- * CELL_PAUSE by the System take back, so that what is asked of a cell
+ * CELL_PAUSE by the Instance take back, so that what is asked of a cell
  * from a record reaches no other that started in the slot since. Its name
  * is cut at 215 bytes, the field's but its NUL, which a longer name has
  * no room for. */

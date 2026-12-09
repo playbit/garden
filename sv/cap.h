@@ -373,7 +373,7 @@ int64_t objects_init(void);
  * entry, the share no room for what the object takes, the machine no
  * memory for it (sv/room.h), the pool no run of units for a small one, or
  * the host no mapping for a large one. */
-/* Private, frozen startup Memory changes owner only on System admission.
+/* Private, frozen startup Memory changes owner only on Instance admission.
  * Ordinary capability moves and same-image spawns retain the owner's charge. */
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
@@ -417,10 +417,10 @@ int64_t object_next_told(uint32_t holder);
 /* A new object for a space: its index, or SYS_E_FULL. */
 int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
- * the System (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
+ * the Instance (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);
 int64_t object_create_input(void);
-int64_t object_create_system(void);
+int64_t object_create_instance(void);
 int64_t object_create_clipboard(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
 int64_t object_create_cell(

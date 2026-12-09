@@ -1,9 +1,9 @@
-/* tests/incarnation: the System's holder names a cell by its slot and its
+/* tests/incarnation: the Instance's holder names a cell by its slot and its
  * incarnation (cell/sys.h, CELL_STOP and CELL_PAUSE), as the inspector's
  * record gives them, so that a stop, a pause or a resume asked from what a
  * record showed never reaches a cell that started in the slot since. It
  * runs as init's stand-in, the line's one binary and first=, which gives
- * it the System. Entry 0 spawns a counter, entry 1, which counts in a page
+ * it the Instance. Entry 0 spawns a counter, entry 1, which counts in a page
  * of its own with no exit, finds its slot and incarnation in the
  * inspector's records, and stops it by both; spawns another, which takes
  * the slot the first left, with an incarnation of its own; then a STOP, a
@@ -24,7 +24,7 @@
     } while (0)
 
 static int64_t boot_cap;
-static int64_t system_;
+static int64_t instance_;
 
 static void fail(const char* what) {
     SAY("incarnation: FAILED: ");
@@ -74,13 +74,13 @@ static void counter(void) {
     }
 }
 
-/* A boot message's capability is the System's: kept; any other dropped. */
+/* A boot message's capability is the Instance's: kept; any other dropped. */
 static void boot_message(const struct sys_event* e, struct sys_boot_message* m) {
     EXPECT(e->size == sizeof *m, "a boot message that is not sv's");
     memcpy(m, e->payload, sizeof *m);
     for (uint32_t i = 0; i < e->ncaps; i++) {
-        if (m->kind == SYS_BOOT_SYSTEM && i == 0) {
-            system_ = (int64_t)e->caps[0];
+        if (m->kind == SYS_BOOT_INSTANCE && i == 0) {
+            instance_ = (int64_t)e->caps[0];
         } else {
             EXPECT(cell_cap_drop((int64_t)e->caps[i]) == 0, "a boot message's capability dropped");
         }
@@ -88,7 +88,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
 }
 
 /* The boot messages up to WORDS, sv's last for a line with no binary but
- * init's, the System among them. */
+ * init's, the Instance among them. */
 static void boot_messages(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
@@ -100,7 +100,7 @@ static void boot_messages(void) {
             break;
         }
     }
-    EXPECT(system_ > 0, "the System: run with first=<this cell>");
+    EXPECT(instance_ > 0, "the Instance: run with first=<this cell>");
 }
 
 /* The next EXITED, which must be of slot with the low 32 bits of
@@ -149,17 +149,23 @@ static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int6
 }
 
 /* The record of the one running cell beside this one, which holds the
- * System. */
+ * Instance. */
 static struct sys_inspect_cell counter_record(void) {
     static struct sys_inspect_cell r[16]; /* init's slot and those below it, used or not */
     int64_t                        n = hcall(
-        SYS_OP_INSPECT, (uint64_t)system_, (uint64_t)r, sizeof r, SYS_INSPECT_CELLS, 0, 0);
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
+        (uint64_t)r,
+        sizeof r,
+        SYS_INSPECT_CELLS,
+        0,
+        0);
     EXPECT(n > 0, "INSPECT of the cells");
     struct sys_inspect_cell found;
     uint32_t                seen = 0;
     for (int64_t i = 0; i < n; i++) {
         uint32_t s = r[i].state;
-        if ((r[i].flags & SYS_INSPECT_HOLDS_SYSTEM) == 0 && s != SYS_CELL_STATE_FREE
+        if ((r[i].flags & SYS_INSPECT_HOLDS_INSTANCE) == 0 && s != SYS_CELL_STATE_FREE
             && s != SYS_CELL_STATE_DONE)
         {
             found = r[i];
@@ -180,11 +186,11 @@ static int counts(volatile const uint64_t* count) {
 }
 
 static int64_t stop(uint64_t slot, uint64_t incarnation) {
-    return hcall(SYS_OP_CELL_STOP, (uint64_t)system_, slot, incarnation, 0, 0, 0);
+    return hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, slot, incarnation, 0, 0, 0);
 }
 
 static int64_t pause(uint64_t slot, uint64_t how, uint64_t incarnation) {
-    return hcall(SYS_OP_CELL_PAUSE, (uint64_t)system_, slot, how, incarnation, 0, 0);
+    return hcall(SYS_OP_CELL_PAUSE, (uint64_t)instance_, slot, how, incarnation, 0, 0);
 }
 
 static void parent(void) {

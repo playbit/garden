@@ -5,7 +5,7 @@
  * a second pause or resume is 1; the cell that a cell paused in WAIT
  * spawned counts on (a pause is of one cell; the same of a cell paused
  * while it runs is not shown here); the refusals a Cell handle's holder
- * meets, the cell itself among them and an ended cell (the System's
+ * meets, the cell itself among them and an ended cell (the Instance's
  * holder's, by index and incarnation, are tests/incarnation's); three
  * messages sent to a cell paused in WAIT wait and come in order once it is
  * resumed; a cell paused while it runs on a borrowed thread (the hand-off,

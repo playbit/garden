@@ -371,7 +371,7 @@ Ordinary function spawns
 inherit their executable's blob Memory. A direct start moves the table's
 allocation charge from init to the target slot after
 admission. A catalog entry charges its single shared allocation to the
-System caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
+Instance caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
 original accounting. When an entry is unavailable, its named spawn returns
 that entry’s admission error. Init retries catalog allocations before each boot-line
 program. Once the filesystem is running, init tries each entry with a blob outside the image's catalog once during boot.

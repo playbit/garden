@@ -403,7 +403,7 @@ flowchart LR
 rights including at least one object access right. A clone starts without
 mappings. On a Space, READ may be attenuated to SNAPSHOT as the sole
 access right, with either held delegation right. Writable Memory can yield a READ clone. Memory, Space, Cell,
-Display and System keep exclusive WRITE on duplication. A [virtual
+Display and Instance keep exclusive WRITE on duplication. A [virtual
 clipboard](clipboard.md) permits writable clones. Channel handles use SEND
 and RECV for access. Either delegation right can be withheld
 from a clone. Separate boot grants to the same store still follow the
@@ -469,7 +469,7 @@ remains available to another taker or is discarded on close.
   holds, in the sender's order; `struct message` in `sv` carries the
   capabilities the same way, as object and rights each, plus the sender's
   slot, incarnation and handle for TAKEN. The capabilities `sv` itself
-  puts in messages to init (DISPLAY, INPUT, SYSTEM, AGENT, PEER, GPU_RING,
+  puts in messages to init (DISPLAY, INPUT, INSTANCE, AGENT, PEER, GPU_RING,
   GPU, WORDS, BINARY) use the array, one each.
 - **`SYS_MSG_CAPS` is 8.** A message of the language carries a few
   handles, a request with its reply channel and a Memory object; eight
@@ -507,7 +507,7 @@ sequenceDiagram
   `SYS_SPAWN_WORD_MAX` 64 bytes that hold it and its NUL, in RAM's first
   GiB below `SYS_BOOT_END` as an op's buffer is, which
   `sv` copies whole: 1 to 63 ASCII letters, digits, `-` and `_`. Any
-  cell may call it: no System handle,
+  cell may call it: no Instance handle,
   since a cell starting a cell of its own binary is the language's
   `spawn cell`, not the agent's `START`. Result = a handle to a new Cell object
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
@@ -580,7 +580,7 @@ sequenceDiagram
 - **The Cell object**, `SYS_OBJ_CELL` 7, records the slot and its
   **incarnation**, a counter `sv` bumps every time a cell starts in the
   slot, so that a drop after the slot was reused is a no-op. The
-  System's holder names a cell by it too: the inspector's record says
+  Instance's holder names a cell by it too: the inspector's record says
   it, and `CELL_STOP` and `CELL_PAUSE` by index take it and refuse a cell
   of another (cell/sys.h). Its
   capability has WRITE and TRANSFER. Its owner can move or lend it. The
@@ -683,7 +683,7 @@ and CLOSED.
 | `SYS_EVENT_CLOSED` | 7 | |
 | `SYS_EVENT_STARTED` | 8 | section 6 |
 | `SYS_EVENT_ENDED` | 9 | section 6; its payload a `struct sys_ended`, 16 bytes |
-| `SYS_OBJ_CELL` | 7 | after `SYSTEM` 6 |
+| `SYS_OBJ_CELL` | 7 | after `INSTANCE` 6 |
 | `SYS_E_CLOSED` | -8 | after `SYS_E_BUSY` -7 |
 
 The event, one page, read in place:
@@ -923,7 +923,7 @@ Each is a `Decision:` comment at the place in the code.
    convention again; the compositor reads the ring only at a present,
    which a frame message answers, so the client loses nothing (section 5).
 8. **`SYS_MSG_CAPS` is 8**, in every event (section 5).
-9. **`SPAWN` needs no System handle**, takes an entry index, and gives a
+9. **`SPAWN` needs no Instance handle**, takes an entry index, and gives a
    Cell capability with WRITE and TRANSFER, whose drop ends the cell. The heap is
    the binary's, shared, as a second cell of the binary gets it; what an
    entry may touch is the language's (section 6).

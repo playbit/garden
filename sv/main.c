@@ -391,7 +391,7 @@ static void sv_holds(uint32_t endpoint) {
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. The root grants through WORDS fit in one
  * queue and CQ. Init takes these before the binary messages are queued. */
-/* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, SYSTEM, CLIPBOARD,
+/* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, INSTANCE, CLIPBOARD,
  * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, SOURCE_ASSETS, FS_PAYLOAD,
  * WORDS and one of FS_PEER and VAULT (give_init). */
 _Static_assert(
@@ -554,9 +554,9 @@ static void give_line(uint32_t flags) {
 
 /* A UDP socket is unbound until its holder's first send and its timer
  * disarmed until the first deadline. No input can race init's handoff.
- * Put the capability beside SYSTEM to keep every boot within 16 messages. */
-static void give_system(uint32_t ep, uint32_t object, int network, int dhcp) {
-    struct sys_boot_message msg = { .kind = SYS_BOOT_SYSTEM };
+ * Put the capability beside INSTANCE to keep every boot within 16 messages. */
+static void give_instance(uint32_t ep, uint32_t object, int network, int dhcp) {
+    struct sys_boot_message msg = { .kind = SYS_BOOT_INSTANCE };
     struct msg_cap          caps[2] = {
         { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE }
     };
@@ -594,7 +594,7 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
 
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
- * then WRITE; the System, READ and WRITE; the ports' Channels that are
+ * then WRITE; the Instance, READ and WRITE; the ports' Channels that are
  * open; with gpu=, or a root's line that names a GPU cell, the GPU ring
  * and its port's Channel; then the words, the
  * line's of a test run or the root's, with the boot space as their
@@ -632,9 +632,9 @@ static void give_init(
     sv_init_cell = c;
     init_endpoint = b1;
     int64_t display = object_create_display();
-    int64_t sys = object_create_system();
-    if (display < 0 || sys < 0) {
-        sv_die("no room for the Display or the System");
+    int64_t instance = object_create_instance();
+    if (display < 0 || instance < 0) {
+        sv_die("no room for the Display or the Instance");
     }
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -653,7 +653,7 @@ static void give_init(
         };
         sv_send(b1, &pub, public_assets, SYS_RIGHT_READ);
     }
-    give_system(b1, (uint32_t)sys, network, env_value(envp, "dhcp=") != NULL);
+    give_instance(b1, (uint32_t)instance, network, env_value(envp, "dhcp=") != NULL);
     if (clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
         if (clipboard < 0) {

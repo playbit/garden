@@ -1,6 +1,6 @@
 /* apps/init: the cell first=<cell> names (docs/source.md 8). sv gives it
  * every root capability on its boot endpoint, the Display, the Input to
- * read and to write, the System, the ports' Channels and the GPU ring,
+ * read and to write, the Instance, the ports' Channels and the GPU ring,
  * then the role words of the line and the line's other binaries, and it
  * does the wiring with ordinary ops: it starts the replicator, the
  * compositor, the source cell, the gateway, the GPU's cell, the peer cell and then the rest, each
@@ -105,7 +105,7 @@ static struct binary binaries[SYS_BOOT_BINARIES_MAX];
 static uint32_t      binary_count;
 static int64_t       binaries_wanted = -1; /* from WORDS */
 static char          words[SYS_BOOT_PATH_MAX];
-static int64_t       display, input_read, input_write, system_, agent, peer, udp;
+static int64_t       display, input_read, input_write, instance_, agent, peer, udp;
 static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
@@ -668,7 +668,7 @@ static int64_t blob_table(const struct cell_asset_manifest* m) {
     if (r > 0 && held) {
         int64_t bound = hcall(
             SYS_OP_ASSETS_BIND,
-            (uint64_t)system_,
+            (uint64_t)instance_,
             (uint64_t)r,
             (uintptr_t)objects,
             (uint64_t)held,
@@ -711,15 +711,16 @@ static void catalog_assets(uint32_t entries) {
         if (!(entries & (1u << i)))
             continue;
         uint64_t size = 0;
-        int64_t  mem = hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, 0, (uint64_t)&size, 0, 0);
-        int64_t  result = mem;
+        int64_t  mem = hcall(
+            SYS_OP_PROGRAM_ASSETS, (uint64_t)instance_, i, 0, (uint64_t)&size, 0, 0);
+        int64_t result = mem;
         if (mem >= 0) {
             int64_t grant = binary_assets(mem, size, 1u << i);
             drop(mem);
             result = grant < 0 ? grant : SYS_E_INVALID;
             if (grant > 0) {
                 result = hcall(
-                    SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)grant, 0, 0, 0);
+                    SYS_OP_PROGRAM_ASSETS, (uint64_t)instance_, i, (uint64_t)grant, 0, 0, 0);
                 drop(grant);
             }
         }
@@ -728,7 +729,7 @@ static void catalog_assets(uint32_t entries) {
         } else {
             if (result < SYS_E_CLOSED || result > SYS_E_INVALID)
                 result = SYS_E_INVALID;
-            if (hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)result, 0, 0, 0) < 0)
+            if (hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)instance_, i, (uint64_t)result, 0, 0, 0) < 0)
                 fail("record named program resource refusal");
         }
     }
@@ -789,12 +790,12 @@ static int64_t cell_start(
         r = retire_label(name, replace_hash);
     while (r == 0) {
         int64_t heap = hcall(
-            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
+            SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
         if (heap < 0) {
             r = heap;
             break;
         }
-        int64_t store = hcall(SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, store_kind, 0, 0);
+        int64_t store = hcall(SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, store_kind, 0, 0);
         if (store < 0) {
             drop(heap);
             r = store;
@@ -819,7 +820,7 @@ static int64_t cell_start(
         if (r >= 0)
             r = hcall(
                 SYS_OP_CELL_START,
-                system_,
+                instance_,
                 (uint64_t)&a,
                 sizeof a,
                 assets,
@@ -886,7 +887,7 @@ static int64_t finish(
         /* The cell just started, by its incarnation: one that ended already
          * left its slot to whoever sv started there next, a spawned cell
          * among them, which is not init's to stop. */
-        (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)k, (uint64_t)inc, 0, 0, 0);
+        (void)hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, (uint64_t)k, (uint64_t)inc, 0, 0, 0);
         return r;
     }
     if (is_client) {
@@ -990,11 +991,11 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 input_read = cap;
             }
             return;
-        case SYS_BOOT_SYSTEM:
+        case SYS_BOOT_INSTANCE:
             if (e->ncaps != 1 && e->ncaps != 2) {
-                fail("SYSTEM: expected the System and optionally the UDP Channel");
+                fail("INSTANCE: expected the Instance and optionally the UDP Channel");
             }
-            system_ = cap;
+            instance_ = cap;
             udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
             return;
         case SYS_BOOT_BUILD:
@@ -1274,8 +1275,8 @@ static int                     self_known; /* self_look ran: self_index is init'
  * root's binaries do before the roles are known (root_binaries). */
 static void self_look(void) {
     int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)inspect_cells,
         sizeof inspect_cells,
         SYS_INSPECT_CELLS,
@@ -1333,7 +1334,7 @@ static int system_label(const char* name) {
 /* Every message sv queued before init ran: the root capabilities, the boot
  * space, the words, and as many binaries as the words say. */
 static void read_boot(void) {
-    while (binaries_wanted < 0 || binary_count < (uint64_t)binaries_wanted || system_ == 0
+    while (binaries_wanted < 0 || binary_count < (uint64_t)binaries_wanted || instance_ == 0
            || boot_space == 0)
     {
         const struct sys_event* e = cell_event_wait();
@@ -1407,14 +1408,14 @@ static void start_replicator(void) {
     tell_or_fail(mine, SYS_BOOT_PEER, replicator, 0, NULL, peer);
     tell_or_fail(
         mine,
-        SYS_BOOT_SYSTEM,
+        SYS_BOOT_INSTANCE,
         replicator,
         0,
         NULL,
-        cell_cap_clone(system_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
+        cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
     peer = 0;
     to_replicator = mine; /* from here every cell started is an owner */
-    say_cell(replicator, "is the replicator: the peer port and the System");
+    say_cell(replicator, "is the replicator: the peer port and the Instance");
 }
 
 /* Is k a binary without a role? */
@@ -1640,11 +1641,11 @@ static void start_gateway(void) {
     /* Queue the services before letting the gateway read the agent port. */
     tell_or_fail(
         to_gateway,
-        SYS_BOOT_SYSTEM,
+        SYS_BOOT_INSTANCE,
         gateway,
         0,
         NULL,
-        cell_cap_clone(system_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
+        cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
     tell_or_fail(to_gateway, SYS_BOOT_INPUT, gateway, SYS_BOOT_INPUT_WRITE, NULL, input_write);
     if (tree_read != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
@@ -1681,7 +1682,7 @@ static void start_gateway(void) {
         fail("CHANNEL_CREATE");
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     agent = input_write = tree_read = 0;
-    say_cell(gateway, "is the gateway: the agent port, the System and the Input");
+    say_cell(gateway, "is the gateway: the agent port, the Instance and the Input");
 }
 
 /* The clients of the GPU's cell (docs/m7.md 4, 7), before any binary
@@ -2996,7 +2997,7 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
         if (c->live && !memcmp(c->launch.name, name, SYS_BOOT_PATH_MAX)) {
-            r = hcall(SYS_OP_CELL_STOP, system_, c->index, c->incarnation, 0, 0, 0);
+            r = hcall(SYS_OP_CELL_STOP, instance_, c->index, c->incarnation, 0, 0, 0);
             if (r < 0 && r != SYS_E_INVALID)
                 return r;
             c->replacing |= r == 0; /* an ended cell can still have its EXITED in flight */
@@ -3263,8 +3264,8 @@ static int64_t own_walk(bool count_own) {
     uint64_t from = 0;
     while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
         int64_t n = hcall(
-            SYS_OP_INSPECT,
-            (uint64_t)system_,
+            SYS_OP_INSTANCE_INSPECT,
+            (uint64_t)instance_,
             (uint64_t)inspect_caps,
             sizeof inspect_caps,
             SYS_INSPECT_CAPS,
@@ -4383,7 +4384,7 @@ static int64_t finish_start(
         r = wire_vault_client(c->index, inc);
     r = finish_pin(writer, r);
     if (r < 0) {
-        (void)hcall(SYS_OP_CELL_STOP, system_, c->index, inc, 0, 0, 0);
+        (void)hcall(SYS_OP_CELL_STOP, instance_, c->index, inc, 0, 0, 0);
         return r;
     }
     return c->index;
@@ -4458,7 +4459,7 @@ static void retire_desktop(struct cell* comp) {
             .waiting = 1,
             .home = c->index == home_cell
         };
-        int64_t r = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, c->index, c->incarnation, 0, 0, 0);
+        int64_t r = hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, c->index, c->incarnation, 0, 0, 0);
         if (r != 0 && r != SYS_E_INVALID)
             fail("stop old compositor client");
     }
@@ -4509,8 +4510,8 @@ static int64_t restart_slot(
         if (k != r->index) {
             struct sys_inspect_cell cell;
             int64_t                 n = hcall(
-                SYS_OP_INSPECT,
-                (uint64_t)system_,
+                SYS_OP_INSTANCE_INSPECT,
+                (uint64_t)instance_,
                 (uint64_t)&cell,
                 sizeof cell,
                 SYS_INSPECT_CELLS,
@@ -4642,7 +4643,7 @@ static int64_t restart_cell(struct restart* r) {
         int64_t wired = wire_vault_client(k, inc);
         if (wired < 0) {
             cell_of(k)->client = 0; /* no scene grant was announced */
-            (void)hcall(SYS_OP_CELL_STOP, system_, k, inc, 0, 0, 0);
+            (void)hcall(SYS_OP_CELL_STOP, instance_, k, inc, 0, 0, 0);
             return wired;
         }
     }
@@ -4915,7 +4916,7 @@ static int64_t park(
             return 0;
         }
     }
-    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)c->index, (uint64_t)inc, 0, 0, 0);
+    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, (uint64_t)c->index, (uint64_t)inc, 0, 0, 0);
     drop(e0);
     drop(o1);
     return SYS_E_FULL; /* the cell just started stopped, by its incarnation (finish_start) */
@@ -4951,7 +4952,7 @@ static int64_t retire_data(const char* name) {
     for (int i = 0; i < 2; i++) {
         uint64_t kind = i ? SYS_SPACE_OPEN_DEFAULT_STORE : SYS_SPACE_OPEN_HEAP;
         r = hcall(
-            SYS_OP_SPACE_OPEN, system_, (uint64_t)name, n, kind | SYS_SPACE_OPEN_RETIRE, 0, 0);
+            SYS_OP_SPACE_OPEN, instance_, (uint64_t)name, n, kind | SYS_SPACE_OPEN_RETIRE, 0, 0);
         if (r < 0)
             break;
         roots[i] = r;
@@ -5144,18 +5145,18 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     uint32_t kind = request_fields(&q) ? q.kind : 0;
     if (kind == INIT_HALT) {
         commit_if_dirty();
-        hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
+        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
         fail("HALT returned");
     }
     if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
         int64_t r = INIT_E_ROLE;
         if (!holds_role(q.cell)) {
             if (kind == INIT_STOP)
-                r = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, q.incarnation, 0, 0, 0);
+                r = hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, q.cell, q.incarnation, 0, 0, 0);
             else if (q.cell != self_index)
                 r = hcall(
                     SYS_OP_CELL_PAUSE,
-                    (uint64_t)system_,
+                    (uint64_t)instance_,
                     q.cell,
                     kind == INIT_PAUSE ? SYS_PAUSE : SYS_RESUME,
                     q.incarnation,
@@ -5191,7 +5192,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
             if (result == 0) { /* the reply, then the restart: the run's end by design */
                 reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
-                hcall(SYS_OP_HALT, (uint64_t)system_, SYS_HALT_RESTART, 0, 0, 0, 0);
+                hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
                 fail("HALT returned");
             }
             break;
@@ -5252,7 +5253,7 @@ static int64_t publish_target(const struct sys_program_key* key) {
             ? assets
             : hcall(
                   SYS_OP_PROGRAM_PUBLISH,
-                  (uint64_t)system_,
+                  (uint64_t)instance_,
                   (uint64_t)frozen,
                   size,
                   (uintptr_t)&identity,

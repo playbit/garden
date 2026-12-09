@@ -193,7 +193,7 @@ stateDiagram-v2
 An object's ID identifies it within the store. A cell opens a child
 through its owner, with rights derived from the owner handle. The
 registered replicator can open eligible objects by ID. Private objects
-are excluded. Init can use its System capability to acquire a heap or
+are excluded. Init can use its Instance capability to acquire a heap or
 default store by label. [Opening spaces](m2.md#5-operations)
 
 A commit may both publish and retire objects. Admission verifies that

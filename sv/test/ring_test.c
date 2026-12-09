@@ -49,7 +49,7 @@
  *
  * After every step: each object's counts of holders, senders, receivers,
  * writers and snapshot holders are those of the capabilities in the
- * tables, in the queues and of sv's own; no object but the System and the
+ * tables, in the queues and of sv's own; no object but the Instance and the
  * Clipboard has two capabilities with WRITE that are not a lender's
  * (CAP_CLONE gives none); every endpoint's list of receivers is whole
  * (endpoint_check) and no record's credit is past the CQ; no object is
@@ -1275,7 +1275,7 @@ static const uint8_t ops[] = {
     SYS_OP_DISPLAY_MAP,
     SYS_OP_DISPLAY_PRESENT,
     SYS_OP_INPUT_WRITE,
-    SYS_OP_INSPECT,
+    SYS_OP_INSTANCE_INSPECT,
     SYS_OP_SPACE_CREATE,
     SYS_OP_SPACE_OPEN,
     SYS_OP_SPACE_MAP,
@@ -1293,7 +1293,7 @@ static const uint8_t ops[] = {
     SYS_OP_ASSET_OPEN,
     SYS_OP_EXIT,
     SYS_OP_PANIC,
-    SYS_OP_HALT,
+    SYS_OP_INSTANCE_HALT,
     OP_UNKNOWN,
 };
 
@@ -1315,15 +1315,15 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_STARTED: break;
         case SYS_OP_EXIT:
         case SYS_OP_PANIC:
-        case SYS_OP_HALT:
-            if (b >= (op == SYS_OP_HALT ? 4 : 32)) {
+        case SYS_OP_INSTANCE_HALT:
+            if (b >= (op == SYS_OP_INSTANCE_HALT ? 4 : 32)) {
                 s->op = SYS_OP_NOP;
                 break;
             }
             s->a = op == SYS_OP_EXIT ? next()
                  : op == SYS_OP_PANIC
                      ? out(SYS_FAULT_SIZE)
-                     : handle(c, SYS_OBJ_SYSTEM);
+                     : handle(c, SYS_OBJ_INSTANCE);
             break;
         case SYS_OP_WRITE:
             s->b = b;
@@ -1392,17 +1392,17 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->b = b & 127;
             break;
         case SYS_OP_CELL_START:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = start_struct(c);
             s->c = sizeof(struct sys_cell_start);
             break;
         case SYS_OP_CELL_STOP:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = b % (CELLS + 1u);
             s->c = (b & 128) != 0 && s->b < CELLS ? sv_cell(s->b)->incarnation : 0;
             break;
         case SYS_OP_CELL_PAUSE:
-            s->a = handle(c, (b & 1) != 0 ? SYS_OBJ_SYSTEM : SYS_OBJ_CELL);
+            s->a = handle(c, (b & 1) != 0 ? SYS_OBJ_INSTANCE : SYS_OBJ_CELL);
             s->b = (b & 1) != 0 ? (b >> 1) % (CELLS + 1u) : 0;
             s->c = (b & 64) != 0 ? SYS_PAUSE : SYS_RESUME;
             break;
@@ -1434,8 +1434,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             if (b >= 224) /* the most records and one more, of whatever follows the four */
                 s->c = SYS_INPUT_WRITE_MAX + (b & 1u);
             break;
-        case SYS_OP_INSPECT:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+        case SYS_OP_INSTANCE_INSPECT:
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->c = 64 + (uint64_t)b * 4;
             s->b = out(s->c);
             s->d = 1 + next() % 4u;
@@ -1447,14 +1447,14 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->e = (b & 1) != 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
             break;
         case SYS_OP_PROGRAM_ASSETS:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = b % 2u;
             s->c = (b & 2) != 0 ? handle(c, SYS_OBJ_MEMORY) : 0;
             s->d = (b & 2) != 0 ? 0 : out(sizeof(uint64_t));
             break;
         case SYS_OP_PROGRAM_RESOLVE: s->a = out(sizeof(struct sys_program_key)); break;
         case SYS_OP_PROGRAM_PUBLISH:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = handle(c, SYS_OBJ_MEMORY);
             s->c = SYS_PAGE_SIZE;
             s->d = out(sizeof(struct sys_program_identity));
@@ -1463,7 +1463,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             uint64_t spaces[2]; /* one statement each: the stream is read in this order */
             spaces[0] = handle(c, SYS_OBJ_SPACE);
             spaces[1] = handle(c, SYS_OBJ_SPACE);
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = handle(c, SYS_OBJ_MEMORY);
             s->c = put(c, spaces, sizeof spaces);
             s->d = b % 3u;
@@ -1753,7 +1753,7 @@ static void audit(void) {
         if (o->kind == SYS_OBJ_CHANNEL)
             CHECK(o->senders == n->senders && o->receivers == n->receivers);
         CHECK(o->holds != 0 || (o->kind == SYS_OBJ_CHANNEL && m.objects[o->peer].holds != 0));
-        CHECK(n->active <= 1 || o->kind == SYS_OBJ_SYSTEM || o->kind == SYS_OBJ_CLIPBOARD);
+        CHECK(n->active <= 1 || o->kind == SYS_OBJ_INSTANCE || o->kind == SYS_OBJ_CLIPBOARD);
     }
 }
 
@@ -1808,7 +1808,7 @@ static struct cell* boot_cell(uint32_t i) {
 }
 
 /* Cells 0 and 1, as a boot makes them, with the root capabilities: a
- * Channel between them, the System each, and for cell 0 the devices, the
+ * Channel between them, the Instance each, and for cell 0 the devices, the
  * spaces a start gives away and a Memory object for a binary. A byte
  * says how: one boot in four fills most of cell 0's first step, so that
  * its table grows, and one in two leaves the Display out, whose holder
@@ -1820,12 +1820,12 @@ static void boot(void) {
     struct cell* root = boot_cell(0);
     struct cell* peer = boot_cell(1);
     m.booting = false;
-    uint32_t e0, e1, system = made(object_create_system());
+    uint32_t e0, e1, instance = made(object_create_instance());
     object_create_channel(4, 0, &root->share, &e0, &e1);
     cell_set_boot_cap(root, give(root, e0, both), false);
     cell_set_boot_cap(peer, give(peer, e1, both), false);
-    give(root, system, all);
-    give(peer, system, all);
+    give(root, instance, all);
+    give(peer, instance, all);
     uint8_t how = next();
     if ((how & 4) != 0)
         give(root, made(object_create_display()), all);
@@ -2815,21 +2815,21 @@ static void reply_after_completion(void) {
     }
 }
 
-/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the System
+/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the Instance
  * binds a Space twice to a frozen Memory, once only; a cell that reads the
  * table opens it; and sv's two holds of the Space go when the table's last
  * capability does, not before. The audit after each doorbell counts them. */
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
-    uint64_t     system = handle(a, SYS_OBJ_SYSTEM);
-    CHECK(cap_lookup(&a->caps, system, SYS_OBJ_SYSTEM) != NULL);
+    uint64_t     instance = handle(a, SYS_OBJ_INSTANCE);
+    CHECK(cap_lookup(&a->caps, instance, SYS_OBJ_INSTANCE) != NULL);
     uint32_t        table = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
     uint32_t        space = made(object_create_space(m.spaces++, 0, &a->share));
     uint64_t        ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     uint64_t        named = give(a, space, SYS_RIGHT_READ);
     uint64_t        handles[2] = { named, named };
-    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = system, .b = ours, .d = 2 };
+    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = instance, .b = ours, .d = 2 };
     bind.c = put(a, handles, sizeof handles);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
     CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 3);

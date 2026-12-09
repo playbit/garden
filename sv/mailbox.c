@@ -60,14 +60,14 @@ static void cap_table_release(struct cell* c) {
  * Init is never the Input's holder: it holds the Input only to pass it on
  * and reads no records, so until it has, a record has no holder and is
  * said on the console rather than lost in init's queue. A cell's slots
- * with each of those rights, and with WRITE on the System, are counted
+ * with each of those rights, and with WRITE on the Instance, are counted
  * as they enter and leave (struct cell, display_writes), so that whether
  * it holds one more, or which other cell holds one, asks no walk of a
  * table, which may be of 65,535 slots. */
 static void holder_enter(struct cell* c, uint32_t object, uint32_t rights) {
     uint32_t kind = object_at(object)->kind;
-    if (kind == SYS_OBJ_SYSTEM && (rights & SYS_RIGHT_WRITE) != 0) {
-        c->system_writes++;
+    if (kind == SYS_OBJ_INSTANCE && (rights & SYS_RIGHT_WRITE) != 0) {
+        c->instance_writes++;
     } else if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
         c->display_writes++;
         sv_display_holder = c;
@@ -109,11 +109,11 @@ static struct cell* holder_find(const struct cell* c, uint32_t kind) {
  * c's thread policy follows the holder. */
 static void holder_leave(struct cell* c, const struct cap* k) {
     uint32_t kind = object_at(k->object)->kind;
-    if (kind == SYS_OBJ_SYSTEM && (k->rights & SYS_RIGHT_WRITE) != 0) {
-        if (c->system_writes == 0) {
-            sv_die("bug: a slot with WRITE on the System leaves a table that counts none");
+    if (kind == SYS_OBJ_INSTANCE && (k->rights & SYS_RIGHT_WRITE) != 0) {
+        if (c->instance_writes == 0) {
+            sv_die("bug: a slot with WRITE on the Instance leaves a table that counts none");
         }
-        c->system_writes--;
+        c->instance_writes--;
     } else if (kind == SYS_OBJ_DISPLAY && (k->rights & SYS_RIGHT_WRITE) != 0) {
         if (c->display_writes == 0) {
             sv_die("bug: a slot with WRITE on the Display leaves a table that counts none");

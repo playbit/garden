@@ -908,7 +908,7 @@ struct CellInfo { // struct sys_inspect_cell
         if flags & 3 == 3 { what.append("holds the Display and the Input") }
         else if flags & 1 != 0 { what.append("holds the Display") }
         else if flags & 2 != 0 { what.append("holds the Input") }
-        if flags & 4 != 0 { what.append("holds the System") }
+        if flags & 4 != 0 { what.append("holds the Instance") }
         if flags & 8 != 0 { what.append("a client of the compositor") }
         return what
     }
@@ -931,7 +931,7 @@ func cells(_ c: Connection) throws -> [CellInfo] {
     return out
 }
 
-let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System", "Cell", "virt clipboard"]
+let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "Instance", "Cell", "virt clipboard"]
 
 struct CapInfo { // struct sys_inspect_cap
     let slot: UInt32

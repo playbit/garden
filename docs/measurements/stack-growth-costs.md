@@ -9,7 +9,7 @@ A Garden buffer appending 5,000 records took 721 µs on its first fill,
 
 In [Stack range grants](stack-range-grants.md), the timed app and the app
 that counted supervisor events had different RAM layouts. The latter's
-System inspection buffer moved the beginning of the backing-page pool
+Instance inspection buffer moved the beginning of the backing-page pool
 from `0x4008a000` to `0x40118000`. A supervisor trace of the original
 binaries found these successful grants, all for stack 1:
 

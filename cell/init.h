@@ -1,5 +1,5 @@
 /* cell/init.h: the records on the Channel between the gateway and init
- * (docs/source.md 8, 9): what the gateway asks of the System's holder of
+ * (docs/source.md 8, 9): what the gateway asks of the Instance's holder of
  * WRITE and of the binary cache for the agent, and init's answers. A
  * request is a struct init_request in one message; every request but HALT
  * gets one struct init_reply; a HALT ends the run. Both ends are ours;

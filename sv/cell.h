@@ -121,15 +121,15 @@ struct cell {
     uint32_t returned_count;
     uint32_t returned_head;
     uint64_t returned[SYS_LOANS_MAX];
-    uint32_t cell_tells;     /* Cell objects in its table whose holder an event waits */
-                             /* for (struct object, tell) */
-    uint32_t display_writes; /* its slots with WRITE on the Display, with READ on the */
-    uint32_t input_reads;    /* Input and with WRITE on the System, one object each  */
-    uint32_t system_writes;  /* for the run: counted as slots enter and leave, so   */
-                             /* that whether it holds one asks no walk of its table */
-                             /* (sv/mailbox.c, holder_enter and holder_leave)          */
-    uint64_t table[2];       /* named: its table's id, the key of the tables it names */
-                             /* (sv/space.c, space_table_id)                         */
+    uint32_t cell_tells;      /* Cell objects in its table whose holder an event waits */
+                              /* for (struct object, tell) */
+    uint32_t display_writes;  /* its slots with WRITE on the Display, with READ on the */
+    uint32_t input_reads;     /* Input and with WRITE on the Instance, one object each  */
+    uint32_t instance_writes; /* for the run: counted as slots enter and leave, so   */
+                              /* that whether it holds one asks no walk of its table */
+                              /* (sv/mailbox.c, holder_enter and holder_leave)          */
+    uint64_t table[2];        /* named: its table's id, the key of the tables it names */
+                              /* (sv/space.c, space_table_id)                         */
     struct vm vm;
     uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
                    /* the slot's first start */

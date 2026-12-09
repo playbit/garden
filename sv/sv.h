@@ -136,7 +136,7 @@ void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
  * discarded none, and every slot is free. Nothing for any other endpoint,
  * and nothing while no exit is owed. Under the lock. */
 void sv_queue_left(uint32_t endpoint);
-/* HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
+/* INSTANCE_HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
  * reports, the flush, the power off; with again, the same and then the
  * restart: sv executes itself and boots the boot space (sv/boot.h). Under
  * the lock. */

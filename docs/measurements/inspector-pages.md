@@ -5,7 +5,7 @@ record makes `sv` walk the cells: a space's record carries its object and
 the count of capabilities naming it in place of a bit per cell, and a
 Channel capability's `peer` is the other endpoint's object in place of
 the cell holding it (docs/m6.md 6). Nothing on the ring changed;
-`op_inspect` is on the doorbell's switch.
+`op_instance_inspect` is on the doorbell's switch.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
 `incognito=1`. Alternated main (737b874) and the change in one sitting on the
 shared Mac.

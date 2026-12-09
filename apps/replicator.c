@@ -1,5 +1,5 @@
 /* apps/replicator: the replicator cell (docs/kvr.md 3), named by
- * replicator=<cell>. It holds the Channel to the peer port and the System;
+ * replicator=<cell>. It holds the Channel to the peer port and the Instance;
  * it finds every store whose root 0 is a tree, keeps a snapshot of its
  * block 0 to hear REVISION when it commits and to read its root from the
  * meta page there (docs/snapshots.md 4), serves the other Garden's
@@ -65,7 +65,7 @@ static uint32_t          store_count;
 static int64_t           boot_cap;
 static uint32_t          self_index; /* this cell's, from the PEER message */
 static int64_t           peer;       /* the Channel to the other Garden */
-static int64_t           system_;    /* the System, READ */
+static int64_t           instance_;  /* the Instance, READ */
 static uint8_t           identity[16];
 static uint8_t           peer_identity[16];
 static int               leader;
@@ -408,8 +408,8 @@ static void store_add(const uint64_t id[2]) {
  * SPACES. */
 static int64_t inspect(uint64_t what, uint64_t which, uint64_t from) {
     int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)inspect_buf,
         sizeof inspect_buf,
         what,
@@ -1273,11 +1273,11 @@ static void boot_message(const struct sys_event* e) {
             peer = (int64_t)e->caps[0];
             self_index = m.cell;
             break;
-        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INSTANCE: instance_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_OWNER:
             EXPECT(e->ncaps != 0, "an OWNER with its Channel");
             owner_add(m.cell, (int64_t)e->caps[0]);
-            if (system_ != 0) {
+            if (instance_ != 0) {
                 scan(); /* its stores may be new */
             }
             for (uint32_t i = 0; i < store_count; i++) {
@@ -1294,7 +1294,7 @@ static void boot_message(const struct sys_event* e) {
                 EXPECT(cell_cap_drop(o->channel) == 0, "the owner's Channel drops");
                 memset(o, 0, sizeof *o);
             }
-            if (system_ != 0) {
+            if (instance_ != 0) {
                 scan();
             }
             round_wanted = 1;
@@ -1303,8 +1303,8 @@ static void boot_message(const struct sys_event* e) {
         }
         default: fail("a boot message the replicator does not expect");
     }
-    if (peer != 0 && system_ != 0 && !said_hello) {
-        SAY("replicator: the peer port and the System are held\n");
+    if (peer != 0 && instance_ != 0 && !said_hello) {
+        SAY("replicator: the peer port and the Instance are held\n");
         scan();
         uint8_t p[18];
         memcpy(p, identity, 16);
@@ -1642,7 +1642,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (!account.selection && !account.control)
                 return;
         } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == boot_cap) {
-            if (!e->size && e->ncaps == 2 && !peer && !system_) {
+            if (!e->size && e->ncaps == 2 && !peer && !instance_) {
                 account.enabled = 1;
                 account.selection = (int64_t)e->caps[0];
                 account.control = (int64_t)e->caps[1];

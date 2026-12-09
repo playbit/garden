@@ -325,7 +325,7 @@ fn cell c std.gateway.Cell = {
 -- the one of its own cell, which the compositor's INFO said (std.ui.mycell),
 -- whatever name it runs under, since its picture is the one a home must
 -- not show. The
--- flags tell init (the System), the compositor (the Display and the
+-- flags tell init (the Instance), the compositor (the Display and the
 -- Input) and the replicator; the gateway, the source cell and the GPU's
 -- cell no flag tells apart from a cell a person started. A root's are
 -- told by their names, the labels init starts them under (apps/init.c,
@@ -335,7 +335,7 @@ fn cell c std.gateway.Cell = {
 -- refusal says otherwise.
 
 -- struct sys_inspect_cell's flags (cell/sys.h, SYS_INSPECT_*): a client
--- of the compositor; the Display, the Input, the System and the
+-- of the compositor; the Display, the Input, the Instance and the
 -- replicator's, each a role's.
 const CLIENT u64 = 8
 
@@ -466,7 +466,7 @@ fn capability c std.gateway.Cap = {
 }
 
 -- An object's kind in a word (cell/sys.h, SYS_OBJ_*).
-fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "System" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
+fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "Instance" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
 
 -- Rights in words (cell/sys.h, SYS_RIGHT_*): "Read + Write".
 fn rights t ref buffer 64 byte, r u32 = {

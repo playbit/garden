@@ -268,7 +268,7 @@ below is priced in.
 
 **B1. Starter-supplied data (implemented).** Init chooses the heap,
 default store and descendant key on the boot, cache and recovery paths.
-It opens the two data labels with its System handle and passes Space
+It opens the two data labels with its Instance handle and passes Space
 handles to `CELL_START`. A label controls what the inspector displays.
 The granted Spaces determine what data the child can access.
 
@@ -278,10 +278,10 @@ sequenceDiagram
     participant S as sv
     participant C as new cell
     I->>I: Choose data labels and derive spawn key
-    I->>S: SPACE_OPEN with System, heap label, HEAP
+    I->>S: SPACE_OPEN with Instance, heap label, HEAP
     S->>S: Derive ID with the heap salt
     S-->>I: Heap handle
-    I->>S: SPACE_OPEN with System, store label, DEFAULT_STORE
+    I->>S: SPACE_OPEN with Instance, store label, DEFAULT_STORE
     S->>S: Derive ID with the store salt
     S-->>I: Store handle
     I->>S: CELL_START with both Space handles, struct size and optional blob Memory
@@ -420,8 +420,8 @@ functions.
 
 `apps/init.c` holds the root capabilities and chooses each cell's data
 grants. G programs can spawn children. Porting init also requires a G
-interface for its System capability, including `CELL_START`, `CELL_STOP`,
-`HALT` and `INSPECT`. Once C1 covers init, the first proof target is
+interface for its Instance capability, including `CELL_START`, `CELL_STOP`,
+`INSTANCE_HALT` and `INSTANCE_INSPECT`. Once C1 covers init, the first proof target is
 its grant policy. Reopening a data label must return the same spaces,
 and distinct labels must receive distinct spaces.
 

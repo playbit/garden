@@ -444,7 +444,7 @@ let tools: [Tool] = [
              + "(the Display and the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
-         description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System, Cell), rights, "
+         description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, Instance, Cell), rights, "
              + "object, size and, for a Channel, peer_object, the object of its other end: a capability whose object is that "
              + "one, in whichever cell's table, is to the other end; for a Cell, the cell it ends when dropped. Two "
              + "capabilities with one object, in any two tables, are to one thing, and holds is how many capabilities "
