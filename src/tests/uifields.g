@@ -44,8 +44,9 @@ global heard buffer 1024 byte = buffer 1024 byte
 -- the second has a hint, whether a submit sets the text and describes
 -- again, and how wide the field of many lines is. Whether five more
 -- fields of many lines are described, the last in a kept block, and a
--- line more of its own width; and whether the program leaves the keys
--- it read where they are.
+-- line more of its own width; whether the program leaves the keys it
+-- read where they are; and whether it asks for one more run of this
+-- description (std.ui.again), which the view takes back as it does.
 global grabs int = 0
 
 global hide bool = false
@@ -738,9 +739,12 @@ fn grows = {
 -- each laid out for their own room, one in a kept block too, and the
 -- descriptions come to an end. A line first described with the keys
 -- and a text wider than its box is scrolled to its caret, and so is
--- one whose box became another width. The description run once more
--- for a room does not give the program the keys it read a second
--- time.
+-- one whose box became another width, with the keys or scrolled
+-- without them. A press behind a key in one frame waits for the next,
+-- whether the description is run once, once more for the field's
+-- room, or once more for the program, and is put by the scroll the key
+-- left. The description run once more for a room does not give the
+-- program the keys it read a second time.
 fn rooms = {
   use std.ui
   let _ = ui.set (ref n) ntext "1\n2"
