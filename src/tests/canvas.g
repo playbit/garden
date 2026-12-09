@@ -10,6 +10,7 @@ fn main = std.wgpu.runsurface { g surface =>
   var renderer = canvas.start g device queue wgpu.FORMAT_RGBA16FLOAT
   magnifier g renderer
   weights g renderer
+  boxes g renderer
   var pixel = arr 8 byte
   store pixel 0 (u64 0x3C00000000004000)
   let red = canvas.picture g renderer 1 1 wgpu.FORMAT_RGBA16FLOAT pixel
@@ -28,17 +29,20 @@ fn main = std.wgpu.runsurface { g surface =>
 }
 
 fn draw g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, w u32, h u32, red std.wgpu.BindGroup, blue std.wgpu.BindGroup = {
-  use std.wgpu std.canvas
+  use std.canvas std.wgpu
   let view = wgpu.texture.createview g target
-  canvas.begin g renderer batch canvas.Screen { w, h, 2, 0 }
-  let clip = canvas.clipto (canvas.clipto canvas.Clip { 0, 0, int w, int h } 1 0 6 1) 2 0 4 1
-  let texel = canvas.Clip { 0, 0, 1, 1 }
-  for _ in 0..canvas.INSTANCES - 2 { canvas.rect batch clip 2 0 1 1 0x3C003C0000000000 0 }
-  canvas.image batch clip 1 0 3 1 texel red 0
-  canvas.image batch clip 4 0 1 1 texel blue 0
+  var none = arr 1 canvas.Round
+  canvas.begin g renderer batch canvas.Screen { f32 w, f32 h, 1 } none[0..0]
+  let clip = canvas.clipto (canvas.clipto canvas.Clip { 0, 0, f32 w, f32 h, 0 } 1 0 6 1) 2 0 4 1
+  let texel = canvas.Source { 0, 0, 1, 1 }
+  for _ in 0..canvas.INSTANCES - 2 {
+    canvas.box batch clip canvas.Box { x = 2, w = 1, h = 1 } 0x3C003C0000000000 0
+  }
+  canvas.image batch clip canvas.Box { x = 1, w = 3, h = 1 } texel red 0
+  canvas.image batch clip canvas.Box { x = 4, w = 1, h = 1 } texel blue 0
   canvas.part g renderer batch red view
-  canvas.rect batch clip 3 0 1 1 0x380000003C000000 0
-  canvas.image batch clip 5 0 3 1 texel red 0
+  canvas.box batch clip canvas.Box { x = 3, w = 1, h = 1 } 0x380000003C000000 0
+  canvas.image batch clip canvas.Box { x = 5, w = 3, h = 1 } texel red 0
   canvas.part g renderer batch red view
   let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 64, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let enc = wgpu.device.createcommandencoder g renderer.device
@@ -63,7 +67,7 @@ fn draw g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Te
 -- At 1x, ink covers (.5,22.5)..(4.5,26.5). At 1.5x it covers
 -- (17.25,33.75)..(23.25,39.75). Alpha equals overlap width times height.
 fn magnifier g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
-  use std.wgpu std.outline std.canvas std.wgpu.texture
+  use std.outline std.wgpu std.canvas std.wgpu.texture
   var path = std.ui.vector.magnifier ()
   var bytes = arr 4096 byte
   let prepared = try outline.prepare path bytes 0
@@ -88,19 +92,19 @@ fn magnifier g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   let extent = wgpu.Extent3D { 96, 64, 1 }
   let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   let view = texture.createview g target
-  let clip = canvas.Clip { 0, 0, 96, 64 }
-  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
-  canvas.contour batch clip 0 0 16 16 0x3C00000000003C00 resource.group 0
-  canvas.contour batch clip 32 0 64 64 0x3C0000003C000000 resource.group 0
-  canvas.contour batch clip 16 0 16 16 0x3C00000000003C00 second.group 0
-  canvas.contour batch clip 0 22 5 5 0x3C003C003C003C00 shape.group 0
-  let strip = canvas.Clip { 0, 44, 8, 49 }
-  let origin = 0 - 3000000000
-  canvas.contour batch strip origin 44 4000000000 5 0x3C003C003C003C00 shape.group 0
+  let clip = canvas.Clip { 0, 0, 96, 64, 0 }
+  var none = arr 1 canvas.Round
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } none[0..0]
+  canvas.contour batch clip 0 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 resource.group 0
+  canvas.contour batch clip 32 0 outline.Bounds { 0, 0, 64, 64 } 0x3C0000003C000000 resource.group 0
+  canvas.contour batch clip 16 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 second.group 0
+  canvas.contour batch clip 0 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0
+  let strip = canvas.Clip { 0, 44, 8, 49, 0 }
+  canvas.contour batch strip (-12000000) 44 outline.Bounds { 0, 0, 16000000, 5 } 0x3C003C003C003C00 shape.group 0
   canvas.part g renderer batch resource.group view
-  canvas.begin g renderer batch canvas.Screen { 96, 64, 3, 0 }
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1.5 } none[0..0]
   batch.cleared = true
-  canvas.contour batch clip 11 22 5 5 0x3C003C003C003C00 shape.group 0
+  canvas.contour batch clip 11 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0
   canvas.part g renderer batch shape.group view
   let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var pixels = arr 49152 byte
@@ -195,9 +199,10 @@ fn sample pixels str, start int, size int, channel u64 = {
 -- 1-(1-d)*(1-d)/2. Each row compares whole, split, and densely split edges and their mirrors.
 fn diagonals g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu.TextureView = {
   use std.canvas std.wgpu
-  let clip = canvas.Clip { 0, 0, 96, 64 }
+  let clip = canvas.Clip { 0, 0, 96, 64, 0 }
   var shapes = arr 18 canvas.Texture
-  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
+  var none = arr 1 canvas.Round
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } none[0..0]
   for row in 0..3 {
     let d = f32 (row + 1) * 0.25
     let mid = (8 + d) * 0.5
@@ -225,7 +230,7 @@ fn diagonals g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu
       assert prepared.bounds.w == 10 && prepared.bounds.h == 10
       let i = 6 * row + col
       shapes[i] = canvas.picture g renderer 256 1 wgpu.FORMAT_RGBA8UNORM data
-      canvas.contour batch clip (10 * col) (10 * row) 10 10 0x3C003C003C003C00 shapes[i].group 0
+      canvas.contour batch clip (f32 (10 * col)) (f32 (10 * row)) outline.Bounds { 0, 0, 10, 10 } 0x3C003C003C003C00 shapes[i].group 0
     }
   }
   canvas.part g renderer batch shapes[0].group view
@@ -298,9 +303,10 @@ fn arc path ref std.outline.Path, b std.outline.Point, c std.outline.Point, subd
 
 fn bows g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu.TextureView = {
   use std.canvas std.wgpu
-  let clip = canvas.Clip { 0, 0, 96, 64 }
+  let clip = canvas.Clip { 0, 0, 96, 64, 0 }
   var shapes = arr 14 canvas.Texture
-  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
+  var none = arr 1 canvas.Round
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } none[0..0]
   for row in 0..7 {
     let edges = bow row
     for col in 0..2 {
@@ -317,7 +323,7 @@ fn bows g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu.Text
       if row == 0 && col == 0 then markformat data
       let i = 2 * row + col
       shapes[i] = canvas.picture g renderer 256 1 wgpu.FORMAT_RGBA8UNORM data
-      canvas.contour batch clip (5 * col) (5 * row) 5 5 0x3C003C003C003C00 shapes[i].group 0
+      canvas.contour batch clip (f32 (5 * col)) (f32 (5 * row)) outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shapes[i].group 0
     }
   }
   canvas.part g renderer batch shapes[0].group view
@@ -413,14 +419,15 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   let view = wgpu.texture.createview g target
   let batch = ref gpu.batch
-  canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
-  var row = scene.host.Placed { tree = scene.host.TreeNode { node = scene.Node { kind = scene.GlyphRun } }, clip = canvas.Clip { 0, 0, 96, 64 } }
-  row.tree.node = scene.Node { kind = scene.GlyphRun, w = 32, h = 64, textsize = u32 scene.PLACEMENT, srcw = 14, srch = u32 (variation.coord 550 + variation.ONE), color = 0x3C003C003C003C00 }
+  var none = arr 1 canvas.Round
+  canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 1 } none[0..0]
+  var row = scene.host.Placed { tree = scene.host.TreeNode { node = scene.Node { kind = scene.GlyphRun } }, clip = canvas.Clip { 0, 0, 96, 64, 0 } }
+  row.tree.node = scene.Node { kind = scene.GlyphRun, w = 32, h = 64, textsize = u32 scene.PLACEMENT, em = 14, weight = u32 (variation.coord 550 + variation.ONE), color = 0x3C003C003C003C00 }
   let id = try text.truetype.glyph text.inter.FONT text.face 65
   store row.tree.text 0 scene.Placement { u32 id, 0, 32 * 64 }
   glyphs.draw g row 0 view
   row.x = 16
-  row.tree.node.srcw = 28
+  row.tree.node.em = 28
   glyphs.draw g row 0 view
   assert batch.count == 2 && batch.groups[0].id != 0 && batch.groups[0].id == batch.groups[1].id
   let first = batch.groups[0].id
@@ -428,11 +435,11 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   glyphs.draw g row 0 view
   assert batch.count == 2
   row.x = 44
-  row.tree.node.srch = 0
+  row.tree.node.weight = 0
   glyphs.draw g row 0 view
   assert batch.count == 3 && batch.groups[2].id != first
   row.x = 68
-  row.tree.node.srch = u32 (variation.ONE * 2)
+  row.tree.node.weight = u32 (variation.ONE * 2)
   glyphs.draw g row 0 view
   assert batch.cleared && batch.count == 1
   canvas.part g gpu.scene.renderer batch batch.groups[0] view
@@ -450,13 +457,13 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   }
   assert counts[0] > 0 && counts[1] > 2 * counts[0] && counts[2] > 0 && counts[3] > counts[2]
   print "canvas: weight 550 at 14 and 28 reused group " first ", covered pixels " counts[0] " " counts[1] "; weights 100 and 900: " counts[2] " " counts[3] "\n"
-  row.tree.node.srcw = 14
+  row.tree.node.em = 14
   for frame in 0..3 {
-    canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
-    row.tree.node.srch = u32 (variation.coord (400 + frame * 100) + variation.ONE)
+    canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 1 } none[0..0]
+    row.tree.node.weight = u32 (variation.coord (400 + frame * 100) + variation.ONE)
     for j in 0..26 {
       let letter = try text.truetype.glyph text.inter.FONT text.face (u32 (65 + j))
-      row.x = 3 * j
+      row.x = f32 (3 * j)
       store row.tree.text 0 scene.Placement { u32 letter, 0, 32 * 64 }
       glyphs.draw g row 0 view
     }
@@ -464,4 +471,243 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
     canvas.part g gpu.scene.renderer batch batch.groups[0] view
   }
   print "canvas: A-Z at weights 400, 500 and 600 each fit in one submission\n"
+}
+
+-- ---- Boxes ----
+
+-- A box's corners in pixels: its rectangle and four radii, each cut to
+-- half its shorter side, as the shader cuts them.
+type Shape = rec
+  x0 float,
+  y0 float,
+  x1 float,
+  y1 float,
+  radii arr 4 float
+
+fn root v float -> float = {
+  if v <= 0 then return 0
+  var r = if v > 1 then v else 1
+  for _ in 0..40 { r = (r + v / r) / 2 }
+  r
+}
+
+-- A box of b's units as a shape in pixels at scale.
+fn shape b std.canvas.Box, scale float -> Shape = {
+  var s = Shape { float b.x * scale, float b.y * scale, float (b.x + b.w) * scale, float (b.y + b.h) * scale, arr 4 float }
+  let most = (if s.x1 - s.x0 < s.y1 - s.y0 then s.x1 - s.x0 else s.y1 - s.y0) / 2
+  for i in 0..4 {
+    let r = float b.radii[i] * scale
+    s.radii[i] = if r < most then r else most
+  }
+  s
+}
+
+-- Where the shape's top and bottom edges are at x, which is inside it.
+fn edges s ref Shape, x float -> float, float = {
+  var top = s.y0
+  var bottom = s.y1
+  let left = x - s.x0
+  let right = s.x1 - x
+  if left < s.radii[0] then top = s.y0 + s.radii[0] - root (s.radii[0] * s.radii[0] - (s.radii[0] - left) * (s.radii[0] - left))
+  if right < s.radii[1] then top = s.y0 + s.radii[1] - root (s.radii[1] * s.radii[1] - (s.radii[1] - right) * (s.radii[1] - right))
+  if right < s.radii[2] then bottom = s.y1 - s.radii[2] + root (s.radii[2] * s.radii[2] - (s.radii[2] - right) * (s.radii[2] - right))
+  if left < s.radii[3] then bottom = s.y1 - s.radii[3] + root (s.radii[3] * s.radii[3] - (s.radii[3] - left) * (s.radii[3] - left))
+  top, bottom
+}
+
+-- How much of the pixel at px, py the shape covers: its area there, by
+-- 256 slices across the part of the pixel between the shape's sides.
+fn area s ref Shape, px int, py int -> float = {
+  let lo = if float px > s.x0 then float px else s.x0
+  let hi = if float (px + 1) < s.x1 then float (px + 1) else s.x1
+  if hi <= lo || float (py + 1) <= s.y0 || float py >= s.y1 then return 0
+  var sum = float 0
+  for k in 0..256 {
+    let top, bottom = edges s (lo + (hi - lo) * (float k + 0.5) / 256)
+    let a = if top > float py then top else float py
+    let b = if bottom < float (py + 1) then bottom else float (py + 1)
+    if b > a then sum = sum + (b - a)
+  }
+  sum * (hi - lo) / 256
+}
+
+-- A binary16 as a number.
+fn half bits u32 -> float = {
+  let e = bits >> 10 & 31
+  let m = float (bits & 1023)
+  if e == 0 then m / 16777216 else (1024 + m) / float (u32 1 << 25 - e)
+}
+
+fn alphaat pixels str, x int, y int -> float = half (u32 (load u16 pixels (768 * y + x * 8 + 6)))
+
+const WHITE u64 = 0x3C003C003C003C00
+
+-- b less its border: the box the border's inner edge is, its corners'
+-- radii less by the border's width, as the shader draws it.
+fn inset b std.canvas.Box -> std.canvas.Box = {
+  var less = std.canvas.Box { x = b.x + b.borderw, y = b.y + b.borderw, w = b.w - 2 * b.borderw, h = b.h - 2 * b.borderw }
+  for i in 0..4 { less.radii[i] = if b.radii[i] > b.borderw then b.radii[i] - b.borderw else 0 }
+  less
+}
+
+-- The largest difference, over the target's pixels, between what is drawn
+-- at scale and the area of each pixel it covers: a white box b, or of a
+-- box with a border its white border alone, and inside the rounded clip
+-- cut when that has a width, the part of each pixel that both cover.
+fn worst g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, view std.wgpu.TextureView, buf std.wgpu.Buffer, none std.wgpu.BindGroup, b std.canvas.Box, cut std.canvas.Round, scale f32 -> float = {
+  use std.canvas
+  var pixels = arr 49152 byte
+  var rounds = arr 1 canvas.Round
+  rounds[0] = cut
+  let clipped = cut.x1 > cut.x0
+  let framed = b.borderw > 0
+  var drawn = b
+  if framed then drawn.border = WHITE
+  canvas.begin g renderer batch canvas.Screen { 96, 64, scale } rounds[0..(if clipped then 1 else 0)]
+  canvas.box batch canvas.Clip { 0, 0, 96, 64, (if clipped then 1 else 0) } drawn (if framed then 0 else WHITE) 0
+  canvas.part g renderer batch none view
+  snapshot g renderer target buf pixels
+  var outer = shape b (float scale)
+  var inner = shape (inset b) (float scale)
+  var hole = shape canvas.Box { x = cut.x0, y = cut.y0, w = cut.x1 - cut.x0, h = cut.y1 - cut.y0, radii = cut.radii } (float scale)
+  var most = float 0
+  for y in 0..64 {
+    for x in 0..96 {
+      var want = area outer x y
+      if framed then want = want - area inner x y
+      if clipped then want = want * area hole x y
+      let d = alphaat pixels x y - want
+      if d > most then most = d
+      if -d > most then most = -d
+    }
+  }
+  most
+}
+
+-- Boxes drawn by the pipeline's own coverage (docs/ui_plan.md 4, step 1).
+-- At each display scale, half a pixel to four to a unit, every pixel's
+-- alpha is within CORNER of the area of the pixel the shape covers: a
+-- square box between pixels, a disc, a box of four different radii, a
+-- box of radius 1 at 16 places between pixels, a round box smaller than
+-- a pixel, a border alone, and a rounded clip. A disc moved a tenth of
+-- a unit at a time moves by that each time. A border is a band inside
+-- the box's edge over its fill, a rounded clip cuts what is drawn
+-- inside it, and an image whose source is narrower than a texel reads
+-- that texel and not the one after it.
+const CORNER float = 0.001
+
+fn boxes g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
+  use std.canvas std.wgpu std.wgpu.texture
+  let extent = wgpu.Extent3D { 96, 64, 1 }
+  let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = texture.createview g target
+  let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
+  var texel = arr 8 byte
+  let none = canvas.picture g renderer 1 1 wgpu.FORMAT_RGBA16FLOAT texel
+  var corner = float 0
+  for halves in 1..9 {
+    let scale = f32 halves * 0.5
+    var shapes = arr 23 canvas.Box
+    var cuts = arr 23 canvas.Round
+    shapes[0] = canvas.Box { x = 1.3, y = 0.85, w = 9.45, h = 6.2 }
+    shapes[1] = canvas.Box { x = 0.95, y = 1.25, w = 6.7, h = 6.7 }
+    for i in 0..4 { shapes[1].radii[i] = 3.35 }
+    shapes[2] = canvas.Box { x = 9.4, y = 1.3, w = 11.2, h = 9.1 }
+    shapes[2].radii[0] = 1
+    shapes[2].radii[1] = 2.5
+    shapes[2].radii[2] = 4
+    shapes[3] = shapes[2]
+    shapes[3].x = 9.0625
+    shapes[3].y = 1.0625
+    for k in 0..16 {
+      shapes[4 + k] = canvas.Box { x = 1 + f32 k / 16, y = 1 + f32 (k * 5 % 16) / 16, w = 6, h = 6 }
+      for i in 0..4 { shapes[4 + k].radii[i] = 1 }
+    }
+    shapes[20] = canvas.Box { x = 3.3, y = 2.6, w = 0.6, h = 0.45 }
+    for i in 0..4 { shapes[20].radii[i] = 0.3 }
+    shapes[21] = shapes[3]
+    shapes[21].borderw = 1.25
+    shapes[22] = canvas.Box { x = 0, y = 0, w = 192, h = 128 }
+    cuts[22] = canvas.Round { 3.3, 2.4, 18, 12, arr 4 f32 }
+    cuts[22].radii[0] = 4
+    cuts[22].radii[1] = 1
+    cuts[22].radii[2] = 2.5
+    var most = arr 7 float
+    for c in 0..23 {
+      let d = worst g renderer target view buf none.group shapes[c] cuts[c] scale
+      let of = if c < 2 then c else if c < 4 then 2 else if c < 20 then 3 else c - 16
+      if d > most[of] then most[of] = d
+      if d > corner then corner = d
+    }
+    print "canvas: boxes at " halves " halves of a pixel to a unit: off the area by at most " (int (most[0] * 100000)) " (square), " (int (most[1] * 100000)) " (disc), " (int (most[2] * 100000)) " (four radii), " (int (most[3] * 100000)) " (radius 1 at 16 places), " (int (most[4] * 100000)) " (under a pixel), " (int (most[5] * 100000)) " (border), " (int (most[6] * 100000)) " (rounded clip) hundred-thousandths\n"
+  }
+  assert corner < CORNER
+  print "canvas: box coverage at 8 scales: within " (int (corner * 100000)) " hundred-thousandths of the area\n"
+  var pixels = arr 49152 byte
+  var cut = arr 1 canvas.Round
+  cut[0] = canvas.Round { 30, 2, 50, 22, arr 4 f32 }
+  for i in 0..4 { cut[0].radii[i] = 8 }
+  for halves in 1..5 {
+    let scale = f32 halves * 0.5
+    var last = float 0
+    for k in 0..21 {
+      var disc = canvas.Box { x = 10 + f32 k * 0.1, y = 4, w = 12, h = 12 }
+      for i in 0..4 { disc.radii[i] = 6 }
+      canvas.begin g renderer batch canvas.Screen { 96, 64, scale } cut[0..0]
+      canvas.box batch canvas.Clip { 0, 0, 96, 64, 0 } disc 0x3C003C003C003C00 0
+      canvas.part g renderer batch none.group view
+      snapshot g renderer target buf pixels
+      var sum = float 0
+      var moment = float 0
+      for y in 0..64 {
+        for x in 0..96 {
+          let a = alphaat pixels x y
+          sum = sum + a
+          moment = moment + a * (float x + 0.5)
+        }
+      }
+      let centre = moment / sum
+      let expected = (16 + float k * 0.1) * float scale
+      let step = centre - last
+      if centre - expected > 0.02 || expected - centre > 0.02 || k > 0 && (step < 0.05 * float scale || step > 0.15 * float scale) then {
+        print "canvas: the disc at step " k " of scale " halves "/2: centre " (int (centre * 1000)) ", expected " (int (expected * 1000)) " thousandths of a pixel\n"
+        panic "canvas: a disc that does not move by its tenth of a unit"
+      }
+      last = centre
+    }
+  }
+  print "canvas: a disc moved a tenth of a unit 20 times moved by it each time, at 4 scales\n"
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } cut
+  let all = canvas.Clip { 0, 0, 96, 64, 0 }
+  var framed = canvas.Box { x = 2, y = 2, w = 20, h = 10, border = 0x3C003C0000000000, borderw = 2 }
+  for i in 0..4 { framed.radii[i] = 3 }
+  canvas.box batch all framed 0x3C00000000003C00 0
+  var inside = all
+  inside.round = 1
+  canvas.box batch inside canvas.Box { x = 26, y = 0, w = 30, h = 30 } 0x3C003C003C003C00 0
+  canvas.part g renderer batch none.group view
+  snapshot g renderer target buf pixels
+  assert load u64 pixels (768 * 3 + 10 * 8) == 0x3C003C0000000000 && load u64 pixels (768 * 6 + 12 * 8) == 0x3C00000000003C00
+  assert load u64 pixels (768 * 10 + 3 * 8) == 0x3C003C0000000000 && load u64 pixels (768 * 12 + 12 * 8) == 0
+  assert load u64 pixels (768 * 2 + 30 * 8) == 0 && load u64 pixels (768 * 12 + 40 * 8) == 0x3C003C003C003C00
+  assert load u64 pixels (768 * 12 + 28 * 8) == 0 && load u64 pixels (768 * 21 + 49 * 8) == 0
+  print "canvas: a border inside a box's edge over its fill, and a rounded clip, passed\n"
+  var strip = arr 96 byte
+  store strip 80 WHITE
+  let atlas = canvas.picture g renderer 12 1 wgpu.FORMAT_RGBA16FLOAT strip
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } cut[0..0]
+  canvas.image batch all canvas.Box { x = 2, y = 2, w = 4, h = 4 } canvas.Source { 10.99995, 0, 0.00004, 1 } atlas.group 0
+  canvas.part g renderer batch none.group view
+  snapshot g renderer target buf pixels
+  assert load u64 pixels (768 * 4 + 4 * 8) == WHITE
+  print "canvas: a source narrower than a texel read that texel, not the next\n"
+  wgpu.bindgroup.release g atlas.group
+  wgpu.textureview.release g atlas.view
+  texture.release g atlas.texture
+  wgpu.bindgroup.release g none.group
+  wgpu.textureview.release g none.view
+  texture.release g none.texture
+  wgpu.buffer.release g buf
+  wgpu.textureview.release g view
+  texture.release g target
 }

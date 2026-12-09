@@ -36,6 +36,14 @@ const DARKGREY u64 = 0x3C00283D283D283D
 -- The top bar's height.
 const TOPBAR int = 40
 
+-- The design's corners: a row's and a button's, a card's and a cell's
+-- picture's, a bubble's and the composer's, and the composer's chip's.
+const ROUND int = 3
+
+const CARDROUND int = 6
+const BUBBLEROUND int = 16
+const CHIPROUND int = 12
+
 -- Rows, icons, a level of indent and what parts an icon from its text.
 const ROW int = 24
 
@@ -49,7 +57,7 @@ const GAP int = 8
 -- open, the caller closes it. Black when focused, grey when on the path.
 fn row k int, indent int, focused bool, onpath bool -> std.ui.Press = {
   use std.ui
-  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center }
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center, radius = ROUND }
   if indent > 0 then ui.box ui.Box { w = indent }
   if focused then ui.paint BLACK else if onpath then ui.paint PATH
   p
@@ -109,10 +117,8 @@ fn link k int, s str, color u64 -> bool = {
 -- black border a unit wide. True when clicked.
 fn button k int, s str, filled bool -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { h = ROW, pad = 1, color = BLACK }
-  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.Center, color = (if filled then BLACK else WHITE) }
+  let p = ui.press k ui.Box { row = true, h = ROW, padx = 8, across = ui.Center, color = (if filled then BLACK else WHITE), radius = ROUND, border = 1, bordercolor = BLACK }
   ui.text s (if filled then WHITE else BLACK)
-  ui.close ()
   ui.close ()
   p.clicked
 }
@@ -122,10 +128,8 @@ fn button k int, s str, filled bool -> bool = {
 -- clicked.
 fn darkbutton k int, s str, filled bool -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { h = ROW, pad = 1, color = WHITE }
-  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.Center, color = (if filled then WHITE else DARKGREY) }
+  let p = ui.press k ui.Box { row = true, h = ROW, padx = 8, across = ui.Center, color = (if filled then WHITE else DARKGREY), radius = ROUND, border = 1, bordercolor = WHITE }
   ui.text s (if filled then BLACK else WHITE)
-  ui.close ()
   ui.close ()
   p.clicked
 }
@@ -136,7 +140,7 @@ fn darkbutton k int, s str, filled bool -> bool = {
 fn bubble s str, mine bool, widest int = {
   use std.ui
   ui.open ui.Box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) }
-  ui.open ui.Box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY) }
+  ui.open ui.Box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY), radius = BUBBLEROUND }
   ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) panel.coord
   ui.close ()
   ui.close ()

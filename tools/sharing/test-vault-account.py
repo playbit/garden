@@ -111,10 +111,10 @@ def run(host):
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 scene = pong.garden("tree", a).stdout
-                match = re.search(r'text at (\d+),(\d+).* visible .* "' + re.escape(text) + '"', scene)
+                match = re.search(r'text at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', scene)
                 if match:
                     if click:
-                        x, y = map(int, match.groups())
+                        x, y = (round(float(v)) for v in match.groups())
                         pong.garden("input", a, f"move {x + 3} {y + 4}", "down left", "up left")
                     return
                 time.sleep(.08)

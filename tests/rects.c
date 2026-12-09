@@ -1,11 +1,11 @@
 /* tests/rects: the smallest client of the compositor (docs/m4.md 6). A
- * background, three rects, one of them half transparent over another, a
- * clipping group with a rect that it cuts, and two images: a disc drawn
- * at its size and three times it, a megabyte of gradient drawn at half
- * its side; then a present and a wait for the frame that shows it. Then
- * every refusal of docs/m4.md 7 acceptance 7 that a record or a resource
- * can earn, each answered and the client alive after it. Run beside the
- * compositor:
+ * background, three boxes, one of them half transparent over another, a
+ * clipping group with a box that it cuts, and two images, boxes with an
+ * image paint: a disc drawn at its size and three times it, a megabyte of
+ * gradient drawn at half its side; then a present and a wait for the
+ * frame that shows it. Then every refusal of docs/m4.md 7 acceptance 7
+ * that a record or a resource can earn, each answered and the client
+ * alive after it. Run beside the compositor:
  *   ./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin
  * _build/apps/gpu.bin
  * Two of them side by side are the tiling, and the second's images are
@@ -61,29 +61,28 @@ static void put(const struct scene_node* n, const char* what) {
     }
 }
 
-static void rect(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t color) {
+static void box(uint32_t id, uint32_t parent, float x, float y, float w, float h, uint64_t color) {
     struct scene_node n;
-    node(&n, id, parent, SCENE_NODE_RECT);
+    node(&n, id, parent, SCENE_NODE_BOX);
     n.x = x;
     n.y = y;
     n.w = w;
     n.h = h;
     n.color = color;
-    put(&n, "a rect");
+    put(&n, "a box");
 }
 
-/* An image node of the whole resource, drawn at w x h. */
-static void image(
-    uint32_t id, int32_t x, int32_t y, uint32_t w, uint32_t h, const struct scene_resource* r) {
+/* A box painted with the whole of an image resource, drawn at w x h. */
+static void image(uint32_t id, float x, float y, float w, float h, const struct scene_resource* r) {
     struct scene_node n;
-    node(&n, id, 0, SCENE_NODE_IMAGE);
+    node(&n, id, 0, SCENE_NODE_BOX);
     n.x = x;
     n.y = y;
     n.w = w;
     n.h = h;
-    n.src_w = r->w;
-    n.src_h = r->h;
+    n.paint = SCENE_PAINT_IMAGE;
+    n.source[2] = (float)r->w;
+    n.source[3] = (float)r->h;
     memcpy(n.resource, r->hash, sizeof n.resource);
     put(&n, "an image");
 }
@@ -208,25 +207,39 @@ static void expect_resource_refusal(
 
 static void refusals(const struct scene_resource* disc) {
     struct scene_node n;
-    node(&n, 0, 0, SCENE_NODE_RECT);
+    node(&n, 0, 0, SCENE_NODE_BOX);
     expect_refusal("id 0", &n, SCENE_REASON_ID);
-    node(&n, SCENE_NODE_MAX + 1, 0, SCENE_NODE_RECT);
+    node(&n, SCENE_NODE_MAX + 1, 0, SCENE_NODE_BOX);
     expect_refusal("an id past the table", &n, SCENE_REASON_ID);
     node(&n, 6, 6, SCENE_NODE_GROUP);
     expect_refusal("a parent that is the node itself", &n, SCENE_REASON_PARENT);
     node(&n, 7, 0, 9);
     expect_refusal("an unknown kind", &n, SCENE_REASON_KIND);
-    node(&n, 7, 0, SCENE_NODE_RECT);
-    n.reserved = 1;
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.reserved[0] = 1;
     expect_refusal("a nonzero reserved node word", &n, SCENE_REASON_KIND);
-    node(&n, 8, 0, SCENE_NODE_IMAGE);
+    node(&n, 7, 0, SCENE_NODE_TEXT);
+    n.radii[0] = 4;
+    expect_refusal(
+        "a radius on a text node, a field its kind does not name", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.x = __builtin_nanf("");
     n.w = 16;
     n.h = 16;
-    n.src_w = 16;
-    n.src_h = 16;
+    expect_refusal("a position that is not a number", &n, SCENE_REASON_NUMBER);
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.w = -16;
+    n.h = 16;
+    expect_refusal("a negative width", &n, SCENE_REASON_NUMBER);
+    node(&n, 8, 0, SCENE_NODE_BOX);
+    n.w = 16;
+    n.h = 16;
+    n.paint = SCENE_PAINT_IMAGE;
+    n.source[2] = 16;
+    n.source[3] = 16;
     n.resource[0] = 1;
     expect_refusal("a hash nobody sent", &n, SCENE_REASON_RESOURCE);
-    node(&n, 8, 0, SCENE_NODE_RECT);
+    node(&n, 8, 0, SCENE_NODE_BOX);
     n.color = 0x3C0000007C000000ULL;
     expect_refusal("a non-finite green channel", &n, SCENE_REASON_COLOR);
     /* A chain of SCENE_DEPTH_MAX groups is the deepest tree allowed; one more is refused. */
@@ -267,19 +280,21 @@ static void refusals(const struct scene_resource* disc) {
     font.size = sizeof font_image;
     memset(font_image, 0xff, sizeof font_image);
     resource_put(&font, font_image, "a font of two cells");
-    node(&n, 13, 0, SCENE_NODE_IMAGE);
+    node(&n, 13, 0, SCENE_NODE_BOX);
     n.w = 16;
     n.h = 16;
-    n.src_w = 16;
-    n.src_h = 16;
+    n.paint = SCENE_PAINT_IMAGE;
+    n.source[2] = 16;
+    n.source[3] = 16;
     memcpy(n.resource, font.hash, sizeof n.resource);
     expect_refusal("a font where an image is wanted", &n, SCENE_REASON_RESOURCE);
-    node(&n, 14, 0, SCENE_NODE_IMAGE);
+    node(&n, 14, 0, SCENE_NODE_BOX);
     n.w = 64;
     n.h = 64;
-    n.src_x = 32;
-    n.src_w = 64;
-    n.src_h = 64;
+    n.paint = SCENE_PAINT_IMAGE;
+    n.source[0] = 32;
+    n.source[2] = 64;
+    n.source[3] = 64;
     memcpy(n.resource, disc->hash, sizeof n.resource);
     expect_refusal("a source rectangle outside the image", &n, SCENE_REASON_SOURCE);
     /* A resource whose bytes do not hash to its name, and one whose header lies. */
@@ -338,17 +353,17 @@ void cell_main(const struct sys_boot_info* boot) {
     big.h = BIG;
     big.size = sizeof big_image;
     resource_put(&big, big_image, "the gradient");
-    rect(1, 0, 0, 0, info.w, info.h, 0x3C00236523652365ULL); /* the background */
-    rect(2, 0, 40, 40, 200, 120, 0x3C002C0A2CC238FAULL);
-    rect(3, 0, 120, 100, 200, 120, 0x38043C003C003C00ULL); /* half transparent, over the red */
-    struct scene_node g;                                   /* a clip: the rect inside is cut */
+    box(1, 0, 0, 0, (float)info.w, (float)info.h, 0x3C00236523652365ULL); /* the background */
+    box(2, 0, 40, 40, 200, 120, 0x3C002C0A2CC238FAULL);
+    box(3, 0, 120, 100, 200, 120, 0x38043C003C003C00ULL); /* half transparent, over the red */
+    struct scene_node g;                                  /* a clip: the box inside is cut */
     node(&g, 4, 0, SCENE_NODE_GROUP);
     g.x = 400;
     g.y = 40;
     g.w = 100;
     g.h = 100;
     put(&g, "the group");
-    rect(5, 4, 50, 50, 100, 100, 0x3C002E7F39C73196ULL);
+    box(5, 4, 50, 50, 100, 100, 0x3C002E7F39C73196ULL);
     image(10, 40, 300, DISC, DISC, &disc);          /* at its size */
     image(11, 160, 300, 3 * DISC, 3 * DISC, &disc); /* three times it */
     image(12, 40, 520, BIG / 2, BIG / 2, &big);     /* half its side, over the background */

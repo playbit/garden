@@ -107,14 +107,14 @@ def exercise(private, name, direct, mode):
             if error.output.strip() == "garden: sv refused: -5":
                 return []
             raise
-        return re.findall(rf'cell/{cell}/node/\d+ text at .*?visible (\d+),(\d+) \d+x\d+ .*?"{word}"',
+        return re.findall(rf'cell/{cell}/node/\d+ text at .*?visible (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) \S+ .*?"{word}"',
                           tree)
 
     def show_demo(home, client):
         # The initial cell list selects no client. Use Home's Running row
         # on both desktops to embed the app and drive its display clock.
         x, y = wait(lambda: visible_text(home, "uidemo"), "Home's UI demo row")[0]
-        cli("input", f"move {int(x)+2} {int(y)+2}", "down left", "up left")
+        cli("input", f"move {round(float(x))+2} {round(float(y))+2}", "down left", "up left")
         return wait(lambda: visible_text(client, "apps"), "UI demo sidebar")
 
     owner = str(private.relative_to(ROOT) / ("home.bin" if direct else "compositor.bin"))
@@ -180,7 +180,7 @@ def exercise(private, name, direct, mode):
         rows = show_demo(after[home][0], client)
         wait(lambda: logs().count("uidemo: on screen") >= 2, "replacement client frame")
         x, y = rows[0]
-        cli("input", f"move {int(x)+2} {int(y)+2}", "down left", "up left")
+        cli("input", f"move {round(float(x))+2} {round(float(y))+2}", "down left", "up left")
         wait(lambda: len(visible_text(client, "apps")) == 2, "client's changed heading")
         print(f"Display slot {slot}, object {device} returned to init {before[init]}; "
               f"{app} {before[app]} -> {after[app]} accepted input; witness {after[peer]} "

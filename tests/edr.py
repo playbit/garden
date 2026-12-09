@@ -3,11 +3,13 @@
 From the repository root after gmake:
     _build/garden boot -n edr offscreen=1 incognito=1 frames=2 compositor=0 gateway=1 gpu=2 \
         _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/tests/edr.g.bin
-After the compositor reports its first pictured frame in _build/edr.console:
+After the compositor reports its second pictured frame in _build/edr.console:
     _build/garden shot -n edr 0 0 3 3 -f /tmp/probes.tif
     _build/garden shot -n edr 0 0 3 3 -f /tmp/probes.png
-    python3 tests/edr.py /tmp/probes.tif /tmp/probes.png _build/frames/1.png
+    python3 tests/edr.py /tmp/probes.tif /tmp/probes.png _build/frames/2.png
     _build/garden halt -n edr
+The Display's first frame is drawn empty when the gateway's tree object
+arrives, before the client's present: the second holds the probes.
 A whole-display capture with the same origin works too.
 For the cross-client resource probe, append a second edr.g.bin to the boot
 command. Once both cells have drawn, save a full-scene TIFF and run:

@@ -76,7 +76,9 @@
 -- share by weight of what the parent has left along its axis, or all of
 -- its inside across it); pad on every side, padx and pady added to it;
 -- gap between children; along and across, Start, Center or End; color,
--- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; clip; scroll, along the box's
+-- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; radius, its
+-- corners', in units; border and bordercolor, a band that wide inside its
+-- edge, over its colour; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
 -- content grows, unless the wheel moved it away: a conversation.
@@ -187,8 +189,9 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- left out is zero: a column that hugs its content, no padding, no gap,
 -- its children at the start, no colour. pad pads every side, padx and
 -- pady add to it on the left and right and on the top and bottom. A box
--- with a colour is a RECT; a box that clips or scrolls holds its children
--- in a GROUP, which a scroll box scrolls along its axis by the wheel.
+-- with a colour or a border is a BOX node, its corners radius round; a
+-- box that clips or scrolls holds its children in a GROUP, which a
+-- scroll box scrolls along its axis by the wheel.
 type Box = rec
   row bool,
   w int,
@@ -200,6 +203,9 @@ type Box = rec
   along Alignment,
   across Alignment,
   color u64,
+  radius int,
+  border int,
+  bordercolor u64,
   clip bool,
   scroll bool,
   tail bool,
@@ -482,7 +488,8 @@ fn icon i icons.Icon, white bool = {
 
 -- A box with no children that shows the picture of the client of cell c,
 -- in grey at half its brightness when dim: a CELL node at the box's place and
--- size (cell/scene.h, SCENE_NODE_CELL), which only a home may put, one a
+-- size, its corners the box's radius round (cell/scene.h, SCENE_NODE_CELL),
+-- which only a home may put, one a
 -- cell, and which the compositor draws that client's tree in, telling the
 -- client the box's size as its tile's. Its node is known by the cell, not
 -- by its place, so that a picture that moves elsewhere in a description
@@ -508,7 +515,7 @@ fn givekeys w ref Window, c u32 = {
 -- The keys back to the home.
 fn takekeys w ref Window = givekeys w scene.KEYS_HOME
 
--- A pressable box with key k: its RECT takes the pointer, so a press on
+-- A pressable box with key k: its BOX takes the pointer, so a press on
 -- anything in it is its own. What it returns is what happened to it since
 -- the last description, one click at a time (Press).
 fn press k int, b Box -> Press = {
@@ -979,7 +986,14 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   true
 }
 
-fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell && (a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource)
+fn same a scene.Node, b scene.Node -> bool = {
+  if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
+  if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags then return false
+  if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
+  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.cell != b.cell then return false
+  for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
+  a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
+}
 
 fn sametext i int, bytes str -> bool = {
   for k in 0..bytes.len { if senttext[(i - 1) * 256 + k] != bytes[k] then return false }
@@ -1059,10 +1073,11 @@ fn kept j int, p int -> int = {
   if sent[id].shown && int sent[id].n.parent == p then int sent[id].n.order else 0
 }
 
--- Element i's nodes: a box's RECT when it has a colour or is pressable,
--- and its GROUP when it clips or scrolls, which its children go under;
--- a text's TEXT nodes, one a line, at most 256 bytes each, and its caret;
--- an icon's IMAGE. Each under the nearest group of an ancestor, placed
+-- Element i's nodes: a box's BOX when it has a colour or a border or is
+-- pressable, and its GROUP when it clips or scrolls, which its children
+-- go under; a text's TEXT nodes, one a line, at most 256 bytes each, and
+-- its caret; an icon's BOX, which its image fills. Each under the nearest
+-- group of an ancestor, placed
 -- from that group's origin, in the order of the calls.
 -- A node under d groups is d + 1 deep in the scene, which is at most
 -- std.scene.DEPTH_MAX deep: the compositor refuses a deeper one.
@@ -1089,13 +1104,17 @@ fn emit i int = {
     return
   }
   if kind == OutlineElement then {
-    let n = scene.Node { kind = scene.Outline, parent = parent, x = x, y = y, w = u32 els[i].w, h = u32 els[i].h, color = els[i].color, resource = els[i].resource }
+    let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
     queue (claim (mix me 1) me) n 0 0
     return
   }
   if kind == IconElement then {
     let icon = int (u32 els[i].icon)
-    let n = scene.Node { kind = scene.Image, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx icon), srcy = u32 (icons.srcy icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }
+    var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 icons.SIZE, h = f32 icons.SIZE, resource = iconname }
+    n.source[0] = f32 (icons.srcx icon)
+    n.source[1] = f32 (icons.srcy icon els[i].white)
+    n.source[2] = f32 icons.PX
+    n.source[3] = f32 icons.PX
     queue (claim (mix me 1) me) n 0 0
     return
   }
@@ -1107,15 +1126,21 @@ fn emit i int = {
     emittext i parent x y
     return
   }
-  let ww = u32 (max 0 els[i].w)
-  let hh = u32 (max 0 els[i].h)
-  if els[i].b.color != 0 || els[i].press then {
+  let ww = max 0 els[i].w
+  let hh = max 0 els[i].h
+  let radii = scene.round (f32 els[i].b.radius)
+  let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
+  if els[i].b.color != 0 || bordered || els[i].press then {
     let flags = if els[i].press then scene.NODE_INPUT else 0
-    let n = scene.Node { kind = scene.Rect, parent = parent, x = x, y = y, w = ww, h = hh, color = els[i].b.color, flags = flags }
+    var n = scene.Node { kind = scene.Box, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    if bordered then {
+      n.border = f32 els[i].b.border
+      n.bordercolor = els[i].b.bordercolor
+    }
     queue (claim (mix me 1) me) n 0 0
   }
   if els[i].shows then {
-    let n = scene.Node { kind = scene.Cell, parent = parent, x = x, y = y, w = ww, h = hh, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
+    let n = scene.Node { kind = scene.Cell, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
   if !els[i].b.clip && !els[i].b.scroll then return
@@ -1129,23 +1154,23 @@ fn emit i int = {
     return
   }
   els[i].depth = els[i].depth + 1
-  var n = scene.Node { kind = scene.Group, parent = parent, x = x, y = y, w = ww, h = hh }
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh }
   if els[i].b.scroll then {
     n.flags = scene.NODE_SCROLL
     let content = extent i
     let was = sent[int g]
     if els[i].b.row then {
-      n.srcw = u32 (max (int ww) content)
-      n.srch = hh
-      let lo = min 0 (int ww - content)
-      let atend = !was.shown || int was.n.scrollx <= int was.n.w - int was.n.srcw
-      n.scrollx = i32 (if els[i].b.tail && atend then lo else clamp (int was.n.scrollx) lo 0)
+      n.contentw = f32 (max ww content)
+      n.contenth = f32 hh
+      let lo = f32 (min 0 (ww - content))
+      let atend = !was.shown || was.n.scrollx <= was.n.w - was.n.contentw + ATEND
+      n.scrollx = if els[i].b.tail && atend then lo else clampf was.n.scrollx lo 0
     } else {
-      n.srcw = ww
-      n.srch = u32 (max (int hh) content)
-      let lo = min 0 (int hh - content)
-      let atend = !was.shown || int was.n.scrolly <= int was.n.h - int was.n.srch
-      n.scrolly = i32 (if els[i].b.tail && atend then lo else clamp (int was.n.scrolly) lo 0)
+      n.contentw = f32 ww
+      n.contenth = f32 (max hh content)
+      let lo = f32 (min 0 (hh - content))
+      let atend = !was.shown || was.n.scrolly <= was.n.h - was.n.contenth + ATEND
+      n.scrolly = if els[i].b.tail && atend then lo else clampf was.n.scrolly lo 0
     }
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
@@ -1159,6 +1184,14 @@ fn emit i int = {
 const SHOWN u64 = 0x53484F574E
 
 fn clamp v int, lo int, hi int -> int = if v < lo then lo else if v > hi then hi else v
+fn clampf v f32, lo f32, hi f32 -> f32 = if v < lo then lo else if v > hi then hi else v
+
+-- How near its end a scroll counts as at it, for a box that follows its
+-- tail: an eighth of a unit, under a pixel at every scale. A wheel moves
+-- by pixels, which are fractions of a unit at a scale that is not whole,
+-- and a scroll that came back to its end by them is there only to a
+-- binary32's rounding.
+const ATEND f32 = 0.125
 
 -- ---- Bringing into view ----
 
@@ -1194,19 +1227,19 @@ fn bring i int, n ref scene.Node = {
   if r != i then return
   let own = target == revealing
   if els[i].b.row then {
-    let lo = min 0 (int n.w - int n.srcw)
+    let lo = if n.w < n.contentw then n.w - n.contentw else f32 0
     let pad = if own then padw i else 0
-    n.scrollx = i32 (clamp (shown (els[target].x - els[i].x - pad) (els[target].w + 2 * pad) (int n.scrollx) (int n.w)) lo 0)
+    n.scrollx = clampf (shown (f32 (els[target].x - els[i].x - pad)) (f32 (els[target].w + 2 * pad)) n.scrollx n.w) lo 0
   } else {
-    let lo = min 0 (int n.h - int n.srch)
+    let lo = if n.h < n.contenth then n.h - n.contenth else f32 0
     let pad = if own then padh i else 0
-    n.scrolly = i32 (clamp (shown (els[target].y - els[i].y - pad) (els[target].h + 2 * pad) (int n.scrolly) (int n.h)) lo 0)
+    n.scrolly = clampf (shown (f32 (els[target].y - els[i].y - pad)) (f32 (els[target].h + 2 * pad)) n.scrolly n.h) lo 0
   }
 }
 
 -- The offset nearest to off, a box's content moved by it, that shows
 -- the span of size from pos whole in size view, or its start.
-fn shown pos int, size int, off int, view int -> int = {
+fn shown pos f32, size f32, off f32, view f32 -> f32 = {
   if pos + off < 0 || size > view then return -pos
   if pos + size + off > view then return view - pos - size
   off
@@ -1225,11 +1258,11 @@ fn cutparts i int -> int, int, bool = {
 fn emitcut i int, parent u32, x i32, y i32 = {
   let me = els[i].key
   let n, shift, ellipsis = cutparts i
-  let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
+  let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 shift), y = f32 y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
   if !ellipsis then return
   var dots = node
-  dots.x = x + i32 (n * std.text.departure.CELLW)
+  dots.x = f32 (x + i32 (n * std.text.departure.CELLW))
   queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3
 }
 
@@ -1259,7 +1292,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     var piece = 0
     while c < end {
       let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * departure.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
+      let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 ((c - s) * departure.CELLW)), y = f32 (top + i32 (line * lineheight)), color = els[i].color, resource = fontname }
       queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
@@ -1268,7 +1301,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     s = next
   }
   if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * departure.CELLW), y = y, w = 1, h = u32 departure.CELLH, color = els[i].color }
+    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 ((els[i].caret - 1) * departure.CELLW)), y = f32 y, w = 1, h = f32 departure.CELLH, color = els[i].color }
     queue (claim (mix me 3) me) n 0 0
   }
 }
@@ -1627,7 +1660,7 @@ fn handle m scene.Msg = {
   }
 }
 
--- A pointer message, on the RECT of a pressable: which one it is over,
+-- A pointer message, on the BOX of a pressable: which one it is over,
 -- and the button down and up on it, in order with the keys (Input), a
 -- click being a press and a release on it.
 -- Of a node that went since: the button is up all the same.
@@ -1650,10 +1683,10 @@ fn pointer p scene.Pointer = {
     changed = true
   } else if p.what == scene.PointerDown && left then {
     let before = inputn
-    enqueue Input { kind = PressInput, owner = owner, x = p.x + i32 (latin.scrolled owner) } 2
+    enqueue Input { kind = PressInput, owner = owner, x = i32 p.x + i32 (latin.scrolled owner) } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
-    let inside = p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h
+    let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h
     let clicked = down == owner && inside
     down = 0
     enqueue Input { kind = ReleaseInput, owner = (if clicked then owner else 0) } 1

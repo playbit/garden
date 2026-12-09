@@ -1,9 +1,9 @@
-/* tests/slide: motion in the compositor (docs/m4.md 6). A rect crosses the
+/* tests/slide: motion in the compositor (docs/m4.md 6). A box crosses the
  * tile in one second with ease-out, and a list of twenty lines scrolls up
  * inside a clipping group over two seconds. The client puts the two
  * records, presents once and then only reads frame messages, one per
  * frame of the motion, checking that their numbers are consecutive and
- * their times a period apart; then it puts the rect at its target without
+ * their times a period apart; then it puts the box at its target without
  * motion and presents, so that the frame's hash can be held against the
  * motion's last. With frames=<n> the dumps make every present late, so
  * the times are checked in a run without them:
@@ -15,7 +15,7 @@
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define LINES    20
-#define LINE_H   28  /* a line's pitch; the rect is 24 */
+#define LINE_H   28  /* a line's pitch; the box is 24 */
 #define LIST_H   200 /* the group's clip */
 #define MOVER_W  120
 #define MOVER_H  80
@@ -59,10 +59,9 @@ static void put(const struct scene_node* n) {
     }
 }
 
-static void rect(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t color) {
+static void box(uint32_t id, uint32_t parent, float x, float y, float w, float h, uint64_t color) {
     struct scene_node n;
-    node(&n, id, parent, SCENE_NODE_RECT);
+    node(&n, id, parent, SCENE_NODE_BOX);
     n.x = x;
     n.y = y;
     n.w = w;
@@ -87,9 +86,9 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
-    uint32_t list_w = info.w - 80;
-    rect(1, 0, 0, 0, info.w, info.h, 0x3C00236523652365ULL);    /* the background */
-    rect(2, 0, 0, 40, MOVER_W, MOVER_H, 0x3C002D6E35D53967ULL); /* the mover, at the left */
+    float list_w = (float)(info.w - 80);
+    box(1, 0, 0, 0, (float)info.w, (float)info.h, 0x3C00236523652365ULL); /* the background */
+    box(2, 0, 0, 40, MOVER_W, MOVER_H, 0x3C002D6E35D53967ULL); /* the mover, at the left */
     struct scene_node g; /* the list: a clipping group, its lines below its edge */
     node(&g, 3, 0, SCENE_NODE_GROUP);
     g.flags = SCENE_NODE_SCROLL; /* the wheel scrolls it too (docs/m5.md 4) */
@@ -97,16 +96,15 @@ void cell_main(const struct sys_boot_info* boot) {
     g.y = 160;
     g.w = list_w;
     g.h = LIST_H;
-    g.src_w = list_w;
-    g.src_h = LINES * LINE_H;
+    g.content_w = list_w;
+    g.content_h = LINES * LINE_H;
     put(&g);
     const uint8_t* font = cell_font();
     for (uint32_t i = 0; i < LINES; i++) {
-        rect(
-            10 + i,
+        box(10 + i,
             3,
             0,
-            (int32_t)(i * LINE_H),
+            (float)(i * LINE_H),
             list_w,
             24,
             i % 2 == 0 ? 0x3C0035452F592C07ULL : 0x3C0037F632CD304EULL);
@@ -116,7 +114,7 @@ void cell_main(const struct sys_boot_info* boot) {
         } line;
         node(&line.n, 40 + i, 3, SCENE_NODE_TEXT);
         line.n.x = 8;
-        line.n.y = (int32_t)(i * LINE_H + 4);
+        line.n.y = (float)(i * LINE_H + 4);
         line.n.color = 0x3C003C003C003C00ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         memcpy(line.text, "Line ", 5);
@@ -133,20 +131,18 @@ void cell_main(const struct sys_boot_info* boot) {
     /* The two motions: the mover to the right edge in a second, easing
      * out; the list up by what does not fit, over two seconds. */
     struct scene_node m;
-    node(&m, 2, 0, SCENE_NODE_RECT);
-    m.x = (int32_t)(info.w - MOVER_W);
+    node(&m, 2, 0, SCENE_NODE_BOX);
+    m.x = (float)(info.w - MOVER_W);
     m.y = 40;
     m.w = MOVER_W;
     m.h = MOVER_H;
     m.color = 0x3C002D6E35D53967ULL;
-    m.flags = SCENE_NODE_ANIMATE;
+    m.curve = SCENE_CURVE_EASE_OUT;
     m.duration_ms = 1000;
-    m.easing = SCENE_EASE_OUT;
     put(&m);
-    g.flags = SCENE_NODE_ANIMATE | SCENE_NODE_SCROLL;
+    g.curve = SCENE_CURVE_LINEAR;
     g.duration_ms = 2000;
-    g.easing = SCENE_EASE_LINEAR;
-    g.scroll_y = -(int32_t)(LINES * LINE_H - LIST_H);
+    g.scroll_y = -(float)(LINES * LINE_H - LIST_H);
     put(&g);
     if (cell_present() != 0) {
         fail("PRESENT");
@@ -199,9 +195,8 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(off);
     SAY(" off the period by more than 2 ms\n");
     /* The mover put at its target without motion: the same frame as the last. */
-    m.flags = 0;
+    m.curve = SCENE_CURVE_NONE;
     m.duration_ms = 0;
-    m.easing = 0;
     put(&m);
     uint64_t rest = present_and_wait();
     SAY("slide: the mover at its target without motion, frame ");

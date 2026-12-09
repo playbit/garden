@@ -55,9 +55,8 @@ sidebar goes first, and the panel only once the sidebar is gone, and a
 toggle does nothing while the window has no room for its side. While
 the panel is not shown the keys are the browser's; a character typed
 brings back a panel its toggle collapsed, and is dropped where the
-window has no room for one. Corners are square and all text
-is the kit's one font (section 5): the compositor draws no round corner
-and no other face.
+window has no room for one. All text is the kit's one font (section 5):
+the compositor draws no other face.
 
 - **The top bar**, left to right: the sidebar's toggle, an upright
   rectangle outlined in white and filled while the sidebar is
@@ -452,14 +451,16 @@ hint, and a window taken from a Channel the program was handed
 (`std.ui.givekeys`, `std.ui.takekeys`), as when it starts an app, so that a game
 has the keys without a click.
 
-**Scene nodes.** A box with a colour is a RECT; a box that clips or
-scrolls is a GROUP holding its content; text is a TEXT node a line; an
-icon is an IMAGE node; a cell's picture is a CELL node, known by the
-cell and not by its place, so that a picture that moves is one node.
+**Scene nodes.** A box with a colour or a border is a BOX, its corners
+`radius` round; a box that clips or scrolls is a GROUP holding its
+content; text is a TEXT node a line; an icon is a BOX that its image
+fills; a cell's picture is a CELL node, its corners the box's radius
+round, known by the cell and not by its place, so that a picture that
+moves is one node.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
 is never deeper than the scroll groups nest (`SCENE_DEPTH_MAX` is 32).
-Only a pressable's RECT asks for input, so a press on its label lands on
+Only a pressable's BOX asks for input, so a press on its label lands on
 it. A node whose record did not change is not sent again, and a node
 keeps the order it was last sent with while that still puts it after
 its predecessor, so that one new node does not move every node after
@@ -587,8 +588,8 @@ Labels and fixed-column controls use the 11-unit Departure Mono atlas.
 Their widths and fallback characters come from `std.text.departure`.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
-pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
-whose source is its 64-pixel cell: the compositor scales it to the
+pixels to a unit (`tools/ui-assets/`), each a BOX of 16 units whose
+image paint's source is its 64-pixel cell: the compositor scales it to the
 display's pixels, so an icon is as sharp as the display at any scale up
 to 4.
 
@@ -606,9 +607,14 @@ newest messages that fit and reports how many earlier messages it omitted.
 The largest namespace of `src/` today, 366
 entries, is shown whole.
 
-**What the compositor does not draw**, and so Home does without: round
-corners, strokes (a rule is a thin RECT), and opacity of a group.
-[The plan that changes this](ui_plan.md)
+**Corners.** The design's: a row and a button 3 units round, a card and
+a cell's picture 6, a bubble and the composer 16, the composer's chip 12
+(`sys.home.look`). A button's outline is its box's border.
+
+**What the compositor does not draw yet**, and so Home does without: a
+rounded clip of a group, so what scrolls in a card is cut square at the
+card's corners, and opacity of a group.
+[The plan that changes this](ui_plan.md) · [The gallery](../src/sys/ui_gallery.g)
 
 ## 6) Home's reach
 

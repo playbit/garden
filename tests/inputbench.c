@@ -1,8 +1,8 @@
 /* tests/inputbench: the input numbers (docs/m5.md 7, acceptance 6). Two
- * phases, each a tile of rects that ask for input, 12 and then 1,000: the
+ * phases, each a tile of boxes that ask for input, 12 and then 1,000: the
  * script moves over them and clicks; every pointer message's delay from
  * the record's time to the cell's reading of it is measured, and every
- * click's delay from the record to the frame that shows the rect turned,
+ * click's delay from the record to the frame that shows the box turned,
  * which the cell presents at once, or after the frame it waits for. A key
  * ends a phase. With tests/hello beside it, the same under load.
  *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
@@ -10,8 +10,8 @@
 #include "cell/cell.h"
 #include "tests/bench_color.h"
 
-#define SAY(s)   cell_write(s, sizeof s - 1)
-#define RECT_MAX 1000
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define BOX_MAX 1000
 /* More than a frame's wait holds: an INPUT_WRITE of 64 records makes 192
  * messages at most. */
 #define HELD_MAX 256
@@ -21,7 +21,7 @@ struct stat {
 };
 
 static struct scene_msg_info info;
-static uint8_t               on[RECT_MAX];
+static uint8_t               on[BOX_MAX];
 
 /* The messages read while the cell waits for a frame, each with when it
  * was read, handled after the frame in the order they came, so that input
@@ -90,15 +90,15 @@ static uint64_t clock_ns(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
-/* Rect i of count, 40 x 40, spread over the tile, asking for input. */
-static void rect(uint32_t i) {
+/* Box i of count, 40 x 40, spread over the tile, asking for input. */
+static void box(uint32_t i) {
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 100 + i;
-    n.kind = SCENE_NODE_RECT;
+    n.kind = SCENE_NODE_BOX;
     n.flags = SCENE_NODE_INPUT;
-    n.x = (int32_t)((i * 37) % (info.w - 40));
-    n.y = (int32_t)((i * 53) % (info.h - 40));
+    n.x = (float)((i * 37) % (info.w - 40));
+    n.y = (float)((i * 53) % (info.h - 40));
     n.w = 40;
     n.h = 40;
     n.color = on[i] ? 0x3C00338A38173058ULL : bench_color(i);
@@ -113,9 +113,9 @@ static void background(uint32_t w, uint32_t h) {
     struct scene_node bg;
     memset(&bg, 0, sizeof bg);
     bg.id = 1;
-    bg.kind = SCENE_NODE_RECT;
-    bg.w = w;
-    bg.h = h;
+    bg.kind = SCENE_NODE_BOX;
+    bg.w = (float)w;
+    bg.h = (float)h;
     bg.color = 0x3C002556247D23B0ULL;
     if (cell_node_put(&bg) <= 0) {
         fail("NODE_PUT of the background");
@@ -182,7 +182,7 @@ static uint32_t next_event(union scene_reply* r, uint64_t* read_ns) {
     return kind;
 }
 
-/* count rects shown, then the script's moves and clicks until a key. */
+/* count boxes shown, then the script's moves and clicks until a key. */
 static void phase(uint32_t count, uint32_t previous) {
     for (uint32_t i = count; i < previous; i++) {
         if (cell_node_delete(100 + i) <= 0) {
@@ -190,7 +190,7 @@ static void phase(uint32_t count, uint32_t previous) {
         }
     }
     for (uint32_t i = 0; i < count; i++) {
-        rect(i);
+        box(i);
     }
     if (cell_present() != 0) {
         fail("PRESENT");
@@ -229,7 +229,7 @@ static void phase(uint32_t count, uint32_t previous) {
         {
             uint32_t i = r.pointer.node - 100;
             on[i] = !on[i];
-            rect(i);
+            box(i);
             if (cell_present() != 0) {
                 fail("PRESENT");
             }
@@ -255,6 +255,6 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_scene_follow_size();
     background(info.w, info.h);
     phase(12, 0);
-    phase(RECT_MAX, 12);
+    phase(BOX_MAX, 12);
     SAY("inputbench: done\n");
 }

@@ -21,7 +21,7 @@ fn view w int = {
 -- level a step: open, the caller closes it. SELCHROME when focused.
 fn row k int, level int, focused bool -> std.ui.Press = {
   use std.ui
-  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center }
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center, radius = look.ROUND }
   if level > 0 then ui.box ui.Box { w = level * look.INDENT - look.GAP }
   if focused then ui.paint look.SELCHROME
   p

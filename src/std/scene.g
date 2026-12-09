@@ -63,14 +63,16 @@ type PointerAction = enum#u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | 
 
 const BUTTON_LEFT u32 = 1
 
+-- The pointer over a node of the client's, struct scene_msg_pointer: x
+-- and y from the node's origin and a wheel's value, in units.
 type Pointer = rec
   kind MessageKind,
   what PointerAction,
   node u32,
   button u32,
-  x i32,
-  y i32,
-  value i32,
+  x f32,
+  y f32,
+  value f32,
   buttons u32,
   time u64
 
@@ -102,10 +104,10 @@ type Key = rec
 type Scrolled = rec
   kind MessageKind,
   node u32,
-  scrollx i32,
-  scrolly i32
+  scrollx f32,
+  scrolly f32
 
-type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10
+type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10 | BadNumber#11
 type RefusalKind = enum#u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
 -- A record or a resource the compositor did not take, struct
@@ -120,7 +122,7 @@ type Refused = rec
 -- The ring of node records, a Memory object the compositor reads: its
 -- header, a record's, the node a record carries, and the one writer.
 
-const RING_MAGIC u32 = 0x324E4952
+const RING_MAGIC u32 = 0x334E4952
 const RING_SIZE int = 1048576
 const RING_HEADER int = 64
 
@@ -137,58 +139,78 @@ type Ring = rec
 type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3
 type Record = rec size u32, kind RecordKind, seq u64
 
--- The node kinds of cell/scene.h. Cell embeds the named client's tree
--- at the node's size and is available only to the home.
-type NodeKind = enum#u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
+-- The node kinds of cell/scene.h. A Box is a rectangle with four corner
+-- radii, a fill, which is its paint, and a border. Cell embeds the named
+-- client's tree at the node's size and is available only to the home.
+type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6
 
--- The node's resource is the sfnt hash and srcw is the em size. srch is
--- the normalized Inter weight plus 16384, or zero for a color font.
--- x/y place the baseline in signed 26.6 units from the node's top left.
--- Its rectangle encloses logical advance and ink.
+-- A glyph of a GlyphRun, whose resource is the sfnt hash, em the em's size
+-- and weight the normalized Inter weight plus 16384, or zero for a color
+-- font. x/y place the baseline in signed 26.6 units from the node's top
+-- left. The node's rectangle encloses logical advance and ink.
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
 
--- A node's flags: ANIMATE moves x, y and the scroll to the record's over
--- duration by easing; INPUT has the node and its subtree take the pointer
--- and the keys; SCROLL has the wheel scroll a group along an axis its
--- content is longer than its clip on, srcw and srch the content's size;
+-- What fills a box: its color, or the part of an image resource that
+-- source names, x, y, w, h in the image's pixels.
+type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
+
+-- A node's flags: INPUT has the node and its subtree take the pointer and
+-- the keys; SCROLL has the wheel scroll a group along an axis its content
+-- is longer than its clip on, contentw and contenth the content's size;
 -- DIM has a CELL node show its client in grey at half its brightness.
-const NODE_ANIMATE u32 = 1
+const NODE_INPUT u32 = 1
 
-const NODE_INPUT u32 = 2
-const NODE_SCROLL u32 = 4
-const NODE_DIM u32 = 8
+const NODE_SCROLL u32 = 2
+const NODE_DIM u32 = 4
 
-type Easing = enum#u32 Linear#0 | EaseOut#1
+-- How x, y and the scroll of a node that is already there reach a put's:
+-- at once, or over duration milliseconds, evenly or easing out.
+type Curve = enum#u32 NoCurve#0 | Linear#1 | EaseOut#2
 
--- Straight RGBA binary16 in memory order, linear extended Display P3.
--- RGB is finite. 1.0 (0x3C00) is SDR white. Alpha clamps to [0, 1], with NaN transparent.
-const NODE_BYTES int = 120
+-- struct scene_node: positions and sizes in units, y down, each finite.
+-- A color is straight RGBA binary16 in memory order, linear extended
+-- Display P3: RGB is finite, 1.0 (0x3C00) is SDR white, and alpha clamps
+-- to [0, 1], with NaN transparent. A field the node's kind does not name
+-- is zero (cell/scene.h).
+const NODE_BYTES int = 192
 
 type Node = rec
   id u32,
   parent u32,
   kind NodeKind,
   order u32,
-  x i32,
-  y i32,
-  w u32,
-  h u32,
+  x f32,
+  y f32,
+  w f32,
+  h f32,
+  radii arr 4 f32,
   color u64,
+  bordercolor u64,
+  border f32,
+  paint Paint,
+  source arr 4 f32,
+  scrollx f32,
+  scrolly f32,
+  contentw f32,
+  contenth f32,
+  em f32,
+  weight u32,
   flags u32,
+  curve Curve,
   duration u32,
-  easing Easing,
-  scrollx i32,
-  scrolly i32,
-  srcx u32,
-  srcy u32,
-  srcw u32,
-  srch u32,
   textsize u32,
   cell u32,
   resource arr 32 byte,
-  reserved u32
+  reserved arr 7 u32
+
+-- The same radius at each corner of a box.
+fn round r f32 -> arr 4 f32 = {
+  var a = arr 4 f32
+  for i in 0..4 { a[i] = r }
+  a
+}
 
 global seq u64
 global tail int

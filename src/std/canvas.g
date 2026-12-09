@@ -1,68 +1,100 @@
 -- Ordered linear Display P3 drawing into a caller-owned texture view.
 
--- The pipeline's two stages. screen is the target's size in pixels and
--- how many halves of a pixel a unit of the scene is each way. An
--- instance is box, the quad on the target in units, x0, y0, x1, y1,
--- already clipped; source, where the node's first unit reads the
--- texture, x and y, and how far a unit of the node steps there, in
--- 16.16; origin, the node's corner in units; limit, the texel past the
--- node's source each way, which no pixel of it reads; and paint, the
--- two words of straight RGBA16Float color, then the kind (rect, image,
--- or glyph) and the DIM bit. DIM preserves alpha and halves P3 luminance.
--- axis says where a pixel's square lies along an axis, including the
--- texels it covers, at most 16, how much of it is outside the node, in
--- 128ths, and the square's length, 0 when it is longer than 16 texels and
--- each counts the same (weight).
-const SHADER str = "@group(0) @binding(0) var<uniform> screen: vec4<u32>;\n@group(0) @binding(1) var image: texture_2d<f32>;\nstruct Quad {\n    @builtin(position) position: vec4<f32>,\n    @location(0) @interpolate(flat) source: vec4<u32>,\n    @location(1) @interpolate(flat) origin: vec2<i32>,\n    @location(2) @interpolate(flat) limit: vec2<u32>,\n    @location(3) @interpolate(flat) paint: vec4<u32>,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) box: vec4<i32>, @location(1) source: vec4<u32>, @location(2) origin: vec2<u32>, @location(3) limit: vec2<u32>, @location(4) paint: vec4<u32>) -> Quad {\n    let x = f32(select(box.x, box.z, v == 1u || v == 4u || v == 5u) * i32(screen.z)) / 2.0;\n    let y = f32(select(box.y, box.w, v == 2u || v == 3u || v == 5u) * i32(screen.z)) / 2.0;\n    var q: Quad;\n    q.position = vec4<f32>(x / f32(screen.x) * 2.0 - 1.0, 1.0 - y / f32(screen.y) * 2.0, 0.0, 1.0);\n    q.source = source;\n    q.origin = bitcast<vec2<i32>>(origin);\n    q.limit = limit;\n    q.paint = paint;\n    return q;\n}\nfn at(d: u32, step: u32) -> u32 {\n    let h = screen.z;\n    return d / h * step + d % h * step / h;\n}\nstruct Axis {\n    first: u32,\n    n: u32,\n    a: u32,\n    b: u32,\n    span: u32,\n    out: u32,\n};\nfn axis(d0: i32, step: u32, end: u32) -> Axis {\n    var s: Axis;\n    let d1 = u32(d0 + 2);\n    var before = 0u;\n    if (d0 < 0) {\n        before = at(u32(-d0), step);\n    }\n    s.a = at(u32(max(d0, 0)), step);\n    var b = at(d1, step);\n    if (b <= s.a) {\n        b = s.a + 1u;\n    }\n    s.b = min(b, end);\n    s.span = before + b - s.a;\n    s.out = (before + b - s.b) * 128u / s.span;\n    s.first = s.a >> 16u;\n    s.n = 0u;\n    if (s.b > s.a) {\n        s.n = ((s.b - 1u) >> 16u) - s.first + 1u;\n    }\n    if (s.n > 16u) {\n        s.n = 16u;\n        s.span = 0u;\n        s.out = 0u;\n    }\n    return s;\n}\nfn weight(s: Axis, i: u32) -> u32 {\n    if (s.span == 0u) {\n        return 1u;\n    }\n    let t = (s.first + i) << 16u;\n    return (min(s.b, t + 65536u) - max(s.a, t)) * 128u / s.span;\n}\nfn premultiply(c: vec4f) -> vec4f {\n    return vec4f(c.rgb * c.a, c.a);\n}\n@fragment\nfn fs(q: Quad) -> @location(0) vec4<f32> {\n    let kind = q.paint.z & 3u;\n    let color = premultiply(vec4f(unpack2x16float(q.paint.x), unpack2x16float(q.paint.y)));\n    var v = color;\n    if (kind == 3u) {\n        let step = 2. / (f32(screen.z) * bitcast<vec2f>(q.limit));\n        let uv = (bitcast<vec2f>(q.source.xy) + (q.position.xy * (2. / f32(screen.z)) - vec2f(q.origin))) / bitcast<vec2f>(q.limit);\n        v = color * coverage(0u, uv, vec2f(step.x,0.), vec2f(0.,step.y));\n    } else if (kind != 0u) {\n        let d = vec2<i32>(q.position.xy) * 2 - q.origin * i32(screen.z);\n        let ax = axis(d.x, q.source.z, (q.limit.x - q.source.x) << 16u);\n        let ay = axis(d.y, q.source.w, (q.limit.y - q.source.y) << 16u);\n        var sum = vec4f(0.0);\n        var wx = ax.out;\n        for (var i = 0u; i < ax.n; i++) {\n            wx += weight(ax, i);\n        }\n        var wy = ay.out;\n        for (var j = 0u; j < ay.n; j++) {\n            let y = weight(ay, j);\n            wy += y;\n            for (var i = 0u; i < ax.n; i++) {\n                let texel = textureLoad(image, q.source.xy + vec2<u32>(ax.first + i, ay.first + j), 0);\n                sum += premultiply(texel) * f32(weight(ax, i) * y);\n            }\n        }\n        let total = wx * wy;\n        if (total == 0u) { discard; }\n        v = sum / f32(total);\n        if (kind == 2u) { v = color * v.a; }\n    }\n    if (v.a == 0.0) { discard; }\n    if ((q.paint.z & 4u) != 0u) {\n        let grey = dot(v.rgb, vec3f(0.22897456, 0.69173852, 0.07928691)) * 0.5;\n        v = vec4f(vec3f(grey), v.a);\n    }\n    return v;\n}\n"
+-- The pipeline's two stages. screen is the target's size in pixels, how
+-- many pixels a unit of the scene is, and the frame's rounded clips. An instance is rect, the quad on the target in units, x0,
+-- y0, x1, y1, already cut to its clip; box, the shape's own x, y, w, h;
+-- its corners' radii, from the top left clockwise; colors, the straight
+-- RGBA16Float fill and border; params, the border's width; source, the
+-- texel at the box's origin and how many texels a unit steps; limit, the
+-- part of the texture the box may read, x0, y0, x1, y1; and kind, which
+-- is the draw (box, image, glyph or outline) with the DIM bit, then the
+-- rounded clip the draw is inside, 0 for none. Everything is in units
+-- but the texels: the fragment stage multiplies by the scale and finds
+-- how much of each pixel a shape covers.
+--
+-- cover is how much of a pixel a box covers, as an area: the part of
+-- the pixel inside the box's rectangle, less, for each corner, what of
+-- the pixel lies in the corner's square outside its arc. inside is the
+-- area within an arc of a rectangle in that square, measured from the
+-- arc's centre: a full-height part, then the part under the arc, which
+-- under finds as the trapezoid under the arc's chord and the bow between
+-- chord and arc. A radius is cut to half the box's shorter side. The
+-- result is the area to a binary32's rounding, about the radius in
+-- pixels over 8 million (tests.canvas). A border is the
+-- band between the box and the box inset by its width, drawn over the
+-- fill. An image's pixel is the mean of the texels it covers, each by
+-- how much of it the pixel covers, up to 16 a side; past that, 16 spread
+-- evenly. DIM preserves alpha and halves P3 luminance.
+const SHADER str = "struct Round {\n    rect: vec4f,\n    radii: vec4f,\n};\nstruct Screen {\n    size: vec2f,\n    scale: f32,\n    pad: f32,\n    rounds: array<Round, 16>,\n};\n@group(0) @binding(0) var<uniform> screen: Screen;\n@group(0) @binding(1) var image: texture_2d<f32>;\nstruct Quad {\n    @builtin(position) position: vec4f,\n    @location(0) @interpolate(flat) box: vec4f,\n    @location(1) @interpolate(flat) radii: vec4f,\n    @location(2) @interpolate(flat) colors: vec4u,\n    @location(3) @interpolate(flat) params: vec4f,\n    @location(4) @interpolate(flat) source: vec4f,\n    @location(5) @interpolate(flat) limit: vec4f,\n    @location(6) @interpolate(flat) kind: vec4u,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) rect: vec4f, @location(1) box: vec4f, @location(2) radii: vec4f, @location(3) colors: vec4u, @location(4) params: vec4f, @location(5) source: vec4f, @location(6) limit: vec4f, @location(7) kind: vec4u) -> Quad {\n    let x = select(rect.x, rect.z, v == 1u || v == 4u || v == 5u) * screen.scale;\n    let y = select(rect.y, rect.w, v == 2u || v == 3u || v == 5u) * screen.scale;\n    var q: Quad;\n    q.position = vec4f(x / screen.size.x * 2.0 - 1.0, 1.0 - y / screen.size.y * 2.0, 0.0, 1.0);\n    q.box = box;\n    q.radii = radii;\n    q.colors = colors;\n    q.params = params;\n    q.source = source;\n    q.limit = limit;\n    q.kind = kind;\n    return q;\n}\nfn under(a: f32, b: f32, r: f32) -> f32 {\n    let ya = sqrt(max((r - a) * (r + a), 0.0));\n    let yb = sqrt(max((r - b) * (r + b), 0.0));\n    let t = 2.0 * asin(min(length(vec2f(b - a, ya - yb)) / (2.0 * r), 1.0));\n    let bow = select(t - sin(t), t * t * t * (1.0 - t * t * 0.05) / 6.0, t < 0.25);\n    return (b - a) * (ya + yb) * 0.5 + r * r * bow * 0.5;\n}\nfn inside(lo: vec2f, hi: vec2f, r: f32) -> f32 {\n    let a = clamp(sqrt(max((r - hi.y) * (r + hi.y), 0.0)), lo.x, hi.x);\n    let b = clamp(sqrt(max((r - lo.y) * (r + lo.y), 0.0)), lo.x, hi.x);\n    return (hi.y - lo.y) * (a - lo.x) + under(a, b, r) - lo.y * (b - a);\n}\nfn cover(p: vec2f, half: vec2f, radii: vec4f) -> f32 {\n    let lo = max(p - vec2f(0.5), -half);\n    let hi = min(p + vec2f(0.5), half);\n    if (hi.x <= lo.x || hi.y <= lo.y) {\n        return 0.0;\n    }\n    var area = (hi.x - lo.x) * (hi.y - lo.y);\n    if (all(radii <= vec4f(0.0))) {\n        return area;\n    }\n    for (var i = 0u; i < 4u; i++) {\n        let r = min(radii[i], min(half.x, half.y));\n        if (r <= 0.0) {\n            continue;\n        }\n        let s = vec2f(select(-1.0, 1.0, i == 1u || i == 2u), select(-1.0, 1.0, i >= 2u));\n        let c = s * (half - vec2f(r));\n        let u = (lo - c) * s;\n        let v = (hi - c) * s;\n        let near = max(min(u, v), vec2f(0.0));\n        let far = min(max(u, v), vec2f(r));\n        if (far.x <= near.x || far.y <= near.y) {\n            continue;\n        }\n        area -= (far.x - near.x) * (far.y - near.y) - inside(near, far, r);\n    }\n    return clamp(area, 0.0, 1.0);\n}\nstruct Axis {\n    first: i32,\n    n: u32,\n    a: f32,\n    b: f32,\n    stride: f32,\n};\nfn axis(center: f32, step: f32, lo: f32, hi: f32) -> Axis {\n    var s: Axis;\n    s.a = clamp(center - step * 0.5, lo, hi);\n    s.b = clamp(center + step * 0.5, lo, hi);\n    if (s.b - s.a < 0.0001) {\n        s.a = clamp(floor(center), floor(lo), max(floor(lo), ceil(hi) - 1.0));\n        s.b = s.a + 1.0;\n    }\n    s.first = i32(floor(s.a));\n    let count = i32(ceil(s.b)) - s.first;\n    s.n = u32(clamp(count, 1, 16));\n    s.stride = f32(max(count, 1)) / f32(s.n);\n    return s;\n}\nfn texel(s: Axis, i: u32) -> i32 {\n    return s.first + i32(f32(i) * s.stride);\n}\nfn weight(s: Axis, i: u32) -> f32 {\n    if (s.stride > 1.0) {\n        return 1.0;\n    }\n    let t = f32(s.first + i32(i));\n    return max(min(s.b, t + 1.0) - max(s.a, t), 0.0);\n}\nfn premultiply(c: vec4f) -> vec4f {\n    return vec4f(c.rgb * c.a, c.a);\n}\n@fragment\nfn fs(q: Quad) -> @location(0) vec4f {\n    let kind = q.kind.x & 3u;\n    let scale = screen.scale;\n    let unit = q.position.xy / scale;\n    let fill = premultiply(vec4f(unpack2x16float(q.colors.x), unpack2x16float(q.colors.y)));\n    var v = fill;\n    if (kind == 3u) {\n        let step = 1.0 / (scale * q.box.zw);\n        v = fill * coverage(0u, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));\n    } else {\n        var paint = fill;\n        if (kind != 0u) {\n            let at = q.source.xy + (unit - q.box.xy) * q.source.zw;\n            let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);\n            let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);\n            var sum = vec4f(0.0);\n            var wx = 0.0;\n            for (var i = 0u; i < ax.n; i++) {\n                wx += weight(ax, i);\n            }\n            var wy = 0.0;\n            for (var j = 0u; j < ay.n; j++) {\n                let y = weight(ay, j);\n                wy += y;\n                for (var i = 0u; i < ax.n; i++) {\n                    sum += premultiply(textureLoad(image, vec2i(texel(ax, i), texel(ay, j)), 0)) * (weight(ax, i) * y);\n                }\n            }\n            if (wx * wy <= 0.0) { discard; }\n            paint = sum / (wx * wy);\n            if (kind == 2u) { paint = fill * paint.a; }\n        }\n        let half = q.box.zw * 0.5 * scale;\n        let p = q.position.xy - (q.box.xy * scale + half);\n        let cov = cover(p, half, q.radii * scale);\n        let width = q.params.x * scale;\n        var inner = cov;\n        if (width > 0.0) {\n            inner = min(cov, cover(p, half - vec2f(width), max(q.radii * scale - vec4f(width), vec4f(0.0))));\n        }\n        let edge = premultiply(vec4f(unpack2x16float(q.colors.z), unpack2x16float(q.colors.w)));\n        v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;\n    }\n    if (q.kind.y != 0u) {\n        let c = screen.rounds[q.kind.y - 1u];\n        let half = (c.rect.zw - c.rect.xy) * 0.5 * scale;\n        v *= cover(q.position.xy - (c.rect.xy * scale + half), half, c.radii * scale);\n    }\n    if (v.a == 0.0) { discard; }\n    if ((q.kind.x & 4u) != 0u) {\n        let grey = dot(v.rgb, vec3f(0.22897456, 0.69173852, 0.07928691)) * 0.5;\n        v = vec4f(vec3f(grey), v.a);\n    }\n    return v;\n}\n"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
-  x0 i32,
-  y0 i32,
-  x1 i32,
-  y1 i32,
-  srcx u32,
-  srcy u32,
-  stepx u32,
-  stepy u32,
-  originx i32,
-  originy i32,
-  limitx u32,
-  limity u32,
-  color u64,
+  x0 f32,
+  y0 f32,
+  x1 f32,
+  y1 f32,
+  x f32,
+  y f32,
+  w f32,
+  h f32,
+  radii arr 4 f32,
+  fill u64,
+  border u64,
+  borderw f32,
+  spare arr 3 f32,
+  srcx f32,
+  srcy f32,
+  stepx f32,
+  stepy f32,
+  limx0 f32,
+  limy0 f32,
+  limx1 f32,
+  limy1 f32,
   kind u32,
-  pad u32
+  round u32,
+  pad arr 2 u32
 
-type QuadKind = enum#u32 SolidQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
+type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
 
 const FLAG_DIM u32 = 4
 
 -- An instance's bytes, and how many the buffer holds: 393,216 bytes,
 -- one write command of the wire. Were every instance of a part to read
 -- another texture than the one before it, the part's draws would be
--- 6,144 pairs of commands of 32 bytes, under half of what the library's
--- batch holds (std.wgpu.room).
-const INSTANCE int = 64
+-- 3,072 pairs of commands of 32 bytes, under a quarter of what the
+-- library's batch holds (std.wgpu.room).
+const INSTANCE int = 128
 
-const INSTANCES int = 6144
+const INSTANCES int = 3072
 const STAGED int = 393216
 
--- The shader's uniform: the target's size in pixels, and a unit's
--- halves of a pixel each way.
-type Screen = rec
-  w u32,
-  h u32,
-  halves u32,
-  pad u32
+-- The target's size in pixels and how many pixels a unit is.
+type Screen = rec w f32, h f32, scale f32
+
+-- A rounded clip: a rectangle in units and its corners' radii.
+type Round = rec
+  x0 f32,
+  y0 f32,
+  x1 f32,
+  y1 f32,
+  radii arr 4 f32
+
+-- How many rounded clips a frame's draws may be inside, and the bytes of
+-- the shader's uniform: the screen, then the clips.
+const ROUNDS int = 16
+
+const UNIFORM int = 528
 
 -- The caller submits one batch before refilling its instance buffer. Each
 -- subsequent pass loads the same target, preserving ordering across chunks.
 type Batch = rec
   staged arr 393216 byte,
-  groups arr 6144 wgpu.BindGroup,
+  groups arr 3072 wgpu.BindGroup,
   count int,
-  cleared bool
+  cleared bool,
+  screen Screen
 
+-- sent is the uniform as the shader has it, its first sentlen bytes.
 type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
@@ -70,36 +102,52 @@ type Renderer = rec
   layout wgpu.BindGroupLayout,
   screen wgpu.Buffer,
   instances wgpu.Buffer,
-  written Screen
+  sent arr 528 byte,
+  sentlen int
 
 type Texture = rec texture wgpu.Texture, view wgpu.TextureView, group wgpu.BindGroup
 
 fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 -> Renderer = {
   let module = outline.gpu.module g device SHADER
   var buffers = arr 1 wgpu.VertexBufferLayout
-  buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 5 }
-  var attributes = arr 5 wgpu.VertexAttribute
-  attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_SINT32X4, 0, 0 }
-  attributes[1] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 16, 1 }
-  attributes[2] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 32, 2 }
-  attributes[3] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 40, 3 }
-  attributes[4] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 48, 4 }
+  buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 8 }
+  var attributes = arr 8 wgpu.VertexAttribute
+  attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 0, 0 }
+  attributes[1] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 16, 1 }
+  attributes[2] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 32, 2 }
+  attributes[3] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 48, 3 }
+  attributes[4] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 64, 4 }
+  attributes[5] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 80, 5 }
+  attributes[6] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 96, 6 }
+  attributes[7] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 112, 7 }
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
   targets[0] = wgpu.ColorTargetState { format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
-  let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..5] "fs" targets[0..1]
-  let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] "fs" targets[0..1]
+  let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   wgpu.shadermodule.release g module
   Renderer { device = device, queue = queue, pipeline = pipeline, layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0, screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
 }
 
-fn begin g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, s Screen = {
+-- A frame onto a target of s, inside the rounded clips rounds, at most
+-- ROUNDS, which a Clip names by its place among them from 1: nothing
+-- staged, the target not cleared yet, and the screen and the clips sent
+-- to the shader when they are not what it has.
+fn begin g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, s Screen, rounds slice Round = {
+  assert rounds.len <= ROUNDS
   batch.count = 0
   batch.cleared = false
-  if s.w != renderer.written.w || s.h != renderer.written.h || s.halves != renderer.written.halves then {
-    wgpu.queue.writebuffer g renderer.queue renderer.screen 0 (encode s)
-    renderer.written = s
-  }
+  batch.screen = s
+  var uniform = arr 528 byte
+  store uniform 0 s
+  for i in 0..rounds.len { store uniform (16 + 32 * i) rounds[i] }
+  let n = 16 + 32 * rounds.len
+  var same = n == renderer.sentlen
+  for i in 0..n { if uniform[i] != renderer.sent[i] then same = false }
+  if same then return
+  wgpu.queue.writebuffer g renderer.queue renderer.screen 0 uniform[0..n]
+  renderer.sent = uniform
+  renderer.sentlen = n
 }
 
 fn picture g ref wgpu.Gpu, renderer ref Renderer, w u32, h u32, format u32, bytes view byte -> Texture = {
@@ -109,71 +157,107 @@ fn picture g ref wgpu.Gpu, renderer ref Renderer, w u32, h u32, format u32, byte
   wgpu.queue.writetexture g renderer.queue wgpu.TexelCopyTextureInfo { texture = texture } bytes wgpu.TexelCopyBufferLayout { 0, w * (if hdr then 8 else 4) } size
   let view = wgpu.texture.createview g texture
   var entries = arr 2 wgpu.BindGroupEntry
-  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = renderer.screen, size = 16 }
+  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = renderer.screen, size = u64 UNIFORM }
   entries[1] = wgpu.BindGroupEntry { binding = 1, textureview = view }
   Texture { texture = texture, view = view, group = wgpu.device.createbindgroup g renderer.device renderer.layout entries[0..2] }
 }
 
+-- Where a draw may go: a rectangle in units, x0, y0 to x1, y1, and the
+-- rounded clip of the frame's it is inside, by its place from 1, 0 for
+-- none (begin).
 type Clip = rec
-  x0 int,
-  y0 int,
-  x1 int,
-  y1 int
+  x0 f32,
+  y0 f32,
+  x1 f32,
+  y1 f32,
+  round int
 
-fn clipto k Clip, x int, y int, w int, h int -> Clip = Clip { (if k.x0 > x then k.x0 else x), (if k.y0 > y then k.y0 else y), (if k.x1 < x + w then k.x1 else x + w), (if k.y1 < y + h then k.y1 else y + h) }
+fn low a f32, b f32 -> f32 = if a < b then a else b
+fn high a f32, b f32 -> f32 = if a > b then a else b
+fn clipto k Clip, x f32, y f32, w f32, h f32 -> Clip = Clip { high k.x0 x, high k.y0 y, low k.x1 (x + w), low k.y1 (y + h), k.round }
 
-fn wrap v int -> i32 = {
-  var r = v % 4294967296
-  if r < 0 then r = r + 4294967296
-  if r >= 2147483648 then r = r - 4294967296
-  i32 r
-}
+-- A box's shape: its rectangle in units, its corners' radii from the
+-- top left clockwise, and its border, a band of borderw inside its edge.
+type Box = rec
+  x f32,
+  y f32,
+  w f32,
+  h f32,
+  radii arr 4 f32,
+  border u64,
+  borderw f32
 
-fn rect batch ref Batch, k Clip, x int, y int, w int, h int, color u64, dim u32 = {
-  let b = clipto k x y w h
-  if b.x0 < b.x1 && b.y0 < b.y1 && color >> 48 != 0 then quad batch b Instance { color = color, kind = u32 SolidQuad | dim } wgpu.BindGroup { }
-}
+-- How far a shape's quad reaches past the shape, in pixels: a pixel whose
+-- centre is outside the shape may still be partly covered. Just under
+-- half, so that a shape that ends on a pixel's edge shades no pixel
+-- beyond it.
+const MARGIN f32 = 0.4921875
 
-fn image batch ref Batch, k Clip, x int, y int, w int, h int, source Clip, group wgpu.BindGroup, dim u32 = {
-  let b = clipto k x y w h
-  if b.x0 >= b.x1 || b.y0 >= b.y1 then return
-  quad batch b Instance { srcx = u32 source.x0, srcy = u32 source.y0, stepx = u32 ((source.x1 - source.x0) * 65536 / w), stepy = u32 ((source.y1 - source.y0) * 65536 / h), originx = wrap x, originy = wrap y, limitx = u32 source.x1, limity = u32 source.y1, kind = u32 ImageQuad | dim } group
-}
-
-fn glyph batch ref Batch, k Clip, x int, baseline int, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
-  let gx = x + placed.x
-  let gy = baseline + placed.y
-  let b = clipto k gx gy face.cellw face.cellh
-  if b.x0 < b.x1 && b.y0 < b.y1 then quad batch b Instance { srcx = placed.id * u32 face.cellw, stepx = 65536, stepy = 65536, originx = wrap gx, originy = wrap gy, limitx = (placed.id + 1) * u32 face.cellw, limity = u32 face.cellh, color = color, kind = u32 GlyphQuad | dim } group
-}
-
-fn contour batch ref Batch, k Clip, x int, y int, w int, h int, ink u64, group wgpu.BindGroup, dim u32 = {
-  placedcontour batch k x y outline.Bounds { 0, 0, f32 w, f32 h } ink group dim
-}
-
--- Keep the integral scene translation separate from the fractional local
--- box; feed the shader the distance from the (clipped) quad to its origin.
-fn placedcontour batch ref Batch, k Clip, x int, y int, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
-  let lo = x + int box.x - 1
-  let top = y + int box.y - 1
-  let b = clipto k lo top (x + int (box.x + box.w) + 2 - lo) (y + int (box.y + box.h) + 2 - top)
-  if b.x0 >= b.x1 || b.y0 >= b.y1 || box.w <= 0 || box.h <= 0 then return
-  let sx = f32 (b.x0 - x) - box.x
-  let sy = f32 (b.y0 - y) - box.y
-  quad batch b Instance { srcx = try decode u32 (encode sx), srcy = try decode u32 (encode sy), originx = i32 b.x0, originy = i32 b.y0, limitx = try decode u32 (encode box.w), limity = try decode u32 (encode box.h), color = ink, kind = u32 OutlineQuad | dim } group
-}
-
-fn quad batch ref Batch, b Clip, q Instance, group wgpu.BindGroup = {
+-- The quad of a shape at x, y of w by h, cut to its clip: false when the
+-- clip leaves nothing of it.
+fn quad batch ref Batch, k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> bool = {
+  let m = MARGIN / batch.screen.scale
+  let b = clipto k (x - m) (y - m) (w + 2 * m) (h + 2 * m)
+  if b.x0 >= b.x1 || b.y0 >= b.y1 || w <= 0 || h <= 0 then return false
   var v = q
-  v.x0 = i32 b.x0
-  v.y0 = i32 b.y0
-  v.x1 = i32 b.x1
-  v.y1 = i32 b.y1
+  v.x0 = b.x0
+  v.y0 = b.y0
+  v.x1 = b.x1
+  v.y1 = b.y1
+  v.x = x
+  v.y = y
+  v.w = w
+  v.h = h
+  v.round = u32 k.round
   store batch.staged[0..STAGED] (batch.count * INSTANCE) v
+  batch.groups[batch.count] = group
+  batch.count = batch.count + 1
+  true
+}
+
+-- A box filled with fill.
+fn box batch ref Batch, k Clip, b Box, fill u64, dim u32 = {
+  if fill >> 48 == 0 && (b.borderw <= 0 || b.border >> 48 == 0) then return
+  let _ = quad batch k b.x b.y b.w b.h Instance { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, kind = u32 BoxQuad | dim } wgpu.BindGroup { }
+}
+
+-- The part of a texture a box shows, in its texels.
+type Source = rec
+  x f32,
+  y f32,
+  w f32,
+  h f32
+
+-- A box filled with the part source of group's texture.
+fn image batch ref Batch, k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
+  let _ = quad batch k b.x b.y b.w b.h Instance { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+}
+
+fn glyph batch ref Batch, k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
+  let u = f32 (int placed.id * face.cellw)
+  let _ = quad batch k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) Instance { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
+}
+
+-- The least an outline's box may be across, in pixels, to be drawn: a
+-- smaller one covers under a thousandth of any pixel, and the shader's
+-- step across it leaves what a binary32 holds as the box nears nothing.
+const SPECK f32 = 0.0009765625
+
+-- A prepared outline, group's texture, over box from x, y, in ink. Its
+-- quad reaches a pixel past the box, where an edge on the box's side
+-- still covers part of a pixel.
+fn contour batch ref Batch, k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
+  if box.w * batch.screen.scale < SPECK || box.h * batch.screen.scale < SPECK then return
+  let m = 1 / batch.screen.scale
+  let b = clipto k (x + box.x - m) (y + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
+  if b.x0 >= b.x1 || b.y0 >= b.y1 then return
+  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, kind = u32 OutlineQuad | dim, round = u32 k.round }
   batch.groups[batch.count] = group
   batch.count = batch.count + 1
 }
 
+-- The part staged drawn onto view: the instances, and a pass that loads
+-- what the parts before it drew.
 fn part g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, fallback wgpu.BindGroup, view wgpu.TextureView = {
   use wgpu.renderpass
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]

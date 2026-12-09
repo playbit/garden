@@ -30,7 +30,7 @@ fn main = {
   if k.what != scene.RefusedKeys then panic "nothome: FAILED: KEYS was not refused\n"
   print "nothome: a CELL node refused for its reason, " (u32 r.reason) ", and KEYS refused, as a client that is no home's\n"
   let pos = int (load u64 bytes 8)
-  scene.put bytes scene.Node { id = 1, kind = scene.Rect } ""
+  scene.put bytes scene.Node { id = 1, kind = scene.Box } ""
   store bytes (scene.RING_HEADER + pos + 16 + 8) (u32 99)
   try send out (encode scene.Up { kind = scene.MsgPresent })
   m = try recv inbox

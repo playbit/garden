@@ -44,9 +44,9 @@ fn prepare g ref std.wgpu.Gpu, id int, coord int, target std.wgpu.TextureView ->
 fn draw g ref std.wgpu.Gpu, r ref std.scene.host.Placed, dim u32, target std.wgpu.TextureView = {
   use std.scene
   let n = ref r.tree.node
-  let clip = std.canvas.clipto r.clip r.x r.y (int n.w) (int n.h)
-  let scale = f32 n.srcw / f32 std.text.face.units
-  let coord = int n.srch - std.text.variation.ONE
+  let clip = std.canvas.clipto r.clip r.x r.y n.w n.h
+  let scale = n.em / f32 std.text.face.units
+  let coord = int n.weight - std.text.variation.ONE
   for i in 0..int n.textsize / scene.PLACEMENT {
     let s = i * scene.PLACEMENT
     let p = try decode scene.Placement r.tree.text[s..s + scene.PLACEMENT]
@@ -55,9 +55,9 @@ fn draw g ref std.wgpu.Gpu, r ref std.scene.host.Placed, dim u32, target std.wgp
     let e = ref glyphs[id].entries[slot]
     let b = e.bounds
     if b.w == 0 then continue
-    let box = std.outline.Bounds { f32 p.x / 64.0 + b.x * scale, f32 p.y / 64.0 + b.y * scale, b.w * scale, b.h * scale }
+    let box = std.outline.Bounds { b.x * scale, b.y * scale, b.w * scale, b.h * scale }
     let next = gpu.batch.count
-    std.canvas.placedcontour gpu.batch clip r.x r.y box (scene.host.clampalpha n.color) e.texture.group dim
+    std.canvas.contour gpu.batch clip (f32 (float r.x + float p.x / 64.0)) (f32 (float r.y + float p.y / 64.0)) box (scene.host.clampalpha n.color) e.texture.group dim
     if gpu.batch.count > next then e.quad = next
   }
 }

@@ -205,10 +205,10 @@ fn ending = {
 }
 
 const LONG str = "the quick brown fox jumps over the lazy dog, and then it naps all day"
-const LEFT i32 = 4
-const RIGHT i32 = 110
+const LEFT f32 = 4
+const RIGHT f32 = 110
 
-fn clickat node u32, x i32 = {
+fn clickat node u32, x f32 = {
   use std.scene std.ui
   ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
   ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerUp, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
@@ -255,17 +255,17 @@ fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.sc
 fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown })
 
 -- A description of the window, and what it sent worked out: the nodes of
--- the button and the fields are the RECTs as wide as each, and a row's
--- press is the RECT as wide as DELETE at its row's place.
+-- the button and the fields are the boxes as wide as each, and a row's
+-- press is the box as wide as DELETE at its row's place.
 fn frame = {
   std.ui.describe { view () }
   std.ui.changes { remove id n _ =>
     use std.scene
-    if !remove && n.kind == scene.Rect && n.w == WIDTH then button = id
-    if !remove && n.kind == scene.Rect && n.w == AWIDTH then fielda = id
-    if !remove && n.kind == scene.Rect && n.w == BWIDTH then fieldb = id
-    if !remove && n.kind == scene.Rect && n.w == LWIDTH then latinfield = id
-    if !remove && n.kind == scene.Rect && n.w == DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
+    if !remove && n.kind == scene.Box && n.w == f32 WIDTH then button = id
+    if !remove && n.kind == scene.Box && n.w == f32 AWIDTH then fielda = id
+    if !remove && n.kind == scene.Box && n.w == f32 BWIDTH then fieldb = id
+    if !remove && n.kind == scene.Box && n.w == f32 LWIDTH then latinfield = id
+    if !remove && n.kind == scene.Box && n.w == f32 DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
   }
 }
 

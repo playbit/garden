@@ -19,7 +19,7 @@
 #define HELD_MAX 256
 
 static const uint8_t* font;
-static uint32_t       list_w;
+static float          list_w;
 static uint32_t       scrolled;
 
 /* The messages read while the cell waits for a frame, handled after it in
@@ -43,12 +43,17 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-static void put_i64(int64_t v) {
+/* A number of units: whole, or to two decimals. */
+static void put_units(float v) {
     if (v < 0) {
         SAY("-");
-        put_u64((uint64_t)-v);
-    } else {
-        put_u64((uint64_t)v);
+        v = -v;
+    }
+    uint64_t hundredths = (uint64_t)(v * 100 + 0.5f);
+    put_u64(hundredths / 100);
+    if (v != (float)(uint64_t)v) {
+        char d[3] = { '.', (char)('0' + hundredths / 10 % 10), (char)('0' + hundredths % 10) };
+        cell_write(d, sizeof d);
     }
 }
 
@@ -70,7 +75,7 @@ static void put(const struct scene_node* n) {
 }
 
 /* The group: the clip, the content's size, and where it is scrolled to. */
-static void group(int32_t scroll_y) {
+static void group(float scroll_y) {
     struct scene_node g;
     memset(&g, 0, sizeof g);
     g.id = 3;
@@ -80,8 +85,8 @@ static void group(int32_t scroll_y) {
     g.y = 60;
     g.w = list_w;
     g.h = LIST_H;
-    g.src_w = list_w;
-    g.src_h = LINES * LINE_H;
+    g.content_w = list_w;
+    g.content_h = LINES * LINE_H;
     g.scroll_y = scroll_y;
     put(&g);
 }
@@ -128,13 +133,13 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
     font = cell_font();
-    list_w = info.w - 80;
+    list_w = (float)(info.w - 80);
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1; /* the background */
-    n.kind = SCENE_NODE_RECT;
-    n.w = info.w;
-    n.h = info.h;
+    n.kind = SCENE_NODE_BOX;
+    n.w = (float)info.w;
+    n.h = (float)info.h;
     n.color = 0x3C002556247D23B0ULL;
     put(&n);
     group(0);
@@ -148,7 +153,7 @@ void cell_main(const struct sys_boot_info* boot) {
         line.n.parent = 3;
         line.n.kind = SCENE_NODE_TEXT;
         line.n.x = 8;
-        line.n.y = (int32_t)(i * LINE_H + 2);
+        line.n.y = (float)(i * LINE_H + 2);
         line.n.color = i % 10 == 0 ? 0x3C0034483A083BA3ULL : 0x3C0039EA397B3920ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         memcpy(line.text, "Line ", 5);
@@ -167,9 +172,9 @@ void cell_main(const struct sys_boot_info* boot) {
         if (kind == SCENE_MSG_SCROLLED) {
             scrolled++;
             SAY("list: scrolled to ");
-            put_i64(r.scrolled.scroll_x);
+            put_units(r.scrolled.scroll_x);
             SAY(",");
-            put_i64(r.scrolled.scroll_y);
+            put_units(r.scrolled.scroll_y);
             SAY("\n");
             if (scrolled == PUT_AT) {
                 group(-400);

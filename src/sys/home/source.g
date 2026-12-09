@@ -17,7 +17,7 @@ fn view mw int = {
   data.wantchanges current
   data.wantchanges data.STABLE
   keys ()
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
   columns mw
   ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
   if selected == PageNode then nodeview path[depth - 1] mw else {

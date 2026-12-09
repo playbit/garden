@@ -45,7 +45,7 @@ fn info k int -> Info = {
   let cell = clients[k].cell
   if home >= 0 && k != home && shownby[k] != 0 then {
     let n = nodes[node home (u32 shownby[k])].n
-    return Info { kind = MsgInfo, w = n.w, h = n.h, cell = cell, period = mode.period }
+    return Info { kind = MsgInfo, w = u32 n.w, h = u32 n.h, cell = cell, period = mode.period }
   }
   if home >= 0 && k != home then if let told = clients[k].told then return Info { kind = MsgInfo, w = told.w, h = told.h, cell = cell, period = mode.period }
   if home >= 0 then return Info { kind = MsgInfo, w = mode.w, h = mode.h, cell = cell, period = mode.period }
@@ -69,7 +69,7 @@ fn tiled k int -> bool = clients[k].used && !clients[k].gone && !clients[k].drop
 fn tileof k int -> canvas.Clip = {
   let r = rank k
   let w = int mode.w / tiles ()
-  canvas.Clip { r * w, 0, (r + 1) * w, int mode.h }
+  canvas.Clip { f32 (r * w), 0, f32 ((r + 1) * w), f32 mode.h, 0 }
 }
 
 fn rank k int -> int = {
@@ -222,8 +222,8 @@ type TreeHeader = rec
   h u32,
   tiles u32,
   clients u32,
-  pointerx i32,
-  pointery i32,
+  pointerx f32,
+  pointery f32,
   cursorshown u32,
   buttons u32,
   modifiers u32,
@@ -239,15 +239,15 @@ type TreeHeader = rec
 type TreeNode = rec
   cell u32,
   tile u32,
-  x i32,
-  y i32,
-  visx i32,
-  visy i32,
-  visw u32,
-  vish u32,
+  x f32,
+  y f32,
+  visx f32,
+  visy f32,
+  visw f32,
+  vish f32,
   depth u32,
-  scrollx i32,
-  scrolly i32,
+  scrollx f32,
+  scrolly f32,
   reserved u32,
   node scene.Node,
   text arr 256 byte,
@@ -289,14 +289,14 @@ type Node = rec
   resource u16,
   used bool,
   moving bool,
-  curx i32,
-  cury i32,
-  cursx i32,
-  cursy i32,
-  fromx i32,
-  fromy i32,
-  fromsx i32,
-  fromsy i32,
+  curx f32,
+  cury f32,
+  cursx f32,
+  cursy f32,
+  fromx f32,
+  fromy f32,
+  fromsx f32,
+  fromsy f32,
   startframe u64,
   frames u32,
   text arr 256 byte
@@ -342,14 +342,16 @@ type Res = rec
   serial int
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
+-- ox, oy is the node's origin on the display, and ux, uy how many units
+-- of its frame a pixel of the pointer's is (Snapshot).
 type Hit = rec
   slot int,
   node u32,
-  ox int,
-  oy int,
+  ox f32,
+  oy f32,
   lifetime u64,
-  framew u32,
-  frameh u32
+  ux f32,
+  uy f32
 
 global mode Mode = Mode { }
 
@@ -792,19 +794,18 @@ fn resourceof k int, hash arr 32 byte -> int = {
 -- private bytes, leaving the previous node intact on any refusal.
 fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   if r.id == 0 || int r.id > NODES then return BadId
-  if r.reserved != 0 then return BadKind
-  if r.kind != Cell && r.cell != 0 then return BadKind
+  if !numbers r then return BadNumber
+  if !plain r then return BadKind
   if r.kind == Cell then {
     let reason = cellcheck k r
     if reason != NoReason then return reason
   }
   var resource = 0
-  if r.kind == Image then {
+  if r.kind == Box && r.paint == ImagePaint then {
     let ri = resourceof k r.resource
     if ri < 0 || resources[ri].r.kind != u32 ImageResource then return BadResource
-    let rw = resources[ri].r.w
-    let rh = resources[ri].r.h
-    if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return BadSource
+    let s = r.source
+    if s[0] < 0 || s[1] < 0 || s[2] <= 0 || s[3] <= 0 || s[0] + s[2] > f32 resources[ri].r.w || s[1] + s[3] > f32 resources[ri].r.h then return BadSource
     resource = ri + 1
   }
   if r.kind == Outline then {
@@ -817,8 +818,8 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
     if ri < 0 || resources[ri].r.kind != u32 FontResource then return BadResource
     resource = ri + 1
   }
-  if !finitecolor r.color then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 then return BadKind
+  if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
   if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
@@ -832,10 +833,10 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
     if color then {
       let ri = resourceof k r.resource
       if ri < 0 || resources[ri].r.kind != u32 ColorFontResource then return BadResource
-      if r.srch != 0 then return BadSource
+      if r.weight != 0 then return BadSource
       resource = ri + 1
     }
-    if r.srcw < 1 || r.srcw > 256 || r.srch > u32 (2 * text.variation.ONE) then return BadSource
+    if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
     if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
     for j in 0..int r.textsize / PLACEMENT {
       let p = j * PLACEMENT
@@ -860,7 +861,7 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   if nodes[i].used then unlink k r.id
   let frames = (u64 r.duration * 1000000 + mode.period - 1) / mode.period
-  if nodes[i].used && r.flags & NODE_ANIMATE != 0 && frames != 0 then {
+  if nodes[i].used && r.curve != NoCurve && frames != 0 then {
     nodes[i].fromx = nodes[i].curx
     nodes[i].fromy = nodes[i].cury
     nodes[i].fromsx = nodes[i].cursx
@@ -885,6 +886,50 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   nodes[i].used = true
   link k r.id
   NoReason
+}
+
+-- The largest position or size a node may carry, each way (cell/scene.h,
+-- SCENE_UNIT_MAX): past it a binary32 no longer tells one unit from the
+-- next, and within it no sum of a walk leaves what a float holds exactly.
+const UNIT_MAX f32 = 16777216
+
+-- A position, and a size: finite, within UNIT_MAX, and a size not below
+-- zero. A NaN is neither, comparing false.
+fn position v f32 -> bool = v >= -UNIT_MAX && v <= UNIT_MAX
+
+fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
+
+-- Whether every number of a node's is one it may carry.
+fn numbers r scene.Node -> bool = {
+  if !position r.x || !position r.y || !extent r.w || !extent r.h || !position r.scrollx || !position r.scrolly then return false
+  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em then return false
+  for i in 0..4 { if !extent r.radii[i] || !position r.source[i] then return false }
+  true
+}
+
+-- Whether every field the node's kind does not name is zero (cell/scene.h,
+-- struct scene_node), a duration without a curve and a resource's name
+-- on a node that draws none among them: what a later kind or flag gives
+-- a meaning to was never set by a client that did not know it.
+fn plain r scene.Node -> bool = {
+  let box = r.kind == Box
+  let image = box && r.paint == ImagePaint
+  for i in 0..7 { if r.reserved[i] != 0 then return false }
+  for i in 0..4 {
+    if !image && r.source[i] != 0 then return false
+    if !box && r.kind != Cell && r.radii[i] != 0 then return false
+  }
+  if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
+  if (r.kind == Group || r.kind == Cell || image) && r.color != 0 then return false
+  if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
+  if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
+  if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
+  if r.kind == Text && (r.w != 0 || r.h != 0) then return false
+  if r.curve == NoCurve && r.duration != 0 then return false
+  if r.kind == Group || r.kind == Cell || box && !image then {
+    for i in 0..32 { if r.resource[i] != 0 then return false }
+  }
+  r.kind == Cell || r.cell == 0
 }
 
 -- A CELL node put by client k: NoReason or its refusal reason. Only
@@ -1088,8 +1133,8 @@ fn hex16 h arr 32 byte -> arr 16 byte = {
 -- the home's, the client it shows, dimmed when the node asks.
 type Walk = rec
   id u16,
-  ox int,
-  oy int,
+  ox float,
+  oy float,
   k canvas.Clip,
   scrollx int,
   scrolly int,
@@ -1102,43 +1147,38 @@ type Walk = rec
 global walks arr 68 Walk = arr 68 Walk
 
 fn max a int, b int -> int = if a > b then a else b
-
--- v as C's int32_t conversion has it, its low 32 bits: a position a
--- client's nodes can carry past an i32 must not end the compositor (a
--- checked conversion would).
-fn wrap v int -> i32 = {
-  var r = v % 4294967296
-  if r < 0 then r = r + 4294967296
-  if r >= 2147483648 then r = r - 4294967296
-  i32 r
-}
-
 fn min a int, b int -> int = if a < b then a else b
 
--- Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2.
-fn eased easing Easing, t int -> int = if easing == EaseOut then 65536 - (65536 - t) * (65536 - t) / 65536 else t
+-- How far along a motion is at t of it, 0 to 1: evenly, or easing out,
+-- 1 - (1 - t)^2.
+fn eased curve Curve, t float -> float = if curve == EaseOut then 1 - (1 - t) * (1 - t) else t
 
-fn between a i32, b i32, e int -> i32 = i32 (int a + (int b - int a) * e / 65536)
+fn between a f32, b f32, e float -> f32 = f32 (float a + (float b - float a) * e)
 
 -- Every moving node of the client at frame f: its position and scroll
--- from where the motion started towards the record's, by the easing; at
+-- from where the motion started towards the record's, by the curve; at
 -- the motion's last frame they are the record's exactly, and the motion
 -- is over. Frames are the clock, so a boot draws the same frames.
 fn advance k int, f int = {
   for j in 0..NODES {
     let i = k * NODES + j
     if nodes[i].used && nodes[i].moving then {
-      var t = int ((u64 f - nodes[i].startframe) * 65536 / u64 nodes[i].frames)
-      if t >= 65536 then {
-        t = 65536
+      let t = float (u64 f - nodes[i].startframe) / float nodes[i].frames
+      clients[k].moved = true
+      if t >= 1 then {
         nodes[i].moving = false
-      } else stillmoving = stillmoving + 1
-      let e = eased nodes[i].n.easing t
+        nodes[i].curx = nodes[i].n.x
+        nodes[i].cury = nodes[i].n.y
+        nodes[i].cursx = nodes[i].n.scrollx
+        nodes[i].cursy = nodes[i].n.scrolly
+        continue
+      }
+      stillmoving = stillmoving + 1
+      let e = eased nodes[i].n.curve t
       nodes[i].curx = between nodes[i].fromx nodes[i].n.x e
       nodes[i].cury = between nodes[i].fromy nodes[i].n.y e
       nodes[i].cursx = between nodes[i].fromsx nodes[i].n.scrollx e
       nodes[i].cursy = between nodes[i].fromsy nodes[i].n.scrolly e
-      clients[k].moved = true
     }
   }
 }
@@ -1146,18 +1186,21 @@ fn advance k int, f int = {
 -- ---- Input (docs/m5.md 4) ----
 
 -- The width of a node for the hit test: text by its glyphs' cells.
-fn hitw i int -> int = if nodes[i].n.kind == Text then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
+fn hitw i int -> f32 = if nodes[i].n.kind == Text then f32 (int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw) else nodes[i].n.w
 
-fn hith i int -> int = if nodes[i].n.kind == Text then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
+fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i].resource - 1].r.cellh else nodes[i].n.h
 
 -- Both picking operations use the last frame the display reported shown.
-fn pick x int, y int, axis int -> Hit = pickframe snapshots[visible] x y axis
+fn pick x f32, y f32, axis int -> Hit = pickframe snapshots[visible] x y axis
 
 -- A slot may already belong to the next client while the previous frame is on screen.
 fn onscreen f ref Snapshot, k int -> bool = k >= 0 && f.showing[k] && f.ack[k].gen == clients[k].gen && !clients[k].gone && !clients[k].dropped && !clients[k].leaving
 
 -- Prefer the deepest eligible group within the layer. Reverse order breaks ties.
-fn pickframe f ref Snapshot, x int, y int, axis int -> Hit = {
+-- A row inside a rounded clip is not at a point the clip's corners cut
+-- off, and neither is the CELL node whose clip it is: there the pointer
+-- reaches what the home has behind the node.
+fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   var best = -1
   var layer = -1
   var j = f.drawn
@@ -1165,7 +1208,8 @@ fn pickframe f ref Snapshot, x int, y int, axis int -> Hit = {
     j = j - 1
     let row = ref f.rows[j]
     let t = ref row.tree
-    if x < int t.visx || y < int t.visy || x >= int t.visx + int t.visw || y >= int t.visy + int t.vish then continue
+    if x < t.visx || y < t.visy || x >= t.visx + t.visw || y >= t.visy + t.vish then continue
+    if row.clip.round != 0 && !inround f.rounds[row.clip.round - 1] x y then continue
     if row.embed || layer >= 0 && row.slot != layer then break
     if axis < 0 then {
       if !row.input then continue
@@ -1183,7 +1227,19 @@ fn pickframe f ref Snapshot, x int, y int, axis int -> Hit = {
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.w, f.h }
+fn placedhit f ref Snapshot, r ref Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.ux, f.uy }
+
+-- Whether the point x, y is inside a rounded clip: inside its rectangle
+-- and not in what a corner's arc cuts off.
+fn inround c canvas.Round, x f32, y f32 -> bool = {
+  if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 then return false
+  let right = x > (c.x0 + c.x1) / 2
+  let low = y > (c.y0 + c.y1) / 2
+  let r = c.radii[if right then if low then 2 else 1 else if low then 3 else 0]
+  let dx = if right then x - (c.x1 - r) else c.x0 + r - x
+  let dy = if low then y - (c.y1 - r) else c.y0 + r - y
+  dx <= 0 || dy <= 0 || dx * dx + dy * dy <= r * r
+}
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
@@ -1216,8 +1272,8 @@ type Placed = rec
   tree TreeNode,
   slot int,
   lifetime u64,
-  x int,
-  y int,
+  x f32,
+  y f32,
   clip canvas.Clip,
   resource int,
   scrollx int,
@@ -1240,21 +1296,34 @@ type Snapshot = rec
   clients u32,
   w u32,
   h u32,
-  scale u32,
+  scale f32,
+  ux f32,
+  uy f32,
   cursor bool,
-  px int,
-  py int,
+  px f32,
+  py f32,
   showing arr 7 bool,
   ack arr 7 Ack,
-  faces arr 192 text.Face
+  faces arr 192 text.Face,
+  rounds arr 7 canvas.Round,
+  roundn int
 
 global snapshots arr 2 Snapshot
 global visible int = 0
 
-fn compose id int, px int, py int, cursor bool, scale u32, inspect bool = {
+-- Frame id frozen: every client's nodes where their motions have them, in
+-- the order they are drawn, each with its place on the display, its clip
+-- and the rounded clip it is inside. scale is the display's pixels to a
+-- unit; px, py the pointer in units; and ux, uy how many units a pixel of
+-- the pointer's own is each way, by which the pointer is found in this
+-- frame once it is shown, whatever the display's scale is by then.
+fn compose id int, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
   let f = ref snapshots[id % 2]
   f.id = id
   f.scale = scale
+  f.ux = ux
+  f.uy = uy
+  f.roundn = 0
   f.w = mode.w
   f.h = mode.h
   f.px = px
@@ -1289,32 +1358,31 @@ const TREE_NO_TILE u32 = 0xFFFFFFFF
 -- deeper, as the frame draws it.
 fn placeclient f ref Snapshot, k int, tile canvas.Clip, tileno u32 = {
   var sp = 1
-  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, slot = k }
+  walks[0] = Walk { id = clients[k].rootfirst, ox = float tile.x0, oy = float tile.y0, k = tile, slot = k }
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
-    let x = e.ox + int nodes[i].curx
-    let y = e.oy + int nodes[i].cury
-    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
-    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else int nodes[i].n.h
-    var tr = TreeNode { cell = clients[e.slot].cell, incarnation = clients[e.slot].incarnation, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
-    let vx0 = max x e.k.x0
-    let vy0 = max y e.k.y0
-    let vx1 = min (x + w) e.k.x1
-    let vy1 = min (y + h) e.k.y1
-    if vx1 > vx0 && vy1 > vy0 then {
-      tr.visx = i32 vx0
-      tr.visy = i32 vy0
-      tr.visw = u32 (vx1 - vx0)
-      tr.vish = u32 (vy1 - vy0)
+    let px = e.ox + float nodes[i].curx
+    let py = e.oy + float nodes[i].cury
+    let x = f32 px
+    let y = f32 py
+    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else nodes[i].n.w
+    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else nodes[i].n.h
+    var tr = TreeNode { cell = clients[e.slot].cell, incarnation = clients[e.slot].incarnation, tile = tileno, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
+    let vis = canvas.clipto e.k x y w h
+    if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+      tr.visx = vis.x0
+      tr.visy = vis.y0
+      tr.visw = vis.x1 - vis.x0
+      tr.vish = vis.y1 - vis.y0
     }
     for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
     let mount = nodes[i].n.kind == Cell && embedded e.slot (u32 e.id) >= 0
     let scroll = tr.node.flags & NODE_SCROLL != 0
-    let sx = if scroll && tr.node.srcw > tr.node.w then f.rows.len + 1 else e.scrollx
-    let sy = if scroll && tr.node.srch > tr.node.h then f.rows.len + 1 else e.scrolly
+    let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
+    let sy = if scroll && tr.node.contenth > tr.node.h then f.rows.len + 1 else e.scrolly
     push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim, embed = mount }
     var next = e
     next.id = nodes[i].nextsibling
@@ -1322,14 +1390,24 @@ fn placeclient f ref Snapshot, k int, tile canvas.Clip, tileno u32 = {
     sp = sp + 1
     if nodes[i].n.kind == Group then {
       var cl = e.k
-      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = canvas.clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
-      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim }
+      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = canvas.clipto cl x y nodes[i].n.w nodes[i].n.h
+      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cursx, oy = py + float nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim }
       sp = sp + 1
     }
     if nodes[i].n.kind == Cell then {
       let s = embedded e.slot (u32 e.id)
       if s >= 0 then {
-        walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = canvas.clipto e.k x y w h, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
+        var cl = canvas.clipto e.k x y w h
+        var radii = nodes[i].n.radii
+        let most = canvas.low w h / 2
+        for c in 0..4 { if radii[c] > most then radii[c] = most }
+        if (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && f.roundn < f.rounds.len then {
+          f.rounds[f.roundn] = canvas.Round { x, y, x + w, y + h, radii }
+          f.roundn = f.roundn + 1
+          cl.round = f.roundn
+          f.rows[f.rows.len - 1].clip.round = f.roundn
+        }
+        walks[sp] = Walk { id = clients[s].rootfirst, ox = px, oy = py, k = cl, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
         sp = sp + 1
       }
     }

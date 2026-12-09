@@ -69,8 +69,8 @@ static void wait_durable(int64_t tx) {
 static void text_line(
     uint32_t       id,
     uint32_t       parent,
-    int32_t        x,
-    int32_t        y,
+    float          x,
+    float          y,
     uint64_t       color,
     const uint8_t* font,
     const char*    a,
@@ -142,9 +142,9 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1; /* the background */
-    n.kind = SCENE_NODE_RECT;
-    n.w = info.w;
-    n.h = info.h;
+    n.kind = SCENE_NODE_BOX;
+    n.w = (float)info.w;
+    n.h = (float)info.h;
     n.color = 0x3C00233E21E720E7ULL;
     cell_assert(cell_node_put(&n) > 0);
     char     count[24] = "board: ";
@@ -166,8 +166,8 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
     n.kind = SCENE_NODE_GROUP;
     n.x = 16;
     n.y = 44;
-    n.w = info.w - 32;
-    n.h = info.h - 60;
+    n.w = (float)(info.w - 32);
+    n.h = (float)(info.h - 60);
     cell_assert(cell_node_put(&n) > 0);
     uint32_t              i = 0;
     struct scene_resource r;
@@ -176,19 +176,20 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         memset(&n, 0, sizeof n);
         n.id = 10 + i * 2;
         n.parent = 3;
-        n.kind = SCENE_NODE_IMAGE;
-        n.y = (int32_t)(i * ROW_H);
+        n.kind = SCENE_NODE_BOX;
+        n.y = (float)(i * ROW_H);
         n.w = THUMB;
         n.h = THUMB;
-        n.src_w = THUMB;
-        n.src_h = THUMB;
+        n.paint = SCENE_PAINT_IMAGE;
+        n.source[2] = THUMB;
+        n.source[3] = THUMB;
         memcpy(n.resource, r.hash, sizeof n.resource);
         cell_assert(cell_node_put(&n) > 0);
         text_line(
             11 + i * 2,
             3,
             THUMB + 16,
-            (int32_t)(i * ROW_H + 24),
+            (float)(i * ROW_H + 24),
             0x3C0039F739F739F7ULL,
             font,
             m->by->name,

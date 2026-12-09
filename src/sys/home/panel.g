@@ -323,7 +323,7 @@ fn note s str, room int = {
 -- now.
 fn card m int, wide int = {
   use std.ui
-  ui.open ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY }
+  ui.open ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND }
   ui.para (data.text m) look.ONCHROME
   ui.open ui.Box { row = true, gap = look.GAP }
   if look.darkbutton 1 "Reload" true then {
@@ -366,14 +366,14 @@ fn threads w int = {
   }
   ui.open ui.Box { row = true, w = ui.FILL }
   ui.box ui.Box { w = 5 }
-  ui.open ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME }
+  ui.open ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME, radius = look.CARDROUND }
   if n > 0 then {
     ui.open ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true }
     for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
     ui.close ()
     ui.rule look.CHROME
   }
-  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center }
+  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND }
   if p.hovered then ui.paint look.DARKGREY
   if p.clicked then {
     menu = false
@@ -396,7 +396,7 @@ const MENUGAP int = 6
 -- changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center }
+  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND }
   if p.clicked then pickthread t
   if p.hovered then ui.paint look.DARKGREY
   if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
@@ -430,7 +430,7 @@ fn composer = {
     return
   }
   ui.open ui.Box { w = ui.FILL, padx = 16 }
-  ui.open ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY }
+  ui.open ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND }
   ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center }
   ui.text (look.num "Weight " weight) look.BLACK
   if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
@@ -481,7 +481,7 @@ fn composer = {
 -- right end takes it off the composer.
 fn chip = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY }
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND }
   var name = buffer 64 byte
   if selected == PageNode then {
     let e = path[depth - 1]
