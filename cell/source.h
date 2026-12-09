@@ -80,9 +80,12 @@ enum source_ap_op {
 #define SOURCE_PREVIEW     28 /* where: verified local function name, empty on a cache miss */
 #define SOURCE_INSTALLED   29 /* local installed pins: source hash and verified name per line */
 #define SOURCE_BUILD       30 /* where, name: checked flat binary bytes on OUT */
-#define SOURCE_BLOB_PUT  31 /* text: a blob's bytes, kept as a public blob; its base58 id on OUT */
-#define SOURCE_BLOB_READ 32 /* where: a base58 Blob ID; the blob's bytes on OUT */
-#define SOURCE_KINDS     32
+#define SOURCE_BLOB_PUT                                                       \
+    31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \
+        */
+#define SOURCE_BLOB_READ \
+    32 /* where: a base58 Blob ID, text: a 64-bit offset; bytes from there on OUT */
+#define SOURCE_KINDS 32
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -97,7 +100,7 @@ enum source_ap_op {
     0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
 #define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
-#define SOURCE_CHUNK   0x8  /* IMPORT, BLOB_PUT: text is a source_import_chunk and its bytes */
+#define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
@@ -140,22 +143,40 @@ struct source_request {
 /* The longest text in one AGENT_SOURCE record after its request. */
 #define SOURCE_TEXT_MAX (AGENT_RECORD_MAX - sizeof(struct source_request))
 
-/* A larger full-tree import or blob put sends consecutive pieces of the same
- * byte stream. The digest names all its bytes. Offset zero starts a transfer.
- * Only the verified final piece imports into the session or keeps the blob;
- * an unfinished transfer is replaceable and has changed nothing. */
+/* A larger full-tree import sends consecutive pieces of the same byte
+ * stream. The digest names all its bytes. Offset zero starts a transfer.
+ * Only the verified final piece imports into the session; an unfinished
+ * transfer is replaceable and has changed nothing. */
 struct source_import_chunk {
     uint32_t offset;
     uint32_t total;
     uint8_t  digest[32];
 };
-#define SOURCE_CONTINUE 4 /* DONE for a nonfinal import piece */
+#define SOURCE_CONTINUE 4 /* DONE for a nonfinal piece of an import or a blob put */
 _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
+
+/* A blob put is its bytes in order, each request a piece: where the piece's
+ * bytes go and how long the blob is, then the bytes. Offset zero starts a
+ * put, and a blob of no bytes is one piece with none. The piece that
+ * reaches total seals the blob and answers its id, which the sender checks
+ * against its own hash of what it sent. One put runs at a time: SYS_E_BUSY
+ * while another has the file system's draft, or when a piece is out of
+ * place. */
+struct source_blob_part {
+    uint64_t offset;
+    uint64_t total;
+};
+_Static_assert(sizeof(struct source_blob_part) == 16, "blob part header");
+/* The most bytes one BLOB_READ answers. A reader asks on from where the
+ * last answer ended until one is shorter than this, so it takes a blob at
+ * its own pace: the port cuts off a client that leaves 64 MiB unread
+ * (host/macos/agentport.swift). */
+#define SOURCE_BLOB_RANGE (UINT64_C(8) << 20)
 
 struct source_reply {
     uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */
     uint32_t bytes; /* of records in the reply object, from its first byte */
-    /* DONE: graph status (0–3), SOURCE_CONTINUE for another import piece,
+    /* DONE: graph status (0–3), SOURCE_CONTINUE for another piece,
      * or a negative error for a refused request. */
     int64_t status;
 };

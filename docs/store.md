@@ -762,9 +762,9 @@ unavailable. Resealing binds a child owned by the fork. Its children retire
 with it.
 
 A pin checks the descriptor. A whole-payload check, at seal, import and
-fetch, before a durable retention receipt, and where a public blob is
-read by its ID, reads the manifest and one payload block at a time
-through verified snapshots. The SHA-256 covers the complete logical
+fetch, before a durable retention receipt, reads the manifest and one
+payload block at a time through verified snapshots. A public blob read by
+its ID is not checked whole again: its receipt says it was. The SHA-256 covers the complete logical
 payload, including holes. Range reads split at block and extent
 boundaries. The store checks block integrity as it maps each snapshot
 and as it loads a block that a cell reads through a [whole-body

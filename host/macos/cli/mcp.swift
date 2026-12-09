@@ -1265,14 +1265,15 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file") }
         if op == "put" {
             if try a.string("id") != nil { throw RPCError(-32602, "id: read's, not put's") }
-            guard let data = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the file") }
-            let put = try blobPut(try connection(try a.instance), [UInt8](data))
-            return ToolResult(lines: ["\(put): \(data.count) bytes of \(path)"], structured: ["id": put, "bytes": data.count])
+            if path == "-" { throw RPCError(-32602, "path: a file of the Mac") }
+            let put = try blobPutFile(try connection(try a.instance), path)
+            return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        let bytes = try blobRead(try connection(try a.instance), id)
-        guard FileManager.default.createFile(atPath: path, contents: Data(bytes)) else { throw Failure("\(path): cannot write the file") }
-        return ToolResult(lines: ["\(path): \(bytes.count) bytes of \(id)"], structured: ["bytes": bytes.count])
+        guard FileManager.default.createFile(atPath: path, contents: nil), let file = FileHandle(forWritingAtPath: path) else { throw Failure("\(path): cannot write the file") }
+        defer { try? file.close() }
+        let count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+        return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
         let list = try threads(try connection(try a.instance))
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])

@@ -106,6 +106,47 @@ def main():
         success("run", "heavy.main", (tree / ".base").read_text().strip())
         wait_log("heavy: 120 blobs read")
 
+    def large_blob(temp, base):
+        # A blob constant past half a GiB, more than one Memory may hold and
+        # what a whole copy once bounded: put in pieces, read back in ranges,
+        # and mapped by a program that reads its ends and each MiB's mark.
+        size = 600 << 20
+        payload = temp / "payload"
+        piece = os.urandom(1 << 20)
+        with payload.open("wb") as f:
+            for i in range(600):
+                f.write(bytes([i % 251]) + piece[1:])
+        sha = hashlib.sha256()
+        with payload.open("rb") as f:
+            while chunk := f.read(1 << 20):
+                sha.update(chunk)
+        blob = garden("blob", "put", payload)
+        assert blob == base58(hashlib.sha256(
+            b"GRDNBLB1" + struct.pack("<QQQ", size, 0, 0) + sha.digest()).digest()), blob
+        back = temp / "back"
+        with back.open("wb") as f:
+            subprocess.run([BUILD / "garden", "blob", "-n", name, "read", blob], cwd=ROOT,
+                           stdout=f, timeout=150, check=True)
+        assert subprocess.run(["cmp", payload, back]).returncode == 0
+        back.unlink()
+        payload.unlink()
+        tree = temp / "large"
+        tree.mkdir()
+        (tree / ".base").write_text(base + "\n")
+        (tree / "large.g").write_text(
+            f'const BODY str = blob "{blob}"\n'
+            'fn main = {\n'
+            f'  assert BODY.len == {size} && int BODY[{size - 1}] == {piece[-1]}\n'
+            '  var i = 0\n'
+            '  while i < 600 {\n'
+            '    assert int BODY[i * 1048576] == i % 251\n'
+            '    i = i + 1\n'
+            '  }\n'
+            '  print "large: 600 MiB mapped\\n"\n}\n')
+        garden("src", "import", tree)
+        success("run", "large.main", (tree / ".base").read_text().strip())
+        wait_log("large: 600 MiB mapped")
+
     def catalog_refusal(temp, base):
         # A program of the boot line with a blob this instance lacks.
         tree = temp / "absent"
@@ -186,13 +227,13 @@ def main():
             assert put(shader) == shader_id and put(shader) == shader_id
             assert read(shader_id) == first_bytes
             assert put(empty) == ident(b"") and read(ident(b"")) == b""
-            # A blob has no size limit of its own. The source cell's memory
-            # bounds a put: 5 MiB fits this 2 GiB guest and 64 MiB does not.
+            # A put and a read go a piece at a time, so no cell's memory
+            # bounds them: 5 MiB and 64 MiB on this 2 GiB guest.
             large = temp / "large"
             large.write_bytes(os.urandom(5 << 20))
             assert read(put(large)) == large.read_bytes()
             large.write_bytes(bytes(64 << 20))
-            assert "no room for a transfer of 67108864 bytes" in garden("blob", "put", large, ok=False)
+            assert read(put(large)) == bytes(64 << 20)
             large.unlink()
             out = garden("blob", "read", ident(lost.read_bytes()), ok=False)
             assert "has no blob" in out, out
@@ -285,6 +326,7 @@ def main():
             # A build of the old revision still emits its manifest.
             assert sdk("gradient.main", first).read_bytes() == original_sdk
             many_blobs(temp, second)
+            large_blob(temp, second)
             absent, refusal_probe = catalog_refusal(temp, second)
             garden("halt")
 
@@ -358,7 +400,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, 120 mapped blobs, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
+                  "filesystem restart, 120 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)
