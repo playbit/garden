@@ -8,10 +8,12 @@
 -- once the cells that took its handles are done, which a receive to
 -- its end shows. A handle given where nothing is sent is dropped: to
 -- a cell that takes no message while its queue fills, and to one that
--- receives no more. A handle kept where it is to be gone shows as a
--- receive that never ends, and the run prints no line.
+-- receives no more, before this cell knows that and after. A handle
+-- kept where it is to be gone shows as a receive that never ends: sv
+-- or the runtime says that everything waits, and the run does not
+-- print its line.
 --   ./run.sh incognito=1 _build/tests/rawreply.g.bin
--- run: rawreply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile <n> went and were answered and <n> were refused, and one sent to a cell that receives no more was refused, each of them dropped
+-- run: rawreply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile <n> went and were answered and <n> were refused, and two sent to a cell that receives no more were refused, each of them dropped
 
 -- An answer: twice the ask's number, and how many asks came with no
 -- place to answer so far.
@@ -68,7 +70,9 @@ fn quitter asks rchan Ask, left wchan int = {
 -- on. Then 24 clones to a cell that takes none until told: those its
 -- queue has no room for are refused, and the channel closes after the
 -- answers to the rest only if the refused ones were dropped. Then one
--- to a cell that closed its receiving side, refused and dropped.
+-- to a cell that closed its receiving side, refused by sv and
+-- dropped, and after a typed send has found that side closed, one
+-- more, which the runtime refuses itself and drops.
 fn main = {
   let direct, asks = channel Ask 4
   let through, vouched = channel Ask 4
@@ -119,7 +123,11 @@ fn main = {
   let late, never = channel Answer
   if sendraw closed (encode AskBytes { n = 1, tag = 1 }) late then panic "rawreply: FAILED: a message was sent to a cell that receives no more\n"
   if let _ = recv never then panic "rawreply: FAILED: an answer nobody sent\n"
-  print "rawreply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile " went " went and were answered and " (24 - went) " were refused, and one sent to a cell that receives no more was refused, each of them dropped\n"
+  if send closed Ask { 1, None } then panic "rawreply: FAILED: a message was sent to a cell that receives no more\n"
+  let later, nothing = channel Answer
+  if sendraw closed (encode AskBytes { n = 1, tag = 1 }) later then panic "rawreply: FAILED: a message was sent to a cell that receives no more\n"
+  if let _ = recv nothing then panic "rawreply: FAILED: an answer nobody sent\n"
+  print "rawreply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile " went " went and were answered and " (24 - went) " were refused, and two sent to a cell that receives no more were refused, each of them dropped\n"
   drop through
   drop direct
 }
