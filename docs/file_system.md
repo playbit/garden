@@ -605,6 +605,9 @@ mirror import on a system without a working-tree grant can bind files
 whose bytes match the public catalog. Supplying an explicit import request
 ID selects the editor save protocol and requires its filesystem grant. The public
 catalog is built from the explicit `SYSTEM_ASSETS` list in the Makefile.
+Before it, the build checks each bound `resource` line of `src/` against
+its file: one edited without its line stops the build, with the line to
+write. [The check](../tools/check-resources.py)
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
 
 ```mermaid

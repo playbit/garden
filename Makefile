@@ -708,7 +708,16 @@ SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
+# A resource line of src/ names its file's bytes by hash and length, and
+# init starts a binary with those bytes or not at all (docs/file_system.md,
+# "G source assets and `resource`"): a file edited without its line stops
+# the build here, with the line to write, and not a boot.
+$(B)/resources.ok: $(SRC_TREE) tools/check-resources.py
+	@mkdir -p $(@D)
+	@python3 tools/check-resources.py src
+	@touch $@
+
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile | $(B)/resources.ok
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@
