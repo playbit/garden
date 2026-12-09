@@ -58,9 +58,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 10
+const PAGES int = 11
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else "Fields"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else "Canvas"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -115,7 +115,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else fields ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else charts ()
     }
   }
 }
@@ -569,6 +569,88 @@ fn choose n int = {
   moreopen = false
   edgeopen = false
   std.ui.again ()
+}
+
+-- ---- Canvas ----
+
+-- The Canvas page: which data its chart shows, how many times the
+-- chart was drawn, and whether it is moved aside.
+global chartdata int = 1
+
+global chartdrawn int = 0
+global chartaside bool = false
+
+-- How many values the chart shows.
+const SAMPLES int = 48
+
+-- Value i of data seed, 5 to 100: a walk that a small generator steps.
+fn sample seed int, i int -> int = {
+  var s = seed * 7919 + 17
+  var v = 50
+  for _ in 0..i + 1 {
+    s = (s * 1103515245 + 12345) % 2147483648
+    v = v + s / 65536 % 33 - 16
+    if v < 5 then v = 5
+    if v > 100 then v = 100
+  }
+  v
+}
+
+-- The chart of data seed, 560 by 220: three lines across with what
+-- each stands for, a bar a value, a dot over each bar at the mean of
+-- the four values up to it, and what the bars and dots are.
+fn chart seed int = {
+  use std.ui.draw
+  for q in 0..3 {
+    let y = f32 (190 - q * 80)
+    draw.box 32 y 528 1 0 RULE
+    let _ = draw.text 0 (y - 8) (if q == 0 then "0" else if q == 1 then "50" else "100") GREY
+  }
+  var sum = 0
+  for i in 0..SAMPLES {
+    let v = sample seed i
+    let h = 1.6 * f32 v
+    draw.box (f32 (34 + i * 11)) (190 - h) 8 h 2 BLUE
+    sum = sum + v
+    if i >= 4 then sum = sum - sample seed (i - 4)
+    let n = if i < 4 then i + 1 else 4
+    let mean = f32 sum / f32 n
+    draw.box (f32 (35 + i * 11)) (187 - mean * 1.6) 6 6 3 RED
+  }
+  draw.box 34 204 8 8 2 BLUE
+  let wide = draw.text 48 200 "A value" INK
+  draw.box (f32 (65 + wide)) 205 6 6 3 RED
+  let _ = draw.text (f32 (77 + wide)) 200 "The mean of four" INK
+}
+
+-- Canvas (docs/ui_plan.md 3.6): a rectangle its block draws in freely.
+-- The chart's lines, bars, dots and labels are no elements and no
+-- nodes: the canvas is one node, and they are its display list, which
+-- the scene paints. The block is run when the canvas's version is not
+-- what it was drawn with, here the number of its data, so moving the
+-- chart draws nothing anew.
+fn charts = {
+  use std.ui
+  heading "A chart, drawn on a canvas"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 600 "New data" then {
+      chartdata = chartdata + 1
+      ui.again ()
+    }
+    if button 601 (if chartaside then "Move back" else "Move") then {
+      chartaside = !chartaside
+      ui.again ()
+    }
+    ui.text "Drawn" GREY
+    ui.text (number chartdrawn) INK
+    ui.text (if chartdrawn == 1 then "time" else "times") GREY
+  }
+  ui.box ui.Box { padx = (if chartaside then 120 else 0), curve = std.scene.EaseOut, duration = 300 } {
+    ui.canvas 610 560 220 (u64 chartdata) {
+      chartdrawn = chartdrawn + 1
+      chart chartdata
+    }
+  }
 }
 
 -- ---- Scopes ----
