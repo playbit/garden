@@ -412,7 +412,7 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Elements.** Four kinds:
+**Elements.** Five kinds:
 
 - `box`: a row or a column of children, which a block describes
   (`std.ui.box b { ... }`; `std.ui.rect b` has none). It has padding, a
@@ -431,6 +431,8 @@ ring is of `scene`.
   asked, as for a paused cell. Only a home may show one, and one box a
   cell: Home has the whole display, and another client is on screen
   only where Home shows it (docs/m4.md 1, "The forest").
+- `canvas`: a rectangle of a fixed size that a block draws in freely
+  (below, "Canvases").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left). A box may name
@@ -472,6 +474,64 @@ have the room. A function's
 code in the source browser is kept, by its text, the count of its
 references, the width it wraps to and the count of elements before it,
 which is where its lines stop.
+
+**Canvases.** `std.ui.canvas k w h version { ... }` is a rectangle of
+`w` by `h` units that its block draws in, with `std.ui.draw.box` and
+`std.ui.draw.text`, each at a place from the canvas's top left corner.
+What it draws is one node and a display list (docs/m4.md 4,
+"Canvases"): a chart of a hundred marks is no hundred elements, is not
+laid out or compared, and is none of the 4096. The block is run when
+`version` is not what the canvas was last drawn with, and when the
+canvas is new or back after it was not shown. It is not run when the
+canvas moves, fades or is described again, since the compositor keeps
+what it drew. `version` is the program's word for everything the block
+reads, as a kept block's is. A draw is a box of a colour with round
+corners or a line of Inter in a colour, and every draw is one the
+scene takes: a box's width, height or radius below nothing is none,
+and a draw with a number or a colour that is none is not drawn. A
+canvas takes no pointer: the box it is in may be a press. Its key is
+its own in its box, since its list goes by it: a canvas with the key
+of an element before it ends the program with a line, as a block that
+describes an element does.
+
+A description's canvases draw into 1 MiB of the kit's, 64 of them at
+most, a list 256 KiB or 1,365 boxes. A canvas the description had no
+room for keeps the list it had and is drawn at the next, which the kit
+asks for and which keeps no block: it draws from that canvas on, in its
+own order, the one after from where its room ended, and from the start
+again when none waits further on. So where a description's elements keep
+their places, however many canvases have a new version at every
+description and whatever their lists' sizes, each is drawn in its turn,
+and one whose version stays is drawn once. A canvas whose version is
+another by the second run of a description (`again`), when the first run
+spent the room, shows what the first drew, or what it had, and is drawn
+anew in its turn; one for which that is so at every description is a
+version behind for as long, and one that only a later run describes, or
+describes at an earlier place than the first, at every description, is
+not drawn while the first runs spend the room. The draws past a list's
+size are not drawn, and the log says so once. A scene keeps 1 MiB of its
+canvases' lists, those of canvases that are going out by a motion among
+them until they are gone. A list past that is refused: the canvas shows
+what it had until its next version, the log says so once, and the
+program goes on.
+
+**Debt:** a canvas in a box that clips it to nothing has no node, so its
+block is run at every description that draws from before it, what it
+draws goes nowhere and it takes of the description's room: a canvas that
+shows after such ones may be drawn a description late. What is hidden
+the layout says, after the block was run. Where canvases wait, the kit
+knows where the next description draws from as a place in it and not as
+a canvas: one that is before that place by then, because elements before
+it went or it moved, waits until the place has come round, and one that
+is before it every time waits as long as that goes on, as a canvas does
+that is now before and now after a room's worth of canvases that are new
+at every description. The description in which the place comes to the
+end draws what is left and no more. A canvas whose node is made anew by
+a description that ran out of node ids and was sent in two, in a box
+that gained a group of its own in that description, shows nothing for a
+frame: the next description draws it again.
+[The gallery's chart](../src/sys/ui_gallery.g) ·
+[The kit's rules for a canvas](../src/tests/uicanvas.g)
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
@@ -565,7 +625,8 @@ text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
 their records need; an icon is a BOX that its image
 fills; a cell's picture is a CELL node, its corners the box's radius
 round, known by the cell and not by its place, so that a picture that
-moves is one node.
+moves is one node; a canvas is a CANVAS node, known by its key, and
+its draws a record beside it.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
 is never deeper than the boxes that clip, scroll, move or fade and the

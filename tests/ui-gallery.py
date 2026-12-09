@@ -50,8 +50,13 @@ on the page's own clipboard, which it shows, End and a click on Paste
 put them in again after the caret, three letters typed into the secret
 field count as three bytes and are no text of the tree, and a click on
 "Give it the keys" gives them to the field of many lines, where two
-letters and Enter send a note and leave the field empty. Then the first
-page again, and the display's scale is
+letters and Enter send a note and leave the field empty; and Canvas,
+whose chart the tree has as one canvas and none of its marks or labels:
+the page says the chart was drawn once, a click on New data draws it
+again, and a click on Move moves the canvas 120 units by a curve and
+one on Move back returns it, the page saying both times that the chart
+was drawn twice and the frame after being the one before it moved.
+Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
@@ -253,6 +258,8 @@ PAGES = [
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
     ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
+    ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
+    ("click", "Move back", None), ("point", "Move", "canvas back"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -291,6 +298,32 @@ def scopes(name, said):
     clips = [m[1] for g in groups for m in [re.search(r" radius ([\d.]+)", g)] if m]
     if opacities != OPACITIES[said] or clips != CLIPS:
         sys.exit(f"ui-gallery: FAILED: at {said} the tree's groups have the opacities {opacities} and the radii {clips}, not {OPACITIES[said]} and {CLIPS}:\n{tree[-2500:]}")
+
+# At each frame of the Canvas page: how many times the page says its chart was drawn, and how far right of its first place the canvas is.
+DRAWN = {"canvas": ("1", 0), "canvas new": ("2", 0), "canvas moved": ("2", 120), "canvas back": ("2", 0)}
+CANVAS = re.compile(r"^\s*cell/\d+/node/\d+ canvas at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ", re.M)
+# The frames the display shows at least from a click that moves the Canvas page's canvas to its rest: the move is by a
+# curve of 300 ms (src/sys/ui_gallery.g), 18 ticks of the display's 60 a second, and showed 16 and 17 frames where a
+# put with no curve showed 4, the click's and the question's. Twice those 4: a host that is held up shows fewer of a
+# move's frames, since a motion's length is a time, and a question the display refuses adds one to a put's.
+MOVING = 8
+# Texts the chart draws: its display list's, so none of the tree's.
+MARKS = re.compile(r"glyph-run at [^\n]*\"(50|100|A value|The mean of four)\"$", re.M)
+
+
+def canvas(name, said, first):
+    """What the tree must say at the frame `said` of the Canvas page, whose canvas was first at x `first`; returns the canvas's x."""
+    tree = garden("tree", "-n", name).stdout
+    found = [tuple(float(v) for v in m.groups()) for m in CANVAS.finditer(tree)]
+    drawn, right = DRAWN[said]
+    if len(found) != 1 or found[0][2:] != (560, 220) or counts(name) != [drawn] or MARKS.search(tree) or (first is not None and found[0][0] != first + right):
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's canvases are {found}, the first at x {first}, and its numbers {counts(name)}, not one of 560x220 {right} to the right and {[drawn]}, or it has a text the chart draws:\n{tree[-2500:]}")
+    # The chart's key begins with a square 8 wide, 34 right of the canvas and 204 down (src/sys/ui_gallery.g, chart): a row
+    # of pixels through it is the page's color and then the square's, which only the canvas's list draws.
+    row = garden("pixels", "-n", name, str(round(found[0][0]) + 28), str(round(found[0][1]) + 208), "14", "1").stdout.splitlines()[3][6:]
+    if len(set(row[:5])) != 1 or len(set(row[7:13])) != 1 or row[0] == row[7]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the canvas does not show the square of its chart's key: the pixels through it are {row!r}")
+    return found[0][0]
 
 # How many surfaces the tree has at each frame of the Menus page.
 SURFACES = {"menus": 0, "menu": 1, "menu escaped": 0, "menu again": 1, "menu more": 2, "menu chosen": 0, "menu left": 0, "menu edge": 1, "menu other": 0}
@@ -435,7 +468,10 @@ def boot(out):
                 garden("input", "-n", name, f"{what} left")
             else:
                 point(name, label, what == "click")
-            text = rest(name, len(FRAME.findall(text)))
+            before = len(FRAME.findall(text))
+            text = rest(name, before)
+            if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
+                sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
             if said == "list far" and (len(bars(name)) != 2 or bars(name)[-1][2] != 8):
                 sys.exit(f"ui-gallery: FAILED: after the wheel the list's bar is {bars(name)}, not a band and a thumb 8 wide")
             if said == "list bar" and (len(bars(name)) != 3 or bars(name)[-1][2] != 14):
@@ -463,6 +499,8 @@ def boot(out):
                 scopes(name, said)
             if said in FIELDS:
                 fields(name, said)
+            if said in DRAWN:
+                chartx = canvas(name, said, None if said == "canvas" else chartx) - DRAWN[said][1]
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -522,6 +560,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if len({frame[said] for said in FIELDS}) != len(FIELDS):
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
+    if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
+        sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):

@@ -293,21 +293,17 @@ fn glyphbounds id int, coord int, color bool -> int, int, int, int = {
   std.text.bounds id coord
 }
 
--- Each packet carries already placed glyph origins relative to its own
--- bounds. Keep the line's original pen even across packet boundaries.
--- After them it says the bytes of the line from glyph told's cluster to
--- glyph upto's, for the inspector's tree (cell/scene.h, said_size):
--- what packetend gave it to say of its row. salt tells the packets of
--- one element's runs apart: its text's and the dots of a cut.
-fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int = {
-  let id = claim (mix els[i].key (u64 (salt + start))) els[i].key
-  if id == 0 || nout == NODES then return
+-- Glyphs start to end of run r as a glyph run's placements, written
+-- at placed, which moves past them, each from the run's own bounds:
+-- those bounds' left and top from the pen and the line's top, and
+-- their width and height, in units, the line lineheight high.
+fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = {
   let first = r.glyphs[start]
-  let base = els[i].lineheight / 2 + RISE
+  let base = lineheight / 2 + RISE
   var left = fixed (first.pen - pen)
   var right = fixed (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
   var top = 0
-  var bottom = els[i].lineheight * 64
+  var bottom = lineheight * 64
   for j in start..end {
     let g = r.glyphs[j]
     let xmin, ymin, xmax, ymax = glyphbounds g.id r.coord first.emoji
@@ -319,19 +315,33 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   }
   let l = floor64 left
   let t = floor64 top
-  let off = placed
   for j in start..end {
     let g = r.glyphs[j]
     let p = scene.Placement { u32 g.id, i32 (fixed (g.pen + g.dx - pen) - l * 64), i32 ((base - t) * 64 - fixed g.dy) }
     store placements placed p
     placed = placed + scene.PLACEMENT
   }
+  l, t, -floor64 (-right) - l, -floor64 (-bottom) - t
+}
+
+-- Each packet carries already placed glyph origins relative to its own
+-- bounds. Keep the line's original pen even across packet boundaries.
+-- After them it says the bytes of the line from glyph told's cluster to
+-- glyph upto's, for the inspector's tree (cell/scene.h, said_size):
+-- what packetend gave it to say of its row. salt tells the packets of
+-- one element's runs apart: its text's and the dots of a cut.
+fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int = {
+  let id = claim (mix els[i].key (u64 (salt + start))) els[i].key
+  if id == 0 || nout == NODES then return
+  let first = r.glyphs[start]
+  let off = placed
+  let l, t, w, h = bounded r pen start end els[i].lineheight
   let shown = clusterat r told
   var said = clusterat r upto - shown
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
   for b in 0..said { placements[placed + b] = r.source[shown + b] }
   placed = placed + said
-  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 (-floor64 (-right) - l), h = f32 (-floor64 (-bottom) - t), em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
+  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
   if queue id node off (placed - off) then want i
 }
 

@@ -588,6 +588,14 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
     return BadKind
   }
+  if r.kind == u32 NodeList then {
+    if size < LIST_BYTES then return BadText
+    if let l = decode List v[off..off + LIST_BYTES] then {
+      if int l.size > size - LIST_BYTES then return BadText
+      return store.list k l.id v (off + LIST_BYTES) (int l.size)
+    }
+    return BadKind
+  }
   if r.kind == u32 Pad then return NoReason
   BadKind
 }

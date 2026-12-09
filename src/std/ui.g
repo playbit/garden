@@ -34,6 +34,10 @@
 --     std.ui.rowto i int                 the next list described is scrolled, as little
 --                                    as shows it, to have row i in view, when it is
 --                                    laid out: also a list not shown before
+--     std.ui.canvas k int, w int, h int, version u64 { ... }
+--                                    a rectangle the block draws in freely
+--                                    (std.ui.draw): run when version is not what
+--                                    the canvas was last drawn with
 --     std.ui.memo k int, version u64, b std.ui.Box { ... }
 --                                    a box whose children are kept: the block is not
 --                                    run again while version is what it was at the
@@ -385,7 +389,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -444,7 +448,8 @@ type El = rec
   shows bool,
   cell u32,
   dim bool,
-  floats bool
+  floats bool,
+  version u64
 
 global els arr 4096 El = arr 4096 El
 global count int = 0
@@ -485,8 +490,11 @@ fn key k int = {
 global said int = -1
 
 -- An element of kind under the box open now: its index, or -1 when the
--- description is full, or inside a box that was not added.
+-- description is full, or inside a box that was not added. The block
+-- of a canvas describes none: it is not run at every description, so
+-- an element of it would come and go with the canvas's version.
 fn add kind ElementKind -> int = {
+  if drawat >= 0 then panic "ui: FAILED: an element in the block of a canvas\n"
   if count == ELEMENTS || sunk > 0 then {
     lost = lost + 1
     haskey = false
@@ -818,6 +826,191 @@ global memohot bool = false
 global memopaint bool = false
 global relist bool = false
 
+-- ---- A canvas ----
+
+-- How many canvases a description draws anew at most, and the bytes
+-- of their lists together: four of the longest list.
+const DRAWS int = 64
+
+const DRAWBYTES int = 1048576
+
+-- A list this description drew: its canvas's key, the node it is for,
+-- once the canvas has one, where the list is in drawbytes, and the
+-- version it was drawn with. A description that is run again (again)
+-- keeps what the runs before drew, so that a canvas is drawn once for
+-- a version, and one in a block the later run kept has the list the
+-- earlier drew. A list of a version its canvas no longer has, the
+-- program having another by the later run, is sent only when none of
+-- the version it has was drawn and its node has none of it (listfor).
+-- After changes, drawns[0..ndrawn] are the lists to send, each after
+-- its node's put (frame).
+type Drawn = rec
+  key u64,
+  id u32,
+  off int,
+  len int,
+  version u64
+
+global drawns arr 64 Drawn
+global ndrawn int = 0
+global drawbytes arr 1048576 byte
+global drawend int = 0
+
+-- The list being drawn, or -1; whether a draw of this description was
+-- past its list's end, and whether the log said so of the last.
+global drawat int = -1
+
+global drawlost bool = false
+global saiddrawlost bool = false
+
+-- A canvas has a node and no list of its version to give it, its
+-- block not run for want of room or because it is in a block that was
+-- kept: the next description is due and keeps no block (unkept), so
+-- that the canvas's is run and draws it.
+global redraw bool = false
+
+-- While canvases wait, each with a node and no list of its version
+-- (listfor), a description draws from a place in its own order on:
+-- canvases before element drawfrom are not drawn. The last changes set
+-- it to the first canvas after the place it had that waited and that
+-- its description had not drawn (drawnext, -1 for none), and to the
+-- start when there was none further on. So the canvas there is the
+-- first that may be drawn and has room, whatever has a new version by
+-- then or draws for no node before it, and the place moves on at every
+-- description that is due, through the description and round again: a
+-- canvas that waits, and whose version and place are the same in each
+-- run of a description, is drawn before the place has been round once.
+-- One that is at the place and waits undrawn all the same had, in the
+-- run that could have drawn it, a version its node has a list of and
+-- another by a later run (again), or was not described there, or was at
+-- a later place there: the place does not stay for it. The place is an
+-- element's number and no canvas's name: see canvas for what that
+-- costs.
+global drawfrom int = 0
+
+global drawnext int = -1
+global unkept bool = false
+
+-- The numbers of the last list records sent (std.scene.seq), by which
+-- a refusal is known to be of a list's, and whether the log said that
+-- the scene had no room for one.
+global listseqs arr 128 u64
+
+global nlistseqs int = 0
+global saidfull bool = false
+
+-- A canvas: a rectangle of w by h that shows what body draws in it
+-- (std.ui.draw), cut to the rectangle. The draws are no elements, and
+-- the scene keeps them as one display list of the canvas's node
+-- (cell/scene.h, SCENE_NODE_CANVAS). version is the program's word for
+-- everything body reads, as std.ui.memo's is: body is run when the
+-- canvas is new or version is not what it was last drawn with, and
+-- the list sent whole; else the scene keeps the list it has, whatever
+-- moved the canvas. A canvas's key is its own in its box: the list
+-- goes by it, and the kit ends a program whose canvas has the key of
+-- an element before it.
+--
+-- A list is std.scene.LIST_MAX bytes: a draw past that is not drawn,
+-- and the log says so. A description draws DRAWS canvases anew, with
+-- room for the longest list each in DRAWBYTES together: one past either
+-- keeps the list it had and is drawn at the next description, which is
+-- then due, keeps no block and draws from that canvas on, in the
+-- description's order (drawfrom); the one after from where its room
+-- ended, and from the start again when none waits further on. So where
+-- a description's elements keep their places, however many canvases
+-- have a new version at every description and whatever their lists'
+-- sizes, each is drawn in its turn, and one whose version stays is
+-- drawn once. A canvas whose version is another by a description's
+-- second run (again), when the first run spent the room, shows what the
+-- first drew, or what it had, and is drawn anew when the place has come
+-- round; one for which that is so at every description is a version
+-- behind for as long, and one that only a later run describes, or
+-- describes at an earlier place than the first, at every description,
+-- is not drawn while the first runs spend the room. A canvas that is
+-- before the place by the next description, because elements before it
+-- went or it moved, waits until the place has come round, and one that
+-- is before it every time waits as long as that goes on: a canvas now
+-- before and now after a room's worth that are new at every
+-- description. A scene keeps 1 MiB of its canvases' lists
+-- (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are going
+-- out by a motion among them until they are gone: the compositor
+-- refuses a list past that, the canvas shows the one it had until its
+-- next version, and the log says so once. A canvas that has no node, in
+-- a box that clips to nothing, is drawn at each description that draws
+-- from before it, and its list goes nowhere: what is hidden the layout
+-- says, after the block was run. A canvas whose node is made anew by a
+-- description sent in two passes (frame), in a box that gains a group
+-- of its own in a description that runs out of ids, shows nothing until
+-- the next description, which draws it again.
+fn canvas k int, w int, h int, version u64, body (fn) = {
+  key k
+  let i = add CanvasElement
+  if i < 0 then return
+  els[i].b.w = max 0 w
+  els[i].b.h = max 0 h
+  els[i].version = version
+  for j in 0..ndrawn { if drawns[j].key == els[i].key && drawns[j].version == version then return }
+  if haslist (find (mix els[i].key 1)) version then return
+  if i < drawfrom then return
+  if ndrawn == DRAWS || DRAWBYTES - drawend < scene.LIST_MAX then return
+  drawat = ndrawn
+  drawns[ndrawn] = Drawn { key = els[i].key, off = drawend, version = version }
+  ndrawn = ndrawn + 1
+  body ()
+  drawend = drawend + drawns[drawat].len
+  drawat = -1
+}
+
+-- The bytes of the list drawns[i].
+fn drawnbytes i int -> str = drawbytes[drawns[i].off..drawns[i].off + drawns[i].len]
+
+-- Whether node id is a canvas the scene has the list of version for.
+-- One sent as another kind since has none (update; cell/scene.h,
+-- "Display lists").
+fn haslist id u32, version u64 -> bool = {
+  let i = int id
+  i != 0 && sent[i].shown && sent[i].listed && sent[i].version == version
+}
+
+-- Canvas element i has node id: the list this description drew for it
+-- goes to that node, the one of the canvas's version when its block ran
+-- for two. A node that then has no list of the canvas's version makes
+-- the next description due, which keeps no block. Such a canvas that
+-- this description drew all the same, at a version it had before the
+-- description's last run (again), has that list until its own: what a
+-- block drew is not thrown away. One that it did not draw, the first
+-- after the place this description drew from, is where the next draws
+-- from (drawnext).
+fn listfor i int, id u32 = {
+  var had = -1
+  for j in 0..ndrawn {
+    if drawns[j].key == els[i].key then {
+      had = j
+      if drawns[j].version == els[i].version then {
+        drawns[j].id = id
+        return
+      }
+    }
+  }
+  if haslist id els[i].version then return
+  redraw = true
+  changed = true
+  if had >= 0 then drawns[had].id = id else if drawnext < 0 && i > drawfrom then drawnext = i
+}
+
+-- The record just written to the ring is a list's (frame).
+fn listwritten = {
+  listseqs[nlistseqs % listseqs.len] = scene.seq
+  nlistseqs = nlistseqs + 1
+}
+
+-- The scene had no room for a canvas's list, which shows the one it
+-- had: the log says so, once.
+fn listfull = {
+  if !saidfull then print "ui: more than 1048576 bytes of canvases' lists in the scene: a canvas shows the list it had\n"
+  saidfull = true
+}
+
 -- A box with key k whose children are kept: the block describes them,
 -- and is not run again while version is what it was at the description
 -- before, the children it described then standing in its place, laid
@@ -832,8 +1025,9 @@ global relist bool = false
 -- when a list asked for rows, or a list in it that was scrolled has no
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
--- same key shaped a line of its text to say something else. A kept
--- block in a kept block is part of it.
+-- same key shaped a line of its text to say something else; and when
+-- a canvas waits to be drawn (redraw). A kept block in a kept block is
+-- part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -855,7 +1049,7 @@ fn recall k int, version u64, b Box -> bool = {
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing then return false
+  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
@@ -1572,7 +1766,9 @@ type Sent = rec
   rowfirst int,
   rowlast int,
   rowpad int,
-  drags bool
+  drags bool,
+  listed bool,
+  version u64
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
@@ -1677,6 +1873,7 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   if sent[i].shown && same sent[i].n m && sametext i bytes then return false
   sent[i].n = m
   sent[i].shown = true
+  if m.kind != scene.Canvas then sent[i].listed = false
   for k in 0..len { senttext[(i - 1) * 256 + k] = bytes[k] }
   puts = puts + 1
   true
@@ -1891,6 +2088,14 @@ fn emit i int = {
   let kind = els[i].kind
   if kind == TextElement then {
     latin.emit i parent x y
+    return
+  }
+  if kind == CanvasElement then {
+    let n = scene.Node { kind = scene.Canvas, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h }
+    let first = int (find (mix me 1))
+    if first != 0 && sent[first].stamp == stamp then panic "ui: FAILED: a canvas with the key of an element before it in its box\n"
+    let id = claim (mix me 1) me
+    if queue id n 0 0 then listfor i id
     return
   }
   if kind == OutlineElement then {
@@ -2401,6 +2606,10 @@ fn frame w ref Window, body (fn) = {
       }
     }
     for i in 0..nstates { while !scene.trystate r.bytes stateouts[i] { flush w } }
+    for i in 0..ndrawn {
+      while !scene.trylist r.bytes drawns[i].id (drawnbytes i) { flush w }
+      listwritten ()
+    }
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2414,6 +2623,11 @@ fn present w ref Window = {
 fn describe body (fn) = {
   var t0 = cpuTicks ()
   var t1 = t0
+  unkept = redraw
+  redraw = false
+  ndrawn = 0
+  drawend = 0
+  drawlost = false
   keysread = false
   for pass in 0..2 {
     for _ in 0..4 {
@@ -2443,6 +2657,8 @@ fn describe body (fn) = {
     if pass == 1 then changed = true else if !waiting then keyn = 0
   }
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
+  if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"
+  if ndrawn > 0 then saiddrawlost = drawlost
   saidlost = lost > 0
   if latin.textcut && !saidcut then print "ui: more than 65536 bytes of text in a description: the rest is cut\n"
   saidcut = latin.textcut
@@ -2478,6 +2694,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
+  drawnext = -1
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
@@ -2489,9 +2706,22 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     newmenus = 0
     lostmenus = 0
     renaming = true
+    for j in 0..ndrawn { drawns[j].id = 0 }
+    drawnext = -1
     for i in 0..count { emit i }
     renaming = false
   }
+  drawfrom = max 0 drawnext
+  var listing = 0
+  for j in 0..ndrawn {
+    let d = drawns[j]
+    if d.id == 0 then continue
+    sent[int d.id].listed = true
+    sent[int d.id].version = d.version
+    drawns[listing] = d
+    listing = listing + 1
+  }
+  ndrawn = listing
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
   if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"
@@ -2559,6 +2789,7 @@ fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 fn begin = {
   latin.begin ()
   describing = describing + 1
+  drawat = -1
   nlists = 0
   wantrow = -1
   cutrows = 0
@@ -2788,8 +3019,9 @@ fn grab = { grabbing = true }
 fn keyed -> bool = focus != 0 && focus == fieldbefore
 
 -- A message from the compositor: a frame shown, the tile's new size, the
--- pointer, a key, a scroll group moved, a menu ended, or a refusal,
--- which is a bug of the kit's and ends the cell.
+-- pointer, a key, a scroll group moved, a menu ended, or a refusal: of
+-- a canvas's list the scene had no room for, which the log says
+-- (listfull); any other is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
@@ -2820,8 +3052,12 @@ fn handle m scene.Msg = {
       if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
     } else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m
-      print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
-      panic "ui: FAILED: a refusal\n"
+      var list = false
+      for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
+      if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
+        print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
+        panic "ui: FAILED: a refusal\n"
+      }
     }
   }
 }

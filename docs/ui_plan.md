@@ -278,17 +278,28 @@ isolated scope makes no target and no extra pass.
 A canvas node shows pixels its program draws freely. It has two
 producers.
 
-- **A display list.** Draws in order, replaced whole. The scene paints
-  them into the node's box, or into a texture when the node is masked or
-  faded. This is the stateless path inside the retained tree: a chart, a
-  game board or a code editor's text need no node per mark. Whether the
-  list travels in the ring or in an object of its own is step 7's to
-  settle.
+- **A display list.** Draws in order, replaced whole (cell/scene.h,
+  "Display lists"). The scene keeps the list and paints it in the
+  node's box, cut to it, in the batch its nodes are in, and a canvas of
+  more than one draw under a group with an opacity is in that group's
+  picture (3.5). This is the stateless path inside the retained tree: a
+  chart, a game board or a code editor's text need no node per mark,
+  and the inspector's tree has the canvas and none of its draws. A
+  draw is a box of a color or a run of Inter's glyphs. The list travels
+  in the ring, one record of at most 256 KiB, and a client's lists are
+  1 MiB together. An object of its own would need a capability, and an
+  order with the ring's records that a record has by its place.
+  **Debt:** a draw is a node's record, 192 bytes of which a box uses a
+  third. A record of its own would let a list hold three times the
+  marks.
+  [What a chart costs as a canvas and as nodes](measurements/ui-canvas.md)
 - **A WebGPU surface.** The cell's own device draws into a texture the
   scene places. This is m7.md 11's surface node.
 
-A canvas nests: a display list can name another canvas's texture as a
-paint.
+A canvas is to nest: a display list names another canvas's texture as a
+paint. No list does yet, since no canvas is a texture until step 9, and
+a draw is no image, outline or color font's run either: the gallery's
+chart asks for none.
 
 The spike read both hosts for the second producer and ran nothing. Each
 stream has its own wire server and its own device, and devices share no
@@ -514,12 +525,11 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 7 and 8 come next, in either order.
+Step 8 comes next.
 
 ## 5) Left out, by name
 
