@@ -122,6 +122,10 @@ cell's engine has not run them yet:
   no session of its model's blob or the model does not load, so a store
   without the model leaves the threads to the outside agent until the
   next boot.
+- **No flow control on the client's Channel.** A send to the llm cell
+  fails when the Channel's 16 slots are full. Home then notes that the
+  model was not asked, and an ASK whose Go never came keeps one of the
+  cell's four places until the client's Channel is granted again.
 - **A thread past the model's limits stays failed.** Home sends a
   thread's whole conversation at each turn, so one past 64 messages,
   256 KiB or the context's 8,192 tokens is answered Failed at every turn,

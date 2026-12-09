@@ -28,8 +28,13 @@ const SYSTEM str = "You write G, the language of the Garden operating system. Re
 
 -- A conversation's slot: its thread, how many of its person's messages
 -- earlier turns answered (since) and how many this one takes (heard); the
--- ask out to the llm cell and its answer as it comes; the source operation out to the gateway and its
--- answer; the coroutine's wake-up channel and its task.
+-- ask out to the llm cell (asking), its answer as it comes and whether it
+-- is whole (answered); the source operation out to the gateway and
+-- whether its answer came (opdone); the coroutine's wake-up channel and
+-- its task. The channel is a doorbell: what sets answered or opdone rings
+-- it, and the coroutine, woken, looks at the flag it waits for, so that a
+-- wake that came for something else, or one dropped because one waits
+-- already, is never taken for an answer.
 type Slot = rec
   used bool,
   ended bool,
@@ -40,6 +45,8 @@ type Slot = rec
   answer buffer ANSWER_MAX byte,
   tokens int,
   asking bool,
+  answered bool,
+  opdone bool,
   status u32,
   why buffer 128 byte,
   op opt std.gateway.SourceOp,
@@ -155,6 +162,7 @@ fn take m str = {
         if let d = llm.done m then slots[s].status = u32 d.status
         slots[s].why = buffer 128 byte
         data.add128 (ref slots[s].why) (llm.why m)
+        slots[s].answered = true
         wake s
       }
       return
@@ -163,16 +171,18 @@ fn take m str = {
 }
 
 -- The llm cell ended (sys.home, desktop, turns its Channel's end into an
--- empty message): what waits for an answer fails, and Home no longer
--- answers its threads, so that the outside agent may.
+-- empty message): an ask out that has no Done fails, and Home no longer
+-- answers its threads, so that the outside agent may. A Done that came
+-- before the end is the ask's answer.
 fn gone = {
   on = false
   data.agent = buffer 64 byte
   for s in 0..SLOTS {
-    if slots[s].used && slots[s].asking then {
+    if slots[s].used && slots[s].asking && !slots[s].answered then {
       slots[s].status = u32 std.llm.Failed
       slots[s].why = buffer 128 byte
       data.add128 (ref slots[s].why) "the llm cell ended"
+      slots[s].answered = true
       wake s
     }
   }
@@ -188,6 +198,7 @@ fn finished s int, result int, out str, err str = {
   for c in out { if slots[s].out.len < OUT_MAX then push slots[s].out c }
   slots[s].err = buffer 1024 byte
   for c in err { if slots[s].err.len < 1024 then push slots[s].err c }
+  slots[s].opdone = true
   wake s
 }
 
@@ -253,6 +264,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     nudge me
     if !ask s t context me then {
       if slots[s].ntries > 0 then putback s t session r me
+      if on then say t data.Note AGENT "The G model was not asked: its Channel took no more." ""
       return end s me
     }
     if slots[s].status > 1 then {
@@ -409,9 +421,10 @@ fn fill s int, kind std.gateway.SourceOp, session str, where str, name str, othe
 }
 
 fn wait s int, me ref Me -> int = {
+  slots[s].opdone = false
   if !real.queue real.AskOp s "" "" "" then return -1
   nudge me
-  let _ = recv me.woken
+  while !slots[s].opdone { let _ = recv me.woken }
   slots[s].result
 }
 
@@ -425,28 +438,30 @@ fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 -- during the last turn follows that turn's answer; then each answer this
 -- turn tried and the compiler's lines on it. A message's text
 -- is copied before it is sent, since a send suspends and the store of
--- texts may grow meanwhile. False when the llm cell is gone, which it may
--- have done while a send was suspended, before gone could wake the slot;
--- a Done that came before it went has woken the slot already, and is
--- taken, so that no wake is left for the turn's next operation (wait).
+-- texts may grow meanwhile. The ask is out from before its first send,
+-- so that gone, should the cell end during the sends, answers it. False
+-- when the llm cell is gone, or its Channel took not every record.
 fn ask s int, t int, context str, me ref Me -> bool = {
   use std.llm
+  if !on then return false
   nextid = nextid + 1
   slots[s].id = nextid
+  slots[s].asking = true
+  slots[s].answered = false
   slots[s].answer = buffer ANSWER_MAX byte
   slots[s].tokens = 0
   let id = nextid
-  if !llm.ask me.link id TOKENS then return false
-  if !llm.text me.link id llm.System SYSTEM then return false
+  if !llm.ask me.link id TOKENS then return unasked s
+  if !llm.text me.link id llm.System SYSTEM then return unasked s
   let final = lastperson t slots[s].heard
   var nth = 0
   for m in 0..data.messages.len {
     if data.messages[m].thread == t then {
       if data.messages[m].who == data.Person then {
         nth = nth + 1
-        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return false
+        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return unasked s
       } else if data.messages[m].who == data.Agent then {
-        if !llm.text me.link id llm.Assistant (copy data.text m) then return false
+        if !llm.text me.link id llm.Assistant (copy data.text m) then return unasked s
       }
     }
   }
@@ -460,32 +475,33 @@ fn ask s int, t int, context str, me ref Me -> bool = {
           for c in data.text m { if whole.len < 12288 then push whole c }
           for c in "\n\nThe source it is about, and what it refers to:\n\n" { push whole c }
           for c in context { if whole.len < 12288 then push whole c }
-          if !llm.text me.link id llm.User whole[0..whole.len] then return false
-        } else if !llm.text me.link id llm.User (copy data.text m) then return false
+          if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s
+        } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s
       }
     }
   }
   for k in 0..slots[s].ntries {
     let a = copy triedanswer s k
-    if !llm.text me.link id llm.Assistant a then return false
+    if !llm.text me.link id llm.Assistant a then return unasked s
     var repair = buffer 1200 byte
     for c in "The compiler says:\n" { push repair c }
     for c in triedfix s k { push repair c }
     for c in "\nFix it. Reply with the complete definitions." { push repair c }
-    if !llm.text me.link id llm.User repair[0..repair.len] then return false
+    if !llm.text me.link id llm.User repair[0..repair.len] then return unasked s
   }
-  if !llm.complete me.link id then return false
-  slots[s].asking = true
-  if !on then {
-    slots[s].asking = false
-    return select {
-      recv me.woken _ => true
-      default => false
-    }
-  }
-  let _ = recv me.woken
+  if !llm.complete me.link id then return unasked s
+  while !slots[s].answered { let _ = recv me.woken }
   slots[s].asking = false
   true
+}
+
+-- An ask whose records the llm cell's Channel did not take: no longer
+-- out, and its id no slot's, so that a Done that comes for it later is
+-- passed over. False.
+fn unasked s int -> bool = {
+  slots[s].asking = false
+  slots[s].id = 0
+  false
 }
 
 -- Where the heard-th of thread t's person's messages is, the last a turn
