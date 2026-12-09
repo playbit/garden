@@ -337,11 +337,12 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * past the textures is, which the log says once. The compositor draws
  * a frame with such a box onto a texture of its own and that onto the
  * display, and makes each box's picture in three passes, four from a
- * deviation of 12 pixels: 8 boxes of a frame at most, in the order they
- * are drawn, a box past them being one of its color, which the log says
- * once. A picture is a texel for 1 to 16 pixels a side, more for a
- * wider blur, on two textures of 32 MiB each at most, as wide as the
- * widest picture since a frame with no such box and as tall as the
+ * deviation of 12 pixels: 8 boxes of a frame at most, of all the scenes
+ * it shows and in the order they are drawn, a box past them being one
+ * of its color, which the log says once: a scene drawn before another
+ * can have all 8. A picture is a texel for 1 to 16 pixels a side, more
+ * for a wider blur, on two textures of 32 MiB each at most, as wide as
+ * the widest picture since a frame with no such box and as tall as the
  * tallest; one that would have them be more is made coarser, and is
  * then blurred no less than its texels are wide. A frame with no such
  * box has none of this and no pass for it. */

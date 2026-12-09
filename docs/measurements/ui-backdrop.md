@@ -4,14 +4,17 @@ Step 10 of [the UI system](../ui_plan.md): a box can be filled with what
 the frame has under it, blurred, with its colour over the blur
 ([the plan](../ui_plan.md), 3.8). In the series, before is Garden
 `4345f47c`, [the GPU stream](ui-gpu-stream.md), and after is this
-change on that commit, as it was before two things. One is how glass in
-a dimmed scene is dimmed: two conditions a box of glass, of which the
-bench's scenes take the side that does nothing. The other is `main` as
-it has moved since, which the change is on now: `sv`, init and how a
-program gets its blob constants changed there, and nothing of how a
-frame is drawn. The series was not run again. The same compiler built
-both. The sizes and `tests/hello` are of this head and of the `main` it
-is on, `9c0df9d0`.
+change on that commit, as it was before three things. One is how glass
+in a dimmed scene is dimmed: two conditions a box of glass, of which
+the bench's scenes take the side that does nothing. One is when the
+painter's two textures grow, in a picture's first pass and no longer
+before it: they grow in the first frame that needs them larger, which
+is not the least of a scene's frames. The third is `main` as it has
+moved since, which the change is on now: `sv`, init and how a program
+gets its blob constants changed there, and nothing of how a frame is
+drawn. The series was not run again. The same compiler built both. The
+sizes and `tests/hello` are of this head and of the `main` it is on,
+`9c0df9d0`.
 
 ## The machine
 
@@ -134,14 +137,53 @@ deviation of 3 pixels the picture is of the target's own pixels, and a
 pass of the Gaussian reads up to 23 of them for each: over the whole
 tile at 2.9 pixels that was 1.9 and 2.2 ms more than no glass, where
 every blur from 8 pixels was 0.5 to 0.7 more as the painter is now. A
-coarser picture under 3 pixels was not tried: a pass's deviation would
-be under 1.5 texels, and the test holds a pixel within half a
-hundredth of the Gaussian's integral.
+coarser picture under 3 pixels is not the rule because it is further
+from the Gaussian: see "How near the Gaussian", by hand.
 
 The pane of 16 by 16 pixels is what glass costs whatever its size: the
 frame drawn onto the ground in two parts, four passes for the picture
 and the ground drawn onto the target. In its two boots that was 0.1
 and 0.5 ms.
+
+## The most a program's glass costs: a trial
+
+A frame draws 8 boxes of glass at most. One boot each of two benches
+with scenes that are not kept, at this head, the least composite of 20
+frames with the read back, the one-minute load 13.8 and 15.8.
+Microseconds.
+
+| 100 rects under | |
+|---|---:|
+| No glass | 1,511 |
+| A pane over the tile, blur 2.9 | 3,271 |
+| 8 panes over the tile, blur 2.9 | 6,725 |
+| 8 panes over the tile, blur 24 | 5,618 |
+| 100 boxes of a color over the tile, each 3 parts in 100 opaque | 5,149 |
+| 200 | 8,874 |
+| 400 | 9,673 |
+| 800 | 16,829 |
+| 1,600 | 33,961 |
+
+**Eight panes over all of the display at the costliest blur cost 5.2
+ms a frame more than none, which is what 100 to 200 boxes over all of
+it cost**, and a scene may hold 4,096 nodes. So what a program can
+make the compositor spend on a frame is bounded by counts, as it was,
+and glass does not raise it. At 2,560 by 1,600 a pane over all of it
+under 3 pixels is past the textures' limit and is made at half the
+texels, as many as here. That was not run.
+
+| An empty frame under | Textures as the panes need | Textures of the tile's size |
+|---|---:|---:|
+| No glass | 1,680 and 1,540 | |
+| A pane of 16 by 16, blur 24 | 1,713 | 1,967 |
+| 8 panes of 16 by 16, blur 24 | 3,701 | 3,576 |
+
+The painter's two textures do not shrink while glass shows, and each
+pass of a picture clears the whole of the one it draws onto. After a
+pane over the tile had made them 1,344 by 832 the small panes cost
+what they do on textures of 64 by 64, within what two scenes of one
+boot differ by. A pane of 16 by 16 costs about a quarter of a
+millisecond: five passes, of almost no pixels.
 
 ## How near the Gaussian
 
@@ -162,6 +204,13 @@ texels, is within 624 of the product of the two integrals at every
 pixel of the pane. With the picture drawn a texel lower the corner is
 15,197 off, and with it a texel to the right an edge is 19,733 off.
 
+By hand, with no test kept: a picture that would take the painter's
+textures past their limit is made at fewer texels, which no frame of
+the test reaches on its target of 128 by 64. With the limit lowered to
+8,192 texels the pane blurred by 2 pixels was made at 2 pixels a
+texel, and its worst pixel was 1,091 off where it is 47 at a texel a
+pixel. The other figures were as above.
+
 ## Memory
 
 While glass shows the compositor holds the ground, 8 bytes a pixel of
@@ -178,12 +227,12 @@ Bytes of C, then of the binary.
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,676,313 | 12,773,467 | 1,551,620 | 1,563,260 |
-| The compositor | 9,571,674 | 9,658,419 | 810,332 | 817,996 |
+| Home | 12,676,313 | 12,773,011 | 1,551,620 | 1,563,340 |
+| The compositor | 9,571,674 | 9,657,958 | 810,332 | 818,108 |
 | The gallery | 2,957,793 | 3,039,349 | 539,652 | 558,580 |
 
-Home's C is 858,021 bytes under what the compiler ends a program at
-(`EMIT_CODE_MAX`, 13,631,488). Home draws no glass: the 97,154 bytes
+Home's C is 858,477 bytes under what the compiler ends a program at
+(`EMIT_CODE_MAX`, 13,631,488). Home draws no glass: the 96,698 bytes
 are the store's and the painter's, which it has for its own display.
 With `std.paint.backdrop` drawing its passes itself, a call that can
 suspend, Home's C was 380 KB more: the function was compiled into
@@ -192,10 +241,11 @@ the draw's loop calls once a turn, it is what the table has.
 
 ## `tests/hello`
 
-Three boots of this head's build, the one-minute load 8 after an hour
-at 15 to 70: 1,202, 1,205 and 1,239 ns a round trip, 5 to 6 ns a
-batched op. With the load at 49, three boots were 1,413 to 1,481 ns.
-The change before `main` moved, three boots with the load at 13: 1,137,
+Three boots of this head's build, the one-minute load 13 after an hour
+at 16 to 118: 1,202, 1,264 and 1,278 ns a round trip, 6 ns a batched
+op. Of the change before its review, on this `main`: 1,202, 1,205 and
+1,239 ns with the load at 8, and 1,413 to 1,481 with it at 49. The
+change before `main` moved, three boots with the load at 13: 1,137,
 1,151 and 1,153 ns, 5 ns. [The README's row](README.md) is 1,115 to
 1,202 ns and 5 to 6 ns. The change touches nothing that `sv`, the cell
 runtime or `tests/hello` is built from: what this head has of them is

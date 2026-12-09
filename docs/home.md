@@ -581,7 +581,8 @@ the field's caller.
 **Debt:** the blur is the description's at once and moves by no curve.
 A box that fades with glass in it shows each thing in it less by the
 fade, so things in it that overlap show through each other meanwhile.
-A display draws 8 such boxes. A frame with one costs the GPU more
+A display draws 8 such boxes, of all the programs it shows, the first
+drawn first. A frame with one costs the GPU more
 ([measured](measurements/ui-backdrop.md)).
 [The gallery's Backdrop page](../src/sys/ui_gallery.g)
 
