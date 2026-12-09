@@ -14,6 +14,7 @@
 -- run: scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it
 -- run: scenefx: a wave whose length passes in 64.64 ticks passed in 65: the same pixels 65 ticks on, and others 64 on; one whose length passes in an eighth of a tick passed in one
 -- run: scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve
+-- run: scenefx: a frame drawn again after its scene's clock went on 31 ticks, of twice the time each, was the pixels it was, and a frame placed then was others
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -92,8 +93,7 @@ fn amiss y0 int, y1 int, mid float -> int, int = {
   wrong, inked
 }
 
--- Whether the frame's pixels are those kept of the shimmer with a
--- band at the box's middle, byte for byte.
+-- Whether the frame's pixels are those kept (mid), byte for byte.
 fn asmid -> bool = {
   for i in 0..65536 { if px[i] != mid[i] then return false }
   true
@@ -246,10 +246,10 @@ fn run shaded bool, order u32 = {
   assert scene.store.put 0 n places[0..places.len] 0 scene.NoReason == scene.NoReason
 }
 
-const STEPS int = 24
+const STEPS int = 27
 
 -- The display's tick of frame step, and its pixels a unit.
-fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step == 21 then 85 else if step == 22 then 84 else if step == 23 then 90 else if step >= 16 && step < 20 then 35 else 20
+fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step == 21 then 85 else if step == 22 then 84 else if step == 23 then 90 else if step == 24 then 100 else if step > 24 then 131 else if step >= 16 && step < 20 then 35 else 20
 
 fn scale step int -> f32 = if step == 14 then 2 else 1
 
@@ -342,7 +342,7 @@ fn before step int = {
     n.curve = scene.Linear
     n.duration = 2000
     assert put n
-  }
+  } else if step == 24 then assert put (box 1 0) else if step == 25 then store.setperiod 31250000 else if step == 26 then store.setperiod 15625000
 }
 
 -- What frame step showed. A band's middle is at twice the tick: at 40,
@@ -434,16 +434,25 @@ fn after step int = {
   } else if step == 23 then {
     assert store.stillmoving == 2 && store.effects == 1
     print "scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve\n"
+  } else if step == 24 then mid = px else if step == 25 then assert asmid () else if step == 26 then {
+    assert !asmid ()
+    print "scenefx: a frame drawn again after its scene's clock went on 31 ticks, of twice the time each, was the pixels it was, and a frame placed then was others\n"
   }
 }
 
--- A frame of scene 0 at that tick and scale, read back.
-fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, id int, when u64, scale f32 = {
+-- A frame of scene 0 at that tick and scale, read back; or, again, the
+-- frame placed last drawn once more after the scene's clock went on to
+-- that tick (and, before 25, the display's period changed), as a
+-- compositor draws the frame a window shows for its picture when a
+-- later one is under way.
+fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, id int, when u64, scale f32, again bool = {
   use std.scene.store std.paint
-  store.open frame id scale 1 1
-  store.advance 0 when
-  store.place frame 0 paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } 0
-  frame.drawn = frame.rows.len
+  if again then store.advance 0 when else {
+    store.open frame id scale 1 1
+    store.advance 0 when
+    store.place frame 0 paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } 0
+    frame.drawn = frame.rows.len
+  }
   store.draw g fonts frame paint.Screen { f32 W, f32 H, scale } target.view
   paint.part g target.view
   if !paint.sdr.capture g target px[0..65536] then panic "scenefx: FAILED: the frame was not read back\n"
@@ -468,7 +477,7 @@ fn main = {
     refusals ()
     for step in 0..STEPS {
       before step
-      shows g fonts target (step + 1) (tick step) (scale step)
+      shows g fonts target (step + 1) (tick step) (scale step) (step == 25)
       after step
     }
   }

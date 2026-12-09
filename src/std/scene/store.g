@@ -1857,7 +1857,10 @@ const GROUP_ROUNDS int = 16
 -- (tests.scenescopes, crowded): a home shows six scenes, so 22 of
 -- the clips can be taken; the two around such a clip are of them;
 -- and the walk is inside 64 scopes only through a CELL node that is
--- one more of them. So 19 stay beside the 64 and the 8 pictures.
+-- one more of them. So 19 stay beside the 64 and the 8 pictures. ticks
+-- and period are the scenes' clock when the rows were placed, which
+-- an effect is drawn at: a frame drawn again after a later one was
+-- placed is the pixels it was.
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -1873,7 +1876,9 @@ type Frame = rec
   grouprounds int,
   scopes arr 95 Scope,
   scopen int,
-  targetbytes int
+  targetbytes int,
+  ticks arr 7 float,
+  period u64
 
 -- Frame f begun as frame id, no rows in it and no motion counted yet.
 fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
@@ -1952,8 +1957,11 @@ global walks arr 144 Walk = arr 144 Walk
 -- Scene k into frame f's rows after those placed, from the origin of
 -- clip, which is what is visible of it, each row's tree record in
 -- region; under a CELL node, the scene it shows, a level deeper, as the
--- frame draws it.
+-- frame draws it. The frame's clock is the scenes' as it is now: every
+-- scene of a frame is advanced before the first is placed.
 fn place f ref Frame, k int, clip paint.Clip, region u32 = {
+  f.ticks = now
+  f.period = period
   walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, slot = k }
   walk f region
 }
@@ -2606,7 +2614,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if !paint.room most then paint.part g onto
       let lit = n.paint == EffectPaint && clampalpha n.color >> 48 != 0 && r.fade < 1
       if lit then {
-        paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 now[r.slot]) (float period / 1000000000.0))
+        paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 f.ticks[r.slot]) (float f.period / 1000000000.0))
         let seen = drawnof r f.scale
         if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then {
           stillmoving = stillmoving + 1
