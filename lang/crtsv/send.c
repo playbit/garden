@@ -433,10 +433,13 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
  * sent, since its binding is dead either way. 1 sent, at once or pending
  * (nobody waits on its TAKEN); 0 when the peer's queue is full, its
  * direction closed, a device write failed, an empty message met a port,
- * or sv will not carry the channel's handle on this channel (it is this
- * channel's own, or one that arrived without the right to pass on: a
- * peer's word, which never ends the cell). Other refusals are errors in
- * the caller. */
+ * or sv will not carry the channel's handle on this channel: it is this
+ * channel's own, it arrived without the right to pass on, or this
+ * channel's far end takes no handle, as a port's, the clipboard's and a
+ * UDP end's take none. That is a peer's word, which never ends the cell,
+ * and as a typed send's (g_sv_msg) it is any refusal sv calls invalid
+ * or a matter of rights while a handle is attached. Other refusals are
+ * errors in the caller. */
 G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int how) {
     struct g_chan*        ch = g_chan_at(h);
     struct sys_attachment caps[1] = { 0 };

@@ -854,10 +854,12 @@ else
   passed=$((passed + 1))
 fi
 # A fresh Memory clone is moved with READ rights. A named gift can own a
-# live mapping and must keep its original handle.
+# live mapping and must keep its original handle. A channel's sending
+# handle goes as a typed message's does.
 if ! grep -Eq '= g_sendraw\(.*[,] 1\);' "$OUT/build_bytes.c" ||
-   ! grep -Eq '= g_sendraw\(.*[,] 0\);' "$OUT/build_bytes.c"; then
-  fail sendraw "fresh clone and mapped gift use distinct ownership"
+   ! grep -Eq '= g_sendraw\(.*[,] 0\);' "$OUT/build_bytes.c" ||
+   ! grep -Eq '= g_sendraw\(.*[,] 2\);' "$OUT/build_bytes.c"; then
+  fail sendraw "fresh clone, mapped gift and sending handle use distinct ownership"
 else
   passed=$((passed + 1))
 fi

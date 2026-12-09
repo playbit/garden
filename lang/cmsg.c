@@ -1451,7 +1451,8 @@ void xerasebytes(struct emitter* em, uint32_t n) {
  * (lang/call.c check_gift): a READ clone of a Memory capability, the
  * binding the gift came from dead after (lang.md 4), its handle and
  * mapping the giver's still; or a channel's sending handle, which moves
- * as a typed message's does and is dropped where nothing was sent. The
+ * as a typed message's does and is dropped where nothing was sent, and
+ * whose channel's values are ones that cross cells (msg_sv_ok). The
  * bytes are evaluated last, after the gift, so that their view is checked
  * against what the gift's evaluation left (lang.md 2, "The order of
  * evaluation"). */
@@ -1481,6 +1482,12 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     int how = call && sys_at(call)->special == SB_CLONE;
     if (ty(em, ntype(em, gift))->kind == TY_WCHAN) {
         how = 2;
+        /* The handle leaves the cell, so its channel's values cross as a
+         * typed message's handle's do (lang.md 5): refused here, where the
+         * runtime would end the cell at the send (g_promote). */
+        if (!msg_sv_ok(em, ntype(em, gift), v, 1)) {
+            return;
+        }
     }
     xoperand(em, ch, may_run_list(em, msg), c);
     xoperand(em, gift, may_run(em, msg), g);
