@@ -86,10 +86,13 @@ static _Noreturn void binary_dead(const char* path, const char* what) {
 }
 
 /* The image's blob catalog, or UINT32_MAX: sv's own Memory, which every
- * program whose blobs it holds maps, charged to none of them. */
+ * program whose blobs it holds maps, charged to none of them. sv holds it
+ * for the boot, so the index names this object whatever cells drop. */
 static uint32_t system_assets = UINT32_MAX;
 uint32_t        cell_system_assets(uint64_t* size) {
     system_assets = host_file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
+    if (system_assets != UINT32_MAX)
+        object_hold(system_assets, SYS_RIGHT_READ);
     return system_assets;
 }
 struct object* cell_asset_charged(uint32_t assets) {

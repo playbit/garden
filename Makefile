@@ -266,19 +266,21 @@ $(B)/numtest.ok: $(B)/numtest
 # ---- the key-value store's tests -----------------------------------------
 # lib/ is freestanding and compiles for the host too: the model tests of the
 # store (docs/kv.md 6), the tree over it (docs/kvt.md 6), the sync
-# between two trees (docs/kvts.md 6) and the walk over a persistent root's
-# schema (docs/store.md) run under ASan and UBSan and gate every
+# between two trees (docs/kvts.md 6), the walk over a persistent root's
+# schema (docs/store.md) and the readers of a blob catalog (cell/assets.h,
+# cell/system_assets.h) run under ASan and UBSan and gate every
 # app: a library that fails one builds none. The tests are under lib/test/,
 # out of what is built into the cell runtime. The tree's hash is built for
 # the host's own SHA-2 instructions.
-LIB_TESTS := $(B)/kvtest $(B)/kvttest $(B)/kvtstest $(B)/schematest
+LIB_TESTS := $(B)/kvtest $(B)/kvttest $(B)/kvtstest $(B)/schematest $(B)/assetstest
 LIB_TESTS_OK := $(LIB_TESTS:%=%.ok)
 
 $(B)/kvtest: lib/kv.c lib/kv_memory.c lib/test/kv_test.c
 $(B)/kvttest: lib/kv.c lib/kv_memory.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c
 $(B)/kvtstest: lib/kv.c lib/kv_memory.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
 $(B)/schematest: lib/schema.c lib/test/schema_test.c
-$(B)/kvttest $(B)/kvtstest: HOST_FLAGS += -march=armv8.2-a+crypto
+$(B)/assetstest: lib/sha256.c lib/test/assets_test.c cell/assets.h cell/system_assets.h cell/sys.h
+$(B)/kvttest $(B)/kvtstest $(B)/assetstest: HOST_FLAGS += -march=armv8.2-a+crypto
 $(LIB_TESTS): $(wildcard lib/*.h) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
