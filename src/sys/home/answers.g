@@ -39,8 +39,8 @@ fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
   }
 }
 
--- Every thread as a THREAD, then DONE with the count.
--- the G model answers them
+-- Every thread as a THREAD, then DONE with the count. None waits for an
+-- agent while the G model answers them.
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]
@@ -164,7 +164,8 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
 -- line and empty for none; the window described anew when it changed. An
 -- activity is cleared for any thread, so that one whose thread was merged
 -- or discarded under the agent can still be taken away.
--- The G model answers this Home's threads, and is the agent it shows.
+-- While the G model answers this Home's threads, it is the agent, and a
+-- name told from outside is not taken.
 fn told g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
   let t = int q.thread
   let agent = q.which == u32 std.gateway.ThreadAgent

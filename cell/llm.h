@@ -69,10 +69,11 @@ struct llm_grant {
 #define LLM_GRANT_MODEL  3
 
 /* On the MODEL Channel the cell asks with the Blob ID of its model, which
- * its source names; init answers each ask with a session of that blob
- * alone, read-only and map-only, as fspayload= gives fsclient= one: a
- * std.fs.Session (src/std/fs.g), both slots empty when there is none to
- * give. */
+ * its source names; init answers the first ask with a session of that
+ * blob alone, read-only and map-only, as fspayload= gives fsclient= one:
+ * a std.fs.Session (src/std/fs.g), both slots empty when there is none
+ * to give. Init then closes the Channel. A cell that gets no session, or
+ * cannot load the model, ends. */
 struct llm_model_ask {
     uint8_t blob[32];
 };

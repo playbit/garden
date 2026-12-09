@@ -2292,7 +2292,9 @@ static int64_t fs_payload_boot(int64_t root) {
  * map-only, as fspayload= gives fsclient= one (fs_payload_boot), or both
  * slots empty while the filesystem is restarting or refuses the session.
  * Attachments of the cell's are dropped. The answer is sent at once or
- * not at all: init does not wait on the cell. */
+ * not at all: init does not wait on the cell. The first ask is the only
+ * one: init then closes the Channel, so that the cell holds at most one
+ * of sys.fs's sessions (src/sys/fs.g, SESSIONS) for its life. */
 static void llm_model(const struct sys_event* e) {
     for (uint32_t i = 0; i < e->ncaps; i++)
         drop((int64_t)e->caps[i]);
@@ -2320,6 +2322,8 @@ static void llm_model(const struct sys_event* e) {
         if (caps[1] > 0)
             drop(caps[1]);
     }
+    drop(llm_asks);
+    llm_asks = 0;
     if (sent && n == 2)
         SAY("init: the llm cell's model: a session of the blob it named\n");
     else

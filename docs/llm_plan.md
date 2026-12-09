@@ -117,7 +117,15 @@ cell's engine has not run them yet:
   agent** (THREAD_READ holds one message), so a long answer of the G
   model's is Home's alone.
 - **No choice of agent per thread.** With `llm=` Home answers every
-  thread with the model; without it the outside agent answers as before.
+  thread with the model; without it the outside agent answers as before,
+  and so it does after the llm cell ends. The cell ends when init gives it
+  no session of its model's blob or the model does not load, so a store
+  without the model leaves the threads to the outside agent until the
+  next boot.
+- **A thread past the model's limits stays failed.** Home sends a
+  thread's whole conversation at each turn, so one past 64 messages,
+  256 KiB or the context's 8,192 tokens is answered Failed at every turn,
+  and the outside agent does not take it while the model answers.
 - **Repairs are as good as the model's.** Greedy decoding gives the same
   answer to the same conversation, so each repair carries every answer
   tried and its compiler lines, and an answer given twice ends the turn.
@@ -144,7 +152,7 @@ flowchart LR
 | 10 | The tokenizer in G | Done. `sys.llm.tok` reads the vocabulary and merges from the blob's GGUF (71 ms) and gives q4's ids on 52 texts of G, prose, five scripts, emoji, whitespace and control-token names, with control tokens off and on, at about 3.5 million tokens a second; `sys.llm.chat` renders a conversation as q4's chat does. Its tables are 10.35 MiB. `tests.llmtok`'s corpus is a system asset, 49 KB in every image, so the test boots without a source cell. |
 | 11 | The engine in G | Done on an M5 Max. Home's requests of step 6 and two more, in one thread on a store with both the source graph and the model's blob, took 8 to 9 s each from the first key to the committed answer, and the answers are the bridge's where the conversation is the same (clamp, sumto, parse, and area, which does not parse and is put back). Init grants the llm cell the gpu cell and a session of the blob it names (`cell/llm.h`); `sys.llm.engine` and `sys.llm.ops` are q4's engine without subgroup matrices, its op list hashing the same as q4's (`Q4_OPS`). The load: 26 s for sys.fs's check of the blob, 60 s to upload 33 GB from it (550 MB/s, the blob's reads), 1.5 s for the pipelines. `tests.llmengine`'s three prompts (89, 1,022 and 2,830 tokens) give q4's 64 greedy ids; `tests.llmask`'s three asks, run by `sys.llm` in turn, give `q4 serve`'s text, counts and status. Decode 106 tokens a second at 89 tokens of context (q4 104), 86 at 2,724 (q4 84); prefill 573 a second for 1,022 tokens (q4 515), 504 for 2,724 (q4 515). [Recipes](running.md#a-file-of-the-macs-in-the-filesystem) |
 | 12 | The port goes | Done. Gone with their docs: console port 6 and `SYS_BOOT_LLM`, whose 4 MiB output ring leaves sv's .bss (101,892,309 to 97,693,893 bytes), with `CAP_AHEAD_MAX` back to 5 and sv's refusal of `fspayload=` beside `llm=`, which only the port's boot message needed; the port's grant (the grants are CLIENT 1, GPU 2 and MODEL 3), an ASK's model and `NoEngine` (`Busy` is 3); vzrun's `llm=<socket>`, `garden boot`'s `<name>.llm.sock` and run.sh's; garden agent's `llm.swift` with `GARDEN_LLM` and `GARDEN_LLM_LIMITS`; and `q4 serve`'s chat request. `llm=` stays a role word. `tests.llmprobe` prints the three grants beside Home with no model in the store; `tests.llmask`'s three asks give step 11's text, counts and statuses. |
-| 13 | On main again | Done. Rebased on main after #107 to #112: the shader and the tests' data are blob constants in the image's catalog, init's sessions are `fs_session(root, blob)` (pinned to a blob, or the source cell's with none), and `TIMELESS` stays without the save pins. A pinned session no longer checks the whole blob before its first range (#108), so the model loads in 33 to 34 s at 970 to 1,023 MB/s. `tests.llmgguf` and `tests.llmtok` give q4's lines, `tests.llmengine` q4's ids, `tests.llmask` three answers, and Home answers a request in `std.math` with a `clamp` that checks and is committed. |
+| 13 | On main again | Done. Rebased on main after #107 to #112: the shader and the tests' data are blob constants in the image's catalog, init's sessions are `fs_session(root, blob)` (pinned to a blob, or the source cell's with none), and `TIMELESS` stays without the save pins. A pinned session no longer checks the whole blob before its first range (#108), so the model loads in 33 to 34 s at 970 to 1,023 MB/s. `tests.llmgguf` and `tests.llmtok` give q4's lines, `tests.llmengine` q4's ids, `tests.llmask` five answers, each once, two of them to asks asked again before and after their Go, and Home answers a request in `std.math` with a `clamp` that checks and is committed. |
 
 What is not decided yet:
 

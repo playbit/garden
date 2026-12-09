@@ -4,6 +4,7 @@
 -- sends three asks at once, which the cell answers in turn: a short one
 -- of Home's kind, a long one past position 2,050 whose message is more
 -- than a Text record holds, and the short one again with max_tokens 8.
+-- Once they are answered it asks twice more, each ask asked again (again).
 -- Each answer's pieces are printed as they come, between braces, then
 -- its Done: its status, the counts and the times. tools/qwen4/serve.py
 -- gives the same text, counts and finish for the same conversations, at
@@ -50,6 +51,7 @@ fn main = {
   var done = 0
   var wrong = 0
   var open = false
+  var dones = arr 6 int
   for m in link.inbox {
     let r = if let x = llm.header m then x else return fail "a record that is none"
     if r.kind == u32 llm.Piece then {
@@ -63,16 +65,30 @@ fn main = {
       print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 (d.tokens - 1) * 1000000 / (d.answerus + 1)) " a second"
       if (llm.why m).len > 0 then print ", " (llm.why m)
       print "\n"
-      let want = if r.id == 3 then llm.Length else llm.Stop
-      if d.status != want || r.id == 3 && d.tokens != 8 then wrong = wrong + 1
+      let want = if r.id >= 3 then llm.Length else llm.Stop
+      if d.status != want || r.id >= 3 && d.tokens != 8 || r.id == 0 || r.id > 5 then wrong = wrong + 1
+      if r.id > 0 && r.id <= 5 then dones[int r.id] = dones[int r.id] + 1
       done = done + 1
-      if done == 3 then break
+      if done == 3 then again (ref c)
+      if done == 5 then break
     }
   }
   if wrong != 0 then fail "an answer of another status or length"
+  for k in 1..6 { if dones[k] != 1 then fail "an ask answered other than once" }
   print "llmask: ok\n"
   drop first
   drop second
+}
+
+-- Asks 4 and 5, each of the short one at max_tokens 8, and each asked
+-- again: 4 before its Go, which forgets the first, and 5 after it, which
+-- ends the first without its Done. Each is answered once.
+fn again c ref std.llm.Client = {
+  use std.llm
+  if !llm.ask c 4 8 || !llm.text c 4 llm.System SYSTEM || !llm.ask c 4 8 || !llm.text c 4 llm.System SYSTEM || !llm.text c 4 llm.User SHORT || !llm.complete c 4 then fail "the fourth ask"
+  if !llm.ask c 5 8 || !llm.text c 5 llm.System SYSTEM || !llm.text c 5 llm.User SHORT || !llm.complete c 5 then fail "the fifth ask"
+  if !llm.ask c 5 8 || !llm.text c 5 llm.System SYSTEM || !llm.text c 5 llm.User SHORT || !llm.complete c 5 then fail "the fifth ask again"
+  print "llmask: asks 4 and 5 sent, each asked again\n"
 }
 
 fn fail why str = {
