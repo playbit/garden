@@ -413,9 +413,12 @@ const BACKDROP str = blob "DSwsveVdNWDDEReo6wM8sqkEWRq45QsLvV2YifzgzzQB"
 
 -- What a backdrop's picture is made on: two textures of w by h texels,
 -- of which a picture has the first corner, and the stages' pipelines,
--- made with the first picture. The textures are as large as the
--- largest picture since rest needed, so that the backdrops of one
--- frame, and of the next, are made on the same two. The rest is the
+-- made with the first picture. The textures are as wide as the widest
+-- picture since rest and as tall as the tallest, so that the backdrops
+-- of one frame, and of the next, are made on the same two: they grow
+-- and are never made smaller or anew for a picture of another shape,
+-- and a picture that would grow them past SCRATCH is made coarser
+-- (backdrop). The rest is the
 -- picture being made (backdrop): a texel of it is step pixels of the
 -- target a side, its first texel's corner is at lx, ly of that grid,
 -- it is pw by ph texels, and a pass blurs it by dev texels, reaching
@@ -452,9 +455,11 @@ const MEAN int = 4
 -- the most the shader's mean of an image takes whole.
 const COARSEST int = 16
 
--- The texels of each of the two textures at most, 32 MiB: one display
--- of 2560 by 1600, a texel a pixel. A picture that would be more is
--- made coarser.
+-- The texels of each of the two textures at most, 32 MiB. A picture
+-- that would have them be more is made coarser: a pane over all of a
+-- display of 2560 by 1600 at a texel a pixel is a little more, with
+-- the blur's reach around it and the sides' rounding, and is made at
+-- half that.
 const SCRATCH int = 4194304
 
 -- A side of the two textures is a multiple of this.
@@ -465,6 +470,14 @@ const SCRATCH_SIDE int = 64
 const FINEST f32 = 0.015625
 
 fn side n int -> int = (n + SCRATCH_SIDE - 1) / SCRATCH_SIDE * SCRATCH_SIDE
+
+-- Whether a picture of w by h texels fits the two textures, grown to
+-- hold it beside the pictures they held since rest.
+fn fits w int, h int -> bool = {
+  let nw = if side w > scratch.w then side w else scratch.w
+  let nh = if side h > scratch.h then side h else scratch.h
+  nw * nh <= SCRATCH
+}
 
 -- The whole number that is v, not below zero, or the next above it.
 fn up v f32 -> int = {
@@ -499,7 +512,10 @@ fn up v f32 -> int = {
 -- dimmed: of glass in a dimmed scene the caller gives the tint and the
 -- border dimmed, and the picture was dimmed where it was drawn. The
 -- picture is read when the part with that draw is drawn, which is
--- before the next backdrop's is made.
+-- before the next backdrop's is made: turn 0 of the next has the
+-- caller draw that part, and the textures grow, where a picture needs
+-- them larger, in turn 1 and not before. A draw staged while they are
+-- given back would read whatever is made next, whose id is theirs.
 --
 -- step is 1 for a deviation under 3 pixels and doubles with the
 -- deviation from there, to COARSEST, so that a pass's deviation is 1.5
@@ -507,10 +523,11 @@ fn up v f32 -> int = {
 -- past that the texels stay and the reach grows. A coarser picture's
 -- passes are given what is left of the variance after the mean's and
 -- the straight line's, a quarter of step squared. A picture that would
--- not fit the textures (SCRATCH) is made coarser still, and is then
--- blurred no less than its texels are wide; one whose first mean would
--- not fit is the mean of the target's pixels in one pass, of 16
--- samples a side past 16 pixels.
+-- not fit the textures, grown to hold it and no more than SCRATCH
+-- (fits), is made coarser still, and is then blurred no less than its
+-- texels are wide; one whose first mean would not fit is the mean of
+-- the target's pixels in one pass, of 16 samples a side past 16
+-- pixels.
 --
 -- The passes onto the two textures are drawn with the frame's uniform
 -- as it is: a quad is given in the frame's units where the vertex
@@ -539,27 +556,11 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
       scratch.pw = up (x1 / f32 step) + scratch.reach + 2 - scratch.lx
       scratch.ph = up (y1 / f32 step) + scratch.reach + 2 - scratch.ly
       scratch.mid = if step > MEAN then step / MEAN else 1
-      if side (scratch.pw * scratch.mid) * side (scratch.ph * scratch.mid) > SCRATCH then scratch.mid = 1
-      if side scratch.pw * side scratch.ph <= SCRATCH then break
+      if !fits (scratch.pw * scratch.mid) (scratch.ph * scratch.mid) then scratch.mid = 1
+      if fits scratch.pw scratch.ph then break
       step = step * 2
     }
     scratch.step = step
-    let w = side (scratch.pw * scratch.mid)
-    let h = side (scratch.ph * scratch.mid)
-    if w > scratch.w || h > scratch.h then {
-      var nw = if w > scratch.w then w else scratch.w
-      var nh = if h > scratch.h then h else scratch.h
-      if nw * nh > SCRATCH then {
-        nw = w
-        nh = h
-      }
-      for i in 0..2 {
-        if scratch.w != 0 then release g scratch.pair[i]
-        scratch.pair[i] = target g (u32 nw) (u32 nh)
-      }
-      scratch.w = nw
-      scratch.h = nh
-    }
     if scratch.glass.id == 0 then for i in 0..2 {
       let made = pipeline g BACKDROP (if i == 0 then "blur" else "backdrop")
       if i == 0 then scratch.blur = made else scratch.glass = made
@@ -583,6 +584,18 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
   let two = scratch.mid > 1
   if turn == 2 && !two then return wgpu.TextureView { }
   let fine = if turn == 1 then scratch.mid else 1
+  let sw = side (scratch.pw * fine)
+  let sh = side (scratch.ph * fine)
+  if turn == 1 && (sw > scratch.w || sh > scratch.h) then {
+    let nw = if sw > scratch.w then sw else scratch.w
+    let nh = if sh > scratch.h then sh else scratch.h
+    for i in 0..2 {
+      if scratch.w != 0 then release g scratch.pair[i]
+      scratch.pair[i] = target g (u32 nw) (u32 nh)
+    }
+    scratch.w = nw
+    scratch.h = nh
+  }
   let w = f32 (scratch.pw * fine)
   let h = f32 (scratch.ph * fine)
   var q = Instance { x0 = batch.ox, y0 = batch.oy, x1 = batch.ox + w * frame.w / (f32 scratch.w * frame.scale), y1 = batch.oy + h * frame.h / (f32 scratch.h * frame.scale), x = batch.ox, y = batch.oy, w = w / frame.scale, h = h / frame.scale, limx1 = w, limy1 = h, kind = u32 BoxQuad }

@@ -5,14 +5,20 @@
 -- are read back as they are. What is under the glass is mostly an edge:
 -- white up to pixel 64 and black after it, which a Gaussian turns into
 -- its own integral, so that each pixel's red says how far the picture
--- is from the Gaussian asked for. The last frame has the white on
--- nothing: glass is opaque, its picture what a display shows of the
--- frame, which is the frame over black. One before it is of scene 1
--- under a CELL node that dims it.
+-- is from the Gaussian asked for. One frame has the white on nothing:
+-- glass is opaque, its picture what a display shows of the frame,
+-- which is the frame over black. One before it is of scene 1 under a
+-- CELL node that dims it. After a frame with no glass, one has white
+-- under two panes and the next under three, of which the third makes
+-- the painter's textures grow while the second's draw waits. The last
+-- frame has a pane away from the target's corner over a white corner,
+-- whose picture is the product of two integrals: it says where the
+-- picture is, each way.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenebackdrop.g.bin
 -- run: scenebackdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused
 -- run: scenebackdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within <n>, by 8 within <n>, by 20 within <n>, by 64 within <n>, and by 4 units at two pixels a unit within <n> hundred-thousandths
--- run: scenebackdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first
+-- run: scenebackdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture
+-- run: scenebackdrop: a white corner under a pane away from the target's corner was the Gaussian's integral each way at every pixel of the pane within <n> hundred-thousandths, and sharp beside it
 -- run: scenebackdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either
 -- run: scenebackdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black
 global frame std.scene.store.Frame
@@ -145,7 +151,7 @@ fn refusals = {
 }
 
 -- The frames, one after another.
-const STEPS int = 20
+const STEPS int = 24
 
 -- The scale each is drawn at.
 fn scale step int -> f32 = if step == 4 then 2 else 1
@@ -192,10 +198,26 @@ fn grouped blur f32, deep bool = {
   }
 }
 
--- What the worst pixel of each edge was off by.
+-- What the worst pixel of each edge was off by, of the white under
+-- panes and of the corner.
 global offs arr 5 int
 
 global uniform int
+global cornered int
+
+-- The painter's two textures' sides after the frame of two panes.
+global heldw int
+
+global heldh int
+
+-- The pane of the last frame, away from the target's corner and from
+-- the picture's texels, which are 4 pixels a side: pixels PX to
+-- PX + PW, PY to PY + PH, over the corner of the white at 64, 32.
+const PX int = 58
+
+const PY int = 11
+const PW int = 50
+const PH int = 30
 
 -- The scene before frame step is drawn.
 fn before step int = {
@@ -207,11 +229,15 @@ fn before step int = {
   } else if step == 4 then {
     edge 2
     assert put (glass 2 0 0 64 32 4 0)
-  } else if step == 5 then {
+  } else if step == 5 || step == 21 || step == 22 then {
     assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
     assert put (glass 2 0 0 96 48 8 0)
     assert put (glass 3 100 4 28 24 2 0)
-    assert put (glass 4 100 36 28 28 40 0)
+    if step != 21 then assert put (glass 4 100 36 28 28 40 0)
+  } else if step == 20 then assert put (fill 1 0 0 (f32 W) (f32 H) WHITE) else if step == 23 then {
+    assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
+    assert put (fill 5 0 0 64 32 WHITE)
+    assert put (glass 2 (f32 PX) (f32 PY) (f32 PW) (f32 PH) 8 0)
   } else if step == 6 then {
     edge 1
     assert put (glass 2 0 0 (f32 W) (f32 H) 2 HALFRED)
@@ -262,8 +288,8 @@ fn before step int = {
 
 -- What frame step must be.
 fn after step int = {
-  use std.scene.store
-  let made = store.ground.w == W && store.ground.h == H && std.paint.scratch.w != 0
+  use std.scene.store std.paint
+  let made = store.ground.w == W && store.ground.h == H && paint.scratch.w != 0
   if step < 4 then {
     if !made then panic "scenebackdrop: FAILED: a frame with glass was drawn onto no texture of the store's\n"
     offs[step] = off (if step == 0 then 2.0 else if step == 1 then 8.0 else if step == 2 then 20.0 else 64.0) 0 W
@@ -275,7 +301,7 @@ fn after step int = {
   } else if step == 4 then {
     offs[4] = off 8 0 W
     if offs[4] > WITHIN then fail "an edge under glass at two pixels a unit is not the Gaussian's integral: hundred-thousandths off" offs[4]
-  } else if step == 5 then {
+  } else if step == 5 || step == 21 || step == 22 then {
     var worst = float 0
     for y in 0..H {
       for x in 0..W {
@@ -285,7 +311,24 @@ fn after step int = {
         if !near (pixel x y 0) 1 then panic "scenebackdrop: FAILED: white under glass is not white\n"
       }
     }
-    uniform = int (worst * 100000)
+    if int (worst * 100000) > uniform then uniform = int (worst * 100000)
+    if step == 21 then {
+      heldw = paint.scratch.w
+      heldh = paint.scratch.h
+    }
+    if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
+  } else if step == 23 then {
+    var worst = float 0
+    for y in PY..PY + PH {
+      for x in PX..PX + PW {
+        var d = pixel x y 0 - below ((64 - (float x + 0.5)) / 8) * below ((32 - (float y + 0.5)) / 8)
+        if d < 0 then d = 0 - d
+        if d > worst then worst = d
+      }
+    }
+    cornered = int (worst * 100000)
+    if cornered > WITHIN then fail "a white corner under a pane away from the target's corner is not the Gaussian's integral each way: hundred-thousandths off" cornered
+    if !near (pixel (PX - 1) 20 0) 1 || !near (pixel 63 (PY - 1) 0) 1 || !near (pixel 64 (PY - 1) 0) 0 || !near (pixel 63 (PY + PH) 0) 0 || !near (pixel 20 5 0) 1 || !near (pixel 100 50 0) 0 then panic "scenebackdrop: FAILED: beside a pane away from the target's corner the frame is not the sharp corner\n"
   } else if step == 6 then {
     if !near (pixel 10 32 0) 1 || !near (pixel 10 32 1) 0.5 || !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over white is not white less half its green\n"
     if !near (pixel 118 32 0) 0.5 || !near (pixel 118 32 1) 0 || !near (pixel 118 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over black is not half red\n"
@@ -319,8 +362,8 @@ fn after step int = {
         if i < 8 && !glazed || i == 8 && !sharp then fail "of nine panes the first eight are not glass and the ninth its color: pane" i
       }
     }
-  } else if step == 12 || step == 13 || step == 15 then {
-    if store.ground.w != 0 || std.paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
+  } else if step == 12 || step == 13 || step == 15 || step == 20 then {
+    if store.ground.w != 0 || paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
     if step == 13 && (!near (pixel 10 32 1) 0.5 || !near (pixel 118 32 0) 0.5 || !near (pixel 66 32 0) 0.5 || !near (pixel 62 32 1) 0.5) then panic "scenebackdrop: FAILED: glass of no blur is not a box of its color\n"
   } else if step == 14 then {
     if !made then panic "scenebackdrop: FAILED: glass in view again was drawn onto no texture\n"
@@ -376,7 +419,8 @@ fn main = {
       after step
     }
     print "scenebackdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within " offs[0] ", by 8 within " offs[1] ", by 20 within " offs[2] ", by 64 within " offs[3] ", and by 4 units at two pixels a unit within " offs[4] " hundred-thousandths\n"
-    print "scenebackdrop: white under glass stayed white to " uniform " hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first\n"
+    print "scenebackdrop: white under glass stayed white to " uniform " hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture\n"
+    print "scenebackdrop: a white corner under a pane away from the target's corner was the Gaussian's integral each way at every pixel of the pane within " cornered " hundred-thousandths, and sharp beside it\n"
     print "scenebackdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either\n"
     print "scenebackdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black\n"
   }
