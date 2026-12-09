@@ -696,7 +696,8 @@
                                 /* store's next open. SYS_E_INVALID for no   */
                                 /* such handle, one that is no space's, or   */
                                 /* an owner being deleted; SYS_E_RIGHTS      */
-                                /* without WRITE.                            */
+                                /* without WRITE; SYS_E_FULL with no room in */
+                                /* the cell's share (SYS_OBJECTS_SHARE).     */
 #define SYS_OP_SPACE_OPEN 12    /* a = a handle of the owner, a space; b = id */
                                 /* low, c = id high. result = a handle with  */
                                 /* the owner handle's rights, or             */
@@ -710,7 +711,9 @@
                                 /* by id, READ and WRITE, the boot space     */
                                 /* READ, since it watches every space        */
                                 /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
-                                /* else.                                     */
+                                /* else. SYS_E_FULL with no room in the      */
+                                /* cell's share for the handle, which it     */
+                                /* pays for (SYS_OBJECTS_SHARE).             */
 #define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
                                 /* d = IPA of a struct sys_space_info that   */
                                 /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */

@@ -93,7 +93,7 @@ init's object before the change, and is charged to `sys.fs` now that
 init has moved it there. Init's slot holds 4 where it held 5. A pin adds
 one to `sys.fs`'s slot in both builds: before, the record's Space object;
 after, `sys.fs`'s handle to it. That handle is held while the pin is.
-After the change, a map adds nothing to `sys.fs`'s slot.
+After the change, a map leaves nothing in `sys.fs`'s slot. The handle in its reply is `sys.fs`'s only until the client takes the reply.
 
 The first map adds 4 to the test's slot where it added 3: the client's
 handle to the record's Space, and one for each of the three extents.

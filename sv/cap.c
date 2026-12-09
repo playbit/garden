@@ -274,6 +274,9 @@ void cap_drop(struct cap_table* t, struct cap* c) {
     if (c->receiver != 0) {
         bug("cap_drop of a slot whose record was not left"); /* endpoint_leave first */
     }
+    if (c->charged) {
+        bug("cap_drop of a slot whose charge was not given back"); /* cap_uncharge first */
+    }
     /* The next allocation of this slot gets the table's next generation.
      * The builtin, which the compiler writes inline, since sv is built
      * with -fno-builtin and a call costs a drop a few percent. */

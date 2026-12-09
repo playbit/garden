@@ -325,7 +325,9 @@ int64_t    cell_store_prepared(
 int64_t cell_store_handle(void);
 /* A private, single-writer plain KV indexes immutable child spaces. An
  * empty key selects the unpublished stage for reads, or discards it at
- * finish. Read/hash return the record's logical length or an error. */
+ * finish. Read/hash return the record's logical length or an error. A
+ * negative mount handle, SYS_E_FULL where sv refused the cell the
+ * capability (cell/sys.h, SYS_EVENT_MESSAGE), is the mount's answer. */
 int64_t cell_record_mount(int64_t handle);
 int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t size);
 int64_t cell_record_edit_read(int64_t slot, int64_t off, uint8_t* dst, int64_t size);

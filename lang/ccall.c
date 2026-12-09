@@ -369,6 +369,12 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     }
     sys_slot_args(em, name, at(em, n)->b, a, b);
     snprintf(init, sizeof init, "hcall(%s, %s, %s, 0, 0, 0, 0)", op, a, b);
+    if (strcmp(name, "drop") == 0) { /* a negative handle is a refused one's place: none */
+        char h[CX_MAX];
+        temp_init(em, TY_INT, a, h);
+        snprintf(
+            init, sizeof init, "%s > 0 ? hcall(%s, (uint64_t)%s, 0, 0, 0, 0, 0) : 0", h, op, h);
+    }
     if (strcmp(name, "exit") == 0) {
         eline(em, "(void)%s;", init);
         eline(em, "for (;;) {");
@@ -385,8 +391,8 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
         eline(em, "%s.v = %s.tag ? %s : 0;", out, out, r);
         return;
     }
-    if (strcmp(name, "drop") == 0) { /* a negative handle is a refused one's place: none */
-        eline(em, "if (%s != 0 && (int64_t)%s > 0) {", r, a);
+    if (strcmp(name, "drop") == 0) {
+        eline(em, "if (%s != 0) {", r);
         em->indent++;
         emit_fail(em, "drop failed");
         eclose(em);
