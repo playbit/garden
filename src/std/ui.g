@@ -869,16 +869,24 @@ global saiddrawlost bool = false
 global redraw bool = false
 
 -- The canvases the last changes found with a node and no list of their
--- version (listfor), by their keys, and how many: DRAWS at most, and
--- of more those whose nodes were given a list longest ago (owedat,
--- Sent's drawn), one never given any first. While there are any a
--- description draws those alone: one that found no room is drawn at
--- the next or, where more wait than a description draws, in its turn,
+-- version (listfor), by their keys, and how many: those of the oldest
+-- turn among them (owedturn), DRAWS at most. While there are any a
+-- description draws those alone: one that found no room is drawn at the
+-- next or, where more wait than a description draws, in its turn,
 -- whatever else has a new version by then or draws for no node.
 global owed arr 64 u64
 
-global owedat arr 64 u32
+global owedturn int = 0
 global nowed int = 0
+
+-- A description that leaves a canvas waiting begins a turn: this is the
+-- number of the last. A node has the turn in which it was given a list,
+-- or was first named (Sent's drawn), so of two canvases that wait the
+-- one of the older turn has waited through more such descriptions, and
+-- the canvases a description leaves waiting are older than the ones it
+-- drew.
+global turn int = 0
+
 global unkept bool = false
 
 -- The numbers of the last list records sent (std.scene.seq), by which
@@ -904,17 +912,19 @@ global saidfull bool = false
 -- and the log says so. A description draws DRAWS canvases anew, with
 -- room for the longest list each in DRAWBYTES together: one past either
 -- keeps the list it had and is drawn at the next description, which is
--- then due, keeps no block and draws the canvases that wait and no
--- other, those drawn longest ago first (owed): however many have a new
--- version at every description, each is drawn in its turn and one whose
--- version stays is drawn once. A scene keeps 1 MiB of its canvases'
--- lists (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are
--- going out by a motion among them until they are gone: the compositor
--- refuses a list past that, the canvas shows the one it had until its
--- next version, and the log says so once. A canvas that has no node, in
--- a box that clips to nothing, is drawn at each description in which no
--- canvas waits, and its list goes nowhere: what is hidden the layout
--- says, after the block was run.
+-- then due, keeps no block and draws, of the canvases that wait, those
+-- of the oldest turn and no other (owed, turn). So one that waits is
+-- drawn before any that was drawn since it last was: however many have
+-- a new version at every description, whatever their lists' sizes, each
+-- is drawn in its turn, and one whose version stays is drawn once. A
+-- scene keeps 1 MiB of its canvases' lists (cell/scene.h,
+-- SCENE_LISTS_SIZE), those of canvases that are going out by a motion
+-- among them until they are gone: the compositor refuses a list past
+-- that, the canvas shows the one it had until its next version, and the
+-- log says so once. A canvas that has no node, in a box that clips to
+-- nothing, is drawn at each description in which no canvas waits, and
+-- its list goes nowhere: what is hidden the layout says, after the
+-- block was run.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
@@ -955,8 +965,8 @@ fn owes key u64 -> bool = {
 -- in whichever run of its block, goes to that node. With none drawn, a
 -- node that has no list of the canvas's version makes the next
 -- description due, which keeps no block, and the canvas is one of
--- those it draws (owed): with DRAWS that wait already, in the place of
--- the one of them drawn last, if that was after this one.
+-- those it draws (owed) unless one of an older turn waits: those of a
+-- later turn than this one's wait for it.
 fn listfor i int, id u32 = {
   for j in 0..ndrawn {
     if drawns[j].key == els[i].key && drawns[j].version == els[i].version then {
@@ -967,15 +977,13 @@ fn listfor i int, id u32 = {
   if haslist id els[i].version then return
   redraw = true
   changed = true
-  let last = sent[int id].drawn
-  var j = nowed
-  if nowed == DRAWS then {
-    j = 0
-    for k in 1..DRAWS { if owedat[k] > owedat[j] then j = k }
-    if last >= owedat[j] then return
-  } else nowed = nowed + 1
-  owed[j] = els[i].key
-  owedat[j] = last
+  let age = sent[int id].drawn
+  if nowed > 0 && age > owedturn then return
+  if nowed > 0 && age < owedturn then nowed = 0
+  if nowed == DRAWS then return
+  owedturn = age
+  owed[nowed] = els[i].key
+  nowed = nowed + 1
 }
 
 -- The record just written to the ring is a list's (frame).
@@ -1732,11 +1740,13 @@ const SLOTS int = 8192
 -- the record and, at (id - 1) * 256 in senttext, its text. stamp is the
 -- description that last named it; one older at its end goes. Of a
 -- canvas's node, whether the scene has a list for it, the version it
--- was drawn with, and the description that drew it, by the low 32 bits
--- of its stamp: 0 for none yet.
+-- was drawn with, and the turn in which it was (turn), or in which
+-- the node was first named.
 type Sent = rec
   live bool,
   shown bool,
+  drags bool,
+  listed bool,
   stamp int,
   key u64,
   owner u64,
@@ -1749,9 +1759,7 @@ type Sent = rec
   rowfirst int,
   rowlast int,
   rowpad int,
-  drags bool,
-  listed bool,
-  drawn u32,
+  drawn int,
   version u64
 
 global sent buffer 4097 Sent = buffer 4097 Sent
@@ -1836,7 +1844,7 @@ fn claim k u64, owner u64 -> u32 = {
     id = u32 free[freehead]
     freehead = (freehead + 1) % NODES
     freecount = freecount - 1
-    let slot = Sent { live = true, key = key, n = scene.Node { kind = scene.Group } }
+    let slot = Sent { live = true, key = key, drawn = turn, n = scene.Node { kind = scene.Group } }
     if int id == sent.len then push sent slot else sent[int id] = slot
     insert key id
   }
@@ -2696,12 +2704,13 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     renaming = false
   }
   var listing = 0
+  if redraw then turn = turn + 1
   for j in 0..ndrawn {
     let d = drawns[j]
     if d.id == 0 then continue
     sent[int d.id].listed = true
     sent[int d.id].version = d.version
-    sent[int d.id].drawn = u32 (stamp % 4294967296)
+    sent[int d.id].drawn = turn
     drawns[listing] = d
     listing = listing + 1
   }
