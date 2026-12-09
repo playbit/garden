@@ -1678,7 +1678,10 @@ type Placed = rec
 -- opacity takes away; whether it is one because its rounded clip, or
 -- that of the CELL node it is of, is inside two others (forced); and,
 -- once the walk has left it, whether it has a picture (used) and the
--- picture's first pixel in the frame and its size in pixels.
+-- picture's first pixel in the frame and its size in pixels. A scope
+-- the walk has left that has none is a forced one nothing shows in:
+-- no row of it is drawn, and it cuts the pointer as its picture would
+-- be cut (pick).
 type Scope = rec
   first int,
   end int,
@@ -2036,11 +2039,13 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- not when its opacity is 0, or that of a group around it whose scope
 -- is still open (hidden: one the walk has not left has no end yet),
 -- which shows nothing. A row or a picture that a group at opacity 0
--- in it left nothing of is none of the things, but for the scope of a
--- rounded clip inside two others, whose picture cuts the pointer
--- whatever shows: a picture of that kind is as large as what shows on
--- it, and one on which nothing shows is itself at no opacity, and so
--- none of the things of a group around it. Else the opacity is put on
+-- in it left nothing of is none of the things. The scope of a rounded
+-- clip inside two others in which nothing shows, for having no thing
+-- or no opacity, its own or that of a group around it, stays a scope
+-- and has no picture: it is what cuts the pointer by the group's
+-- corners (pick), it is at no opacity, so none of the things of a
+-- group around it, and its rows are not drawn (draw). Else the
+-- opacity is put on
 -- each row in it, and on the picture of each such group, and it is a
 -- scope no more. So is a
 -- scope whose picture would be no pixel wide or high: the bounds are
@@ -2068,7 +2073,6 @@ fn closescope f ref Frame, s int = {
   var rects = arr 64 paint.Clip
   var n = 0
   var overlap = false
-  var shows = false
   var b = paint.Clip { }
   var t = s + 1
   var j = sc.first
@@ -2086,9 +2090,8 @@ fn closescope f ref Frame, s int = {
       gone = f.rows[j].fade
       j = j + 1
     }
-    if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 && !sc.forced then continue
-    if n == 0 || gone < 1 && !shows then b = d else if gone < 1 || !shows then b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
-    if gone < 1 then shows = true
+    if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 then continue
+    b = if n == 0 then d else paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
     if !overlap then for q in 0..n {
       if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true
     }
@@ -2096,6 +2099,11 @@ fn closescope f ref Frame, s int = {
     n = n + 1
   }
   b = paint.clipto sc.inner b.x0 b.y0 (b.x1 - b.x0) (b.y1 - b.y0)
+  if sc.forced && (n == 0 || sc.fade >= 1 || hidden) then {
+    sc.fade = 1
+    f.scopes[s] = sc
+    return
+  }
   var pictured = n != 0 && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap && sc.fade < 1 && !hidden)
   if pictured then {
     sc.px = under (float (b.x0 * f.scale))
@@ -2109,7 +2117,6 @@ fn closescope f ref Frame, s int = {
     if used < TARGETS && f.targetbytes + bytes <= TARGET_BYTES then {
       f.targetbytes = f.targetbytes + bytes
       sc.used = true
-      if !shows then sc.fade = 1
       f.scopes[s] = sc
       return
     }
@@ -2150,7 +2157,8 @@ fn under v float -> int = {
 fn side p int -> int = (p + TARGET_SIDE - 1) / TARGET_SIDE * TARGET_SIDE
 
 -- The pictures of the frame being drawn: the texture of each scope that
--- has one, by the scope's place among the frame's, and its sides.
+-- has one, by the scope's place among the frame's that have (targetof),
+-- and its sides.
 type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
@@ -2178,8 +2186,9 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- there a pick finds what the scene has behind the node. A row names
 -- two such clips at most: those a third is inside are the clips its
 -- group's picture is drawn inside (Scope), and cut the row as they cut
--- the picture; a group that has no picture left its rows those two in
--- place of its own (closescope).
+-- the picture, or would the picture of a group nothing shows in; a
+-- group that is a scope no more left its rows those two in place of
+-- its own (closescope).
 -- The rows of a surface that is open no more, ended or deleted since
 -- the frame was made, are nothing's: an ended surface takes nothing,
 -- from when it is ended and not from the frame without it. A frame
@@ -2352,12 +2361,14 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- onto its target, a group inside another before that one, and where
 -- its first row comes its picture is drawn in their place, less what
 -- its opacity takes away. What is drawn onto a target is not cut by
--- the rounded clips its picture is then drawn inside (roundsin). A
--- target a frame has no scope for is given back.
+-- the rounded clips its picture is then drawn inside (roundsin). The
+-- rows of a scope that has no picture are not drawn: nothing shows in
+-- it (closescope). A target a frame has no scope for is given back.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   var pass = f.scopen
   while pass >= 0 {
     pass = pass - 1
+    if pass >= 0 && !f.scopes[pass].used then continue
     var onto = view
     var i = 0
     var end = f.drawn
@@ -2370,11 +2381,12 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       outer = sc.outer.round
       let w = side sc.pw
       let h = side sc.ph
-      if targets[pass].w != w || targets[pass].h != h then {
-        if targets[pass].w != 0 then paint.release g targets[pass].t
-        targets[pass] = Target { paint.target g (u32 w) (u32 h), w, h }
+      let t = targetof f pass
+      if targets[t].w != w || targets[t].h != h then {
+        if targets[t].w != 0 then paint.release g targets[t].t
+        targets[t] = Target { paint.target g (u32 w) (u32 h), w, h }
       }
-      onto = targets[pass].t.view
+      onto = targets[t].t.view
       i = sc.first
       end = if sc.end < f.drawn then sc.end else f.drawn
       screen = paint.Screen { f32 w, f32 h, f.scale }
@@ -2386,11 +2398,13 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     while i < end {
       if inner < f.scopen && f.scopes[inner].first == i then {
         let sc = f.scopes[inner]
-        if !paint.room 1 then paint.part g onto
-        paint.fade sc.fade
-        var k = sc.outer
-        k.round = roundsin k.round outer
-        paint.image k paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[inner].t.group paint.FLAG_PREMULTIPLIED
+        if sc.used then {
+          if !paint.room 1 then paint.part g onto
+          paint.fade sc.fade
+          var k = sc.outer
+          k.round = roundsin k.round outer
+          paint.image k paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[targetof f inner].t.group paint.FLAG_PREMULTIPLIED
+        }
         i = sc.end
         while inner < f.scopen && f.scopes[inner].first < i { inner = inner + 1 }
         continue
@@ -2429,10 +2443,18 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     paint.fade 0
     if pass >= 0 then paint.part g onto
   }
-  for t in f.scopen..TARGETS {
+  for t in targetof f f.scopen..TARGETS {
     if targets[t].w != 0 then {
       paint.release g targets[t].t
       targets[t] = Target { }
     }
   }
+}
+
+-- Which of targets is that of frame f's scope s: how many scopes
+-- before it have a picture.
+fn targetof f ref Frame, s int -> int = {
+  var t = 0
+  for q in 0..s { if f.scopes[q].used then t = t + 1 }
+  t
 }

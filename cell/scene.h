@@ -242,9 +242,10 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * under it, or, where its rounded clip is inside two others, cut by
  * those two and by its own rectangle, not its corners, and what is
  * under it by those two and not by the corners of a group it is in
- * there: so is a group whose rounded clip is inside two others and
- * under which nothing draws, for the pointer. What a group there draws
- * onto a texture of its own is cut on that texture as it was, and the
+ * there. A group whose rounded clip is inside two others and in which
+ * nothing shows takes no texture, and its corners cut the pointer all
+ * the same. What a group under one past the textures draws onto a
+ * texture of its own is cut on that texture as it was, and the
  * texture by those two alone: a group there whose own rounded clip is
  * inside two, and that is in no other such texture, is not cut by the
  * corners of the two it is inside. The compositor's log says each
@@ -252,7 +253,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * scene draws is inside its corners whatever the frame is short of:
  * one inside two rounded clips that is past the textures, or under a
  * group that is, is cut by its own corners and the nearer of the two,
- * and so is the texture of a group in its scene, by each once. The
+ * and so is the texture of a group in its scene, by each once, over
+ * what cut that group's things as they were drawn onto it. The
  * glyphs of a COLOR_FONT are cut by a rounded clip's rectangle and not
  * by its corners. */
 
