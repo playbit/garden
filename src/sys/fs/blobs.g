@@ -45,9 +45,6 @@ fn verify key str, id std.fs.Digest -> Result = {
 
 fn pin id std.fs.Digest -> Result = verify id id
 
--- OPEN has already selected an immutable revision for its new handle.
-fn openpin id std.fs.Digest, phase ref HashState -> Result = openlive id { copy phase != Retired }
-
 fn openlive id std.fs.Digest, live (fn -> bool) -> Result = {
   let r = descriptor id id
   if r.status != Ok then return r
