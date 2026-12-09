@@ -122,6 +122,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
   let window = g.window.width != 0
   if !window && (int host.mode.pitch != int host.mode.w * 4 || host.mode.pitch % 256 != 0) then host.fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants"
   gpu.start g s
+  c.peers.mint = Some (clone g.tx)
   if window then {
     print "compositor: drawing with the GPU, on the window's surface\n"
     onwindow g
