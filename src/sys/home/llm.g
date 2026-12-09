@@ -426,7 +426,9 @@ fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 -- turn tried and the compiler's lines on it. A message's text
 -- is copied before it is sent, since a send suspends and the store of
 -- texts may grow meanwhile. False when the llm cell is gone, which it may
--- have done while a send was suspended, before gone could wake the slot.
+-- have done while a send was suspended, before gone could wake the slot;
+-- a Done that came before it went has woken the slot already, and is
+-- taken, so that no wake is left for the turn's next operation (wait).
 fn ask s int, t int, context str, me ref Me -> bool = {
   use std.llm
   nextid = nextid + 1
@@ -476,7 +478,10 @@ fn ask s int, t int, context str, me ref Me -> bool = {
   slots[s].asking = true
   if !on then {
     slots[s].asking = false
-    return false
+    return select {
+      recv me.woken _ => true
+      default => false
+    }
   }
   let _ = recv me.woken
   slots[s].asking = false
