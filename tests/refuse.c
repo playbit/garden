@@ -10,10 +10,11 @@
  * the injecting call fails once. The numbers are a host's that shares the
  * binary (cell/sys.h, SYS_BINARY_SHARED); one that copies it makes no view
  * and one grant fewer. Values 1..11 cover a new slot (thread,
- * RAM, sv's view of the shared binary, two pipes, clone, pidfd, eventfd
- * and three grants: the shared binary, the rest of the start's blocks and
- * the boot state; cell/sys.h, SYS_BINARY_SHARED). Values 12..20 cover a
- * reused slot, which keeps its supervisor thread and RAM backing.
+ * RAM, sv's view of the shared binary, the seal's pipe, clone, pidfd,
+ * eventfd, the listener and three grants: the shared binary, the rest of
+ * the start's blocks and the boot state; cell/sys.h, SYS_BINARY_SHARED).
+ * Values 12..20 cover a reused slot, which keeps its supervisor thread and
+ * RAM backing.
  *
  * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
  * 64. Call 712 creates the next 64-slot chunk of the supervisor table:

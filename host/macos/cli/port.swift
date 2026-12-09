@@ -1168,8 +1168,19 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
 
 func tree(_ c: Connection) throws -> Tree {
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_TREE, [])
+    // SYS_E_FULL: the gateway's three reads, microseconds apart, all met
+    // a write of the compositor's, which takes tens to hundreds of
+    // microseconds and comes once a frame (apps/gateway.c, tree_reply).
+    // The tree is asked for again 2 ms later, when that write is over, for
+    // half a second at most.
+    let deadline = start + 500_000_000
+    var (records, result) = try request(c, AGENT_TREE, [])
+    while result == SYS_E_FULL && DispatchTime.now().uptimeNanoseconds < deadline { // Bound: half a second
+        usleep(2000)
+        (records, result) = try request(c, AGENT_TREE, [])
+    }
     if result == -1 { throw Failure("no compositor: the tree object needs a display owner and gateway=") }
+    if result == SYS_E_FULL { throw Failure("the compositor's tree was being written each time it was asked for, for half a second (-5): the compositor is stuck in a write or writing without rest") }
     if result < 0 { throw Failure("sv refused: \(result)") }
     guard let h = records.first(where: { $0.type == AGENT_TREE_HEADER })?.payload, h.count == 128 else { throw Failure("no tree header") }
     let header = TreeHeader(frame: u64(h[0..<8]), count: u32(h[8..<12]), truncated: u32(h[12..<16]) != 0, w: u32(h[16..<20]), h: u32(h[20..<24]),
