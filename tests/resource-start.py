@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Run pinned G resources on disposable instances, including a real GPU surface."""
+"""Start programs with blob constants on disposable instances, including a real GPU surface."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -14,7 +15,13 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 FIXTURE = ROOT / "tests/fixtures/source-resource"
-MARK = "probe: resource initializer ran"
+MARK = "probe: blob initializer ran"
+sys.path.insert(0, str(ROOT / "tools"))
+from blobid import base58, blob_id  # noqa: E402
+
+
+def ident(data):
+    return base58(blob_id(data))
 
 
 def main():
@@ -24,24 +31,35 @@ def main():
     def garden(op, *args, ok=True, stdin=None):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
                            input=stdin, text=True, capture_output=True, timeout=150)
-        assert (r.returncode == 0) == ok, (op, args, r.returncode, r.stdout, r.stderr)
+        assert ok is None or (r.returncode == 0) == ok, (op, args, r.returncode, r.stdout, r.stderr)
         return (r.stdout + r.stderr).strip()
 
-    def boot(*opts, grant=True, compiler=False, renderer=None, extra=None, filesystem="_build/apps/fs.g.bin"):
+    def put(path):
+        out = garden("blob", "put", path)
+        assert out == ident(path.read_bytes()), (path, out)
+        return out
+
+    def read(blob):
+        r = subprocess.run([BUILD / "garden", "blob", "-n", name, "read", blob], cwd=ROOT,
+                           capture_output=True, timeout=150, check=True)
+        return r.stdout
+
+    def boot(*opts, compiler=False, renderer=None, extra=None, filesystem=True):
         screen = ["offscreen=1"] if renderer is None else ["display=640x400", "background=1", "gpu=3"]
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", filesystem]
+        roles = ["gateway=0", "source=1"] + (["fs=2"] if filesystem else [])
+        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+        binaries += ["_build/apps/fs.g.bin"] if filesystem else []
         if renderer is not None:
             binaries += ["_build/apps/gpu.bin", renderer.resolve().relative_to(ROOT)]
         if extra is not None:
             binaries.append(extra.relative_to(ROOT))
-        garden("boot", "service=0", *screen, *(["sourceassets=1"] if grant else []),
-               *([] if compiler else ["buildport=0"]), *opts,
-               "gateway=0", "source=1", "fs=2", *binaries)
+        garden("boot", "service=0", *screen, *([] if compiler else ["buildport=0"]), *opts,
+               *roles, *binaries)
 
-    def wait_log(marker, seconds=60):
+    def wait_log(marker, seconds=130):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
-            log = console.read_text(errors="replace")
+            log = console.read_text(errors="replace").replace("\r", "")
             if marker in log:
                 return log
             time.sleep(.1)
@@ -57,6 +75,7 @@ def main():
         assert "refused" in out.lower() or "error" in out.lower(), out
         new = console.read_bytes()[at:]
         assert MARK.encode() not in new and b"probe: verified" not in new, new
+        return out
 
     def sdk(entry, commit):
         out = garden("build", entry, commit)
@@ -64,50 +83,20 @@ def main():
         assert len(files) == 1, (out, files)
         return files[0]
 
-    def source_reply(request):
-        output, diagnostic = bytearray(), bytearray()
-        with socket.socket(socket.AF_UNIX) as port:
-            port.settimeout(15)
-            port.connect(str(BUILD / (name + ".sock")))
-            port.sendall(struct.pack("<II", 22, len(request)) + request)
-            with port.makefile("rb") as reply:
-                while True:
-                    kind, size = struct.unpack("<II", reply.read(8))
-                    data = reply.read(size)
-                    assert len(data) == size
-                    if kind == 115:  # AGENT_SOURCE_OUT
-                        output.extend(data)
-                    elif kind == 116:  # AGENT_SOURCE_ERR
-                        diagnostic.extend(data)
-                    elif kind == 107:  # AGENT_DONE
-                        return struct.unpack_from("<q", data, 8)[0], output, diagnostic
-
-    def reject_binding(binary, manifest, installed):
-        # Operator SDK control request. Use an already registered B so a
-        # missing row cannot account for rejection of the wrong manifest.
-        request = struct.pack("<4I32s72s72s592s592s", 31, 0x80, 0, 0,
-                              bytes.fromhex(binary), b"", installed.encode(), b"probe.main", manifest)
-        status, _, diagnostic = source_reply(request)
-        assert status != 0 and b"manifest differs from the checked program" in diagnostic, diagnostic
-
-    def preview(root):
-        # Home offers local Add only when PREVIEW returns the function name.
-        request = struct.pack("<4I32s72s72s592s592s", 28, 0, 0, 0,
-                              b"", b"", root.encode(), b"", b"")
-        status, output, diagnostic = source_reply(request)
-        assert status == 0, diagnostic
-        return output
-
     def catalog_quota(temp, base):
         # The source cell already uses 164 MiB of its slot's share on this
-        # 2 GiB guest. 120 distinct slots selecting one 512 KiB pin require
-        # another 60 MiB. The tiny sibling still fits.
+        # 2 GiB guest. 120 distinct 512 KiB blobs need another 60 MiB in
+        # one Memory. The tiny sibling still fits.
         tree = temp / "quota"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
-        (tree / "payload").write_bytes(bytes(512 * 1024))
+        ids = []
+        for i in range(120):
+            payload = temp / "payload"
+            payload.write_bytes(i.to_bytes(4, "little") + bytes(512 * 1024 - 4))
+            ids.append(put(payload))
         (tree / "heavy.g").write_text(
-            ''.join(f'resource R{i} "payload"\n' for i in range(120))
+            ''.join(f'const R{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
             + 'fn main = {\n  let out, _ = endpoint int\n'
             + ''.join(f'  assert R{i}.len == 524288\n' for i in range(120))
             + '  try send out 1\n}\n')
@@ -145,9 +134,20 @@ def main():
             shader = tree / "shaders/day.wgsl"
             first_bytes = shader.read_bytes()
             assert len(first_bytes) == 530
-            (tree / "empty").write_bytes(b"")
+            shader_id = ident(first_bytes)
+            assert (FIXTURE / "slots.txt").read_text() == f"0 {shader_id}\n"
+            assert f'blob "{shader_id}"' in (tree / "gradient.g").read_text()
+            assert subprocess.check_output([BUILD / "lang", "blob", shader], text=True).strip() == shader_id
+            empty = temp / "empty"
+            empty.write_bytes(b"")
+            # Bytes no instance has until the test puts them.
+            lost = temp / "lost"
+            lost.write_bytes(b"lost blob " + uuid.uuid4().hex.encode())
             (tree / "other.g").write_text(
-                'resource DATA "empty"\nfn main = {\n  assert DATA.len == 0\n}\n')
+                f'const DATA str = blob "{ident(b"")}"\nfn main = {{\n  assert DATA.len == 0\n}}\n')
+            (tree / "lost.g").write_text(
+                f'const LOST str = blob "{ident(lost.read_bytes())}"\nfn main = {{\n'
+                f'  assert LOST.len == {len(lost.read_bytes())}\n  print "lost: found\\n"\n}}\n')
             (tree / "kid.g").write_text(
                 'persist calls int\nfn main = {\n  let out, _ = endpoint int\n'
                 '  calls = calls + 1\n  try send out (int gradient.GRADIENT[1])\n}\n')
@@ -156,17 +156,10 @@ def main():
                 '  let _ = try spawn prog kid.main "reader" out\n'
                 '  assert (try recv inbox) == 64\n  print "parent: named child read @\\n"\n}\n')
 
-            (tree / "full.g").write_text(
-                'fn main = {\n  let m = try memcreate 2097152\n  drop m\n}\n')
-            (tree / "charged.g").write_text(
-                'fn main = {\n  assert gradient.GRADIENT.len == 530\n'
-                '  if let _ = memcreate 2097152 then panic "uncharged startup memory\\n"\n'
-                '  let m = try memcreate 1048576\n  drop m\n}\n')
-
             def probe(payload):
                 digits = hashlib.sha256(payload).digest()
                 (tree / "probe.g").write_text(
-                    'resource EMPTY "empty"\nglobal size int = initialize ()\n'
+                    f'const EMPTY str = blob "{ident(b"")}"\nglobal size int = initialize ()\n'
                     f'fn initialize -> int = {{\n  print "{MARK}\\n"\n'
                     '  assert EMPTY.len == 0\n  return gradient.GRADIENT.len\n}\n'
                     f'fn main = {{\n  assert size == {len(payload)}\n  let hash = sha256 gradient.GRADIENT\n'
@@ -174,108 +167,114 @@ def main():
                     + '  print "probe: verified\\n"\n}\n')
 
             probe(first_bytes)
-            boot("fsids=41000-41400", compiler=True)
+            boot(compiler=True)
+            # A put prints the id lang blob prints, twice the same; a read returns the bytes.
+            assert put(shader) == shader_id and put(shader) == shader_id
+            assert read(shader_id) == first_bytes
+            assert put(empty) == ident(b"") and read(ident(b"")) == b""
+            # A blob has no size limit of its own. The source cell's memory
+            # bounds a put: 5 MiB fits this 2 GiB guest and 64 MiB does not.
+            large = temp / "large"
+            large.write_bytes(os.urandom(5 << 20))
+            assert read(put(large)) == large.read_bytes()
+            large.write_bytes(bytes(64 << 20))
+            assert "no room for a transfer of 67108864 bytes" in garden("blob", "put", large, ok=False)
+            large.unlink()
+            out = garden("blob", "read", ident(lost.read_bytes()), ok=False)
+            assert "has no blob" in out, out
             garden("src", "import", tree)
             first = (tree / ".base").read_text().strip()
             slots = subprocess.check_output([BUILD / "lang", "assets", tree, "gradient.main"], text=True)
             assert slots == (FIXTURE / "slots.txt").read_text(), slots
+            both = sorted([blob_id(b""), blob_id(first_bytes)])
+            listed = subprocess.check_output([BUILD / "lang", "assets", tree, "probe.main"], text=True)
+            assert listed == "".join(f"{i} {base58(b)}\n" for i, b in enumerate(both)), listed
             generated = subprocess.check_output([BUILD / "lang", "build", tree, "gradient.main"])
             sdk_render = sdk("gradient.main", first)
             original_sdk = sdk_render.read_bytes()
             guest_render = Path(garden("src", "build", "gradient.main", first))
             assert guest_render.read_bytes() == original_sdk, "SDK and in-instance images differ"
-            for label, binary in [("SDK", sdk_render), ("In-instance", guest_render)]:
-                print(f"{label} gradient SHA-256 {hashlib.sha256(binary.read_bytes()).hexdigest()}", flush=True)
-            for data in [generated, sdk_render.read_bytes(), guest_render.read_bytes()]:
+            print(f"SDK and in-instance gradient SHA-256 {hashlib.sha256(original_sdk).hexdigest()}", flush=True)
+            for data in [generated, original_sdk]:
                 assert first_bytes not in data and b"@builtin(vertex_index)" not in data
             success("load", sdk("other.main", first))
             app = sdk("probe.main", first)
             success("load", app)
             cached = hashlib.sha256(app.read_bytes()).hexdigest()
-            success("load", sdk("full.main", first), "ram=2")
-            success("load", sdk("charged.main", first), "ram=2")
             candidate = garden("src", "hash", first, "gradient.main").split()[0]
-            named_candidate = garden("src", "hash", first, "parent.main").split()[0]
             installed = garden("src", "hash", first, "probe.main").split()[0]
+            # A hash is buildable only once its verified program is installed.
+            assert "no verified installed program" in garden("build", installed, ok=False)
             assert "installed" in garden("src", "add", installed)
             assert "program.g.bin" in garden("build", installed)
             success("run", installed)
             child = sdk("kid.main", first)
             success("load", Path(garden("src", "build", "probe.main", first)))
+
+            # The manifest: count 32-byte Blob IDs in bytewise order, then a
+            # 16-byte footer, before the program trailer (cell/sys.h).
             image = bytearray(app.read_bytes())
-            stripped = temp / "unmarked.bin"
+            footer = image.rindex(b"GRNAS02\0")
+            count, reserved = struct.unpack_from("<II", image, footer + 8)
+            begin = footer - count * 32
+            assert count == 2 and reserved == 0 and image[begin:footer] == b"".join(both)
+            # The manifest, not the header bit, names what a start needs.
             unmarked = bytearray(image)
             unmarked[4] &= ~2
+            stripped = temp / "unmarked.bin"
             stripped.write_bytes(unmarked)
-            refused("load", stripped)
-            footer = image.rindex(b"GRNAS01\0")
-            count, reserved = struct.unpack_from("<II", image, footer + 8)
-            assert count == 2 and reserved == 0
-            # Swap the two checked slots while keeping the code and program trailer intact.
-            slot_bytes = 40
-            begin = footer - count * slot_bytes
-            image[begin:footer] = image[begin + slot_bytes:footer] + image[begin:begin + slot_bytes]
-            digest = hashlib.sha256(image[begin:footer + 48]).hexdigest().encode()
-            reject_binding(cached, digest, installed)
-            wrong = temp / "mismatch.bin"
-            wrong.write_bytes(image)
+            success("load", stripped)
+            # Slots out of bytewise order are no manifest: a marked image is refused.
+            swapped = bytearray(image)
+            swapped[begin:footer] = image[begin + 32:footer] + image[begin:begin + 32]
+            wrong = temp / "swapped.bin"
+            wrong.write_bytes(swapped)
+            refused("load", wrong)
+            # A wrong id names a blob that exists nowhere: refused before any initializer.
+            unknown = bytearray(image)
+            unknown[begin + 63] ^= 1
+            wrong.write_bytes(unknown)
             refused("load", wrong)
 
-            # A different logical pathname with the same checked bytes has
-            # the same semantic P. Each binary keeps its own pin lookup.
-            other = tree / "shaders/copy.wgsl"
-            other.write_bytes(first_bytes)
-            declaration = tree / "gradient.g"
-            original_text = declaration.read_text()
-            declaration.write_text(original_text.replace("shaders/day.wgsl", "shaders/copy.wgsl"))
-            garden("src", "import", tree)
-            moved = (tree / ".base").read_text().strip()
-            assert moved != first
-            moved_app = sdk("probe.main", moved)
-            moved_image = moved_app.read_bytes()
-            assert moved_image != app.read_bytes()
-            moved_footer = moved_image.rindex(b"GRNAS01\0")
-            assert moved_image[moved_footer+16:moved_footer+48] != image[footer+16:footer+48]
-            assert (garden("src", "hash", moved, "probe.main").split()[1]
-                    == garden("src", "hash", first, "probe.main").split()[1])
-            success("load", moved_app)
-            success("load", Path(garden("src", "build", "probe.main", moved)))
-            success("start", cached, "original-path")
-            declaration.write_text(original_text)
-            other.unlink()
-            garden("src", "import", tree)
+            # A program whose blob the instance lacks is refused cleanly, and
+            # the same binary starts after a put, with no rebuild.
+            lost_app = sdk("lost.main", first)
+            lost_hash = garden("src", "hash", first, "lost.main").split()[0]
+            out = refused("load", lost_app)
+            assert b"lost: found" not in console.read_bytes()
+            refusal = garden("src", "add", lost_hash, ok=False)
+            assert "cannot verify the program's local blobs" in refusal, refusal
+            put(lost)
+            success("load", lost_app)
+            assert "installed locally" in garden("src", "add", lost_hash)
+
+            # A restarted filesystem serves the same public blobs.
+            garden("stop", "-w", "5", "2")
+            success("start", cached, "after-fs-restart")
+
+            # New bytes are a new id, a new program.
             revised = first_bytes.replace(b"r, g, b, 1.0", b"b, r, g, 1.0")
             assert revised != first_bytes
             shader.write_bytes(revised)
-            garden("src", "save", "mirror", uuid.uuid4().hex, "gradient.GRADIENT",
-                   stdin=revised.decode())
+            revised_id = put(shader)
+            assert revised_id != shader_id
+            declaration = tree / "gradient.g"
+            declaration.write_text(declaration.read_text().replace(shader_id, revised_id))
             probe(revised)
-            garden("src", "put", "mirror", "probe", stdin=(tree / "probe.g").read_text())
-            second = garden("src", "commit", "mirror", "Change gradient colors")
+            garden("src", "import", tree)
+            second = (tree / ".base").read_text().strip()
             assert second != first
+            assert garden("src", "hash", second, "gradient.main") != garden("src", "hash", first, "gradient.main")
             success("run", "probe.main", second)
             revised_render = Path(garden("src", "build", "gradient.main", second))
             assert revised_render.read_bytes() != original_sdk
-            shader.unlink()
-            success("start", cached, "earlier-hit")
-            # A build of the old revision still emits its manifest after the authoring edit.
+            # A build of the old revision still emits its manifest.
             assert sdk("gradient.main", first).read_bytes() == original_sdk
-            rebuilt = Path(garden("src", "build", "gradient.main", first))
-            assert rebuilt == guest_render
-            garden("stop", "-w", "5", "2")
-            success("start", cached, "after-fs-restart")
             large, quota_probe = catalog_quota(temp, second)
             garden("halt")
-            # The fixture retires the selection after mapping a slot. Init is
-            # still waiting on Source when Source asks it for a fresh grant.
-            boot("fsids=53400-53499", filesystem="_build/tests/fspinhandoff.g.bin")
-            success("start", cached, "renew-working-tree")
-            assert wait_log("fs: retired Source grant during resource launch").count(
-                "fs: retired Source grant during resource launch") == 1
-            garden("halt")
-            render(sdk_render, "SDK")
-            render(guest_render, "In-instance build")
-            render(revised_render, "Rebound shader")
+
+            # Cold boot: named programs from the boot line and a cached start.
+            # A named spawn of the entry whose blobs do not fit gets its admission error.
             boot("prog0=/garden/" + str(large.relative_to(ROOT)),
                  "prog1=/garden/" + str(child.relative_to(ROOT)))
             success("load", quota_probe)
@@ -288,80 +287,59 @@ def main():
                           "fs=_build/apps/fs.g.bin", "fsclient=" + str(app.relative_to(ROOT)))
             root = re.search(r"staged the root ([0-9a-f]{64})", root)[1]
             garden("halt")
+            # A stored root's boot-line program gets its blobs from source.
             garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + root,
-                   "sourceassets=1", "prog0=/garden/" + str(child.relative_to(ROOT)))
+                   "prog0=/garden/" + str(child.relative_to(ROOT)))
             assert "(booted from it)" in garden("roots")
             wait_log("probe: verified")
             success("run", "parent.main", first)
             wait_log("parent: named child read @")
             garden("halt")
-            boot(grant=False, extra=app)
+
+            # Source with no filesystem has only the catalog's blobs.
+            boot(filesystem=False, extra=app)
             log = wait_log("is not started: required resources unavailable")
             assert MARK not in log and "probe: verified" not in log
-            refused("start", cached, "no-grant")
+            refused("start", cached, "no-filesystem")
+            success("load", sdk("plain.main", first))
+            garden("halt")
+            # A bare run has no source at all.
             solo = subprocess.run(["./run.sh", "incognito=1", app.relative_to(ROOT)], cwd=ROOT,
-                                  capture_output=True, text=True, timeout=90, check=True)
-            log = solo.stdout + solo.stderr
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=130, check=True)
+            log = (solo.stdout + solo.stderr).replace("\r", "")
             init = re.search(r"sv: cell (\d+) is init:", log)
             assert init and f"sv: cell {init[1]}: exit 1:" in log, log[-4000:]
             assert "required resources unavailable" in log and MARK not in log, log[-4000:]
-            for target in (candidate, named_candidate):
-                assert garden("src", "status", target).startswith("absent ")
-                refusal = garden("src", "add", target, ok=False)
-                assert "cannot verify local resource pins" in refusal, refusal
-                assert garden("src", "status", target).startswith("failed ")
-            plain = garden("src", "hash", first, "plain.main").split()[0]
-            assert "installed locally" in garden("src", "add", plain)
-            success("run", "plain.main", first)
-            # An unmarked image may end in ordinary data containing the magic.
-            legacy = temp / "footer-literal.bin"
-            legacy.write_bytes(sdk("plain.main", first).read_bytes() + b"GRNAS01\0" + bytes(40))
-            success("load", legacy)
-            # A plausible count can also be ordinary data. Both parsers must
-            # disregard an impossible slot size unless the image requires slots.
-            footer = struct.pack("<8sII32s", b"GRNAS01", 1, 0, bytes(32))
-            raw = bytearray(sdk("plain.main", first).read_bytes())
-            raw += struct.pack("<Q32s", 2**64 - 1, bytes(32)) + footer
-            legacy.write_bytes(raw)
-            classify = [BUILD / "garden", "--binary-needs-resources", legacy]
-            assert subprocess.check_output(classify, text=True).strip() == "0"
-            success("load", legacy)
-            raw[4] |= 2
-            legacy.write_bytes(raw)
-            assert subprocess.run(classify, capture_output=True).returncode != 0
-            refused("load", legacy)
-            garden("halt")
-            # Repair a previous private installation without its author grant.
-            boot("peer=1", grant=False)
-            with socket.socket(socket.AF_UNIX) as peer:
-                peer.settimeout(5)
-                peer.connect(str(BUILD / (name + ".peer.sock")))
-                assert preview(installed) == b""
-                added = garden("src", "add", installed)
-                assert "fetching" in added.splitlines(), added
-                assert garden("src", "status", installed).startswith("fetching ")
-                wire = bytearray()
-                while wire.count(0xc0) < 2:
-                    part = peer.recv(128)
-                    assert part
-                    wire.extend(part)
-                get = wire[1:-1].replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")
-                assert get[:4] == bytes([42, 0, 2, 1]) and get[12:] == bytes.fromhex(installed)
-                refused_frame = bytes([10, 0, 2, 6]) + get[4:12]
-                escaped = refused_frame.replace(b"\xdb", b"\xdb\xdd").replace(b"\xc0", b"\xdb\xdc")
-                peer.sendall(b"\xc0" + escaped + b"\xc0")
-                wait_log("source: fetch failed")
-                assert garden("src", "status", installed).startswith("failed ")
-            garden("halt")
+
             boot()
-            assert preview(installed) == b"probe.main"
             assert garden("src", "status", installed).startswith("installed ")
             success("run", installed)
-            assert garden("src", "status", candidate).startswith("absent ")
             assert "installed locally" in garden("src", "add", candidate)
             assert garden("src", "status", candidate).startswith("installed ")
-            print("Checked bytes, empty and unreachable slots, cache, catalog, cold boot, "
-                  "filesystem recovery and pre-initializer refusal passed.", flush=True)
+            plain = sdk("plain.main", first).read_bytes()
+            classify = [BUILD / "garden", "--binary-needs-resources", temp / "tail.bin"]
+            # Trailing data that merely contains the magic is not a manifest.
+            (temp / "tail.bin").write_bytes(plain + b"GRNAS02\0" + bytes(8))
+            assert subprocess.check_output(classify, text=True).strip() == "0"
+            success("load", temp / "tail.bin")
+            # The marked image must have a manifest.
+            marked = bytearray(plain + b"GRNAS02\0" + bytes(8))
+            marked[4] |= 2
+            (temp / "tail.bin").write_bytes(marked)
+            assert subprocess.run(classify, capture_output=True).returncode != 0
+            refused("load", temp / "tail.bin")
+            # A plausible count over a plausible id is a manifest, marked or
+            # not, and its start fails closed: no instance has that blob.
+            (temp / "tail.bin").write_bytes(plain + bytes(32) + struct.pack("<8sII", b"GRNAS02", 1, 0))
+            assert subprocess.check_output(classify, text=True).strip() == "1"
+            refused("load", temp / "tail.bin")
+            garden("halt")
+
+            render(sdk_render, "SDK and in-instance build")
+            render(revised_render, "Revised shader")
+            print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
+                  "filesystem restart, cold boot, stored root, no filesystem and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

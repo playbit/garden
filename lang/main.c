@@ -103,6 +103,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "lang/mirror.h"
+#include "lib/sha256.h"
 
 enum command {
     C_FMT,
@@ -124,7 +125,7 @@ static int usage(void) {
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
-        "lang mains dir | lang apps dir | lang assets dir [program]\n"
+        "lang mains dir | lang apps dir | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments] | lang cursor [dir]\n",
@@ -351,9 +352,8 @@ static bool at_line_start(const char* src, uint32_t start, uint32_t off) {
 
 /* A token that begins a definition, as lang/parse.c starts_def reads one. */
 static bool def_start(const struct unit* t, const struct tok* k) {
-    if (k->kind == T_LOWER
-        && ((k->len == 8 && !memcmp(t->src + k->off, "resource", 8))
-            || (k->len == 5 && !memcmp(t->src + k->off, "scrub", 5) && k[1].kind == T_FN)))
+    if (k->kind == T_LOWER && k->len == 5 && !memcmp(t->src + k->off, "scrub", 5)
+        && k[1].kind == T_FN)
     {
         return true;
     }
@@ -520,6 +520,42 @@ static int cursor_main(int argc, char** argv) {
     return written(status);
 }
 
+/* lang blob file: the id a blob of the file's bytes has, in base58, as a
+ * blob constant writes it (lang.md 2, "Blobs"). The id is SHA-256 of the
+ * blob's descriptor with both of its times zero (docs/store.md, "descriptor
+ * v1"), so it is the bytes' alone and needs no instance. */
+static int blob_main(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        fprintf(stderr, "lang: cannot open %s\n", path);
+        return 2;
+    }
+    struct sha256 h;
+    uint8_t       buf[1 << 16], descriptor[64] = "GRDNBLB1", id[32];
+    uint64_t      length = 0;
+    size_t        n;
+    sha256_init(&h);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+        sha256_update(&h, buf, n);
+        length += n;
+    }
+    int failed = ferror(f);
+    fclose(f);
+    if (failed) {
+        fprintf(stderr, "lang: cannot read %s\n", path);
+        return 2;
+    }
+    for (uint32_t i = 0; i < 8; i++) {
+        descriptor[8 + i] = (uint8_t)(length >> (8 * i));
+    }
+    sha256_final(&h, descriptor + 32);
+    sha256(descriptor, sizeof descriptor, id);
+    char text[45];
+    base58_encode32(id, text);
+    puts(text);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
@@ -530,6 +566,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "cursor") == 0) {
         return cursor_main(argc, argv);
+    }
+    if (argc == 3 && strcmp(argv[1], "blob") == 0) {
+        return blob_main(argv[2]);
     }
     if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[1], "show") != 0)) {
         return usage();
@@ -585,7 +624,7 @@ int main(int argc, char** argv) {
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find; apps a tree's alone. */
     if ((cmd == C_APPS || cmd == C_MAINS) ? (!tree || name != NULL)
-        : cmd == C_ASSETS                 ? !tree
+        : cmd == C_ASSETS                 ? (!tree || name == NULL)
         : reading                         ? (!tree || (name == NULL && cmd != C_LIST))
         : cmd == C_HASH                   ? name == NULL
         : tree                            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
@@ -633,17 +672,6 @@ int main(int argc, char** argv) {
                 status = run_program(ck, (char*)(ck + 1), name, 1, NULL);
                 if (!status)
                     status = asset_manifest(ck, &answer);
-            } else {
-                for (uint32_t d = 1; d < ck->def_count; d++) {
-                    if (ck->defs[d].kind != D_RESOURCE)
-                        continue;
-                    char path[ASSET_PATH_MAX + 1];
-                    if (!asset_path(&u, &u.nodes[ck->defs[d].node], path))
-                        return 1;
-                    for (const unsigned char* p = (const unsigned char*)path; *p; p++)
-                        printf("%02x", *p);
-                    putchar('\n');
-                }
             }
         } else if (cmd == C_MAINS) {
             status = errors != 0;

@@ -697,7 +697,7 @@ static void push(const uint8_t* payload, uint32_t size) {
  * checked and the copy checked is what goes out, so that what the source
  * cell writes into its object meanwhile changes no header; a payload is
  * the cell's bytes, which no one here reads. */
-static int relay(uint32_t bytes, uint32_t base_bytes) {
+static int relay(uint32_t bytes) {
     if (bytes > SOURCE_REPLY_SIZE || (bytes != 0 && source_answers == NULL)) {
         return 0;
     }
@@ -712,7 +712,7 @@ static int relay(uint32_t bytes, uint32_t base_bytes) {
         int      ok = h.size <= left
                    && (h.type == AGENT_SOURCE_OUT || h.type == AGENT_SOURCE_ERR
                        || (h.type == AGENT_SOURCE_FILE && h.size > sizeof(struct source_file))
-                       || (h.type == AGENT_SOURCE_BASE && h.size == base_bytes));
+                       || (h.type == AGENT_SOURCE_BASE && h.size == 32));
         if (!ok) {
             return 0;
         }
@@ -771,7 +771,6 @@ static void source_wrote(const struct source_request* q) {
         case SOURCE_DELETE:
         case SOURCE_MOVE:
         case SOURCE_PLACE:
-        case SOURCE_REBIND:
         case SOURCE_IMPORT:      owe_source(q->session); return;
         case SOURCE_COMMIT:      owe_source(anywhere); return;
         default:                 return;
@@ -858,10 +857,7 @@ static void source_ask(const struct source_request* q, const uint8_t* text) {
         if (a.kind != SOURCE_PART && a.kind != SOURCE_DONE) {
             fail("an answer from the source cell of a kind cell/source.h has not");
         }
-        if (good
-            && !relay(
-                a.bytes, q->kind == SOURCE_EXPORT && (q->flags & SOURCE_EXPORT_TEXT) ? 64 : 32))
-        {
+        if (good && !relay(a.bytes)) {
             SAY("gateway: the source cell's answer is not records of cell/source.h, refused\n");
             good = 0;
         }
@@ -1783,9 +1779,10 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
                 if (flags & SOURCE_EXPORT_PUBLIC)
                     return 0; /* Only the operator port can authorize a public byte export. */
             }
-            /* File exports and executable bytes are Mac transfers. Home's Run
-             * continues to use AGENT_RUN and its existing build service. */
-            return kind != SOURCE_EXPORT && kind != SOURCE_BUILD && kind != SOURCE_BIND_BINARY;
+            /* File exports, executable bytes and blobs are Mac transfers. Home's
+             * Run continues to use AGENT_RUN and its existing build service. */
+            return kind != SOURCE_EXPORT && kind != SOURCE_BUILD && kind != SOURCE_BLOB_PUT
+                && kind != SOURCE_BLOB_READ;
         }
         case AGENT_THREADS:     /* the home would be asking itself */
         case AGENT_THREAD_READ:

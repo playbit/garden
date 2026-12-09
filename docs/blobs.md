@@ -14,7 +14,8 @@ and resume from the provider's retained offset. The reboot fixture also
 persists a pending job and releases its upload pin when it records the receipt.
 
 Reader and offline-use pins have separate lifetimes. Large media also need a way
-to fetch and verify ranges without first reading the whole object. Representation
-of blob-backed G slices and their lifetime are open. Source closures
+to fetch and verify ranges without first reading the whole object. A G blob
+constant is a `str` of a public blob's bytes, mapped read-only for the life
+of the cell. [Blob constants](lang.md#blobs) Source closures
 already have their own pins and whole-object verification.
 [Remote retention](file_system.md#remote-retention) · [Source sharing](sharing.md#follow-one-hash)

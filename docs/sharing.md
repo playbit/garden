@@ -38,7 +38,7 @@ sequenceDiagram
   L->>A: Deliver selections
   A->>L: Stream selected objects packed together
   L->>B: Deliver bytes
-  B->>B: Verify objects, program and reachable asset inventory
+  B->>B: Verify objects, program and reachable blob inventory
   B->>B: Ask sys.fs to retain each payload, then pin, build and start
 ```
 

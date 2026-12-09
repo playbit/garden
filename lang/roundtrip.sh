@@ -33,7 +33,7 @@ list() {
 }
 
 graph a.store open main mirror >/dev/null
-root=$(graph a.store import mirror "$TREE" --source)
+root=$(graph a.store import mirror "$TREE")
 graph a.store commit mirror "the import of $TREE" >/dev/null
 # Reuse the committed mirror to check the complete app index against a scan.
 "$lang" apps "$TREE" >"$OUT/apps.scan"
@@ -57,7 +57,7 @@ while read -r f; do
 done <"$OUT/tree.list"
 
 graph b.store open main mirror >/dev/null
-again=$(graph b.store import mirror "$OUT/export" --source)
+again=$(graph b.store import mirror "$OUT/export")
 [ "$root" = "$again" ] || fail "the export imported is the root $again, where $TREE is $root"
 
 # Divergent builds of a C leaf have a normal merge session. The exported
@@ -66,7 +66,7 @@ mkdir -p "$OUT/leaves/c"
 leaf="$OUT/leaves/c/tool.binary.g"
 printf '%064d\n' 1 > "$leaf"
 graph leaves.store open main w >/dev/null
-graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store import w "$OUT/leaves" >/dev/null
 graph leaves.store commit w base >/dev/null
 status=0
 "$lang" graph "$OUT/leaves.store" hash main c.tool. >/dev/null 2>&1 || status=$?
@@ -114,16 +114,16 @@ mkdir -p "$OUT/publisher"
   done
 )
 graph published.store open main mirror >/dev/null
-graph published.store import mirror "$OUT/publisher/src" --source >/dev/null
+graph published.store import mirror "$OUT/publisher/src" >/dev/null
 graph published.store hash mirror c.tool | grep -q "$(cat "$OUT/publisher/saved")" ||
   fail "graph did not import the published C digest"
 graph leaves.store merge other main >/dev/null
 printf '%064d\n' 2 > "$leaf"
-graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store import w "$OUT/leaves" >/dev/null
 graph leaves.store commit w ours >/dev/null
 graph leaves.store open other v >/dev/null
 printf '%064d\n' 3 > "$leaf"
-graph leaves.store import v "$OUT/leaves" --source >/dev/null
+graph leaves.store import v "$OUT/leaves" >/dev/null
 graph leaves.store commit v theirs >/dev/null
 status=0
 "$lang" graph "$OUT/leaves.store" merge main other resolve >"$OUT/conflict" || status=$?
@@ -131,7 +131,7 @@ status=0
 graph leaves.store export resolve "$OUT/resolve" --source
 [ "$(cat "$OUT/resolve/c/tool.binary.g")" = "$(printf '%064d' 2)" ] || fail "merge lost our leaf"
 cp "$leaf" "$OUT/resolve/c/tool.binary.g"
-graph leaves.store import resolve "$OUT/resolve" --source >/dev/null
+graph leaves.store import resolve "$OUT/resolve" >/dev/null
 graph leaves.store commit resolve selected >/dev/null
 graph leaves.store hash main c.tool | grep -q "$(printf '%064d' 3)" || fail "leaf not resolved"
 
@@ -141,11 +141,11 @@ graph leaves.store merge port main >/dev/null
 graph leaves.store open port porting >/dev/null
 mkdir -p "$OUT/port"
 echo 'fn tool = {}' > "$OUT/port/c.g"
-graph leaves.store import porting "$OUT/port" --source >/dev/null
+graph leaves.store import porting "$OUT/port" >/dev/null
 graph leaves.store commit porting port >/dev/null
 printf '%064d\n' 4 > "$leaf"
 graph leaves.store open main rebuild >/dev/null
-graph leaves.store import rebuild "$OUT/leaves" --source >/dev/null
+graph leaves.store import rebuild "$OUT/leaves" >/dev/null
 graph leaves.store commit rebuild rebuilt >/dev/null
 for ours in main port; do
   theirs=main
@@ -165,7 +165,7 @@ for ours in main port; do
   fi
 done
 for ours in main port; do
-  graph leaves.store import "m-$ours" "$OUT/$ours-result" --source >/dev/null
+  graph leaves.store import "m-$ours" "$OUT/$ours-result" >/dev/null
   graph leaves.store commit "m-$ours" resolved >/dev/null
 done
 

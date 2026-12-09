@@ -38,12 +38,6 @@ private func buildLine(_ line: String) -> Bool {
                       seen.insert(String(word[..<eq])).inserted else { return false }
                 continue
             }
-            if word.hasPrefix("sourceassets=") {
-                let value = word.dropFirst("sourceassets=".count)
-                guard value.count <= 19, value.utf8.allSatisfy({ (48...57).contains($0) }),
-                      let id = Int64(value), id > 0, seen.insert("sourceassets").inserted else { return false }
-                continue
-            }
             if word.hasPrefix("fsids=") {
                 let ends = word.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
                 guard ends.count == 2, ends.allSatisfy({ !$0.isEmpty && $0.count <= 19 && $0.utf8.allSatisfy({ (48...57).contains($0) }) }),
