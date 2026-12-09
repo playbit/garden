@@ -169,7 +169,7 @@ fn refusals = {
   for b in one { push saying b }
   assert alone run saying[0..saying.len] == scene.NoReason && store.nodes[c].listn == 1
   bad = run
-  bad.saidsize = 16
+  bad.saidsize = 12
   assert alone bad saying[0..saying.len] == scene.BadText
   end = 0
   add box ""

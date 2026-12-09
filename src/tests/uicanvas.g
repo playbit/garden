@@ -138,7 +138,12 @@ fn view = {
       draw.box 20000000 0 1 1 0 173
       draw.box 0 (nought / nought) 1 1 0 175
       draw.box 0 0 1 1 0 0x7C00
+      draw.box 0 0 1 1 0 0x7C000000
+      draw.box 0 0 1 1 0 0x7C0000000000
+      draw.box 0 0 1 20000000 0 176
+      draw.box 0 0 1 1 20000000 177
       let _ = draw.text (nought / nought) 0 "x" INK
+      draw.box 0 0 (-2) 6 0 178
       draw.box 0 0 1 1 0 174
     }
   } else if mode == 10 then {
@@ -369,9 +374,10 @@ fn kept = {
 -- a canvas's, then a box's, then the canvas's again has no list in the
 -- scene, which made the node anew for the box: the canvas is drawn
 -- again at the version it had. A box drawn with a width, a height or a
--- radius below nothing has none, and a draw with a number that is
--- none, or past what a node may carry, or with a red that is none, is
--- not drawn: the scene takes the list. A canvas in a box that goes to another place by a curve is
+-- radius below nothing has none, and a draw with a place or a size
+-- that is no number, or past what a node may carry, or with a red, a
+-- green or a blue that is none, is not drawn: the scene takes the
+-- list. A canvas in a box that goes to another place by a curve is
 -- neither put nor drawn: the box's group is put, with its motion.
 fn again = {
   use std.scene.store std.ui
@@ -418,7 +424,8 @@ fn again = {
   mode = 9
   frame ()
   c = canvasat 0
-  assert lists == 1 && store.nodes[c].listn == 2 && (drawof c 0).color == 170 && (drawof c 0).w == 10 && (drawof c 0).h == 0 && (drawof c 0).radii[0] == 0 && (drawof c 1).color == 174
+  assert lists == 1 && store.nodes[c].listn == 3 && (drawof c 0).color == 170 && (drawof c 0).w == 10 && (drawof c 0).h == 0 && (drawof c 0).radii[0] == 0
+  assert (drawof c 1).color == 178 && (drawof c 1).w == 0 && (drawof c 1).h == 6 && (drawof c 2).color == 174
   mode = 5
   frame ()
   mode = 10
