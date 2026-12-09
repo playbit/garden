@@ -1608,8 +1608,9 @@ as large as the RAM a cell may start with, 511 blocks, needs a store of
 several commits, and that a record of the unfinished Space, so that a
 crash leaves none that nothing names. And a running binary's Memory
 object is charged to init's slot, so the binaries that run at once fit
-init's share of memory together, an eighth of the machine's: on a guest
-of 2 GiB a binary of more than 212 MiB is stored and cannot start. Both
+init's share of memory together, an eighth of what the machine has free
+at boot: on a guest of 2 GiB a binary of more than about 210 MiB is
+stored and cannot start. Both
 are debts of this design and no part of the format.
 
 The 65-byte compiled key selects this layout. Offsets are bytes.
@@ -1653,7 +1654,21 @@ A collection deletes sixteen entries at a time, each sixteen in one
 `COMMIT` that publishes the map without them and retires their Spaces.
 So whatever stops the run, no Space is left that no entry names and no
 entry whose Space is gone. The drop of a corrupt entry is the same
-`COMMIT` for one.
+`COMMIT` for one. A value of this version's shape that is no valid entry,
+its size past the limit for one, has its Space retired with it.
+
+That `COMMIT` writes the map, which needs the device's reserve, and a
+collection is what makes room on a full device. So when it is refused
+for room init retires the Spaces alone, in a `COMMIT` that needs only
+the floor a delete needs, and then deletes the entries in memory, for
+the map's next `COMMIT`. That `COMMIT` may still have no room when the
+collection ends, until the store has reclaimed the pages: the collection
+answers its count all the same, the Spaces being retired, and a
+collection that deleted nothing answers `SYS_E_FULL` until the map is
+written. Only
+on that path can a crash leave an entry whose Space is gone. It is
+listed and counted until a start, a stage as `sv` or init, or a push of
+its hash finds the Space gone and drops it, or a collection deletes it.
 
 The cache has two caps. Its binaries together are at most 1 GiB, the sum
 of the sizes in their entries. And the store itself, which holds the

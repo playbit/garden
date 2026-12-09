@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A binary of more than 1 MiB through the binary cache: pushed in pieces,
-started, kept across a killed VM, staged in a root as a role, collected."""
+started, kept across a killed VM, staged in a root as a role, collected.
+And a device filled with binaries, collected."""
 from pathlib import Path
 import hashlib
 import os
@@ -18,7 +19,7 @@ build = root / "_build"
 name = "bincache" + uuid.uuid4().hex[:8]
 disk = build / (name + ".store.img")
 PIECE = (1 << 20) - 16  # AGENT_RECORD_MAX less a struct agent_push
-AGENT_PUSH, AGENT_DONE = 10, 107
+AGENT_PUSH, AGENT_PIN, AGENT_DONE = 10, 12, 107
 SYS_E_INVALID, INIT_E_TOOBIG = -1, -33
 MORE = 2  # AGENT_PUSH_MORE
 
@@ -46,6 +47,31 @@ def fixture(directory, source):
 def piece(port, total, offset, data):
     """One PUSH record on the agent port: its DONE's result."""
     port.sendall(struct.pack("<IIQQ", AGENT_PUSH, 16 + len(data), total, offset) + data)
+    reply = port.makefile("rb")
+    while True:
+        kind, size = struct.unpack("<II", reply.read(8))
+        body = reply.read(size)
+        if kind == AGENT_DONE:
+            return struct.unpack_from("<q", body, 8)[0]
+
+
+def push(port, size, seed):
+    """A binary of size bytes that no other seed gives, piece by piece: the last result."""
+    block = hashlib.sha256(bytes([seed % 256, seed // 256])).digest() * (1 << 15)
+    result = MORE
+    at = 0
+    while at < size and result == MORE:
+        n = min(PIECE, size - at)
+        start = at % len(block)
+        result = piece(port, size, at, (block + block)[start:start + n])
+        at += n
+    return result
+
+
+def pin(port, digest, label):
+    """One PIN record: its result."""
+    payload = digest + label.encode().ljust(248, b"\0")
+    port.sendall(struct.pack("<II", AGENT_PIN, len(payload)) + payload)
     reply = port.makefile("rb")
     while True:
         kind, size = struct.unpack("<II", reply.read(8))
@@ -86,8 +112,8 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
         # What a push refuses: a piece that does not begin a binary with none
-        # begun, one out of order, one past the total, a total past what a
-        # cell may start with. A refused push leaves no binary and no Space.
+        # begun, one out of order, one past the total, a total past the
+        # largest binary the cache stores. A refused push leaves no binary and no Space.
         with socket.socket(socket.AF_UNIX) as port:
             port.connect(str(build / (name + ".sock")))
             other = bytes([7]) * (PIECE + 4096)
@@ -130,10 +156,32 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert digest not in listing and role in listing, listing
         assert owned(store) == before - 2
         assert "runs big" not in garden("start", digest, "big", check=False)
+
+        # A full device. Binaries are stored until the store has no room,
+        # none pinned, and a pin is moved until init's own store has writes
+        # the device has no room for either. The collection runs all the
+        # same, since it is what makes room, and then a push stores.
+        with socket.socket(socket.AF_UNIX) as port:
+            port.connect(str(build / (name + ".sock")))
+            stored = 0
+            for size in (64 << 20, 8 << 20, 1 << 20, 1 << 16):
+                while push(port, size, stored) == 0:
+                    stored += 1
+            assert stored > 6, stored
+            for i in range(3000):
+                assert pin(port, bytes([1 + i % 2]) * 32, "moved") == 0
+            assert f"{stored} binaries deleted" in garden("collect")
+            assert owned(store) == before - 2
+            for turn in range(50):
+                if push(port, 4096, 0xffff) == 0:
+                    break
+                time.sleep(0.1)
+            assert turn < 49, "no room for a push after the collection"
         garden("halt")
         subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
         print("A binary of 3 MiB was pushed in pieces, started, kept across a killed VM and "
-              "collected with its Space. A root booted with a gateway of 2 MiB.")
+              "collected with its Space. A root booted with a gateway of 2 MiB. A full "
+              "device was collected.")
     finally:
         garden("halt", check=False)
         for extension in (".store.img", ".sock", ".pid", ".peer.sock", ".vault"):

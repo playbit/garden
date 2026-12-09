@@ -111,7 +111,7 @@ On this change alone. `main` refuses each of these.
   about 1.1 GB a second.
 - The six binaries of 48 MiB were started one after another, each
   exiting before the next. Their Memory objects together are more than
-  init's share of memory, 212 MiB on this guest, so init dropped the
+  init's share of memory, about 215 MiB on this guest, so init dropped the
   oldest for the fifth and the sixth, and the seventh start, of the
   first binary again, filled an object again.
 - A binary of more than 160 blocks, 335,544,320 bytes, is refused before

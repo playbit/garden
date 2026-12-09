@@ -2563,6 +2563,14 @@ static int64_t entry_read(const uint8_t* value, int64_t len, struct binary_entry
     return (int64_t)e->size;
 }
 
+/* Whether *e, zero before the read that filled or refused it, names a
+ * Space: a value of this version's shape does, whatever else of it is not
+ * as it should be, a size past a bound that was larger once included. A
+ * deletion retires that Space with the entry. */
+static int entry_spaced(const struct binary_entry* e) {
+    return e->version == ENTRY_VERSION && (e->space[0] | e->space[1]) != 0;
+}
+
 /* The entry under hash into *e: 0, INIT_E_NOBINARY when the cache holds
  * none, KV_E_CORRUPT for a value that is no entry of this version, or the
  * store's error. */
@@ -3167,7 +3175,7 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
         if (turn == ENTRIES_MAX) {
             fail("a sweep past ENTRIES_MAX");
         }
-        struct binary_entry e;
+        struct binary_entry e = { 0 };
         uint32_t            len = c.key_len;
         int64_t             size = len == BINARY_KEY ? entry_read(c.value, c.value_len, &e) : 0;
         int keeps = len == BINARY_KEY ? size > 0 && (rooted(c.key + 1) || marked(c.key, len))
@@ -3176,7 +3184,7 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
         at[len] = 0;
         *at_len = len + (keeps ? 1 : 0);
         if (!keeps) {
-            int64_t h = size > 0 ? cell_space_open(cell_store_handle(), e.space) : 0;
+            int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
             if (h < 0 && h != SYS_E_INVALID) {
                 r = h;
                 break;
@@ -3200,49 +3208,84 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
     return n;
 }
 
-/* doomed[]'s first n deleted: the entries in one transaction of the
- * store, and that with their Spaces' retirement in one COMMIT, so that
- * neither a Space is left that no entry names nor an entry whose Space is
- * gone, whatever stops the run. A COMMIT refused leaves the store as it
- * was: its meta page is put back, as fs_archive does. 0, or the error with
- * nothing deleted and every handle closed. */
-static int64_t sweep_delete(struct kv* s, uint32_t n) {
-    static uint8_t before[KV_PAGE_SIZE];
-    int64_t        retire[SYS_TX_DELETES_MAX];
-    uint32_t       spaces = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (doomed[i].space != 0) {
-            retire[spaces++] = doomed[i].space;
-        }
-    }
+/* doomed[]'s first n keys deleted in one transaction of the store, in
+ * memory: 0, or the error with the store as it was. The meta page as it
+ * was before is kept, for entries_restore. */
+static uint8_t meta_before[KV_PAGE_SIZE];
+
+static int64_t entries_delete(struct kv* s, uint32_t n) {
     int64_t w = kv_begin_write(s, 0);
     int64_t r = w;
     for (uint32_t i = 0; i < n && r >= 0; i++) {
         r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
     }
-    if (w >= 0 && r < 0) {
-        (void)kv_abort(s, w);
-        r = store_error(r);
+    if (r < 0) {
+        if (w >= 0) {
+            (void)kv_abort(s, w);
+        }
+        return store_error(r);
     }
-    if (r >= 0) {
-        memcpy(before, s->base, sizeof before);
-        cell_assert(kv_commit(s, w) >= 0);
+    memcpy(meta_before, s->base, sizeof meta_before);
+    cell_assert(kv_commit(s, w) >= 0);
+    return 0;
+}
+
+/* The store as it was before the entries_delete that just ran, whose
+ * COMMIT was refused: its meta page put back, as fs_archive does. */
+static void entries_restore(struct kv* s) {
+    memcpy(s->base, meta_before, sizeof meta_before);
+    int64_t w = kv_begin_write(s, 0);
+    cell_assert(w >= 0 && kv_abort(s, w) == 0);
+}
+
+/* doomed[]'s first n deleted: the entries in one transaction of the
+ * store, and that with their Spaces' retirement in one COMMIT, so that
+ * neither a Space is left that no entry names nor an entry whose Space is
+ * gone, whatever stops the run. With no Space among them the entries are
+ * deleted in memory, for the store's next COMMIT.
+ *
+ * That COMMIT writes the store, which needs the device's reserve, where
+ * one that only retires needs the floor (lib/ostore.h, OSTORE_FLOOR), and
+ * a collection is what makes room on a full device. So when it is
+ * refused for room the Spaces are retired alone, first, and the entries
+ * deleted in memory. Only there can a crash leave an entry whose Space is
+ * gone: one a start, a stage or a push of its hash drops, and the next
+ * collection deletes unless something roots it.
+ *
+ * 0, or the error with every handle closed or consumed, and nothing
+ * deleted unless the entries of retired Spaces could not be. */
+static int64_t sweep_delete(struct kv* s, uint32_t n) {
+    int64_t  retire[SYS_TX_DELETES_MAX];
+    uint32_t spaces = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (doomed[i].space != 0) {
+            retire[spaces++] = doomed[i].space;
+        }
+    }
+    int64_t r = entries_delete(s, n);
+    if (r == 0 && spaces == 0) {
+        return changed();
+    }
+    if (r == 0) {
         int64_t store = cell_store_handle();
         r = cell_commit_delete(&store, 1, retire, spaces, 0);
-        if (r < 0) {
-            memcpy(s->base, before, sizeof before);
-            w = kv_begin_write(s, 0);
-            cell_assert(w >= 0 && kv_abort(s, w) == 0);
+        if (r >= 0) {
+            dirty = 0; /* the store went with it */
+            return 0;
+        }
+        entries_restore(s);
+        if (r == SYS_E_FULL && cell_commit_delete(NULL, 0, retire, spaces, 0) >= 0) {
+            r = entries_delete(s, n);
+            if (r < 0) {
+                SAY("init: entries whose Spaces a collection retired could not be deleted\n");
+            }
+            return r < 0 ? r : changed();
         }
     }
-    if (r < 0) {
-        for (uint32_t i = 0; i < spaces; i++) {
-            cell_assert(cell_space_close(retire[i]) == 0);
-        }
-        return r;
+    for (uint32_t i = 0; i < spaces; i++) {
+        cell_assert(cell_space_close(retire[i]) == 0);
     }
-    dirty = 0; /* the store went with it */
-    return 0;
+    return r;
 }
 
 /* Every 'i' entry that is no root's and that no kept compiled row names
@@ -3285,7 +3328,9 @@ static int64_t sweep(struct kv* s) {
 /* COLLECT: mark (the pins, the running cells and the boot space's slots),
  * sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
- * they deleted was garbage. Nothing is deleted when the mark cannot be
+ * they deleted was garbage. The count too when binaries were deleted and
+ * only the store's last COMMIT has no room yet on a full device, where
+ * retiring their Spaces is what makes it. Nothing is deleted when the mark cannot be
  * made whole: a slot this init cannot read (slot_hashes_load). */
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
@@ -3307,6 +3352,9 @@ static int64_t collect(void) {
         garbage = 0;
     }
     collected_held |= held != NULL;
+    if (r >= 0 && c == SYS_E_FULL && deleted > 0) {
+        return deleted; /* their Spaces are retired; the store's COMMIT follows (sweep_delete) */
+    }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
 }
 
@@ -3641,10 +3689,11 @@ static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
  * sweep is under way where a read drops an entry, so doomed[] is free.
  * 0, or the error with the entry as it was. */
 static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
-    struct binary_entry e;
+    struct binary_entry e = { 0 };
     binary_key(doomed[0].key, hash);
     doomed[0].key_len = BINARY_KEY;
-    int64_t h = entry_get(hash, &e) == 0 ? cell_space_open(cell_store_handle(), e.space) : 0;
+    (void)entry_get(hash, &e);
+    int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
     int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
     if (r < 0 && r != KV_E_NOTFOUND) {
