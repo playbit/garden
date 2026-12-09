@@ -1,4 +1,4 @@
-/* lib/test/assets_test.c: the blob catalog readers of cell/assets.h and
+/* cell/test/assets_test.c: the blob catalog readers of cell/assets.h and
  * cell/system_assets.h on the host, under ASan and UBSan (the Makefile runs
  * it on every build). A catalog is what init is handed by the source cell
  * and what every G program with a blob reads at its start, so the readers
@@ -21,7 +21,8 @@ static int failed;
         }                                                          \
     } while (0)
 
-/* system_assets_open maps its handle: the bytes under test. */
+/* system_assets_open maps its handle: the bytes under test, or NULL for
+ * a Memory that has a writer. */
 static const uint8_t* frozen;
 static uint64_t       frozen_size;
 const void*           cell_mem_frozen(int64_t handle, struct sys_mem_info* info) {
@@ -78,6 +79,12 @@ static void valid(void) {
     frozen_size = size;
     CHECK(system_assets_open(&c, 1, exact) && !system_assets_open(&c, 1, exact + 1));
     CHECK(!system_assets_open(&c, 1, exact - 1) && !system_assets_open(&c, 1, size + 1));
+    frozen_size = exact - 1; /* a Memory shorter than the length init was told */
+    CHECK(!system_assets_open(&c, 1, exact));
+    frozen = NULL;
+    frozen_size = size;
+    CHECK(!system_assets_open(&c, 1, exact));
+    frozen = bytes;
     CHECK(!cell_assets_are(bytes, exact, &m) && !cell_assets_are(bytes, size + SYS_PAGE_SIZE, &m));
     m.count = ENTRIES - 1;
     CHECK(!cell_assets_are(bytes, size, &m));
@@ -103,7 +110,9 @@ static void within(const uint8_t* bytes, uint64_t n) {
     struct cell_asset_catalog c;
     if (!cell_asset_catalog_read(&c, bytes, n))
         return;
-    CHECK(c.count <= SYS_ASSETS_MAX && c.size <= n && c.payload <= bytes + n);
+    uint64_t stored;
+    memcpy(&stored, bytes + 8, 8);
+    CHECK(c.count == stored && stored <= SYS_ASSETS_MAX && c.size <= n && c.payload <= bytes + n);
     uint64_t sum = 0;
     for (uint32_t i = 0; i < c.count; i++) {
         struct cell_asset_entry entry;
@@ -139,6 +148,21 @@ static void hostile(void) {
         }
     }
     free(whole);
+
+    /* A table that fits holds no more entries than a program has slots. */
+    uint64_t table = cell_asset_table_size(SYS_ASSETS_MAX + 1);
+    uint8_t* empty = calloc(1, table);
+    memcpy(empty, CELL_ASSET_CATALOG_MAGIC, 8);
+    static const uint64_t counts[] = {
+        SYS_ASSETS_MAX, SYS_ASSETS_MAX + 1, 1ull << 32, (1ull << 32) + 1
+    };
+    for (uint32_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
+        struct cell_asset_catalog c;
+        memcpy(empty + 8, &counts[i], 8);
+        CHECK(cell_asset_catalog_read(&c, empty, table) == (counts[i] <= SYS_ASSETS_MAX));
+        within(empty, table);
+    }
+    free(empty);
 }
 
 int main(void) {
