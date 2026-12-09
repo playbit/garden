@@ -33,10 +33,13 @@
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
 -- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
--- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, and a shadow, a border's color, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete
+-- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them
 
 -- What waits, in mode 44: a line, a paragraph of several rows, a box
--- with a shadow and a border and a box in it, and a box that fades.
+-- with a shadow and a border and a box in it, a box that fades, a box
+-- in a shimmer's block of its own, which waits whatever is around it,
+-- and one after that block, and a kept block of one version with a box
+-- in it.
 fn waits = {
   use std.ui
   ui.text "waits here" INK
@@ -45,6 +48,9 @@ fn waits = {
     ui.rect ui.Box { w = 5, h = 5, color = 94 }
   }
   ui.box ui.Box { w = 40, h = 20, color = 95, fade = 0.5 } { }
+  ui.shimmer { ui.rect ui.Box { w = 5, h = 5, color = 97 } }
+  ui.rect ui.Box { w = 5, h = 5, color = 98 }
+  ui.memo 4400 1 ui.Box { } { ui.rect ui.Box { w = 5, h = 5, color = 89 } }
 }
 
 -- Whether n's paint is the kit's shimmer: the catalog's entry with the
@@ -79,6 +85,7 @@ fn shimmers = {
     panic "uilibrary: FAILED: not every glyph run but one, of five or more, shimmers\n"
   }
   assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && unlit (colored 92) && unlit (colored 96)
+  assert shimmered (colored 97) && shimmered (colored 98) && shimmered (colored 89)
   assert (colored 92).blur == 4 && (colored 91).border == 1 && (colored 91).bordercolor == 93
   let over = grouped (colored 95).parent
   assert over.paint == std.scene.ColorPaint && over.effect == 0 && over.source[0] == 0
@@ -87,16 +94,17 @@ fn shimmers = {
   lit = false
   frame ()
   let plainruns, none, left = runsput ()
-  assert count == runs - 1 + 3 && plainruns == runs - 1 && none == 0 && left == 0
+  assert count == runs - 1 + 5 && plainruns == runs - 1 && none == 0 && left == 0
   assert unlit (colored 91) && unlit (colored 94) && unlit (colored 95) && (colored 91).border == 1
+  assert unlit (colored 98) && unlit (colored 89)
   frame ()
   assert count == 0
   lit = true
   frame ()
   let again, back, lost = runsput ()
-  assert count == runs - 1 + 3 && again == runs - 1 && back == again && lost == 0
-  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95)
-  print "uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, and a shadow, a border's color, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete\n"
+  assert count == runs - 1 + 5 && again == runs - 1 && back == again && lost == 0
+  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && shimmered (colored 89)
+  print "uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them\n"
 }
 
 -- The put of the GROUP whose id is id, in the last description's

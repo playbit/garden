@@ -12,7 +12,7 @@
 --     if !std.fx.valid effect numbers then ...refuse...
 --     std.paint.shade (std.fx.pipeline g effect) (std.fx.pack effect numbers seed tick unit)
 --     ...the shape's draws...
---     std.paint.shade (std.wgpu.RenderPipeline { }) numbers
+--     std.paint.shade (std.wgpu.RenderPipeline { }) (arr 4 f32)
 
 -- One past the last of the catalog's numbers (cell/scene.h,
 -- SCENE_EFFECT_*; std.scene.EFFECT_SHIMMER).
@@ -43,7 +43,7 @@ const WAVE_MIN f32 = 1
 const WAVE_MAX f32 = 65536
 
 -- Each entry's pipeline, once it was drawn; the zero pipeline until.
-global pipelines arr 2 wgpu.RenderPipeline
+global pipelines arr EFFECTS wgpu.RenderPipeline
 
 -- Whether effect is an entry and n are numbers it may have. A NaN is no
 -- number of any entry, comparing false.

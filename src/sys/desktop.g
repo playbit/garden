@@ -94,8 +94,17 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- REST after the last at which a frame was in flight or one was to
 -- draw, or as the display falls asleep, the scene is drawn once more
 -- into a texture of the display's size, a pixel a unit, and read back.
--- Never while frames flow, so a picture taken in motion is of the last
--- rest.
+-- Never while frames flow for a change or a motion, so a picture taken
+-- in motion is of the last rest. An effect that changes with time
+-- (store.effects) keeps frames flowing for as long as it shows, which
+-- is no end of them: the scene rests then when nothing but its effects
+-- had a frame drawn for REST, and its picture is the next of those
+-- frames, drawn a second time into the texture, once for each rest. So
+-- a picture is of the scene as it stands, with its waves where they
+-- were at that frame. The tree has nothing of an effect's time, and is
+-- not written for a frame that only that made (onframe): its frame
+-- stays the last one's that something else made, so a picture taken
+-- since is not behind it.
 --
 -- Without a window each frame is drawn into a linear P3 texture. The
 -- final pass converts it to the SDR Display, whose frame event is the clock.
@@ -138,7 +147,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       print "compositor: a tick every " host.mode.period " ns, the screen says now\n"
     }
     let owed = window && treeheld && captured != host.snapshots[host.visible].frame.id && fits ()
-    if window && (inflight || host.dirty && (!ready || waits ()) || owed) then std.wgpu.asktick g
+    if window && (inflight || (host.dirty || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
     waitgpu c g
     turn c
@@ -153,26 +162,30 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         rest = true
       }
     }
-    var draw = !window && host.dirty && !inflight
+    var draw = !window && (host.dirty || waving) && !inflight
     if window then {
       if let t = std.wgpu.ticked g then {
         tickheard = cpuTicks ()
-        quiet = if host.dirty || inflight then 0 else quiet + 1
+        quiet = if host.dirty || inflight && !waved then 0 else quiet + 1
         for k in 0..host.CLIENTS { host.clients[k].heard = false }
         if inflight then onframe c host.Shown { u64 store.composited, u64 (monotime ()), host.mode.period }
         ready = t.drawable
         if u64 quiet * host.mode.period >= REST then rest = true
       }
-      draw = host.dirty && ready && !inflight && !g.window.asleep && !waits ()
+      draw = (host.dirty || waving) && ready && !inflight && !g.window.asleep && !waits ()
     }
     let visible = ref host.snapshots[host.visible]
-    let capturing = window && treeheld && rest && !draw && captured != visible.frame.id && int (std.paint.sdr.pitchof visible.w) * int visible.h <= PICTURE_MAX && (g.window.asleep || !inflight && !host.dirty)
+    let held = window && treeheld && rest && int (std.paint.sdr.pitchof visible.w) * int visible.h <= PICTURE_MAX
+    let capturing = held && !draw && captured != visible.frame.id && (g.window.asleep || !inflight && !host.dirty && !waving)
+    let wavepicture = held && draw && !host.dirty && captured < changed
     if draw || capturing then {
       let k = store.composited % BUFFERS
       let offscreenpicture = !window && treeheld && fits ()
-      if capturing then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
+      if capturing || wavepicture then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
       var t0 = cpuTicks ()
       if draw then {
+        waved = !host.dirty
+        if host.dirty then changed = store.composited + 1
         store.sync g c.peers.res c.fonts ((store.composited + 1) % 2)
         let scale = f32 halves / 2
         let ux = f32 pixelw / f32 displayw / scale
@@ -184,7 +197,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         }
       }
       let snap = if capturing then host.visible else (store.composited + 1) % 2
-      let passes = if offscreenpicture && halves != 2 then 2 else 1
+      let passes = if offscreenpicture && halves != 2 || wavepicture then 2 else 1
       for pass in 0..passes {
         let picture = capturing || pass == 1
         let target = if picture then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget
@@ -204,6 +217,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
           ready = false
           composite c t0 t1
           if window && store.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
+          if wavepicture then t0 = cpuTicks ()
           if offscreenpicture then {
             t0 = cpuTicks ()
             if halves == 2 then {
@@ -215,7 +229,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       }
     }
     gpu.said g
-    if host.seen != 0 && host.live () == 0 && !stay && (!host.dirty && !inflight || window && g.window.asleep) then {
+    if host.seen != 0 && host.live () == 0 && !stay && (!host.dirty && !waving && !inflight || window && g.window.asleep) then {
       summary ()
       return
     }
@@ -453,12 +467,22 @@ global inputpresentus Stat = Stat { }
 global treeus Stat = Stat { }
 
 -- The picture (rungpu): whether there is a tree object to keep it in,
--- the frame it is of, the ticks in a row that drew no frame and showed
--- none, and what each took.
+-- the frame it is of, the ticks in a row that had no frame to draw or
+-- in flight but an effect's next, and what each took.
 global treeheld bool = false
 
 global captured int = 0
 global quiet int = 0
+
+-- Frames that flow for an effect alone: whether the frame composited
+-- last showed an effect that changes with time, so that the next tick
+-- has a frame to draw with nothing dirty; whether the frame drawn last
+-- was such a one; and the last frame that was not, which is the one a
+-- picture has to be as late as.
+global waving bool = false
+
+global waved bool = false
+global changed int = 0
 global captureus Stat = Stat { }
 
 -- How long the scene stays as it is before its picture is taken: longer
@@ -1124,9 +1148,11 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
     if target.slot >= 0 && !samehit target h then target = host.relocate displayed target
     repoint c h lastinput (localx before != localx h || localy before != localy h)
   }
-  if let t = c.tree then {
-    treewrite t.bytes displayed
-    c.tree = Some t
+  if !waved then {
+    if let t = c.tree then {
+      treewrite t.bytes displayed
+      c.tree = Some t
+    }
   }
   host.shown c.peers displayed f (u64 framecompositens)
 }
@@ -1143,7 +1169,8 @@ fn composite c ref Caps, t0 int, t1 int = {
   inflight = true
   frameinputns = inputdirtyns
   inputdirtyns = 0
-  host.dirty = store.stillmoving != 0
+  host.dirty = store.stillmoving != store.effects
+  waving = store.effects != 0
   let took = host.us (t1 - t0)
   framecompositens = (t1 - t0) * 1000000000 / cpuHz ()
   add compositeus took

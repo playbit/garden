@@ -6,7 +6,7 @@
 -- of a second here and the shimmer's wave 128 units long, one length a
 -- second: a band's middle is at twice the tick, and every 128 from it.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenefx.g.bin
--- run: scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a draw of it in a display list were refused
+-- run: scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a box's or a run's draw of it in a display list were refused
 -- run: scenefx: a shimmering box was its color's box times the wave at every pixel, with a band at its middle, past it and at its edge, the same pixels a period later, after it was put again and for a seed of a half: frame <n>
 -- run: scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity
 -- run: scenefx: under a group at a half a shimmering box was at half the wave, in the group's picture too, at two pixels a unit the band was at the same unit, and a border was not the wave's
@@ -201,8 +201,28 @@ fn refusals = {
   assert end > 0 && store.list 0 3 draws[0..1024] 0 end == scene.NoReason
   end = scene.list.add draws[0..1024] 0 (box 0 0) ""
   assert end > 0 && store.list 0 3 draws[0..1024] 0 end == scene.BadKind
+  assert listedrun false == scene.NoReason && listedrun true == scene.BadKind
   assert store.delete 0 3 && store.delete 0 1
-  print "scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a draw of it in a display list were refused\n"
+  print "scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a box's or a run's draw of it in a display list were refused\n"
+}
+
+-- What the store says of a list for canvas 3 of one draw, a run of
+-- one glyph of the bundled face, of the effect paint when shaded: a
+-- run's draw has no check of an effect's numbers after the paint's.
+fn listedrun shaded bool -> std.scene.RefusalReason = {
+  use std.scene std.text
+  text.fontinit ()
+  let glyph = try text.truetype.glyph text.inter.FONT text.face (u32 "H"[0])
+  let one = encode scene.Placement { u32 glyph, 0, i32 (32 * 64) }
+  var n = scene.Node { kind = scene.GlyphRun, x = 4, y = 4, w = 60, h = 40, color = WHITE, em = 32, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname }
+  if shaded then {
+    n.paint = scene.EffectPaint
+    n.effect = scene.EFFECT_SHIMMER
+    n.source = numbers 1 (f32 WAVE) (f32 LOW) (f32 HIGH)
+  }
+  let end = scene.list.add draws[0..1024] 0 n one[0..scene.PLACEMENT]
+  assert end > 0
+  scene.store.list 0 3 draws[0..1024] 0 end
 }
 
 -- A run of two glyphs, 60 by 40 from 40, 20, of that paint, at that

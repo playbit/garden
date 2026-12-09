@@ -61,7 +61,9 @@ tick, each other than the one before it, while the gallery's cell waits
 and takes no turn and its page's count of descriptions stands. A
 wavelength passes in 90 ticks, so the frames are 90 and no more, and
 the same 90 in the second boot: a tick's frame is the same on two runs.
-A click on Answer ends the shimmer, and the display rests.
+The tree says the shimmer of the page's disc, its three bars and its
+rows of text and of nothing else. A click on Answer ends the shimmer,
+the tree says it of nothing, and the display rests.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -241,6 +243,11 @@ def scrolled(name):
     return -float(found[1]) if found else 0.0
 
 
+def lit(name):
+    """The kinds of the tree's nodes that say they are of the shimmer, in its order."""
+    return re.findall(r"^\s*cell/\d+/node/\d+ (\S+) at [^\n]* color [0-9a-f]{16} effect shimmer\b", garden("tree", "-n", name).stdout, re.M)
+
+
 def counts(name):
     """The texts of the tree that are whole numbers, in its order."""
     tree = garden("tree", "-n", name).stdout
@@ -384,6 +391,9 @@ def shimmers(name, out):
             sys.exit("ui-gallery: FAILED: two frames in a row of the shimmer are the same: a tick did not move the wave")
         if len(set(digests)) != PHASES:
             sys.exit(f"ui-gallery: FAILED: {len(digests)} frames of the shimmer were {len(set(digests))} different ones, not the {PHASES} of a wavelength's ticks")
+        kinds = lit(name)
+        if kinds.count("box") != 4 or kinds.count("glyph-run") < 4 or len(kinds) != kinds.count("box") + kinds.count("glyph-run"):
+            sys.exit(f"ui-gallery: FAILED: the tree says the shimmer of {kinds}, not of the page's disc, its three bars and its rows of text alone")
         if out is not None:
             shutil.copy(BUILD / "frames" / f"{frames[-1][0]}.png", out / "gallery-effects-shimmer.png")
         return hashlib.sha256("".join(sorted(set(digests))).encode()).hexdigest()[:len(digests[0])]
@@ -529,6 +539,8 @@ def boot(out):
             text = rest(name, before)
             if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
                 sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
+            if said == "effects answered" and lit(name):
+                sys.exit(f"ui-gallery: FAILED: the tree says a shimmer of {lit(name)} on a page whose agent answered")
             if said == "list far" and (len(bars(name)) != 2 or bars(name)[-1][2] != 8):
                 sys.exit(f"ui-gallery: FAILED: after the wheel the list's bar is {bars(name)}, not a band and a thumb 8 wide")
             if said == "list bar" and (len(bars(name)) != 3 or bars(name)[-1][2] != 14):

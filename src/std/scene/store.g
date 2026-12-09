@@ -85,8 +85,12 @@ global lively arr 7 bool
 
 -- The nodes the last frame left still moving, one more for each scene
 -- a bar of which is still going, and one more for each effect that
--- changes with time and showed, which draw counts.
+-- changes with time and showed, which draw counts: effects is how many
+-- of them those are, so a frame drawn once left nothing moving but its
+-- effects when the two are the same.
 global stillmoving int = 0
+
+global effects int = 0
 
 fn node k int, id u32 -> int = k * NODES + int id - 1
 
@@ -1887,6 +1891,7 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   ndeferred = 0
   trim f.rows
   stillmoving = 0
+  effects = 0
   for i in 0..resourcecount {
     let r = resources[i].r
     if resources[i].used && r.kind == u32 FontResource then f.faces[i] = text.Face { int r.cellw, int r.cellh, int r.cellh, r.first, r.count }
@@ -2603,7 +2608,10 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if lit then {
         paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 now[r.slot]) (float period / 1000000000.0))
         let seen = drawnof r f.scale
-        if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then stillmoving = stillmoving + 1
+        if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then {
+          stillmoving = stillmoving + 1
+          effects = effects + 1
+        }
       }
       if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
@@ -2629,7 +2637,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           offset = after
         }
       }
-      if lit then paint.shade wgpu.RenderPipeline { } n.source
+      if lit then paint.shade wgpu.RenderPipeline { } (arr 4 f32)
     }
     paint.fade 0
     if pass >= 0 then paint.part g onto

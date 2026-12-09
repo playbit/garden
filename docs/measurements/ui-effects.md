@@ -37,9 +37,11 @@ these are the nine. Microseconds.
 | 8 groups at a half of two rects that overlap, 8 pictures | 99 (90 to 163) | 97 (88 to 164) | 1,859 (1,747 to 2,558) | 1,886 (1,767 to 2,413) |
 
 No scene is told apart: each pair's medians are within the other's
-least and most, and drawn alone within 5 µs of each other. Six rounds
-were not enough to say so. The first six had three scenes' medians 0.5
-to 0.8 ms more after, with the read back, and the 30 do not.
+least and most, and drawn alone within 6 µs of each other. Six rounds
+were not enough to say so. A series of six before this one, whose logs
+are not kept, had three scenes' medians more after, with the read
+back: the shadows 0.84 ms, the group at a half 0.52 and the rounded
+clip 0.45. The 30 do not.
 
 What the change adds to a frame with no effect: the painter keeps a
 pipeline for each instance of a batch and sets it where it changes,
@@ -78,6 +80,29 @@ after. The bench presents on each frame's message and always comes
 after. This is the memory Display's path. With a window the compositor
 holds a refresh's frame for a client that heard of its last one
 (`waits`, src/sys/desktop.g); the bench was not run there.
+
+## The first frame of an effect
+
+An entry's pipeline is built when the entry is first drawn (`std.fx`),
+so the first frame that shows a shimmer takes longer, once in a
+compositor's life. A probe, not kept: `tests.scenefx`'s cell with ten
+frames of one box in a target of 128 by 64, each timed from its start
+to its pixels read back, the first five of a color and the rest of the
+shimmer. Three boots, the one-minute load 2.9. Microseconds.
+
+| Frame | Boot 1 | Boot 2 | Boot 3 |
+|---|---:|---:|---:|
+| The first, which builds the painter's own pipelines | 16,671 | 16,891 | 17,291 |
+| Of a color, the four after | 333 to 438 | 334 to 403 | 303 to 412 |
+| The first of the shimmer | 4,795 | 4,840 | 4,809 |
+| Of the shimmer, the four after | 321 to 364 | 322 to 365 | 330 to 356 |
+
+**The first frame of a shimmer takes 4.5 ms more**, a quarter of a
+tick at 60 frames a second and half of one at 120: a frame that was
+near its tick is a tick late, once. Building the entry's pipeline at
+the compositor's start would move the 4.5 ms to every boot, with a
+shimmer or without. These boots were not the build's first: what the
+host keeps of a shader it compiled before was there.
 
 ## A pointer move while a shimmer shows
 
@@ -162,4 +187,8 @@ The change touches nothing that `sv`, the cell runtime or
   149), and the frame's hash is the Mac's; no series ran in it.
 - A shimmer on a display: a window's surface, 120 frames a second, or
   the Pi. Nobody has looked at one.
+- The inspector's picture among a shimmer's frames in a window: the
+  frame it is of is drawn a second time and read back, once after each
+  change. In the browser tab, at 2,560 by 1,600 pixels, the compositor
+  said 13 ms for a picture at rest; no figure is of one among frames.
 - What the display's ticking costs in power while a shimmer shows.

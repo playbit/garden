@@ -311,10 +311,13 @@ sequenceDiagram
   waits after the agent's last, the first note's words for waiting,
   unless the first note says them already. What the agent does shimmers
   (`std.ui.shimmer`), and so does "Waiting for agent...", while an
-  agent is named: Home takes no turn for it, and the display ticks
-  while the line shows. A concluded thread waits for
-  nothing: its first note reads as it is kept, "Started thread from
-  `<ref>`", and its foot says no wait.
+  agent is named in a Home that is live: Home takes no turn for it, and
+  the display ticks while the line shows. The sample names an agent
+  that never answers, and its note stands still. A line that shimmers
+  is white, which the shimmer draws at the notes' grey between its
+  bands, so it is never fainter than a note that does not. A concluded
+  thread waits for nothing: its first note reads as it is kept,
+  "Started thread from `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that
   answers without end is cut off (docs/m6.md 3). A name, a summary and
   an author are each one line: Home refuses one with a control
@@ -546,8 +549,10 @@ display ticks for as long as any of it shows and its colour has an
 alpha. Every shimmer of a display is one wave, so the rows of a
 paragraph and boxes side by side show its bands where they are. A
 shadow, a border, an icon, an outline, an emoji and a canvas in the
-block are as they are outside it. A kept block in it is kept with the
-shimmer it was described with, so its version says whether it waits.
+block are as they are outside it. A kept block is described again
+when it comes into a shimmer's block or out of one. A block in a
+shimmer's block changes nothing: what is described until the outer
+block's end waits.
 **Debt:** while a shimmer shows the compositor draws a frame at every
 tick, each as soon as the last was shown, so what a person does then is
 on the screen a frame later than at rest: a pointer move 10.6 ms later

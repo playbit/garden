@@ -38,6 +38,9 @@
 --                                    a rectangle the block draws in freely
 --                                    (std.ui.draw): run when version is not what
 --                                    the canvas was last drawn with
+--     std.ui.shimmer { ... }             what the block describes waits: its text and
+--                                    its boxes' fills shimmer, drawn by the scene
+--                                    while the program sleeps
 --     std.ui.memo k int, version u64, b std.ui.Box { ... }
 --                                    a box whose children are kept: the block is not
 --                                    run again while version is what it was at the
@@ -553,8 +556,8 @@ const SHIMMER_LOW f32 = 0.4
 -- so the rows of a paragraph and boxes side by side show its bands
 -- where they are. A shadow, a border, an icon, an outline, an emoji
 -- and a canvas are as they are outside the block. A kept block (memo)
--- in it is kept with the shimmer it was described with: its version
--- says whether it waits.
+-- is described again when it comes into a shimmer's block or out of
+-- one.
 fn shimmer body (fn) = {
   let was = shimmering
   shimmering = true
@@ -839,7 +842,8 @@ type Memo = rec
   rowsn int,
   hot bool,
   painted bool,
-  paint u64
+  paint u64,
+  lit bool
 
 global memos arr 64 Memo = arr 64 Memo
 global keptels arr 8192 El = arr 8192 El
@@ -1070,8 +1074,9 @@ fn listfull = {
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
 -- same key shaped a line of its text to say something else; and when
--- a canvas waits to be drawn (redraw). A kept block in a kept block is
--- part of it.
+-- a canvas waits to be drawn (redraw); and when the block is in a
+-- shimmer's block and was in none, or the other way about. A kept block
+-- in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -1093,7 +1098,7 @@ fn recall k int, version u64, b Box -> bool = {
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
+  if m < 0 || memos[m].version != version || memos[m].lit != shimmering || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
@@ -1177,7 +1182,7 @@ fn retain version u64 = {
         keptliststop = keptliststop + 1
       }
     }
-    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color }
+    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color, lit = shimmering }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()

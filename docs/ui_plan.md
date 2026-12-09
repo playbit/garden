@@ -164,10 +164,10 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which four words are spare and zero. A spring's bounce took the
+bytes, of which two words are spare and zero. A spring's bounce took the
 seventh and what a glyph run says the sixth. A box's blur took the
-fifth, and a group's opacity none: it is its color's alpha. The steps
-below name an effect's id and seed for the rest. A field a
+fifth, an effect's id and its seed the next two, and a group's opacity
+none: it is its color's alpha. A field a
 node's kind does not name is refused unless it is zero, so a client that
 never knew a field never set it.
 

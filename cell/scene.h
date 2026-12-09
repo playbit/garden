@@ -388,10 +388,12 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
  * The compositor writes its whole scene into the first SCENE_PICTURE bytes
- * of the tree object init gave it, after every composite: the header,
- * count records, and the frame number once more right after the last
- * record. A reader takes the header, the records and that trailer; the
- * same frame at both ends is a whole snapshot, else it reads again.
+ * of the tree object init gave it, after every composite but one that
+ * only an effect's time made another frame, which the tree has nothing
+ * of: the header, count records, and the frame number once more right
+ * after the last record. A reader takes the header, the records and
+ * that trailer; the same frame at both ends is a whole snapshot, else it
+ * reads again.
  * While a write is under way the header's frame is 0 and the rest of the
  * header is the last whole tree's, written again just before the frame:
  * a header all zero, as init clears it, is a tree not written yet.
@@ -443,7 +445,10 @@ struct scene_tree_node {   /* 504 bytes */
  * object after the tree: when the scene comes to rest after a frame, the
  * compositor draws it once more, a pixel a unit of the display, and
  * reads it back into the rows, h of them, pitch bytes apart, w * 8 of
- * each the pixels: premultiplied RGBA16Float, linear extended Display P3. Its
+ * each the pixels: premultiplied RGBA16Float, linear extended Display P3.
+ * An effect that changes with time has a frame at every tick while it
+ * shows: the scene rests then when nothing else changes, and its picture
+ * is one of those frames, the effect as it was at it. Its
  * frame is the frame it is a picture of, the tree's numbering, and is 0
  * while the rows are written. A nonzero w with frame 0 means a picture is
  * pending. The compositor publishes that state before presenting offscreen.
@@ -527,7 +532,8 @@ struct scene_state {    /* 40 bytes */
  * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
  * a struct scene_node and the text_size bytes after it, the two padded
  * to 16, so a draw is at a multiple of 16 from the list's start. A draw
- * is a BOX of a COLOR paint, or a GLYPH_RUN of the bundled face, with
+ * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a
+ * run that is a node may be of an EFFECT paint, a run's draw not), with
  * the fields a node of its kind has and those it may carry: its x, y
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
@@ -539,7 +545,8 @@ struct scene_state {    /* 40 bytes */
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and
- * for a draw that is no box of a COLOR paint and no glyph run; TEXT for
+ * for a draw that is no box and no glyph run, or of a paint that is no
+ * COLOR; TEXT for
  * a list past SCENE_LIST_MAX, one that is no whole number of draws, or
  * a run that says something; FULL for one that takes the client's lists
  * past SCENE_LISTS_SIZE; and what a node of a draw's fields would be
@@ -726,7 +733,9 @@ struct scene_msg_refused {
                               /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
                               /* client's past SCENE_LISTS_SIZE */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
-                              /* run's em, weight or a glyph of it is not the font's       */
+                              /* run's em, weight or a glyph of it is not the font's; an    */
+                              /* EFFECT paint's effect is not of the catalog, its source is */
+                              /* not numbers its effect takes, or it is on a color font's run */
 #define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
                               /* cell, or of a cell another node of the home's shows   */
 #define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
