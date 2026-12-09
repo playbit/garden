@@ -3,7 +3,8 @@
 -- The boot channel typed and the forms over bytes (lang.md 2, "The ABI,
 -- generated"; docs/lang_plan.md A6c). endpoint arr byte is a channel of a
 -- C peer's messages: each is sent as the bytes of a rec (encode, send; or
--- sendraw with the capability that goes beside it) and received as bytes
+-- sendraw with the capability that goes beside it, a Memory's clone or
+-- the sending handle of the channel its answer comes on) and received as bytes
 -- that decode verifies per kind, after load read the leading word; store
 -- and load are the typed accesses into a mapped object; a scalar's name
 -- converts a number to its width, checked; sha256 names bytes. It cannot
@@ -22,6 +23,9 @@ fn main = {
   try sendraw out bytes[0..8] (Some (clone m))
   try sendraw out (encode (Hello { 1, i32 head, true })) (Some m)
   try send out (encode (Hello { 2, -1, false }))
+  let answer, answers = channel Hello
+  try sendraw out (encode (Hello { 3, 0, true })) answer
+  if let h = recv answers then print h.n "\n"
   for msg in inbox {
     let kind = load u32 msg 0
     if kind == 1 then { let h = try decode Hello msg; print h.n " " h.ok "\n" } else if kind == 2 then {

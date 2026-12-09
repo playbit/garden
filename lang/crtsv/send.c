@@ -425,17 +425,29 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
     return result < 0 ? result : SYS_E_BUSY;
 }
 /* sendraw (lang.md 2): n bytes at p as one message on the channel h, with
- * a READ clone of the Memory capability gift when it is not 0, the
- * giver's handle and mapping kept. 1 sent, at once or pending (nobody
- * waits on its TAKEN); 0 when the peer's queue is full, its direction
- * closed, a device write failed, or an empty message met a port. Other
- * refusals are errors in the caller. */
-G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int fresh) {
+ * the gift when it is not 0. how says what the gift is (lang/cmsg.c
+ * xsendraw): a Memory capability, of which a READ clone goes, the giver's
+ * handle and mapping kept (0); such a clone the program made, which goes
+ * itself (1); or a channel's sending handle (2), which goes as a typed
+ * message's does (g_out_one, g_out_sent) and is dropped where nothing was
+ * sent, since its binding is dead either way. 1 sent, at once or pending
+ * (nobody waits on its TAKEN); 0 when the peer's queue is full, its
+ * direction closed, a device write failed, an empty message met a port,
+ * or sv will not carry the channel's handle on this channel (it is this
+ * channel's own, or one that arrived without the right to pass on: a
+ * peer's word, which never ends the cell). Other refusals are errors in
+ * the caller. */
+G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int how) {
     struct g_chan*        ch = g_chan_at(h);
     struct sys_attachment caps[1] = { 0 };
+    struct g_xfer         x;
+    int64_t               end = gift;
+    x.n = 0;
     if (ch->sv && ch->closed_w) {
-        if (fresh && gift)
-            g_sv_drop(gift);
+        if (how == 1 && gift)
+            g_sv_drop((uint64_t)gift);
+        if (how == 2)
+            g_wchan_drop(gift);
         return 0;
     }
     if (!ch->sv || ch->sv_w == 0) {
@@ -444,9 +456,15 @@ G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int fresh)
     if (n < 0 || n > (int64_t)SYS_MSG_MAX) {
         G_FAIL("sendraw: a message larger than SYS_MSG_MAX\n");
     }
-    if (gift != 0) {
+    if (how == 2) {
+        if (!g_out_one(&x, &end, G_K_W)) {
+            g_wchan_drop(gift); /* its record holds no capability any more */
+            return 0;
+        }
+        caps[0] = x.caps[0];
+    } else if (gift != 0) {
         uint32_t rights = SYS_RIGHT_READ | SYS_RIGHT_DELEGATE;
-        int64_t  c = fresh ? gift : hcall(SYS_OP_CAP_CLONE, (uint64_t)gift, rights, 0, 0, 0, 0);
+        int64_t  c = how == 1 ? gift : hcall(SYS_OP_CAP_CLONE, (uint64_t)gift, rights, 0, 0, 0, 0);
         if (c <= 0) {
             G_FAIL("sendraw: the gift cannot be cloned\n");
         }
@@ -466,10 +484,17 @@ G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int fresh)
         gift != 0 ? 1 : 0,
         0);
     if (r >= 0) {
+        if (how == 2)
+            g_out_sent(&x);
         return 1;
     }
-    if (gift != 0) {
-        g_sv_drop(caps[0].handle); /* nothing moved */
+    if (how == 2) { /* nothing moved */
+        g_out_refused(&x);
+        g_wchan_drop(gift);
+        if (r == SYS_E_INVALID || r == SYS_E_RIGHTS)
+            return 0;
+    } else if (gift != 0) {
+        g_sv_drop(caps[0].handle);
     }
     if (r == SYS_E_FULL || r == SYS_E_CLOSED || r == SYS_E_IO || (n == 0 && r == SYS_E_INVALID)) {
         return 0; /* the last: a port's end takes no empty message */

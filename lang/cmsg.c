@@ -47,7 +47,9 @@
  *    which is how a program sends a C struct on a channel of bytes.
  *  - sendraw ch bytes gift: MSG_SEND of a view with a READ clone of the
  *    gift, a Memory capability, as its one handle, since a clone never has
- *    WRITE (docs/mailbox.md 5); a channel's handle goes in a typed message.
+ *    WRITE (docs/mailbox.md 5); or with a channel's sending handle, moved
+ *    as a typed message moves one, which is how a message of a C peer's
+ *    protocol brings the place its answer goes to.
  *  - store bytes off v and load T bytes off: typed access into bytes at a
  *    checked offset, for a protocol over a mapped object (the scene ring,
  *    cell/scene.h). Decision: a store is a release, a dmb ish before the
@@ -1445,12 +1447,14 @@ void xerasebytes(struct emitter* em, uint32_t n) {
     eline(em, "cell_erase(%s.data, (size_t)%s.len);", dst, dst);
 }
 
-/* sendraw ch bytes gift -> bool: the bytes and a READ clone of the gift, a
- * Memory capability (lang/call.c check_gift), on the channel; the binding
- * the gift came from is dead after (lang.md 4), its handle and mapping the
- * giver's still. The bytes are evaluated last, after the gift, so that
- * their view is checked against what the gift's evaluation left (lang.md
- * 2, "The order of evaluation"). */
+/* sendraw ch bytes gift -> bool: the bytes and the gift on the channel
+ * (lang/call.c check_gift): a READ clone of a Memory capability, the
+ * binding the gift came from dead after (lang.md 4), its handle and
+ * mapping the giver's still; or a channel's sending handle, which moves
+ * as a typed message's does and is dropped where nothing was sent. The
+ * bytes are evaluated last, after the gift, so that their view is checked
+ * against what the gift's evaluation left (lang.md 2, "The order of
+ * evaluation"). */
 void xsendraw(struct emitter* em, uint32_t n, char* out) {
     uint32_t ch = at(em, n)->b;
     uint32_t msg = ch != 0 ? at(em, ch)->next : 0;
@@ -1471,7 +1475,13 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     if (at(em, value)->kind == N_CALL && tok_is(em->ck, at(em, at(em, value)->a)->tok, "Some"))
         value = at(em, value)->b;
     uint32_t call = at(em, value)->kind == N_CALL ? builtin_of(em->ck, value) : 0;
-    int      fresh = call && sys_at(call)->special == SB_CLONE;
+    /* how the gift goes (lang/crtsv/send.c g_sendraw): 0 a Memory
+     * capability's clone, 1 a clone the program made, 2 a channel's
+     * sending handle */
+    int how = call && sys_at(call)->special == SB_CLONE;
+    if (ty(em, ntype(em, gift))->kind == TY_WCHAN) {
+        how = 2;
+    }
     xoperand(em, ch, may_run_list(em, msg), c);
     xoperand(em, gift, may_run(em, msg), g);
     coerce(em, g, ntype(em, gift), any, g);
@@ -1486,7 +1496,7 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
         v,
         g,
         g,
-        fresh);
+        how);
     temp_c(em, "int", init, r);
     snprintf(init, sizeof init, "(uint8_t)%s", r);
     temp_init(em, TY_BOOL, init, out);

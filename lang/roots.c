@@ -2768,8 +2768,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     if (strcmp(bi->name, "sendraw") == 0) {
         /* the channel, the gift and then the bytes, as the emitter
          * evaluates them (lang/cmsg.c xsendraw), the bytes used where they
-         * are taken; the gift's binding is dead after, and its capability
-         * and mapping stay (P_KEPT) */
+         * are taken; the gift's binding is dead after, and a Memory's
+         * capability and mapping stay (P_KEPT), where a channel's handle
+         * has no view rooted in it */
         uint32_t         ch = args;
         uint32_t         msg = ch != 0 ? at(st, ch)->next : 0;
         uint32_t         gift = msg != 0 ? at(st, msg)->next : 0;
