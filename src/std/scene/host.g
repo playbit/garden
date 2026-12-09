@@ -19,7 +19,9 @@
 -- written by a frame and by nothing else, one writing a frame number,
 -- which is what lets its reader know it read one whole (apps/gateway.c,
 -- tree_reply): so what such a client puts later is in the tree at the
--- next frame drawn.
+-- next frame drawn. While an effect's frames flow that is the next of
+-- them (unseen): it writes the tree and is no change of the pixels, so
+-- the desktop rests through it as through the others.
 fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 
 -- The tiles may have changed, a client having come or gone, or the

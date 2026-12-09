@@ -157,11 +157,11 @@ Bytes of C, then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,466,990 | 12,566,962 | 1,527,932 | 1,536,772 |
-| The compositor | 9,365,522 | 9,464,871 | 789,340 | 797,300 |
+| Home | 12,466,990 | 12,581,477 | 1,527,932 | 1,540,852 |
+| The compositor | 9,365,522 | 9,480,169 | 789,340 | 798,052 |
 | The gallery | 2,324,050 | 2,350,536 | 448,892 | 457,652 |
 
-Home's C is 1,064,526 bytes under what the compiler ends a program at
+Home's C is 1,050,011 bytes under what the compiler ends a program at
 (`EMIT_CODE_MAX`, 13,631,488). A program that draws has 12,544 bytes
 more of static data, 12,464 for the compositor: a pipeline for each of
 a batch's 3,072 instances, and 64 for the clock each of its two frames

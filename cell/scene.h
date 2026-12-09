@@ -450,7 +450,10 @@ struct scene_tree_node {   /* 504 bytes */
  * shows: the scene rests then when nothing else changes, and its picture
  * is one of those frames, the effect as it was at it. Its
  * frame is the frame it is a picture of, the tree's numbering, and is 0
- * while the rows are written. A nonzero w with frame 0 means a picture is
+ * while the rows are written. A tree written among an effect's frames
+ * for what changed no pixel, the present of a client the home does not
+ * show, takes the picture's frame with it: the picture is of that frame
+ * too, but for the effect's time. A nonzero w with frame 0 means a picture is
  * pending. The compositor publishes that state before presenting offscreen.
  * A reader takes
  * the header, the rows it wants and the frame once more: the same frame
@@ -462,7 +465,8 @@ struct scene_tree_node {   /* 504 bytes */
 #define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
 
 struct scene_picture { /* 32 bytes */
-    uint64_t frame;    /* the frame it is a picture of; 0 while the rows are written */
+    uint64_t frame;    /* the frame it is a picture of, or a later one of the same */
+                       /* pixels but an effect's; 0 while the rows are written   */
     uint32_t w, h;     /* the display: w is 0 while there is no picture */
     uint32_t pitch;    /* bytes from a row to the next: w * 8 up to a multiple of 256 */
     uint32_t reserved;
