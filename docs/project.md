@@ -255,7 +255,7 @@ The supervisor checks each range. The cell's trusted launcher text, signal
 stack and the seal's pipe end exist before any app code runs.
 
 The [ring ABI](../cell/sys.h) defines operations, argument ranges and
-error codes.
+error codes. [Every operation, by area](syscalls.md)
 
 ### Protocol
 
