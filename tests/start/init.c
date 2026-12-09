@@ -201,7 +201,9 @@ static void no_room(void) {
                 0,
                 &inc,
                 NULL,
-                NULL)
+                NULL,
+                NULL,
+                SYS_SPACE_OPEN_DEFAULT_STORE)
                 == SYS_E_FULL
             && !inc);
         check_new(root(label, SYS_SPACE_OPEN_HEAP));
