@@ -326,6 +326,8 @@ numbers, the seed and the scene's time what the stage reads.
 - An effect is a pure function of pixel, numbers, time and seed, with
   integer hashes where it needs noise. Time is the scene's tick, so a
   frame is a function of its tick and the program has no part in it.
+  What an entry does in a time it does in the nearest whole number of
+  ticks, so its frames come round again exactly.
 - An effect that draws nothing is not drawn, and one that does not
   change with time, or does not show, does not keep the display
   ticking.

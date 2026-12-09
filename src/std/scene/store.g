@@ -2521,8 +2521,9 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- canvas went shows nothing for it (drawsof).
 -- A box or a glyph run of an effect paint is drawn by its entry's
 -- pipeline (std.fx), with what the entry's packer makes of its numbers
--- at the scene's time, its tick in seconds: the time of the frame is
--- the store's now, so a frame is drawn at the tick it was placed for.
+-- at the scene's time, its tick and the seconds a tick is: the time of
+-- the frame is the store's now, so a frame is drawn at the tick it was
+-- placed for.
 -- One whose color has no alpha, or which is faded to nothing, is drawn
 -- as its color. An effect that changes with time and draws inside its
 -- clip is one more of stillmoving, so that whoever draws draws the next
@@ -2600,7 +2601,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if !paint.room most then paint.part g onto
       let lit = n.paint == EffectPaint && clampalpha n.color >> 48 != 0 && r.fade < 1
       if lit then {
-        paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (now[r.slot] * float period / 1000000000.0))
+        paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 now[r.slot]) (float period / 1000000000.0))
         let seen = drawnof r f.scale
         if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then stillmoving = stillmoving + 1
       }

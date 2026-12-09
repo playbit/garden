@@ -178,6 +178,7 @@ type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2
 
 -- The catalog of effects (cell/scene.h, SCENE_EFFECT_*; std.fx). A
 -- shimmer's numbers are the seconds a length of its wave takes to pass,
+-- which it does in the nearest whole number of the display's ticks,
 -- that length in units, and the part of its alpha the color is drawn
 -- at between bands and at a band's middle.
 const EFFECT_SHIMMER u32 = 1

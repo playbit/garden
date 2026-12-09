@@ -188,12 +188,14 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * source[3] of it, in a straight line between over a quarter of a
  * wavelength either side: half of the wave is band. The wave is
  * source[1] units long, 1 to 65,536, and one length of it passes a
- * point in source[0] seconds, 0.125 to 64. Where the bands are is the
- * display's and the time's and no shape's own: a band's middle is at x
- * 0 when a period begins by the scene's time, so that every shape of
- * one period, length and seed shows one wave, the rows of a text among
- * them. A seed puts a shape's wave seed / 2^32 of a length on. With
- * source[2] and source[3] the same nothing changes with time. */
+ * point in source[0] seconds, 0.125 to 64, to the nearest whole number
+ * of the display's ticks and one at least, so that its frames are that
+ * many and no more. Where the bands are is the display's and the time's
+ * and no shape's own: a band's middle is at x 0 when a period begins by
+ * the scene's time, so that every shape of one period, length and seed
+ * shows one wave, the rows of a text among them. A seed puts a shape's
+ * wave seed / 2^32 of a length on. With source[2] and source[3] the
+ * same nothing changes with time. */
 #define SCENE_EFFECT_SHIMMER 1
 
 #define SCENE_NODE_INPUT \

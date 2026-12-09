@@ -5,12 +5,12 @@
 -- fx, in a file of its own, which the painter's shader goes before
 -- (std.paint.pipeline); what its four numbers may be (valid); whether
 -- it changes with time (animates); and its packer (pack), which makes
--- of the numbers, the seed and the scene's time the four numbers the
--- stage reads. The stage is a function of the pixel and those four, so
--- a frame is a function of its tick.
+-- of the numbers, the seed and the scene's time, its tick and how long
+-- a tick is, the four numbers the stage reads. The stage is a function
+-- of the pixel and those four, so a frame is a function of its tick.
 --
 --     if !std.fx.valid effect numbers then ...refuse...
---     std.paint.shade (std.fx.pipeline g effect) (std.fx.pack effect numbers seed seconds)
+--     std.paint.shade (std.fx.pipeline g effect) (std.fx.pack effect numbers seed tick unit)
 --     ...the shape's draws...
 --     std.paint.shade (std.wgpu.RenderPipeline { }) numbers
 
@@ -54,14 +54,21 @@ fn valid effect u32, n arr 4 f32 -> bool = effect == scene.EFFECT_SHIMMER && n[P
 -- keeps no display ticking.
 fn animates effect u32, n arr 4 f32 -> bool = effect == scene.EFFECT_SHIMMER && n[LOW] != n[HIGH]
 
--- What the entry's stage reads, at seconds of the scene's time. A
--- shimmer: how far the wave has come, as the part of a wavelength past
--- a whole number of them, then the wave's length, low and high. A band's
--- middle is at x 0 when a period begins by the scene's time, and seed
--- 2^32ths of a wavelength on for a seed.
-fn pack effect u32, n arr 4 f32, seed u32, seconds float -> arr 4 f32 = {
+-- What the entry's stage reads at the scene's tick, a tick being unit
+-- seconds. A shimmer: how far the wave has come, as the part of a
+-- wavelength past a whole number of them, then the wave's length, low
+-- and high. A wavelength passes in a whole number of ticks, the nearest
+-- to its period and one at least, and how far the wave has come is the
+-- tick's place among those: the frames of a shimmer are that many and
+-- no more however long it runs, where a period that is no whole number
+-- of ticks would bring the wave a little further on each time round. A
+-- band's middle is at x 0 when a period begins, and seed 2^32ths of a
+-- wavelength on for a seed.
+fn pack effect u32, n arr 4 f32, seed u32, tick u64, unit float -> arr 4 f32 = {
   assert effect == scene.EFFECT_SHIMMER
-  let turns = seconds / float n[PERIOD] + float seed / 4294967296.0
+  var ticks = u64 (float n[PERIOD] / unit + 0.5)
+  if ticks == 0 then ticks = 1
+  let turns = float (tick % ticks) / float ticks + float seed / 4294967296.0
   var packed = arr 4 f32
   packed[0] = f32 (turns - float (int turns))
   packed[1] = n[WAVE]
