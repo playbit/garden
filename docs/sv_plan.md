@@ -293,7 +293,8 @@ sequenceDiagram
 word `d` the optional blob Memory handle. The starter must
 hold the sole capability, with READ and DUPLICATE and no writers. Admission
 checks the target slot’s budget. A successful start transfers the memory
-charge to that slot and grants the child READ. Failed starts preserve the grants. Bare development runs still use bootstrap selection.
+charge to that slot and grants the child READ. The image's blob catalog is
+the exception: any READ handle to it serves and no slot is charged. Failed starts preserve the grants. Bare development runs still use bootstrap selection.
 Same-binary and program spawns resolve their heap and named table locally.
 The [G root milestone](source_plan.md#g4-the-root-function-in-the-language) can reuse init's common start path. [Start and spawn contract](mailbox.md#6-spawn-and-the-cell-object) · [ABI](../cell/sys.h)
 

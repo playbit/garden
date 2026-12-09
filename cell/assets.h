@@ -7,12 +7,63 @@ struct cell_asset_manifest {
     const uint8_t* slots;
     uint32_t       count;
 };
-/* A program's blob Memory starts with a length for each slot. */
+/* A blob catalog: the magic, a u64 count, then a length and a Blob ID an
+ * entry, then the entries' bytes in order, little-endian. The image's
+ * public one (tools/system-assets.py) or one made of a program's slots: the
+ * read-only Memory a program finds its blobs in by id. */
+#define CELL_ASSET_CATALOG_MAGIC "GRNSYS2"
+struct cell_asset_entry {
+    uint64_t length;
+    uint8_t  blob[32];
+};
+struct cell_asset_catalog {
+    const uint8_t* entries;
+    const uint8_t* payload;
+    uint64_t       size; /* through the last entry's bytes */
+    uint32_t       count;
+};
+/* Where a catalog's bytes start: after its header and table. */
 static inline uint64_t cell_asset_table_size(uint32_t count) {
-    return (uint64_t)count * sizeof(uint64_t);
+    return 16 + (uint64_t)count * sizeof(struct cell_asset_entry);
 }
 static inline uint64_t cell_asset_memory_size(uint64_t bytes) {
     return bytes ? (bytes + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1) : SYS_PAGE_SIZE;
+}
+/* The catalog at bytes, every entry within size. Hashes nothing: whoever
+ * hands the Memory out has (cell/system_assets.h). */
+static inline int cell_asset_catalog_read(
+    struct cell_asset_catalog* out, const uint8_t* bytes, uint64_t size) {
+    uint64_t count;
+    if (size < 16 || __builtin_memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8))
+        return 0;
+    __builtin_memcpy(&count, bytes + 8, 8);
+    if (count > SYS_ASSETS_MAX || count > (size - 16) / sizeof(struct cell_asset_entry))
+        return 0;
+    uint64_t start = cell_asset_table_size((uint32_t)count), offset = start;
+    for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSETS_MAX */
+        struct cell_asset_entry entry;
+        __builtin_memcpy(&entry, bytes + 16 + i * sizeof entry, sizeof entry);
+        if (entry.length > size - offset)
+            return 0;
+        offset += entry.length;
+    }
+    *out = (struct cell_asset_catalog){ bytes + 16, bytes + start, offset, (uint32_t)count };
+    return 1;
+}
+/* The catalog's bytes of the blob id and their length, or NULL. */
+static inline const uint8_t* cell_asset(
+    const struct cell_asset_catalog* catalog, const uint8_t id[32], uint64_t* length) {
+    const uint8_t* payload = catalog->payload;
+    for (uint32_t i = 0; i < catalog->count; i++) { /* Bound: SYS_ASSETS_MAX */
+        struct cell_asset_entry entry;
+        __builtin_memcpy(&entry, catalog->entries + i * sizeof entry, sizeof entry);
+        if (!__builtin_memcmp(entry.blob, id, 32)) {
+            *length = entry.length;
+            return payload;
+        }
+        payload += entry.length;
+    }
+    return NULL;
 }
 static inline int cell_assets(const uint8_t* image, uint64_t size, struct cell_asset_manifest* m) {
     *m = (struct cell_asset_manifest){ 0 };

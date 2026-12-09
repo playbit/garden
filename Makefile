@@ -343,7 +343,16 @@ $(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makef
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-$(B)/divtest.ok: $(B)/divtest
+# The readers of a blob catalog (cell/assets.h, cell/system_assets.h) on
+# the host, under ASan and UBSan: init reads one the source cell made, and
+# every G program with a blob reads one at its start.
+$(B)/assetstest: lib/sha256.c cell/test/assets_test.c $(wildcard cell/*.h lib/*.h) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
+$(B)/divtest.ok $(B)/assetstest.ok: %.ok: %
 	@echo "test $<"
 	@$<
 	@touch $@
@@ -745,7 +754,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
-    $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok
+    $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok $(B)/assetstest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.

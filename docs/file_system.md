@@ -584,15 +584,15 @@ executable records the ids.
 At start init looks each id up in the public catalog. The system image
 distributes that catalog of immutable blobs, built from the explicit
 `SYSTEM_ASSETS` list in the Makefile. Init can satisfy an entire manifest
-from it at cold boot, including before the filesystem exists. Keep the
+from it at cold boot, including before the filesystem exists. Such a
+program maps the catalog itself, with no copy. Keep the
 filesystem and its boot dependencies to blobs of the catalog. When the
 catalog lacks a slot, init sends the program's slot ids to the source cell
 in one message. Source
 finds each blob in the catalog or maps it from the filesystem's public
-blobs with `SHARE_MAP` (37). It returns one frozen Memory object: a
-little-endian u64 length for each slot, then each slot's bytes in slot
-order. Init recomputes every slot's Blob ID from its bytes before starting
-the cell. G exposes each slot as a slice before global initializers run.
+blobs with `SHARE_MAP` (37). It returns one frozen Memory object: a catalog of the program's slots in
+slot order, in the image catalog's layout. Init recomputes every entry's
+Blob ID from its bytes before starting the cell. G exposes each slot as a slice before global initializers run.
 A named spawn uses its enrolled program's mapping. A same-binary spawn
 inherits the parent's mapping. Init gives Source its own filesystem
 session for the public blob operations, which need no root grant.

@@ -1440,7 +1440,7 @@ int64_t sv_cell_start(
     /* Its share of RAM: what the start names, for the cell and every cell
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    struct object* bundle = assets ? object_at(assets - 1) : NULL;
+    struct object* bundle = cell_asset_charged(assets);
     if (bundle && held && held->objects >= SYS_OBJECTS_SHARE)
         return SYS_E_FULL;
     r = start_memory(
