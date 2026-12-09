@@ -200,8 +200,9 @@ fn shells = {
   assert untouched stays && turned != stays && puts turned == 1 && (grouped turned).flags == scene.NODE_SCROLL && (grouped turned).x == 0 && (grouped turned).parent == stays
   let cuts = (colored 97).parent
   let comer = (grouped cuts).parent
-  assert puts cuts == 1 && (grouped cuts).x == 0 && (grouped cuts).radii[0] == 8 && puts comer == 2 && ui.sent[int cuts].outx == 0 && ui.sent[int comer].outx == 40
-  assert (grouped comer).x == (settled comer).x + 40 && (grouped comer).y == (settled comer).y
+  assert puts cuts == 1 && (grouped cuts).x == 0 && (grouped cuts).y == 0 && (grouped cuts).radii[0] == 8 && puts comer == 2
+  assert ui.sent[int cuts].outx == 0 && ui.sent[int cuts].outy == 0 && ui.sent[int comer].outx == 40 && ui.sent[int comer].outy == 20
+  assert (grouped comer).x == (settled comer).x + 40 && (grouped comer).y == (settled comer).y + 20
   let bare = (colored 98).parent
   let barer = (grouped bare).parent
   assert puts bare == 1 && (grouped bare).flags == scene.NODE_SCROLL && (grouped bare).x == 0 && (grouped bare).y == 0 && puts barer == 2 && (grouped barer).flags == scene.NODE_OPACITY
@@ -723,7 +724,7 @@ fn more = {
       ui.rect ui.Box { w = 10, h = 10, color = 79 }
     }
     if late then {
-      ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = 96, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = 96, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
         ui.rect ui.Box { w = 10, h = 10, color = 97 }
       }
       ui.box ui.Box { w = 100, h = 40, scroll = true, fade = 0.5, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
