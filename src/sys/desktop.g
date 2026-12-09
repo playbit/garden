@@ -1255,7 +1255,7 @@ fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
 
 -- Local commands originate from Home's own UI coroutine.
 fn localcommand c ref Caps, m std.scene.Msg = {
-  use std.scene.host std.scene
+  use std.scene std.scene.host
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
     use std.ui
@@ -1264,7 +1264,8 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     }
     for i in 0..ui.nstates { assert scene.store.state 0 ui.stateouts[i] == scene.NoReason }
     for i in 0..ui.ndrawn {
-      assert scene.store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len == scene.NoReason
+      let why = scene.store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len
+      if why == scene.BadFull then ui.listfull () else assert why == scene.NoReason
     }
     host.embeds c.peers
     routes ()

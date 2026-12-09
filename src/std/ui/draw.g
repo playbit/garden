@@ -5,23 +5,43 @@
 -- and takes no input.
 --
 --     std.ui.draw.box x y w h radius color     a filled box with round corners
---     std.ui.draw.node n std.scene.Node        any draw a list takes: a box with a border or
---                                              a shadow (cell/scene.h, "Display lists")
 --     std.ui.draw.text x y s ink -> int        a line of text from its top left corner, as
 --                                              std.ui.text draws one: its width in units
+--
+-- Every draw is one the scene takes: the kit makes the records, and
+-- holds a program's numbers to what a node may carry.
+
+-- Whether draw n has a place and a colour a node may carry: a place
+-- that is a number within std.scene.UNIT_MAX, and a red, a green and
+-- a blue that are numbers (cell/scene.h, SCENE_REASON_NUMBER,
+-- SCENE_REASON_COLOR).
+fn sound n scene.Node -> bool = {
+  let c = n.color
+  n.x >= -scene.UNIT_MAX && n.x <= scene.UNIT_MAX && n.y >= -scene.UNIT_MAX && n.y <= scene.UNIT_MAX && c & 0x7C00 != 0x7C00 && c >> 16 & 0x7C00 != 0x7C00 && c >> 32 & 0x7C00 != 0x7C00
+}
 
 -- A draw onto the end of the list of the canvas whose block this is.
 -- One a list has no room for is not drawn, and the log says so
--- (std.ui.canvas).
+-- (std.ui.canvas); one that is not sound is not drawn.
 fn put n scene.Node, placements str = {
   if drawat < 0 then panic "ui: FAILED: std.ui.draw outside the block of a canvas\n"
+  if !sound n then return
   let d = ref drawns[drawat]
   let end = scene.list.add drawbytes[d.off..d.off + scene.LIST_MAX] d.len n placements
   if end < 0 then drawlost = true else d.len = end
 }
 
-fn node n scene.Node = put n ""
-fn box x f32, y f32, w f32, h f32, radius f32, color u64 = put scene.Node { kind = scene.Box, x = x, y = y, w = w, h = h, radii = scene.round radius, color = color } ""
+-- A box of w by h with its corners radius round, in color. A width, a
+-- height or a radius below nothing is none, as an element's is; a box
+-- with a size that is no number, or past what a node may carry
+-- (std.scene.UNIT_MAX), is not drawn.
+fn box x f32, y f32, w f32, h f32, radius f32, color u64 = {
+  let wide = if w < 0 then 0 else w
+  let high = if h < 0 then 0 else h
+  let round = if radius < 0 then 0 else radius
+  if !(wide <= scene.UNIT_MAX && high <= scene.UNIT_MAX && round <= scene.UNIT_MAX) then return
+  put scene.Node { kind = scene.Box, x = x, y = y, w = wide, h = high, radii = scene.round round, color = color } ""
+}
 
 -- How many glyphs a run of a canvas's text has at most: their
 -- placements are a draw's payload (cell/scene.h, SCENE_TEXT_MAX).

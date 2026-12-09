@@ -4,9 +4,11 @@
 -- must take them.
 --   ./run.sh incognito=1 _build/tests/uicanvas.g.bin
 -- run: ui: more than 262144 bytes of draws on a canvas: the rest are not drawn
--- run: uicanvas: a canvas was one node with a list of three draws, drawn once for a version though its description ran twice, not at all when it moved, and anew when it came back; a list too long was cut at 1365 draws
--- run: uicanvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once
+-- run: uicanvas: a canvas was one node with a list of three draws, drawn once for a version though its description ran twice, not at all when it moved, and anew when it came back; a list too long was cut at 1365 draws, which the log said once
+-- run: uicanvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once, and again so at their next version; a sixth, past the scene's megabyte, kept what it had and the program went on
+-- run: ui: more than 1048576 bytes of canvases' lists in the scene: a canvas shows the list it had
 -- run: uicanvas: a canvas in a kept block whose node lost its list was drawn at the next description, which kept no block, and a canvas beside it that had its list was not drawn again
+-- run: uicanvas: a canvas in a kept block had its new version's list, and a new one its first, from a description that ran twice, and the later list where the runs had two versions; one whose key was a box's between had its list again; a box below nothing was one of no height and a draw with no number or no colour was not drawn; and a canvas in a box that moved by a curve was neither put nor drawn
 -- run: uicanvas: a chart of 1000 marks as a canvas: one node, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a chart of 1000 marks as elements: 1000 nodes, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a canvas new in a description that was sent in two passes, for want of ids, had its list by the second, and nothing more was due
@@ -15,16 +17,24 @@ const INK u64 = 0x3C00000000000000
 -- What the window shows: 0 one canvas, 1 five, 2 one in a kept block,
 -- 3 a chart as a canvas, 4 the chart as elements, 5 nothing, 6 4000
 -- boxes that are others at each version, under a canvas after the
--- first. Then the
+-- first, 7 one in a kept block of its own version, 8 one whose key a
+-- box has while swap is set, 9 one of boxes with numbers a node does
+-- not carry, 10 one in a box that moves by a curve. Then the
 -- version of its canvas, whether the canvas is moved aside, draws more
--- than a list holds, and whether the next description asks to be run
--- again.
+-- than a list holds, whether the next description asks to be run
+-- again, whether there is a sixth canvas, whether the run after one
+-- that asked for it has the next version, and whether a box has the
+-- canvas's key.
 global mode int = 0
 
 global version u64 = 1
 global aside bool = false
 global long bool = false
 global twice bool = false
+global sixth bool = false
+global bump bool = false
+global swap bool = false
+global nought f32 = 0
 
 -- How many times each canvas's block ran, the width the text drawn
 -- last had, and the last description's records and lists.
@@ -33,6 +43,8 @@ global runs arr 8 int = arr 8 int
 global wide int = 0
 global puts int = 0
 global lists int = 0
+global full int = 0
+global lastput std.scene.Node = std.scene.Node { kind = std.scene.Group }
 
 -- The bytes of the ring's records a description's changes are.
 global bytes int = 0
@@ -47,6 +59,9 @@ fn view = {
   if twice then {
     twice = false
     ui.again ()
+  } else if bump then {
+    bump = false
+    version = version + 1
   }
   if mode == 0 then {
     ui.box ui.Box { padx = (if aside then 30 else 0) } {
@@ -54,13 +69,13 @@ fn view = {
         runs[0] = runs[0] + 1
         draw.box 0 0 10 10 2 110
         wide = draw.text 4 20 "Hi" INK
-        draw.node std.scene.Node { kind = std.scene.Box, x = 20, w = 10, h = 10, color = 111, bordercolor = 112, border = 1 }
+        draw.box 20 0 10 10 0 111
         if long then { for _ in 0..1400 { draw.box 0 0 1 1 0 113 } }
       }
     }
   } else if mode == 1 then {
-    for q in 0..5 {
-      ui.canvas (10 + q) 40 35 1 {
+    for q in 0..(if sixth then 6 else 5) {
+      ui.canvas (10 + q) 40 35 version {
         runs[1 + q] = runs[1 + q] + 1
         for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
       }
@@ -93,18 +108,58 @@ fn view = {
     }
     ui.key (40 + int version)
     ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
+  } else if mode == 7 then {
+    ui.memo 5 version ui.Box { } {
+      ui.canvas 6 20 20 version {
+        runs[6] = runs[6] + 1
+        draw.box 0 0 5 5 0 (200 + version)
+      }
+    }
+  } else if mode == 8 then {
+    if swap then {
+      ui.key 1
+      ui.rect ui.Box { w = 20, h = 20, color = 160 }
+    } else {
+      ui.canvas 1 20 20 7 {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 161
+      }
+    }
+  } else if mode == 9 then {
+    ui.canvas 1 20 20 version {
+      draw.box 0 4 10 (-3) (-1) 170
+      draw.box (nought / nought) 0 1 1 0 171
+      draw.box 0 0 (nought / nought) 1 0 172
+      draw.box 20000000 0 1 1 0 173
+      draw.box 0 (nought / nought) 1 1 0 175
+      draw.box 0 0 1 1 0 0x7C00
+      let _ = draw.text (nought / nought) 0 "x" INK
+      draw.box 0 0 1 1 0 174
+    }
+  } else if mode == 10 then {
+    ui.box ui.Box { row = true } {
+      ui.rect ui.Box { w = (if aside then 120 else 0) }
+      ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+        ui.canvas 1 50 50 version {
+          runs[0] = runs[0] + 1
+          draw.box 0 0 5 5 0 180
+        }
+      }
+    }
   }
 }
 
 -- A description of the window: its records and its lists into the
--- scene, which must take each.
+-- scene, which must take each, but a list it has no room for (full):
+-- the kit is told as a compositor's refusal tells it.
 fn frame = {
-  use std.ui std.scene.store std.scene
+  use std.ui std.scene std.scene.store
   puts = 0
   bytes = 0
   ui.describe { view () }
   ui.changes { remove id n payload =>
     puts = puts + 1
+    if !remove then lastput = n
     bytes = bytes + (if remove then 32 else (16 + scene.NODE_BYTES + payload.len + 15) / 16 * 16)
     if remove then {
       if !store.delete 0 id then panic "uicanvas: FAILED: the scene has no node to delete\n"
@@ -113,7 +168,11 @@ fn frame = {
   lists = ui.ndrawn
   for i in 0..ui.ndrawn {
     bytes = bytes + (24 + ui.drawns[i].len + 15) / 16 * 16
-    if store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len != scene.NoReason then panic "uicanvas: FAILED: the scene refused a list\n"
+    let why = store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len
+    if why == scene.BadFull then {
+      full = full + 1
+      ui.listfull ()
+    } else if why != scene.NoReason then panic "uicanvas: FAILED: the scene refused a list\n"
   }
 }
 
@@ -139,8 +198,8 @@ fn drawof c int, i int -> std.scene.Node = {
 }
 
 -- One canvas: a node of its size, with the three draws of its block
--- as the scene's list for it, a box, the run of a line and a box with
--- a border. The block is run once for a version: not at a description
+-- as the scene's list for it, a box, the run of a line and a second
+-- box. The block is run once for a version: not at a description
 -- that changes nothing, not when the canvas moves, which is a put of
 -- its node alone, once when the version changes, which is a list
 -- alone, and once when that description is run again. Draws past a
@@ -157,7 +216,7 @@ fn one = {
   let run = try decode scene.Node store.lists[0].bytes[store.nodes[c].listat + 192..store.nodes[c].listat + 384]
   assert run.kind == scene.GlyphRun && run.textsize == 24 && run.saidsize == 0 && run.x >= 4 && run.color == INK
   let last = try decode scene.Node store.lists[0].bytes[store.nodes[c].listat + 416..store.nodes[c].listat + 608]
-  assert last.kind == scene.Box && last.x == 20 && last.border == 1 && last.bordercolor == 112 && store.nodes[c].listlen == 608
+  assert last.kind == scene.Box && last.x == 20 && last.color == 111 && store.nodes[c].listlen == 608
   frame ()
   assert puts == 0 && lists == 0 && runs[0] == 1 && !ui.changed
   aside = true
@@ -173,11 +232,13 @@ fn one = {
   long = true
   version = 4
   frame ()
-  assert lists == 1 && runs[0] == 4 && store.nodes[c].listn == 1365 && (drawof c 0).color == 110
+  assert lists == 1 && runs[0] == 4 && store.nodes[c].listn == 1365 && (drawof c 0).color == 110 && ui.saiddrawlost
+  frame ()
+  assert lists == 0 && ui.saiddrawlost
   long = false
   version = 5
   frame ()
-  assert lists == 1 && store.nodes[c].listn == 3 && store.lists[0].live == 608
+  assert lists == 1 && store.nodes[c].listn == 3 && store.lists[0].live == 608 && !ui.saiddrawlost
   mode = 5
   frame ()
   assert canvasat 0 < 0 && store.lists[0].live == 0 && lists == 0
@@ -187,17 +248,23 @@ fn one = {
   assert c >= 0 && runs[0] == 6 && lists == 1 && store.nodes[c].listn == 3
   mode = 5
   frame ()
-  print "uicanvas: a canvas was one node with a list of three draws, drawn once for a version though its description ran twice, not at all when it moved, and anew when it came back; a list too long was cut at 1365 draws\n"
+  print "uicanvas: a canvas was one node with a list of three draws, drawn once for a version though its description ran twice, not at all when it moved, and anew when it came back; a list too long was cut at 1365 draws, which the log said once\n"
 }
 
 -- Five canvases of 1041 draws, 199,872 bytes each, are less than a
 -- scene keeps and more than a description has room to draw, which is
 -- room for the longest list after what it drew: it draws four, and
 -- the next description, which is due with nothing else changed, draws
--- the fifth. Each block is run once.
+-- the fifth. Each block is run once. So it is again when all five
+-- have a new version: the fifth keeps the list it had for one
+-- description, which is due. A sixth is past the megabyte a scene
+-- keeps: its list is refused, it shows what it had, nothing, the log
+-- says so, nothing more is due, and a refusal of a list's record from
+-- a compositor is taken the same way.
 fn five = {
-  use std.scene.store std.ui
+  use std.scene.store std.scene std.ui
   mode = 1
+  version = 1
   frame ()
   assert lists == 4 && ui.changed && canvasat 4 >= 0 && store.nodes[canvasat 4].listn == 0 && store.nodes[canvasat 3].listn == 1041
   frame ()
@@ -207,9 +274,26 @@ fn five = {
   }
   frame ()
   assert lists == 0 && puts == 0
+  version = 2
+  frame ()
+  assert lists == 4 && ui.changed && ui.redraw && runs[5] == 1
+  frame ()
+  assert lists == 1 && !ui.changed && !ui.redraw
+  for q in 0..5 { assert runs[1 + q] == 2 && store.nodes[canvasat q].listn == 1041 }
+  sixth = true
+  frame ()
+  assert lists == 1 && full == 1 && ui.saidfull && runs[6] == 1 && store.nodes[canvasat 5].listn == 0 && store.lists[0].live == 5 * 199872
+  frame ()
+  assert lists == 0 && full == 1 && runs[6] == 1 && !ui.changed
+  scene.seq = 77
+  ui.listwritten ()
+  ui.handle (encode scene.Refused { kind = scene.MsgRefused, what = scene.RefusedRecord, seq = 77, reason = scene.BadFull })
+  sixth = false
   mode = 5
   frame ()
-  print "uicanvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once\n"
+  assert store.lists[0].live == 0
+  runs[6] = 0
+  print "uicanvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once, and again so at their next version; a sixth, past the scene's megabyte, kept what it had and the program went on\n"
 }
 
 -- A canvas in a kept block (std.ui.memo) is not described while the
@@ -236,6 +320,81 @@ fn kept = {
   frame ()
   assert runs[6] == 2 && runs[7] == 1 && lists == 0 && !ui.changed
   print "uicanvas: a canvas in a kept block whose node lost its list was drawn at the next description, which kept no block, and a canvas beside it that had its list was not drawn again\n"
+}
+
+-- A description that is run again (std.ui.again) gives a canvas the
+-- list an earlier run of its block drew, where the later run kept the
+-- block: at a new version, and when the canvas is new. When the
+-- program has another version by the later run, the canvas is drawn
+-- in both and has the later list. A key that was
+-- a canvas's, then a box's, then the canvas's again has no list in the
+-- scene, which made the node anew for the box: the canvas is drawn
+-- again at the version it had. A box drawn with a width, a height or a
+-- radius below nothing has none, and a draw with a number that is
+-- none, or past what a node may carry, or with a red that is none, is
+-- not drawn: the scene takes the list. A canvas in a box that goes to another place by a curve is
+-- neither put nor drawn: the box's group is put, with its motion.
+fn again = {
+  use std.scene.store std.ui
+  mode = 5
+  frame ()
+  runs[6] = 0
+  mode = 7
+  version = 1
+  twice = true
+  frame ()
+  var c = canvasat 0
+  assert c >= 0 && runs[6] == 1 && lists == 1 && store.nodes[c].listn == 1 && (drawof c 0).color == 201 && !ui.changed && !ui.redraw
+  version = 2
+  frame ()
+  assert runs[6] == 2 && lists == 1 && (drawof c 0).color == 202
+  version = 3
+  twice = true
+  frame ()
+  assert runs[6] == 3 && lists == 1 && (drawof c 0).color == 203 && !ui.changed && !ui.redraw
+  frame ()
+  assert runs[6] == 3 && lists == 0 && puts == 0
+  version = 4
+  twice = true
+  bump = true
+  frame ()
+  assert version == 5 && runs[6] == 5 && lists == 1 && (drawof c 0).color == 205 && !ui.changed && !ui.redraw
+  frame ()
+  assert runs[6] == 5 && lists == 0 && puts == 0
+  mode = 5
+  frame ()
+  mode = 8
+  runs[0] = 0
+  frame ()
+  assert runs[0] == 1 && lists == 1 && store.nodes[canvasat 0].listn == 1
+  swap = true
+  frame ()
+  assert canvasat 0 < 0 && lists == 0
+  swap = false
+  frame ()
+  c = canvasat 0
+  assert c >= 0 && runs[0] == 2 && lists == 1 && store.nodes[c].listn == 1 && (drawof c 0).color == 161 && !ui.changed
+  mode = 5
+  frame ()
+  mode = 9
+  frame ()
+  c = canvasat 0
+  assert lists == 1 && store.nodes[c].listn == 2 && (drawof c 0).color == 170 && (drawof c 0).w == 10 && (drawof c 0).h == 0 && (drawof c 0).radii[0] == 0 && (drawof c 1).color == 174
+  mode = 5
+  frame ()
+  mode = 10
+  aside = false
+  runs[0] = 0
+  frame ()
+  c = canvasat 0
+  assert runs[0] == 1 && lists == 1 && store.nodes[c].n.x == 0
+  aside = true
+  frame ()
+  assert puts == 1 && lists == 0 && runs[0] == 1 && lastput.kind == std.scene.Group && lastput.x == 120 && lastput.curve == std.scene.EaseOut && lastput.duration == 300 && store.nodes[c].n.x == 0 && store.nodes[c].listn == 1
+  aside = false
+  mode = 5
+  frame ()
+  print "uicanvas: a canvas in a kept block had its new version's list, and a new one its first, from a description that ran twice, and the later list where the runs had two versions; one whose key was a box's between had its list again; a box below nothing was one of no height and a draw with no number or no colour was not drawn; and a canvas in a box that moved by a curve was neither put nor drawn\n"
 }
 
 -- A description with more new nodes than ids are free is sent in two
@@ -327,6 +486,7 @@ fn main = {
   one ()
   five ()
   kept ()
+  again ()
   costs ()
   swept ()
 }

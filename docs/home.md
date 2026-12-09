@@ -486,15 +486,28 @@ canvas is new or back after it was not shown. It is not run when the
 canvas moves, fades or is described again, since the compositor keeps
 what it drew. `version` is the program's word for everything the block
 reads, as a kept block's is. A draw is a box of a colour with round
-corners, or one with a border or a shadow given as a node's record
-(`std.ui.draw.node`), or a line of Inter in a colour. It takes no
-pointer: the box a canvas is in may be a press. A canvas's block
-describes no element, which ends the program with a line.
+corners or a line of Inter in a colour, and every draw is one the
+scene takes: a box's width, height or radius below nothing is none,
+and a draw with a number or a colour that is none is not drawn. A
+canvas takes no
+pointer: the box it is in may be a press. Its key is its own in its
+box, since its list goes by it: a canvas with the key of an element
+before it ends the program with a line, as a block that describes an
+element does.
 
 A description's canvases draw into 1 MiB of the kit's, 64 of them at
 most, a list 256 KiB or 1,365 boxes. A canvas the description had no
-room for is drawn at the next, which the kit asks for. The draws past a
-list's size are not drawn, and the log says so once.
+room for keeps the list it had and is drawn at the next, which the kit
+asks for and which keeps no block. The draws past a list's size are
+not drawn, and the log says so once. A scene keeps 1 MiB of its
+canvases' lists, those of canvases that are going out by a motion
+among them until they are gone. A list past that is refused: the
+canvas shows what it had until its next version, the log says so
+once, and the program goes on.
+
+**Debt:** a canvas in a box that clips it to nothing has no node, so
+its block is run at every description and what it draws goes nowhere.
+What is hidden the layout says, after the block was run.
 [The gallery's chart](../src/sys/ui_gallery.g) ·
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
 
