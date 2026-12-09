@@ -393,8 +393,7 @@ static int64_t ids_kept(const struct record_manifest* m, uint64_t extents, const
     int64_t  held = cell_mem_create((bytes + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
     if (held < 0)
         return held;
-    struct sys_mem_info info;
-    uint64_t*           copy = cell_mem_map(held, &info);
+    uint64_t* copy = cell_mem_map(held, NULL);
     if (!copy) {
         cell_assert(cell_cap_drop(held) == 0);
         return SYS_E_FULL;

@@ -606,14 +606,15 @@ with fewer than two extents open, or the Space is not an extent of
 16 MiB. The cell's log then says which extent, before its fault record.
 
 The map answers `Full` when the filesystem has no object left for the
-body, when the cell has mapped 128 bodies kept as extents, and when less
-of the TiB is left than the body is long. It answers `Invalid` for a body
+body, when the cell has none left for the ids of a body of two or more
+extents, when the cell has mapped 128 bodies kept as extents, and when
+less of the TiB is left than the body is long. It answers `Invalid` for a body
 one of whose 16 MiB extents was never written, which has no block to map.
 A part never written inside a written extent reads as zeros. `read` and
 `maprange` serve such a body, and answer `Damaged` for a block that fails
 its hash.
 
-Three debts are named here. The unit is the store's 2 MiB block, so a
+Four debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
 reads. A cell cannot give a mapping back before it ends: a body's
 addresses, and one of the 128 runs a cell has, are its own until then.

@@ -3047,14 +3047,16 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     vm_deny_fault(&c->vm);
 }
 
-/* Whether the fault slot may carry s. A CAP_DROP there is of a Space
- * capability alone, an extent the runtime closes to open another
- * (cell/space.c, cell_extent_fault): a Memory object's revoke walks the
- * task's page tables outside the lock (op_leaving), which a doorbell
- * serves and a fault's call does not. */
+/* Whether the fault slot may carry s. A SPACE_OPEN there is by id under
+ * an owner, an extent the runtime opens at its first touch
+ * (cell/space.c, cell_extent_fault), and no other form: init's by label
+ * can wait for a flush outside the lock. A CAP_DROP there is of a Space
+ * capability alone, the extent closed to open another: a Memory
+ * object's revoke walks the task's page tables outside the lock
+ * (op_leaving), which a doorbell serves and a fault's call does not. */
 static bool fault_op(struct cell* c, const struct sys_slot* s) {
     switch (s->op) {
-        case SYS_OP_SPACE_OPEN:
+        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
         case SYS_OP_SPACE_MAP:
         case SYS_OP_SPACE_GROW:
         case SYS_OP_WRITE:

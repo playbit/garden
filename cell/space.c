@@ -446,6 +446,7 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
         extent_close_oldest();
         m = hcall(SYS_OP_SPACE_MAP, (uint64_t)h, 0, n, IPA(&info), 0, va);
     }
+    cell_assert(m < 0 || (uint64_t)m == va);
     if (m >= 0 && info.blocks != r->each) {
         m = SYS_E_INVALID; /* not a space of this body's */
     }

@@ -112,7 +112,7 @@ in two, by 5 to 325 ns. The run does not tell them apart.
 
 Every binary links the fault path: `hello.bin` went from 10,964 to
 12,264 bytes and the G program from 55,348 to 56,532. A cell's `.bss`
-has 8.7 KiB more, the 128 runs and the 64 open extents, of which a cell
+has 8.6 KiB more, the 128 runs and the 64 open extents, of which a cell
 that maps no such body touches none.
 
 ## Not measured

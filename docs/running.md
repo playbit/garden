@@ -781,10 +781,11 @@ returns its saved receipt uses the original publication. A writer spills its 512
 extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
 An empty writer also accepts a whole-body Memory gift at close, of at
-most 536,870,848 bytes. A whole-body map answers `Full` for a body longer
-than the cell's free windows, where the reader can request ranges on the
-same pin, and when the cell or the filesystem has
-[no object left for it](file_system.md#mapping-a-whole-body). A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+most 536,870,848 bytes. A whole-body map answers `Full` when the
+filesystem has no object left for the body or the cell has none for its
+extents' ids, and a cell that cannot open a part of a mapped body ends
+where it reads it ([the map's bounds](file_system.md#mapping-a-whole-body)).
+The reader can request ranges on the same pin instead. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful

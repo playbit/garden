@@ -3,7 +3,8 @@
  * found on the next. The five ops and their refusals through the raw ring,
  * below the runtime's calls: the heap's windows, a space created under the
  * default store and opened through it by its id, and through no other,
- * windows back to back, a grow, a READ-only capability
+ * windows back to back, a grow, a window in the extent range, what the
+ * fault slot carries of SPACE_OPEN and CAP_DROP, a READ-only capability
  * refused for GROW and COMMIT, a COMMIT with nothing dirty, a COMMIT of a
  * new space whose owner is new refused, and CAP_DROP freeing windows. Then another space through
  * the runtime: mapped at a slot in the high half, written across two blocks, committed without
@@ -11,10 +12,12 @@
  * once when the cell waits, and within SYS_FLUSH_NS when it stays busy.
  * Every boot adds two spaces to the store. */
 #include "cell/cell.h"
+#include "cell/task.h"
 
-#define SAY(s)  cell_write(s, sizeof s - 1)
-#define IPA(p)  ((uint64_t)(uintptr_t)(p))
-#define SLOT(i) ((int64_t)(SYS_SPACE_VA + (i) * SYS_BLOCK_SIZE))
+#define SAY(s)    cell_write(s, sizeof s - 1)
+#define IPA(p)    ((uint64_t)(uintptr_t)(p))
+#define SLOT(i)   ((int64_t)(SYS_SPACE_VA + (i) * SYS_BLOCK_SIZE))
+#define EXTENT(i) ((int64_t)(SYS_EXTENT_VA + (i) * SYS_BLOCK_SIZE))
 #define EXPECT(cond, what) \
     do {                   \
         if (!(cond)) {     \
@@ -266,6 +269,52 @@ void cell_main(const struct sys_boot_info* boot) {
         hcall(SYS_OP_SPACE_GROW, (uint64_t)h, 0, 0, 0, 0, 0) == SYS_E_INVALID,
         "growing by nothing");
     SAY("space: created, opened, mapped and grown\n");
+
+    /* The extent range (cell/sys.h, SYS_EXTENT_VA): its last block maps,
+     * and nothing past either end. */
+    int64_t h4 = hcall(SYS_OP_SPACE_OPEN, store, id[0], id[1], 0, 0, 0);
+    EXPECT(h4 > 0, "another handle for the extent range");
+    EXPECT(
+        map(h4, 0, 1, EXTENT(SYS_EXTENT_BLOCKS), &info) == SYS_E_INVALID, "past the extent range");
+    EXPECT(
+        map(h4, 0, 2, EXTENT(SYS_EXTENT_BLOCKS - 1), &info) == SYS_E_INVALID,
+        "a range past the extent range's end");
+    EXPECT(map(h4, 0, 1, EXTENT(0) - SYS_BLOCK_SIZE, &info) == SYS_E_INVALID, "below it");
+    EXPECT(map(h4, 0, 1, EXTENT(7) + SYS_PAGE_SIZE, &info) == SYS_E_INVALID, "misaligned in it");
+    EXPECT(
+        map(h4, 5, 1, EXTENT(SYS_EXTENT_BLOCKS - 1), &info) == EXTENT(SYS_EXTENT_BLOCKS - 1),
+        "the extent range's last block");
+    EXPECT(
+        ((volatile uint64_t*)(uintptr_t)EXTENT(SYS_EXTENT_BLOCKS - 1))[BLOCK_WORDS - 1]
+            == ((volatile uint64_t*)(uintptr_t)SLOT(9))[2 * BLOCK_WORDS - 1],
+        "a read there, the block the slots show");
+
+    /* The fault slot (cell/sys.h, "Protocol") carries a SPACE_OPEN by id
+     * under an owner and a CAP_DROP of a Space capability, and neither
+     * op in another form. */
+    int64_t page = cell_mem_create(SYS_PAGE_SIZE);
+    EXPECT(page > 0, "a Memory object");
+    EXPECT(
+        hcall_fault(SYS_OP_CAP_DROP, (uint64_t)page, 0, 0, 0, 0, 0) == SYS_E_INVALID,
+        "a Memory capability dropped through the fault slot");
+    EXPECT(cell_cap_drop(page) == 0, "and through the ring");
+    EXPECT(
+        hcall_fault(SYS_OP_SPACE_OPEN, 0, id[0], id[1], 0, 0, 0) == SYS_E_INVALID,
+        "an id alone through the fault slot");
+    EXPECT(
+        hcall_fault(SYS_OP_SPACE_OPEN, store, id[0], id[1], 1, 0, 0) == SYS_E_INVALID,
+        "a SPACE_OPEN with d set through the fault slot");
+    int64_t h5 = hcall_fault(SYS_OP_SPACE_OPEN, store, id[0], id[1], 0, 0, 0);
+    EXPECT(h5 > 0 && h5 != h4, "SPACE_OPEN by id under its owner through the fault slot");
+    EXPECT(
+        hcall_fault(SYS_OP_SPACE_MAP, (uint64_t)h5, 4, 1, IPA(&info), 0, (uint64_t)EXTENT(8))
+            == EXTENT(8),
+        "SPACE_MAP in the extent range through the fault slot");
+    EXPECT(
+        hcall_fault(SYS_OP_CAP_DROP, (uint64_t)h5, 0, 0, 0, 0, 0) == 0
+            && hcall_fault(SYS_OP_CAP_DROP, (uint64_t)h4, 0, 0, 0, 0, 0) == 0,
+        "Space capabilities dropped through the fault slot");
+    SAY("space: the extent range and the fault slot's two ops\n");
 
     /* A READ-only capability, as another cell would get it: a clone. */
     int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
