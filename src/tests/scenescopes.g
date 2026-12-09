@@ -22,6 +22,7 @@
 -- run: scenescopes: a picture after a picture in a picture, all under a group at a half that has none, was drawn as a picture, a quarter where its two boxes overlap and where they do not
 -- run: scenescopes: the picture of a group in a tile inside two rounded clips, and inside three, and of one there with round corners of its own, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one
 -- run: scenescopes: a rounded group at no opacity inside two rounded clips took none of the frame's targets, the group at a half after it was drawn from the first, and one such group in a rounded group's picture left that picture as its box drew it
+-- run: scenescopes: after eight pictures a rounded group at no opacity inside two rounded clips was a scope with none, which cut the pointer, and each of the eight was drawn from its own
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -474,7 +475,7 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 -- The frames the test shows, one after another: main draws each from
 -- one place, since what draws a frame is compiled into every place
 -- that calls it, and is large.
-const STEPS int = 24
+const STEPS int = 25
 
 -- How many pixels the run of steps 14 and 15 inked in the first.
 global inked int = 0
@@ -635,6 +636,19 @@ fn before step int = {
     assert put scene.Node { id = 12, parent = 8, kind = scene.Group, order = 1, w = 30, h = 30, radii = scene.round 2 }
     assert put scene.Node { id = 10, parent = 12, kind = scene.Group, w = 30, h = 30, radii = scene.round 4, flags = scene.NODE_OPACITY }
     assert put scene.Node { id = 11, parent = 10, kind = scene.Box, w = 30, h = 30, color = OPAQUE | BLUE }
+  } else if step == 24 then {
+    cleared ()
+    for id in 1..30 { let _ = store.delete 0 (u32 id) }
+    assert put scene.Node { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+    assert put scene.Node { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+    for q in 0..8 {
+      let g = u32 (3 + q * 3)
+      assert put scene.Node { id = g, parent = 2, kind = scene.Group, order = u32 q, x = f32 (4 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
+      assert put scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = WHITE }
+      assert put scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 3, w = 6, h = 6, color = WHITE }
+    }
+    assert put scene.Node { id = 27, parent = 2, kind = scene.Group, order = 8, x = 4, y = 30, w = 30, h = 30, radii = scene.round 10, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
+    assert put scene.Node { id = 28, parent = 27, kind = scene.Box, w = 30, h = 30, color = WHITE, flags = scene.NODE_INPUT }
   }
 }
 
@@ -735,6 +749,13 @@ fn after step int = {
     assert store.targets[0].w == 64 && store.targets[1].w == 64 && store.targets[2].w == 0
     assert alpha 19 19 == 0 && alpha 45 10 == 0.5 && alpha 55 10 == 0.5 && alpha 65 10 == 0.5 && pixel 95 19 == OPAQUE | RED && pixel 80 4 == 0 && pixel 81 19 == OPAQUE | RED
     print "scenescopes: a rounded group at no opacity inside two rounded clips took none of the frame's targets, the group at a half after it was drawn from the first, and one such group in a rounded group's picture left that picture as its box drew it\n"
+  } else if step == 24 then {
+    var used = 0
+    for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
+    assert frame.scopen == 9 && used == 8 && !frame.scopes[8].used && frame.scopes[8].forced && frame.targetbytes == 262144
+    for q in 0..8 { assert alpha (5 + q * 12) 7 == 0.5 && alpha (9 + q * 12) 7 == 0.5 }
+    assert alpha 19 45 == 0 && store.pick frame 5.5 31.5 (-1) < 0 && store.pick frame 19.5 45.5 (-1) >= 0
+    print "scenescopes: after eight pictures a rounded group at no opacity inside two rounded clips was a scope with none, which cut the pointer, and each of the eight was drawn from its own\n"
   } else {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
