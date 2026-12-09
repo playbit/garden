@@ -205,7 +205,7 @@ if [ -z "$sdk" ]; then
   for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
     [ -f "$made" ] || continue
     newer="$(find $SYSTEM_ASSETS -newer "$made" 2> /dev/null | head -n 1)"
-    [ -z "$newer" ] || die "$newer changed after make wrote $made: run make, the whole build, which checks that a constant holds the file's id and builds the catalog and the image again"
+    [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which checks that a constant holds the file's id and builds the catalog and the image again"
   done
 else
   # By itself. The tree and the directory are made whole paths before the
