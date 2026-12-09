@@ -230,10 +230,6 @@ fn delete s ref Session, file Token, request RequestId -> Result = result (call 
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
 
-fn writebyref s ref Session, file FileRef, expected Token -> Result = {
-  result (call s Request { op = LOOKUP, mode = WRITE, offset = file.file, filesystem = file.filesystem, expected = expected })
-}
-
 fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
 
 -- Reverse lookup pins the physical entries representing this blob within the
