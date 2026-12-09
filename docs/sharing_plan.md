@@ -57,7 +57,7 @@ the CLI to observe transfer counts and inspect pins.
 Home publishes the selected revision, copies its full hash and confirms a
 pasted hash before adding it. It can resume after sign-in, show progress
 and reopen an installed pin offline. The source owner verifies transferred
-objects and resource blobs before pinning the program. The Mac builds the
+objects and blobs before pinning the program. The Mac builds the
 pin with the compiler in Garden.app and starts it as a compositor client.
 [Home actions](home.md#share-a-function-and-play-a-pin) · [Transfer protocol](source-pack.md)
 

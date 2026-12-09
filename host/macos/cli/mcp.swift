@@ -21,7 +21,6 @@
 // instance's source graph and refuses every tool and argument that names a
 // file or a directory of the Mac (graphRefusal), so that an agent in a
 // thread reads and writes no file of the Mac's through it.
-import CryptoKit
 import Foundation
 
 let MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -42,7 +41,7 @@ var booted: Set<String> = [] // the instances this server booted: halted when it
 // of the instance's source graph at a ref or a session (garden_build's
 // where required), and what names a file or a directory of the Mac is
 // refused, whatever the harness allows: garden_src's import and export,
-// garden_input's file, garden_screenshot's save, and the tools that read
+// garden_blob, garden_input's file, garden_screenshot's save, and the tools that read
 // binaries from the Mac, garden_push, garden_load, garden_stage and
 // garden_boot (graphRefusal). It serves one instance, the one -n names
 // ("garden" without), and refuses a call that names another.
@@ -347,7 +346,7 @@ let tools: [Tool] = [
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
              + "with the instance's graph in place of a store file. args are the words after the operation, as garden src "
              + "takes them: " + sourceForms.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
-             + ". A where is a session, a ref or a commit's 64 digits. text supplies definitions for put and replace-all, or UTF-8 file contents for an editor save. "
+             + ". A where is a session, a ref or a commit's 64 digits. text supplies definitions for put and replace-all. "
              + sourceWrites + " "
              + (graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
                  : "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
@@ -361,8 +360,16 @@ let tools: [Tool] = [
          properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }.filter { !graphOnly || ($0 != "import" && $0 != "export") },
                                     "description": "the operation"],
                       "args": strings("the operation's words after it; a directory " + pathsAre),
-                      "text": prop("string", "definitions for put or replace-all, or UTF-8 file contents for save, save-file or save-intent")],
+                      "text": prop("string", "definitions for put or replace-all")],
          required: ["operation"], readOnly: false),
+    Tool(name: "garden_blob",
+         description: "A public blob of the instance, the bytes a blob constant names (docs/lang.md, \"Blobs\"). put keeps a file's "
+             + "bytes in the instance; the result is their Blob ID in base58, which the same bytes always give, to write as "
+             + "const NAME str = blob \"<id>\". read writes the bytes of the blob with that id to a file; the result is how many bytes.",
+         properties: ["operation": ["type": "string", "enum": ["put", "read"], "description": "the operation"],
+                      "path": prop("string", "the file put reads or read writes, " + pathsAre),
+                      "id": prop("string", "read's Blob ID, base58")],
+         required: ["operation", "path"], readOnly: false),
     Tool(name: "garden_threads",
          description: "The threads of Garden Home, the home's: each a conversation a person has in Home with an agent, which "
              + "you answer, kept by Home (docs/home.md 3). A line a thread: its number, its state (branch for 0, main, and 1, "
@@ -521,6 +528,8 @@ func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
             return "garden_src \(op) reads or writes a directory of the Mac, and \(why): read and change the source with the "
                 + "other operations, and build it at a where"
         }
+    case "garden_blob":
+        return "garden_blob reads or writes a file of the Mac, and \(why): name a blob by an id you were given"
     case "garden_input":
         if try a.string("file") != nil { return "garden_input's file is a file of the Mac, and \(why): give the events" }
     case "garden_screenshot":
@@ -761,8 +770,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // there, whose target is theirs. removeItem takes a link for itself,
     // its target left alone; a src.part a build cut short left goes first.
     try? FileManager.default.removeItem(atPath: part)
-    var tree = [UInt8]()
-    let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource, tree: { tree = $0 },
+    let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource,
                                   out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
         throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
@@ -782,7 +790,6 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
     let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
     guard let contents = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the binary just built") }
-    try bindExecutableResources(c, contents, at: pinned ? point : hashHex(tree[...]), name: name, installed: pinned)
     // the export's line names the directory it wrote, which is src now
     let exported = String(decoding: said, as: UTF8.self).split(separator: "\n")
         .map { $0.replacingOccurrences(of: "garden: " + part + " is", with: "garden: " + src + " is") }
@@ -790,28 +797,16 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
                        ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000, contents: [UInt8](contents))
 }
 
-// The SDK and run.sh both inspect the flat image before deciding it needs enrollment.
-func executableResourceManifest(_ image: Data) throws -> Data? {
+// Whether a flat image has a blob manifest (cell/assets.h), which init
+// supplies: run.sh and host/web/mkcpio.sh ask before choosing a boot with init.
+func executableHasBlobs(_ image: Data) throws -> Bool {
     try image.withUnsafeBytes { buffer in
         var manifest = cell_asset_manifest()
         guard cell_assets(buffer.bindMemory(to: UInt8.self).baseAddress, UInt64(buffer.count), &manifest) != 0 else {
-            throw Failure("invalid executable resource manifest")
+            throw Failure("invalid executable blob manifest")
         }
-        guard let slots = manifest.slots else { return nil }
-        let size = Int(manifest.count) * MemoryLayout<sys_asset_slot>.size + MemoryLayout<sys_asset_footer>.size
-        return Data(bytes: slots, count: size)
+        return manifest.slots != nil
     }
-}
-
-// Only the local SDK authorizes a binary against a checked source revision.
-private func bindExecutableResources(_ c: Connection, _ image: Data, at point: String, name: String, installed: Bool) throws {
-    guard let bytes = try executableResourceManifest(image) else { return }
-    let manifest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    guard point.utf8.count == 64 else { throw Failure("missing source tree for executable resources") }
-    let q = SourceRequest(kind: SOURCE_BIND_BINARY, flags: installed ? SOURCE_BIND_INSTALLED : 0, base: Array(SHA256.hash(data: image)), at: point, name: name, other: manifest)
-    var issue = [UInt8]()
-    let status = try sourceRequest(c, q, out: { _ in }, err: { issue += $0 })
-    guard status == 0 else { throw Failure("binding executable resources: " + String(decoding: issue, as: UTF8.self)) }
 }
 
 // The script with its words, as a child in the directory; said is its name in a failure.
@@ -1232,7 +1227,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "operation: one of " + sourceForms.map { $0.op }.joined(separator: ", "))
         }
         let text = try a.string("text")
-        if text != nil && !["put", "replace-all", "save", "save-file", "save-intent"].contains(op) { throw RPCError(-32602, "this operation does not accept text") }
+        if text != nil && op != "put" && op != "replace-all" { throw RPCError(-32602, "this operation does not accept text") }
         let words = try a.strings("args") ?? []
         let form = sourceForms.first { $0.op == op }?.words ?? ""
         // args are the words after the operation. A model often starts them
@@ -1264,6 +1259,20 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         }
         lines.append(status < 0 ? "status \(status): " + sourceRefusal(c, status) : "status \(status)")
         return ToolResult(lines: lines, structured: structured, isError: status == 2 || status < 0)
+    case "garden_blob":
+        // put: a file's bytes kept, their id; read: a blob's bytes into a file, their count.
+        guard let op = try a.string("operation"), op == "put" || op == "read" else { throw RPCError(-32602, "operation: put or read") }
+        guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file") }
+        if op == "put" {
+            if try a.string("id") != nil { throw RPCError(-32602, "id: read's, not put's") }
+            guard let data = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the file") }
+            let put = try blobPut(try connection(try a.instance), [UInt8](data))
+            return ToolResult(lines: ["\(put): \(data.count) bytes of \(path)"], structured: ["id": put, "bytes": data.count])
+        }
+        guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
+        let bytes = try blobRead(try connection(try a.instance), id)
+        guard FileManager.default.createFile(atPath: path, contents: Data(bytes)) else { throw Failure("\(path): cannot write the file") }
+        return ToolResult(lines: ["\(path): \(bytes.count) bytes of \(id)"], structured: ["bytes": bytes.count])
     case "garden_threads":
         let list = try threads(try connection(try a.instance))
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])

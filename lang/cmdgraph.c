@@ -55,7 +55,7 @@ static int usage(void) {
         "       lang graph store put session namespace [after name] < text\n"
         "       lang graph store replace-all session namespace < text\n"
         "       lang graph store delete session name | move session name name\n"
-        "       lang graph store place session name [after name] | import session dir [--source]\n"
+        "       lang graph store place session name [after name] | import session dir\n"
         "       lang graph store commit session message [author]\n"
         "       lang graph store merge ref where [session] | conflicts session\n"
         "       lang graph store show where name [columns] | list where [namespace] | find where "
@@ -107,10 +107,8 @@ static int operation(struct graph* g, int argc, char** argv) {
         return graph_move(g, argv[1], argv[2], argv[3]);
     } else if (strcmp(op, "place") == 0 && (argc == 3 || (argc == 5 && after))) {
         return graph_place(g, argv[1], argv[2], after ? argv[4] : NULL);
-    } else if (
-        strcmp(op, "import") == 0 && (argc == 3 || (argc == 4 && !strcmp(argv[3], "--source"))))
-    {
-        return mirror_import(g, argv[1], argv[2], argc == 4);
+    } else if (strcmp(op, "import") == 0 && argc == 3) {
+        return mirror_import(g, argv[1], argv[2]);
     } else if (strcmp(op, "commit") == 0 && (argc == 3 || argc == 4)) {
         return graph_commit(g, argv[1], argv[2], argc == 4 ? argv[3] : "");
     } else if (strcmp(op, "merge") == 0 && (argc == 3 || argc == 4)) {

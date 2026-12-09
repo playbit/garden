@@ -1,4 +1,4 @@
-/* tests/resource-start.py writes the registered target's key from its G interface. */
+/* tests/resource-start.py writes the target's key from its G interface. */
 #include "cell/cell.h"
 #include "target.h"
 

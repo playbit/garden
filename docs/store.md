@@ -783,11 +783,13 @@ change independently of this canonical descriptor in a later version.
 The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
-For a public export, both descriptor times are zero. The filesystem records
+For a public blob, both descriptor times are zero, so its Blob ID follows
+from the payload alone. A local put and a public export each record
 the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
 32-byte descriptor ID after verifying the blob. A private file with the
 same bytes supplies no public receipt. Source separately owns the program
 roots that select the retained public records.
+[Blob constants in G](file_system.md#blob-constants-in-g)
 
 ### Encrypted retained files (GRDNEBL1)
 
@@ -814,7 +816,7 @@ data. They are the plaintext offset, total size and chunk length.
 The reader verifies all chunks and the original file digest before it
 publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
 
-### Retained source resources
+### Retained revisions and save pins
 
 A read session can retain the verified descriptor it selected. In the
 filesystem cell's private records the key is SHA-256 of the following
@@ -825,7 +827,7 @@ the same live physical grant root. The root may carry an alias to a different
 file or a dangling alias. The descriptor and raw bytes are verified on retrieval.
 The append-only blob store keeps retained revisions across namespace edits.
 
-An editor that closes with `SYNC_SAVE` (5) asks for a request-owned pin.
+A writer that closes with `SYNC_SAVE` (5) asks for a request-owned pin.
 The filesystem writes a v7 resolver group tagged `GRDNFSP7`. Replay admits
 this tag only for a close that assigns the body alone. The authored result
 restores the nonzero 16-byte request ID, physical grant root, filesystem ID,
@@ -837,8 +839,8 @@ metadata layout with its body flag set and restore the same receipt and pin.
 
 The filesystem stores a pin's terminal state at SHA-256 of the 48 bytes
 `GRDNSRL1`, filesystem ID, little-endian grant root, and request ID.
-A missing marker holds the pin for the pending editor. The eight bytes
-`GRDNSCP1` transfer it to the source closure. `GRDNSRL1` releases it.
+A missing marker holds the pin for the pending request. The eight bytes
+`GRDNSCP1` mark the request completed and keep the pin. `GRDNSRL1` releases it.
 A release may precede a delayed close. These immutable markers are
 idempotent for the same outcome. A retained map checks every matching
 grant/file/descriptor proof so another pin can keep the same revision.
@@ -2017,82 +2019,21 @@ Root 1, a plain map:
 
 | key | value |
 |---|---|
-| `A`, grant root File ID (8 bytes), filesystem ID (16), SHA-256 of logical path (32), raw SHA-256 (32), byte length (8) | selected File ID (8) and immutable descriptor ID (32). Integers are little-endian. The local mirror session publishes this row with its working-tree update. |
-| `L` and the 32-byte executable SHA-256 | 1–128 consecutive 72-byte records in the executable's slot order. Each record holds a little-endian 64-bit byte length, the 32-byte raw SHA-256 and SHA-256 of the logical UTF-8 path. Local builds create the record once and can repeat only the same binding. A missing or malformed row refuses private resource lookup. |
-| `D`, SHA-256 of the fully qualified declaration name, path hash, raw digest, byte length, grant root and filesystem ID (widths as above) | the selected File ID and descriptor ID. This working-tree proof distinguishes declarations that use identical public bytes at a reused path. A declaration move transfers its proofs with the working tree, including when the grant is offline. An older declaration can use its existing `A` proof. |
-| `V` | private working-tree proof generation, a little-endian u64. It advances with proof writes and abort restoration. The absent initial value is zero. |
-| `U` and the same suffix as a `D` key | the original 40-byte proof, or zero bytes for absence, on the session's first change to that key. Commit drops the undo rows. A change to private proofs alone checkpoints them and returns the existing public commit. Abort restores the proofs with the session deletion. |
-| `E`, grant root File ID (8), filesystem ID (16), request ID (16) | the private editor intent or terminal receipt below |
 | `0x73` (`s`) and a session's name | the session entry below |
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed and bit 1 published |
-| `I` and a 32-byte program root | reachable asset roots for a resource-bearing pin, committed with `p`. Each of 1–128 records holds the little-endian u64 length and raw SHA-256, ordered by digest. Earlier local pins without this row use their existing private grant proofs or the public system catalog. |
 | `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
-
-An editor entry starts with `GRDNSAV1`, the session field (8 NUL-padded
-bytes, currently `mirror` on `main`), and one byte each for state (0 pending,
-1 completed, 2 abandoned), row count (0–128), mirror import (0 or 1),
-and mirror commit outcome (0 outstanding, 1 committed, 2 unchanged).
-A 32-byte editor input SHA-256 (zero for imports) precedes the 8-byte
-private proof generation at success. Seven 32-byte fields follow for the
-expected working root, proposed working root, original base commit,
-target base, merge parent, resulting working root, and accepted public
-commit. At successful rebind the target base and merge parent become the
-actual session lineage, including any intervening unrelated commit. Source
-records that commit in the session writer, or records the existing base
-for an unchanged import. A replay never commits the tree again.
-
-Each row holds a NUL-padded 592-byte declaration name, its prior 32-byte
-source identity (zero for absent), its 16-byte close ID, its 24-byte expected
-filesystem revision, and the prior and proposed proofs. Each proof is a 97-byte `A` key
-followed by its 40-byte value. An absent declaration or a prior non-resource
-has an all-zero prior proof. For a stock resource, source uses the scoped
-declaration proof, then the scoped path proof if the first is absent. If
-both are absent, it records an all-zero proof and keeps the prior public
-source identity.
-For a birth the proposed File ID is zero until receipt recovery. These
-fixed-width byte fields have no inter-field padding. Source verifies the
-receipt and writes the actual ID and descriptor into the declaration's
-private binding when publishing the session and success receipt. Once
-the pin handoff finishes, the terminal entry keeps only the header and
-sets its count to zero. A service restart under the same grant finishes
-terminal entries that still have rows. If membership recovery delays access
-to the grant, Source retries the scan between operations. If its filesystem
-session closes or times out, the pending scan requests the same configured
-grant from init. Source serves graph requests while waiting for the grant
-and each `COMPLETE_SAVE` or `RELEASE_SAVE` reply. It reads queued replies
-before expiring a request. A missing reply leaves the terminal entry on
-disk. After the ten-second deadline, later activity retries under the
-configured grant. Source reopens the entry after each acknowledgment and
-clears its rows after the last one.
-Duplicate handoffs use the original filesystem request IDs. An
-unchanged resource import records a completed request with no rows. Each
-file needing a new mirror binding acquires its request pin at the publishing
-close.
-
-```mermaid
-flowchart TD
-  G[Confirm the filesystem and grant] --> S{Terminal editor entry with rows?}
-  S -->|no| D[Finish the scan]
-  S -->|yes| Q[Send COMPLETE_SAVE or RELEASE_SAVE for one row]
-  Q -->|acknowledged| R[Reopen the entry by its full key]
-  R -->|another row| Q
-  R -->|last row acknowledged| C[Sync the outcome header with zero rows]
-  R -->|foreground retry already cleared it| S
-  C --> S
-  Q -->|session lost or reboot| G
-```
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
 program check permits the pin transaction to clear that root's pending
-entry and install its pin after the filesystem verifies each required asset. At most 16 distinct roots are pinned. Removing
-a root drops both flags, its asset roots and its pending inventory. Collection walks
+entry and install its pin after the filesystem verifies each required blob. At most 16 distinct roots are pinned. Removing
+a root drops both flags and its pending inventory. Collection walks
 all pins, protects every hash of the pending inventory, and deletes other
 cached objects in one local transaction. Its temporary `M` + hash marks
 exist only inside that transaction. [Source pack v2](source-pack.md)
@@ -2119,13 +2060,6 @@ whose bytes are not exactly one of the kinds below, with a count out of
 range, a name of no bytes or bytes after its end. A layout that changes
 takes a new kind byte. All integers are little-endian, but the replica
 id in a ref's key.
-
-**Resource definition v1.** Canonical text stores
-`resource NAME "path" = v1 "<raw-sha256>" <length>`, with 64 lowercase
-hex digits and a decimal byte length. The definition and its callers bind
-the raw bytes. File IDs, timestamps, descriptor IDs and filesystem grants
-are private to the working tree. Earlier definition encodings retain their
-original identities.
 
 **Source references.** New namespace definition entries contain a source
 hash. Kind 4 is a group of one or more definitions. Its body starts with a

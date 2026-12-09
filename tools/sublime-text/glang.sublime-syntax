@@ -69,7 +69,7 @@ contexts:
         - match: '$\n?'
           pop: 1
 
-  ## Definitions: fn, type, const, global, persist, resource
+  ## Definitions: fn, type, const, global, persist
 
   definitions:
     - match: '\braw{{wordend}}'
@@ -95,12 +95,6 @@ contexts:
         1: keyword.declaration.constant.glang
         2: entity.name.constant.glang
       push: global-def
-    # resource DAY "shaders/day.wgsl": no keyword, and a name anywhere else.
-    # What follows the name is scoped as an expression.
-    - match: '^(resource)\s+({{upper}})(?=\s*")'
-      captures:
-        1: keyword.declaration.constant.glang
-        2: entity.name.constant.glang
 
   # fn name a int, b int -> int = body
   # A parameter is a name and an optional type; parameters end at "->",
@@ -216,7 +210,7 @@ contexts:
     - match: ';'
       scope: punctuation.terminator.glang
       pop: 1
-    - match: '(?=\b(?:raw|fn|type|const|global|persist){{wordend}}|^resource\s+{{upper}}\s*")'
+    - match: '(?=\b(?:raw|fn|type|const|global|persist){{wordend}})'
       pop: 1
 
   enum-variant:
@@ -477,8 +471,7 @@ contexts:
   # A ";" never stands directly inside parentheses or brackets (one inside
   # a block there is the block's), and no definition begins there, so
   # either ends the unclosed group and what follows goes on being
-  # highlighted as what it is. A resource does not: it is no keyword, and
-  # a line of an expression may begin as one.
+  # highlighted as what it is.
   unclosed:
     - match: '(?=;)'
       pop: 1

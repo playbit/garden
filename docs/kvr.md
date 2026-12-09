@@ -486,7 +486,7 @@ End   03000000 00000000 0700000000000000
 #### Booting the packaged pair
 
 A desktop root with `gardenap=` and `replicator=` starts KVR as an
-ordinary cell. Init gives UDP to QUIC and grants the AP client its image resources. KVR's
+ordinary cell. Init gives UDP to QUIC and grants the AP client its blobs from the image catalog. KVR's
 boot message carries only the two RECV ends described above. In the packaged
 root, init gives the vault both owner SEND ends. Once signed in, the vault
 selects its account tree and tells AP its generation and logical store ID.

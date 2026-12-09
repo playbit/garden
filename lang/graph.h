@@ -87,25 +87,12 @@ typedef int (*graph_loader)(struct unit* u, void* arg);
  * wrong. */
 typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uint32_t len);
 
-/* The source owner supplies a working-tree grant for an authoring operation.
- * A stored definition needs only its public binding to check or hash. */
-typedef int (*graph_bind_asset)(
-    const char*           ref,
-    const char*           session,
-    const char*           name,
-    const char*           path,
-    struct asset_binding* binding);
-struct session;
 struct share_assets;
 struct graph {
-    graph_bind_asset bind_asset;
-    int (*transfer_assets)(struct checker*, const struct share_assets*, int publish);
-    int (*verify_local_assets)(struct checker*); /* Verify pins before a local installation. */
-    /* A staged import may publish its files once the canonical tree fits. */
-    int (*stage_assets)(struct graph*, struct session*, const uint8_t root[32]);
-    /* 0 clean, 1 private edits, -1 error or conflicting proposed head. */
-    int (*private_edits)(struct graph*, const struct session*, const uint8_t* next_root);
-    int (*save_assets)(struct graph*, int64_t writer, const struct session*);
+    /* Sharing moves the blobs of a closure, or checks this instance has them
+     * before a local installation (lang/share.c). */
+    int (*transfer_assets)(const struct share_assets*, int publish);
+    int (*verify_local_assets)(const struct share_assets*);
     struct kv*           s;   /* the embedder's, open */
     struct out*          out; /* the embedder's: what an operation answers */
     struct out*          err; /* and what is wrong, the compiler's diagnostics among it */
@@ -223,18 +210,18 @@ int graph_diff(struct graph* g, const char* a, const char* b);
  * scan of the head's tree writes first when it is not current
  * (docs/source.md 11; lang/index.c). */
 int graph_apps(struct graph* g, const char* ref);
+/* MIRROR is a tree an import can take back (lang/mirror_format.h); SOURCE
+ * is any tree, for a build. */
 enum graph_export_kind { GRAPH_EXPORT_MIRROR, GRAPH_EXPORT_SOURCE };
 /* Every namespace's file of the tree at where through file, and in base
- * the commit it is: a commit's own hash, a session's base, zero for none.
- * A mirror additionally requires a representable resource tree. */
+ * the commit it is: a commit's own hash, a session's base, zero for none. */
 int graph_export(
     struct graph*          g,
     const char*            where,
     enum graph_export_kind kind,
     graph_file_fn          file,
     void*                  arg,
-    uint8_t                base[32],
-    uint8_t                tree[32]);
+    uint8_t                base[32]);
 
 /* For the model test: the root namespace's hash at where, and the tree
  * read into g->m, its entries in their order. 0, or 2 said. */

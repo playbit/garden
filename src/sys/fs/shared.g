@@ -24,9 +24,6 @@ type Operation = rec
   reply wchan std.fs.Reply,
   assigned opt Assignment
 
--- Source-pack slot payloads occupy one mapped Memory object (docs/source-pack.md).
-const ASSET_MAX int = 4194304
-
 type Client = rec out opt wchan Operation
 
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
@@ -104,44 +101,55 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
   blobs.Unavailable
 }
 
+-- A public blob, by its Blob ID in q.digest. SHARE_PUT and SHARE_EXPORT keep
+-- the q.count bytes of q.memory, which must be that blob, and SHARE_EXPORT
+-- also uploads them. SHARE_FETCH gets a blob this instance lacks from the
+-- provider. SHARE_MAP maps one it has. The receipt marks a blob as public.
+-- A public blob is at most MAP_MAX bytes, what a map gives whole.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
-  if q.count < 0 || q.count > ASSET_MAX then return fs.Reply { status = fs.Invalid }
-  let digest = q.digest
-  let descriptor = fs.blobinfo q.count 0 0 digest
-  var pin = blobs.Pin { sha256 descriptor, descriptor }
+  let id = q.digest
   var key = arr 40 byte
   store key 0 (load u64 "GRDNSHR1" 0)
-  store key 8 pin.id
+  store key 8 id
   let receipt = sha256 key
   var value = arr 8 byte
   let found = recordread receipt 0 value
   let cached = found == 8 && blobs.same value "GRDNSHR1"
   if !cached && found != -66 then return fs.Reply { status = fs.Damaged }
-  if q.op == fs.SHARE_EXPORT then {
+  var pin = blobs.Pin { id = id }
+  if q.op == fs.SHARE_EXPORT || q.op == fs.SHARE_PUT then {
+    if q.count < 0 || q.count > MAP_MAX then return fs.Reply { status = fs.Invalid }
     if let mem = q.memory then {
       if let bytes = map mem then {
         if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
+        let descriptor = fs.blobinfo q.count 0 0 (sha256 bytes[0..q.count])
+        if !blobs.same (sha256 descriptor) id then return fs.Reply { status = fs.Invalid }
+        pin.descriptor = descriptor
         let saved = transfer.retain bytes[0..q.count] pin true
         if saved != blobs.Ok then return fs.Reply { status = status saved }
       } else return fs.Reply { status = fs.Full }
     } else return fs.Reply { status = fs.Invalid }
   } else if !cached then {
     if q.op != fs.SHARE_FETCH then return fs.Reply { status = fs.Missing }
-    print "fs: public asset cache miss " (hex pin.id) "\n"
+    print "fs: public blob cache miss " (hex id) "\n"
   }
-  if q.op == fs.SHARE_EXPORT || !cached then {
+  if q.op == fs.SHARE_EXPORT || q.op != fs.SHARE_PUT && !cached then {
     let exchanged = exchange (q.op == fs.SHARE_EXPORT) pin provider
     if exchanged != blobs.Ok then return fs.Reply { status = status exchanged }
   }
-  let checked = blobs.pin pin.id
+  let checked = blobs.pin id
   if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
-  if !blobs.same checked.pin.descriptor descriptor then return fs.Reply { status = fs.Damaged }
-  if q.op == fs.SHARE_MAP then return mapbytes 0 fs.FileInfo { blob = pin.id, descriptor = descriptor } 0 0
+  let descriptor = checked.pin.descriptor
+  let length = load int descriptor 8
+  var public = blobs.same descriptor[0..8] "GRDNBLB1" && length >= 0 && length <= MAP_MAX
+  for i in 16..32 { if descriptor[i] != 0 then public = false }
+  if !public then return fs.Reply { status = fs.Damaged }
+  if q.op == fs.SHARE_MAP then return mapbytes 0 fs.FileInfo { blob = id, descriptor = descriptor } 0 0
   if !cached then {
     let kept = assets.marker receipt "GRDNSHR1"
     if kept != fs.Ok then return fs.Reply { status = kept }
-    print "fs: verified public asset " q.count " bytes " (hex digest) "\n"
+    print "fs: verified public blob " length " bytes " (hex id) "\n"
   }
   fs.Reply { }
 }

@@ -13,13 +13,13 @@ struct share_entry {
     uint8_t  hash[32];
     uint32_t size;
 };
-/* Public locator: SHA-256 of the zero-time GRDNBLB1 descriptor for this identity. */
+/* A public blob's Blob ID: SHA-256 of its zero-time GRDNBLB1 descriptor. */
 struct share_asset {
-    uint64_t size;
-    uint8_t  digest[32];
+    uint8_t id[32];
 };
+/* The distinct blobs a closure's blob constants name, in bytewise order. */
 struct share_assets {
-    struct share_asset entries[RESOURCES_MAX];
+    struct share_asset entries[BLOBS_MAX];
     uint32_t           count;
 };
 struct share_inventory {

@@ -284,13 +284,13 @@ sequenceDiagram
     I->>S: SPACE_OPEN with System, store label, DEFAULT_STORE
     S->>S: Derive ID with the store salt
     S-->>I: Store handle
-    I->>S: CELL_START with both Space handles, struct size and optional resource Memory
-    S->>C: Move the Spaces and give the child READ on its resources
+    I->>S: CELL_START with both Space handles, struct size and optional blob Memory
+    S->>C: Move the Spaces and give the child READ on its blob Memory
     S-->>I: Slot and incarnation
 ```
 
 `struct sys_cell_start` is 328 bytes. Word `c` carries that size and
-word `d` the optional executable-resource Memory handle. The starter must
+word `d` the optional blob Memory handle. The starter must
 hold the sole capability, with READ and DUPLICATE and no writers. Admission
 checks the target slot’s budget. A successful start transfers the memory
 charge to that slot and grants the child READ. Failed starts preserve the grants. Bare development runs still use bootstrap selection.

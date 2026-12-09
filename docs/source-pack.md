@@ -10,16 +10,16 @@ test compares the fixture byte for byte.
 ```mermaid
 sequenceDiagram
     Recipient->>Provider: GET(id, root)
-    Provider->>Recipient: ASSETS batches for reachable resource bindings, if any
+    Provider->>Recipient: ASSETS batches for reachable Blob IDs, if any
     Provider->>Recipient: OFFER batches for the closure
     Recipient->>Provider: WANT bitmap for the whole inventory
     Provider->>Recipient: PACK selected records in inventory order
     Provider->>Recipient: END
     Recipient->>Recipient: Reconstruct closure and match both inventories
-    Recipient->>sys.fs: Retain each public asset by digest and length
+    Recipient->>sys.fs: Retain each public blob by its Blob ID
     sys.fs->>Blob provider: Fetch missing payloads
     sys.fs-->>Recipient: All payloads verified and durable
-    Recipient->>Recipient: Commit program pin and asset roots together
+    Recipient->>Recipient: Commit program pin
 ```
 
 All integers are unsigned little-endian. A frame is at most 4096 bytes,
@@ -38,18 +38,18 @@ mismatch through the next delimiter. Ignore replies for a superseded ID.
 | 4 PACK | A nonempty piece of the concatenation of selected records. Each record is encoded size u32 and that many bytes, including the kind. A frame boundary can occur anywhere. |
 | 5 END | Empty. Ends the selected records, including an empty selection. |
 | 6 REFUSED | Empty. The provider cannot offer this root. |
-| 7 ASSETS | 1–32 entries of byte length u64 and raw SHA-256 (32 bytes) |
+| 7 ASSETS | 1–32 entries of 32-byte Blob ID |
 
-ASSETS precedes the first OFFER. Send at most 128 distinct entries, strictly
-increasing by digest across frames. A closure without resources starts with
+ASSETS precedes the first OFFER. Send at most 120 distinct entries, strictly
+increasing bytewise across frames. A closure without blob constants starts with
 OFFER. The receiver derives both inventories from the closure at END and
-requires exact membership, including each asset's length, before asking
+requires exact membership before asking
 the filesystem to fetch anything. An empty REFUSED ends the attempt.
 
-The public blob locator is SHA-256 of the 64-byte filesystem descriptor:
+A Blob ID is the public blob locator, SHA-256 of the 64-byte filesystem descriptor:
 `GRDNBLB1`, the little-endian u64 length, sixteen zero bytes for the two
 timestamps and the raw SHA-256. The separate retained blob protocol carries
-payloads of 0 through 4 MiB each. Source packs carry neither payload bytes
+the payloads. Source packs carry neither payload bytes
 nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 [Blob descriptor](store.md#private-records-and-local-blobs) · [Sharing and retention](file_system.md#sharing-and-retention)
 
