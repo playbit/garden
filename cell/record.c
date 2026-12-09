@@ -351,6 +351,116 @@ static int64_t read_bytes(
     return reader.entry.size;
 }
 
+int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size) {
+    if (key_size != 32)
+        return SYS_E_INVALID;
+    record_recover();
+    struct record_entry entry;
+    int64_t             r = lookup_record(key, &entry);
+    if (r < 0)
+        return r;
+    int64_t h = cell_space_open(record_owner(), entry.id);
+    if (h < 0)
+        return h == SYS_E_INVALID ? KV_E_NOTFOUND : h;
+    /* The archive's own rights stay here: the receiver can map and send. */
+    r = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    cell_assert(cell_space_close(h) == 0);
+    if (r > 0)
+        *size = entry.size;
+    return r;
+}
+
+/* The most extents one mapped record has: each takes a slot at the least. */
+#define RECORD_MAP_EXTENTS (SYS_SPACE_SLOTS / RECORD_EXTENT_BLOCKS)
+
+static int64_t map_flat(int64_t space, int64_t size, const uint8_t** bytes) {
+    uint64_t blocks = ((uint64_t)size - 1) / SYS_BLOCK_SIZE + 1;
+    uint64_t va = cell_space_reserve(space, blocks);
+    if (!va)
+        return SYS_E_FULL;
+    struct sys_space_info info;
+    int64_t               r = cell_space_map_at(space, 0, blocks, va, &info);
+    if (r < 0)
+        return r;
+    if (info.blocks != blocks)
+        return KV_E_FORMAT;
+    *bytes = (const uint8_t*)(uintptr_t)va + RECORD_PREFIX;
+    return 0;
+}
+
+/* Extent id's first blocks at va, slots of a run reserved for the
+ * manifest's handle. *opened is the extent's handle once it is open,
+ * whatever follows: the caller closes it, and its slots with it. */
+static int64_t map_extent(
+    int64_t space, const uint64_t id[2], uint64_t va, uint64_t blocks, int64_t* opened) {
+    if (!id[0] && !id[1])
+        return KV_E_NOTFOUND; /* a hole has no space to map */
+    int64_t h = cell_space_open(space, id);
+    if (h < 0)
+        return h == SYS_E_INVALID ? KV_E_FORMAT : h;
+    *opened = h;
+    cell_space_hand(va, blocks, space, h);
+    struct sys_space_info info;
+    int64_t               r = cell_space_map_at(h, 0, blocks, va, &info);
+    if (r < 0)
+        return r;
+    return info.blocks == RECORD_EXTENT_BLOCKS ? 0 : KV_E_FORMAT;
+}
+
+/* The manifest is read through a snapshot of its block, which says
+ * SYS_E_IO where a live map would end the cell, and is let go of once
+ * every extent has its slots. size is the record's, positive. */
+static int64_t map_extents(int64_t space, int64_t size, const uint8_t** bytes) {
+    uint64_t body = (uint64_t)size - RECORD_PREFIX;
+    uint64_t blocks = (body - 1) / SYS_BLOCK_SIZE + 1;
+    uint64_t extents = (body - 1) / RECORD_EXTENT_SIZE + 1;
+    if (blocks > SYS_SPACE_SLOTS)
+        return SYS_E_FULL;
+    cell_assert(extents <= RECORD_MAP_EXTENTS && record_manifest_blocks(size) == 1);
+    struct record_window root = { .handle = space };
+    int64_t              r = record_block(&root, 0, 1);
+    if (r < 0)
+        return r;
+    const struct record_manifest* m = (const void*)root.data;
+    if (memcmp(m->magic, "GRDNEXT1", 8) || m->size != size)
+        return KV_E_FORMAT;
+    uint64_t va = cell_space_reserve(space, blocks);
+    if (!va)
+        return SYS_E_FULL;
+    int64_t  opened[RECORD_MAP_EXTENTS];
+    uint64_t count = 0;
+    for (uint64_t i = 0; i < extents && r == 0; i++) { /* Bound: RECORD_MAP_EXTENTS */
+        uint64_t first = i * RECORD_EXTENT_BLOCKS;
+        uint64_t n = blocks - first < RECORD_EXTENT_BLOCKS ? blocks - first : RECORD_EXTENT_BLOCKS;
+        opened[count] = 0;
+        r = map_extent(space, m->ids[i], va + first * SYS_BLOCK_SIZE, n, &opened[count]);
+        count += opened[count] != 0;
+    }
+    if (r < 0) {
+        for (uint64_t i = 0; i < count; i++) /* Bound: RECORD_MAP_EXTENTS */
+            cell_assert(cell_space_close(opened[i]) == 0);
+        return r;
+    }
+    cell_space_unmap(space); /* the manifest's block: every other slot is an extent's now */
+    *bytes = (const uint8_t*)(uintptr_t)va;
+    return 0;
+}
+
+int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes) {
+    if (space <= 0)
+        return SYS_E_INVALID;
+    int64_t r = SYS_E_BOUNDS;
+    if (size > RECORD_PREFIX && size <= RECORD_MAX)
+        r = map_flat(space, size, bytes);
+    else if (size < -RECORD_PREFIX && size >= -RECORD_LIMIT)
+        r = map_extents(space, -size, bytes);
+    if (r < 0) {
+        cell_assert(cell_space_close(space) == 0); /* and every slot still its own */
+        return r;
+    }
+    return (size < 0 ? -size : size) - RECORD_PREFIX;
+}
+
 int64_t cell_record_read(const uint8_t* key, int64_t k, int64_t off, uint8_t* dst, int64_t n) {
     return read_bytes(key, k, off, n, dst, NULL);
 }

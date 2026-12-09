@@ -889,7 +889,7 @@ sequenceDiagram
   tables from that label. `SYS_OP_CELL_START` takes the binary, both Space
   grants, the key, a printed name, boot and sync endpoints, flags and slot
   parameters in its 328-byte struct. The ring carries the struct size in
-  word `c` and the optional frozen blob Memory handle in `d`. The Space
+  word `c` and the optional blob catalog handle in `d`. The Space
   and endpoint grants move on success. A change of binary can therefore
   keep the same data. Init then sends the child
   its capabilities as boot messages. The compositor and the replicator

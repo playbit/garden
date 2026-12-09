@@ -32,10 +32,10 @@ _Static_assert(SYS_ASSETS_MAX == BLOBS_MAX, "a load request names a program's sl
  * one from the provider and MAP maps one the instance has. */
 enum { FSHARE_EXPORT = 35, FSHARE_FETCH = 36, FSHARE_MAP = 37, FSHARE_PUT = 38 };
 
-static struct system_assets catalog;
-static int64_t              asset_session, asset_updates;
-static uint64_t             retired_asset_session;
-static uint64_t             asset_renew_at;
+static struct cell_asset_catalog catalog;
+static int64_t                   asset_session, asset_updates;
+static uint64_t                  retired_asset_session;
+static uint64_t                  asset_renew_at;
 
 static void retire_asset_session(void) {
     if (asset_session) {
@@ -208,7 +208,7 @@ static int fs_exchange(
  * system's public blob, mapped read-only in the Memory *handle and checked
  * against the id. NULL when this instance has no such blob. */
 static const uint8_t* blob_bytes(const uint8_t id[32], uint64_t* length, int64_t* handle) {
-    const uint8_t* bytes = system_asset(&catalog, id, length);
+    const uint8_t* bytes = cell_asset(&catalog, id, length);
     if (bytes || !ensure_asset_session())
         return bytes;
     struct fs_message q = { .op = FSHARE_MAP };
@@ -275,7 +275,7 @@ static int export_public;
 static int export_asset(struct fs_message* q) {
     uint64_t       length;
     int64_t        mem = 0;
-    const uint8_t* bytes = system_asset(&catalog, q->data, &length);
+    const uint8_t* bytes = cell_asset(&catalog, q->data, &length);
     if (!bytes) {
         if (!export_public) {
             out_put(graph.err, "source: publishing these bytes requires --export-public\n");
@@ -309,8 +309,8 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
 }
 
 /* A started program's slots in one immutable Memory, as init checks it
- * (cell/system_assets.h, cell_assets_are): a length a slot, then the
- * slots' bytes in slot order. The child gets no filesystem channel. */
+ * (cell/system_assets.h, cell_assets_are): a catalog of the slots in slot
+ * order. The child gets no filesystem channel. */
 static int64_t load_resources(const uint8_t ids[][32], uint32_t count) {
     static const uint8_t* parts[BLOBS_MAX];
     static uint64_t       lengths[BLOBS_MAX];
@@ -330,7 +330,14 @@ static int64_t load_resources(const uint8_t ids[][32], uint32_t count) {
         uint8_t* dst = mem < 0 ? NULL : cell_mem_map(mem, NULL);
         result = mem < 0 ? mem : SYS_E_FULL;
         if (dst) {
-            memcpy(dst, lengths, cell_asset_table_size(count));
+            uint64_t entries = count;
+            memcpy(dst, CELL_ASSET_CATALOG_MAGIC, 8);
+            memcpy(dst + 8, &entries, 8);
+            for (uint32_t i = 0; i < count; i++) {
+                struct cell_asset_entry entry = { .length = lengths[i] };
+                memcpy(entry.blob, ids[i], 32);
+                memcpy(dst + 16 + i * sizeof entry, &entry, sizeof entry);
+            }
             dst += cell_asset_table_size(count);
             for (uint32_t i = 0; i < count; i++) {
                 memcpy(dst, parts[i], lengths[i]);
@@ -355,7 +362,7 @@ static int blob_put(const uint8_t* bytes, uint32_t n) {
     sha256(bytes, n, digest);
     cell_blob_id(n, digest, id);
     uint64_t length;
-    if (!system_asset(&catalog, id, &length)) {
+    if (!cell_asset(&catalog, id, &length)) {
         struct fs_message q = { .op = FSHARE_PUT };
         struct fs_result  r;
         memcpy(q.data, id, 32);

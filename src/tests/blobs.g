@@ -72,7 +72,23 @@ fn readlarge id std.fs.Digest -> bool = {
     off = off + n
   }
   print "blobs: multi-block read complete\n"
+  mapped id
   true
+}
+
+-- The same record in place: its two blocks in this cell's windows, with no
+-- copy, through the capability another cell would be sent.
+fn mapped id std.fs.Digest = {
+  let size, space = recordgrant id
+  assert size == sys.fs.blobs.HEADER + LARGE
+  let code, bytes = recordmap (try space) size
+  assert code == 0 && bytes.len == LARGE
+  for i in 0..LARGE / 4099 { assert bytes[i * 4099] == byte (i * 4099 % 251) }
+  assert bytes[LARGE - 1] == byte ((LARGE - 1) % 251)
+  let absent, nothing = recordgrant (sha256 "no such record")
+  assert absent == -66
+  if let _ = nothing then panic "a capability for an absent record"
+  print "blobs: multi-block map complete\n"
 }
 
 -- Exercise both sides of the first manifest block and an absent index
@@ -93,6 +109,55 @@ fn manifest created bool = {
   assert recordread key (boundary - 1) word == last + 1 && blobs.same word "ab"
   assert recordread key (last - 1) word == last + 1 && word[0] == 0 && word[1] == 122
   assert recordread key (boundary + 131072 * blobs.EXTENT) word == last + 1 && word[0] == 0 && word[1] == 0
+  let size, space = recordgrant key
+  assert size == -(last + 1)
+  let code, bytes = recordmap (try space) size
+  assert code == -5 && bytes.len == 0
+}
+
+-- An extent record whose second extent was never written. A map opens and
+-- places the first extent before it meets the hole, so every refusal has
+-- that extent's handle and its 8 windows to give back. A cell that kept
+-- them would have none of its 2,048 windows left by round 256.
+fn gapped created bool = {
+  use sys.fs.blobs
+  let key = sha256 "extent record with a hole"
+  let last = blobs.HEADER + 2 * blobs.EXTENT
+  if created then {
+    assert recordedit 0 blobs.HEADER "a" == 0
+    assert recordedit 0 last "z" == 0
+    assert recordadopt 0 (last + 1) == 0
+    assert recordfinish key >= 0
+  }
+  var first = arr 1 byte
+  assert recordread key blobs.HEADER first == last + 1 && first[0] == 97
+  for _ in 0..300 {
+    let size, space = recordgrant key
+    assert size == -(last + 1)
+    let code, bytes = recordmap (try space) size
+    assert code == -66 && bytes.len == 0
+  }
+}
+
+-- An extent record with blocks that were never written inside its two
+-- written extents. It maps, after gapped's refusals, and the blocks nothing
+-- wrote read as zeros.
+fn sparse created bool = {
+  use sys.fs.blobs
+  let key = sha256 "extent record with unwritten blocks"
+  let last = blobs.HEADER + blobs.EXTENT
+  if created then {
+    assert recordedit 0 blobs.HEADER "a" == 0
+    assert recordedit 0 last "z" == 0
+    assert recordadopt 0 (last + 1) == 0
+    assert recordfinish key >= 0
+  }
+  let size, space = recordgrant key
+  assert size == -(last + 1)
+  let code, bytes = recordmap (try space) size
+  assert code == 0 && bytes.len == blobs.EXTENT + 1
+  assert bytes[0] == 97 && bytes[blobs.EXTENT] == 122
+  assert bytes[1] == 0 && bytes[3 * 2097152] == 0 && bytes[blobs.EXTENT - 65] == 0
 }
 
 fn limits pinned ref sys.fs.blobs.Pin = {
@@ -225,6 +290,8 @@ fn main = {
   print "blobs: small read complete\n"
   if readlarge largeid then {
     manifest false
+    gapped false
+    sparse false
     let payload = digest "597af32dac9b55da5b5868e0b37323166adc37c2663028a33019efbfdf07c643"
     for attempt in 0..64 {
       let recovery = sha256 (fs.blobinfo 1 0 attempt (sha256 "!"))
@@ -238,6 +305,8 @@ fn main = {
     panic "missing post-exhaustion seal"
   }
   manifest true
+  gapped true
+  sparse true
   limits small.pin
   damage ()
   assert blobs.begin 3 == blobs.Ok

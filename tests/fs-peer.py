@@ -45,7 +45,6 @@ def inspect(disk):
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     if int(summary[1]) == 27:
         assert "retained and unavailable bodies, offline external alias verified" in log
-        assert "save receipt recovered without an editor pin" in log
         assert "duplicate, conflicting identity and missing dependency checked" in log
     return rows, int(summary[1])
 

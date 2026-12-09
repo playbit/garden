@@ -407,7 +407,10 @@ constant names a public blob, whose descriptor has both times zero, so
 the id follows from the bytes alone. `lang blob <file>` prints the id of a
 file's bytes without an instance, and `garden blob put <file>` stores the
 bytes in the instance and prints the same id. The source names no file,
-and the compiler never reads the bytes.
+and the compiler never reads the bytes. `make` does read the files of the
+image's catalog that are in `src/` (the Makefile's `SYSTEM_ASSETS`), and
+stops when no blob constant in `src/` has the id of one, since init would
+refuse each program that names the file's older id.
 
 **Value.** A blob constant is a `str`, a read-only `slice byte`, wherever
 its name is used: index it, slice it, take its `len`, loop over it, pass
@@ -421,15 +424,20 @@ of a record constant.
 program reaches in bytewise order, one slot each. Two constants of one
 blob share its slot. `lang assets src <program>` prints each slot's number
 and id. The executable records each slot's id. At start init supplies one
-read-only Memory object. It begins with a length for each slot, eight
-bytes little-endian, and holds the slots' bytes after them in slot order.
-Init checks every slot's bytes against its id. The runtime lends each
-slot as a slice before any global initializer runs. A writable mapping
-ends the cell with `SYS_E_RIGHTS` and one shorter than its lengths say
-with `SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and
-a same-binary spawn inherits its parent's. Init gets the bytes from the
-system image's public catalog, the Makefile's `SYSTEM_ASSETS`, or from the
-source service, which maps them from the file system's public blobs.
+read-only Memory object, a blob catalog: a count, a length and an id for
+each entry, then the entries' bytes
+([layout](source-build.md#executables-with-blob-constants)). When the
+system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
+slot, the program maps that catalog itself. It is copied for no program
+and charged to none, and the program can read all of it: every blob in it
+is public. Otherwise the source service makes a catalog of the
+program's slots from the image's catalog and the file system's public
+blobs, and init checks every entry's bytes against its id. The runtime
+finds each slot in the catalog by its id and lends it as a slice before
+any global initializer runs. A writable mapping ends the cell with
+`SYS_E_RIGHTS`, and a malformed catalog or one that lacks a slot with
+`SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
+same-binary spawn inherits its parent's.
 [Executable blobs](file_system.md#blob-constants-in-g)
 
 ```mermaid
@@ -447,7 +455,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
-| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system maps whole. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
+| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
 
 ### Zero values
 
@@ -911,6 +919,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordhashstep slot key off size state` | `int` | Hash up to 2 MiB of the range per call. Use a private edit slot and empty key, or slot −1 and a retained key. Start with 40 zero bytes and keep the source and range fixed between calls. Returns cumulative bytes hashed or a negative error. At completion the first 32 state bytes hold the digest. |
 | `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
+| `recordgrant key` | `int, opt cap Space` | A capability to the Space of the retained record with the 32-byte key, for another cell to map: READ and TRANSFER alone. With it, the record's size, negative for a record kept as extents. With `None`, a negative space/KV error. |
+| `recordmap space size` | `int, str` | Map the record that `space` names, as `recordgrant` gave it with `size`: its bytes from byte 64 on, read-only, each 2 MiB block loaded at its first read and shared with every cell that maps it. Nothing is copied. The call consumes the capability and the bytes stay mapped until the cell ends. Zero and the bytes, or a negative error and none: no run of free windows that long or no object left for an extent, a record with an extent never written, or a Space that is not the record `size` says. Reading a block the store cannot verify ends the cell. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
 | `std.atomic.load T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |

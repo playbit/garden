@@ -49,6 +49,13 @@ once. The last frame the display showed at each is the one that counts:
 its SHA-256 as sv prints it. The frames of the two boots must hash the
 same, one for one, and no two scales the same. With --out the first
 boot's frames are copied there as PNGs, a pixel of the display a pixel.
+
+A while with no frame is not rest: a host that holds the instance up
+that long looks the same in the middle of a motion, or before the
+gallery has answered a click. So the instance is asked (rest): the
+pointer is sent to where it is, and at rest the compositor draws for it
+one frame, the one it drew last, and shows it, while the gallery's cell
+waits for a message and takes no turn.
 """
 import argparse
 import re
@@ -67,12 +74,22 @@ META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
 SCALES = ["0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0"]
-EXITS = re.compile(r"^cell \d+: [^,\n]*ui_gallery[^,\n]*, \w+, (\d+) exits", re.M)
 FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 SCALE = re.compile(r"compositor: the scale is ([0-9.]+): the display is (\d+)x(\d+)")
+GALLERY = re.compile(r"^cell \d+: [^,\n]*ui_gallery[^,\n]*, (\w+), (\d+) exits", re.M)
+# The inspector's tree begins with the frame the display shows, by the number sv prints it with, and the header says
+# which buttons were held when it was composited.
+ONSCREEN = re.compile(r"frame (\d+): ")
+HELD = re.compile(r"frame \d+: [^\n]*; buttons [1-9]")
+# The least the Display shows no frame for before it is asked whether it rests, and after its answer, in seconds.
+QUIET = 0.25
+# Where each instance's pointer was last sent: the event that sent it there.
+POINTER = {}
 
 
 def garden(*args, check=True):
+    if args[0] == "input":
+        POINTER.update({args[2]: event for event in args[3:] if event.startswith("move ")})
     done = subprocess.run([GARDEN, *args], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if check and done.returncode != 0:
         sys.exit(f"ui-gallery: garden {' '.join(args)}: {done.stdout}{done.stderr}")
@@ -99,19 +116,67 @@ def settle(name, want, seconds=20.0):
     sys.exit(f"ui-gallery: the display did not come to rest with {want!r} on the console:\n{console(name)[-2000:]}")
 
 
-def rest(name, before, seconds=20.0):
-    """Wait until the Display has shown a frame past `before` and then none for half a second."""
-    deadline = time.monotonic() + seconds
-    last, since = -1, time.monotonic()
+def quiet(name, before, deadline, refused=""):
+    """Wait until the Display has shown a frame past `before` and then none for QUIET: the console then.
+
+    Nor for twice as long as a frame was waited for here, if that is longer: a display that is slow to draw is as
+    slow to rest, and the frame it has begun is not to be taken for none. At the deadline the test ends, and says
+    `refused`: why the display was not taken to rest at the question before the one this wait is for.
+    """
+    last, since, slowest = -1, time.monotonic(), 0.0
     while time.monotonic() < deadline:
         text = console(name)
         frames = len(FRAME.findall(text))
+        now = time.monotonic()
         if frames != last:
-            last, since = frames, time.monotonic()
-        elif frames > before and time.monotonic() - since > 0.5:
+            if last >= 0:
+                slowest = max(slowest, now - since)
+            last, since = frames, now
+        elif frames > before and now - since > max(QUIET, 2 * slowest):
             return text
         time.sleep(0.05)
-    sys.exit(f"ui-gallery: the display did not draw and come to rest:\n{console(name)[-2000:]}")
+    sys.exit(f"ui-gallery: the display did not draw and come to rest{refused}:\n{console(name)[-2000:]}")
+
+
+def gallery(name):
+    """The gallery's cell as sv has it: its state, and how often it has left for sv, at least once a turn it takes."""
+    found = GALLERY.search(garden("cells", "-n", name).stdout)
+    return found.groups() if found else None
+
+
+def rest(name, before, seconds=20.0):
+    """Wait until the Display has shown a frame past `before` and rests: the console then, its last frame the one it rests at.
+
+    No frame for a while is where to ask, not the answer: an instance its host holds up that long shows none
+    either, in the middle of a motion or before the gallery has answered a click. The pointer is sent to where it
+    is, for which the compositor draws a frame and the gallery has nothing to do, no press of its pages watching
+    the pointer. The display rests when that was one frame, the same as the one before it; the display shows it,
+    which is when the compositor tells each program of the frame it is owed; and the gallery's cell waits for a
+    message and has taken no turn since before the question. A motion under way draws another frame. A click not
+    answered has the cell runnable, or brings it a turn. A frame sv is still writing out is not on the display, and
+    the gallery has not heard of it. Then the display is waited for and asked again, until the deadline, where the
+    test says which of these it was at the question before.
+    """
+    deadline = time.monotonic() + seconds
+    text = quiet(name, before, deadline)
+    refused = ""
+    while True:
+        shown = FRAME.findall(text)
+        was = gallery(name)
+        garden("input", "-n", name, POINTER[name])
+        text = quiet(name, len(shown), deadline, refused)
+        again = FRAME.findall(text)
+        if len(again) != len(shown) + 1 or again[-1][3] != shown[-1][3]:
+            refused = f": at the question before, the frames it drew were {len(again) - len(shown)}, the last {again[-1][3]} after {shown[-1][3]}"
+            continue
+        onscreen = ONSCREEN.match(garden("tree", "-n", name).stdout)[1]
+        if onscreen != again[-1][0]:
+            refused = f": at the question before, it drew frame {again[-1][0]} and showed frame {onscreen}"
+            continue
+        now = gallery(name)
+        if was is not None and was[0] == "waiting" and now == was:
+            return text
+        refused = f": at the question before, the gallery's cell (its state, its exits) was {was} before it and {now} after, not waiting with no turn taken"
 
 
 def point(name, label, click):
@@ -263,10 +328,10 @@ def menus(name, said, width):
 def exits(name):
     """How often the gallery's cell has left for sv, which it does at least once a turn it takes."""
     cells = garden("cells", "-n", name).stdout
-    found = EXITS.search(cells)
+    found = GALLERY.search(cells)
     if found is None:
         sys.exit(f"ui-gallery: FAILED: the gallery's cell is not among the cells:\n{cells}")
-    return int(found[1])
+    return int(found[2])
 
 
 def boot(out):
@@ -292,7 +357,16 @@ def boot(out):
                 rail, (x, y, w, h) = bars(name)[-2:]
                 was = scrolled(name)
                 garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2)}", "down left")
-                text = rest(name, len(FRAME.findall(text)))
+                # Not asked whether it rests: a move of the pointer that holds the thumb is a drag, to where the pointer
+                # is too, and brings the list to where the thumb is, a whole pixel of its rail. The display is waited
+                # for until the frame it shows has the button held: one composited after the press.
+                deadline = time.monotonic() + 20.0
+                text = quiet(name, len(FRAME.findall(text)), deadline)
+                while HELD.match(garden("tree", "-n", name).stdout) is None:
+                    if time.monotonic() > deadline:
+                        sys.exit(f"ui-gallery: FAILED: no frame on the display has the button held after a press on the thumb:\n{console(name)[-2000:]}")
+                    time.sleep(0.05)
+                    text = console(name)
                 if scrolled(name) != was:
                     sys.exit(f"ui-gallery: FAILED: a press on the thumb scrolled the list from {was} to {scrolled(name)}")
                 garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2) + label}")
@@ -352,7 +426,7 @@ def boot(out):
             deadline = time.monotonic() + 10
             while len(SCALE.findall(console(name))) == before and time.monotonic() < deadline:
                 time.sleep(0.05)
-            text = settle(name, "compositor: the scale is")
+            text = rest(name, len(FRAME.findall(text)))
             scale = SCALE.findall(text)[-1][0]
             number, w, h, digest = FRAME.findall(text)[-1]
             shown.append((scale, digest))

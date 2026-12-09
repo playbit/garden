@@ -46,10 +46,8 @@ fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   use std.fs sys.fs.blobs
   let initial = fsclient.save s "Drafts" "first" 1
   let old = reader s "Drafts"
-  var mapping = fs.mapping s old.file
-  let pinnedmemory = mapping.memory
-  let memory = try pinnedmemory
-  let bytes = try map memory
+  let mapped, _, bytes = fs.mapping s old.file
+  assert mapped == fs.Ok
   let report = fsclient.save s "Drafts/report" "report" 2
   let notes = fsclient.save s "Drafts/old-notes" "notes" 3
   let log = fsclient.save s "Drafts/old-notes/log" "log" 30
@@ -84,7 +82,7 @@ fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   listed s newchildren "report" report
   end s newchildren
   fsclient.reads s old.file "first"
-  assert blobs.same bytes[0..5] "first"
+  assert blobs.same bytes "first"
   let reporthandle = reader s "Archive/Filed/report"
   let saved = fs.move s reporthandle root "report" 0 (fsclient.id 7)
   assert saved.status == fs.Ok && samebody saved.info report

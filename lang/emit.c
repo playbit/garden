@@ -1621,6 +1621,7 @@ static void emit_prologue(struct emitter* em) {
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "#include \"cell/obj.h\"\n"
+        "#include \"cell/assets.h\"\n"
         "#include \"lib/sha256.h\"\n"
         "\n"
         "#define G_FAIL(msg) \\\n"
@@ -1778,8 +1779,8 @@ static void emit_prologue(struct emitter* em) {
 
 /* The blob slots (lang.md 2, "Blobs"): the manifest the image carries, an id
  * a slot, and the slices lent before any global's initializer. The Memory
- * init supplies starts with a length a slot, eight bytes each, and holds
- * the slots' bytes after them in order (cell/sys.h, sys_asset_slot). */
+ * init supplies is a blob catalog (cell/assets.h), the image's or one of
+ * the program's slots, in which each slot is found by its id. */
 static void emit_assets(struct emitter* em) {
     uint32_t count = em->blob_count;
     if (!count)
@@ -1798,20 +1799,23 @@ static void emit_assets(struct emitter* em) {
     }
     ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0}};\n", count);
     eline(em, "struct sys_mem_info asset_info;");
+    eline(em, "struct cell_asset_catalog asset_catalog;");
     eline(em, "const uint8_t* asset_bytes = cell_mem_map(boot->assets, &asset_info);");
     eline(
         em, "if (!asset_bytes || (asset_info.rights & SYS_RIGHT_WRITE)) cell_exit(SYS_E_RIGHTS);");
-    eline(em, "if (asset_info.size < %uu) cell_exit(SYS_E_BOUNDS);", count * 8);
-    eline(em, "uint64_t asset_offset = %uu, asset_length;", count * 8);
+    eline(
+        em,
+        "if (!cell_asset_catalog_read(&asset_catalog, asset_bytes, asset_info.size)) "
+        "cell_exit(SYS_E_BOUNDS);");
+    eline(em, "uint64_t asset_length;");
     for (uint32_t i = 0; i < count; i++) {
         ebuf_printf(&em->decls, "static struct g_slice g_blob_%u;\n", i);
-        eline(em, "__builtin_memcpy(&asset_length, asset_bytes + %uu, 8);", i * 8);
-        eline(em, "if (asset_length > asset_info.size - asset_offset) cell_exit(SYS_E_BOUNDS);");
         eline(
-            em, "g_blob_%u = g_slice_lend(asset_bytes + asset_offset, (int64_t)asset_length);", i);
-        // Last offset has no later reader.
-        if (i + 1 < count)
-            eline(em, "asset_offset += asset_length;");
+            em,
+            "asset_bytes = cell_asset(&asset_catalog, g_manifest.slots[%u].blob, &asset_length);",
+            i);
+        eline(em, "if (!asset_bytes) cell_exit(SYS_E_BOUNDS);");
+        eline(em, "g_blob_%u = g_slice_lend(asset_bytes, (int64_t)asset_length);", i);
     }
 }
 

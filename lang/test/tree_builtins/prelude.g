@@ -50,6 +50,8 @@ fn recordhash key str, off int, size int -> int, arr 32 byte
 fn recordhashstep slot int, key str, off int, size int, state view byte -> int
 fn recordfinish key str -> int
 fn recordpublish key str -> int
+fn recordgrant key str -> int, opt cap Space
+fn recordmap space cap Space, size int -> int, str
 fn sha256 bytes str -> arr 32 byte
 fn send ch wchan T, v T -> bool
 fn recv ch rchan T -> opt T

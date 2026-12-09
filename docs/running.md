@@ -64,7 +64,10 @@ Run `gmake test-lang-docs` locally to check the G examples in
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build.
+one-app builds even if another app prevents a full build. After a file of
+the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
+`tools/build-app.sh` refuses until a full `gmake` has checked that a
+constant in `src/` holds its id and built the image again.
 
 ```sh
 tools/build-app.sh tests/hello.c       # _build/tests/hello.bin
@@ -654,13 +657,27 @@ the private archive. With `fsclient=`, init hands just that cell a root
 endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
 Blob ID and grants the client a map-only session. A root holder can also
 delegate such a session with `std.fs.pin`. Both `session` and `pin` return an
-admission status and an optional session. A pin verifies its selected body
+admission status and an optional session. A pin checks its blob's descriptor
 before admission. A session has one owner. Lend the same session by reference
 or move it to the next owner. Obtain a fresh session for an independent
 caller. An overlapping call returns `Busy`. A send or receive with uncertain
 delivery retires that session and releases its handles. Reconnect through the
 root and use `recover` for a close, move, copy or delete whose reply was lost. A payload-only caller
 can obtain a fresh grant from its issuer.
+
+`tests.fsmap` times two cells that each pin and map one 36,174,296-byte
+file whole and read 256 KiB of it. A disk's first boot writes the file and
+ends. Each later boot prints the time of every step.
+
+```sh
+truncate -s 1G _build/fsmap.img
+words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fsmap.g.bin /apps/init.bin"
+boot="console=hvc0 driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fsmap.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fsmap.img
+```
+
+[Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
 
 Provision disjoint File ID ranges for each writable replica of one filesystem.
 Keep its allocation ledger on the host outside guest disks, backups used for
@@ -693,10 +710,9 @@ The backlink guest compares a root query with queries from two subtree
 sessions. It keeps a reverse iterator open across rename, content replacement
 and alias detach, removes an alias through recursive deletion, and checks
 the same visible memberships on a second boot of the disk.
-A separate disk starts with all six legacy layouts and a scoped `GRDNFSP1`
-save. The guest checks a scoped replacement, move, type and copy, writes a
-pinned v7 replacement of the v1 file, then reopens the mixed archive and
-verifies both save receipts under their respective grants.
+A separate disk starts with all six legacy layouts. The guest checks a
+scoped replacement, move, type and copy, writes a v7 replacement of the v1
+file, then reopens the mixed archive and verifies its receipt.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.
@@ -762,16 +778,19 @@ publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
 extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
-An empty writer also accepts a whole-body Memory gift at close. Whole-body
-close and map retain their 536,870,848-byte limit. A larger mapping
-returns `Full` and the reader can request ranges on the same pin. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+An empty writer also accepts a whole-body Memory gift at close, of at
+most 536,870,848 bytes. A whole-body map answers `Full` for a body longer
+than the cell's free windows, where the reader can request ranges on the
+same pin, and when the cell or the filesystem has
+[no object left for it](file_system.md#mapping-a-whole-body). A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
 mutations under the same grant root. Reconnect under that root to recover
 the exact saved revision. The service selects the receipt namespace from
-the granted File ID when admitting the session. A read-only mapping contains
-zero padding to a page boundary. Its descriptor supplies the logical byte length.
+the granted File ID when admitting the session. A range's Memory contains
+zero padding to a page boundary, and its reply supplies the byte count. A
+whole-body mapping has the body's exact length.
 
 ### Multi-extent local blobs
 
@@ -1102,24 +1121,22 @@ python3 -B tests/fs-epochs.py
 python3 -B tests/vault-membership.py
 ```
 
-The vault membership fixture boots one disposable disk six times with
+The vault membership fixture boots one disposable disk five times with
 2,112 MiB for the vault and its mounted test child.
 The first boot opens a file, writes and closes it through a writer session,
 retries the close and reads the result before persisting a signed rotation.
 The second recovers the rotation to reader and opens the original encrypted
 writer group with the previous epoch key. The reader recovers its withdrawn
-save and verifies its pinned descriptor. Releasing the pin still requires
-write access. The third boot replaces both device keys and receives fresh
+save and its descriptor. The third boot replaces both device keys and receives fresh
 wraps for the earlier epochs. The fourth applies a removal notice as a
 continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
 eight private session slots and leaves one root handle open in each. Sign-out
 closes every idle reply channel. After sign-in to the same account, a fresh
-session opens and reads all sixteen available file handles. On the sixth boot,
-Source attaches before sign-in and acquires its configured subtree on the same
-channel after sign-in. It stays idle across sign-out and sign-in to the same
-account. The old session reports `Stale`, and a fresh session recovers the grant.
+session opens and reads all sixteen available file handles. Last, the vault
+fills every ordinary row within each program's quota, and the filesystem
+still uses every row reserved for it.
 
 Two more boots use a fresh disk and a signed close that lists a child before
 its parent. With only the child available, the archive makes no progress.
@@ -1161,10 +1178,12 @@ A move that carries different bytes under B1's body stamp is refused when
 its assigning statement is present. If B1 arrives after the successor close
 has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
-In both delivery orders a Source session opens while waiting and queries its
-File ID 2 grant again on the same channel after the missing member arrives.
-Its first private write returns `Conflict` while the close waits. A damaged
-close also conflicts with a private write.
+In both delivery orders a root session opens while the close waits. Its
+private write returns `Conflict` and it stays open while the missing member
+arrives. On that channel File ID 2 then opens when the close completes.
+When the close is damaged, a lookup answers `Damaged` and a write still
+returns `Conflict`. A File ID 2 grant
+attached after the member arrives is admitted, or refused with `Damaged`.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
 

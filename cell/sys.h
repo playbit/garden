@@ -785,8 +785,9 @@
                                   /* refuses them all with SYS_E_INVALID.       */
 #define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
                                   /* c = sizeof(struct sys_cell_start), d =     */
-                                  /* optional frozen resource Memory (READ and  */
-                                  /* DUPLICATE), e = 0 or SYS_START_CHECK_IMAGE, */
+                                  /* optional blob catalog (READ on the image's, */
+                                  /* else READ and DUPLICATE on a frozen Memory), */
+                                  /* e = 0 or SYS_START_CHECK_IMAGE,            */
                                   /* f = 0. The child gets READ                 */
                                   /* and the starter keeps the handle. A cell   */
                                   /* in its slot, or the lowest free one, runs  */
@@ -992,15 +993,16 @@
 
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
- * frozen blob Memory and d = 0, bind it once for named spawns.
- * Its single allocation is charged to the catalog owner for the boot.
+ * blob catalog as CELL_START takes one and d = 0, bind it once for named
+ * spawns. A frozen Memory's single allocation is charged to the catalog
+ * owner for the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * SPAWN_PROG returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
 /* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
  * a private reply endpoint. Its single int64 is zero on publication.
  * PUBLISH(a=init System WRITE, b=frozen image, c=byte size, d=identity IPA,
- * e=frozen verified assets or zero) returns the immutable catalog index. */
+ * e=verified blob catalog or zero) returns the immutable catalog index. */
 #define SYS_OP_PROGRAM_RESOLVE   40
 #define SYS_OP_PROGRAM_PUBLISH   41
 #define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
@@ -1418,8 +1420,8 @@ struct sys_boot_info {
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
-    uint64_t assets;      /* read-only Memory of the blob slots, or zero: a u64 length */
-                          /* a slot, then the slots' bytes in order               */
+    uint64_t assets;      /* read-only Memory of a blob catalog that holds the     */
+                          /* program's slots, or zero (cell/assets.h)             */
     uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 
@@ -1661,8 +1663,9 @@ struct sys_boot_slot {
     #define SYS_START_CHECK_IMAGE 1
     /* Only booted init marks a service envelope. Its actual start installs just RECV. */
     #define SYS_CELL_GRANTS 32
-/* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
- * After admission the allocation is charged to the new slot. */
+/* A nonzero CELL_START d is the image's blob catalog, which is sv's and
+ * charged to no slot, or the sole capability to frozen startup Memory, whose
+ * allocation is charged to the new slot after admission. */
 struct sys_cell_start {     /* 328 bytes */
     uint64_t binary;        /* a Memory handle, READ, holding the binary */
     uint64_t size;          /* its bytes */

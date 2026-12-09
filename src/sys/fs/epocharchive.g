@@ -37,11 +37,9 @@ global candidate Candidate
 global approvedroot int
 
 -- Local receipt suffix. Remote evidence always has an all-zero suffix.
-type Receipt = rec
-  grant int,
-  file int,
-  request std.fs.RequestId,
-  pin u64
+const RECEIPT int = 32
+
+type Receipt = rec grant int, file int, request std.fs.RequestId
 
 fn active -> bool = records.len != 0
 
@@ -274,12 +272,12 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
       saved.info = tree.infoat node history.len
     } else if saved.op == fs.COPY then {
       let facts = publication.facts[s.start..s.start + s.count]
-      if saved.savepin || !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered stagedrows saved.grant file then return fs.Damaged
+      if !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered stagedrows saved.grant file then return fs.Damaged
     } else {
       var subject = false
       for i in s.start..s.start + s.count {
         let f = ref publication.facts[i]
-        if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+        if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) then subject = true
       }
       if !subject || !publication.covered stagedrows saved.grant file then return fs.Damaged
     }
@@ -290,7 +288,7 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
 
 fn install saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
-  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
+  let local = Receipt { saved.grant, saved.info.file, saved.request }
   if writing then {
     let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync) saved.op
     if stored != fs.Ok then return stored
@@ -348,18 +346,18 @@ fn replay k std.fs.Digest, size int, op int -> std.fs.Status = {
   use std.fs
   let prefix = if op != 0 then 8 else 0
   let extent = size - prefix
-  if extent < 136 || extent > epochwire.BYTES + 40 then return fs.Damaged
+  if extent < 128 || extent > epochwire.BYTES + RECEIPT then return fs.Damaged
   var bytes = buffer byte
   for _ in 0..extent { push bytes 0 }
   let read = archive.readexact k prefix bytes size
   if read != fs.Ok then return read
-  let end = extent - 40
+  let end = extent - RECEIPT
   let local = try decode Receipt bytes[end..extent]
-  if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..extent] (arr 40 byte) then return fs.Damaged
-  if op != 0 && (local.grant <= 0 || local.pin != 0 || load u64 bytes 24 != 2) then return fs.Damaged
-  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1, op = op }
+  if local.grant == 0 && !blobs.same bytes[end..extent] (arr RECEIPT byte) then return fs.Damaged
+  if op != 0 && (local.grant <= 0 || load u64 bytes 24 != 2) then return fs.Damaged
+  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, op = op }
   if load u64 bytes 24 == 3 then {
-    if local.pin != 0 || end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
+    if end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
     saved.info.revision = try decode fs.Token bytes[96..120]
     return acknowledge saved false
   }
@@ -371,7 +369,7 @@ fn replay k std.fs.Digest, size int, op int -> std.fs.Status = {
 -- at this position, before any subsequent withdrawal or replacement.
 fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
-  if !membership.journal.current.pinned || !active () || fence != fs.Ok || saved.savepin || saved.grant < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
+  if !membership.journal.current.pinned || !active () || fence != fs.Ok || saved.grant < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
   let node = tree.byid saved.info.file
   if node < 0 || !publication.covered publication.rows saved.grant saved.info.file then return fs.Damaged
   let prior = tree.infoat node history.len
@@ -380,7 +378,7 @@ fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
   if writing then {
     var bytes = epochwire.prefix 3 selected.head (arr 32 byte)
     for b in encode prior.revision { push bytes b }
-    let local = Receipt { saved.grant, prior.file, saved.request, 0 }
+    let local = Receipt { saved.grant, prior.file, saved.request }
     let result = storeevent bytes local (records.len + receipts + 1) saved.sync 0
     if result != fs.Ok then return result
   }

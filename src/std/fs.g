@@ -31,13 +31,6 @@ const RETAIN int = 28
 const RETAINED_MAP int = 29
 const GRANT_INFO int = 30
 const HEAD int = 31
-
--- SYNC_SAVE closes a content writer synchronously with a request-owned pin.
-const SYNC_SAVE int = 5
-
-const VERIFY_SAVE int = 32
-const RELEASE_SAVE int = 33
-const COMPLETE_SAVE int = 34
 const SHARE_EXPORT int = 35
 const SHARE_FETCH int = 36
 const SHARE_MAP int = 37
@@ -90,7 +83,8 @@ type Reply = rec
   parent int,
   count int,
   data arr CHUNK byte,
-  memory opt cap Memory
+  memory opt cap Memory,
+  space opt cap Space
 
 -- A call takes both endpoints until it has the matching reply.
 type Session = rec tx opt wchan Request, rx opt rchan Reply, busy bool
@@ -229,11 +223,6 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
-
-fn writebyref s ref Session, file FileRef, expected Token -> Result = {
-  result (call s Request { op = LOOKUP, mode = WRITE, offset = file.file, filesystem = file.filesystem, expected = expected })
-}
-
 fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
 
 -- Reverse lookup pins the physical entries representing this blob within the
@@ -278,7 +267,26 @@ fn writememory s ref Session, file Token, offset int, memory cap Memory, count i
 fn info s ref Session, file Token -> Result = result (call s Request { op = INFO, file = file })
 fn close s ref Session, file Token, flags int, request RequestId -> Result = result (call s Request { op = CLOSE, file = file, mode = flags, request = request })
 fn recover s ref Session, request RequestId -> Result = result (call s Request { op = RECOVER, request = request })
-fn mapping s ref Session, file Token -> Reply = call s Request { op = MAP, file = file }
+
+-- The whole body of a pinned file, mapped read-only with no copy made: the
+-- store's own blocks, loaded as they are read and shared with every cell
+-- that maps them. The bytes stay mapped until the cell ends. Full means the
+-- body does not fit the cell's free windows, or that the cell or the file
+-- service has no object left for it, Invalid that one of its 16 MiB extents
+-- was never written and has no block to map, and Damaged that its record
+-- cannot be read. Read such a body with read or maprange. A damaged block
+-- of a mapped body ends the cell where it is read.
+fn mapping s ref Session, file Token -> Status, FileInfo, str = {
+  var r = call s Request { op = MAP, file = file }
+  if r.status != Ok then return r.status, r.info, ""
+  if let space = r.space then {
+    let code, bytes = recordmap space r.count
+    if code == 0 then return Ok, r.info, bytes
+    return (if code == -5 then Full else if code == -66 then Invalid else Damaged), r.info, ""
+  }
+  if load int r.info.descriptor 8 != 0 then return Damaged, r.info, ""
+  return Ok, r.info, ""
+}
 
 -- A page-rounded Memory window on the pinned body. Count is the number
 -- of valid bytes. At EOF the count is zero and there is no Memory gift.
@@ -287,7 +295,7 @@ fn maprange s ref Session, file Token, offset int, count int -> Reply = {
   call s Request { op = MAP, file = file, offset = offset, count = count }
 }
 
-fn mappayload s ref Session -> Reply = mapping s Token { }
+fn mappayload s ref Session -> Status, FileInfo, str = mapping s Token { }
 
 -- Canonical unencrypted blob descriptor, independent of its local placement.
 type Digest = arr 32 byte

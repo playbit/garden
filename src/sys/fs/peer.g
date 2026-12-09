@@ -28,26 +28,16 @@ type Frame = rec
 
 fn allowed g Grant, entry ref Saved -> bool = entry.grant == g.scope && entry.stamp.epoch[0] == g.author[0] && entry.stamp.epoch[1] == g.author[1]
 
--- A save pin belongs to the author's local editor. It has the same
--- namespace receipt and fields as a normal synchronous body close.
 fn description slot int, g Grant -> Frame = {
   if slot < 0 || slot >= history.len || !allowed g (ref history[slot]) then return Frame { op = -1 }
   let k = key (slot + 1)
   var header = arr 8 byte
   let size = recordread k 0 header
-  if size < groupwire.HEADER || size > MAX || !blobs.same header "GRDNFIL7" && !blobs.same header "GRDNFSP7" then return Frame { op = -1 }
+  if size < groupwire.HEADER || size > MAX || !blobs.same header "GRDNFIL7" then return Frame { op = -1 }
   var item = Frame { index = int history[slot].stamp.serial, offset = slot, size = size }
-  if blobs.same header "GRDNFSP7" then {
-    var bytes = buffer byte
-    for _ in 0..size { push bytes 0 }
-    if recordread k 0 bytes != size then return Frame { op = -1 }
-    store bytes 0 (load u64 "GRDNFIL7" 0)
-    item.digest = sha256 bytes
-  } else {
-    let n, hash = recordhash k 0 size
-    if n != size then return Frame { op = -1 }
-    item.digest = hash
-  }
+  let n, hash = recordhash k 0 size
+  if n != size then return Frame { op = -1 }
+  item.digest = hash
   item
 }
 
@@ -101,7 +91,6 @@ fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
     if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
     r.size = if size - q.offset < PART then size - q.offset else PART
     if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
-    if q.offset < 8 then for i in q.offset..8 { r.data[i - q.offset] = "GRDNFIL7"[i] }
   } else if q.op == 3 then {
     if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < groupwire.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
     stage.start = q

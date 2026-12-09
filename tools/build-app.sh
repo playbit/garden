@@ -193,6 +193,20 @@ if [ -z "$sdk" ]; then
   [ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
   newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
   [ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
+  # Init starts a program only with the bytes of the blob ids it names, from
+  # the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
+  # files changed, a program that names the new id starts only on an image
+  # the whole build made since, which also checks that a constant holds the
+  # id. Both the catalog and the image it is packed into must be newer: a
+  # build that failed later may have written the catalog alone, and
+  # host/web/mkcpio.sh packs the web image from the catalog there is. The
+  # image is make's initramfs, or the web target's garden.cpio. With none of
+  # them there is no image yet to be behind.
+  for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
+    [ -f "$made" ] || continue
+    newer="$(find $SYSTEM_ASSETS -newer "$made" 2> /dev/null | head -n 1)"
+    [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which checks that a constant holds the file's id and builds the catalog and the image again"
+  done
 else
   # By itself. The tree and the directory are made whole paths before the
   # script enters the SDK, whose record names what it holds from there.

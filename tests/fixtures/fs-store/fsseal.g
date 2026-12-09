@@ -31,32 +31,22 @@ fn main = {
     } else panic "writer reply closed"
   }
   print "fs: concurrent closes preserved file IDs and receipts\n"
-  checkopens root observer
+  checkmap observer
   checkconflicts root observer
 }
 
--- The reply to a cheap request must arrive while the large OPEN still hashes.
-fn checkopens root ref std.fs.Root, observer ref std.fs.Session = {
+-- The large body's first 64 extents were never written and have no block to
+-- map. A read serves the body in ranges.
+fn checkmap observer ref std.fs.Session = {
   use std.fs
-  let small = fsclient.opened observer "small" fs.READ (fs.any ())
-  for round in 0..2 {
-    var opening = fsclient.connected root
-    if let tx = opening.tx then if let rx = opening.rx then {
-      let mode = if round == 0 then fs.READ else fs.WRITE
-      try send tx fs.Request { op = fs.OPEN, file = fs.any (), path = "large", mode = mode, expected = fs.any () }
-      assert (fs.info observer small).status == fs.Ok
-      select {
-        recv rx _ => panic "large open blocked the observer"
-        default => { }
-      }
-      let opened = try recv rx
-      assert opened.status == fs.Ok && load int opened.info.descriptor 8 == 1073741825
-      try send tx fs.Request { op = fs.CLOSE, file = opened.file, mode = (if mode == fs.READ then 0 else fs.DISCARD) }
-      let closed = try recv rx
-      assert closed.status == fs.Ok
-    } else panic "session closed"
-  }
-  print "fs: observer ran during read and write opens\n"
+  let large = fsclient.opened observer "large" fs.READ (fs.any ())
+  let refused, _, bytes = fs.mapping observer large
+  assert refused == fs.Invalid && bytes.len == 0
+  var last = arr 1 byte
+  let status, count = fs.read observer large 1073741824 last
+  assert status == fs.Ok && count == 1 && sys.fs.blobs.same last "x"
+  assert (fs.close observer large 0 (fsclient.noid ())).status == fs.Ok
+  print "fs: sparse body refused at the map and read in ranges\n"
 }
 
 -- A conflict known before CLOSE must reply without walking the large draft.
