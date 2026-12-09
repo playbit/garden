@@ -13,7 +13,7 @@
 -- run: uifields: a copy and a cut gave the program the chord, the key's gesture and the text selected, a cut then taking it out, and a paste the gesture alone; a cut in a field with no clipboard took nothing out; a paste in the field's block went in before the keys after it; one outside any description went into a field without the keys and made the window due; and a secret gave nothing
 -- run: uifields: a field was a box that takes the pointer and a clip with its row in it, its hint while empty, a caret in the field's colour or a selection only with the keys, each change the fewest puts; a secret was dots and said nothing, in its keyed colour while it had the keys
 -- run: uifields: a field of many lines was as high as its rows between 40 and 80, wrapped at the room its box left, was laid out anew in the same frame when the box became narrower and for a text as long that its program set or wrote, and scrolled to its caret
--- run: uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider, and one without the keys was whole in the frame its box held it; a press after a key in one frame waited for the next and was put by the scroll the key left, its field's room changed or not; and a description run once more for a room gave the program its keys once
+-- run: uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider, and one without the keys was whole in the frame its box held it; a press after a key in one frame waited for the next and was put by the scroll the key left, its description run once more for its field's room, for the program or not at all; and a description run once more for a room gave the program its keys once
 -- run: uifields: a text the program set or wrote with another version was the one shown and undid nothing, its own selection was shown and brought to graphemes' edges, a length past its array was the array's, a set of too much was refused, and a line was scrolled to the caret its program put and back for a shorter text
 -- run: uifields: what was typed into a field was undone there, and done again, after another field had the keys and was typed into, and a field that lost the keys ended the step being typed
 -- run: uifields: a press on a field gave it the keys and put its caret, the pointer moved with the button held selected, a second press in time took a word and a third all, and a press, a move and a release before one description selected the same
@@ -56,6 +56,7 @@ global many bool = false
 global extra bool = false
 global ewide int = 60
 global leaves bool = false
+global oncemore bool = false
 
 -- What the view saw: the button's clicks, each field's submits, the
 -- keys that were the program's, and the clipboard chords with what
@@ -109,6 +110,10 @@ fn main = {
 -- The keys that are the program's are read and taken out.
 fn view = {
   use std.ui
+  if oncemore then {
+    oncemore = false
+    ui.again ()
+  }
   let k = ui.keys ()
   if k > 0 then {
     read = read + k
@@ -789,7 +794,7 @@ fn rooms = {
   ui.again ()
   frame ()
   assert (boxof 15).w == 300 && e.scrollx == 0 && !ui.changed
-  for narrower in 0..2 {
+  for way in 0..3 {
     fresh ()
     let _ = ui.set (ref n) ntext "0\n1\n2\n3\n4\n5\n6\n7\n8\n9"
     grabs = 4
@@ -800,12 +805,13 @@ fn rooms = {
     settle ()
     assert n.caret == 19 && (scrollof (clipof (boxof 14)).id).scrolly < 0
     key ui.KEY_UP META
-    click (boxof 14).id 20 (5000 * MS)
-    if narrower == 1 then nwide = 180
+    click (boxof 14).id 20 (u64 (5000 + 2000 * way) * MS)
+    if way == 1 then nwide = 180
+    oncemore = way == 2
     frame ()
     assert n.caret == 0 && ui.changed
     settle ()
-    assert n.caret == 1 && (scrollof (clipof (boxof 14)).id).scrolly == 0 && (boxof 14).w == f32 nwide
+    assert n.caret == 1 && n.anchor == 1 && (scrollof (clipof (boxof 14)).id).scrolly == 0 && (boxof 14).w == f32 nwide
   }
   fresh ()
   leaves = true
@@ -814,7 +820,7 @@ fn rooms = {
   frame ()
   assert read == 1 && (boxof 14).w == 80
   fresh ()
-  print "uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider, and one without the keys was whole in the frame its box held it; a press after a key in one frame waited for the next and was put by the scroll the key left, its field's room changed or not; and a description run once more for a room gave the program its keys once\n"
+  print "uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider, and one without the keys was whole in the frame its box held it; a press after a key in one frame waited for the next and was put by the scroll the key left, its description run once more for its field's room, for the program or not at all; and a description run once more for a room gave the program its keys once\n"
 }
 
 -- The program's own writes between descriptions. A text it set
