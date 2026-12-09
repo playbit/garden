@@ -542,13 +542,11 @@ static int64_t request_assets(const struct cell_asset_manifest* m) {
     int64_t r = pair_of(1, &mine, &reply);
     if (r < 0)
         return r;
-    r = cell_msg_send(
-        source_asset_updates,
-        m->slots,
-        m->count * sizeof(struct sys_asset_slot),
-        &reply,
-        1,
-        SYS_MSG_NOW);
+    /* The image is mapped outside the RAM a message's payload is read from. */
+    static uint8_t ids[SYS_ASSETS_MAX * sizeof(struct sys_asset_slot)];
+    uint32_t       size = m->count * sizeof(struct sys_asset_slot);
+    memcpy(ids, m->slots, size);
+    r = cell_msg_send(source_asset_updates, ids, size, &reply, 1, SYS_MSG_NOW);
     if (r < 0) {
         drop(mine);
         drop(reply);

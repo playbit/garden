@@ -404,6 +404,14 @@ static int build_result(void) {
                 out_put(&sink_err, "source: malformed executable blob manifest\n");
                 return 2;
             }
+            static uint8_t slots[BLOBS_MAX][32];
+            uint32_t       count = blob_slots(graph.ck, slots);
+            if (count != m.count || (count && memcmp(m.slots, slots, count * sizeof slots[0]))) {
+                out_put(
+                    &sink_err,
+                    "source: executable blob manifest differs from the checked program\n");
+                return 2;
+            }
             if (private_build) {
                 job.meta.size = n;
                 memcpy(job.meta.binary, digest, 32);

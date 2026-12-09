@@ -32,10 +32,16 @@ static inline int cell_assets(const uint8_t* image, uint64_t size, struct cell_a
     if (__builtin_memcmp(f.magic, SYS_ASSET_MAGIC, sizeof f.magic) || f.reserved || !f.count
         || f.count > SYS_ASSETS_MAX || f.count > size / sizeof(struct sys_asset_slot))
         return !marked;
-    *m = (struct cell_asset_manifest){
-        .slots = image + size - f.count * sizeof(struct sys_asset_slot),
-        .count = f.count,
-    };
+    const uint8_t* slots = image + size - f.count * sizeof(struct sys_asset_slot);
+    /* Distinct ids in bytewise order, as the compiler numbers the slots. */
+    for (uint32_t i = 1; i < f.count; i++) /* Bound: SYS_ASSETS_MAX */
+        if (__builtin_memcmp(
+                slots + (i - 1) * sizeof(struct sys_asset_slot),
+                slots + i * sizeof(struct sys_asset_slot),
+                sizeof(struct sys_asset_slot))
+            >= 0)
+            return !marked;
+    *m = (struct cell_asset_manifest){ .slots = slots, .count = f.count };
     return 1;
 }
 #endif
