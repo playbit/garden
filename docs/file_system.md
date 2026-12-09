@@ -735,7 +735,7 @@ flowchart LR
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
 
-Five debts are named here. One put or fetch runs at a time, so a small
+Six debts are named here. One put or fetch runs at a time, so a small
 put waits out a large one: it is refused as busy until that one is sealed.
 A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
@@ -757,16 +757,19 @@ store blob costs the slot a program starts in two objects at least. A
 program has at most 60 store blobs (`SYS_ASSETS_MAX`): with its table,
 heap and store they take 123 of the slot's 128. A start brings the table
 and what is bound to it, and passes over a free slot without room for
-them. Init's share bounds the
+them. Every cell maps its program's store blobs when it starts, and a
+spawned cell's objects are its spawner's slot's, so each cell a program
+spawns costs that slot an object at least for each store blob again: a
+program of 60 store blobs has no room to spawn one. This is a debt.
+Init's share bounds the
 store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
 blobs can leave init without the two objects a role restart's Channel
 pair needs, and init then ends the run. This is a debt. Before the charge,
 the same end came through the supervisor's 1,024 objects. The handle a
-cell opens to a bound Space is no slot's, as its heap's is not; a blob
-with 16 MiB extents costs the cell that maps it one object for each. And
-the supervisor binds at most 96 blob tables at a time
+cell opens to a bound Space is no slot's, as its heap's is not. And the
+supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
 program with a blob outside the catalog.
 

@@ -1408,7 +1408,9 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
      * in two objects (SYS_OBJECTS_SHARE): its Space bound to the program's
      * blob table, and the extent the cell opens to map one of 16 MiB or less
      * (cell/record.c, map_extents). 60 of them, the table, the heap and the
-     * store take 123 of a slot's 128. 60 * 32 bytes of ids is within
+     * store take 123 of a slot's 128. That is for one cell: each cell the
+     * program spawns maps them again, one object each of its spawner's
+     * slot, a debt (docs/file_system.md). 60 * 32 bytes of ids is within
      * SYS_MSG_MAX. */
     #define SYS_ASSETS_MAX 60
     /* The objects of one blob table: a Space for a slot, and the image's
