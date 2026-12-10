@@ -819,7 +819,7 @@ test-mirror-root-macos: $(B)/test-mirror-root
 CLI_ASSET_HEADERS := cell/assets.h cell/sys.h
 CLI_ASSET_FLAGS := -import-objc-header cell/assets.h -Xcc -I.
 
-$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) tests/macos/mirror-root.swift $(CLI_ASSET_HEADERS)
+$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) host/macos/profileboot.swift tests/macos/mirror-root.swift $(CLI_ASSET_HEADERS)
 	@mkdir -p $(B)
 	@swiftc -D GARDEN_MIRROR_TEST -warnings-as-errors $(CLI_ASSET_FLAGS) $(filter %.swift,$^) -o $@
 
@@ -967,11 +967,11 @@ $(B)/ClipboardTest.app.ok: $(B)/Garden.app.ok tests/macos/clipboard-window.swift
 	@touch $@
 
 # garden (docs/m6.md 7), host/macos/cli/: it needs no entitlement.
-$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) $(CLI_ASSET_HEADERS) Makefile
+$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) host/macos/profileboot.swift $(CLI_ASSET_HEADERS) Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN)
-	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) host/macos/cli/*.swift -o $@
+	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) $(filter %.swift,$^) -o $@
 
 # Garden.app builds programs with its own optimized compiler (docs/vzrun.md 9).
 # host/macos/package.sh checks its output against the repository build.

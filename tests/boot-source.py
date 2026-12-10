@@ -67,10 +67,10 @@ def exercise(tmp, name, packaged):
             time.sleep(.05)
         return console.read_text(errors="replace")
 
-    def select(digest, slot, edition=None, trial=True):
+    def select(digest, slot, edition=None, trial=True, ready=True):
         op = "try" if trial else "boot"
         log = garden(op, "console=1", "buildport=0", digest if trial else "system=" + digest,
-                     ok=slot is not None)
+                     ok=slot is not None and ready)
         if slot:
             assert f"the root {digest} in slot {slot}, chosen by system=" in log, log
             code, binary = builds[digest]
@@ -162,7 +162,7 @@ def exercise(tmp, name, packaged):
         root.write_text(root.read_text().replace("  try send ready 1",
                         '  if cpuTicks () > 0 then panic "G4 root fault before good"\n  try send ready 1'))
         failed = stage()
-        explicit = select(failed, "trial")
+        explicit = select(failed, "trial", ready=False)
         report(explicit)
         assert "fault: BRK" in explicit and "booting good" not in explicit, explicit
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",

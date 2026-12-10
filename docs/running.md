@@ -301,8 +301,10 @@ disk boots current twice, then boots good and prints the first edition.
 
 ### Boot a shared G system
 
-On a stopped instance, give the CLI the root's full source hash. It prints
-the guest console. Only a missing slot starts preparation. A complete local
+On a stopped instance, give the CLI the root's full source hash in hex or
+the base58 spelling copied by Home's Share action. The CLI streams the guest
+console until power-off or interruption. A root that exits before signaling
+readiness returns a boot error. Only a missing slot starts preparation. A complete local
 source closure builds offline. On a source miss, the preparation boot runs
 Source's Add protocol and waits for the verified closure before staging.
 The checked closure gets the usual installed source pin. Every boot uses
@@ -329,6 +331,8 @@ For the self-contained two-disk recipe, run `gmake` then
 `python3 tests/boot-shared-source.py`. It creates both instances, publishes a
 new child revision, cuts and retries a transfer, and checks the recipient's
 build traffic, child output, readiness, authored history and all three slots.
+Allow about ten minutes. The fixture deliberately paces a healthy transfer
+and keeps a ready root alive past the runner's 120-second test deadline.
 To exercise the packaged CLI too, run `host/macos/package.sh` and pass
 `--package _build/release/Garden.app` to the same fixture.
 

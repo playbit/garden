@@ -180,8 +180,9 @@ or for USB.
   fails during AppKit startup. The ring serves GPU streams once the host
   has configured the rendering backend. The VM start callback unlinks the
   incognito disk and arms the boot watchdog independently of AppKit.
-  An ordinary run without an agent has 120 seconds from its VM start
-  request. The main thread updates the window and shows alerts.
+  An ordinary test run without an agent has 120 seconds from its VM start
+  request. A foreground CLI system boot runs until the guest powers off or
+  the CLI exits. The main thread updates the window and shows alerts.
 
   ```mermaid
   flowchart LR
@@ -701,7 +702,10 @@ none, whatever the Finder shows for it.
   would find one nobody answers. The console is opened next and is
   this start's from there: what is said before there is a disk, `tar`'s
   lines and that the start waits at its dialog among it, is what a
-  `garden boot` that waits for the start reads.
+  `garden boot` that waits for the start reads. For `garden boot HASH`, the
+  CLI resolves the profile directory once and reserves `garden.boot.lock`
+  across slot selection, preparation and retry. Each runner checks that its
+  parent holds that reservation before it takes the VM lock.
 - **The disk's version** is the hash of the root the app's disk holds,
   which `package.sh` writes beside the disk when it has staged that
   root. A root is named by its `sv`, its init and the binaries of its

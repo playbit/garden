@@ -108,7 +108,7 @@ let profile: String? = {
 }()
 
 // Where the instances' files are: the repository's _build, or the profile.
-let home = standalone ? profile ?? NSHomeDirectory() + "/.garden" : repo + "/_build"
+let home = standalone ? URL(fileURLWithPath: profile ?? NSHomeDirectory() + "/.garden").resolvingSymlinksInPath().path : repo + "/_build"
 
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the
@@ -642,8 +642,12 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
+        let reservation: Int32
+        do { reservation = try reserveProfileBoot(home, .ordinary) }
+        catch { throw Failure("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
+        defer { close(reservation) }
         try? FileManager.default.removeItem(atPath: instance.pidPath)
-        let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
+        let env = ["--env", "GARDEN_PROFILE=" + home] + harnessEnv() + compilerEnv
         return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil, didSpawnOpen: didSpawnOpen)
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
@@ -768,23 +772,25 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         proc.arguments = arguments
         var env = ProcessInfo.processInfo.environment
         env["GARDEN_BOOT_PARENT"] = String(getpid())
+        if standalone { env["GARDEN_PROFILE"] = home }
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
         proc.standardOutput = serial
-        var selected = root == nil, started = binaries, missing = false
+        var selected = root == nil, started = binaries, ready = binaries, missing = false
         var tail = ""
         try proc.run()
         while true {
             let bytes = serial.fileHandleForReading.availableData
             if bytes.isEmpty { break }
             FileHandle.standardOutput.write(bytes)
-            if !started {
+            if !ready {
                 let chunk = tail + String(decoding: bytes, as: UTF8.self)
                 if let root {
                     missing = missing || chunk.contains("sv: boot: system=\(root): no slot holds that root")
                     selected = selected || chunk.contains("sv: boot: the root \(root) in slot ")
                 }
-                started = selected && chunk.contains("init: started G root")
+                started = started || (selected && chunk.contains("init: started G root"))
+                ready = started && chunk.contains("init: G root ready")
                 tail = String(chunk.suffix(128))
             }
         }
@@ -799,6 +805,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
             throw Failure("could not boot the selected root \(root)")
         }
         if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
+        if !ready { throw Failure("G root exited before readiness") }
         return
     }
 }
@@ -836,6 +843,7 @@ func launchPreparation(_ instance: Instance, _ arguments: [String]) throws -> Bo
     proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
     proc.arguments = arguments
     proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BOOT_PARENT": String(getpid())]) { _, new in new }
+    if standalone { proc.environment?["GARDEN_PROFILE"] = home }
     if !standalone {
         guard FileManager.default.createFile(atPath: instance.consolePath, contents: nil) else {
             throw Failure("cannot create \(instance.consolePath)")
@@ -1616,9 +1624,10 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
 // A hash as garden writes it: 64 hexadecimal digits, whole.
 func hashHex(_ h: ArraySlice<UInt8>) -> String { h.map { String(format: "%02x", $0) }.joined() }
 
+private let base58Alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
+
 // Home copies the full base58 hash, with one '1' for each leading zero byte.
 func hashBase58(_ hash: [UInt8]) -> String {
-    let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
     let zeros = hash.prefix(while: { $0 == 0 }).count
     var digits: [Int] = [] // least significant first
     for byte in hash.dropFirst(zeros) {
@@ -1633,7 +1642,26 @@ func hashBase58(_ hash: [UInt8]) -> String {
             carry /= 58
         }
     }
-    return String(repeating: "1", count: zeros) + String(decoding: digits.reversed().map { alphabet[$0] }, as: UTF8.self)
+    return String(repeating: "1", count: zeros) + String(decoding: digits.reversed().map { base58Alphabet[$0] }, as: UTF8.self)
+}
+
+// Accept the CLI and Home spellings only when they name exactly 32 bytes.
+func bootSourceHash(_ word: String) -> String? {
+    let digits = word.utf8
+    if digits.count == 64 { return (try? parseHash(word)).map { hashHex($0[...]) } }
+    guard (32...44).contains(digits.count) else { return nil }
+    var bytes = [UInt8](repeating: 0, count: 32)
+    for digit in digits {
+        guard var carry = base58Alphabet.firstIndex(of: digit) else { return nil }
+        for i in bytes.indices.reversed() {
+            carry += Int(bytes[i]) * 58
+            bytes[i] = UInt8(truncatingIfNeeded: carry)
+            carry >>= 8
+        }
+        guard carry == 0 else { return nil }
+    }
+    guard bytes.prefix(while: { $0 == 0 }).count == digits.prefix(while: { $0 == base58Alphabet[0] }).count else { return nil }
+    return hashHex(bytes[...])
 }
 
 // Exactly 64 characters, each 0-9, a-f or A-F; anything else is refused.

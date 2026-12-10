@@ -69,14 +69,22 @@ private func fetchSource(_ c: Connection, _ hash: String, peer: String?) throws 
     let reply = try request(SOURCE_ADD)
     if reply == "installed locally" { return }
     guard reply == "fetching" else { throw Failure("unexpected source add response: \(reply)") }
-    let deadline = portNow() + 120_000_000_000
+    var deadline = portNow() + 120_000_000_000
+    var objects = 0
     while true {
         let status = try request(SOURCE_STATUS)
         if status.hasPrefix("installed ") {
             say("garden: verified transfer: " + status)
             return
         }
-        guard status.hasPrefix("fetching ") else { throw Failure("source fetch: " + status) }
+        let fields = status.split(separator: " ")
+        guard fields.count >= 3, fields[0] == "fetching", let verified = Int(fields[1]), fields[2] == "objects" else {
+            throw Failure("source fetch: " + status)
+        }
+        if verified > objects {
+            objects = verified
+            deadline = portNow() + 120_000_000_000
+        }
         // A complete END may still be queued in the guest bridge at EOF.
         // Give Source its normal verification budget before judging the link.
         if portNow() >= deadline {
@@ -163,6 +171,10 @@ func bootSource(_ instance: Instance, _ hash: String, _ spec: BootSpec) throws {
     }
     if standalone {
         guard !spec.incognito else { throw Failure("this Garden.app boots the selected root on its profile disk") }
+        let reservation: Int32
+        do { reservation = try reserveProfileBoot(home, .selection) }
+        catch { throw Failure("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
+        defer { close(reservation) }
         try bootConsole(["--boot-source", hash], root: hash, binaries: false, buildPort: false, prepareMissing: prepare)
     } else {
         _ = try boot(instance, selected, prepareMissing: prepare)

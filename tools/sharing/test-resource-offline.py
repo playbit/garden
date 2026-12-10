@@ -96,6 +96,9 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     assert ident(shader) in gradient.read_text()
     shader_hash = hashlib.sha256(shader).hexdigest()
     assert blob_id(shader) not in (build / "system-assets").read_bytes()
+    catalog = (repo / "src/std/paint/sdr.wgsl").read_bytes()
+    (tree / "catalog.g").write_text(
+        f'const SHADER str = blob "{ident(catalog)}"\nfn main = {{ assert SHADER.len > 0 }}\n')
     large = hashlib.shake_256(b"Garden offline install").digest(1048536)
     for name, data in [("empty", b""), ("large", large), ("unused", b"never shared")]:
         (blobs / name).write_bytes(data)
@@ -281,6 +284,11 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 add(extra, "installed")
                 publish(held)
                 add(held, "installed")
+                bundled = pong.src(author, "hash", "main", "catalog.main").split()[0]
+                pong.src(author, "publish", bundled)
+                add(bundled, "installed")
+                adapter.wait_log(friend, f"verified public blob {len(catalog)} bytes {locator(catalog)}".encode())
+                pong.src(friend, "drop", bundled)
                 adapter.check_capture(private / "capture")
             halt(author)
             halt(friend)

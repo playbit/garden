@@ -602,22 +602,6 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     return 2;
 }
 
-/* Resolve S independently of the cache lookup by P. share_walk verifies every
- * object by its source hash, even when the editable name has since moved. */
-static int local_root(const uint8_t source[32], uint8_t program[32]) {
-    struct graph*     g = &graph;
-    char              name[DEF_STR_MAX];
-    enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
-    if (result != SHARE_OK)
-        return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
-    struct checker*   ck = g->ck;
-    const struct def* f = &ck->defs[ck->root];
-    if (!f->supervisor || f->boot != TY_INT)
-        return graph_end(g, INIT_E_BUILD);
-    memcpy(program, ck->program_hash[ck->root], 32);
-    return graph_end(g, 0);
-}
-
 static int source_build(struct graph* g, const struct source_request* q) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
@@ -1126,6 +1110,38 @@ static int request_fields(const struct source_request* q) {
 }
 
 #include "apps/source_assets.h"
+
+/* Resolve S independently of the cache lookup by P. share_walk verifies every
+ * object by its source hash, even when the editable name has since moved. */
+static int local_root(const uint8_t source[32], uint8_t program[32]) {
+    struct graph*     g = &graph;
+    char              name[DEF_STR_MAX];
+    enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
+    if (result != SHARE_OK)
+        return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
+    struct checker*   ck = g->ck;
+    const struct def* f = &ck->defs[ck->root];
+    if (!f->supervisor || f->boot != TY_INT)
+        return graph_end(g, INIT_E_BUILD);
+    memcpy(program, ck->program_hash[ck->root], 32);
+    int pending = share_pending_root(g, source);
+    graph_end(g, 0);
+    if (!pending)
+        return 0;
+    if (peer.fetching && !memcmp(peer.root, source, sizeof peer.root))
+        return SYS_E_BUSY; /* END owns the install on a live transfer. */
+
+    /* The last PACK can be durable even if END never arrived. Finish the
+     * same verified local install as Add before allowing this cache to build. */
+    struct kv_stat before;
+    kv_stat(g->s, &before);
+    install_deadline = build_now() + 90 * UINT64_C(1000000000);
+    result = share_pin(g, source, SHARE_INSTALLED, &closure);
+    install_deadline = 0;
+    if (result == SHARE_MISSING)
+        return INIT_E_NOSOURCE;
+    return result == SHARE_OK && store_settle(&before) == 0 ? 0 : INIT_E_BUILD;
+}
 
 /* IMPORT's loader: the files of the text (struct source_file each, then
  * the path, the bytes and zeros to 8) made a unit's, each namespace by

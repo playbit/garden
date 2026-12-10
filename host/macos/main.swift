@@ -1368,13 +1368,17 @@ func didStart(_ result: Result<Void, Error>) {
 // Ordinary runs are timed from the VM start request. Fullscreen runs share
 // one deadline for entering fullscreen and running, starting at window setup.
 func armRunTimeout() {
-    if !fullscreen && agentPath != nil { return }
+    // The CLI owns a foreground system until the guest powers off or the
+    // operator ends the CLI. A line of test binaries still has its deadline.
+    let foregroundSystem = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
+    let timedRun = agentPath == nil && !foregroundSystem
+    if !fullscreen && !timedRun { return }
     let queue = fullscreen ? DispatchQueue.main : DispatchQueue.global()
     queue.asyncAfter(deadline: .now() + timeoutSeconds) {
         if fullscreen && !windowDelegate.started {
             fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
         }
-        if agentPath == nil && runLock.withLock({ guestRuns }) {
+        if timedRun && runLock.withLock({ guestRuns }) {
             fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
         }
     }

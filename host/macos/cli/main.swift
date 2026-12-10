@@ -179,8 +179,8 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
 
 func bootCommand(_ instance: Instance) throws {
     let spec = try bootSpec(rest)
-    if spec.binaries.count == 1, let word = spec.binaries.first, (try? parseHash(word)) != nil {
-        try bootSource(instance, word.lowercased(), spec)
+    if spec.binaries.count == 1, let word = spec.binaries.first, let hash = bootSourceHash(word) {
+        try bootSource(instance, hash, spec)
         return
     }
     let r = try boot(instance, spec, didSpawnOpen: { failureExitStatus = 1 })
@@ -334,6 +334,7 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -36 { throw Failure("source stage failed: trusted compiler unavailable") }
+    if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible supervisor or unsupported executable") }
     if result == INIT_E_TOOBIG {
         throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 1 MiB each, or a bootstrap binary too large for its region)")

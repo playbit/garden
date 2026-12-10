@@ -323,6 +323,10 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
     // Resolve a profile symlink once. Its target can change during launch.
     let directory = requested.resolvingSymlinksInPath()
     let home = directory.path
+    let reservation: Int32
+    do { reservation = try reserveProfileBoot(home, selecting || preparing ? .child : .ordinary) }
+    catch { standaloneFail("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
+    defer { close(reservation) }
     lockProfile(home)
     let ids = try? directory.resourceValues(forKeys: [.fileIdentifierKey, .volumeUUIDStringKey,
                                                       .volumeSupportsPersistentIDsKey])

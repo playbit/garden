@@ -246,6 +246,12 @@ static int clear_pending(struct graph* g, const uint8_t root[32]) {
     return n >= 32 && (memcmp(v, root, 32) || kv_del(g->s, KV_WRITER, &key, 1) == 0);
 }
 
+int share_pending_root(struct graph* g, const uint8_t root[32]) {
+    const uint8_t* hashes;
+    uint8_t        key = PENDING;
+    return kv_get(g->s, g->r1, &key, 1, &hashes) >= 32 && !memcmp(hashes, root, 32);
+}
+
 /* The pending hashes remain in the read snapshot while the local walk
  * rebuilds its own inventory. Order may differ; both sets are unique. */
 static int matches_pending(struct graph* g, const struct share_inventory* inv) {

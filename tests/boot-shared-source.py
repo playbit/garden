@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -18,13 +19,21 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
+sys.path.insert(0, str(ROOT / "tools"))
+from blobid import base58  # noqa: E402
 
 
-def relay_until_close(listener, publisher, truncate):
-    """Close in the second PACK or immediately after forwarding END."""
+def shared_hash(digest):
+    return base58(bytes.fromhex(digest))
+
+
+def relay_until_close(listener, publisher, mode, connected=None):
+    """Relay until the requested frame boundary, optionally delaying two PACKs."""
     listener.settimeout(60)
     with listener.accept()[0] as dest, socket.socket(socket.AF_UNIX) as src, selectors.DefaultSelector() as poll:
         src.connect(str(publisher))
+        if connected:
+            connected()
         poll.register(src, selectors.EVENT_READ)
         poll.register(dest, selectors.EVENT_READ)
         buf = bytearray()
@@ -46,9 +55,13 @@ def relay_until_close(listener, publisher, truncate):
                     kind = frame.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")[2:4]
                     if kind == bytes([2, 4]):
                         packs += 1
-                        if truncate and packs == 2:
+                        if mode == "slow" and packs <= 2:
+                            time.sleep(61)
+                        if mode == "partial" and packs == 2:
                             dest.sendall(frame[:16])
                             return
+                    if mode == "before-end" and kind == bytes([2, 5]):
+                        return
                     dest.sendall(frame + b"\xc0")
                     if kind == bytes([2, 5]):
                         return
@@ -88,9 +101,9 @@ def exercise(tmp, package):
                 print(line, flush=True)
         return log
 
-    def packaged_boot(h, *args):
+    def packaged_boot(h, *args, peer=publisher):
         r = subprocess.run([package / "Contents/MacOS/garden", "boot", *args, h],
-                           env=dict(env, GARDEN_PROFILE=str(tmp / "packaged")), cwd=tmp,
+                           env=dict(env, GARDEN_PROFILE=str(tmp / "selected"), GARDEN_SOURCE_PEER=str(peer)), cwd=tmp,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=240)
         assert r.returncode == 0 and "init: G root ready" in r.stdout, r.stdout
         print("Packaged profile:", next(line for line in r.stdout.splitlines() if "G4 child:" in line))
@@ -187,14 +200,38 @@ def exercise(tmp, package):
             finished = tmp / "finished.sock"
             listener.bind(str(finished))
             listener.listen()
-            task = workers.submit(relay_until_close, listener, publisher, False)
-            log = boot(remote, peer=finished)
+            task = workers.submit(relay_until_close, listener, publisher, "slow")
+            log = boot(shared_hash(remote), peer=finished)
             task.result()
         assert f"system={remote}: no slot holds" in log and f"trial: root {remote}, attempts 0" in log
         assert re.search(r"verified transfer: installed [1-9]\d* objects [1-9]\d* bytes", log)
         assert "G4 child: orchard 731" in log and "init: G root ready" in log and builds()[1] > 1
         if package:
-            log = packaged_boot(remote)
+            selected = tmp / "selected"
+            (tmp / "packaged").mkdir()
+            selected.symlink_to(tmp / "packaged")
+
+            def switch_profile():
+                alternate = tmp / "alternate"
+                alternate.mkdir()
+                replacement = tmp / "new-selection"
+                replacement.symlink_to(alternate)
+                replacement.replace(selected)
+                busy = subprocess.run([package / "Contents/MacOS/garden", "boot", remote],
+                                      env=dict(env, GARDEN_PROFILE=str(tmp / "packaged")), cwd=tmp,
+                                      capture_output=True, text=True, timeout=10)
+                assert busy.returncode and "cannot reserve profile" in busy.stderr, busy
+
+            with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as workers:
+                switched = tmp / "switch.sock"
+                listener.bind(str(switched))
+                listener.listen()
+                task = workers.submit(relay_until_close, listener, publisher, "complete", switch_profile)
+                log = packaged_boot(shared_hash(remote), peer=switched)
+                task.result()
+            assert not list((tmp / "alternate").iterdir())
+            selected.unlink()
+            selected.symlink_to(tmp / "packaged")
             assert "no slot holds" in log and "verified transfer: installed " in log and "G4 child: orchard 731" in log
         garden(a, "halt")
         if package:
@@ -235,17 +272,17 @@ def exercise(tmp, package):
             cut = tmp / "cut.sock"
             listener.bind(str(cut))
             listener.listen()
-            task = workers.submit(relay_until_close, listener, publisher, True)
+            task = workers.submit(relay_until_close, listener, publisher, "partial")
             partial = boot(bad, peer=cut, ok=False)
             task.result()
-        assert re.search(r"interrupted: fetching [1-9]\d* objects [1-9]\d* bytes", partial), partial
+        assert re.search(r"interrupted: fetching 4 objects [1-9]\d* bytes", partial), partial
         manage(b)
         assert garden(b, "roots") == after
         garden(b, "halt")
 
-        log = boot(bad)
-        assert re.search(r"verified transfer: installed [1-9]\d* objects [1-9]\d* bytes", log), log
-        assert "fault: BRK" in log and "booting good" not in log
+        log = boot(bad, ok=False)
+        assert re.search(r"verified transfer: installed 2 objects [1-9]\d* bytes", log), log
+        assert "fault: BRK" in log and "G root exited before readiness" in log and "booting good" not in log
         manage(b)
         fallback = activate(bad)
         for marker in [f"{bad} in slot current, attempt 1", "fault: BRK", f"{bad} in slot current, attempt 2",
@@ -259,6 +296,38 @@ def exercise(tmp, package):
         assert f"current: root {bad}, attempts 2" in slots and f"good: root {first}, attempts 0" in slots
         assert f"trial: root {bad}, attempts 0" in slots and garden(b, "src", "log", "main") == authored
         print("Recipient main unchanged:", authored.splitlines()[0])
+        garden(b, "halt")
+
+        # All PACKs survive a lost END. Recover the installed pin offline, and
+        # let the ready system run past the runner's 120-second test deadline.
+        root.write_text((ROOT / "tests/fixtures/g4/system.g").read_text().replace("  try send ready 1",
+                        '  try send ready 1\n  select { until (monotime () + 121000000000) => { } }\n  write "still running\\n"'))
+        lasting = import_tree(a)
+        garden(a, "src", "publish", lasting)
+        with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as workers:
+            cut = tmp / "no-end.sock"
+            listener.bind(str(cut))
+            listener.listen()
+            task = workers.submit(boot, lasting, peer=cut, ok=False)
+            relay_until_close(listener, publisher, "before-end")
+            # END still owns the live install while Source drains its PACKs.
+            until = time.monotonic() + 10
+            while True:
+                refused = garden(b, "stage", lasting, ok=False)
+                if "source build or transfer is busy" in refused:
+                    break
+                assert "incomplete local source closure" in refused and time.monotonic() < until, refused
+                time.sleep(.1)
+            partial = task.result()
+        assert re.search(r"interrupted: fetching [1-9]\d* objects", partial), partial
+        garden(a, "halt")
+        log = boot(shared_hash(lasting), "network=0")
+        assert "init: G root ready" in log and "still running" in log, log
+        assert "source missing" not in log, log
+        manage(b)
+        garden(b, "src", "collect")
+        assert garden(b, "src", "status", lasting).startswith("installed ")
+        print("Recovered installed pin offline; ready root ran beyond the test timeout and powered off", flush=True)
     finally:
         for n in (b, a):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env, capture_output=True)

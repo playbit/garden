@@ -367,7 +367,7 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
             uint64_t       length;
             uint8_t        id[32];
             const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
-            if (bytes) {
+            if (bytes && !ap_link) {
                 uint64_t retained;
                 int      status = fs_describe(q.data, &retained);
                 ok = status == FS_OK && retained == length;

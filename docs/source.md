@@ -976,7 +976,9 @@ When the bootstrap reports a slot miss, the CLI starts a trusted management
 boot on the same disk and asks G4 to stage the local closure. Only a missing
 source object triggers Add by hash over a configured direct link or the AP.
 Source verifies the received objects and reconstructed bindings in its
-replica-local store. The builder checks the requested revision and the
+replica-local store. If the link ends after the last complete object and
+before END, a retry can verify the closure and install its pin offline.
+The builder checks the requested revision and the
 programs it names there, independently of the authored ref. After staging,
 the CLI halts management and boots the explicit selection. Current and good
 keep their existing selection and attempt counts. [Two-Garden recipe](running.md#boot-a-shared-g-system)
