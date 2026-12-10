@@ -15,7 +15,7 @@
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
 #   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
 #                            root file system (macOS only, see below)
-#   _build/loader.cpio       sv as /init alone: the root file system of a
+#   _build/loader.cpio       sv and the source preparation programs for a
 #                            Garden.app that runs by itself
 #   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
@@ -874,11 +874,11 @@ $(B)/initramfs.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-laun
 	} > $(B)/initramfs.list
 	@_build/linux/gen_init_cpio $(B)/initramfs.list > $@
 
-# The loader: the initramfs of a Garden.app that runs by itself, which
-# host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
-# and nothing to run: with no image on the line sv boots the root the
-# disk's boot space holds, whose sv it executes when that is not itself.
-$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
+# The packaged loader can prepare a source root on the profile disk even
+# after all three slots have been replaced. Use the normal init path so
+# preparation and the selected root open the same executable cache.
+LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
+$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -888,6 +888,8 @@ $(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launche
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /init $(B)/sv 0755 0 0"; \
+	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
+	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
 	} > $(B)/loader.list
 	@_build/linux/gen_init_cpio $(B)/loader.list > $@
 

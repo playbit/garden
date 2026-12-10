@@ -356,8 +356,19 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
         struct fs_message q = { .op = publish ? FSHARE_EXPORT : FSHARE_FETCH };
         struct fs_result  r;
         memcpy(q.data, assets->entries[i].id, 32);
-        ok = build_now() < install_deadline
-          && (publish ? export_asset(&q) : fs_exchange(&q, &r, NULL, NULL) && !r.status);
+        if (build_now() >= install_deadline) {
+            ok = 0;
+        } else if (publish) {
+            ok = export_asset(&q);
+        } else {
+            /* The verified local catalog can supply the retained payload
+             * on a direct link without a route to a blob provider. */
+            uint64_t       length;
+            uint8_t        id[32];
+            const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
+            ok = bytes ? fs_put(bytes, length, id) && !memcmp(id, q.data, 32)
+                       : fs_exchange(&q, &r, NULL, NULL) && !r.status;
+        }
     }
     install_deadline = 0;
     return ok;

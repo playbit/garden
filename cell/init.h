@@ -139,6 +139,7 @@ _Static_assert(
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_NOSOURCE (-39) /* STAGE_SOURCE: a source closure object is missing locally */
 #define INIT_E_RETIRING (-38) /* retirement recorded; this label waits for completion */
 #define INIT_E_COMPILER (-36) /* no trusted source and SDK pair on this boot */
 #define INIT_E_BUILD    (-37) /* the checked build failed; diagnostic in the console */

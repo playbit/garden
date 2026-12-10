@@ -5,6 +5,7 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
+//   garden boot [-n <name>] <source-hash>
 //   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
@@ -178,7 +179,11 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
 
 func bootCommand(_ instance: Instance) throws {
     let spec = try bootSpec(rest)
-    let r = try boot(instance, spec) { failureExitStatus = 1 }
+    if spec.binaries.count == 1, let word = spec.binaries.first, (try? parseHash(word)) != nil {
+        try bootSource(instance, word.lowercased(), spec)
+        return
+    }
+    let r = try boot(instance, spec, didSpawnOpen: { failureExitStatus = 1 })
     close(r.connection.fd)
     if let path = r.created { say("garden: created \(path) (sparse, 1 TiB)") }
     say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
@@ -317,34 +322,43 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
+func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
+    let hash = try parseHash(digest)
+    let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
+    _ = try push(c, binary: bootstrap + "/sv")
+    _ = try push(c, binary: bootstrap + "/apps/init.bin")
+    try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+    var trial: RootInfo?
+    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
+        if type == AGENT_ROOT { trial = try parseRoot(p) }
+    }
+    if result == -39 { return false } // INIT_E_NOSOURCE
+    if result == -36 { throw Failure("source stage failed: trusted compiler unavailable") }
+    if result == -2 { throw Failure("source stage failed: incompatible supervisor or unsupported executable") }
+    if result == INIT_E_TOOBIG {
+        throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 1 MiB each, or a bootstrap binary too large for its region)")
+    }
+    if result == -6 { // SYS_E_RIGHTS
+        throw Failure("source stage failed: the root requires external namespace bindings")
+    }
+    if result == INIT_E_ASSETS {
+        throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
+    }
+    guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
+        throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
+    }
+    for line in t.lines { say(line) }
+    return true
+}
+
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]]
 // [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
     if rest.count == 1 && !rest[0].contains("=") {
-        let hash = try parseHash(rest[0])
         try withConnection(instance) { c in
-            _ = try push(c, binary: "_build/sv")
-            _ = try push(c, binary: "_build/apps/init.bin")
-            try sendRecord(c, AGENT_STAGE_SOURCE, hash)
-            var trial: RootInfo?
-            let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
-                if type == AGENT_ROOT { trial = try parseRoot(p) }
-            }
-            if result == INIT_E_TOOBIG {
-                throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 1 MiB each, or a bootstrap binary too large for its region)")
-            }
-            if result == -6 { // SYS_E_RIGHTS
-                throw Failure("source stage failed: the root requires external namespace bindings")
-            }
-            if result == INIT_E_ASSETS {
-                throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
-            }
-            guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
-                throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
-            }
-            for line in t.lines { say(line) }
+            guard try stageSource(c, rest[0]) else { throw Failure("source stage failed: incomplete local source closure") }
         }
         return
     }
@@ -457,11 +471,8 @@ func srcCommand(_ instance: Instance) -> Never {
 func linkCommand() throws {
     guard rest.count == 2 else { throw Failure("garden link <a> <b>") }
     let a = try Instance(rest[0]), b = try Instance(rest[1])
-    guard let pa = try connectPath(a.peerSocketPath) else { throw Failure("\(a.name) has no peer socket: is it running?") }
-    guard let pb = try connectPath(b.peerSocketPath) else { throw Failure("\(b.name) has no peer socket: is it running?") }
-    // The copy threads block on the sockets: connectPath makes them
-    // non-blocking for the agent's records (sendRecord), not for a relay.
-    for fd in [pa, pb] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) }
+    let link = try PeerLink(a.peerSocketPath, b.peerSocketPath)
+    defer { link.end() }
     let timed = watchSeconds > 0
     var gateways: [Connection] = []
     if !timed {
@@ -470,22 +481,6 @@ func linkCommand() throws {
             gateways.append(Connection(instance: x, fd: fd))
         }
     }
-    let lock = NSLock()
-    var counts = [0, 0] // a to b, b to a
-    func copy(_ from: Int32, _ to: Int32, _ which: Int) {
-        Thread {
-            var buf = [UInt8](repeating: 0, count: 65536)
-            while true { // until a side closes
-                let n = read(from, &buf, buf.count)
-                if n <= 0 || !writeAll(to, buf, n) { return }
-                lock.lock()
-                counts[which] += n
-                lock.unlock()
-            }
-        }.start()
-    }
-    copy(pa, pb, 0)
-    copy(pb, pa, 1)
     let start = DispatchTime.now().uptimeNanoseconds
     say("garden: \(a.name) and \(b.name) are linked")
     let seconds = timed ? watchSeconds : 60
@@ -509,10 +504,8 @@ func linkCommand() throws {
         usleep(UInt32((deadline - now) / 1000))
     }
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-    lock.lock()
-    let sent = counts
-    lock.unlock()
-    for fd in [pa, pb] + gateways.map({ $0.fd }) { close(fd) }
+    let sent = link.progress.bytes
+    for c in gateways { close(c.fd) }
     say("garden: \(a.name) to \(b.name): \(sent[0]) bytes; \(b.name) to \(a.name): \(sent[1]) bytes; \(ms) ms"
         + (timed || (exited[0] && exited[1]) ? "" : "; the time ran out"))
 }

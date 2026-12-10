@@ -606,7 +606,8 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, plus the management binaries for preparing a source boot |
+| `bootstrap/` | the supervisor and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |

@@ -605,17 +605,17 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
 /* Resolve S independently of the cache lookup by P. share_walk verifies every
  * object by its source hash, even when the editable name has since moved. */
 static int local_root(const uint8_t source[32], uint8_t program[32]) {
-    struct graph* g = &graph;
-    char          name[DEF_STR_MAX];
-    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK;
-    if (ok) {
-        struct checker*   ck = g->ck;
-        const struct def* f = &ck->defs[ck->root];
-        ok = f->supervisor && f->boot == TY_INT;
-        if (ok)
-            memcpy(program, ck->program_hash[ck->root], 32);
-    }
-    return graph_end(g, ok ? 0 : 2);
+    struct graph*     g = &graph;
+    char              name[DEF_STR_MAX];
+    enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
+    if (result != SHARE_OK)
+        return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
+    struct checker*   ck = g->ck;
+    const struct def* f = &ck->defs[ck->root];
+    if (!f->supervisor || f->boot != TY_INT)
+        return graph_end(g, INIT_E_BUILD);
+    memcpy(program, ck->program_hash[ck->root], 32);
+    return graph_end(g, 0);
 }
 
 static int source_build(struct graph* g, const struct source_request* q) {
@@ -1721,12 +1721,11 @@ void cell_main(const struct sys_boot_info* boot) {
                 int64_t reply = (int64_t)e->caps[0];
                 cell_event_done();
                 uint8_t program[32];
-                int64_t error = INIT_E_BUILD;
                 private_build = 1;
                 diagnostic_size = 0;
-                int status = local_root(source, program);
+                int64_t status = local_root(source, program);
                 private_build = 0;
-                int64_t sent = status ? cell_msg_send(reply, &error, sizeof error, NULL, 0, 0)
+                int64_t sent = status ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
                                       : cell_msg_send(reply, program, sizeof program, NULL, 0, 0);
                 if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                     fail("local source root reply");

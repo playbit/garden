@@ -6,7 +6,10 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
 A start by code hash uses init's verified build cache and builds on a miss.
-A start replaces the cell at its label. A local G root boots by its source hash and chooses its children and their grants. The packaged desktop still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start replaces the cell at its label. A G root boots by its source hash and
+chooses its children and their grants. On a local miss, Garden can fetch the
+published revision. The packaged desktop still uses its role line.
+[Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -967,6 +970,34 @@ sequenceDiagram
   function when the program is ported.
 
 ## 9) The binary cache, boot and the way back
+
+On a stopped instance, `garden boot HASH` first boots with `system=HASH`.
+When the bootstrap reports a slot miss, the CLI starts a trusted management
+boot on the same disk and asks G4 to stage the local closure. Only a missing
+source object triggers Add by hash over a configured direct link or the AP.
+Source verifies the received objects and reconstructed bindings in its
+replica-local store. The builder checks the requested revision and the
+programs it names there, independently of the authored ref. After staging,
+the CLI halts management and boots the explicit selection. Current and good
+keep their existing selection and attempt counts. [Two-Garden recipe](running.md#boot-a-shared-g-system)
+
+```mermaid
+sequenceDiagram
+    CLI->>Bootstrap: Boot system=HASH
+    alt Slot miss
+        CLI->>Init: Stage HASH on the same disk
+        alt Source closure missing
+            CLI->>Source: Add HASH
+            Source->>Publisher: Request missing source objects
+            Source->>Source: Reconstruct and verify closure
+            CLI->>Init: Stage HASH
+        end
+        Init->>Source: Build missing reachable code with local SDK
+        Init->>Init: Verify builds and commit trial
+        CLI->>Bootstrap: Boot system=HASH
+    end
+    Bootstrap->>Root: Start with readiness grant
+```
 
 For a local G system, `garden stage <source-hash>` asks the trusted source
 cell to walk that immutable closure and check its root. The result names

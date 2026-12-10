@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
 Garden builds graph revisions on a cache miss (G2) and replaces a running
-app under its label (G3). A small local system boots by G root source hash (G4). Desktop conversion remains.
+app under its label (G3). A small system boots by G root source hash (G4), including on a recipient that fetches its source. Desktop conversion remains.
 
 ## Where it stands
 
@@ -30,9 +30,10 @@ app under its label (G3). A small local system boots by G root source hash (G4).
 
 3. **Publish a symbol.** Advance an owned name only after its target is
    available. Resolve it once for Add, and compare its head on a later pull.
-4. **Boot by root hash or symbol.** With G2–G4, resolve the selected root,
-   obtain compatible builds of its supervisor and reachable system programs,
-   then try and activate it through the existing boot slots. Boot a root
+4. **Boot by root hash (implemented) or symbol (planned).** The CLI selects a staged
+   hash or prepares its verified closure on the target disk, using the compatible
+   local supervisor and trusted local builds. [Two-Garden acceptance](running.md#boot-a-shared-g-system)
+   Once published names exist, resolve the selected name once and use its hash. Boot a root
    naming Home without supplying individual role arguments. Change Home,
    advance the symbol and show that the earlier root still boots by hash.
 

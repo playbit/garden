@@ -126,7 +126,7 @@ var agent: AgentPort? = nil
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
     unlinkClone()
-    if standalone != nil { // by itself: to the person, who has no terminal
+    if standalone != nil && CommandLine.arguments.count == 1 { // by itself: to the person, who has no terminal
         if !runLock.withLock({ guestRuns }) { standaloneRelease() }
         standaloneAlert("Garden stopped", message)
     }
@@ -137,7 +137,7 @@ let usage =
     "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
-let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
+let standalone = standaloneArguments()
 let args = standalone?.arguments ?? CommandLine.arguments
 if args.count < 6 || args.count > 21 {
     fail(usage)
@@ -369,7 +369,7 @@ do {
         peer = bridge
         consoleDevice.ports[2] = bridge.port("garden-peer")
     }
-    if let standalone {
+    if let standalone, standalone.unlock {
         // The vault's answers have no reader here. They go to /dev/null
         // opened as a file, since the attachment refuses
         // FileHandle.nullDevice, which has no descriptor.
@@ -1277,7 +1277,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
         // By itself, a run that nobody asked to end is one the system
         // ended: sv refused something or init is gone. The person has no
         // terminal, and the next start begins the console anew.
-        if standalone != nil && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
+        if standalone != nil && CommandLine.arguments.count == 1 && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
         standaloneExit(0) // exit, and by itself the pid file with it
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {

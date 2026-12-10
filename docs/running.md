@@ -299,6 +299,39 @@ automated test also faults a candidate before readiness. An explicit
 `try` on a clone ends after that fault. Activating it on the original
 disk boots current twice, then boots good and prints the first edition.
 
+### Boot a shared G system
+
+On a stopped instance, give the CLI the root's full source hash. It prints
+the guest console. Only a missing slot starts preparation. A complete local
+source closure builds offline. On a source miss, the preparation boot runs
+Source's Add protocol and waits for the verified closure before staging.
+The checked closure gets the usual installed source pin. Every boot uses
+the named instance's disk. The selected boot has no agent
+port, compiler or network device. Use `garden activate` to change current.
+
+A packaged Garden uses the signed-in profile's Garden AP connection. In a
+checkout, a named instance enrolled with the built-in AP uses its existing
+device secret file from `GARDEN_VAULT_SECRET`. For two development Gardens
+on the same Mac, configure a direct link to a publisher booted with
+`peer=1` on Source. With the system authored on that publisher:
+
+```sh
+g=_build/garden
+hash=$("$g" src -n author hash main system.main | cut -d' ' -f1)
+"$g" src -n author publish "$hash"
+export GARDEN_SOURCE_PEER="$PWD/_build/author.peer.sock"
+"$g" boot -n friend "$hash"
+"$g" halt -n author
+"$g" boot -n friend network=0 buildport=0 "$hash"
+```
+
+For the self-contained two-disk recipe, run `gmake` then
+`python3 tests/boot-shared-source.py`. It creates both instances, publishes a
+new child revision, cuts and retries a transfer, and checks the recipient's
+build traffic, child output, readiness, authored history and all three slots.
+To exercise the packaged CLI too, run `host/macos/package.sh` and pass
+`--package _build/release/Garden.app` to the same fixture.
+
 ### Programs with blob constants
 
 `lang blob` prints the Blob ID of a file's bytes on the host.
