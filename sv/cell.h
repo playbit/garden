@@ -424,12 +424,16 @@ void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 /* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),
  * with the cell itself, SV_CELL_RAM, and with startup_charge, what else
- * comes to the share with the start; and what it asks the machine's room
- * for past its first block, promised whole: 0 and *bytes, or SYS_E_FULL,
- * counted. */
+ * comes to the share with the start; and fits the chain the share hangs
+ * from once the cell runs, above and each share above it (sv/cap.h,
+ * share_chain_fits): a root's spawner's share, a child's spawner's
+ * share's parent, NULL for a cell sv boots. And what it asks the
+ * machine's room for past its first block, promised whole: 0 and *bytes,
+ * or SYS_E_FULL, counted. */
 int64_t cell_ram_start_room(
     uint32_t            blocks,
     const struct share* share,
+    const struct share* above,
     uint32_t            limit,
     uint64_t            startup_charge,
     uint64_t*           bytes);

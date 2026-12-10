@@ -399,6 +399,13 @@
  * The slot is the cell's own, or for a spawned cell the one its spawner
  * is charged to, as SYS_CAP_SLOTS says. A quota and no reservation. */
 #define SYS_MEMORY_SIZE_MAX SYS_WINDOW_SIZE
+/* The most shares on one chain, the top one included. A root's share
+ * hangs from its spawner's, and what it holds counts in each share up the
+ * chain, each within its own limit: a CELL_SPAWN whose root's share would
+ * be deeper is SYS_E_FULL. 8: init, a program such as Home, then parts of
+ * parts; small, because every charge and every refund walks the chain
+ * under sv's lock on the cell-to-sv path. */
+#define SYS_SHARE_DEPTH_MAX 8
 
 /* Memory object and display mappings. sv chooses each address here and
  * returns it ready to use. It never reuses a window address in a cell. */
@@ -1816,8 +1823,10 @@ struct sys_cell_spawn {                /* 448 bytes */
                                        /* stack aliases, capability tables and objects; 0 for   */
                                        /* the caller's own share's limit: sv holds no default,  */
                                        /* and init decides what a start that names none gets    */
-                                       /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). A child is  */
-                                       /* on its caller's share                                 */
+                                       /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). The share   */
+                                       /* hangs from the caller's, within each limit up the     */
+                                       /* chain (SYS_SHARE_DEPTH_MAX). A child is on its        */
+                                       /* caller's share                                        */
     uint64_t index;                    /* out: 0 on entry; the new cell's slot */
     uint64_t incarnation;              /* out: 0 on entry; the new cell's incarnation, which */
                                        /* its EXITED carries (low 32 bits)                   */
@@ -1868,7 +1877,8 @@ struct sys_input { /* 32 bytes */
  * all name one share, the program's; for a slot with no live cell, the
  * slot's own, which holds what its cells made that is not freed yet.
  * held is what that share holds, every kind SYS_MEMORY_SIZE_MAX counts
- * (not pages alone), and limit the most it may, both in bytes. */
+ * (not pages alone), the shares that hang from it with it
+ * (SYS_SHARE_DEPTH_MAX), and limit the most it may, both in bytes. */
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
     uint32_t state;       /* SYS_CELL_STATE_* */

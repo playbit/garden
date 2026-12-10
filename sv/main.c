@@ -1201,8 +1201,10 @@ static void boot_limits_set(const char** envp, bool with_init) {
 
 /* Does the machine hold one more cell of the binary named, binary_size
  * bytes, now, and does share, the slot's that will be
- * charged for it (NULL: one that holds none yet), hold the binary's blocks
- * of RAM past the first? 0, or SYS_E_FULL, counted (sv/room.h): asked
+ * charged for it (NULL: one that holds none yet), and the chain it will
+ * hang from, above and up (sv/cell.h, cell_ram_start_room), hold the
+ * binary's blocks of RAM past the first? 0, or SYS_E_FULL, counted
+ * (sv/room.h): asked
  * at every start once its slot is chosen, before anything is made for it.
  * What a cell that does little costs, SV_CELL_RAM, with SV_CELL_BINARY of
  * a binary in it. What a larger binary has past
@@ -1221,6 +1223,7 @@ static int64_t start_memory(
     uint64_t            binary_size,
     uint32_t            blocks,
     const struct share* share,
+    const struct share* above,
     uint32_t            limit,
     uint64_t            startup_charge) {
     uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
@@ -1232,7 +1235,7 @@ static int64_t start_memory(
         more = (in_head - SV_CELL_BINARY + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
     }
     uint64_t promised;
-    int64_t  r = cell_ram_start_room(blocks, share, limit, startup_charge, &promised);
+    int64_t  r = cell_ram_start_room(blocks, share, above, limit, startup_charge, &promised);
     if (r < 0) {
         return r;
     }
@@ -1282,6 +1285,8 @@ static int slot_reserved(uint32_t index) {
  * never made, so a start passes the slot over until the writes are
  * committed or let go of, the cells have ended and the objects are
  * freed; a spawned cell, charged to its spawner's share, may take it.
+ * So does what the shares hanging from it hold (struct share, below):
+ * a root started there would hang another chain over them.
  * One entry does not hold a slot: a root's own Cell object is of its
  * share (sv_cell_spawn) and its starter's to drop, after it has heard
  * the end, and a slot that waited for that would not be the next
@@ -1290,7 +1295,7 @@ static int slot_reserved(uint32_t index) {
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &sv_cell(i)->share;
     return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
-        || share->queues != 0 || share->objects > 1;
+        || share->queues != 0 || share->objects > 1 || share->below != 0;
 }
 
 /* Whether slot i's share, at the limit a root's spawn names, has room
@@ -1653,6 +1658,7 @@ struct admitted {
     uint32_t            blocks;
     int64_t             heap_space;
     const struct share* share; /* NULL for a root in a slot never used */
+    const struct share* above; /* what share hangs from once the cell runs */
     uint32_t            limit;
     uint64_t            charge; /* what comes to the share with the cell, beside its RAM */
     struct cell_entry   entry;
@@ -1690,7 +1696,13 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     }
     /* Its share of RAM: what the spawn names, for the cell and every cell
      * spawned under it, or its spawner's own limit (cell/sys.h, struct
-     * sys_cell_spawn): init decides what a start that names none gets. */
+     * sys_cell_spawn): init decides what a start that names none gets. It
+     * hangs from its spawner's, within that one's chain's bound (cell/sys.h,
+     * SYS_SHARE_DEPTH_MAX). */
+    a->above = cell_share(parent);
+    if (share_depth(a->above) >= SYS_SHARE_DEPTH_MAX) {
+        return SYS_E_FULL;
+    }
     a->limit = s->ram_share != 0
                  ? (uint32_t)(s->ram_share / SYS_BLOCK_SIZE)
                  : cell_ram_limit(cell_share(parent));
@@ -1742,6 +1754,7 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
     a->size = p ? p->size : parent->binary_size;
     a->heap_space = a->data.heap.index;
     a->share = cell_share(parent);
+    a->above = a->share->parent; /* its spawner's share is checked as its own */
     a->limit = cell_ram_limit(cell_share(parent));
     /* With the cell, what the spawn makes on its spawner's share: its
      * Cell object, and a Space capability for a heap and a store the
@@ -1762,13 +1775,17 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
  * and this cell's and its children's alone, since a root passes over a
  * slot whose share a live cell is still charged to (slot_share_held);
  * nothing reads the limit between start_memory, which was given this
- * spawn's, and the cell's first touch (cell_ram_limit). Then its blob
- * table, its descendants' key, its heap and store, which move, and what
- * its flags say. */
+ * spawn's, and the cell's first touch (cell_ram_limit). The share hangs
+ * from its spawner's from here on, what cell_prepare charged it with and
+ * what the slot held still moving onto that chain, which start_memory
+ * checked (sv/cell.c, cell_ram_start_room). Then its blob table, its
+ * descendants' key, its heap and store, which move, and what its flags
+ * say. */
 static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
     share_limit_set(&c->share, a->limit);
+    share_parent_set(&c->share, cell_share(parent));
     start_adopt_assets(c, d->assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
@@ -1816,7 +1833,7 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0) {
         return r;
     }
-    r = start_memory(a.heap_space, a.binary, a.size, a.blocks, a.share, a.limit, a.charge);
+    r = start_memory(a.heap_space, a.binary, a.size, a.blocks, a.share, a.above, a.limit, a.charge);
     if (r < 0) {
         return r;
     }
@@ -2630,10 +2647,11 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
 }
 
 /* A boot's cell's share, in a slot slot_make zeroed: the limit
- * boot_limits_set gave cells of its kind, init's or the line's. */
+ * boot_limits_set gave cells of its kind, init's or the line's, and no
+ * parent: a top of its own chain (sv/cap.h, struct share). */
 static void boot_share(struct cell* c, uint32_t limit) {
-    if (limit == 0 || c->share.limit != 0) {
-        sv_die("bug: a boot's cell given no limit, or a second");
+    if (limit == 0 || c->share.limit != 0 || c->share.parent != NULL) {
+        sv_die("bug: a boot's cell given no limit, a second, or a parent");
     }
     share_limit_set(&c->share, limit);
 }
@@ -2650,7 +2668,8 @@ static void boot_memory(
     uint64_t    binary_size,
     uint32_t    blocks,
     uint32_t    limit) {
-    if (start_memory(space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, limit, 0)
+    if (start_memory(
+            space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, NULL, limit, 0)
         == 0)
     {
         return;

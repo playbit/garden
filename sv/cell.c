@@ -1935,10 +1935,12 @@ static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, NULL);
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
+    if (share_depth(cell_share(c)) >= SYS_SHARE_DEPTH_MAX)
+        return SYS_E_FULL; /* its share would hang past the bound (cell/sys.h) */
     uint32_t limit =
         a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
     uint64_t bytes;
-    return cell_ram_start_room(blocks, NULL, limit, sv_root_charge(d), &bytes);
+    return cell_ram_start_room(blocks, NULL, cell_share(c), limit, sv_root_charge(d), &bytes);
 }
 
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of
@@ -2715,9 +2717,12 @@ uint32_t cell_ram_limit(const struct share* share) {
     return share->limit;
 }
 
+static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t bytes);
+
 int64_t cell_ram_start_room(
     uint32_t            blocks,
     const struct share* share,
+    const struct share* above,
     uint32_t            limit,
     uint64_t            startup_charge,
     uint64_t*           bytes) {
@@ -2728,8 +2733,15 @@ int64_t cell_ram_start_room(
      * share_held), counted there once it is live (sv_cell_state_set). No
      * overflow: the caller's charges are objects' and a blob table's. */
     startup_charge += SV_CELL_RAM;
+    /* What a root's slot holds still, an object at the most (sv/main.c,
+     * slot_share_held), comes onto above's chain with it (root_install),
+     * unless the slot hangs from above already. Where it hangs from
+     * another share on that chain or below it, it is counted twice there:
+     * a start refused an object's charge early, never one let past. */
+    uint64_t moving = share != NULL && share->parent != above ? share_held(share) : 0;
     if (want > most || startup_charge > most - want
-        || (share != NULL && !cell_share_fits(share, most, want + startup_charge)))
+        || (share != NULL && !share_own_fits(share, most, want + startup_charge))
+        || !share_chain_fits(above, want + startup_charge + moving))
     {
         ram_refusals.starts++;
         return SYS_E_FULL;
@@ -2817,7 +2829,11 @@ static int64_t stack_revoke(struct cell* c, uint64_t va, uint64_t size) {
     return 0;
 }
 
-bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+/* Whether bytes more fit share itself at limit, its cells' idle stack
+ * aliases reclaimed if that makes room. What the shares below it hold
+ * (struct share, below) is in held, and stays: their aliases are theirs
+ * to reclaim, so freeing share's own leaves at least below. */
+static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
     if (bytes > limit) {
         return false;
     }
@@ -2856,6 +2872,13 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
         }
     }
     return false;
+}
+
+/* share's own room, then its chain's. Known limit of this step: no
+ * share above it reclaims its cells' aliases for the charge, so that a
+ * chain that is full of idle aliases refuses what share's own would not. */
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+    return share_own_fits(share, limit, bytes) && share_chain_fits(share->parent, bytes);
 }
 
 /* At c's end, before its pages go: its blocks off its slot's share, and
@@ -3016,7 +3039,9 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     if (!cell_share_fits(share, limit, STACK_ALIAS_CHARGE)) {
         return SYS_E_FULL;
     }
-    uint64_t available = (limit - share_held(share)) / STACK_ALIAS_CHARGE;
+    uint64_t room = limit - share_held(share);
+    uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
+    uint64_t available = (above < room ? above : room) / STACK_ALIAS_CHARGE;
     if (pages > available) {
         pages = available;
     }

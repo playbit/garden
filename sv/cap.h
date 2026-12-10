@@ -124,6 +124,16 @@ struct share {
                           /* (cap_table_bytes), counted with ram against the slot's limit */
                           /* (sv/cell.c, cell_cap_grow), until each cell ends */
     uint64_t stack_pages; /* live data stack aliases across the share's cells */
+
+    /* The share it hangs from: a root's, its spawner's (sv/main.c,
+     * root_install); NULL for init's, a cell's sv boots, and one that
+     * holds nothing (share_sub). What it holds is held by each share up
+     * the chain too, within each one's limit, SYS_SHARE_DEPTH_MAX shares
+     * at the most (cell/sys.h). */
+    struct share* parent;
+    /* Bytes the shares hanging from it hold, share_held of each, what
+     * hangs from them with it: kept by share_add and share_sub. */
+    uint64_t below;
 };
 
 /* A count of a share's, as share_add and share_sub name it: a field of
@@ -140,16 +150,34 @@ enum share_count {
     SHARE_STACK_PAGES,
 };
 
-/* n more, or n fewer, of what in share's count. A count taken below zero
- * or past its field's width is sv's bug, which ends it; so is no share.
- * The callers checked what their op asks first, so that a refusal is
- * theirs and not one of these. */
+/* n more, or n fewer, of what in share's count, and its bytes in below of
+ * each share up its chain (struct share, parent): the dirty units, which
+ * share_held does not count, in no other. A count taken below zero or
+ * past its field's width is sv's bug, which ends it; so is no share. The
+ * callers checked what their op asks first, of share and its chain
+ * (share_chain_fits), so that a refusal is theirs and not one of these.
+ * A share that holds nothing after share_sub hangs from nothing: no
+ * chain is kept for a slot no cell is charged to, which a root's start
+ * may hang elsewhere (share_parent_set). */
 void share_add(struct share* share, enum share_count what, uint64_t n);
 void share_sub(struct share* share, enum share_count what, uint64_t n);
 /* n of what off from's count and onto to's: share_sub, then share_add. */
 void share_move(struct share* from, struct share* to, enum share_count what, uint64_t n);
 /* The most share_held may be, in blocks (struct share, limit). */
 void share_limit_set(struct share* share, uint32_t limit);
+/* share hung from parent, NULL for none: what it holds now (share_held)
+ * off below of each share up its old chain and onto each up the new one.
+ * The caller checked the new chain's room and depth; a chain past
+ * SYS_SHARE_DEPTH_MAX, or one that passes through share, is sv's bug. */
+void share_parent_set(struct share* share, struct share* parent);
+/* The shares on share's chain, share and its top included; 0 for NULL. */
+uint32_t share_depth(const struct share* share);
+/* The least room, in bytes, any share on first's chain has under its
+ * limit (sv/cell.h, cell_ram_limit), first included; UINT64_MAX for
+ * NULL. And whether bytes more fit it: for first and each share above
+ * it, bytes within its limit and share_held within the limit less bytes. */
+uint64_t share_chain_left(const struct share* first);
+bool     share_chain_fits(const struct share* first, uint64_t bytes);
 
 /* What n objects cost the share that pays for them, in bytes: an entry
  * of the object table and its rows of the tables kept by object index
@@ -164,7 +192,8 @@ uint64_t queues_charge(uint32_t n);
  * at SV_CELL_RAM each, their RAM past each one's first blocks, their
  * Memory objects, their capability tables past the first step, their
  * stack aliases, and what sv keeps for the objects they made, entries and
- * queues. One count against one limit,
+ * queues; and what the shares hanging from it hold (struct share,
+ * below). One count against one limit,
  * the slot's share of memory, cell_ram_limit blocks, what its start
  * gave, so that neither a cell's stacks nor its objects nor its
  * handles nor the cells it spawns take the machine from the others
@@ -175,7 +204,7 @@ uint64_t queues_charge(uint32_t n);
 static inline uint64_t share_held(const struct share* share) {
     return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes
          + share->stack_pages * STACK_ALIAS_CHARGE + (uint64_t)share->cells * SV_CELL_RAM
-         + objects_charge(share->objects) + queues_charge(share->queues);
+         + objects_charge(share->objects) + queues_charge(share->queues) + share->below;
 }
 
 /* The owner of an object sv made for itself: charged to no slot. */
@@ -476,9 +505,9 @@ uint64_t memory_recount(void);
  * which init's objects at boot are the most (sv/main.c, give_init). */
 #define OBJECTS_AHEAD 64
 /* Whether the owner may make n objects now, 1 to OBJECTS_AHEAD: its
- * share, NULL for sv's own, has room for what they cost (objects_charge),
- * and the table has n free entries, after a step more where few are free
- * and the machine has room for one (sv/room.h). No is SYS_E_FULL to the
+ * share, NULL for sv's own, and its chain have room for what they cost
+ * (objects_charge), and the table has n free entries, after a step
+ * more where few are free and the machine has room for one (sv/room.h). No is SYS_E_FULL to the
  * caller's cell. A yes holds until the objects are made, whatever the
  * room is asked in between, and while nothing else is charged to the
  * share. */
