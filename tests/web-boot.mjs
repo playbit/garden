@@ -8,6 +8,8 @@ const init = "/garden/_build/apps/init.bin";
 function check(options, manifest, needsInit) {
 	const expected = [...options];
 	if (needsInit) expected.push("first=1");
+	// a line without init gives each cell sv boots its part (run.sh)
+	else if (!options.some(w => w.startsWith("first="))) expected.push("cellshare=2");
 	expected.push("--", parent);
 	if (needsInit) expected.push(init);
 	assert.equal(bootArgs(["stockparent.g"], options, manifest), expected.join(" "));

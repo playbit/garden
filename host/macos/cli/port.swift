@@ -668,6 +668,11 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         if !FileManager.default.isReadableFile(atPath: initBinary) { throw Failure("\(initBinary): no such file (did you run make?)") }
         binaries += " /garden/" + initBinary
         options += " first=\(spec.binaries.count)"
+    } else if !options.contains(" first=") && !options.contains(" cellshare=") {
+        // A line without init: sv boots its cells itself and holds no
+        // fraction, so the line gives each the half init gives a start
+        // that names none, as run.sh does (apps/init.c, START_SHARE_PART).
+        options += " cellshare=2"
     }
     for f in ["_build/Garden.app/Contents/MacOS/GardenVM", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
