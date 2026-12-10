@@ -3244,8 +3244,9 @@ static void entries_restore(struct kv* s) {
  * the floor and a share for each Space (lib/ostore.h, OSTORE_FLOOR,
  * OSTORE_OWED_DELETE), which the smallest device's reserve holds for
  * fewer than a round's, hence one each. The entries before the first
- * Space that could not be retired are deleted: their count, or the
- * refusal when that is none. Every handle is consumed or closed. */
+ * Space that could not be retired are deleted: their count when that
+ * refusal was for room, else the refusal. Every handle is consumed or
+ * closed. */
 static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
     uint32_t done = 0;
     int64_t  r = 0;
@@ -3264,13 +3265,13 @@ static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
     if (done == 0) {
         return r;
     }
-    r = entries_delete(s, done);
-    if (r < 0) {
+    int64_t d = entries_delete(s, done);
+    if (d < 0) {
         SAY("init: entries whose Spaces a collection retired could not be deleted\n");
-        return r;
+        return d;
     }
     (void)changed();
-    return done;
+    return r < 0 && r != SYS_E_FULL ? r : done;
 }
 
 /* doomed[]'s first n deleted: the entries in one transaction of the
@@ -3286,8 +3287,9 @@ static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
  * before the store is written: one a start, a stage or a push of its hash
  * drops, and the next collection deletes unless something roots it.
  *
- * The count deleted, n but for a full device, or the error with nothing
- * deleted and every handle closed. */
+ * The count deleted, n but for a full device, or the error with every
+ * handle closed or consumed; nothing is deleted then but what a full
+ * device's path retired before its error. */
 static int64_t sweep_delete(struct kv* s, uint32_t n) {
     int64_t  retire[SYS_TX_DELETES_MAX];
     uint32_t spaces = 0;
@@ -3324,10 +3326,12 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
  * entries deleted, which a compiled row is not, or the first error, what
  * was deleted before it staying deleted. On a device too full to retire
  * another Space the sweep stops, with its count when it deleted any: the
- * next collection goes on once the store has reclaimed the pages. An entry whose key
+ * next collection goes on once the store has reclaimed the pages. *whole
+ * says whether the sweep reached the last entry. An entry whose key
  * is not a hash's, or that is not a valid entry of this version, is
  * deleted whatever names it (docs/store.md, "The binary cache"). */
-static int64_t sweep(struct kv* s) {
+static int64_t sweep(struct kv* s, int* whole) {
+    *whole = 0;
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return t;
@@ -3355,9 +3359,10 @@ static int64_t sweep(struct kv* s) {
             deleted += doomed[i].key_len == BINARY_KEY;
         }
         if (r < n) {
-            break;
+            return deleted;
         }
     }
+    *whole = 1;
     return deleted;
 }
 
@@ -3378,13 +3383,14 @@ static int64_t collect(void) {
     }
     if (r == 0)
         r = objects_held();
-    int64_t deleted = r < 0 ? r : sweep(s);
+    int     whole = 0; /* the sweep reached the last entry: none is left that it would delete */
+    int64_t deleted = r < 0 ? r : sweep(s, &whole);
     if (deleted < 0) {
         return deleted;
     }
     r = kv_compact(s);
     int64_t c = cache_commit();
-    if (r >= 0 && c >= 0) {
+    if (r >= 0 && c >= 0 && whole) {
         garbage = 0;
     }
     collected_held |= held != NULL;
