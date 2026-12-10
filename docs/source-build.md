@@ -98,7 +98,7 @@ ends the request.
 |---|---|---|
 | 1 · INFO | Host, once on a fresh port | ID 0, exactly 32 bytes of host SDK fingerprint. |
 | 2 · BUILD | Source | One translation unit, 1 to 16 MiB of emitted C, sized in bytes. |
-| 3 · BINARY | Host | SHA-256 (32 bytes), then 1 to `INIT_BINARY_MAX` flat binary bytes (currently 1,048,560). ID echoes BUILD. |
+| 3 · BINARY | Host | SHA-256 (32 bytes), then 1 to `BUILD_BINARY_MAX` flat binary bytes (currently 1,048,560). ID echoes BUILD. |
 | 4 · ERROR | Host | Three LE u32 fields in order (`stage`, `status`, `truncated`), then 0–8,192 diagnostic bytes. ID echoes BUILD. Set `truncated` to 1 if bytes were discarded, otherwise 0. |
 
 | ERROR stage | Wire value | Meaning of status |
@@ -366,10 +366,11 @@ The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as
 a table of the program's slots. The cell's
 runtime tells a table from the catalog by its magic. It opens each bound
-object with `SYS_OP_ASSET_OPEN`, maps a Space's record or the catalog, and
-finds a catalog slot by its id. A malformed table or a missing slot ends
-the cell with `SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a
-record that cannot be mapped with the error of the map.
+object with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a
+Space's record at the cell's first use of that slot, and finds a catalog
+slot by its id. A malformed table or a missing slot ends the cell with
+`SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a record that
+cannot be mapped with the error of the map, at that first use.
 Ordinary function spawns
 inherit their executable's blob Memory. A direct start moves the table's
 allocation charge from init to the target slot after
@@ -382,5 +383,6 @@ Gateway starts and filesystem recovery retry pending entries. Gateway controls
 can be served while a recovery lookup waits for the filesystem. If an ordinary
 boot-line program lacks its blobs, init records a failing exit status
 and continues to start the other programs. G installs every slice before
-evaluating globals. An image without blob slots skips the exchange entirely.
+evaluating globals, a store blob's to be mapped at its first use. An
+image without blob slots skips the exchange entirely.
 [Filesystem launch sequence](file_system.md#blob-constants-in-g) · [Run the fixture](running.md#programs-with-blob-constants)

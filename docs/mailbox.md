@@ -776,7 +776,7 @@ flowchart TB
   discard; a loop takes marked endpoints one at a time until none is
   marked, releasing each queued message's capabilities, which may mark
   more; an endpoint is discarded once, so the loop is bounded by
-  `SYS_OBJECTS_MAX`. The endpoints that lost their last holder are freed
+  the object table's entries. The endpoints that lost their last holder are freed
   after it, each with its peer once that has none either. A Cell capability released this way, or dropped, or
   held by an ending cell, flags and kicks its cell; that cell's own
   `cell_finish` runs on its thread, so no drop runs inside another.

@@ -1,5 +1,5 @@
 -- tests.spawnbench: what a spawn takes to its cell's start, named and
--- unnamed (docs/lang.md 4, "Actors"; docs/lang_plan.md A8g; the numbers
+-- unnamed (docs/lang.md 4, "Cells"; docs/lang_plan.md A8g; the numbers
 -- of docs/measurements/lang-a8g-spawn-names.md). Twenty spawns of a
 -- function that reaches no root, which names no cell and reads no table,
 -- then twenty under one name of a function that reads the program's root,

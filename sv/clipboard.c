@@ -94,13 +94,16 @@ int64_t clipboard_open(struct cell* c, const struct sys_slot* slot) {
             return SYS_E_BUSY;
         }
     }
-    if (free == NULL || next_id == UINT64_MAX || objects_room(cell_share(c)) < 2) {
+    if (free == NULL || next_id == UINT64_MAX) {
         return SYS_E_FULL;
     }
     uint32_t rights = k->rights;
     int64_t  result = cell_cap_reserve(c, 2);
     if (result < 0) {
         return result;
+    }
+    if (!channels_room(cell_share(c))) {
+        return SYS_E_FULL;
     }
     free->id = ++next_id;
     free->rights = rights;

@@ -170,7 +170,7 @@ static void g_sv_note(const struct sys_event* e) {
  * holds: to the coroutine parked in the spawn that made it (g_spawn), as
  * its outcome, then woken. An end in the start is a failed spawn, but for
  * a stop, which is somebody's act and no failed start (lang.md 4,
- * "Actors"). An event no spawn waits for is the start or the end of a
+ * "Cells"). An event no spawn waits for is the start or the end of a
  * cell whose spawn returned, which nothing in the language reads yet:
  * released, the handle inert from the end on. */
 static void g_sv_cell(const struct sys_event* e) {

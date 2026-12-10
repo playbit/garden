@@ -742,14 +742,14 @@ when the filesystem kept it. Init reads none either. It binds each
 capability to a blob table in the supervisor as it has it
 (`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
 that places each slot in the image's catalog or in a Space, and freezes
-it. The supervisor holds the capabilities' objects while the page lives. The
-program's start code opens each one (`SYS_OP_ASSET_OPEN`) and maps it:
-the store's own blocks, read-only, loaded and checked against the store's
-hashes at the first read, shared by every cell that maps the blob and
-copied for none. A program that reads a few bytes of a large blob loads
-the 2 MiB blocks it touches and no more. G exposes each slot as a slice
-before global initializers run. A named spawn uses its enrolled program's
-table. A same-binary spawn inherits the parent's. A session for the
+it. The supervisor holds the capabilities' objects while the page lives. A
+cell of the program opens one (`SYS_OP_ASSET_OPEN`) and maps it where it
+first uses that blob's constant: the store's own blocks, read-only, loaded and
+checked against the store's hashes at the first read, shared by every
+cell that maps the blob and copied for none. A program that reads a few
+bytes of a large blob loads the 2 MiB blocks it touches and no more. G
+exposes each slot as a slice before global initializers run. A named
+spawn uses its enrolled program's table. A same-binary spawn inherits the parent's. A session for the
 public blob operations needs no root grant: init makes its own, and gives
 Source one for put, read and its installation checks.
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
@@ -762,7 +762,7 @@ flowchart LR
     F -->|the record's Space, READ, and its size| I
     I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
     I -->|CELL_SPAWN with the table| C["G cell"]
-    C -->|ASSET_OPEN each Space, map the store's blocks| V
+    C -->|at a blob's first use: ASSET_OPEN its Space, map the store's blocks| V
 ```
 
 Six debts are named here. One put or fetch runs at a time, so a small
@@ -785,25 +785,25 @@ supervisor lends the room for one table's, 60. A cell maps a blob through
 its extents, one Space for each 16 MiB, each an object of its slot while
 the cell has it open, so a store blob costs the slot a program starts in
 one object, and one more while a cell reads it. A blob past 16 MiB takes
-a small Memory object too, from each cell's start. A program has at most
-60 store blobs (`SYS_ASSETS_MAX`): with its table, heap and store, and an
-extent of each open, they take 123 of the slot's 128. A start brings the
-table and what is bound to it, and passes over a free slot without room
-for them. Every cell maps its program's store blobs when it starts, and a
-spawned cell's objects are its spawner's slot's, so each cell a program
-spawns costs that slot an object for each store blob it has open. A cell
-whose slot has no object for one more extent closes the one it opened
-first, and one with room for fewer than two ends where it reads
-([above](#mapping-a-whole-body)): the cells of a program of 60 store
-blobs that spawns one read their blobs a few extents at a time. This is a
-debt.
+a small Memory object too, from a cell's first use of it. A program has
+at most 60 store blobs (`SYS_ASSETS_MAX`): with its table, heap and
+store, and an extent of each open, they take 123 of the slot's 128. A
+start brings the table and what is bound to it, and passes over a free
+slot without room for them. A cell maps a store blob where it first uses
+it, and a spawned cell's objects are its spawner's slot's, so each cell a
+program spawns costs that slot the objects of the blobs it uses, and
+nothing for the others. A cell whose slot has no object for one more
+extent, or for the ids of a blob past 16 MiB that it first uses late,
+closes the extent it opened first, and one with room for fewer than two
+ends where it reads ([above](#mapping-a-whole-body)): the cells of a
+program of 60 store blobs that read them all at once read a few extents
+at a time. This is a debt.
 Init's share bounds the
 store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
 blobs can leave init without the two objects a role restart's Channel
-pair needs, and init then ends the run. This is a debt. Before the charge,
-the same end came through the supervisor's 1,024 objects. The handle a
+pair needs, and init then ends the run. This is a debt. The handle a
 cell opens to a bound Space is no slot's, as its heap's is not. And the
 supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published

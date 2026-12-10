@@ -46,6 +46,7 @@
  */
 #include "sv/cap.h"
 #include "sv/host.h"
+#include "sv/test/host.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -58,6 +59,8 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
 }
 
 enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM_OPS = 1024 };
+/* More entries than a stream makes: two an op at the most, and the transport's. */
+enum { OBJECTS = 4 * STREAM_OPS };
 _Static_assert(STREAM_OPS >= 2 + SYS_OBJECTS_SHARE, "the quota prefix fits the stream");
 enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
 enum { TRANSPORT_RIGHTS = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
@@ -84,7 +87,7 @@ struct fixture {
     struct share share[SHARES]; /* table 2 is a child of table 0 */
     /* Addresses returned by object_at on creation stay valid after free.
      * This lets the walk inspect the core's entries, including empty ones. */
-    struct object* entry[SYS_OBJECTS_MAX];
+    struct object* entry[OBJECTS];
     uint32_t       high;
     uint32_t       transport[2];
     uint64_t       seq_base;
@@ -209,7 +212,7 @@ static uint64_t memory_charge(uint64_t size) {
 }
 
 static void check(struct fixture* f) {
-    struct counts counts[SYS_OBJECTS_MAX] = { 0 };
+    struct counts counts[OBJECTS] = { 0 };
     struct share  charged[SHARES] = { 0 };
     for (uint32_t c = 0; c < TABLES; c++) {
         if (f->active[c]) {
@@ -260,7 +263,8 @@ static void check(struct fixture* f) {
         }
         CHECK(caps == queue_caps(q));
     }
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - live);
+    uint32_t free = objects_free();
+    CHECK(objects_made() <= OBJECTS && free == objects_made() - live);
     for (uint32_t id = 0; id < f->high; id++) {
         struct object* o = f->entry[id];
         if (!o || !o->kind)
@@ -278,10 +282,11 @@ static void check(struct fixture* f) {
         const struct share* s = &f->share[i];
         CHECK(s->objects <= SYS_OBJECTS_SHARE);
         CHECK(s->objects == charged[i].objects);
-        uint32_t room = SYS_OBJECTS_MAX - live;
+        uint32_t room = OBJECTS_AHEAD;
         if (room > SYS_OBJECTS_SHARE - s->objects)
             room = SYS_OBJECTS_SHARE - s->objects;
-        CHECK(objects_room(s) == room);
+        if (free >= OBJECTS_AHEAD) /* else the question may grow the table, and ask the room */
+            CHECK(objects_room(s) == room);
         CHECK(s->bytes == charged[i].bytes);
         CHECK(s->cap_bytes == charged[i].cap_bytes);
         uint64_t held = charged[i].bytes + charged[i].cap_bytes;
@@ -291,7 +296,7 @@ static void check(struct fixture* f) {
 }
 
 static void remember(struct fixture* f, uint32_t id, uint32_t owner) {
-    CHECK(id < SYS_OBJECTS_MAX);
+    CHECK(id < OBJECTS);
     f->entry[id] = object_at(id);
     CHECK(f->entry[id]->owner == owner);
     if (f->high <= id)
@@ -358,7 +363,7 @@ static int64_t create_channel(struct fixture* f, uint32_t cell, uint8_t arg) {
     struct cap_table* t = &f->table[cell];
     uint32_t          owner = cell % SHARES;
     struct share*     s = &f->share[owner];
-    if (objects_room(s) < 2 || t->free < 2)
+    if (t->free < 2 || !channels_room(s))
         return SYS_E_FULL;
     uint32_t pair[2];
     object_create_channel(arg % (SYS_CHANNEL_DEPTH + 1), owner, s, &pair[0], &pair[1]);
@@ -616,6 +621,7 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
         f.active[c] = true;
     }
     f.table[2].next_generation = SYS_HANDLE_GENERATION_MAX;
+    CHECK(channels_room(NULL));
     object_create_channel(
         SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &f.transport[0], &f.transport[1]);
     endpoint_count_ahead(f.transport[1], &f.table[0], 0);
@@ -652,8 +658,69 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
     check(&f);
     release(&f, f.transport[0], TRANSPORT_RIGHTS);
     release(&f, f.transport[1], TRANSPORT_RIGHTS);
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX && !memory_owed());
+    CHECK(objects_free() == objects_made() && !memory_owed());
     return hash;
+}
+
+/* A machine with no room for a step of the table, and a table within
+ * OBJECTS_AHEAD of its step's end, where each object made asks for the
+ * step again and the room counts again at each ask (sv/test/host.c): a
+ * count comes before an object's entry is taken and never after, so it
+ * finds every kept queue free and every sum with its object. */
+static void edge(void) {
+    uint32_t made = objects_made();
+    uint32_t x[2], y[2], z[2];
+    CHECK(made >= 2 * OBJECTS_AHEAD && objects_free() == made && channels_room(NULL));
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &x[0], &x[1]);
+    CHECK(x[0] == 0 && x[1] == 1);
+    for (uint32_t i = 2; i < made - OBJECTS_AHEAD; i++)
+        CHECK(object_create_display() == (int64_t)i);
+    CHECK(objects_free() == OBJECTS_AHEAD && objects_made() == made);
+    uint32_t more[3];
+    for (uint32_t i = 0; i < 2;
+         i++) { /* the step is refused from the second on: made all the same */
+        host_refuse = 1;
+        int64_t id = object_create_display();
+        CHECK(id == (int64_t)(made - OBJECTS_AHEAD + i) && objects_made() == made);
+        more[i] = (uint32_t)id;
+    }
+    host_refuse = 0;
+    /* Both ends closed: two kept queues at the lowest free entries, and
+     * OBJECTS_AHEAD free, so the next Channel asks nothing and takes them. */
+    CHECK(endpoint_pair_free(x[0], NULL) == 1 && objects_free() == OBJECTS_AHEAD);
+    host_refuse = 1;
+    CHECK(channels_room(NULL) && host_refuse == 1);
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &y[0], &y[1]);
+    CHECK(y[0] == 0 && y[1] == 1 && host_refuse == 1 && objects_made() == made);
+    CHECK(object_queue(y[0])->count == 0 && object_queue(y[1])->count == 0);
+    /* A Memory object of a block, its part owed before its entry is
+     * taken, with the step refused at its start: freed, the sum holds it. */
+    int64_t large = object_create_memory(SYS_BLOCK_SIZE, OBJECT_OWNER_SV, NULL, 0);
+    CHECK(large >= 0 && host_refuse == 0 && objects_made() == made);
+    object_free((uint32_t)large, NULL);
+    /* The kept queues given back by a count between the ends' close and
+     * the next Channel: one entry another object's by then, the step and
+     * the queues granted. The Channel has queues written anew. */
+    CHECK(endpoint_pair_free(y[0], NULL) == 1);
+    more[2] = (uint32_t)object_create_display();
+    CHECK(more[2] == 0 && objects_free() == OBJECTS_AHEAD - 1 && channels_room(NULL));
+    CHECK(objects_made() > made);
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &z[0], &z[1]);
+    CHECK(z[0] == 1 && z[1] == made - OBJECTS_AHEAD + 2);
+    for (uint32_t i = 0; i < 2; i++) {
+        struct queue* q = object_queue(z[i]);
+        uint8_t       byte = 9;
+        CHECK(q->count == 0 && q->head == 0);
+        CHECK(queue_push(q, &byte, 1, NULL, 0, UINT32_MAX, 0, 0) != NULL);
+        CHECK(queue_peek(q)->payload[0] == byte);
+        queue_pop(q);
+    }
+    CHECK(endpoint_pair_free(z[0], NULL) == 1);
+    for (uint32_t i = 2; i < made - OBJECTS_AHEAD; i++)
+        object_free(i, NULL);
+    for (uint32_t i = 0; i < 3; i++)
+        object_free(more[i], NULL);
+    CHECK(memory_recount() == 0 && objects_free() == objects_made() && objects_made() == made);
 }
 
 int main(void) {
@@ -716,5 +783,58 @@ int main(void) {
         printf("captest: seed %u: %016" PRIx64 "\n", seed, run(bytes, sizeof bytes));
         CHECK(seed != 3 || refused != 0);
     }
+    /* A queue is kept where its Channel was freed, and the next Channel
+     * there finds it empty, whatever it held; a recount gives the kept
+     * ones back, and a Channel made after that has a queue again. */
+    for (uint32_t turn = 0; turn < 3; turn++) {
+        uint32_t e[2];
+        CHECK(channels_room(NULL));
+        object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &e[0], &e[1]);
+        for (uint32_t i = 0; i < 2; i++) {
+            struct queue* q = object_queue(e[i]);
+            uint8_t       byte = (uint8_t)(turn + i);
+            CHECK(q->count == 0 && queue_peek(q) == NULL);
+            for (uint32_t n = 0; n < SYS_CHANNEL_DEPTH; n++)
+                CHECK(queue_push(q, &byte, 1, NULL, 0, UINT32_MAX, 0, 0) != NULL);
+            CHECK(queue_push(q, &byte, 1, NULL, 0, UINT32_MAX, 0, 0) == NULL);
+            CHECK(queue_at(q, SYS_CHANNEL_DEPTH - 1)->payload[0] == byte);
+            while (q->count)
+                queue_pop(q);
+        }
+        CHECK(endpoint_pair_free(e[0], NULL) == 1);
+        if (turn == 1)
+            CHECK(memory_recount() == 0);
+    }
+    CHECK(objects_free() == objects_made() && !memory_owed());
+    /* Channels past the table's first step take the lowest entries in
+     * order. Their end gives nothing back; a recount does, the kept queues
+     * and the steps past the entries kept ahead, and the next Channel made
+     * has the first two entries and empty queues again. */
+    enum { PAIRS = 300 };
+    static uint32_t pair[PAIRS][2];
+    for (uint32_t i = 0; i < PAIRS; i++) {
+        CHECK(channels_room(NULL));
+        object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &pair[i][0], &pair[i][1]);
+        CHECK(pair[i][0] == 2 * i && pair[i][1] == 2 * i + 1);
+    }
+    uint32_t grown = objects_made();
+    CHECK(grown >= 2 * PAIRS && objects_free() == grown - 2 * PAIRS);
+    for (uint32_t i = 0; i < PAIRS; i++)
+        CHECK(endpoint_pair_free(pair[PAIRS - 1 - i][0], NULL) == 1);
+    CHECK(objects_made() == grown && objects_free() == grown);
+    CHECK(memory_recount() == 0 && objects_made() < grown && objects_made() >= OBJECTS_AHEAD);
+    CHECK(objects_free() == objects_made() && channels_room(NULL));
+    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &pair[0][0], &pair[0][1]);
+    CHECK(pair[0][0] == 0 && pair[0][1] == 1);
+    for (uint32_t i = 0; i < 2; i++) {
+        struct queue* q = object_queue(pair[0][i]);
+        uint8_t       byte = 7;
+        CHECK(q->count == 0 && q->head == 0);
+        CHECK(queue_push(q, &byte, 1, NULL, 0, UINT32_MAX, 0, 0) != NULL);
+        CHECK(queue_peek(q)->payload[0] == byte && queue_peek(q)->size == 1);
+        queue_pop(q);
+    }
+    CHECK(endpoint_pair_free(pair[0][0], NULL) == 1 && objects_free() == objects_made());
+    edge();
     return 0;
 }

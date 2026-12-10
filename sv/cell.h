@@ -439,6 +439,10 @@ int64_t cell_ram_start_room(
 uint32_t cell_ram_limit(const struct share* share);
 /* The unit table and the extents, checked once at sv's start. */
 void cell_ram_check(void);
+/* The mailbox's worklists, tables by object index, once at sv's start,
+ * after objects_init and before the first object: -1 after printing why,
+ * if the host refuses (sv/cap.h, objects_side_table). */
+int64_t mailbox_init(void);
 /* The RAM's term of what sv owes the machine (sv/room.h), counted from
  * the host: the bytes the host has no page for in every live cell's
  * blocks past its first that a recount has not found whole, plus

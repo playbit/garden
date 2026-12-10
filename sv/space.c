@@ -123,7 +123,7 @@ static struct list          shadows_list[2]; /* likewise */
 /* At most one Space capability object names a store record. Its working
  * zero blocks need one bit each and no pool unit. Cleared on last hold. */
 #define DISCARD_WORDS (SYS_SPACE_BLOCKS_MAX / 64)
-static uint64_t discards[SYS_OBJECTS_MAX][DISCARD_WORDS];
+static uint64_t (*discards)[DISCARD_WORDS]; /* by object index (sv/cap.h, objects_side_table) */
 
 static bool marked(const uint64_t* bits, uint32_t index) {
     return index < SYS_SPACE_BLOCKS_MAX && (bits[index / 64] >> (index % 64)) & 1;
@@ -295,6 +295,10 @@ void space_init(void) {
      * room does not evict it, since an eviction deletes grants under
      * sv's lock; a free huge unit keeps its pages, so the pool holds what
      * it held at its fullest (docs/project.md 10). */
+    discards = objects_side_table(sizeof discards[0]);
+    if (discards == NULL) {
+        sv_die("the host refused the spaces' table of discards");
+    }
     uint64_t half = room_now() / 2 / SYS_BLOCK_SIZE / 64 * 64;
     units_huge = half > UNITS_LEAST ? (uint32_t)half : UNITS_LEAST;
     units_all = units_huge + UNITS_SMALL;

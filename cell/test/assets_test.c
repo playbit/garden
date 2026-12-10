@@ -74,6 +74,14 @@ static int64_t blobs(
     cell_blobs(TABLE, slots, count, bytes, length);
     return 0;
 }
+/* cell_blob_map of a slot the last table placed in the store: 0 with its
+ * bytes, or the code the cell exits with. */
+static int64_t blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length) {
+    if (setjmp(exited))
+        return exit_code;
+    cell_blob_map(slot, bytes, length);
+    return 0;
+}
 
 enum { ENTRIES = 3 };
 static const uint64_t lengths[ENTRIES] = { 5, 0, 4097 };
@@ -209,7 +217,8 @@ static uint8_t* table_make(uint64_t size, uint64_t count, const struct cell_asse
 }
 
 /* A program's slots at its start: in the image's catalog, or where a blob
- * table places each, a store record's Space, a bound catalog or nowhere. */
+ * table places each, a bound catalog or nowhere, and a store record's
+ * Space at the slot's first use. */
 static void placed(void) {
     struct sys_asset_slot slots[ENTRIES];
     const uint8_t*        bytes[ENTRIES];
@@ -251,21 +260,26 @@ static void placed(void) {
     memory[OBJECT + 1].size = catalog_size;
     memory[OBJECT + 1].rights = SYS_RIGHT_READ;
     opens = 0;
-    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 2);
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 1);
     CHECK(bytes[0] == first && length[0] == 5 && bytes[1] && length[1] == 0);
+    CHECK(!bytes[2] && !length[2]); /* the store's, unopened until a read */
+    CHECK(blob_map(2, &bytes[2], &length[2]) == 0 && opens == 2);
     CHECK(bytes[2] == record_bytes && length[2] == 7);
     CHECK(cell_asset_places(table, least, ENTRIES) == table + 16);
     CHECK(!cell_asset_places(table, least - 1, ENTRIES) && !cell_asset_places(table, least, 2));
     CHECK(!cell_asset_places(table, 15, 0) && !cell_asset_places(catalog, catalog_size, ENTRIES));
 
-    /* What the cell exits with: sv's refusal of an object, the record's
-     * map, a catalog without the slot, a table of another count, a size
-     * that does not hold the places. */
+    /* What the cell exits with: sv's refusal of an object, at the start
+     * for the bound catalog and at the read for the record, the record's
+     * map, which the start does not try, a catalog without the slot, a
+     * table of another count, a size that does not hold the places. */
     open_error = SYS_E_FULL;
     CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_FULL);
+    CHECK(blob_map(2, &bytes[2], &length[2]) == SYS_E_FULL);
     open_error = 0;
     map_error = SYS_E_IO;
-    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_IO);
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && !bytes[2]);
+    CHECK(blob_map(2, &bytes[2], &length[2]) == SYS_E_IO);
     map_error = 0;
     slots[0].blob[0] ^= 1;
     CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_BOUNDS);

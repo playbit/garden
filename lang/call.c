@@ -1495,7 +1495,7 @@ static int spawn_word_ok(struct checker* ck, uint32_t s) {
  * Decision: a bare f is the call with no arguments, since the word says
  * it is started. Decision: spawn cell starts a function with no result
  * and no block parameter, since it is the main of a cell, which nobody
- * awaits and no block of this cell can run in (lang.md 4, "Actors"). spawn
+ * awaits and no block of this cell can run in (lang.md 4, "Cells"). spawn
  * cell f "word" a b names the cell by the word, a string literal no
  * argument can be, since a spawn's arguments are fixed-size. Decision:
  * every spawn of a cell is an opt cell, None when sv answers that the name

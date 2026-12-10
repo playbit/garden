@@ -392,7 +392,13 @@ static int64_t map_flat(int64_t space, int64_t size, const uint8_t** bytes) {
  * mapped, which lasts as the mapping does. Its handle, or sv's error. */
 static int64_t ids_kept(const struct record_manifest* m, uint64_t extents, const uint64_t** ids) {
     uint64_t bytes = extents * sizeof m->ids[0];
-    int64_t  held = cell_mem_create((bytes + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    uint64_t size = (bytes + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1);
+    int64_t  held = cell_mem_create(size);
+    /* A slot full of open extents, as a cell has that maps a blob after
+     * reading others (cell/assets.c, cell_blob_map): the oldest closed for
+     * it, as for one more extent, and opened again at its next touch. */
+    while (held == SYS_E_FULL && cell_space_extent_shed()) /* Bound: CELL_EXTENTS_OPEN_MAX */
+        held = cell_mem_create(size);
     if (held < 0)
         return held;
     uint64_t* copy = cell_mem_map(held, NULL);

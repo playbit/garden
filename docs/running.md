@@ -268,7 +268,9 @@ executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
-60 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
+60 blobs of 512 KiB where the store keeps them, one of 16 blobs of
+16 MiB that spawns 8 cells, alive at once, each reading one, and one that
+reads all 16 while it holds 70 Memory objects. It restarts the filesystem,
 boots cold, starts a named child and a filesystem client on a stored-root
 boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.
@@ -428,6 +430,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fsresolver.g.bin`. Look for `fsresolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fsresolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` with `hello`, or `hoard` with `tidy`. [Four writers at the commit limit](../tests/spacedirt.c) |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused commit and measures reuse below 2,400 free pages. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
+| A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries and collects them. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It forces a source settlement to fail, reads the previous graph, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
 | Selected-store AP transport (M13) | Run the [guest vectors and three-Garden fixture](../ap/guest.md#one-selected-store) for admission, endpoint retirement and maximum frame size. |

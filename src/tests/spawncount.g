@@ -1,5 +1,5 @@
 -- tests.spawncount: persistent roots in spawned cells (docs/lang.md 3,
--- "Persistent roots", and 4, "Actors"; docs/lang_plan.md A8g). The
+-- "Persistent roots", and 4, "Cells"; docs/lang_plan.md A8g). The
 -- program's one fixed-size root, count, is each cell's own: the program's
 -- cell keeps it in its table, and a cell spawned under the name fred keeps
 -- it in fred's, the spawner's name and ".fred", counted across boots beside

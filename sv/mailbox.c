@@ -308,16 +308,16 @@ static void deliver_and_wake(struct cell* k);
 /* The endpoints whose queues are to be discarded (docs/mailbox.md 2): a
  * worklist, not recursion, since releasing a queued message's capabilities
  * may close other directions. An endpoint is listed once. */
-static uint32_t discard_list[SYS_OBJECTS_MAX];
-static uint32_t discard_count;
+static uint32_t* discard_list;
+static uint32_t  discard_count;
 
 /* The endpoints that lost their last holder since the last mailbox_discard: a
  * Channel is freed as a pair, once neither end has a holder and both
  * queues are discarded, so not inside cap_release, where a queue may be
  * about to be discarded. An endpoint's holders reach zero once, since a
  * capability is only made from one, so it is listed once. */
-static uint32_t unheld_list[SYS_OBJECTS_MAX];
-static uint32_t unheld_count;
+static uint32_t* unheld_list;
+static uint32_t  unheld_count;
 
 /* The lists of bound objects whose blob table was freed since the last
  * mailbox_discard (sv/cap.h, object_bind): sv's hold of each object is
@@ -364,7 +364,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
         return;
     }
     if (o->kind == SYS_OBJ_CHANNEL) {
-        if (unheld_count == SYS_OBJECTS_MAX) {
+        if (unheld_count == objects_made()) {
             sv_die("bug: more endpoints without a holder than there are objects");
         }
         unheld_list[unheld_count++] = object;
@@ -451,7 +451,7 @@ static void note_push(const struct message* m, uint32_t kind);
 
 /* Every discard listed, each queue once: a pending sender told CLOSED, the
  * capabilities inside each message released, which may list more. Bound:
- * SYS_OBJECTS_MAX endpoints, SYS_CHANNEL_DEPTH messages each. Decision 11
+ * the table's endpoints, SYS_CHANNEL_DEPTH messages each. Decision 11
  * of docs/mailbox.md 13: the cascade is a loop, not recursion. Then the
  * Channels nothing holds are freed: an endpoint listed whose peer has no
  * holder either goes with it, and one whose peer went with it already is
@@ -494,7 +494,7 @@ void mailbox_discard(void) {
             cap_release(objects[i], SYS_RIGHT_READ);
         }
     }
-    while (unheld_count != 0) { /* Bound: SYS_OBJECTS_MAX; a free makes no entry */
+    while (unheld_count != 0) { /* Bound: the table; a free makes no entry */
         uint32_t e = unheld_list[--unheld_count];
         if (endpoint_unheld(e)) {
             (void)endpoint_pair_free(e, share_of(object_at(e)->owner));
@@ -513,13 +513,22 @@ void mailbox_discard(void) {
  * the other queue's RECV with it, and the cascade frees the rest. A cell
  * that parks such a cycle and lives on is charged for it until some cell
  * ends, its own end included. Before mailbox_discard; untakeable_check after. */
-static uint32_t untakeable_list[SYS_OBJECTS_MAX];
-static uint32_t untakeable_count;
+static uint32_t* untakeable_list;
+static uint32_t  untakeable_count;
+
+/* The three lists above are tables by object index (sv/cap.h,
+ * objects_side_table): an endpoint is on each once at the most. */
+int64_t mailbox_init(void) {
+    discard_list = objects_side_table(sizeof discard_list[0]);
+    unheld_list = objects_side_table(sizeof unheld_list[0]);
+    untakeable_list = objects_side_table(sizeof untakeable_list[0]);
+    return discard_list != NULL && unheld_list != NULL && untakeable_list != NULL ? 0 : -1;
+}
 
 static void untakeable_discard(void) {
     untakeable_count = reach_unreached(untakeable_list);
-    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: SYS_OBJECTS_MAX */
-        if (discard_count == SYS_OBJECTS_MAX) {
+    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: the table */
+        if (discard_count == objects_made()) {
             sv_die("bug: more endpoints to discard than there are objects");
         }
         object_at(untakeable_list[i])->discarded = 1;
@@ -536,7 +545,7 @@ static void untakeable_discard(void) {
  * that did would be discarded and still take sends into a queue nothing
  * empties. A listed endpoint that went with its peer is a free entry. */
 static void untakeable_check(void) {
-    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: SYS_OBJECTS_MAX */
+    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: the table */
         if (endpoint_receiving(untakeable_list[i])) {
             sv_die("bug: an endpoint nothing could take from still counts a receiver");
         }
@@ -562,12 +571,12 @@ int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_ram_writable(c, s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (objects_room(cell_share(c)) < 2) {
-        return SYS_E_FULL;
-    }
     int64_t r = cell_cap_reserve(c, 2);
     if (r < 0) {
         return r;
+    }
+    if (!channels_room(cell_share(c))) {
+        return SYS_E_FULL;
     }
     uint32_t e0;
     uint32_t e1;

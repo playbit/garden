@@ -429,7 +429,7 @@ uint32_t shape_refused_tag(struct checker* ck, uint32_t t, uint8_t* out);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
 void     spawn_add(struct checker* ck, uint32_t from, uint32_t to);
 /* A spawn's name, the string literal after its function (lang.md 4,
- * "Actors"): the N_STR node, or 0 when the spawn gives none. */
+ * "Cells"): the N_STR node, or 0 when the spawn gives none. */
 uint32_t spawn_name_node(const struct checker* ck, uint32_t n);
 void     check_instance(struct checker* ck, uint32_t g);
 

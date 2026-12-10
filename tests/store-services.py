@@ -31,7 +31,10 @@ def run_pressure(digest):
 
 
 def write_pieces(directory, start):
-    for i in range(36):
+    # Nearly the most text a tree holds, 3.9 MB: more than the two blocks
+    # the pressure program leaves at the most, so its settlement is refused
+    # wherever the fill ended.
+    for i in range(98):
         text = str(start + i).zfill(5) * 8000
         (directory / f"piece{i}.g").write_text(f'fn part = "{text}"\n')
 
