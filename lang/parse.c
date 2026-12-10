@@ -2048,6 +2048,58 @@ uint32_t block_next_item(const struct unit* u, uint32_t* statements, uint32_t* u
     return item;
 }
 
+/* Whether the statement s, the first of the block at n, is a field of a
+ * construction that names no type: an assignment to a bare name, in a
+ * block with no parameters and no use. */
+static int bare_field(const struct parser* p, uint32_t n, uint32_t s) {
+    const struct node* b = &p->u->nodes[n];
+    const struct node* e = &p->u->nodes[s];
+    if (b->a != 0 || b->c != 0 || e->kind != N_ASSIGN) {
+        return 0;
+    }
+    const struct node* place = &p->u->nodes[e->a];
+    const struct tok*  t = &p->u->toks[place->tok];
+    return place->kind == N_NAME && place->a == 0 && t->kind == T_LOWER && !t->full;
+}
+
+/* { a = 1, b = 2 }: a construction that names no type, which the resolver
+ * gives the type of the parameter it is an argument at (lang/resolve.c
+ * bare_cons). The block at n turns into it at the "," after its first
+ * statement, the assignment first, which turns into its first field; the
+ * rest are fields too, and a "," may end them. A block cannot hold a ","
+ * there, so no block reads otherwise. "{ }" and "{ a = 1 }" stay blocks:
+ * the resolver turns one into a construction where a parameter wants a
+ * value. */
+static uint32_t parse_bare_cons(struct parser* p, uint32_t n, uint32_t first) {
+    struct node* f = &p->u->nodes[first];
+    f->kind = N_NAMED;
+    f->tok = p->u->nodes[f->a].tok;
+    f->a = f->b;
+    f->b = 0;
+    uint32_t tail = first;
+    while (accept(p, T_COMMA) && kind(p) != T_RBRACE) {
+        uint32_t name = expect(p, T_LOWER, "a field's name");
+        if (name == 0 || expect(p, T_EQ, "\"=\"") == 0) {
+            return 0;
+        }
+        uint32_t named = node(p, N_NAMED, name);
+        uint32_t v = parse_expr(p);
+        if (named == 0 || v == 0) {
+            return 0;
+        }
+        p->u->nodes[named].a = v;
+        append(p, &first, &tail, named);
+    }
+    if (expect(p, T_RBRACE, "\",\" or \"}\"") == 0) {
+        return 0;
+    }
+    struct node* c = &p->u->nodes[n];
+    c->kind = N_CONS;
+    c->flags = NF_CONS_BARE;
+    c->a = first;
+    return n;
+}
+
 /* { stmt; stmt } or { a b => stmt }: the parameters are the lower words
  * before a "=>" right after the "{". */
 static uint32_t parse_block(struct parser* p) {
@@ -2089,6 +2141,12 @@ static uint32_t parse_block(struct parser* p) {
         }
         i++;
         uint32_t s = parse_stmt(p);
+        if (s != 0 && stmts == 0 && !top && kind(p) == T_COMMA && bare_field(p, n, s)) {
+            uint32_t c = parse_bare_cons(p, n, s);
+            p->nobrace = saved;
+            leave(p);
+            return c;
+        }
         if (s == 0 || !end_item(p)) {
             return 0;
         }

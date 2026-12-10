@@ -123,7 +123,9 @@ static void visit(struct scan* s, uint32_t n) {
     const struct node* e = &u->nodes[n];
     uint32_t           begin = ++s->sequence;
     uint32_t           a = e->a, b = e->b, c = e->c;
-    if (u->ref_ns[n])
+    /* A construction that the short form writes with no name refers to
+     * its type in no word of the rendering (lang/fmt.c nameless). */
+    if (u->ref_ns[n] && !(e->kind == N_CONS && (e->flags & NF_CONS_SHORT)))
         reference(s, n);
     /* A bare global is captured by an alias only when a field follows it. */
     if (s->conflicts && e->kind == N_FIELD && u->ref_ns[a] && !u->ref_keep[a]) {

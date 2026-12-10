@@ -171,9 +171,10 @@ flowchart TB
   everywhere.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
-  resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@scene.put`, and is
-  what the graph stores and hashes. Import expands block-local aliases and
+  resolves to its definition, and none for a construction passed where
+  the parameter's declared type names its type (docs/lang.md 2). The
+  **full form** writes every reference to a definition as `@` and its
+  full name, `@scene.put`, and is what the graph stores and hashes. Import expands block-local aliases and
   drops their directives. A missing member under a known alias keeps its
   absolute path, so exporting and reimporting a draft preserves that name.
   Short renderings derive their directives from repeated references in the

@@ -1683,14 +1683,21 @@ static int cons_field(
 
 uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
-    int                len = tok_len(ck, e->tok);
-    const char*        text = tok_text(ck, e->tok);
+    int                bare = (e->flags & NF_CONS_BARE) != 0;
     uint32_t           d = names_lookup(ck, e->tok);
     uint32_t           fields;
     uint32_t           result;
     uint32_t           g = 0; /* the generic type constructed: its parameters are bound here */
     uint32_t           bindings[FN_VARS_MAX] = { 0 };
     int                fit = 1; /* every value fit its field's pattern */
+    if (d == 0 && bare) {
+        return TY_ERR; /* said by the resolver */
+    }
+    /* A construction that names no type is of the type its parameter
+     * names (lang/resolve.c bare_cons), which its messages name. */
+    uint32_t    name = bare ? ck->defs[d].tok : e->tok;
+    int         len = tok_len(ck, name);
+    const char* text = tok_text(ck, name);
     if (d == 0) {
         check_unresolved(ck, pending_name(ck, e->tok), "%.*s", len, text);
         return TY_ERR;

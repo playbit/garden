@@ -26,7 +26,10 @@
  * else exists. A local, a field, a builtin, a type variable and the
  * definition's own name are written as they are in every form, so the "@"
  * is what tells a definition from a field of a local of its namespace's
- * name, and a root definition from a builtin of its name.
+ * name, and a root definition from a builtin of its name. A construction
+ * that is an argument at a parameter of its type, where braces read back
+ * as one, is written with no name in the short form (nameless); the full
+ * form writes the name, a construction written with none its type's.
  * A file of the tree keeps its entries in the order they were written:
  * its definitions, each with the comments before it, and its free
  * comments, which belong to no definition and the first of which, at the
@@ -779,13 +782,31 @@ static uint32_t rest_columns(
     return columns;
 }
 
-/* Item { id = 1, w = 0 }. Fitting a width, the fields break a line each
- * when the line with all of the construction on it, unbroken, passes it. */
+/* Whether the construction at n is written with no type's name: in the
+ * short form, where it is an argument at a parameter of its type
+ * (lang/resolve.c short_cons, bare_cons); as written where it was not
+ * resolved, or in the written form. */
+static int nameless(const struct fmt* f, uint32_t n) {
+    const struct unit* u = f->u;
+    if (f->form == FMT_WRITTEN || u->ref_ns == NULL || u->ref_ns[n] == 0) {
+        return (at(f, n)->flags & NF_CONS_BARE) != 0;
+    }
+    return f->form == FMT_SHORT && (at(f, n)->flags & NF_CONS_SHORT) != 0;
+}
+
+/* Item { id = 1, w = 0 }, or { id = 1, w = 0 } (nameless). One written with
+ * no name has its type's name from the type's definition (lang/resolve.c
+ * bare_cons). Fitting a width, the fields break a line each when the line
+ * with all of the construction on it, unbroken, passes it. */
 static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     int                broken = 0;
-    put_ref(f, n, e->tok, e->b);
-    put_s(f, " {");
+    if (nameless(f, n)) {
+        put_s(f, "{");
+    } else {
+        put_ref(f, n, e->flags & NF_CONS_BARE ? e->d : e->tok, e->b);
+        put_s(f, " {");
+    }
     if (fitting(f, flags) && e->a != 0) {
         struct place p = here(f);
         int          multi = f->multi;
@@ -810,8 +831,8 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     if ((flags & F_DANGLE) && (e->kind == N_IF || e->kind == N_IFLET) && e->c == 0) {
         paren = 1;
     }
-    if ((flags & F_UPPER) && e->kind == N_BLOCK) {
-        paren = 1;
+    if ((flags & F_UPPER) && (e->kind == N_BLOCK || (e->kind == N_CONS && nameless(f, n)))) {
+        paren = 1; /* braces that name no type are its */
     }
     uint32_t tail = f->tail;
     if (paren) {
