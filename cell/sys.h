@@ -683,14 +683,20 @@
                                 /* for a share with no room for the Space    */
                                 /* attachments, SYS_OBJECTS_SHARE),          */
                                 /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
-#define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
-                                /* events on the CQ, at least 1 but for the  */
-                                /* one case below. The one op that does not  */
-                                /* complete inside the doorbell: with the CQ */
-                                /* empty the cell stops with its tail at     */
-                                /* this slot, and when sv appends an event   */
-                                /* it sets the result, serves the slots      */
-                                /* after this one and resumes the cell.      */
+#define SYS_OP_WAIT 9           /* a = a deadline, a reading of SYS_OP_CLOCK, */
+                                /* or 0 for none. result = the number of     */
+                                /* unread events on the CQ, at least 1 but   */
+                                /* for the cases below. The one op that does */
+                                /* not complete inside the doorbell: with    */
+                                /* the CQ empty the cell stops with its tail */
+                                /* at this slot, and when sv appends an      */
+                                /* event it sets the result, serves the      */
+                                /* slots after this one and resumes the      */
+                                /* cell. 0 when the clock reaches the        */
+                                /* deadline with the CQ still empty, at once */
+                                /* for a deadline already reached: the one   */
+                                /* timer a cell has, which its runtime       */
+                                /* shares out (docs/m3.md 2).                */
                                 /* SYS_E_INVALID, at once, when a MSG_RECV   */
                                 /* of the same doorbell was refused with     */
                                 /* other than SYS_E_CLOSED and the CQ is     */
@@ -1105,7 +1111,8 @@
  * come with the first caller that does. A doorbell the cell rang before
  * the pause is served. A cell in WAIT stays in it: an event for it lands
  * on its completion queue and does not make it runnable until it is
- * resumed.
+ * resumed, and neither does its WAIT's deadline, which is then reached
+ * at the resume if the clock passed it meanwhile.
  *
  * It keeps everything: its RAM, its capabilities, its slot, its tree on
  * the compositor's screen. What is sent to it waits as for any cell slow

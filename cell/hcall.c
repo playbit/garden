@@ -379,6 +379,13 @@ int64_t cell_wait(void) {
     return n;
 }
 
+int64_t cell_wait_until(uint64_t deadline) {
+    cell_assert(deadline != 0); /* 0 is no deadline: cell_wait */
+    int64_t n = hcall(SYS_OP_WAIT, deadline, 0, 0, 0, 0, 0);
+    cell_assert(n >= 0);
+    return n;
+}
+
 const struct sys_event* cell_event_wait(void) {
     /* Bound: a WAIT completes with an event, which the runtime may take,
      * or once with 0 behind a refused send the program pushed, after which

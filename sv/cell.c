@@ -1032,7 +1032,9 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * Only supervisor threads with the same scheduler policy lend. A cell with
  * large mapped objects keeps its own thread because revoke can block in the
  * kernel after dropping sv's lock. A doorbell that releases the lock also
- * releases its deferred wake (cell_handoff_off).
+ * releases its deferred wake (cell_handoff_off). A cell whose WAIT has a
+ * deadline does not lend: its thread sleeps until then, which a thread
+ * inside another cell's task could not (cell_wake_by).
  */
 static struct cell* handoff_from;
 static struct cell* handoff_to;
@@ -1050,6 +1052,7 @@ static struct {
     uint64_t large_ended;      /* lends ended by the borrowed cell's map of a large object */
     uint64_t large_refused;    /* hand-offs not taken because the cell to run maps one */
     uint64_t paused_ended;     /* lends ended by a pause of the cell lent to */
+    uint64_t timed_refused;    /* hand-offs not taken because the WAIT has a deadline */
 } handoffs;
 
 /* May c's thread run k's task? The two Decisions above. */
@@ -1451,10 +1454,15 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
  * (docs/mailbox.md 3, Decision 19 of docs/mailbox.md 13): a cell that
  * sends and waits for the answer in one doorbell sent nothing, and would
  * wait for an answer nobody owes it; the refusal is in the send's slot. A refused pull comes
- * first: it is a bug in the program, a refused send is not. A bad
- * argument: the error. */
+ * first: it is a bug in the program, a refused send is not. And unless
+ * the clock has reached the deadline in a, after which a WAIT on an empty
+ * CQ completes with 0 as well: at once for a deadline already reached,
+ * and for one reached while the cell was parked when its thread, which
+ * slept no later (cell_step, cell_wake_by), has the drain served again
+ * from this slot (cell_turn). The clock is read only for a WAIT that has
+ * a deadline and no event. A bad argument: the error. */
 static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
-    if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     uint32_t unread = c->cq_head - c->ring->cq_tail;
@@ -1463,12 +1471,13 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             slot->result = SYS_E_INVALID;
             return 1;
         }
-        if (c->send_refused) {
+        if (c->send_refused || (s->a != 0 && sv_now_ns() >= s->a)) {
             slot->result = 0;
             return 1;
         }
         sv_cell_state_set(c, CELL_WAITING);
         c->parked = 1; /* the rest of this drain is the next turn's to finish (cell_turn) */
+        c->wait_until = s->a;
         return 0;
     }
     slot->result = (int64_t)unread;
@@ -2015,6 +2024,11 @@ static int64_t cell_pause(struct cell* k, bool pause) {
         cell_wake(k);
     } else {
         cell_wake_if_waiting(k);
+        if (k->state == CELL_WAITING && k->wait_until != 0) {
+            /* Its thread sleeps with no deadline while the cell is paused
+             * (cell_wake_by): until this one from here, or it finds it reached. */
+            cell_wake(k);
+        }
     }
     if (k->paused || k->pause_parked) {
         sv_die("bug: a resumed cell still paused");
@@ -2482,6 +2496,11 @@ static void serve(struct cell* c) {
     }
     if (lend_large(k)) {
         handoffs.large_refused++;
+        cell_wake(k);
+        return;
+    }
+    if (c->wait_until != 0) {
+        handoffs.timed_refused++;
         cell_wake(k);
         return;
     }
@@ -3234,7 +3253,9 @@ static void lend_end(struct cell* c) {
          * (sv_cell_stop), for the deadlock rule. */
         sv_cell_state_set(k, CELL_RUNNABLE);
     }
-    if (k->state == CELL_RUNNABLE) {
+    if (k->state == CELL_RUNNABLE || (k->state == CELL_WAITING && k->wait_until != 0)) {
+        /* Parked on this thread at a WAIT with a deadline: its own thread,
+         * asleep since before the WAIT, sleeps again until then (cell_wake_by). */
         cell_wake(k);
     }
 }
@@ -3321,6 +3342,15 @@ bool cell_step(struct cell* c) {
     if (c->state == CELL_DONE && !c->exit_owed) {
         sv_die("bug: a cell done whose slot the end of its turn left neither free nor owed");
     }
+    if (c->state == CELL_WAITING) {
+        uint64_t until = cell_wake_by(c);
+        if (until != 0 && sv_now_ns() >= until) {
+            /* The deadline of its WAIT: runnable as an event makes it, and
+             * the drain served again from that slot completes it, with 0
+             * unless an event came after all (op_wait). */
+            sv_cell_state_set(c, CELL_RUNNABLE);
+        }
+    }
     if (c->state != CELL_RUNNABLE) { /* waiting, free, or done with its exit owed */
         if (c->state == CELL_WAITING) {
             sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
@@ -3339,6 +3369,28 @@ bool cell_step(struct cell* c) {
         return true;
     }
     cell_turn(c);
+    return false;
+}
+
+uint64_t cell_wake_by(const struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell's deadline read without the lock");
+    }
+    if (c->state != CELL_WAITING || c->paused || c->wait_until == 0) {
+        return 0;
+    }
+    if (c->lent != NULL) {
+        sv_die("bug: a cell whose WAIT has a deadline lent its thread");
+    }
+    return c->wait_until;
+}
+
+bool cell_timed_any(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
+        if (cell_wake_by(sv_cell(i)) != 0) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -3456,7 +3508,9 @@ void cell_report(void) {
         print_u64(SV_STDERR, ram_most.extents);
         print_str(SV_STDERR, " extents of sv's memory beyond its slot's\n");
     }
-    if (handoffs.lent == 0 && handoffs.holder_refused == 0 && handoffs.large_refused == 0) {
+    if (handoffs.lent == 0 && handoffs.holder_refused == 0 && handoffs.large_refused == 0
+        && handoffs.timed_refused == 0)
+    {
         return;
     }
     print_str(SV_STDERR, "sv: hand-offs: ");
@@ -3483,6 +3537,11 @@ void cell_report(void) {
         print_str(SV_STDERR, "; ");
         print_u64(SV_STDERR, handoffs.paused_ended);
         print_str(SV_STDERR, " ended by a pause of the borrowed cell");
+    }
+    if (handoffs.timed_refused != 0) {
+        print_str(SV_STDERR, "; ");
+        print_u64(SV_STDERR, handoffs.timed_refused);
+        print_str(SV_STDERR, " refused for a WAIT with a deadline");
     }
     print_str(SV_STDERR, "\n");
 }

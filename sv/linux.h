@@ -67,45 +67,47 @@
 #define LINUX_MAP_ANONYMOUS 0x20    /* <asm-generic/mman-common.h> */
 #define LINUX_MAP_NORESERVE 0x4000  /* <asm-generic/mman.h>; sv/cap.c, cap_tables_init, and the */
                                     /* Memory pool (sv/vm.h, vm_alloc_host_wide) */
-#define LINUX_CLOCK_REALTIME  0     /* <linux/time.h> */
-#define LINUX_CLOCK_MONOTONIC 1
-#define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
-#define LINUX_EPOLL_CTL_ADD   1               /* <linux/eventpoll.h> */
-#define LINUX_EPOLL_CTL_DEL   2               /* <linux/eventpoll.h> */
-#define LINUX_EPOLL_CTL_MOD   3               /* <linux/eventpoll.h> */
-#define LINUX_EPOLLIN         1               /* <linux/eventpoll.h>: readable */
-#define LINUX_EPOLLOUT        4               /* <linux/eventpoll.h>: writable */
-#define LINUX_TFD_CLOEXEC     LINUX_O_CLOEXEC /* <linux/timerfd.h> */
-#define LINUX_SCHED_OTHER     0               /* <linux/sched.h>: the default policy */
-#define LINUX_SCHED_FIFO      1               /* <linux/sched.h>: first in, first out, real time */
-#define LINUX_SEEK_SET        0               /* <linux/fs.h> */
-#define LINUX_SEEK_END        2               /* <linux/fs.h> */
-#define LINUX_FUTEX_WAIT      0               /* <linux/futex.h> */
-#define LINUX_FUTEX_WAKE      1               /* <linux/futex.h> */
-#define LINUX_FUTEX_PRIVATE   128   /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
-#define LINUX_CLONE_VM        0x100 /* <linux/sched.h>: the flags that make a thread */
-#define LINUX_CLONE_FS        0x200
-#define LINUX_CLONE_FILES     0x400
-#define LINUX_CLONE_SIGHAND   0x800
-#define LINUX_CLONE_THREAD    0x10000
-#define LINUX_CLONE_SYSVSEM   0x40000
-#define LINUX_CLONE_SETTLS    0x80000 /* TPIDR_EL0 of the child = the tls argument */
-#define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
-#define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
-#define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
-#define LINUX_EPIPE           32 /* <asm-generic/errno-base.h> */
-#define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
-#define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
-#define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
-#define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
-#define LINUX_EBADF           9          /* <asm-generic/errno-base.h> */
-#define LINUX_EFAULT          14         /* <asm-generic/errno-base.h> */
-#define LINUX_EBUSY           16         /* <asm-generic/errno-base.h>: mounted already */
-#define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
-#define LINUX_ENOBUFS         105        /* <asm-generic/errno.h> */
-#define LINUX_ECANCELED       125        /* <asm-generic/errno.h> */
-#define LINUX_ENOMEM          12         /* <asm-generic/errno-base.h> */
-#define LINUX_EINVAL          22         /* <asm-generic/errno-base.h> */
+#define LINUX_CLOCK_REALTIME    0   /* <linux/time.h> */
+#define LINUX_CLOCK_MONOTONIC   1
+#define LINUX_EPOLL_CLOEXEC     LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_ADD     1               /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_DEL     2               /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_MOD     3               /* <linux/eventpoll.h> */
+#define LINUX_EPOLLIN           1               /* <linux/eventpoll.h>: readable */
+#define LINUX_EPOLLOUT          4               /* <linux/eventpoll.h>: writable */
+#define LINUX_TFD_CLOEXEC       LINUX_O_CLOEXEC /* <linux/timerfd.h> */
+#define LINUX_SCHED_OTHER       0               /* <linux/sched.h>: the default policy */
+#define LINUX_SCHED_FIFO        1          /* <linux/sched.h>: first in, first out, real time */
+#define LINUX_SEEK_SET          0          /* <linux/fs.h> */
+#define LINUX_SEEK_END          2          /* <linux/fs.h> */
+#define LINUX_FUTEX_WAIT        0          /* <linux/futex.h> */
+#define LINUX_FUTEX_WAKE        1          /* <linux/futex.h> */
+#define LINUX_FUTEX_WAIT_BITSET 9          /* <linux/futex.h> */
+#define LINUX_FUTEX_BITSET_ANY  0xffffffff /* <linux/futex.h>: FUTEX_BITSET_MATCH_ANY */
+#define LINUX_FUTEX_PRIVATE     128   /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
+#define LINUX_CLONE_VM          0x100 /* <linux/sched.h>: the flags that make a thread */
+#define LINUX_CLONE_FS          0x200
+#define LINUX_CLONE_FILES       0x400
+#define LINUX_CLONE_SIGHAND     0x800
+#define LINUX_CLONE_THREAD      0x10000
+#define LINUX_CLONE_SYSVSEM     0x40000
+#define LINUX_CLONE_SETTLS      0x80000 /* TPIDR_EL0 of the child = the tls argument */
+#define LINUX_ENOENT            2       /* <asm-generic/errno-base.h> */
+#define LINUX_ENXIO         6  /* <asm-generic/errno-base.h>: a console port that is the console */
+#define LINUX_EAGAIN        11 /* <asm-generic/errno-base.h> */
+#define LINUX_EPIPE         32 /* <asm-generic/errno-base.h> */
+#define LINUX_MADV_DONTNEED 4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
+#define LINUX_SA_RESTORER   0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
+#define LINUX_EINTR         4          /* <asm-generic/errno-base.h> */
+#define LINUX_ENOEXEC       8          /* <asm-generic/errno-base.h> */
+#define LINUX_EBADF         9          /* <asm-generic/errno-base.h> */
+#define LINUX_EFAULT        14         /* <asm-generic/errno-base.h> */
+#define LINUX_EBUSY         16         /* <asm-generic/errno-base.h>: mounted already */
+#define LINUX_ENOSYS        38         /* <asm-generic/errno.h> */
+#define LINUX_ENOBUFS       105        /* <asm-generic/errno.h> */
+#define LINUX_ECANCELED     125        /* <asm-generic/errno.h> */
+#define LINUX_ENOMEM        12         /* <asm-generic/errno-base.h> */
+#define LINUX_EINVAL        22         /* <asm-generic/errno-base.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
 #define LINUX_BLKGETSIZE64 0x80081272
 /* The auxiliary vector after envp's NULL: (type, value) pairs ending at
@@ -367,6 +369,26 @@ static inline int64_t linux_futex_wait(volatile uint32_t* word, uint32_t value) 
         0,
         0,
         0);
+}
+
+/* The same wait, no later than until, a reading of CLOCK_MONOTONIC in ns:
+ * -ETIMEDOUT when the clock reached it first. futex(2): FUTEX_WAIT's
+ * timeout is relative and FUTEX_WAIT_BITSET's absolute, on CLOCK_MONOTONIC
+ * without FUTEX_CLOCK_REALTIME (kernel/futex/syscalls.c,
+ * futex_init_timeout), so that the time between reading the clock and
+ * sleeping is not added to the sleep. A FUTEX_WAKE wakes a sleeper of any
+ * bit set, which every bit is here. */
+static inline int64_t linux_futex_wait_until(
+    volatile uint32_t* word, uint32_t value, uint64_t until) {
+    struct linux_timespec ts = { (int64_t)(until / 1000000000u), (int64_t)(until % 1000000000u) };
+    return linux_call6(
+        LINUX_NR_futex,
+        (int64_t)(uintptr_t)word,
+        LINUX_FUTEX_WAIT_BITSET | LINUX_FUTEX_PRIVATE,
+        value,
+        (int64_t)(uintptr_t)&ts,
+        0,
+        (int64_t)LINUX_FUTEX_BITSET_ANY);
 }
 
 static inline int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
