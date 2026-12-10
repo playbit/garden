@@ -12,7 +12,8 @@ The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB unless said, `incognito=1`. Other
 sessions' builds and VMs shared the Mac throughout. Its load average
 over one minute was 91 to 173 during the first six rounds of
-`tests/hello` and 135 to 172 during the last eight.
+`tests/hello`, 135 to 172 during the next eight and 17 to 22 during the
+last eight.
 
 ## The builds and the boots
 
@@ -23,26 +24,29 @@ Both used one kernel and the cells' binaries of the after build, loaded
 from the share: no cell reads what the change removed from `cell/sys.h`
 but `tests/hog`, which ran on the after build alone. Each initramfs was
 frozen before the series began. Each series ran turn and turn about, the
-order flipped every round. Every boot was complete.
+order flipped every round. Every boot was complete. The last eight
+rounds of `tests/hello` ran on the same two initramfs after `main` at
+efa7b06c was merged into the branch, with that build's `tests/hello`.
 
 ## tests/hello
 
-Fourteen rounds. The first six fell into the busier spell.
+Twenty-two rounds in three sittings. The last eight had the Mac
+nearly to themselves.
 
 | Build | Synchronous NOP, median (range) | Batched NOP, median (range) |
 |---|---|---|
-| Before, rounds 7 to 14 | 1,505 ns (1,396–1,658) | 7 ns (6–9) |
-| After, rounds 7 to 14 | 1,496 ns (1,422–1,720) | 7 ns (7–14) |
-| Before, all fourteen | 1,646 ns (1,396–3,938) | 7 ns (6–24) |
-| After, all fourteen | 1,670 ns (1,422–6,375) | 7 ns (7–80) |
+| Before, rounds 15 to 22 | 1,112 ns (1,106–1,125) | 5 ns (5–5) |
+| After, rounds 15 to 22 | 1,106 ns (1,099–1,129) | 5 ns (5–5) |
+| Before, rounds 7 to 14, under load | 1,505 ns (1,396–1,658) | 7 ns (6–9) |
+| After, rounds 7 to 14, under load | 1,496 ns (1,422–1,720) | 7 ns (7–14) |
+| Before, rounds 1 to 6, under more | 3,474 ns (1,970–3,938) | 7.5 ns (7–24) |
+| After, rounds 1 to 6, under more | 3,813 ns (1,863–6,375) | 7.5 ns (7–80) |
 
-In rounds 7 to 14 the after build was the slower of a pair six times
-and the faster twice, by 112 ns at the most either way. The NOP path
+In rounds 15 to 22 the after build was the faster of a pair five times
+and the slower three, by 20 ns at the most either way. The NOP path
 does not reach a share: `serve` in `sv` is the same 236 instructions in
-both builds, 264 bytes further on. These runs show no cost of the change
-to a doorbell, and under this load would not show one of less than a
-hundred nanoseconds. The medians are above this benchmark's
-[current row](sync-doorbell.md), 1,149 ns, in both builds.
+both builds, 264 bytes further on. The change costs a doorbell nothing
+that these runs show.
 
 ## sv and its startup line
 
