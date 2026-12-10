@@ -57,14 +57,11 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     assert exported.status == std.fs.Ok
     print "cache: exported " (fs.shared.hex sealed) "\n"
   } else if request.op == CACHE_PREPARE then {
-    -- Exercise an origin change and restore the verified test origin.
-    -- The post-reboot fetch below must reopen the last durable receipt.
+    -- Leave the alternate base durable until the next fixture boot.
     let i = fs.cache.find id
     assert i >= 0
-    let base = fs.cache.origins[i].base
     assert fs.cache.remember id "https://previous.invalid" == fs.blobs.Ok
     assert fs.blobs.same fs.cache.origins[i].base "https://previous.invalid"
-    assert fs.cache.remember id base == fs.blobs.Ok
     -- Another file descriptor can name the same payload.
     -- Create its ordinary owner, then check both its full digest and bytes
     -- after retiring the independently owned cache manifest.
@@ -85,6 +82,8 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     assert fs.cache.evict local == std.fs.Denied
     print "cache: prepared shared payload and local put\n"
   } else if request.op == CACHE_DROP then {
+    let i = fs.cache.find id
+    assert i >= 0 && fs.blobs.same fs.cache.origins[i].base "https://previous.invalid"
     var grant = std.fs.Request { op = std.fs.SHARE_GRANT }
     store grant.data 0 id
     var reply = fs.shared.read grant
@@ -120,6 +119,15 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     store grant.data 0 id
     let miss = fs.shared.read grant
     assert miss.status == std.fs.Missing
+    if request.op == CACHE_RETRY then {
+      -- Resume with the original proof for this ID after the capacity check.
+      let key = fs.cache.key 0
+      var receipt = arr 1064 byte
+      let n = recordread key 0 receipt[0..0]
+      assert n > 40 && n <= receipt.len && recordread key 0 receipt[0..n] == n
+      assert fs.blobs.same receipt[8..40] id
+      assert fs.cache.remember id receipt[40..n] == fs.blobs.Ok
+    }
     let result = publiccall std.fs.SHARE_FETCH id 0 provider
     if request.op == CACHE_RETRY then {
       let retry = fs.shared.read grant
