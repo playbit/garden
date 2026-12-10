@@ -158,7 +158,9 @@ int64_t cell_msg_send_wait(
  * and, when pull is an endpoint, a pull of one credit on it between the
  * send and the WAIT, made when the send completes, not when it was
  * refused (SYS_RECV_IF_SENT): a sender that receives next asks for its answer in
- * the send's doorbell (docs/mailbox.md 4). */
+ * the send's doorbell (docs/mailbox.md 4). A WAIT stopped no later than
+ * until when it is not 0, as cell_wait_until's: then no event may be unread
+ * after a send that was not refused. */
 int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,
     const void*                  payload,
@@ -166,7 +168,8 @@ int64_t cell_msg_send_pull_wait(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags,
-    int64_t                      pull);
+    int64_t                      pull,
+    uint64_t                     until);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
 /* CELL_FORK (docs/mailbox.md 6): a cell from this binary running cell_main

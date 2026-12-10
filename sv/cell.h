@@ -485,7 +485,8 @@ bool cell_step(struct cell* c);
 /* The reading of the clock (sv_now_ns) c's thread is to sleep no later
  * than, 0 for none: the deadline of the WAIT its cell is parked at
  * (cell/sys.h, SYS_OP_WAIT), which a paused cell does not reach. Under the
- * lock, after the step that said to sleep. */
+ * lock, after the step that said to sleep; and before a lent thread enters
+ * the borrowed cell's task, which it leaves at that deadline (cell_run). */
 uint64_t cell_wake_by(const struct cell* c);
 /* Is a cell parked at a WAIT whose deadline will complete it, with no
  * event from anyone? Then the run is not at a deadlock (sv/main.c,

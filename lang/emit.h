@@ -42,7 +42,7 @@
  * or more and a byte between it and the next, so that it never fills. A
  * slot's number is at most six digits, so a short form, "_", the number,
  * "_" and the name's first 24 bytes, is at most CWORD_MAX bytes. */
-#define LONG_NAMES_SLOTS (1u << 17)
+#define LONG_NAMES_SLOTS (1u << 18)
 _Static_assert(
     LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1
         && (LONG_NAMES_SLOTS & (LONG_NAMES_SLOTS - 1)) == 0 && LONG_NAMES_SLOTS <= 1000000u
