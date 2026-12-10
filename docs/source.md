@@ -1062,7 +1062,7 @@ sequenceDiagram
 - **Good** is declared from outside: `garden activate` waits for the
   gateway's pong after the restart, sees that the instance came up from
   current, and tells init, which copies current to good and zeroes the
-  attempts. Init has no timer, so "no fault for a time" is not
+  attempts. Init keeps no timer, so "no fault for a time" is not
   something it can observe; a root that boots and then hangs is not
   counted as failed until someone boots again. When the instance came
   up from good instead, the activation failed and `garden` says so.

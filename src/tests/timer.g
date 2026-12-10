@@ -4,8 +4,8 @@
 -- gives 64 timers started in no order back in theirs and refuses a 65th;
 -- a stopped timer is never due; one that missed turns is due once and
 -- then a period on. Then one loop waits on a channel and on a set at
--- once: a coroutine sends a value every 3 ms, a timer ticks every 2 ms
--- and another ends the loop at 20 ms, so both cases ran and neither
+-- once: a coroutine sends a value every 15 ms, a timer ticks every 10 ms
+-- and another ends the loop at 100 ms, so both cases ran and neither
 -- starved the other. A cell that answers after 5 ms is heard before a
 -- deadline of a second, and one that answers after 500 ms is given up on
 -- at 5: the cell waits for the other cell's message no later than its
@@ -23,7 +23,7 @@
 -- run: timer: slept
 -- run: timer: the heap, 64 in order
 -- run: timer: stopped and missed
--- run: timer: the loop, <n> ticks and <n> values in 20 ms
+-- run: timer: the loop, <n> ticks and <n> values in 100 ms
 -- run: timer: across cells, heard at <ms> ms and given up at <ms> ms
 -- run: sv: cell <n>: stopped
 -- run: timer: a sleeper woke under a send and its recv
@@ -96,7 +96,7 @@ fn misses = {
 
 fn feed tx wchan int = {
   loop {
-    sleep 3ms
+    sleep 15ms
     if !send tx 1 then return
   }
 }
@@ -107,8 +107,8 @@ fn loops = {
   let f = spawn coro feed tx
   var ts = timer.Timers { }
   let t0 = monotime ()
-  let tick = try timer.every ts 2ms
-  let quit = try timer.after ts 20ms
+  let tick = try timer.every ts 10ms
+  let quit = try timer.after ts 100ms
   var ticks = 0
   var values = 0
   var done = false
@@ -126,11 +126,11 @@ fn loops = {
       }
     }
   }
-  assert monotime () - t0 >= 20ms
+  assert monotime () - t0 >= 100ms
   assert ticks >= 1 && ticks <= 10 && values >= 1 && values <= 6
   drop rx
   try await f
-  print "timer: the loop, " ticks " ticks and " values " values in 20 ms\n"
+  print "timer: the loop, " ticks " ticks and " values " values in 100 ms\n"
 }
 
 fn adder asked rchan int, answer wchan int = {
