@@ -698,7 +698,6 @@ enum sys_special {
     SB_ENDPOINT,
     SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */
     SB_DECODE,
-    SB_SLEEP,
     SB_EMPTY,
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
     SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
@@ -729,6 +728,9 @@ void sys_check_decl(struct checker* ck, uint32_t i, uint32_t d, uint32_t said);
  * or NULL: a caller depends on that definition though its text names only
  * the builtin (lang/resolve.c). */
 const char* sys_named(uint32_t i);
+/* What monotime gives, the type of a select's until deadline: the prelude's
+ * MonoTime, an int in a tree without one, TY_ERR where that failed, said. */
+uint32_t sys_monotime(struct checker* ck);
 /* Whether the bodiless fn named s may stand in the prelude: the name of a
  * builtin that has a signature. Index plus one, or 0. */
 uint32_t              sys_declarable(const char* s, uint32_t len);

@@ -3568,7 +3568,9 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         const struct node* cs = at(st, c);
         struct xr          v;
-        if (cs->a != 0) {
+        if (cs->a != 0 && tok_is(st->ck, cs->tok, "until")) {
+            xwalk(st, cs->a, P_VALUE, &v); /* the deadline, a number */
+        } else if (cs->a != 0) {
             struct xr ch;
             xwalk(st, cs->a, P_VALUE, &ch);
             hold_channel(st, cs->a, &ch);

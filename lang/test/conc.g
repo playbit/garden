@@ -29,6 +29,10 @@ fn selects a rchan int, b wchan int, x int -> int = {
     send b x => 0
     default => 1
   }
+  select {
+    recv a v => v
+    until (monotime () + 5ms) => 2
+  }
   select { }
   select {
     recv a v => {

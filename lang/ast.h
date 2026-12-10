@@ -85,8 +85,9 @@ enum node_kind {
     N_MATCH,  /* a = scrutinee, b = arms */
     N_ARM,    /* tok = constructor, a = bound names (N_NAME), b = body, c = its qualifier */
     N_SELECT, /* a = cases */
-    N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
-                 (recv) or the value sent (send), c = body */
+    N_CASE,   /* tok = recv, send, until or default; a = channel, or the deadline
+                 (until), b = the name bound (recv) or the value sent (send),
+                 c = body */
     N_LOOP,   /* a = block */
     N_WHILE,  /* a = condition, b = block */
     N_FOR,    /* tok = name, a = iterated, b = block */

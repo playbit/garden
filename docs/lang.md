@@ -54,7 +54,8 @@ loop while break continue return from match assert panic try go await spawn
 select default raw asm at align section true false
 ```
 
-`deprecated` is contextual. `Some`, `None` and `it` cannot name definitions. They denote the option
+`deprecated` is contextual, and `until` is a word only at the head of a
+`select` case. `Some`, `None` and `it` cannot name definitions. They denote the option
 constructors and an implicit block parameter, respectively. Type words such as `arr` and `buffer`
 are ordinary lower-case words in name positions.
 
@@ -885,7 +886,7 @@ program [shared by hash](source.md) carries that type.
 The root builtins that take a type or any number of arguments have no
 declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
 `push`, `trim`, `drop`, `clone`,
-`sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
+`commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
 
 | Call | Result | Effect |
@@ -1381,7 +1382,8 @@ the end of the ready queue.
 
 The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `spawn prog`, `select` without
-`default`, `for` over a channel and calls that transitively suspend. A
+`default`, `for` over a channel and calls that transitively suspend, `sleep`
+among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and base of its data stacks. Variable-size arguments are
@@ -1457,7 +1459,8 @@ are considered moved afterward.
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 `await` complete when ready, otherwise return `None` or `false` without
-waiting. A `select` has no cancellation result and continues to wait.
+waiting. A `select` has no cancellation result and continues to wait, to
+its [`until`](#timers) case's deadline when it has one.
 The coroutine runs until it returns. Children started by it are born
 canceled. Dropping its remaining tasks propagates cancellation.
 
@@ -1474,7 +1477,7 @@ delivery rules below. Endpoints close by holder count.
 | `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops its handles. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
-| `select { recv rx v => e; send tx x => e; default => e }` | Evaluate channels and send values once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
+| `select { recv rx v => e; send tx x => e; until t => e; default => e }` | Evaluate channels, send values and the deadline once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. An `until` case is ready once the clock has reached `t` ([Timers](#timers)). Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
 
 A local rendezvous copies from the sender’s stable storage directly to the
 receiver. A buffered variable-size channel uses a length-prefixed FIFO with
@@ -1643,12 +1646,74 @@ fn main = {
 }
 ```
 
+### Timers
+
+A cell has one deadline, its `WAIT`'s
+([Waiting and waking](m3.md#the-deadline)). A coroutine has one too, the
+`until` case of a `select`, and the scheduler gives the supervisor the
+soonest.
+
+```
+fn patient rx rchan int -> int = {
+  let deadline = monotime () + 250ms
+  select {
+    recv rx v => v
+    until deadline => -1
+  }
+}
+```
+
+```mermaid
+flowchart LR
+  a["select { …#59; until t => e }"] -- "not ready: t kept on the coroutine" --> s["scheduler: nothing can run"]
+  s -- "WAIT, a = the soonest t" --> sv["sv: an event, or 0 at the deadline"]
+  sv -- "the clock read: each select whose t it reached runs its until case" --> a
+```
+
+- **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
+  channel operand. A `select` has at most one (`E034`): the earlier of two
+  deadlines is one deadline.
+- **Ready.** The case is ready when the clock has reached `t`. Cases are
+  tried in source order, and the clock is read where the case stands, one
+  call of the supervisor, only when no case before it was ready. Written
+  first, a deadline that has passed wins over a channel that is ready, and
+  every evaluation reads the clock. Written last, the clock is read only
+  when the coroutine would wait.
+- **Waiting.** A `select` with an `until` case and no `default` suspends on
+  its channels and its deadline. It runs the `until` case no sooner than
+  `t`. It runs it later by what the host takes to wake a cell
+  ([measured](measurements/wait-deadline.md)) and by what the cell's other
+  coroutines take: the scheduler reads the clock after each `WAIT`, at each
+  `yield ()` and when it hands out events without waiting, and never
+  between two coroutines that keep one another running. A cell with a
+  coroutine waiting until a deadline is not deadlocked.
+- **No deadline.** `std.timer.NEVER`, the largest `MonoTime`, is never
+  reached. A case with it is never ready and the cell waits as if the case
+  were not there, so a loop writes one `select` whether or not it has a
+  deadline.
+- **`sleep d`.** The prelude's `fn sleep d Duration` is a `select` with only
+  an `until` case, `d` from now: this coroutine waits and the others run.
+- **Many timers.** [`std.timer`](../src/std/timer.g) keeps a set of
+  timers, each due once or every period, as a heap in the loop that
+  waits for them: the loop waits `until (std.timer.next ts)` beside its
+  channels and takes what is due with `std.timer.due`. Its top comment
+  shows the loop.
+
+A deadline costs a cell its short round trip. While a coroutine waits
+until one, the cell's `WAIT` carries it, so the supervisor does not lend
+the cell's thread ([the hand-off](m3.md#the-hand-off)) and a `send` does
+not share its doorbell with the `recv` after it. A request and its reply
+between two cells then take 24 µs where they take 3.4
+([measured](measurements/wait-deadline.md#g)). A deadline of `NEVER` is
+kept nowhere and costs nothing.
+
 ### Scheduler
 
 A FIFO run queue dispatches fixed-size coroutine frames by tag. Direct calls
 that suspend are inlined state machines. When all coroutines wait, the
 scheduler dispatches completion-queue events to their channels or waiting
-spawns and issues `WAIT` if needed. Spawn completion is also checked between
+spawns and issues `WAIT` if needed, no later than the soonest deadline a
+`select` waits until. Spawn completion is also checked between
 runnable coroutine turns. A cell with only unsatisfiable local waits exits
 with status 2 and a report of each sleeping coroutine and its wait. Inter-cell
 deadlock is reported by the supervisor. A `print` formats and writes after
@@ -1704,8 +1769,7 @@ failures use the function’s bare name and statement index.
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
 | E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
 | E033 | Persist | Persistent key, zero value, enum tag type, schema size/depth, entry size or object-root limit violated. |
-| E034 | Select | `select` has no cases. |
-| E035 | Timer | `sleep` is rejected. |
+| E034 | Select | `select` has no cases, or more than one `until` case. |
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |

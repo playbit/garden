@@ -1315,10 +1315,14 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
 
 /* ---- select ------------------------------------------------------------------- */
 
-/* select { recv a v => e; send b x => e; default => e; }: every channel and
- * every sent value evaluated first, in order; then the first case ready in
- * source order runs, or default, or the coroutine parks on every case's
- * channel until one completes (lang.md 4). A channel closing wakes it to
+/* select { recv a v => e; send b x => e; until t => e; default => e; }: every
+ * channel, every sent value and the deadline evaluated first, in order;
+ * then the first case ready in source order runs, or default, or the
+ * coroutine parks on every case's channel until one completes or the clock
+ * reaches the deadline (lang.md 4). The until case is on no channel: its
+ * number is the count of the cases that are, which is what the runtime
+ * says of a select woken by the clock (lang/crt.c g_timers), and default's
+ * is the one after. A channel closing wakes it to
  * try again, since a closed channel makes no case ready (Decision: there
  * is no zero value to bind, where Go's recv case would yield one). The
  * bodies are an if chain after the choice, so break and continue inside
@@ -1330,6 +1334,10 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
 static const char sel_link[] =
     "select: a link in a send case's value lands on no value of its type";
 
+static int case_until(const struct emitter* em, const struct node* cs) {
+    return cs->a != 0 && tok_is(em->ck, cs->tok, "until");
+}
+
 void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     const struct node* e = at(em, n);
     uint32_t           count = 0;
@@ -1339,11 +1347,18 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     char               vals[FN_PARAMS_MAX][CX_MAX];
     char               sizes[FN_PARAMS_MAX][CX_MAX];
     char               f[CX_MAX];
+    char               until[CX_MAX];
     char               init[CX_MAX * 3 + 48];
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next) {
         const struct node* cs = at(em, c);
         if (cs->a == 0) {
             has_default = 1;
+            continue;
+        }
+        if (case_until(em, cs)) {
+            char t[CX_MAX];
+            xemit(em, cs->a, t);
+            temp_init(em, ntype(em, cs->a), t, until);
             continue;
         }
         if (count == FN_PARAMS_MAX) {
@@ -1402,6 +1417,13 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         if (cs->a == 0) {
             continue;
         }
+        if (case_until(em, cs)) {
+            eline(em, "if (%s < 0 && g_sel_until(%s)) {", f, until);
+            em->indent++;
+            eline(em, "%s = %u;", f, ndef);
+            eclose(em);
+            continue;
+        }
         int      recv = tok_is(em->ck, cs->tok, "recv");
         uint32_t elem = ty(em, ntype(em, cs->a))->a;
         if (recv) {
@@ -1433,7 +1455,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     eline(em, "break;");
     eclose(em);
     if (has_default) {
-        eline(em, "%s = %u;", f, ndef);
+        eline(em, "%s = %u;", f, ndef + 1);
         eline(em, "break;");
     } else {
         eline(em, "g_sel_park();");
@@ -1450,7 +1472,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     count = 0;
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next) {
         const struct node* cs = at(em, c);
-        if (cs->a == 0) {
+        if (cs->a == 0 || case_until(em, cs)) {
             continue;
         }
         uint32_t elem = ty(em, ntype(em, cs->a))->a;
@@ -1467,10 +1489,10 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next, i++) {
         const struct node* cs = at(em, c);
         uint32_t           mark = scope_mark(em);
-        uint32_t           k = cs->a == 0 ? ndef : count;
+        uint32_t           k = cs->a == 0 ? ndef + 1 : case_until(em, cs) ? ndef : count;
         eline(em, "%sif (%s == %u) {", i == 0 ? "" : "} else ", f, k);
         em->indent++;
-        if (cs->a != 0) {
+        if (cs->a != 0 && !case_until(em, cs)) {
             if (tok_is(em->ck, cs->tok, "recv")) {
                 uint32_t elem = ty(em, ntype(em, cs->a))->a;
                 if (varsize(em, elem)) {

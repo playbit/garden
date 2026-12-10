@@ -109,7 +109,6 @@ static const struct builtin builtins[] = {
                                         reads */
     { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> wchan T, rchan T */
     { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> wchan T, rchan T: the boot channel, typed */
-    { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */
     /* values (lang.md 2 and 3) */
     { "print", "", SB_PRINT }, /* the one variadic builtin, a statement */
     { "push", "", SB_PUSH },   /* push xs v -> ref T, xs a buffer T or buffer n T */
@@ -154,6 +153,11 @@ uint32_t sys_declarable(const char* s, uint32_t len) {
 
 const char* sys_named(uint32_t i) {
     return strstr(builtins[i - 1].sig, "MonoTime") != NULL ? "MonoTime" : NULL;
+}
+
+uint32_t sys_monotime(struct checker* ck) {
+    uint32_t sig = ck->sys_sig[sys_lookup("monotime", 8) - 1];
+    return sig == TY_ERR ? TY_ERR : type_results(ck, ck->types[sig].b);
 }
 
 /* ---- the signature strings -------------------------------------------- */

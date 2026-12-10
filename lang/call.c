@@ -1324,15 +1324,6 @@ static uint32_t call_builtin(
                 }
             }
             return TY_UNIT;
-        case SB_SLEEP:
-            /* lang.md 4 names sleep as a suspension point, but sv has no
-             * timer op to wake a cell at a time (docs/lang_plan.md 5), so
-             * nothing could complete it; refused rather than invented. */
-            for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
-                check_expr(ck, a, TY_INT, 0, NULL);
-            }
-            check_error(ck, 35, "Timer", "sleep waits for a timer op in sv, which has none");
-            return TY_ERR;
         case SB_EMPTY: {
             /* Decision: a buffer, or an arr with a count, written as a
              * value is its empty or zero value, as in "var items = buffer Item".

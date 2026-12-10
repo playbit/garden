@@ -894,13 +894,15 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
 }
 
-/* select { recv a v => e; send b x => e; default => e; }: cases typed like
- * recv and send (lang.md 4). */
+/* select { recv a v => e; send b x => e; until t => e; default => e; }: cases
+ * typed like recv and send, and at most one until, whose deadline is a
+ * reading of the clock, what monotime gives (lang.md 4). */
 static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     uint32_t stmt = flags & X_STMT;
     uint32_t arms = flags & (X_STMT | X_READ); /* as check_if */
     uint32_t result = TY_NONE;
     int      lit = 1; /* every arm's value so far is all literal (join_arm) */
+    int      untils = 0;
     char     buf[TYPE_STR_MAX];
     if (at(ck, n)->a == 0) {
         /* Decision: a select with no cases would wait for nothing forever;
@@ -911,7 +913,18 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
     for (uint32_t c = at(ck, n)->a; c != 0; c = at(ck, c)->next) {
         const struct node* cs = at(ck, c);
         uint32_t           mark = ck->scope_len;
-        if (cs->a != 0) {
+        if (cs->a != 0 && tok_is(ck, cs->tok, "until")) {
+            uint32_t want = sys_monotime(ck);
+            uint32_t t = check_expr(ck, cs->a, want, 0, NULL);
+            if (want != TY_ERR && !type_fits(ck, t, want, 0)) {
+                type_error(ck, want, t);
+            }
+            if (untils++ == 1) {
+                /* Decision: the earlier of two deadlines is one deadline, and
+                 * the coroutine keeps one (lang/crt.c g_sel_until). */
+                check_error(ck, 34, "Select", "select has more than one until case");
+            }
+        } else if (cs->a != 0) {
             uint32_t ch = check_expr(ck, cs->a, 0, 0, NULL);
             uint32_t elem = TY_ERR;
             uint8_t  want = tok_is(ck, cs->tok, "recv") ? TY_RCHAN : TY_WCHAN;

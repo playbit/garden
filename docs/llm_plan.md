@@ -100,11 +100,12 @@ cell's engine has not run them yet:
 
 ## 3) Debts
 
-- **A cell has no timer.** `sleep` waits for a timer op sv does not have,
-  so `sys.llm` reads the clock between prefill chunks and between tokens
-  and ends an ask Failed 15 minutes after its prefill started. An ask
-  waits with no deadline while the model loads and while the asks before
-  it run, and a GPU step that never returns ends nothing.
+- **The engine keeps its deadline between steps.** `sys.llm` was written
+  when a cell had no timer, so it reads the clock between prefill chunks
+  and between tokens and ends an ask Failed 15 minutes after its prefill
+  started. An ask waits with no deadline while the model loads and while
+  the asks before it run, and a GPU step that never returns ends nothing.
+  A `select` can now wait [until a deadline](lang.md#timers).
 - **The n-gram table on the GPU.** All 33.5 GB is resident while the
   model is loaded, where q4 touches only the table's rows it reads. A
   second model, `q4`'s or another instance's, does not fit beside it.
@@ -154,7 +155,7 @@ flowchart LR
 
 | Step | What | Acceptance |
 |---|---|---|
-| 7 | A deadline and a large ceiling | Done. A cell has no timer to keep a deadline with (`sleep` waits for a timer op sv does not have), so the engine keeps them where it runs: on the Mac `garden agent` ends an engine that does not start in 5 minutes, says nothing for 2 while it serves, or takes past 15 for an ask, and answers Failed with which (tried with a q4 that never answers, `GARDEN_LLM_LIMITS`); in the cell the engine will check the clock between tokens. Home turns the end of its Channel to the llm cell into Failed for what waits (not run: init does not stop a role's cell). An answer may be 8,192 tokens and 64 KiB, and a put 64 KiB: the gateway assembles a record of Home's over several messages (tried with the first message cut to 512 bytes, a 1.4 KB put over two). |
+| 7 | A deadline and a large ceiling | Done. The engine keeps them where it runs, having been written when a cell had no timer: on the Mac `garden agent` ends an engine that does not start in 5 minutes, says nothing for 2 while it serves, or takes past 15 for an ask, and answers Failed with which (tried with a q4 that never answers, `GARDEN_LLM_LIMITS`); in the cell the engine will check the clock between tokens. Home turns the end of its Channel to the llm cell into Failed for what waits (not run: init does not stop a role's cell). An answer may be 8,192 tokens and 64 KiB, and a put 64 KiB: the gateway assembles a record of Home's over several messages (tried with the first message cut to 512 bytes, a 1.4 KB put over two). |
 | 8 | The device | Done. `wgpu.adapter.requestdevicewith` asks for the adapter's limits and `subgroups`; on the M5 Max a buffer and a binding may be 4 GiB less a byte. `tests.wgpulimits` binds 1 GiB, fills it with `writebuffer` at 4.4 GiB/s and sums it with `subgroupAdd`, right. The request's bytes are Dawn's own client's. |
 | 9 | The weights in the store | Done. `garden boot store=<GiB>` sizes a new store, and the model is a public blob in it (step 14); its first put sealed it with zero times through a put of the agent port's own, at 59 MB/s. |
 | 10 | The tokenizer in G | Done. `sys.llm.tok` reads the vocabulary and merges from the blob's GGUF (71 ms) and gives q4's ids on 52 texts of G, prose, five scripts, emoji, whitespace and control-token names, with control tokens off and on, at about 3.5 million tokens a second; `sys.llm.chat` renders a conversation as q4's chat does. Its tables are 10.35 MiB. `tests.llmtok`'s corpus is a system asset, 49 KB in every image, so the test boots without a source cell. |

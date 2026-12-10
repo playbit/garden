@@ -1547,7 +1547,8 @@ static uint32_t parse_match(struct parser* p) {
     return n;
 }
 
-/* recv ch x => stmt, send ch v => stmt or default => stmt: one case. */
+/* recv ch x => stmt, send ch v => stmt, until t => stmt or default => stmt:
+ * one case. until is a word only here, as recv and send are. */
 static uint32_t parse_case(struct parser* p) {
     uint32_t c = node(p, N_CASE, p->pos);
     uint32_t chan = 0;
@@ -1574,8 +1575,14 @@ static uint32_t parse_case(struct parser* p) {
         if (arg == 0) {
             return 0;
         }
+    } else if (tok_is_word(p, p->pos, "until")) {
+        advance(p);
+        chan = parse_atom(p); /* the deadline */
+        if (chan == 0) {
+            return 0;
+        }
     } else {
-        unexpected(p, "\"recv\", \"send\" or \"default\"");
+        unexpected(p, "\"recv\", \"send\", \"until\" or \"default\"");
         return 0;
     }
     if (expect(p, T_FATARROW, "\"=>\"") == 0) {
