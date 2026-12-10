@@ -23,6 +23,11 @@
 --       }
 --     }
 --
+-- A select tries its cases in order. An inbox that always has a message
+-- keeps the until case above from being tried, and the timers wait:
+-- where that can happen write until first, which reads the clock at
+-- every turn of the loop.
+--
 -- A timer is named by the number its start gave, which no other timer of
 -- the set is ever given. A coroutine that only waits a while needs none
 -- of this: std.time.sleep d.

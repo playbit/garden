@@ -1460,7 +1460,8 @@ are considered moved afterward.
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 `await` complete when ready, otherwise return `None` or `false` without
 waiting. A `select` has no cancellation result and continues to wait, to
-its [`until`](#timers) case's deadline when it has one.
+its [`until`](#timers) case's deadline when it has one. So a canceled
+coroutine whose loop only sleeps does not learn of it and runs on.
 The coroutine runs until it returns. Children started by it are born
 canceled. Dropping its remaining tasks propagates cancellation.
 
@@ -1704,7 +1705,10 @@ flowchart LR
   timers, each due once or every period, as a heap in the loop that
   waits for them: the loop waits `until (std.timer.next ts)` beside its
   channels and takes what is due with `std.timer.due`. Its top comment
-  shows the loop.
+  shows the loop. Cases are tried in order, so a channel that always has
+  a value keeps an `until` written after it from being tried, and the
+  timers wait. Written first it is tried every time, for one reading of
+  the clock.
 
 A deadline costs a cell its short round trip. While a coroutine waits
 until one, the cell's `WAIT` carries it, so the supervisor does not lend
