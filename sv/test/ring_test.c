@@ -2824,9 +2824,10 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
 static uint32_t lends[4]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a
                            * pause that B resumes, one and a pause that C resumes */
 
-/* A capability to the Instance with WRITE, for CELL_PAUSE: one c holds,
- * or a new one where c holds none that handle finds (cell 1's, the stream
- * may have dropped; a cell the mailbox trace booted is given none). */
+/* A capability to the Instance with WRITE, for CELL_PAUSE and ASSETS_BIND:
+ * one c holds, or a new one where c holds none that handle finds (cell 1's,
+ * the stream may have dropped; a cell the mailbox trace booted is given
+ * none). */
 static uint64_t instance_of(struct cell* c) {
     uint64_t          h = handle(c, SYS_OBJ_INSTANCE);
     const struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_INSTANCE);
@@ -3177,11 +3178,10 @@ static void reply_after_completion(void) {
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
-    uint64_t     instance = handle(a, SYS_OBJ_INSTANCE);
-    CHECK(cap_lookup(&a->caps, instance, SYS_OBJ_INSTANCE) != NULL);
-    uint32_t table = made(object_create_memory(IMAGE, 0, &a->share));
-    uint32_t space = made(object_create_space(m.spaces++));
-    uint64_t ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
+    uint64_t     instance = instance_of(a); /* none where the mailbox trace rebooted a */
+    uint32_t     table = made(object_create_memory(IMAGE, 0, &a->share));
+    uint32_t     space = made(object_create_space(m.spaces++));
+    uint64_t     ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     /* the binder's, as init takes it from sys.fs's SHARE_GRANT: charged */
     uint64_t        named = (uint64_t)charged(a, (int64_t)give(a, space, SYS_RIGHT_READ));
     static uint64_t handles[SYS_ASSET_OBJECTS_MAX];
