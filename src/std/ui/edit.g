@@ -872,33 +872,42 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
   var c = code
   var m = mods
   if m == CTRL then {
-    if c == KEY_B then {
-      c = KEY_LEFT
-      m = 0
-    } else if c == KEY_F then {
-      c = KEY_RIGHT
-      m = 0
-    } else if c == KEY_P then {
-      c = KEY_UP
-      m = 0
-    } else if c == KEY_N then {
-      c = KEY_DOWN
-      m = 0
-    } else if c == KEY_A then {
-      c = KEY_LEFT
-      m = META
-    } else if c == KEY_E then {
-      c = KEY_RIGHT
-      m = META
-    } else if c == KEY_H then {
-      c = KEY_BACKSPACE
-      m = 0
-    } else if c == KEY_D then {
-      c = KEY_DELETE
-      m = 0
-    } else if c == KEY_K then {
-      return delete t (int rows[ed.base + headrow ()].end) time
-    } else return PASS
+    match c {
+      KEY_B => {
+        c = KEY_LEFT
+        m = 0
+      }
+      KEY_F => {
+        c = KEY_RIGHT
+        m = 0
+      }
+      KEY_P => {
+        c = KEY_UP
+        m = 0
+      }
+      KEY_N => {
+        c = KEY_DOWN
+        m = 0
+      }
+      KEY_A => {
+        c = KEY_LEFT
+        m = META
+      }
+      KEY_E => {
+        c = KEY_RIGHT
+        m = META
+      }
+      KEY_H => {
+        c = KEY_BACKSPACE
+        m = 0
+      }
+      KEY_D => {
+        c = KEY_DELETE
+        m = 0
+      }
+      KEY_K => { return delete t (int rows[ed.base + headrow ()].end) time }
+      _ => return PASS
+    }
   }
   if c == KEY_HOME && m & (0xFFFFFFFF ^ SHIFT) == 0 then {
     c = KEY_LEFT

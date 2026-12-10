@@ -103,7 +103,7 @@ struct share {
     uint32_t ram;         /* blocks of RAM its cells hold past their first */
                           /* SYS_RAM_START_LEAST, their starts' and those committed at a  */
                           /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
-    uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_START that began */
+    uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_SPAWN that began */
                           /* in the slot named one; 0 for the default (sv/cell.c, */
                           /* cell_ram_limit) */
     uint64_t cap_bytes;   /* bytes of its cells' capability tables past their first step */
@@ -149,7 +149,7 @@ struct object {
     uint8_t* mapping;
     uint64_t owed;
     bool     whole;
-    bool     start_root;     /* Space: ownerless NEW record awaiting a successful CELL_START */
+    bool     start_root;     /* Space: ownerless NEW record awaiting a successful CELL_SPAWN */
     bool     retiring_root;  /* Space: init opened this inactive label root to retire it */
     bool     labelled_store; /* the default-store derivation below was checked by sv */
     uint64_t table_root[2];  /* key for named tables on disks written before owners */

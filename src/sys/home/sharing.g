@@ -153,7 +153,12 @@ fn advance = {
   }
   if phase == Building then {
     let state = data.runof root
-    if state == data.RunFailed then fail data.runtext else if state == data.RunBusy || state == data.RunNoService then fail "The build service is unavailable. Try again." else if state == data.RunIdle then fail "The build request could not be queued."
+    match state {
+      data.RunFailed => fail data.runtext
+      data.RunBusy | data.RunNoService => fail "The build service is unavailable. Try again."
+      data.RunIdle => fail "The build request could not be queued."
+      _ => { }
+    }
   }
 }
 

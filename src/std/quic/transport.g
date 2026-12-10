@@ -477,34 +477,41 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       continue
     }
     if space != 2 then return errors.PROTOCOL_VIOLATION
-    if kind == 30 then {
-      if !s.loss.confirmed then {
-        s.loss.confirmed = true
-        retire s 1
+    match kind {
+      30 => {
+        if !s.loss.confirmed then {
+          s.loss.confirmed = true
+          retire s 1
+        }
       }
-    } else if kind == 24 then {
-      let code = newcid s data p
-      if code != 0 then return code
-    } else if kind == 26 || kind == 27 then {
-      if data.len - p < 8 then return errors.FRAME_ENCODING
-      if kind == 26 then {
-        var response = arr 9 byte
-        response[0] = 27
-        for i in 0..8 { response[i + 1] = data[p + i] }
-        if !queue s 2 response then return errors.INTERNAL
-      } else return errors.PROTOCOL_VIOLATION
-      p = p + 8
-    } else if kind == 7 then {
-      let n = packet.number data p
-      if p < 0 || n < 1 || n > data.len - p then return errors.FRAME_ENCODING
-      p = p + n
-    } else if kind == 25 then {
-      packet.number data p
-      if p < 0 then return errors.FRAME_ENCODING
-      return errors.PROTOCOL_VIOLATION
-    } else {
-      let code = streams.frame s.stream kind data p
-      if code != 0 then return code
+      24 => {
+        let code = newcid s data p
+        if code != 0 then return code
+      }
+      26 | 27 => {
+        if data.len - p < 8 then return errors.FRAME_ENCODING
+        if kind == 26 then {
+          var response = arr 9 byte
+          response[0] = 27
+          for i in 0..8 { response[i + 1] = data[p + i] }
+          if !queue s 2 response then return errors.INTERNAL
+        } else return errors.PROTOCOL_VIOLATION
+        p = p + 8
+      }
+      7 => {
+        let n = packet.number data p
+        if p < 0 || n < 1 || n > data.len - p then return errors.FRAME_ENCODING
+        p = p + n
+      }
+      25 => {
+        packet.number data p
+        if p < 0 then return errors.FRAME_ENCODING
+        return errors.PROTOCOL_VIOLATION
+      }
+      _ => {
+        let code = streams.frame s.stream kind data p
+        if code != 0 then return code
+      }
     }
   }
   0

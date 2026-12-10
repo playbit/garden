@@ -826,18 +826,23 @@ fn erase g ref Grant -> int = {
 fn grants boot rchan Grant, waiting rchan bool = {
   for grant in boot {
     var g = grant
-    if g.kind == GRANT_ACCOUNT || g.kind == GRANT_PROGRAM || g.kind == GRANT_FILESYSTEM then admit g (clone waiting) else if g.kind == GRANT_END then {
-      if g.slot >= 0 && g.slot < PROGRAM_SLOTS then {
-        let generation = compartments[g.slot].generation + 1
-        compartments[g.slot] = Compartment { generation = generation }
-        tier.budgets ()
+    match g.kind {
+      GRANT_ACCOUNT | GRANT_PROGRAM | GRANT_FILESYSTEM => admit g (clone waiting)
+      GRANT_END => {
+        if g.slot >= 0 && g.slot < PROGRAM_SLOTS then {
+          let generation = compartments[g.slot].generation + 1
+          compartments[g.slot] = Compartment { generation = generation }
+          tier.budgets ()
+        }
       }
-    } else if g.kind == GRANT_OPEN then {
-      if state != Open then openwake = g.tx
-    } else if g.kind == GRANT_SELECTION then tier.ports.selection = g.tx else if g.kind == GRANT_NOTIFY then tier.ports.notify = g.tx else if g.kind == GRANT_ERASE then {
-      if let tx = g.tx then { let _ = send tx (encode (erase g)) }
-    } else if g.kind == GRANT_CONTROL then {
-      if let tx = g.tx then if let rx = g.rx then controller = Some (spawn coro control rx tx (clone waiting))
+      GRANT_OPEN => { if state != Open then openwake = g.tx }
+      GRANT_SELECTION => tier.ports.selection = g.tx
+      GRANT_NOTIFY => tier.ports.notify = g.tx
+      GRANT_ERASE => { if let tx = g.tx then { let _ = send tx (encode (erase g)) } }
+      GRANT_CONTROL => {
+        if let tx = g.tx then if let rx = g.rx then controller = Some (spawn coro control rx tx (clone waiting))
+      }
+      _ => { }
     }
   }
 }

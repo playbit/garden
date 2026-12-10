@@ -118,7 +118,18 @@ fn printuint n u64 = {
 }
 
 -- A u64 digit is not an int, so it is matched rather than indexed.
-fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 2 then 50 else if d == 3 then 51 else if d == 4 then 52 else if d == 5 then 53 else if d == 6 then 54 else if d == 7 then 55 else if d == 8 then 56 else 57
+fn udigit d u64 -> byte = match d {
+  0 => 48
+  1 => 49
+  2 => 50
+  3 => 51
+  4 => 52
+  5 => 53
+  6 => 54
+  7 => 55
+  8 => 56
+  _ => 57
+}
 
 -- An app: a program a person or an agent picks from a list (docs/source.md
 -- 11), a compositor's client, and what the list shows of it. A constant of

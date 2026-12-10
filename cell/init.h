@@ -63,7 +63,7 @@ _Static_assert(
 #define INIT_START_VAULT     16 /* init-only: a private port for the program data label */
 #define INIT_START_CLIPBOARD 8  /* init-only: give the cell a session clipboard port at boot */
 
-#define INIT_START 1    /* CELL_START of the cached binary hash under name, a client of */
+#define INIT_START 1    /* CELL_SPAWN of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
                         /* SYS_CELL_DISCARD, an owner under a replicator, */
                         /* as at boot. Replaces the cell at name and pins app/<name> */
@@ -74,7 +74,7 @@ _Static_assert(
                         /* running as its table holds (apps/init.c, INIT_CELLS_MAX), */
                         /* SYS_E_BUSY while init reserves the desktop's records during */
                         /* recovery, or when sv refuses a one-writer program or a space */
-                        /* the replicator is writing (cell/sys.h, CELL_START) */
+                        /* the replicator is writing (cell/sys.h, CELL_SPAWN) */
 #define INIT_STOP 2     /* CELL_STOP of cell and incarnation, unless it holds a role: the  */
                         /* compositor, the gateway, the replicator, the GPU's cell or the */
                         /* source cell, or is a root's home: INIT_E_ROLE, which tells it  */
@@ -185,7 +185,7 @@ struct init_request {
     uint64_t size;                   /* PUSH: the piece's bytes with its struct init_push; */
                                      /* START: its slot's share */
                                      /* of RAM in bytes, 0 for the default (cell/sys.h, */
-                                     /* struct sys_cell_start) */
+                                     /* struct sys_cell_spawn) */
     uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
     uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's binary's */
     char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
