@@ -158,6 +158,9 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
+            // sv's own store= names its device, which the boot gives it: a
+            // store=<GiB> from before the store grew would reach sv as a path.
+            if a.hasPrefix("store=") { throw Failure("\(a): garden boot has no store=; the store's volume grows as it fills (docs/store.md)") }
             if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
             } else if a.contains("=") {

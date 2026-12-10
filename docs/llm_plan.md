@@ -76,7 +76,7 @@ with the role. The cell loads the model in 35 to 50 s; an ask waits for
 it.
 
 ```sh
-_build/garden boot -n gm offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n gm offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden src -n gm import <copy of src>
 _build/garden blob put -n gm <the model's GGUF>

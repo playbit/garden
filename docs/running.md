@@ -848,12 +848,13 @@ leave the archive KV frontier and transaction number unchanged.
 `garden blob put` puts a file of the Mac's into a named instance's store
 as a public blob, a piece at a time through the source cell, and prints
 its Blob ID in base58, which follows from the bytes alone
-([Storing and reading](file_system.md#blob-constants-in-g)). Give the
-instance a store large enough at its first boot: the 33.5 GB model took
-285 s on an M5 Max. An incognito instance throws the blob away.
+([Storing and reading](file_system.md#blob-constants-in-g)). The store's
+volume grows as the put fills it ([The device](store.md#the-device)):
+the 33.5 GB model took 285 s on an M5 Max. An incognito instance throws
+the blob away.
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n llmstore offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden blob put -n llmstore <file>
 _build/garden halt -n llmstore
