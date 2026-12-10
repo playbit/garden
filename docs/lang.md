@@ -1718,11 +1718,13 @@ flowchart LR
   timers wait. Written first it is tried every time, for one reading of
   the clock.
 
-A deadline costs a cell its short round trip. While a coroutine waits
-until one, the cell's `WAIT` carries it, so the supervisor does not lend
-the cell's thread ([the hand-off](m3.md#the-hand-off)) and a `send` does
-not share its doorbell with the `recv` after it. A request and its reply
-between two cells then take 24 µs where they take 3.4, and a `yield ()`,
+A deadline costs a cell a reading of the clock where it hands out
+events. While a coroutine waits until one, the cell's `WAIT` carries it:
+a `send` shares its doorbell with the `recv` after it, and the supervisor
+lends the cell's thread no later than the deadline
+([the hand-off](m3.md#the-hand-off)). A request and its reply between two
+cells then take 5.9 µs where they take 2.9, with one doorbell more, the
+clock's ([measured](measurements/wait-deadline-lend.md)), and a `yield ()`,
 which reads the clock, 1.3 µs where it takes 5 ns
 ([measured](measurements/wait-deadline.md#g)). A deadline of `NEVER` is
 kept nowhere and costs nothing.
