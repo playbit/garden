@@ -617,6 +617,9 @@ static void give_init(
     }
     uint32_t objects =
         (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
+    _Static_assert(
+        13 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
+        "objects_room answers for init's objects at once");
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }

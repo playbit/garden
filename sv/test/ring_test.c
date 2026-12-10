@@ -1706,7 +1706,7 @@ static void audit(void) {
         }
     }
     uint32_t alive = 0;
-    uint32_t free = objects_room(NULL); /* after a step more, where few were free */
+    uint32_t free = objects_free();
     uint32_t made = objects_made();
     CHECK(made <= OBJECTS);
     for (uint32_t id = 0; id < made; id++) {
@@ -1853,10 +1853,16 @@ static void boot(void) {
     cell_wake(peer);
 }
 
+static uint32_t made_first; /* the object table's entries before the first world */
+
 static void world_make(void) {
     static bool once;
     if (!once) {
         CHECK(cap_tables_init() == 0 && objects_init() == 0 && mailbox_init() == 0);
+        /* The object table's first step, as sv's boot makes it for its own
+         * objects: what a world's end trims the table back to. */
+        CHECK(objects_room(NULL) != 0);
+        made_first = objects_made();
         cell_host_isa(UINT64_MAX);
         cell_ram_check();
         cell_ram_share = SHARE_BLOCKS;
@@ -1909,7 +1915,11 @@ static void world_end(void) {
     (void)object_release(m.binary, SYS_RIGHT_READ);
     CHECK(object_unheld(m.binary));
     object_free(m.binary, NULL);
-    CHECK(objects_room(NULL) == objects_made() && memory_owed() == 0 && m.promised == 0);
+    CHECK(objects_free() == objects_made() && memory_owed() == 0 && m.promised == 0);
+    /* What the table kept for the next object goes back where the room is
+     * short (sv/room.c, room_has): after that count the next world finds
+     * the table this one found, and asks the room where this one did. */
+    CHECK(memory_recount() == 0 && objects_made() == made_first);
     for (uint32_t i = 0; i < CELLS; i++) {
         struct cell*        c = sv_cell(i);
         const struct share* s = &c->share;

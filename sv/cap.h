@@ -132,8 +132,7 @@ struct object {
     uint32_t holds; /* the capabilities naming it: in every table, in transit inside
                        messages, and sv's own; at zero the object is freed */
     uint32_t owner; /* the slot charged for it, or OBJECT_OWNER_SV */
-    uint32_t peer;  /* Channel: the index of the other endpoint. A free entry: 1 + the */
-                    /* index of the next free one, 0 for none */
+    uint32_t peer;  /* Channel: the index of the other endpoint */
     uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
     uint8_t* host;  /* Memory: the pages, SYS_MAP_ALIGN aligned */
     /* Memory, an object of a block or more: the mapping of sv's that is
@@ -410,14 +409,22 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
  * room_has, when the sum alone would say no. */
 uint64_t memory_owed(void);
 uint64_t memory_recount(void);
+/* The free entries objects_room keeps made while the machine has room for
+ * a step, the most it answers, and what a trim of the table keeps free
+ * (sv/cap.c, table_trim): more than a caller asks about at once, of which
+ * init's objects at boot are the most (sv/main.c, give_init). */
+#define OBJECTS_AHEAD 64
 /* How many objects the owner may make now: the table's free entries,
  * after a step more where few are free and the machine has room for one
- * (sv/room.h), and no more than its share has left. Fewer than asked for
- * is SYS_E_FULL to the caller's cell. */
+ * (sv/room.h), no more than OBJECTS_AHEAD and no more than its share has
+ * left. Fewer than asked for is SYS_E_FULL to the caller's cell. The
+ * answer holds until the objects are made, whatever the room is asked in
+ * between. */
 uint32_t objects_room(const struct share* share);
-/* The entries the table has grown to, in use or free: every index below
- * it is an entry, for a walk of the table. */
+/* The entries the table has now, in use or free: every index below it is
+ * an entry, for a walk of the table. And those of them that are free. */
 uint32_t objects_made(void);
+uint32_t objects_free(void);
 /* Whether the owner may make a Channel now: objects_room for its two
  * endpoints, and the machine's room for the queues that the entries they
  * take have not kept. Asked right before object_create_channel, with no

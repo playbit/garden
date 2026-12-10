@@ -11,26 +11,35 @@
  * asked for the step, and its entries are written free, which has the
  * host back them, so that nothing of the table is owed (sv/room.h). An
  * entry never moves: a pointer to an object is good while the object
- * lives. A free entry is on a list through peer, the last freed first.
+ * lives. A new object takes the lowest free entry (free_from), so the
+ * objects stay at the table's start and the steps past the last of them
+ * hold none.
  *
  * A queue is made with its Channel, written whole, which has the host
  * back it (queue_open); whoever makes the Channel asked the room for it
  * (channels_room). Its pages stay when the Channel is freed, kept for the
- * next endpoint at that index, which the free list makes the next one
- * made: a Channel made where one was freed writes no queue and asks no
- * room. queue_made says so in the entry, in use or free. The kept queues
- * that no endpoint has go back to the host where the machine's room would
- * refuse for want of them (queues_trim), as the Memory pool's blocks do. */
+ * next endpoint at that index: a Channel made where one was freed writes
+ * no queue and asks no room. queue_made says so in the entry, in use or
+ * free.
+ *
+ * What the table keeps and no object has goes back to the host where the
+ * machine's room would refuse for want of it (memory_recount), as the
+ * Memory pool's blocks do: the kept queues that no endpoint has
+ * (queues_trim), and the whole steps past the last object and the
+ * OBJECTS_AHEAD entries after it (table_trim). */
 static struct object* objects;
 static uint8_t*       queues;      /* a queue every QUEUE_STRIDE bytes, by object index */
 static uint32_t       object_made; /* the entries written, in use or free: whole steps */
-static uint32_t       object_top;  /* one past the highest entry ever in use: what a walk covers */
-static uint32_t       object_live; /* the entries in use */
-static uint32_t       object_free_first; /* the free entries, a list through peer: 1 + the */
-                                         /* first's index, 0 for none */
-static uint32_t queues_kept;             /* the queues made whose entry is no endpoint now */
-static uint64_t side_bytes;              /* an index's rows of the tables kept by it elsewhere */
-static uint64_t message_seq;             /* the last sequence number handed out */
+static uint32_t       object_top;  /* one past the highest entry in use since the table was */
+                                   /* last trimmed: what a walk covers */
+static uint32_t object_live;       /* the entries in use */
+/* The free entries, a bit an index: set for an entry made and free. No
+ * word below free_low has a bit set. 128 KiB. */
+static uint64_t free_map[SYS_OBJECT_INDEX_LIMIT / 64];
+static uint32_t free_low;
+static uint32_t queues_kept; /* the queues made whose entry is no endpoint now */
+static uint64_t side_bytes;  /* an index's rows of the tables kept by it elsewhere */
+static uint64_t message_seq; /* the last sequence number handed out */
 /* The endpoints a RECV in a table reaches (reach_unreached): a flag an
  * index, and the reached, each once, in the order found. Tables by object
  * index, as other files keep theirs (objects_side_table). */
@@ -48,10 +57,7 @@ static uint32_t side_table_count;
  * tables other files keep by object index (objects_side_table). */
 #define OBJECT_STEP 256
 _Static_assert(SYS_OBJECT_INDEX_LIMIT % OBJECT_STEP == 0, "the steps reach every index there is");
-/* The free entries objects_room keeps made while the machine has room for
- * a step: more than a caller asks about at once, of which init's objects
- * at boot are the most, 31 (sv/main.c, give_init). */
-#define OBJECTS_AHEAD 64
+_Static_assert(OBJECT_STEP % 64 == 0, "a step is whole words of the map of free entries");
 _Static_assert(OBJECTS_AHEAD <= OBJECT_STEP, "a step makes the entries kept ahead");
 /* A queue's place in its region: whole units of SYS_MAP_ALIGN, so that it
  * starts and ends on a host page on every host and its pages go back
@@ -352,7 +358,8 @@ int64_t objects_init(void) {
     object_made = 0;
     object_top = 0;
     object_live = 0;
-    object_free_first = 0;
+    memset(free_map, 0, sizeof free_map);
+    free_low = 0;
     queues_kept = 0;
     side_bytes = 0;
     side_table_count = 0;
@@ -504,14 +511,17 @@ static void pool_trim(void) {
 }
 
 static void queues_trim(void);
+static void table_trim(void);
 
 uint64_t memory_recount(void) {
     locked();
-    /* First what the pool keeps and no object has: the count is asked
-     * where the sums say the machine has no room, and the available
-     * memory is read after it (sv/room.c, room_has). */
+    /* First what the pool and the object table keep and no object has:
+     * the count is asked where the sums say the machine has no room, and
+     * the available memory is read after it (sv/room.c, room_has). The
+     * queues before the table: a step given back holds no kept queue. */
     pool_trim();
     queues_trim();
+    table_trim();
     uint64_t owed = 0;
     for (uint64_t b = 0; b < POOL_UNITS / BLOCK_UNITS; b++) { /* Bound: the pool's blocks */
         if (!block_held(b) || block_whole(b)) {
@@ -587,39 +597,61 @@ static void share_check(uint32_t owner, const struct share* share) {
 }
 
 /* A step more of the table, where the machine has room for it and an
- * index is left: its entries written free and listed, the lowest first,
- * so that a table that only grows gives its indices in order, and its
- * rows of the tables by object index written zero, so that the host backs
- * now all of what the room was asked for. Bound: a step, and
- * SIDE_TABLES_MAX. */
+ * index is left: its entries written zero, which is free, and its rows of
+ * the tables by object index written zero, so that the host backs now all
+ * of what the room was asked for. The room may count again, which trims
+ * the table (table_trim): object_made is read after it. Bound: a step,
+ * and SIDE_TABLES_MAX. */
 static void objects_grow(void) {
     locked();
     uint64_t step = OBJECT_STEP * (sizeof(struct object) + side_bytes);
     if (object_made == SYS_OBJECT_INDEX_LIMIT || !room_has(step, ROOM_OBJECTS)) {
         return;
     }
-    for (uint32_t i = object_made + OBJECT_STEP; i > object_made; i--) {
-        struct object* o = &objects[i - 1];
-        memset(o, 0, sizeof *o);
-        o->peer = object_free_first;
-        object_free_first = i;
-    }
+    memset(&objects[object_made], 0, OBJECT_STEP * sizeof objects[0]);
     for (uint32_t t = 0; t < side_table_count; t++) {
         const struct side_table* side = &side_tables[t];
         memset(side->rows + object_made * side->row, 0, OBJECT_STEP * side->row);
     }
+    memset(&free_map[object_made / 64], 0xff, OBJECT_STEP / 8);
     object_made += OBJECT_STEP;
 }
 
+uint32_t objects_free(void) {
+    return object_made - object_live;
+}
+
 uint32_t objects_room(const struct share* share) {
-    if (object_made - object_live < OBJECTS_AHEAD) {
+    if (objects_free() < OBJECTS_AHEAD) {
         objects_grow();
     }
-    uint32_t room = object_made - object_live;
+    uint32_t room = objects_free();
+    if (room > OBJECTS_AHEAD) {
+        room = OBJECTS_AHEAD; /* what a trim keeps: the answer holds until the objects are made */
+    }
     if (share != NULL && SYS_OBJECTS_SHARE - share->objects < room) {
         room = SYS_OBJECTS_SHARE - share->objects;
     }
     return room;
+}
+
+/* The lowest free entry at or past from, object_made where there is
+ * none. Bound: the table's words of the map. */
+static uint32_t free_from(uint32_t from) {
+    uint32_t w = from / 64;
+    uint64_t mask = ~UINT64_C(0) << (from % 64);
+    if (w < free_low) {
+        w = free_low;
+        mask = ~UINT64_C(0);
+    }
+    for (; w < object_made / 64; w++) {
+        uint64_t bits = free_map[w] & mask;
+        if (bits != 0) {
+            return w * 64 + (uint32_t)__builtin_ctzll(bits);
+        }
+        mask = ~UINT64_C(0);
+    }
+    return object_made;
 }
 
 uint32_t objects_made(void) {
@@ -636,11 +668,15 @@ static struct queue* queue_of(uint32_t index) {
     return (struct queue*)(void*)(queues + (uint64_t)index * QUEUE_STRIDE);
 }
 
-/* The queues that the two entries a Channel made now takes, the free
- * list's first two, do not have kept. */
+/* The queues that the two entries a Channel made now takes, the lowest
+ * two free, do not have kept; the caller found room for two objects. */
 static uint32_t queues_lacking(void) {
-    const struct object* first = &objects[object_free_first - 1];
-    return (uint32_t)!first->queue_made + (uint32_t)!objects[first->peer - 1].queue_made;
+    uint32_t first = free_from(0);
+    uint32_t second = free_from(first + 1);
+    if (second >= object_made) {
+        bug("queues_lacking without two free entries, not checked by the caller");
+    }
+    return (uint32_t)!objects[first].queue_made + (uint32_t)!objects[second].queue_made;
 }
 
 int channels_room(const struct share* share) {
@@ -671,22 +707,21 @@ static struct object* object_new(uint32_t kind, uint32_t owner, struct share* sh
     if (objects_room(share) == 0) {
         bug("object_new without room, not checked by the caller");
     }
-    uint32_t i = object_free_first;
-    if (i == 0 || i > object_made || objects[i - 1].kind != 0 || objects[i - 1].peer > object_made)
-    {
-        bug("the object table's free list holds no entry, or one in use");
+    uint32_t i = free_from(0);
+    if (i >= object_made || objects[i].kind != 0) {
+        bug("the object table's map of free entries has none, or one in use");
     }
-    struct object* o = &objects[i - 1];
-    object_free_first = o->peer;
-    o->peer = 0;
+    free_map[i / 64] &= ~(UINT64_C(1) << (i % 64));
+    free_low = i / 64;
+    struct object* o = &objects[i];
     o->kind = kind;
     o->owner = owner;
     if (share != NULL) {
         share->objects++;
     }
     object_live++;
-    if (i > object_top) {
-        object_top = i;
+    if (i >= object_top) {
+        object_top = i + 1;
     }
     return o;
 }
@@ -706,10 +741,13 @@ static void entry_free(struct object* o, struct share* share) {
     }
     bool queue = o->queue_made;
     queues_kept += queue && o->kind == SYS_OBJ_CHANNEL; /* its endpoint leaves it */
+    uint32_t i = (uint32_t)(o - objects);
     memset(o, 0, sizeof *o);
     o->queue_made = queue;
-    o->peer = object_free_first;
-    object_free_first = (uint32_t)(o - objects) + 1;
+    free_map[i / 64] |= UINT64_C(1) << (i % 64);
+    if (i / 64 < free_low) {
+        free_low = i / 64;
+    }
     object_live--;
 }
 
@@ -745,7 +783,7 @@ static void queues_trim(void) {
     if (queues_kept == 0) {
         return;
     }
-    for (uint32_t i = 0; i < object_top; i++) {
+    for (uint32_t i = 0; i < object_made; i++) {
         struct object* o = &objects[i];
         if (!o->queue_made || o->kind == SYS_OBJ_CHANNEL) {
             continue;
@@ -759,6 +797,43 @@ static void queues_trim(void) {
     if (queues_kept != 0) {
         bug("the count of kept queues is not the table's");
     }
+}
+
+/* The host's pages of a region by object index that lie wholly past byte
+ * from, to the page that holds byte to - 1, go back to the host: nothing
+ * is written past to, and the region starts on a page. */
+static void rows_discard(uint8_t* region, uint64_t from, uint64_t to) {
+    uint64_t page = room_page();
+    from = (from + page - 1) & ~(page - 1);
+    to = (to + page - 1) & ~(page - 1);
+    if (from < to && host_discard(region + from, to - from) < 0) {
+        bug("the host refused the object table's pages back");
+    }
+}
+
+/* The table's whole steps past its last object and the OBJECTS_AHEAD
+ * entries after it go back to the host, with their rows of the tables by
+ * object index: the entries objects_room said there is room for stay,
+ * whatever the room is asked between the answer and the objects. Called
+ * after queues_trim, so no entry given back has a queue. Bound: the
+ * table's words of the map, and SIDE_TABLES_MAX. */
+static void table_trim(void) {
+    uint32_t words = object_made / 64;
+    while (words > 0 && free_map[words - 1] == ~UINT64_C(0)) {
+        words--;
+    }
+    object_top = words == 0 ? 0 : words * 64 - (uint32_t)__builtin_clzll(~free_map[words - 1]);
+    uint32_t keep = (object_top + OBJECTS_AHEAD + OBJECT_STEP - 1) / OBJECT_STEP * OBJECT_STEP;
+    if (keep >= object_made) {
+        return;
+    }
+    rows_discard((uint8_t*)objects, keep * sizeof objects[0], object_made * sizeof objects[0]);
+    for (uint32_t t = 0; t < side_table_count; t++) {
+        const struct side_table* side = &side_tables[t];
+        rows_discard(side->rows, keep * side->row, object_made * side->row);
+    }
+    memset(&free_map[keep / 64], 0, (object_made - keep) / 8);
+    object_made = keep;
 }
 
 /* A run of units of the pool for a new object, taken, with what its
