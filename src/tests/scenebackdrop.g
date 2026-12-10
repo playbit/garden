@@ -225,64 +225,88 @@ fn before step int = {
   wipe ()
   if step < 4 then {
     edge 1
-    assert put (glass 2 0 0 (f32 W) (f32 H) (if step == 0 then 2 else if step == 1 then 8 else if step == 2 then 20 else 64) 0)
-  } else if step == 4 then {
-    edge 2
-    assert put (glass 2 0 0 64 32 4 0)
-  } else if step == 5 || step == 21 || step == 22 then {
-    assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
-    assert put (glass 2 0 0 96 48 8 0)
-    assert put (glass 3 100 4 28 24 2 0)
-    if step != 21 then assert put (glass 4 100 36 28 28 40 0)
-  } else if step == 20 then assert put (fill 1 0 0 (f32 W) (f32 H) WHITE) else if step == 23 then {
-    assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
-    assert put (fill 5 0 0 64 32 WHITE)
-    assert put (glass 2 (f32 PX) (f32 PY) (f32 PW) (f32 PH) 8 0)
-  } else if step == 6 then {
-    edge 1
-    assert put (glass 2 0 0 (f32 W) (f32 H) 2 HALFRED)
-  } else if step == 7 then {
-    assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
-    var n = glass 2 32 16 64 32 4 RED
-    n.radii = scene.round 16
-    n.border = 2
-    n.bordercolor = BLUE
-    assert put n
-  } else if step == 8 then {
-    edge 1
-    assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
-    assert put (glass 3 0 0 (f32 W) (f32 H) 8 0)
-  } else if step == 9 then grouped 8 false else if step == 10 then {
-    edge 1
-    for i in 0..3 {
-      var g = scene.Node { id = u32 (10 + i), kind = scene.Group, order = 1, w = f32 W, h = f32 H, radii = scene.round 4 }
-      if i > 0 then g.parent = u32 (9 + i)
-      assert put g
+    assert put (glass 2 0 0 (f32 W) (f32 H) (match step {
+      0 => 2
+      1 => 8
+      2 => 20
+      _ => 64
+    }) 0)
+  } else match step {
+    4 => {
+      edge 2
+      assert put (glass 2 0 0 64 32 4 0)
     }
-    var n = glass 2 0 0 (f32 W) (f32 H) 8 0
-    n.parent = 12
-    assert put n
-  } else if step == 11 then {
-    assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
-    for i in 0..64 { assert put (fill (u32 (20 + i)) (f32 (2 * i)) 0 1 (f32 H) WHITE) }
-    for i in 0..9 { assert put (glass (u32 (90 + i)) (f32 (4 + 13 * i)) 8 12 48 4 0) }
-  } else if step == 12 then {
-    edge 1
-    assert put (glass 2 200 0 64 32 8 0)
-  } else if step == 13 then {
-    edge 1
-    assert put (glass 2 0 0 (f32 W) (f32 H) 0 HALFRED)
-  } else if step == 14 then {
-    edge 1
-    assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
-  } else if step == 15 then edge 1 else if step == 16 then grouped 0 false else if step == 18 then grouped 8 true else if step == 17 then {
-    assert put { id = 1, kind = scene.Cell, w = f32 W, h = f32 H, cell = 12, flags = scene.NODE_DIM }
-    scene.store.mounts[1] = scene.store.Mount { 0, 1 }
-    assert within (fill 1 0 0 (f32 W) (f32 H) WHITE)
-    assert within (glass 2 0 0 64 (f32 H) 8 HALFRED)
-  } else {
-    assert put (fill 5 0 0 64 (f32 H) WHITE)
-    assert put (glass 2 0 0 (f32 W) 32 8 0)
+    5 | 21 | 22 => {
+      assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+      assert put (glass 2 0 0 96 48 8 0)
+      assert put (glass 3 100 4 28 24 2 0)
+      if step != 21 then assert put (glass 4 100 36 28 28 40 0)
+    }
+    20 => assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    23 => {
+      assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
+      assert put (fill 5 0 0 64 32 WHITE)
+      assert put (glass 2 (f32 PX) (f32 PY) (f32 PW) (f32 PH) 8 0)
+    }
+    6 => {
+      edge 1
+      assert put (glass 2 0 0 (f32 W) (f32 H) 2 HALFRED)
+    }
+    7 => {
+      assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+      var n = glass 2 32 16 64 32 4 RED
+      n.radii = scene.round 16
+      n.border = 2
+      n.bordercolor = BLUE
+      assert put n
+    }
+    8 => {
+      edge 1
+      assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
+      assert put (glass 3 0 0 (f32 W) (f32 H) 8 0)
+    }
+    9 => grouped 8 false
+    10 => {
+      edge 1
+      for i in 0..3 {
+        var g = scene.Node { id = u32 (10 + i), kind = scene.Group, order = 1, w = f32 W, h = f32 H, radii = scene.round 4 }
+        if i > 0 then g.parent = u32 (9 + i)
+        assert put g
+      }
+      var n = glass 2 0 0 (f32 W) (f32 H) 8 0
+      n.parent = 12
+      assert put n
+    }
+    11 => {
+      assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
+      for i in 0..64 { assert put (fill (u32 (20 + i)) (f32 (2 * i)) 0 1 (f32 H) WHITE) }
+      for i in 0..9 { assert put (glass (u32 (90 + i)) (f32 (4 + 13 * i)) 8 12 48 4 0) }
+    }
+    12 => {
+      edge 1
+      assert put (glass 2 200 0 64 32 8 0)
+    }
+    13 => {
+      edge 1
+      assert put (glass 2 0 0 (f32 W) (f32 H) 0 HALFRED)
+    }
+    14 => {
+      edge 1
+      assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
+    }
+    15 => edge 1
+    16 => grouped 0 false
+    18 => grouped 8 true
+    17 => {
+      assert put { id = 1, kind = scene.Cell, w = f32 W, h = f32 H, cell = 12, flags = scene.NODE_DIM }
+      scene.store.mounts[1] = scene.store.Mount { 0, 1 }
+      assert within (fill 1 0 0 (f32 W) (f32 H) WHITE)
+      assert within (glass 2 0 0 64 (f32 H) 8 HALFRED)
+    }
+    _ => {
+      assert put (fill 5 0 0 64 (f32 H) WHITE)
+      assert put (glass 2 0 0 (f32 W) 32 8 0)
+    }
   }
 }
 
@@ -292,97 +316,117 @@ fn after step int = {
   let made = store.ground.w == W && store.ground.h == H && paint.scratch.w != 0
   if step < 4 then {
     if !made then panic "scenebackdrop: FAILED: a frame with glass was drawn onto no texture of the store's\n"
-    offs[step] = off (if step == 0 then 2.0 else if step == 1 then 8.0 else if step == 2 then 20.0 else 64.0) 0 W
+    offs[step] = off (match step {
+      0 => 2.0
+      1 => 8.0
+      2 => 20.0
+      _ => 64.0
+    }) 0 W
     if offs[step] > WITHIN then fail "an edge under glass is not the Gaussian's integral: hundred-thousandths off" offs[step]
     if step == 1 && off TWICE 0 W <= TOLD then fail "a blur by 8 is not told from one by 8 twice: hundred-thousandths apart" (off TWICE 0 W)
     for x in 0..W {
       if !near (pixel x 32 1) (pixel x 32 0) || !near (pixel x 32 2) (pixel x 32 0) || !near (pixel x 32 3) 1 then panic "scenebackdrop: FAILED: white and black under glass are not a grey that is opaque\n"
     }
-  } else if step == 4 then {
-    offs[4] = off 8 0 W
-    if offs[4] > WITHIN then fail "an edge under glass at two pixels a unit is not the Gaussian's integral: hundred-thousandths off" offs[4]
-  } else if step == 5 || step == 21 || step == 22 then {
-    var worst = float 0
-    for y in 0..H {
+  } else match step {
+    4 => {
+      offs[4] = off 8 0 W
+      if offs[4] > WITHIN then fail "an edge under glass at two pixels a unit is not the Gaussian's integral: hundred-thousandths off" offs[4]
+    }
+    5 | 21 | 22 => {
+      var worst = float 0
+      for y in 0..H {
+        for x in 0..W {
+          var d = pixel x y 3 - 1
+          if d < 0 then d = 0 - d
+          if d > worst then worst = d
+          if !near (pixel x y 0) 1 then panic "scenebackdrop: FAILED: white under glass is not white\n"
+        }
+      }
+      if int (worst * 100000) > uniform then uniform = int (worst * 100000)
+      if step == 21 then {
+        heldw = paint.scratch.w
+        heldh = paint.scratch.h
+      }
+      if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
+    }
+    23 => {
+      var worst = float 0
+      for y in PY..PY + PH {
+        for x in PX..PX + PW {
+          var d = pixel x y 0 - below ((64 - (float x + 0.5)) / 8) * below ((32 - (float y + 0.5)) / 8)
+          if d < 0 then d = 0 - d
+          if d > worst then worst = d
+        }
+      }
+      cornered = int (worst * 100000)
+      if cornered > WITHIN then fail "a white corner under a pane away from the target's corner is not the Gaussian's integral each way: hundred-thousandths off" cornered
+      if !near (pixel (PX - 1) 20 0) 1 || !near (pixel 63 (PY - 1) 0) 1 || !near (pixel 64 (PY - 1) 0) 0 || !near (pixel 63 (PY + PH) 0) 0 || !near (pixel 20 5 0) 1 || !near (pixel 100 50 0) 0 then panic "scenebackdrop: FAILED: beside a pane away from the target's corner the frame is not the sharp corner\n"
+    }
+    6 => {
+      if !near (pixel 10 32 0) 1 || !near (pixel 10 32 1) 0.5 || !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over white is not white less half its green\n"
+      if !near (pixel 118 32 0) 0.5 || !near (pixel 118 32 1) 0 || !near (pixel 118 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over black is not half red\n"
+    }
+    7 => {
+      if !near (pixel 64 32 1) 0 || !near (pixel 64 32 0) 1 then panic "scenebackdrop: FAILED: a red tint in a pane's middle is not red\n"
+      if !near (pixel 33 17 1) 1 || !near (pixel 94 46 1) 1 then panic "scenebackdrop: FAILED: a pane's round corner did not cut it\n"
+      if !near (pixel 64 16 2) 1 || !near (pixel 64 16 0) 0 then panic "scenebackdrop: FAILED: a pane's border is not over its glass\n"
+    }
+    8 => {
+      let o = off TWICE 0 W
+      if o > TOLD then fail "a pane over a pane is not the edge blurred twice: hundred-thousandths off" o
+    }
+    9 | 18 => {
+      if frame.scopen != 0 then fail "a group at an opacity with glass in it has a picture: frame" step
+      let part = if step == 9 then 0.5 else 0.25
+      for x in 40..88 {
+        let sharp = if x < 64 then 1.0 else 0.0
+        let want = part * below ((64 - (float x + 0.5)) / 8) + (1 - part) * sharp
+        if !near (pixel x 16 0) want then fail "glass under a group at a half, or two, is not that much of it over the frame, at pixel" x
+      }
+      if !near (pixel 92 48 0) 0.75 || !near (pixel 100 48 0) 0.5 || !near (pixel 92 48 1) 0 then panic "scenebackdrop: FAILED: two boxes that overlap beside glass under a group at a half are not each at a half\n"
+    }
+    10 => {
+      for q in 0..frame.scopen {
+        if frame.scopes[q].used then panic "scenebackdrop: FAILED: a group in three rounded clips with glass in it has a picture\n"
+      }
+      if off 8 16 112 > WITHIN then panic "scenebackdrop: FAILED: glass in three rounded clips is not the edge blurred\n"
+    }
+    11 => {
+      for i in 0..9 {
+        for x in 0..12 {
+          let a = pixel (4 + 13 * i + x) 32 0
+          let glazed = a > 0.4 && a < 0.6
+          let sharp = near a (if (4 + 13 * i + x) % 2 == 0 then 1.0 else 0.0)
+          if i < 8 && !glazed || i == 8 && !sharp then fail "of nine panes the first eight are not glass and the ninth its color: pane" i
+        }
+      }
+    }
+    12 | 13 | 15 | 20 => {
+      if store.ground.w != 0 || paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
+      if step == 13 && (!near (pixel 10 32 1) 0.5 || !near (pixel 118 32 0) 0.5 || !near (pixel 66 32 0) 0.5 || !near (pixel 62 32 1) 0.5) then panic "scenebackdrop: FAILED: glass of no blur is not a box of its color\n"
+    }
+    14 => {
+      if !made then panic "scenebackdrop: FAILED: glass in view again was drawn onto no texture\n"
+    }
+    16 => {
+      if !near (pixel 92 48 0) 0.5 || !near (pixel 100 48 0) 0.5 then panic "scenebackdrop: FAILED: two boxes that overlap in a group at a half with glass of no blur are not one thing at a half: the group has no picture, so that it has none says nothing of glass\n"
+    }
+    17 => {
+      if !near (pixel 100 32 0) 0.5 || !near (pixel 100 32 1) 0.5 then panic "scenebackdrop: FAILED: white in a dimmed scene is not grey at a half\n"
+      for c in 0..3 {
+        if !near (pixel 10 32 c) DIMMED then fail "glass in a dimmed scene is not its dimmed tint over what was dimmed under it: thousandths" (int (pixel 10 32 c * 1000))
+      }
+      if !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: glass in a dimmed scene is not opaque\n"
+    }
+    _ => {
       for x in 0..W {
-        var d = pixel x y 3 - 1
+        if !near (pixel x 16 3) 1 then fail "glass over a frame with nothing in it is not opaque, at pixel" x
+        var d = pixel x 16 0 - below ((64 - (float x + 0.5)) / 8)
         if d < 0 then d = 0 - d
-        if d > worst then worst = d
-        if !near (pixel x y 0) 1 then panic "scenebackdrop: FAILED: white under glass is not white\n"
+        if int (d * 100000) > WITHIN then fail "white on nothing under glass is not the Gaussian's integral over black, at pixel" x
       }
+      if !near (pixel 100 48 3) 0 || !near (pixel 10 48 3) 1 then panic "scenebackdrop: FAILED: beside the glass the frame is not the white box on nothing\n"
     }
-    if int (worst * 100000) > uniform then uniform = int (worst * 100000)
-    if step == 21 then {
-      heldw = paint.scratch.w
-      heldh = paint.scratch.h
-    }
-    if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
-  } else if step == 23 then {
-    var worst = float 0
-    for y in PY..PY + PH {
-      for x in PX..PX + PW {
-        var d = pixel x y 0 - below ((64 - (float x + 0.5)) / 8) * below ((32 - (float y + 0.5)) / 8)
-        if d < 0 then d = 0 - d
-        if d > worst then worst = d
-      }
-    }
-    cornered = int (worst * 100000)
-    if cornered > WITHIN then fail "a white corner under a pane away from the target's corner is not the Gaussian's integral each way: hundred-thousandths off" cornered
-    if !near (pixel (PX - 1) 20 0) 1 || !near (pixel 63 (PY - 1) 0) 1 || !near (pixel 64 (PY - 1) 0) 0 || !near (pixel 63 (PY + PH) 0) 0 || !near (pixel 20 5 0) 1 || !near (pixel 100 50 0) 0 then panic "scenebackdrop: FAILED: beside a pane away from the target's corner the frame is not the sharp corner\n"
-  } else if step == 6 then {
-    if !near (pixel 10 32 0) 1 || !near (pixel 10 32 1) 0.5 || !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over white is not white less half its green\n"
-    if !near (pixel 118 32 0) 0.5 || !near (pixel 118 32 1) 0 || !near (pixel 118 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over black is not half red\n"
-  } else if step == 7 then {
-    if !near (pixel 64 32 1) 0 || !near (pixel 64 32 0) 1 then panic "scenebackdrop: FAILED: a red tint in a pane's middle is not red\n"
-    if !near (pixel 33 17 1) 1 || !near (pixel 94 46 1) 1 then panic "scenebackdrop: FAILED: a pane's round corner did not cut it\n"
-    if !near (pixel 64 16 2) 1 || !near (pixel 64 16 0) 0 then panic "scenebackdrop: FAILED: a pane's border is not over its glass\n"
-  } else if step == 8 then {
-    let o = off TWICE 0 W
-    if o > TOLD then fail "a pane over a pane is not the edge blurred twice: hundred-thousandths off" o
-  } else if step == 9 || step == 18 then {
-    if frame.scopen != 0 then fail "a group at an opacity with glass in it has a picture: frame" step
-    let part = if step == 9 then 0.5 else 0.25
-    for x in 40..88 {
-      let sharp = if x < 64 then 1.0 else 0.0
-      let want = part * below ((64 - (float x + 0.5)) / 8) + (1 - part) * sharp
-      if !near (pixel x 16 0) want then fail "glass under a group at a half, or two, is not that much of it over the frame, at pixel" x
-    }
-    if !near (pixel 92 48 0) 0.75 || !near (pixel 100 48 0) 0.5 || !near (pixel 92 48 1) 0 then panic "scenebackdrop: FAILED: two boxes that overlap beside glass under a group at a half are not each at a half\n"
-  } else if step == 10 then {
-    for q in 0..frame.scopen {
-      if frame.scopes[q].used then panic "scenebackdrop: FAILED: a group in three rounded clips with glass in it has a picture\n"
-    }
-    if off 8 16 112 > WITHIN then panic "scenebackdrop: FAILED: glass in three rounded clips is not the edge blurred\n"
-  } else if step == 11 then {
-    for i in 0..9 {
-      for x in 0..12 {
-        let a = pixel (4 + 13 * i + x) 32 0
-        let glazed = a > 0.4 && a < 0.6
-        let sharp = near a (if (4 + 13 * i + x) % 2 == 0 then 1.0 else 0.0)
-        if i < 8 && !glazed || i == 8 && !sharp then fail "of nine panes the first eight are not glass and the ninth its color: pane" i
-      }
-    }
-  } else if step == 12 || step == 13 || step == 15 || step == 20 then {
-    if store.ground.w != 0 || paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
-    if step == 13 && (!near (pixel 10 32 1) 0.5 || !near (pixel 118 32 0) 0.5 || !near (pixel 66 32 0) 0.5 || !near (pixel 62 32 1) 0.5) then panic "scenebackdrop: FAILED: glass of no blur is not a box of its color\n"
-  } else if step == 14 then {
-    if !made then panic "scenebackdrop: FAILED: glass in view again was drawn onto no texture\n"
-  } else if step == 16 then {
-    if !near (pixel 92 48 0) 0.5 || !near (pixel 100 48 0) 0.5 then panic "scenebackdrop: FAILED: two boxes that overlap in a group at a half with glass of no blur are not one thing at a half: the group has no picture, so that it has none says nothing of glass\n"
-  } else if step == 17 then {
-    if !near (pixel 100 32 0) 0.5 || !near (pixel 100 32 1) 0.5 then panic "scenebackdrop: FAILED: white in a dimmed scene is not grey at a half\n"
-    for c in 0..3 {
-      if !near (pixel 10 32 c) DIMMED then fail "glass in a dimmed scene is not its dimmed tint over what was dimmed under it: thousandths" (int (pixel 10 32 c * 1000))
-    }
-    if !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: glass in a dimmed scene is not opaque\n"
-  } else {
-    for x in 0..W {
-      if !near (pixel x 16 3) 1 then fail "glass over a frame with nothing in it is not opaque, at pixel" x
-      var d = pixel x 16 0 - below ((64 - (float x + 0.5)) / 8)
-      if d < 0 then d = 0 - d
-      if int (d * 100000) > WITHIN then fail "white on nothing under glass is not the Gaussian's integral over black, at pixel" x
-    }
-    if !near (pixel 100 48 3) 0 || !near (pixel 10 48 3) 1 then panic "scenebackdrop: FAILED: beside the glass the frame is not the white box on nothing\n"
   }
 }
 

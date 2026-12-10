@@ -19,7 +19,7 @@ static void space_id(int64_t handle, uint64_t block, uint64_t id[2]) {
 }
 
 static int64_t spawn(int64_t endpoint, uint64_t rights) {
-    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, endpoint, rights, 0);
+    return cell_spawn(&target.key, NULL, NULL, 0, endpoint, (uint32_t)rights);
 }
 
 void cell_main(const struct sys_boot_info* boot) {

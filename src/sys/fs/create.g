@@ -148,15 +148,17 @@ fn main = {
   let _, boot = endpoint Mount
   var m = try recv boot
   let result = provision m
-  if result == fs.Ok then {
-    print "fs: private filesystem ready\n"
-  } else if result == fs.Denied then {
-    print "fs: private filesystem creation needs the confirmed owner's unlocked vault\n"
-  } else if result == fs.Invalid then {
-    print "fs: private filesystem creation needs a valid founding File ID interval\n"
-  } else if result == fs.Conflict then {
-    print "fs: private filesystem creation conflicts with the existing archive\n"
-  } else print "fs: private filesystem creation refused, status " (int (u32 result)) "\n"
+  match result {
+    fs.Ok => { print "fs: private filesystem ready\n" }
+    fs.Denied => {
+      print "fs: private filesystem creation needs the confirmed owner's unlocked vault\n"
+    }
+    fs.Invalid => {
+      print "fs: private filesystem creation needs a valid founding File ID interval\n"
+    }
+    fs.Conflict => { print "fs: private filesystem creation conflicts with the existing archive\n" }
+    _ => print "fs: private filesystem creation refused, status " (int (u32 result)) "\n"
+  }
   let _, idle = channel fs.Attach
   var source = idle
   if let root = m.source then source = root

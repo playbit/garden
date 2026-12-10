@@ -149,7 +149,29 @@ fn number s str, v int -> buffer 64 byte = {
 fn depth i int -> int = if i == 0 || i == 8 || i == 10 then 0 else if i == 1 || i == 4 || i == 11 || i == 16 then 1 else 2
 
 fn glyph i int -> std.ui.icons.Icon = if depth i == 0 then std.ui.icons.FolderOpen else if depth i == 1 then std.ui.icons.Folder else std.ui.icons.File
-fn label i int -> str = if i == 0 then "Source" else if i == 1 then "apps" else if i == 2 then "compositor" else if i == 3 then "home" else if i == 4 then "tests" else if i == 5 then "clicker" else if i == 6 then "uidemo" else if i == 7 then "hello" else if i == 8 then "Data" else if i == 9 then "settings" else if i == 10 then "Instances" else if i == 11 then "this Mac" else if i == 12 then "compositor" else if i == 13 then "gateway" else if i == 14 then "gpu" else if i == 15 then "uidemo" else if i == 16 then "another" else if i == 17 then "init" else if i == 18 then "replicator" else "source"
+
+fn label i int -> str = match i {
+  0 => "Source"
+  1 => "apps"
+  2 => "compositor"
+  3 => "home"
+  4 => "tests"
+  5 => "clicker"
+  6 => "uidemo"
+  7 => "hello"
+  8 => "Data"
+  9 => "settings"
+  10 => "Instances"
+  11 => "this Mac"
+  12 => "compositor"
+  13 => "gateway"
+  14 => "gpu"
+  15 => "uidemo"
+  16 => "another"
+  17 => "init"
+  18 => "replicator"
+  _ => "source"
+}
 
 -- ---- The kit's numbers ----
 

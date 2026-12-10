@@ -71,43 +71,51 @@ type Stage = rec start Frame, bytes buffer byte
 
 fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
   var r = Frame { }
-  if q.op == 0 then {
-    var wire = arr 48 byte
-    store wire 0 (load u64 "GRDNFSI1" 0)
-    store wire 8 filesystem
-    store wire 24 g.author
-    store wire 40 g.scope
-    r.digest = sha256 wire
-    store r.data 0 epoch
-  } else if q.op == 1 then {
-    if q.index < 0 || q.index > limit then return Frame { op = -1 }
-    var i = q.index
-    while i < limit && !allowed g (ref history[i]) { i = i + 1 }
-    if i == limit then r.index = -1 else r = description i g
-  } else if q.op == 2 then {
-    if g.pulling != 0 || q.index < 0 || q.index >= limit || !allowed g (ref history[q.index]) then return Frame { op = -1 }
-    let k = key (q.index + 1)
-    let size = recordread k 0 r.data[0..0]
-    if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
-    r.size = if size - q.offset < PART then size - q.offset else PART
-    if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
-  } else if q.op == 3 then {
-    if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < groupwire.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
-    stage.start = q
-    stage.bytes = buffer byte
-  } else if q.op == 4 then {
-    if stage.start.size == 0 || q.offset != stage.bytes.len || q.size < 1 || q.size > PART || q.size > stage.start.size - stage.bytes.len then return Frame { op = -1 }
-    for c in q.data[0..q.size] { push stage.bytes c }
-  } else if q.op == 5 then {
-    if stage.start.size == 0 then return Frame { op = -1 }
-    let result = publish g (ref stage.start) stage.bytes
-    if result != std.fs.Ok then {
-      print "fspeer: refused group " stage.start.index "\n"
-      r.op = -1
+  match q.op {
+    0 => {
+      var wire = arr 48 byte
+      store wire 0 (load u64 "GRDNFSI1" 0)
+      store wire 8 filesystem
+      store wire 24 g.author
+      store wire 40 g.scope
+      r.digest = sha256 wire
+      store r.data 0 epoch
     }
-    stage.start = Frame { }
-    trim stage.bytes
-  } else return Frame { op = -1 }
+    1 => {
+      if q.index < 0 || q.index > limit then return Frame { op = -1 }
+      var i = q.index
+      while i < limit && !allowed g (ref history[i]) { i = i + 1 }
+      if i == limit then r.index = -1 else r = description i g
+    }
+    2 => {
+      if g.pulling != 0 || q.index < 0 || q.index >= limit || !allowed g (ref history[q.index]) then return Frame { op = -1 }
+      let k = key (q.index + 1)
+      let size = recordread k 0 r.data[0..0]
+      if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
+      r.size = if size - q.offset < PART then size - q.offset else PART
+      if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
+    }
+    3 => {
+      if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < groupwire.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
+      stage.start = q
+      stage.bytes = buffer byte
+    }
+    4 => {
+      if stage.start.size == 0 || q.offset != stage.bytes.len || q.size < 1 || q.size > PART || q.size > stage.start.size - stage.bytes.len then return Frame { op = -1 }
+      for c in q.data[0..q.size] { push stage.bytes c }
+    }
+    5 => {
+      if stage.start.size == 0 then return Frame { op = -1 }
+      let result = publish g (ref stage.start) stage.bytes
+      if result != std.fs.Ok then {
+        print "fspeer: refused group " stage.start.index "\n"
+        r.op = -1
+      }
+      stage.start = Frame { }
+      trim stage.bytes
+    }
+    _ => return Frame { op = -1 }
+  }
   r
 }
 

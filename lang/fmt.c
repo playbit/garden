@@ -1045,13 +1045,21 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     f->tail = tail;
 }
 
-/* The head of an arm or a case: "Pat a b =>", "recv ch x =>", "send ch v
- * =>", "default =>"; a statement has none. */
+/* The head of an arm or a case: "Pat a b =>", "A | 2 =>", "_ =>", "recv
+ * ch x =>", "send ch v =>", "default =>"; a statement has none. */
 static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     switch (e->kind) {
         case N_ARM:
-            put_ref(f, n, e->tok, e->c);
+            if (e->c == 0) {
+                put_s(f, "_");
+            }
+            for (uint32_t h = e->c; h != 0; h = at(f, h)->next) {
+                if (h != e->c) {
+                    put_s(f, " | ");
+                }
+                fmt_expr(f, h, P_ATOM, flags, indent);
+            }
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
                 put_s(f, " ");
                 put_tok(f, at(f, a)->tok);

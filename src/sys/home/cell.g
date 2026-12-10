@@ -158,7 +158,13 @@ fn state s data.CellState, busy bool -> str = {
 -- 0 for none, and its name.
 global tip int = 0
 
-fn tipname k int -> str = if k == 1 then "Show Source" else if k == 2 then "Pause" else if k == 3 then "Terminate" else if k == 4 then "Resume" else ""
+fn tipname k int -> str = match k {
+  1 => "Show Source"
+  2 => "Pause"
+  3 => "Terminate"
+  4 => "Resume"
+  _ => ""
+}
 
 -- An icon button keyed k, 32 by 32, the icon centred, grey while the
 -- pointer is over it, which sets over to k: it watches the pointer, for

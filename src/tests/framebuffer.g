@@ -116,13 +116,14 @@ type Shown = rec frame u64, when u64, period u64
 -- An input record, as the holder sees it: what, where, and when.
 fn say r sys.InputRecord = {
   print "framebuffer: input: "
-  if r.kind == sys.Move then print "move" else if r.kind == sys.Button then {
-    if r.value != 0 then print "button down " else print "button up "
-  } else if r.kind == sys.Wheel then {
-    if r.code == 0 then print "wheel " else print "wheel sideways "
-  } else if r.kind == sys.Key then {
-    if r.value == 1 then print "key down " else if r.value == 0 then print "key up " else print "key repeat "
-  } else fail "an input record of no kind"
+  match r.kind {
+    sys.Move => print "move"
+    sys.Button => { if r.value != 0 then print "button down " else print "button up " }
+    sys.Wheel => { if r.code == 0 then print "wheel " else print "wheel sideways " }
+    sys.Key => {
+      if r.value == 1 then print "key down " else if r.value == 0 then print "key up " else print "key repeat "
+    }
+  }
   if r.kind == sys.Button || r.kind == sys.Key then print r.code else if r.kind == sys.Wheel then print r.value
   print " at " r.x "," r.y ", t " (r.time / 1000000) " ms\n"
 }

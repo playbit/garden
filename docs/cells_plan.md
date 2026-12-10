@@ -8,10 +8,10 @@ set aside on 2026-12-04, because a thread could do no I/O and its fault
 would end the whole cell.
 
 Lines marked **Guess** are not checked against code or a measurement.
-Questions for Rasmus are numbered Q1 to Q7 and collected in section 6.
-Q1 to Q3 are answered: Q1 and Q3 by C0, which is done, and Q2 in 2.1.
+Rasmus's decisions are marked **Decided** where they arose (2.1, 4 and
+5). Step C1 still waits on three choices of his (section 3).
 
-[G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
+[G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-cells-across-cores) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
 
 ## 1) Where G stands
@@ -89,7 +89,7 @@ flowchart LR
 | Kept apart by | nothing | the language | the supervisor and the kernel |
 | Suspends the caller | no | until the child has started | until the child has started |
 
-Everything else stays as [the specification](lang.md#actors) has it: the
+Everything else stays as [the specification](lang.md#cells) has it: the
 optional name word, `in shared` bindings, the naming rules, what `None`
 means, and that dropping a `cell` stops it.
 
@@ -196,7 +196,7 @@ with `load T bytes off` and writes them with `store`. A worker that sums
 a row of pixels pays a bounds check and an offset computation for each
 value, and the code does not say what the memory holds.
 
-Proposed: `map T m` gives `opt view T`, a view of the whole object as
+To build: `map T m` gives `opt view T`, a view of the whole object as
 elements of `T`, with ordinary indexing, slicing and `for`.
 
 - `T` is a **plain** type: a number, or a record or fixed array of plain
@@ -223,8 +223,8 @@ gain for pixel and sample loops. So:
   it was lent to it (C3), because the supervisor revokes the lender's
   mappings for the length of the loan.
 
-**Q4.** Is `map T m` the spelling you want, with `map m` kept as the byte
-form?
+**Decided 2026-12-09 (was Q4):** the spelling is `map T m`, and `map m`
+stays as the byte form.
 
 ## 5) Step C3: lend memory for the length of a call
 
@@ -278,11 +278,12 @@ because handles cross only through the supervisor. If loans of small
 buffers matter, the answer is a long-lived shared object and typed views
 (C2), not a faster loan.
 
-**Q5.** Are `lend m` in a sent value and `await m` for its return the shape
-you had in mind from seL4, or do you want one call form that sends, waits
-and returns the reply together?
+**Decided 2026-12-09 (was Q5):** the two pieces, `lend m` in a sent value
+and `await m` for its return. There is no call form of the language that
+sends, waits and returns the reply together: that is the library function
+above.
 
-## 6) Order, and what I need from you
+## 6) Order
 
 ```mermaid
 flowchart LR
@@ -295,12 +296,8 @@ flowchart LR
 Each step is its own change with its own review, and each keeps the tree
 building and `tests/hello` running.
 
-| | Question | My answer unless you say otherwise |
-|---|---|---|
-| Q4 | `map T m` for typed views? | Yes |
-| Q5 | `lend m` and `await m`, or one call form? | The two pieces |
-| Q6 | PR 53 (scheduler state per worker) prepared for threads in a cell. Close it? | Close. It adds an indirection nothing uses now, and 2.2 would need a different one |
-| Q7 | The specification says "actors" for cells in section 4. Rename the heading to "Cells"? | Yes, in a change of its own |
+Step C1 waits on three choices of Rasmus's in its design note (section
+3). No other step of this plan waits on a decision.
 
 ## 7) Out of scope
 

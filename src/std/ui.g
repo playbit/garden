@@ -3112,40 +3112,49 @@ fn keyed -> bool = focus != 0 && focus == fieldbefore
 -- (listfull); any other is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
-    if kind == scene.MsgFrame then {
-      scene.tail = int (try decode scene.Frame m).tail
-      inflight = false
-    } else if kind == scene.MsgInfo then {
-      let info = try decode scene.Info m
-      if int info.w != winw || int info.h != winh then {
-        winw = int info.w
-        winh = int info.h
-        changed = true
+    match kind {
+      scene.MsgFrame => {
+        scene.tail = int (try decode scene.Frame m).tail
+        inflight = false
       }
-    } else if kind == scene.MsgPointer then pointer (try decode scene.Pointer m) else if kind == scene.MsgKey then {
-      let k = try decode scene.Key m
-      if k.value != scene.KeyUp then enqueue { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
-    } else if kind == scene.MsgScrolled then {
-      let s = try decode scene.Scrolled m
-      if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
-        sent[int s.node].n.scrollx = s.scrollx
-        sent[int s.node].n.scrolly = s.scrolly
-        if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {
+      scene.MsgInfo => {
+        let info = try decode scene.Info m
+        if int info.w != winw || int info.h != winh then {
+          winw = int info.w
+          winh = int info.h
           changed = true
-          relist = true
         }
       }
-    } else if kind == scene.MsgEnded then {
-      let id = int (try decode scene.Ended m).node
-      if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue { kind = EndedInput, owner = sent[id].owner } 1
-    } else if kind == scene.MsgRefused then {
-      let r = try decode scene.Refused m
-      var list = false
-      for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
-      if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
-        print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
-        panic "ui: FAILED: a refusal\n"
+      scene.MsgPointer => pointer (try decode scene.Pointer m)
+      scene.MsgKey => {
+        let k = try decode scene.Key m
+        if k.value != scene.KeyUp then enqueue { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
       }
+      scene.MsgScrolled => {
+        let s = try decode scene.Scrolled m
+        if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
+          sent[int s.node].n.scrollx = s.scrollx
+          sent[int s.node].n.scrolly = s.scrolly
+          if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {
+            changed = true
+            relist = true
+          }
+        }
+      }
+      scene.MsgEnded => {
+        let id = int (try decode scene.Ended m).node
+        if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue { kind = EndedInput, owner = sent[id].owner } 1
+      }
+      scene.MsgRefused => {
+        let r = try decode scene.Refused m
+        var list = false
+        for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
+        if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
+          print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
+          panic "ui: FAILED: a refusal\n"
+        }
+      }
+      _ => { }
     }
   }
 }

@@ -114,21 +114,26 @@ fn main = {
     select {
       recv boot g => {
         var grant = g
-        if grant.kind == GRANT_GPU then {
-          if let tx = grant.gputx then held.gputx = Some tx
-          if let rx = grant.gpurx then held.gpurx = Some rx
-          held.gpu = true
-        } else if grant.kind == GRANT_MODEL then {
-          if let tx = grant.asktx then held.asktx = Some tx
-          if let rx = grant.askrx then held.askrx = Some rx
-          held.model = true
-        } else if grant.kind == GRANT_CLIENT then if let tx = grant.tx then if let rx = grant.rx then {
-          tasks.reader = None
-          let fromclient, records = channel std.scene.Msg 16
-          clientrx = records
-          l.client = Some tx
-          for i in 0..ASKS { outs[i] = Out { } }
-          tasks.reader = Some (spawn coro forward rx fromclient)
+        match grant.kind {
+          GRANT_GPU => {
+            if let tx = grant.gputx then held.gputx = Some tx
+            if let rx = grant.gpurx then held.gpurx = Some rx
+            held.gpu = true
+          }
+          GRANT_MODEL => {
+            if let tx = grant.asktx then held.asktx = Some tx
+            if let rx = grant.askrx then held.askrx = Some rx
+            held.model = true
+          }
+          GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
+            tasks.reader = None
+            let fromclient, records = channel std.scene.Msg 16
+            clientrx = records
+            l.client = Some tx
+            for i in 0..ASKS { outs[i] = Out { } }
+            tasks.reader = Some (spawn coro forward rx fromclient)
+          }
+          _ => { }
         }
         if held.gpu && held.model && !held.started then {
           held.started = true

@@ -37,7 +37,12 @@ fn put data view byte, p ref int, n int = {
     data[start + size - i - 1] = byte (v % 256)
     v = v / 256
   }
-  data[start] = data[start] | (if size == 1 then byte 0 else if size == 2 then byte 64 else if size == 4 then byte 128 else byte 192)
+  data[start] = data[start] | match size {
+    1 => byte 0
+    2 => byte 64
+    4 => byte 128
+    _ => byte 192
+  }
   p = start + size
 }
 

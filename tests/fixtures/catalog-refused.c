@@ -8,7 +8,7 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t end = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV, &peer);
     cell_assert(end > 0);
-    int64_t status = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target, 0, 0, end, SYS_RIGHT_SEND, 0);
+    int64_t status = cell_spawn(&target, NULL, NULL, 0, end, SYS_RIGHT_SEND);
     cell_assert(status == SYS_E_RIGHTS);
     cell_assert(cell_msg_send(end, NULL, 0, NULL, 0, 0) == 0);
     static const char ok[] = "catalog: named spawn returned RIGHTS and kept its endpoint\n";

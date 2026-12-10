@@ -485,16 +485,17 @@ fn visit p Place = {
   lastkeyed = false
   let t = if p.thread < data.threads.len then p.thread else data.MAIN
   if t != current then pickthread t
-  if p.kind == PageCell then {
-    if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances
-  } else if p.kind == PageMachine then {
-    if p.id < data.nmachines then selectmachine p.id else choose PageInstances
-  } else if p.kind == PageNode then {
-    choose PageSource
-    gonode p.node
-  } else {
-    choose p.kind
-    if p.concluded then pickconcluded ()
+  match p.kind {
+    PageCell => { if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances }
+    PageMachine => { if p.id < data.nmachines then selectmachine p.id else choose PageInstances }
+    PageNode => {
+      choose PageSource
+      gonode p.node
+    }
+    _ => {
+      choose p.kind
+      if p.concluded then pickconcluded ()
+    }
   }
 }
 
@@ -507,22 +508,28 @@ fn crumbs room int = {
   ui.box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center } {
     var t = buffer 256 byte
     var id = buffer 64 byte
-    if selected == PageSource || selected == PageNode then {
-      crumb (ref t) data.threads[current].name false
-      if selected == PageNode && depth > 0 then {
-        crumb (ref t) " / " false
-        let full = data.fullname path[depth - 1]
-        crumb (ref t) full true
+    match selected {
+      PageSource | PageNode => {
+        crumb (ref t) data.threads[current].name false
+        if selected == PageNode && depth > 0 then {
+          crumb (ref t) " / " false
+          let full = data.fullname path[depth - 1]
+          crumb (ref t) full true
+        }
       }
-    } else if selected == PageCell then {
-      let c = data.cellindex selcell
-      if c >= 0 then {
-        crumb (ref t) data.machines[data.cells[c].machine].name false
-        crumb (ref t) " / " false
-        crumb (ref t) data.cells[c].label false
-      } else crumb (ref t) "Cell" false
-      id = look.num "" selcell
-    } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+      PageCell => {
+        let c = data.cellindex selcell
+        if c >= 0 then {
+          crumb (ref t) data.machines[data.cells[c].machine].name false
+          crumb (ref t) " / " false
+          crumb (ref t) data.cells[c].label false
+        } else crumb (ref t) "Cell" false
+        id = look.num "" selcell
+      }
+      PageData => crumb (ref t) "Data" false
+      PageInstances => crumb (ref t) "Instances" false
+      _ => if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+    }
     let idw = if id.len > 0 then look.wide id + look.GAP else 0
     ui.box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
     if id.len > 0 then ui.text id look.DIMCHROME

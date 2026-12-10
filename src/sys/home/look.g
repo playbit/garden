@@ -82,7 +82,13 @@ fn dot focused bool = std.ui.icon std.ui.icons.Breadcrumb focused
 fn blank = std.ui.rect { w = ICON, h = ICON }
 
 -- The icon of an entry's kind.
-fn kindicon kind data.EntryKind -> std.ui.icons.Icon = if kind == data.Namespace then std.ui.icons.Folder else if kind == data.Program then std.ui.icons.Circle else if kind == data.Function then std.ui.icons.Fn else if kind == data.Persistent then std.ui.icons.Pill else std.ui.icons.Table1d
+fn kindicon kind data.EntryKind -> std.ui.icons.Icon = match kind {
+  data.Namespace => std.ui.icons.Folder
+  data.Program => std.ui.icons.Circle
+  data.Function => std.ui.icons.Fn
+  data.Persistent => std.ui.icons.Pill
+  _ => std.ui.icons.Table1d
+}
 
 -- ---- Sections ----
 

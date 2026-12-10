@@ -260,7 +260,12 @@ fn component data str, pos ref int -> opt Component = {
   p = p + 2 * n
   let mode = flags & 0xC8
   if mode != 0 then {
-    let count = if mode == 8 then 1 else if mode == 64 then 2 else if mode == 128 then 4 else 0
+    let count = match mode {
+      8 => 1
+      64 => 2
+      128 => 4
+      _ => 0
+    }
     if count == 0 || p > data.len - count * 2 then return None
     c.xx = f32 (signed (be data p 2) 2) / 16384.0
     c.yy = if count == 1 then c.xx else f32 (signed (be data (p + 2 * count - 2) 2) 2) / 16384.0

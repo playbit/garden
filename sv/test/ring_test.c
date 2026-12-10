@@ -4,7 +4,7 @@
  *
  * The world is CELLS slots. A run boots cells 0 and 1 from one binary and
  * gives them the root capabilities (boot), again whenever no cell is
- * left; the rest start by CELL_START and CELL_FORK. A cell's RAM is a mapping
+ * left; the rest start by CELL_SPAWN and CELL_FORK. A cell's RAM is a mapping
  * of its first GiB in which only what its task was granted can be read or
  * written, so an access by sv past what cell_in_ram admits is a fault
  * here. The threads are steps taken one at a time, in the order the bytes
@@ -326,33 +326,35 @@ static int64_t slot_thread(struct cell* c) {
     return c->has_thread ? 0 : cell_thread_start(c);
 }
 
-/* The lowest free slot, for a start one whose share nothing holds. */
-static int64_t free_slot(bool start) {
-    for (uint32_t i = 0; i < CELLS; i++)
-        if (sv_cell(i)->state == CELL_FREE && !(start && slot_held(sv_cell(i))))
+/* The lowest free slot, for a root one whose share nothing holds and has
+ * room for the objects that come with the cell (sv/main.c, free_slot). */
+static int64_t free_slot(bool start, uint32_t objects) {
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* c = sv_cell(i);
+        if (c->state == CELL_FREE
+            && !(start && (slot_held(c) || objects > SYS_OBJECTS_SHARE - c->share.objects)))
             return i;
+    }
     return SYS_E_FULL;
 }
 
 static void other_tasks(void);
 
-int64_t sv_cell_start(
-    struct cell*                 parent,
-    uint32_t                     binary_object,
-    const struct sys_cell_start* a,
-    struct cap*                  boot,
-    struct cap*                  sync,
-    struct cap*                  heap,
-    struct cap*                  store,
-    uint32_t                     assets) {
-    CHECK(sv_locked());
-    uint32_t flags = 0;
-    uint32_t blocks = cell_binary_blocks(binary_object, a->size, &flags);
+/* A root (sv/main.c, root_admit and root_install): its slot, room in the
+ * slot's share for the objects that come with it, its Cell object and the
+ * heap and store its starter paid for (start_objects; the model has no
+ * blob table), its RAM, its thread and its image; then its spaces and
+ * endpoints, and the Cell object charged to its own slot's share. */
+static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
+    const struct sys_cell_spawn* a = d->root;
+    uint32_t                     flags = 0;
+    uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
-    int64_t index;
+    uint32_t moved = 1 + (uint32_t)d->heap->charged + (uint32_t)d->store->charged;
+    int64_t  index;
     if (a->slot == SYS_CELL_ANY)
-        index = free_slot(true);
+        index = free_slot(true, moved);
     else if (a->slot >= CELLS)
         index = a->slot == CELLS ? SYS_E_FULL : SYS_E_INVALID;
     else if (sv_cell(a->slot)->state != CELL_FREE)
@@ -362,8 +364,10 @@ int64_t sv_cell_start(
     if (index < 0)
         return index;
     struct cell* c = sv_cell((uint64_t)index);
-    uint32_t     named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    uint64_t     bytes;
+    if (objects_room(NULL) == 0 || moved > SYS_OBJECTS_SHARE - c->share.objects)
+        return SYS_E_FULL;
+    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    uint64_t bytes;
     if (cell_ram_start_room(blocks, &c->share, named != 0 ? named : cell_ram_share, 0, &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
@@ -376,28 +380,32 @@ int64_t sv_cell_start(
     r = cell_prepare(
         c,
         c->index,
-        binary_object,
+        d->binary,
         a->size,
         blocks,
-        (struct cell_entry){ .one_writer = flags != 0, .assets = assets },
+        (struct cell_entry){ .one_writer = flags != 0, .assets = d->assets },
         a->name,
         by);
     if (r < 0)
         return r;
     c->share.ram_named = named;
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
-    cell_set_heap(c, cell_cap_move(parent, heap, c));
-    cell_set_store(c, cell_cap_move(parent, store, c));
-    if (boot != NULL)
-        cell_set_boot_cap(c, cell_cap_move(parent, boot, c), (a->flags & SYS_CELL_GRANTS) != 0);
-    if (sync != NULL)
-        cell_set_sync(c, cell_cap_move(parent, sync, c));
+    cell_set_heap(c, cell_cap_move(parent, d->heap, c));
+    cell_set_store(c, cell_cap_move(parent, d->store, c));
+    if (d->boot != NULL)
+        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot), (a->flags & SYS_CELL_GRANTS) != 0);
+    if (d->sync != NULL)
+        cell_set_sync(c, cell_endpoint_enter(c, d->sync));
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
     c->one_writer = flags != 0;
     if ((a->flags & SYS_CELL_DISCARD) != 0)
         cell_set_discard(c);
+    CHECK(c->charged == c->index);
+    int64_t object = object_create_cell(c->index, c->incarnation, c->index, &c->share);
+    CHECK(object >= 0);
+    c->cell_object = (uint32_t)object;
     cell_wake(c);
-    return index;
+    return object;
 }
 
 /* This test host has no Source or trusted compiler grant. */
@@ -407,16 +415,12 @@ int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
     return SYS_E_INVALID;
 }
 
-int64_t sv_cell_spawn(
-    struct cell*          parent,
-    struct cell_entry     entry,
-    const char*           word,
-    uint32_t              binding,
-    const uint8_t*        payload,
-    uint64_t              size,
-    const struct msg_cap* caps,
-    uint32_t              ncaps) {
-    CHECK(sv_locked() && entry.program == NULL); /* the catalog is empty */
+int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
+    CHECK(sv_locked() && d->entry.program == NULL); /* the catalog is empty */
+    if (d->root != NULL)
+        return spawn_root(parent, d);
+    struct cell_entry entry = d->entry;
+    const char*       word = d->word;
     if (word != NULL && parent->unnamed)
         return SYS_E_INVALID;
     char name[SYS_BOOT_PATH_MAX];
@@ -427,7 +431,7 @@ int64_t sv_cell_spawn(
     struct share* share = cell_share(parent);
     if (objects_room(share) == 0)
         return SYS_E_FULL; /* for its Cell object */
-    int64_t index = free_slot(false);
+    int64_t index = free_slot(false, 0);
     if (index < 0)
         return index;
     uint64_t bytes;
@@ -464,9 +468,9 @@ int64_t sv_cell_spawn(
     cell_set_entry(c, entry.index);
     if (parent->discard)
         cell_set_discard(c);
-    if (binding != CELL_NO_OBJECT)
-        cell_set_binding(c, binding);
-    cell_first_message(c, payload, size, caps, ncaps);
+    if (d->binding != CELL_NO_OBJECT)
+        cell_set_binding(c, d->binding);
+    cell_first_message(c, d->payload, d->size, d->caps, d->ncaps);
     int64_t object = object_create_cell(c->index, c->incarnation, parent->charged, share);
     CHECK(object >= 0);
     c->cell_object = (uint32_t)object;
@@ -1191,20 +1195,41 @@ static uint64_t attachments(struct cell* c, uint64_t* count) {
     return n != 0 ? put(c, a, n * sizeof a[0]) : 0;
 }
 
-static uint64_t start_struct(struct cell* c) {
-    struct sys_cell_start a = { .binary = handle(c, SYS_OBJ_MEMORY), .size = IMAGE };
+/* A CELL_SPAWN's struct: mostly a root's, with the Instance, sometimes a
+ * child's, which the empty catalog refuses, and sometimes one of each
+ * kind's fields in the other. */
+static uint64_t spawn_struct(struct cell* c) {
+    struct sys_cell_spawn a = { .binary = handle(c, SYS_OBJ_MEMORY), .size = IMAGE };
     struct cap*           k = cap_lookup(&c->caps, a.binary, SYS_OBJ_MEMORY);
     uint8_t               v = next();
     if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0 && object_at(k->object)->size >= IMAGE)
         image_write(object_at(k->object)->host, v); /* a store through its mapping */
-    uint8_t pick = next();
-    a.boot = (pick & 1) != 0 ? handle(c, SYS_OBJ_CHANNEL) : 0;
-    a.sync = (pick & 6) == 6 ? handle(c, SYS_OBJ_CHANNEL) : 0;
+    uint8_t pick = next(), kind = next(), rights = next();
+    a.instance = kind < 232 ? handle(c, SYS_OBJ_INSTANCE) : 0;
+    if ((pick & 1) != 0) {
+        a.boot.handle = handle(c, SYS_OBJ_CHANNEL);
+        a.boot.rights = rights < 192 ? SYS_RIGHT_SAME : rights & 63u;
+        a.boot.disposition = kind % 16 == 15 ? SYS_CAP_LEND : SYS_CAP_MOVE;
+    }
+    if ((pick & 6) == 6) {
+        a.sync.handle = handle(c, SYS_OBJ_CHANNEL);
+        a.sync.rights = SYS_RIGHT_SAME;
+    }
     a.flags = (pick >> 3) % 4 == 3 ? SYS_CELL_CLIENT | SYS_CELL_DISCARD : 0;
+    if (kind % 32 == 7)
+        a.flags |= SYS_CELL_CHECK;
     a.slot = (pick & 32) != 0 ? next() % (CELLS + 2) : SYS_CELL_ANY;
     a.ram_share = (uint64_t)(pick >> 6) * 4 * SYS_BLOCK_SIZE;
     a.heap = handle(c, SYS_OBJ_SPACE);
     a.store = handle(c, SYS_OBJ_SPACE);
+    if (kind % 64 == 33)
+        a.names_count = 1; /* a child's field */
+    if (kind >= 248) {     /* a child's alone: its boot endpoint and its word */
+        struct sys_attachment boot = a.boot;
+        memset(&a, 0, sizeof a);
+        a.boot = boot;
+        a.slot = SYS_CELL_ANY;
+    }
     memcpy(a.name, "started", 8);
     return put(c, &a, sizeof a);
 }
@@ -1271,9 +1296,9 @@ static const uint8_t ops[] = {
     SYS_OP_CELL_FORK,
     SYS_OP_CELL_FORK,
     SYS_OP_CELL_READY,
-    SYS_OP_CELL_START,
-    SYS_OP_CELL_START,
-    SYS_OP_CELL_START,
+    SYS_OP_CELL_SPAWN,
+    SYS_OP_CELL_SPAWN,
+    SYS_OP_CELL_SPAWN,
     SYS_OP_CELL_STOP,
     SYS_OP_CELL_PAUSE,
     SYS_OP_CELL_PAUSE,
@@ -1401,11 +1426,6 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->a = handle(c, 0);
             s->b = b & 127;
             break;
-        case SYS_OP_CELL_START:
-            s->a = handle(c, SYS_OBJ_INSTANCE);
-            s->b = start_struct(c);
-            s->c = sizeof(struct sys_cell_start);
-            break;
         case SYS_OP_CELL_STOP:
             s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = b % (CELLS + 1u);
@@ -1452,9 +1472,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->e = next() % 4u;
             break;
         case SYS_OP_CELL_SPAWN:
-            s->a = out(sizeof(struct sys_program_key));
-            s->d = handle(c, SYS_OBJ_CHANNEL);
-            s->e = (b & 1) != 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
+            s->a = spawn_struct(c);
+            s->b = sizeof(struct sys_cell_spawn);
             break;
         case SYS_OP_PROGRAM_ASSETS:
             s->a = handle(c, SYS_OBJ_INSTANCE);
@@ -3181,7 +3200,7 @@ static void space_charge_follows(void) {
     CHECK(taken > 0 && as->objects == a0 + 1 && bs->objects == b0 + 2);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)taken }) == 0);
     CHECK(as->objects == a0 + 1 && bs->objects == b0 + 1); /* the loan back, a's own still a's */
-    CHECK(cell_cap_reserve(b, 1) == 0); /* a start's move (sv/main.c, sv_cell_start) */
+    CHECK(cell_cap_reserve(b, 1) == 0); /* a root's move (sv/main.c, root_install) */
     int64_t moved = cell_cap_move(
         a, cap_lookup(&a->caps, (uint64_t)space_paid(a, SYS_RIGHT_READ), SYS_OBJ_SPACE), b);
     audit();

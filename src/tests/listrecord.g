@@ -22,41 +22,53 @@ global draws arr 192 byte
 -- canvas's list again at 5, which the ring's start has.
 fn writes step int, bytes view byte = {
   use std.scene
-  if step == 0 then {
-    assert scene.list.add draws[0..192] 0 { kind = scene.Box, w = 20, h = 20, color = WHITE } "" == 192
-    scene.put bytes { id = 1, kind = scene.Canvas, w = 40, h = 40 } ""
-    scene.put bytes { id = 2, kind = scene.Box, order = 1, x = 50, w = 40, h = 40, color = WHITE } ""
-    assert scene.trylist bytes 1 draws[0..192]
-  } else if step == 1 then assert scene.trylist bytes 9 draws[0..192] else if step == 2 then assert scene.trylist bytes 2 draws[0..192] else if step == 3 then {
-    let body = scene.LIST_BYTES + 192
-    let pos = scene.reserve bytes body
-    assert pos >= 0
-    scene.seq = scene.seq + 1
-    store bytes (scene.RING_HEADER + pos) scene.Record { u32 ((16 + body + 15) / 16 * 16), scene.NodeList, scene.seq }
-    store bytes (scene.RING_HEADER + pos + 16) scene.List { 1, 4096 }
-    for t in 0..192 { bytes[scene.RING_HEADER + pos + 16 + scene.LIST_BYTES + t] = draws[t] }
-    scene.publish bytes pos body
-  } else if step == 4 then {
-    let room = scene.RING_SIZE - scene.RING_HEADER
-    let head = load u64 bytes 8
-    let spot = int (head % u64 room)
-    let pad = room - 16 - spot
-    assert pad >= 16
-    scene.seq = scene.seq + 1
-    store bytes (scene.RING_HEADER + spot) scene.Record { u32 pad, scene.Pad, scene.seq }
-    scene.seq = scene.seq + 1
-    store bytes (scene.RING_HEADER + room - 16) scene.Record { 16, scene.NodeList, scene.seq }
-    store bytes 8 (head + u64 (pad + 16))
-  } else {
-    assert scene.trylist bytes 1 draws[0..192]
-    assert load u64 bytes 8 % u64 (scene.RING_SIZE - scene.RING_HEADER) == 224
+  match step {
+    0 => {
+      assert scene.list.add draws[0..192] 0 { kind = scene.Box, w = 20, h = 20, color = WHITE } "" == 192
+      scene.put bytes { id = 1, kind = scene.Canvas, w = 40, h = 40 } ""
+      scene.put bytes { id = 2, kind = scene.Box, order = 1, x = 50, w = 40, h = 40, color = WHITE } ""
+      assert scene.trylist bytes 1 draws[0..192]
+    }
+    1 => assert scene.trylist bytes 9 draws[0..192]
+    2 => assert scene.trylist bytes 2 draws[0..192]
+    3 => {
+      let body = scene.LIST_BYTES + 192
+      let pos = scene.reserve bytes body
+      assert pos >= 0
+      scene.seq = scene.seq + 1
+      store bytes (scene.RING_HEADER + pos) scene.Record { u32 ((16 + body + 15) / 16 * 16), scene.NodeList, scene.seq }
+      store bytes (scene.RING_HEADER + pos + 16) scene.List { 1, 4096 }
+      for t in 0..192 { bytes[scene.RING_HEADER + pos + 16 + scene.LIST_BYTES + t] = draws[t] }
+      scene.publish bytes pos body
+    }
+    4 => {
+      let room = scene.RING_SIZE - scene.RING_HEADER
+      let head = load u64 bytes 8
+      let spot = int (head % u64 room)
+      let pad = room - 16 - spot
+      assert pad >= 16
+      scene.seq = scene.seq + 1
+      store bytes (scene.RING_HEADER + spot) scene.Record { u32 pad, scene.Pad, scene.seq }
+      scene.seq = scene.seq + 1
+      store bytes (scene.RING_HEADER + room - 16) scene.Record { 16, scene.NodeList, scene.seq }
+      store bytes 8 (head + u64 (pad + 16))
+    }
+    _ => {
+      assert scene.trylist bytes 1 draws[0..192]
+      assert load u64 bytes 8 % u64 (scene.RING_SIZE - scene.RING_HEADER) == 224
+    }
   }
 }
 
 -- Why the compositor refuses the last record of step, which is the
 -- one record it refuses of the step: NoReason where it refuses none.
 fn reason step int -> std.scene.RefusalReason = {
-  if step == 1 then std.scene.BadId else if step == 2 then std.scene.BadKind else if step == 3 || step == 4 then std.scene.BadText else std.scene.NoReason
+  match step {
+    1 => std.scene.BadId
+    2 => std.scene.BadKind
+    3 | 4 => std.scene.BadText
+    _ => std.scene.NoReason
+  }
 }
 
 -- Each step written and presented, and everything the compositor

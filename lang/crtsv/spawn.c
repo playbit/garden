@@ -73,36 +73,23 @@ G_RT int64_t g_spawn_program(
     uint32_t       count,
     int64_t        end,
     uint8_t        direction) {
-    static struct sys_program_key key;
-    struct g_xfer                 x = { 0 };
+    struct sys_program_key key;
+    struct g_xfer          x = { 0 };
     if (!g_out_one(&x, &end, direction))
         G_FAIL("spawn: the boot channel end is closed here\n");
     memcpy(key.code, code, sizeof key.code);
     memcpy(key.boot, type, sizeof key.boot);
-    uint64_t rights = direction == G_K_W ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
+    uint32_t rights = direction == G_K_W ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
     if (resolved == SYS_E_FULL)
         G_FAIL(
             "spawn: program resolution exhausted catalog, object or cache capacity (SYS_E_FULL)\n");
     int64_t r = SYS_E_INVALID;
+    int64_t boot = (int64_t)x.caps[0].handle;
     if (!resolved || resolved == SYS_E_UNSUPPORTED)
-        r = hcall(
-            SYS_OP_CELL_SPAWN,
-            (uintptr_t)&key,
-            (uintptr_t)names,
-            count,
-            x.caps[0].handle,
-            rights | SYS_RIGHT_DELEGATE,
-            (uintptr_t)word);
+        r = cell_spawn(&key, word, names, count, boot, rights | SYS_RIGHT_DELEGATE);
     /* A moved end may have arrived with TRANSFER alone. Refusal moved nothing. */
     if (r == SYS_E_RIGHTS && !x.made[0])
-        r = hcall(
-            SYS_OP_CELL_SPAWN,
-            (uintptr_t)&key,
-            (uintptr_t)names,
-            count,
-            x.caps[0].handle,
-            rights | SYS_RIGHT_TRANSFER,
-            (uintptr_t)word);
+        r = cell_spawn(&key, word, names, count, boot, rights | SYS_RIGHT_TRANSFER);
     int64_t child = g_spawn_result(r, 0, word, &x);
     if (!child) {
         if (direction == G_K_W)
@@ -145,7 +132,7 @@ g_spawn(uint64_t entry, uint32_t bindings, const char* word, void* p, int64_t n,
  * and spawn gives it; else it ended in its start, which ends this cell
  * as a refused CELL_FORK does, naming the entry's root and how the cell
  * ended, since a parent of a cell that never ran cannot go on as if it
- * had (lang.md 4, "Actors"). sv's lines above say why it ended. */
+ * had (lang.md 4, "Cells"). sv's lines above say why it ended. */
 G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {
     if (co->fired == 0) {
         return;

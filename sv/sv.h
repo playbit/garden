@@ -77,30 +77,57 @@ void sv_watch_set(int64_t fd, uint32_t events);
 void sv_thread_policy(struct cell* c);
 /* A live named cell holds this admitted table id. Under the lock. */
 bool table_live(const uint64_t table[2]);
-/* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
- * from the binary in a Memory object, as CELL_START's a says, in the slot
- * it names or the lowest free one. Heap, store and any boot and sync
- * endpoints move with their rights. Its index, SYS_E_FULL with no slot or without
- * room for its spaces (docs/mailbox.md 6), SYS_E_BUSY when the replicator
- * writes its heap or store or, for a program whose store has one writer,
- * a counted WRITE remains in a table or a message (cell/sys.h,
- * SYS_BINARY_ONE_WRITER), SYS_E_INVALID for a named slot that is not
- * free, a second live replicator or a binary that does not fit; nothing
- * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
- * slot from a catalog program at main with a supplied boot endpoint, or
- * from the parent's binary at a function with the payload and the capabilities as
- * its first message; without word (NULL), named by the parent's name and
- * the entry and on the binary's heap and store; with one, a word op_cell_fork
- * checked, named by the parent's name, "." and the word, on the binary's
- * heap and its table, a store whose id is chained from the parent's key
- * and the word (sv/space.c, space_table_id), its Space object charged to
- * the parent's share; a spawn of a program whose store has one writer is
- * not refused for its parent's holding it, since the compiler names every
- * cell whose function reaches a root, and only those write a table. The
- * index of its Cell object, or SYS_E_FULL as a start's, SYS_E_BUSY when
- * the replicator writes the binary's heap or the store and for a table a
- * live named cell holds, SYS_E_INVALID for a name that does not fit or a word from a
- * parent spawned without a name.
+/* What sv_cell_spawn makes a cell from, checked by the op that read it
+ * (sv/cell.c, op_cell_spawn and op_cell_fork). A root, under the instance:
+ * root is CELL_SPAWN's struct, binary the Memory object holding its
+ * binary, assets one plus the object its blobs are in or 0, heap and store
+ * the caller's capabilities, which move, and boot and sync the endpoints
+ * that enter its table, or NULL. A child, under the caller, root NULL: a
+ * catalog program at main, entry.program, with boot as its boot endpoint,
+ * or the caller's binary at the function entry.index with the payload and
+ * caps as its first message; without word (NULL), named by the parent's
+ * name and the entry and on the binary's heap and store; with one, a word
+ * the op checked, named by the parent's name, "." and the word, on the
+ * binary's heap and its table, a store whose id is chained from the
+ * parent's key and the word (sv/space.c, space_table_id), its Space
+ * object charged to the parent's share. */
+struct cell_spawn {
+    const struct sys_cell_spawn* root;
+    uint32_t                     binary;
+    uint32_t                     assets;
+    struct cap*                  heap;
+    struct cap*                  store;
+    const struct msg_cap*        boot;
+    const struct msg_cap*        sync;
+    struct cell_entry            entry;
+    const char*                  word;
+    uint32_t                     binding; /* the store it reads names through, CELL_NO_OBJECT */
+    const uint8_t*               payload;
+    uint64_t                     size;
+    const struct msg_cap*        caps;
+    uint32_t                     ncaps;
+};
+/* Cells at run time (docs/m6.md 5, docs/mailbox.md 6), under the lock.
+ * sv_cell_spawn: a cell from d, a root in the slot it names or the lowest
+ * free one whose share nothing holds, a child in the lowest free one. One
+ * admission for both: what is the kind's own is checked first, then the
+ * machine's memory, the slot, its thread and the private image, and only
+ * then does anything move. The index of its Cell object, which is charged
+ * to the share the cell is, the parent's for a child and its own slot's
+ * for a root. SYS_E_FULL with no slot, without room for its spaces or its
+ * Cell object (docs/mailbox.md 6), or from a host that refuses it.
+ * SYS_E_BUSY when the replicator writes its heap or store, for a table a
+ * live named cell holds, or, for a root whose store has one writer, a
+ * counted WRITE remains in a table or a message (cell/sys.h,
+ * SYS_BINARY_ONE_WRITER); a child of a program whose store has one writer
+ * is not refused for its parent's holding it, since the compiler names
+ * every cell whose function reaches a root, and only those write a table.
+ * SYS_E_INVALID for a named slot that is not free, a second live
+ * replicator, a binary that does not fit, a name that does not fit or a
+ * word from a parent spawned without a name. Nothing moved on an error;
+ * on success heap and store have moved, and boot, sync and caps have
+ * entered the new table and are the caller's to take out of the parent's
+ * (attachment_sent).
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first, a thread lent or borrowed (docs/m3.md 2)
  * interrupted while serving its task; 0, or SYS_E_INVALID for a slot not
@@ -109,24 +136,7 @@ bool table_live(const uint64_t table[2]);
  * no room, once it has, the cell marked exit_owed and its slot kept until
  * then (sv/main.c, "The exits owed to init"); or the run ends when it was
  * init and another cell lives. */
-int64_t sv_cell_start(
-    struct cell*                 parent,
-    uint32_t                     binary_object,
-    const struct sys_cell_start* a,
-    struct cap*                  boot,
-    struct cap*                  sync,
-    struct cap*                  heap,
-    struct cap*                  store,
-    uint32_t                     assets);
-int64_t sv_cell_spawn(
-    struct cell*          parent,
-    struct cell_entry     entry,
-    const char*           word,
-    uint32_t              binding,
-    const uint8_t*        payload,
-    uint64_t              size,
-    const struct msg_cap* caps,
-    uint32_t              ncaps);
+int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d);
 int64_t sv_cell_stop(uint64_t index);
 void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* A message left endpoint's queue for a cell's completion queue, or the

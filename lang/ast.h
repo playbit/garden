@@ -13,8 +13,8 @@
  *
  * A name that refers to a definition may be qualified, "scene.put": its
  * node's token is the last word and its qualifier a list of N_NAME, one per
- * namespace word, in a for an N_NAME and an N_TNAME, b for an N_CONS and c
- * for an N_ARM. The parser builds it where the last word is an upper one;
+ * namespace word, in a for an N_NAME and an N_TNAME and b for an N_CONS; an
+ * N_ARM's heads are N_NAME. The parser builds it where the last word is an upper one;
  * "scene.put" is a field of a value to the parser, and lang/resolve.c turns
  * the N_FIELD into an N_NAME when scene is no local. */
 #ifndef LANG_AST_H
@@ -85,7 +85,9 @@ enum node_kind {
     N_IF,     /* a = condition, b = then, c = else or 0 */
     N_IFLET,  /* tok = name, a = expression, b = then, c = else or 0 */
     N_MATCH,  /* a = scrutinee, b = arms */
-    N_ARM,    /* tok = constructor, a = bound names (N_NAME), b = body, c = its qualifier */
+    N_ARM,    /* tok = the first head's last word, or _; a = bound names (N_NAME),
+                 b = body, c = the heads joined by |, each an N_NAME (a constructor
+                 or a constant) or an N_INT, or 0 for _ */
     N_SELECT, /* a = cases */
     N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
                  (recv) or the value sent (send), c = body */
