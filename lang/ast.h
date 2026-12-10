@@ -113,6 +113,7 @@ enum node_kind {
 #define NF_FOR_VAR    1u /* N_FOR: receive into a mutable binding */
 #define NF_CONS_BARE  1u /* N_CONS: no type name; tok is its "{" (lang/resolve.c bare_cons) */
 #define NF_CONS_SHORT 2u /* N_CONS: at a parameter of its type: the short form writes no name */
+#define NF_CONS_SAID  4u /* N_CONS: no type, at a parameter whose declared type is its error */
 #define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */

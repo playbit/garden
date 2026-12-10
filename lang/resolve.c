@@ -1113,10 +1113,10 @@ static void bind_names(struct resolver* rs, uint32_t names) {
     }
 }
 
-/* The type a declared signature names at the type node t: a D_TYPE, or 0.
- * Named types resolve in ns, the namespace the signature is written in,
- * regardless of the caller's local imports. */
-static uint32_t signature_type(struct resolver* rs, uint32_t ns, const struct node* t) {
+/* The definition a declared signature names at the type node t, of any
+ * kind, or 0. Named types resolve in ns, the namespace the signature is
+ * written in, regardless of the caller's local imports. */
+static uint32_t signature_def(struct resolver* rs, uint32_t ns, const struct node* t) {
     if (t->kind != N_TNAME) {
         return 0;
     }
@@ -1130,7 +1130,27 @@ static uint32_t signature_type(struct resolver* rs, uint32_t ns, const struct no
                                   : lookup_up(rs, text(rs, tok), length(rs, tok), 0);
     rs->ns = saved_ns;
     rs->alias_count = saved_alias;
+    return d;
+}
+
+/* The type a declared signature names at the type node t: a D_TYPE, or 0. */
+static uint32_t signature_type(struct resolver* rs, uint32_t ns, const struct node* t) {
+    uint32_t d = signature_def(rs, ns, t);
     return d && rs->ck->defs[d].kind == D_TYPE ? d : 0;
+}
+
+/* Whether the type node t of a declared signature, which names no type, is
+ * the signature's error: an upper-case name, written without a qualifier,
+ * that is no type variable, a letter alone that names nothing
+ * (lang/types.c resolve_type_app). The callee's check says that error
+ * (E005, E009), so braces at the parameter say nothing more
+ * (lang/call.c check_cons). */
+static int signature_wrong(struct resolver* rs, uint32_t ns, const struct node* t) {
+    const struct tok* k = &rs->u->toks[t->tok];
+    if (t->kind != N_TNAME || k->kind != T_UPPER || t->a != 0 || k->full) {
+        return 0;
+    }
+    return t->b != 0 || k->len != 1 || signature_def(rs, ns, t) != 0;
 }
 
 /* The type callee's parameter takes, from the declared signature, a named
@@ -1250,7 +1270,7 @@ static void walk(struct resolver* rs, uint32_t n) {
         case N_CONS:
             /* not an argument where the parameter's declared type is its
              * type, which the call took (bare_cons, short_cons) */
-            rs->u->nodes[n].flags &= (uint8_t)~NF_CONS_SHORT;
+            rs->u->nodes[n].flags &= (uint8_t)~(NF_CONS_SHORT | NF_CONS_SAID);
             if (e->flags & NF_CONS_BARE) {
                 /* of no type: the checker says so (check_cons) */
                 rs->u->tok_def[e->tok] = 0;
@@ -1317,6 +1337,11 @@ static void walk(struct resolver* rs, uint32_t n) {
                     walk(rs, a);
                     if (named != 0 && short_cons(rs, a, named)) {
                         rs->u->nodes[a].flags |= NF_CONS_SHORT;
+                    } else if (
+                        named == 0 && param != 0 && bare_braces(rs, a)
+                        && signature_wrong(rs, rs->ck->defs[d].ns, at(rs, at(rs, param)->a)))
+                    {
+                        rs->u->nodes[a].flags |= NF_CONS_SAID;
                     }
                 }
                 param = at(rs, param)->next;

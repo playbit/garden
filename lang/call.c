@@ -1693,13 +1693,16 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
     if (d == 0 && bare) {
         /* Said here and not by the resolver, which found no signature to
          * read: a callee or a parameter's type that names nothing is that
-         * name's error, said where it stands. */
-        check_error(
-            ck,
-            8,
-            "Type",
-            "a construction names its type here: only a function's argument "
-            "at a parameter of a named type leaves it out");
+         * name's error, said where it stands (lang/resolve.c
+         * signature_wrong). */
+        if (!(e->flags & NF_CONS_SAID)) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a construction names its type here: only a function's argument "
+                "at a parameter of a named type leaves it out");
+        }
         return TY_ERR;
     }
     /* A construction that names no type is of the type its parameter
