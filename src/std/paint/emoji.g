@@ -105,7 +105,7 @@ fn cached g ref wgpu.Gpu, f ref Font, fontdata str, id int, clip text.color.Clip
   let queue = renderer.queue
   let extent = wgpu.Extent3D { 256, u32 rows, 1 }
   e.tex = device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
-  wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = e.tex } color.words[0..rows * 1024] wgpu.TexelCopyBufferLayout { 0, 1024 } extent
+  wgpu.queue.writetexture g queue { texture = e.tex } color.words[0..rows * 1024] wgpu.TexelCopyBufferLayout { 0, 1024 } extent
   e.view = wgpu.texture.createview g e.tex
   e.paints = device.createbuffer g dev wgpu.BufferDescriptor { u64 (color.used * 4), wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_DST }
   wgpu.queue.writebuffer g queue e.paints 0 color.paints[0..color.used * 4]
@@ -131,7 +131,7 @@ fn setup g ref wgpu.Gpu = {
   targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_RGBA16FLOAT, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
   var buffers = buffer wgpu.VertexBufferLayout
   var attrs = buffer wgpu.VertexAttribute
-  pipe = device.createrenderpipeline g dev wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" targets
+  pipe = device.createrenderpipeline g dev { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" targets
   uniform = device.createbuffer g dev wgpu.BufferDescriptor { 64, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   wgpu.shadermodule.release g module
 }

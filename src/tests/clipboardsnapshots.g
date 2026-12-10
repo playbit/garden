@@ -72,14 +72,19 @@ fn replacefull bus ref Bus, host ref std.clipboard.Link, client ref std.clipboar
   for _ in 0..4 {
     let packet = try recv host.inbox
     let h = clipboard.header packet
-    if h.op == clipboard.BEGIN then stage = h else if h.op == clipboard.RELEASE then {
-      assert h.offer == 117 && !released
-      released = true
-    } else if h.op == clipboard.IMPORT then {
-      assert released && load u64 packet clipboard.HEADER == ticket
-      forwarded = h
-    } else {
-      assert h.op == clipboard.PUBLISH && stage.request == h.request && stage.offer == h.offer && forwarded.request != 0
+    match h.op {
+      clipboard.BEGIN => stage = h
+      clipboard.RELEASE => {
+        assert h.offer == 117 && !released
+        released = true
+      }
+      clipboard.IMPORT => {
+        assert released && load u64 packet clipboard.HEADER == ticket
+        forwarded = h
+      }
+      _ => {
+        assert h.op == clipboard.PUBLISH && stage.request == h.request && stage.offer == h.offer && forwarded.request != 0
+      }
     }
   }
   ids[7] = complete bus client forwarded paste.request 118
@@ -98,7 +103,7 @@ fn replacefull bus ref Bus, host ref std.clipboard.Link, client ref std.clipboar
     input bus 0 (clipboard.packet h "")
     let end = try recv client.inbox
     assert end[0] == clipboard.END_DATA && (clipboard.header end).offer == ids[i]
-    input bus 1 (clipboard.packet clipboard.Head { op = clipboard.RELEASE, offer = ids[i] } "")
+    input bus 1 (clipboard.packet { op = clipboard.RELEASE, offer = ids[i] } "")
     let done = try recv host.inbox
     assert done[0] == clipboard.RELEASE && (clipboard.header done).offer == native
   }
@@ -185,13 +190,13 @@ fn main = {
   input (ref bus) 0 (clipboard.packet h "")
   let completion = try recv client.inbox
   assert completion[0] == clipboard.END_DATA && (clipboard.header completion).offer == first
-  input (ref bus) 1 (clipboard.packet clipboard.Head { op = clipboard.RELEASE, offer = second } "")
+  input (ref bus) 1 (clipboard.packet { op = clipboard.RELEASE, offer = second } "")
   let closed = try recv host.inbox
   assert closed[0] == clipboard.RELEASE && (clipboard.header closed).offer == 102
-  input (ref bus) 1 (clipboard.packet clipboard.Head { op = clipboard.IMPORT, request = 4 } (encode (u64 4)))
+  input (ref bus) 1 (clipboard.packet { op = clipboard.IMPORT, request = 4 } (encode (u64 4)))
   let pending = try recv host.inbox
   let orphan = clipboard.header pending
-  for _ in 0..8 { assert clipboard.emit (ref host) clipboard.Head { } "filler" }
+  for _ in 0..8 { assert clipboard.emit (ref host) { } "filler" }
   let signal, started = channel bool 1
   let retiring = spawn coro retire (clone signal)
   let _ = try recv started

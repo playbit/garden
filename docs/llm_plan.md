@@ -47,9 +47,9 @@ token and a DONE with a status, the token counts and the times.
   hex `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
   It is not a blob constant: the cell reads the 33.5 GB once and in
   order, 2 MiB at a time through a session init pins to the blob. A blob
-  constant of that size maps too
-  ([the map's bounds](file_system.md#mapping-a-whole-body)), and reading
-  the model that way is not measured.
+  constant of that size maps too: a program read the model through one
+  in 25 to 27 s, a byte of each page
+  ([measured](measurements/blob-33g.md)). The cell does not yet.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.
@@ -76,7 +76,7 @@ with the role. The cell loads the model in 35 to 50 s; an ask waits for
 it.
 
 ```sh
-_build/garden boot -n gm offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n gm offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden src -n gm import <copy of src>
 _build/garden blob put -n gm <the model's GGUF>
@@ -157,7 +157,7 @@ flowchart LR
 |---|---|---|
 | 7 | A deadline and a large ceiling | Done. The engine keeps them where it runs, having been written when a cell had no timer: on the Mac `garden agent` ends an engine that does not start in 5 minutes, says nothing for 2 while it serves, or takes past 15 for an ask, and answers Failed with which (tried with a q4 that never answers, `GARDEN_LLM_LIMITS`); in the cell the engine will check the clock between tokens. Home turns the end of its Channel to the llm cell into Failed for what waits (not run: init does not stop a role's cell). An answer may be 8,192 tokens and 64 KiB, and a put 64 KiB: the gateway assembles a record of Home's over several messages (tried with the first message cut to 512 bytes, a 1.4 KB put over two). |
 | 8 | The device | Done. `wgpu.adapter.requestdevicewith` asks for the adapter's limits and `subgroups`; on the M5 Max a buffer and a binding may be 4 GiB less a byte. `tests.wgpulimits` binds 1 GiB, fills it with `writebuffer` at 4.4 GiB/s and sums it with `subgroupAdd`, right. The request's bytes are Dawn's own client's. |
-| 9 | The weights in the store | Done. `garden boot store=<GiB>` sizes a new store, and the model is a public blob in it (step 14); its first put sealed it with zero times through a put of the agent port's own, at 59 MB/s. |
+| 9 | The weights in the store | Done. The store's volume grows as it fills (docs/store.md, "The device"), and the model is a public blob in it (step 14); its first put sealed it with zero times through a put of the agent port's own, at 59 MB/s. |
 | 10 | The tokenizer in G | Done. `sys.llm.tok` reads the vocabulary and merges from the blob's GGUF (71 ms) and gives q4's ids on 52 texts of G, prose, five scripts, emoji, whitespace and control-token names, with control tokens off and on, at about 3.5 million tokens a second; `sys.llm.chat` renders a conversation as q4's chat does. Its tables are 10.35 MiB. `tests.llmtok`'s corpus is a system asset, 49 KB in every image, so the test boots without a source cell. |
 | 11 | The engine in G | Done on an M5 Max. Home's requests of step 6 and two more, in one thread on a store with both the source graph and the model's blob, took 8 to 9 s each from the first key to the committed answer, and the answers are the bridge's where the conversation is the same (clamp, sumto, parse, and area, which does not parse and is put back). Init grants the llm cell the gpu cell and a session of the blob it names (`cell/llm.h`); `sys.llm.engine` and `sys.llm.ops` are q4's engine without subgroup matrices, its op list hashing the same as q4's (`Q4_OPS`). The load: 26 s for sys.fs's check of the blob, 60 s to upload 33 GB from it (550 MB/s, the blob's reads), 1.5 s for the pipelines. `tests.llmengine`'s three prompts (89, 1,022 and 2,830 tokens) give q4's 64 greedy ids; `tests.llmask`'s three asks, run by `sys.llm` in turn, give `q4 serve`'s text, counts and status. Decode 106 tokens a second at 89 tokens of context (q4 104), 86 at 2,724 (q4 84); prefill 573 a second for 1,022 tokens (q4 515), 504 for 2,724 (q4 515). [Recipes](running.md#a-models-gguf-in-a-store) |
 | 12 | The port goes | Done. Gone with their docs: console port 6 and `SYS_BOOT_LLM`, whose 4 MiB output ring leaves sv's .bss (101,892,309 to 97,693,893 bytes), with `CAP_AHEAD_MAX` back to 5 and sv's refusal of `fspayload=` beside `llm=`, which only the port's boot message needed; the port's grant (the grants are CLIENT 1, GPU 2 and MODEL 3), an ASK's model and `NoEngine` (`Busy` is 3); vzrun's `llm=<socket>`, `garden boot`'s `<name>.llm.sock` and run.sh's; garden agent's `llm.swift` with `GARDEN_LLM` and `GARDEN_LLM_LIMITS`; and `q4 serve`'s chat request. `llm=` stays a role word. `tests.llmprobe` prints the three grants beside Home with no model in the store; `tests.llmask`'s three asks give step 11's text, counts and statuses. |

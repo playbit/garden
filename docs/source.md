@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, built binaries of more than a megabyte, debug information, source
+  sync, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -171,9 +171,10 @@ flowchart TB
   everywhere.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
-  resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@scene.put`, and is
-  what the graph stores and hashes. Import expands block-local aliases and
+  resolves to its definition, and none for a construction passed where
+  the parameter's declared type names its type (docs/lang.md 2). The
+  **full form** writes every reference to a definition as `@` and its
+  full name, `@scene.put`, and is what the graph stores and hashes. Import expands block-local aliases and
   drops their directives. A missing member under a known alias keeps its
   absolute path, so exporting and reimporting a draft preserves that name.
   Short renderings derive their directives from repeated references in the
@@ -843,7 +844,7 @@ sequenceDiagram
   S->>I: init from the binary#59; every root capability on its boot endpoint
   I->>K: the binary for each program the root starts
   I->>S: SPACE_OPEN for the role's heap and default store
-  I->>S: CELL_START with binary, grants, descendant key, printed name and boot endpoint
+  I->>S: CELL_SPAWN with the Instance, binary, grants, descendant key, printed name and boot endpoint
   I->>S: the child's capabilities as messages on that endpoint
   Note over I: runs for the life of the instance: starts on request, hears every exit
 ```
@@ -890,11 +891,13 @@ sequenceDiagram
   ```
 - **Starting a cell.** Init selects the data for a role or app by opening
   its heap and default store by label. It derives the key for descendant
-  tables from that label. `SYS_OP_CELL_START` takes the binary, both Space
-  grants, the key, a printed name, boot and sync endpoints, flags and slot
-  parameters in its 328-byte struct. The ring carries the struct size in
-  word `c` and the optional blob Memory handle in `d`. The Space
-  and endpoint grants move on success. A change of binary can therefore
+  tables from that label. A root's `SYS_OP_CELL_SPAWN` takes the
+  Instance, the binary, both Space grants, the key, a printed name, boot
+  and sync endpoints, flags, slot parameters and the optional blob Memory
+  handle in its 448-byte struct. The ring carries the struct size in
+  word `b`. The Space and endpoint grants move on success, and init
+  keeps the Cell handle it returns until it has handled the cell's
+  `EXITED` (docs/m6.md 5). A change of binary can therefore
   keep the same data. Init then sends the child
   its capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
@@ -941,7 +944,7 @@ sequenceDiagram
     type is `prog T`, `T` what the program speaks on its boot endpoint
     (section 11). L5 defines the value. A8g emits its code hash in executable code.
   - `start`: a cell from a `prog T`, a label and a boot endpoint of
-    `T`, over `CELL_START` and the cache. The hash is a `prog` the root
+    `T`, over a root's `CELL_SPAWN` and the cache. The hash is a `prog` the root
     names or a value that arrived as data, which is how an app the root
     never knew is started.
   - `supervisor p`: the `sv` this root requires, recorded with the
@@ -1434,7 +1437,7 @@ step:
 9. A root that names another `sv` boots under that `sv`.
 10. The numbers of AGENTS.md 2.5, in docs/measurements/: `tests/hello`
     before and after init; a start by hash on a hit against
-    `CELL_START` today; a build through the port; a restart; the import
+    a root's `CELL_SPAWN` from bytes today; a build through the port; a restart; the import
     of the tree; a collection; a commit with the app index against one
     without, measured in L5 (docs/measurements/l5-app-index.md).
 11. An agent lists an instance's apps through `garden mcp` and starts
@@ -1593,8 +1596,8 @@ Each of these is open to being overruled:
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
-    by the build service's transport.
+    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+    less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

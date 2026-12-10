@@ -607,7 +607,7 @@ none, whatever the Finder shows for it.
 |---|---|
 | `Image` | the kernel |
 | `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher |
-| `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
+| `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
 | `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
@@ -622,7 +622,7 @@ none, whatever the Finder shows for it.
   `garden`, as a person would, then halted. `src/` is imported from a
   copy, since an import writes `.base` into the directory. Two runs
   make two disks, since a store's ids are random, that hold the same
-  root. The Mac's `tar` records the file's holes, so the 16 GiB are
+  root. The Mac's `tar` records the file's holes, so the 1 TiB is
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.

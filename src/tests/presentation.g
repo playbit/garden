@@ -53,7 +53,7 @@ fn refuseconfig g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.De
 fn sample g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.Device, mode std.wgpu.PresentationMode = {
   use std.wgpu
   let queue = wgpu.device.getqueue g device
-  wgpu.surface.configure g surface wgpu.SurfaceConfiguration { device = device, mode = mode, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  wgpu.surface.configure g surface { device = device, mode = mode, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   loop { if let tick = wgpu.tick g then { if tick.drawable then break } else wgpu.wake g }
   let texture = wgpu.surface.getcurrenttexture g surface
   let view = wgpu.texture.createview g texture
@@ -63,7 +63,7 @@ fn sample g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.Device, 
   colors[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 2.0, 0.5, 0.25, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
   let pass = wgpu.commandencoder.beginrenderpass g encoder colors[0..1]
   wgpu.renderpass.end g pass
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = texture } wgpu.TexelCopyBufferInfo { out, 0, 256, 1 } wgpu.Extent3D { 1, 1, 1 }
+  wgpu.commandencoder.copytexturetobuffer g encoder { texture = texture } wgpu.TexelCopyBufferInfo { out, 0, 256, 1 } wgpu.Extent3D { 1, 1, 1 }
   let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g queue commands
   wgpu.surface.present g surface

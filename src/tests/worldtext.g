@@ -102,7 +102,7 @@ fn make g ref std.wgpu.Gpu -> Room = {
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var colors = arr 1 wgpu.ColorTargetState
   colors[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL, blend = wgpu.BlendState { over, over } }
-  let pipe = device.createrenderpipeline g dev wgpu.RenderPipelineDescriptor { vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST, depth = Some wgpu.DepthState { wgpu.FORMAT_DEPTH24PLUS, true, wgpu.COMPARE_LESS } } "vs" buffers attrs "fs" colors
+  let pipe = device.createrenderpipeline g dev { vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST, depth = Some wgpu.DepthState { wgpu.FORMAT_DEPTH24PLUS, true, wgpu.COMPARE_LESS } } "vs" buffers attrs "fs" colors
   var panels = arr 14 Panel
   panels[0] = Panel { x = -4, y = 3, z = 0, w = 2, h = 3 }
   panels[1] = Panel { x = 0, y = 3, z = 0, w = 4, h = 3 }
@@ -132,7 +132,7 @@ fn make g ref std.wgpu.Gpu -> Room = {
   let height = (end + outline.WIDTH - 1) / outline.WIDTH
   let extent = wgpu.Extent3D { u32 outline.WIDTH, u32 height, 1 }
   let tex = device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
-  wgpu.queue.writetexture g q wgpu.TexelCopyTextureInfo { texture = tex } atlas[0..height * outline.WIDTH * 4] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
+  wgpu.queue.writetexture g q { texture = tex } atlas[0..height * outline.WIDTH * 4] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
   let uniform = device.createbuffer g dev wgpu.BufferDescriptor { 32, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   let mesh = device.createbuffer g dev wgpu.BufferDescriptor { u64 COUNT * 32, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST }
   wgpu.queue.writebuffer g q mesh 0 (encode panels)
@@ -189,7 +189,7 @@ fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.In
       h = g.window.height
       eye.aspect = f32 w / f32 h
       d = depth g r w h
-      wgpu.surface.configure g surface wgpu.SurfaceConfiguration { device = r.device, mode = wgpu.SdrSrgb, width = w, height = h, usage = wgpu.TEXTURE_RENDER_ATTACHMENT }
+      wgpu.surface.configure g surface { device = r.device, mode = wgpu.SdrSrgb, width = w, height = h, usage = wgpu.TEXTURE_RENDER_ATTACHMENT }
     }
     var more = true
     while more {
@@ -222,7 +222,13 @@ fn clamp v f32, lo f32, hi f32 -> f32 = if v < lo then lo else if v > hi then hi
 fn sine h int -> f32 = {
   let q = h % 8
   let i = if q > 4 then 8 - q else q
-  let value = if i == 0 then f32 0 else if i == 1 then 0.38268343 else if i == 2 then 0.70710678 else if i == 3 then 0.92387953 else 1
+  let value = match i {
+    0 => f32 0
+    1 => 0.38268343
+    2 => 0.70710678
+    3 => 0.92387953
+    _ => 1
+  }
   if h % 16 >= 8 then -value else value
 }
 
@@ -261,7 +267,7 @@ fn read g ref std.wgpu.Gpu, r Room, tex std.wgpu.Texture, m Mode, d Depth, rever
   use std.wgpu
   draw g r tex d reverse
   let enc = wgpu.device.createcommandencoder g r.device
-  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } wgpu.Extent3D { m.w, m.h, 1 }
+  wgpu.commandencoder.copytexturetobuffer g enc { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } wgpu.Extent3D { m.w, m.h, 1 }
   let cmd = wgpu.commandencoder.finish g enc
   wgpu.queue.submit g r.queue cmd
   assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 (u64 m.pitch * u64 m.h) bytes

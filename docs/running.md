@@ -48,7 +48,8 @@ gmake
 
 `gmake -j` is supported. The default build formats sources, builds the
 supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
-It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
+It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
+whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to
@@ -97,7 +98,8 @@ argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
-persistent hit and damaged entry recovery on a disposable profile. Add
+persistent hit, a program whose binary is 1.8 MiB and damaged entry
+recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
@@ -847,12 +849,13 @@ leave the archive KV frontier and transaction number unchanged.
 `garden blob put` puts a file of the Mac's into a named instance's store
 as a public blob, a piece at a time through the source cell, and prints
 its Blob ID in base58, which follows from the bytes alone
-([Storing and reading](file_system.md#blob-constants-in-g)). Give the
-instance a store large enough at its first boot: the 33.5 GB model took
-285 s on an M5 Max. An incognito instance throws the blob away.
+([Storing and reading](file_system.md#blob-constants-in-g)). The store's
+volume grows as the put fills it ([The device](store.md#the-device)):
+the 33.5 GB model took 210 s on an M5 Max ([measured](measurements/blob-33g.md)).
+An incognito instance throws the blob away.
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n llmstore offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden blob put -n llmstore <file>
 _build/garden halt -n llmstore

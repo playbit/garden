@@ -123,7 +123,9 @@ static void visit(struct scan* s, uint32_t n) {
     const struct node* e = &u->nodes[n];
     uint32_t           begin = ++s->sequence;
     uint32_t           a = e->a, b = e->b, c = e->c;
-    if (u->ref_ns[n])
+    /* A construction that the short form writes with no name refers to
+     * its type in no word of the rendering (lang/fmt.c nameless). */
+    if (u->ref_ns[n] && !(e->kind == N_CONS && (e->flags & NF_CONS_SHORT)))
         reference(s, n);
     /* A bare global is captured by an alias only when a field follows it. */
     if (s->conflicts && e->kind == N_FIELD && u->ref_ns[a] && !u->ref_keep[a]) {
@@ -132,8 +134,8 @@ static void visit(struct scan* s, uint32_t n) {
             occupied(s, u->src + head->off, head->len);
     }
     /* Skip written qualifiers. For a missing relative name, protect its head. */
-    if (e->kind == N_NAME || e->kind == N_TNAME || e->kind == N_CONS || e->kind == N_ARM) {
-        uint32_t* q = e->kind == N_CONS ? &b : e->kind == N_ARM ? &c : &a;
+    if (e->kind == N_NAME || e->kind == N_TNAME || e->kind == N_CONS) {
+        uint32_t* q = e->kind == N_CONS ? &b : &a;
         if (s->conflicts && !u->ref_ns[n] && (!*q || !u->nodes[*q].d))
             occupied_tok(s, *q ? u->nodes[*q].tok : e->tok);
         *q = 0;
@@ -147,6 +149,10 @@ static void visit(struct scan* s, uint32_t n) {
         s->blocks++;
         if (s->conflicts && (e->flags & NF_BLOCK_IT))
             occupied(s, "it", 2);
+    }
+    if (e->kind == N_ARM) {
+        visit_list(s, c); /* the heads, written before the names and the body */
+        c = 0;
     }
     visit_list(s, a);
     visit_list(s, b);

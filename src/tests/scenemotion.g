@@ -29,7 +29,13 @@ fn main = {
   var tick = u64 100
   var worst = float 0
   for m in 0..8 {
-    let curve = if m < 3 then scene.Spring else if m == 3 then scene.Linear else if m == 4 then scene.Ease else if m == 5 then scene.EaseIn else if m == 6 then scene.EaseOut else scene.EaseInOut
+    let curve = if m < 3 then scene.Spring else match m {
+      3 => scene.Linear
+      4 => scene.Ease
+      5 => scene.EaseIn
+      6 => scene.EaseOut
+      _ => scene.EaseInOut
+    }
     let bounce = if m == 0 then f32 0.4 else if m == 2 then f32 (-0.5) else f32 0
     let id = u32 (m + 1)
     put (box id 10 20)
@@ -205,7 +211,12 @@ fn late = {
   let unit = float was / 1000000000
   var worst = float 0
   for round in 0..4 {
-    let period = if round == 1 then was / 2 else if round == 2 then was * 2 else if round == 3 then was * 7 / 3 else was
+    let period = match round {
+      1 => was / 2
+      2 => was * 2
+      3 => was * 7 / 3
+      _ => was
+    }
     let id = u32 (31 + round)
     assert store.put 1 (box id 0 40) "" 0 scene.NoReason == scene.NoReason
     tick = tick + 1

@@ -126,12 +126,12 @@ fn births base view resolver.Row, c ref Command, saved ref Saved, stamp resolver
     if if j == 0 then item.parent != -1 else item.parent < 0 || item.parent >= j then return false
     let parent = if j == 0 then c.parent else copies.rows[item.parent].info.file
     let flags = if std.fs.hasblob item.info then int archive.BODY else 0
-    let state = fields resolver.Fields { } (ref item.info) stamp flags
+    let state = fields { } (ref item.info) stamp flags
     if saved.op == 0 then {
       length = length + item.name.len
       if length > std.fs.PATH_MAX || item.parent != j - 1 then return false
       if j + 1 < count then {
-        if !resolver.samefields state resolver.Fields { } then return false
+        if !resolver.samefields state { } then return false
       } else {
         let to = state.alias.target
         if u64 c.flags == archive.ALIAS then {

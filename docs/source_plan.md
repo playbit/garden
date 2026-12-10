@@ -86,6 +86,6 @@ a program in an app record (L5). Executable `prog f`, `start` and
 
 ## Not in this plan
 
-Later work includes built binaries of more than a megabyte, replacing a
+Later work includes replacing a
 cell in place while keeping its capabilities, and native code generation
 in Garden. [Source design](source.md)

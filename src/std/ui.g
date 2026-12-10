@@ -246,9 +246,9 @@
 --
 --     fn screen = {
 --       use std.ui
---       ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
---         ui.list 1 ui.Box { w = 240, h = ui.FILL, color = GREY, pad = 8 } names.len 24 { i =>
---           ui.press i ui.Box { row = true, padx = 8, gap = 8, across = ui.Center } { p =>
+--       ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+--         ui.list 1 { w = 240, h = ui.FILL, color = GREY, pad = 8 } names.len 24 { i =>
+--           ui.press i { row = true, padx = 8, gap = 8, across = ui.Center } { p =>
 --             if p.clicked && selected != i then {
 --               selected = i
 --               ui.again ()
@@ -258,9 +258,9 @@
 --             ui.text names[i] (if selected == i then WHITE else BLACK)
 --           }
 --         }
---         ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
+--         ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
 --           ui.para about INK
---           if ui.field 1 (ref query) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = WHITE } INK then search ()
+--           if ui.field 1 (ref query) { w = ui.FILL, h = 24, padx = 6, pady = 4, color = WHITE } INK then search ()
 --         }
 --       }
 --     }
@@ -674,7 +674,7 @@ fn paint color u64 = {
 }
 
 -- A rule across the box whose block this is, one unit thick, in color.
-fn rule color u64 = if els[current].b.row then rect Box { w = 1, h = FILL, color = color } else rect Box { w = FILL, h = 1, color = color }
+fn rule color u64 = if els[current].b.row then rect { w = 1, h = FILL, color = color } else rect { w = FILL, h = 1, color = color }
 
 -- ---- Lists ----
 
@@ -789,7 +789,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   if nlists == LISTS then panic "ui: FAILED: more than 64 lists in a description\n"
   lists[nlists] = Rows { el = current, rowh = rowh, rows = n, first = first, last = last, wish = wish, pad = pad }
   nlists = nlists + 1
-  if first > 0 then rect Box { w = FILL, h = first * rowh }
+  if first > 0 then rect { w = FILL, h = first * rowh }
   first, last
 }
 
@@ -827,7 +827,7 @@ fn row before int, rowh int = {
 -- The room of the rows after the last one described, and the list left.
 fn rowsend last int, rowh int = {
   let l = if sunk == 0 then listof current else -1
-  if l >= 0 && last < lists[l].rows then rect Box { w = FILL, h = (lists[l].rows - last) * rowh }
+  if l >= 0 && last < lists[l].rows then rect { w = FILL, h = (lists[l].rows - last) * rowh }
   leave ()
 }
 
@@ -1217,10 +1217,10 @@ fn paraheight s str, color u64, lineheight int = {
   var start = 0
   var many = false
   for j in 0..s.len { if s[j] == 10 then many = true }
-  if many then enter Box { w = FILL }
+  if many then enter { w = FILL }
   for j in 0..s.len + 1 {
     if j == s.len || s[j] == 10 then {
-      if j == start && many then rect Box { h = max latin.LINE lineheight } else {
+      if j == start && many then rect { h = max latin.LINE lineheight } else {
         let i = latin.line s[start..j] color NOWRAP (latin.medium ())
         if i >= 0 then {
           els[i].wrap = true
@@ -2216,7 +2216,7 @@ fn emit i int = {
     }
     if !stays then nmenus = nmenus + 1
     if !sent[int s].shown then newmenus = newmenus + 1
-    let _ = queue s scene.Node { kind = scene.Surface, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh } 0 0
+    let _ = queue s { kind = scene.Surface, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh } 0 0
     els[i].depth = els[i].depth + 1
     els[i].node = s
     els[i].gx = els[i].x
@@ -2864,7 +2864,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   if held != 0 && find (mix held 1) == 0 then held = 0
   if down != 0 && find (mix down 1) == 0 then {
     down = 0
-    enqueue Input { kind = ReleaseInput } 1
+    enqueue { kind = ReleaseInput } 1
   }
   records = puts + deletes
   reconcileticks = cpuTicks () - started
@@ -3112,40 +3112,49 @@ fn keyed -> bool = focus != 0 && focus == fieldbefore
 -- (listfull); any other is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
-    if kind == scene.MsgFrame then {
-      scene.tail = int (try decode scene.Frame m).tail
-      inflight = false
-    } else if kind == scene.MsgInfo then {
-      let info = try decode scene.Info m
-      if int info.w != winw || int info.h != winh then {
-        winw = int info.w
-        winh = int info.h
-        changed = true
+    match kind {
+      scene.MsgFrame => {
+        scene.tail = int (try decode scene.Frame m).tail
+        inflight = false
       }
-    } else if kind == scene.MsgPointer then pointer (try decode scene.Pointer m) else if kind == scene.MsgKey then {
-      let k = try decode scene.Key m
-      if k.value != scene.KeyUp then enqueue Input { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
-    } else if kind == scene.MsgScrolled then {
-      let s = try decode scene.Scrolled m
-      if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
-        sent[int s.node].n.scrollx = s.scrollx
-        sent[int s.node].n.scrolly = s.scrolly
-        if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {
+      scene.MsgInfo => {
+        let info = try decode scene.Info m
+        if int info.w != winw || int info.h != winh then {
+          winw = int info.w
+          winh = int info.h
           changed = true
-          relist = true
         }
       }
-    } else if kind == scene.MsgEnded then {
-      let id = int (try decode scene.Ended m).node
-      if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
-    } else if kind == scene.MsgRefused then {
-      let r = try decode scene.Refused m
-      var list = false
-      for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
-      if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
-        print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
-        panic "ui: FAILED: a refusal\n"
+      scene.MsgPointer => pointer (try decode scene.Pointer m)
+      scene.MsgKey => {
+        let k = try decode scene.Key m
+        if k.value != scene.KeyUp then enqueue { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
       }
+      scene.MsgScrolled => {
+        let s = try decode scene.Scrolled m
+        if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
+          sent[int s.node].n.scrollx = s.scrollx
+          sent[int s.node].n.scrolly = s.scrolly
+          if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {
+            changed = true
+            relist = true
+          }
+        }
+      }
+      scene.MsgEnded => {
+        let id = int (try decode scene.Ended m).node
+        if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue { kind = EndedInput, owner = sent[id].owner } 1
+      }
+      scene.MsgRefused => {
+        let r = try decode scene.Refused m
+        var list = false
+        for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
+        if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
+          print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
+          panic "ui: FAILED: a refusal\n"
+        }
+      }
+      _ => { }
     }
   }
 }
@@ -3177,13 +3186,13 @@ fn pointer p scene.Pointer = {
   if id < 1 || id >= sent.len || !sent[id].live then {
     if p.what == scene.PointerUp && left && down != 0 then {
       down = 0
-      enqueue Input { kind = ReleaseInput } 1
+      enqueue { kind = ReleaseInput } 1
     }
     return
   }
   let owner = sent[id].owner
   if p.what == scene.PointerMove then {
-    if sent[id].drags && down == owner then enqueue Input { kind = MoveInput, owner = owner, x = i32 p.x, y = i32 p.y } 1
+    if sent[id].drags && down == owner then enqueue { kind = MoveInput, owner = owner, x = i32 p.x, y = i32 p.y } 1
   } else if p.what == scene.PointerEnter then {
     if sent[id].drags then return
     hover = owner
@@ -3200,13 +3209,13 @@ fn pointer p scene.Pointer = {
     lastx = p.x
     lasty = p.y
     let before = inputn
-    enqueue Input { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks, time = p.time } 2
+    enqueue { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks, time = p.time } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h
     let clicked = down == owner && inside
     down = 0
-    enqueue Input { kind = ReleaseInput, owner = (if clicked then owner else 0) } 1
+    enqueue { kind = ReleaseInput, owner = (if clicked then owner else 0) } 1
   }
 }
 

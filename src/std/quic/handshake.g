@@ -222,52 +222,58 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
     if kind >= seen.len then continue
     if seen[kind] then return false
     seen[kind] = true
-    if kind == 0 then {
-      if !x509.equal b s.original[0..s.originalsize] then return false
-      original = true
-    } else if kind == 15 then {
-      if !x509.equal b peerscid then return false
-      source = true
-    } else if kind == 16 then {
-      if !s.retried || !x509.equal b s.retryid[0..s.retrysize] then return false
-      retryseen = true
-    } else if kind == 2 then {
-      if n != 16 then return false
-      for i in 0..16 { out.token[i] = b[i] }
-      out.hastoken = true
-    } else if kind == 12 then {
-      if n != 0 then return false
-    } else if kind == 13 then {
-      if peerscid.len == 0 || n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
-      let size = int b[24]
-      if x509.equal b[25..25 + size] peerscid then return false
-      out.preferred = PeerID { valid = true, seq = 1, size = size }
-      for i in 0..size { out.preferred.bytes[i] = b[25 + i] }
-      for i in 0..16 { out.preferred.token[i] = b[25 + size + i] }
-    } else if kind <= 14 then {
-      var pos = 0
-      let v = packet.number b pos
-      if pos < 0 || pos != n then return false
-      if kind == 1 then out.idlems = v
-      if kind == 3 && v < 1200 then return false
-      if kind == 4 then out.data = v
-      if kind == 5 then out.bidilocal = v
-      if kind == 6 then out.bidiremote = v
-      if (kind == 8 || kind == 9) && v > 0x1000000000000000 then return false
-      if kind == 7 then out.unidata = v
-      if kind == 8 then out.streams = v
-      if kind == 9 then out.unistreams = v
-      if kind == 10 then {
-        if v > 20 then return false
-        out.ackdelayexponent = v
+    match kind {
+      0 => {
+        if !x509.equal b s.original[0..s.originalsize] then return false
+        original = true
       }
-      if kind == 11 then {
-        if v >= 16384 then return false
-        out.maxackdelayms = v
+      15 => {
+        if !x509.equal b peerscid then return false
+        source = true
       }
-      if kind == 14 then {
-        if v < 2 then return false
-        out.activeids = v
+      16 => {
+        if !s.retried || !x509.equal b s.retryid[0..s.retrysize] then return false
+        retryseen = true
+      }
+      2 => {
+        if n != 16 then return false
+        for i in 0..16 { out.token[i] = b[i] }
+        out.hastoken = true
+      }
+      12 => { if n != 0 then return false }
+      13 => {
+        if peerscid.len == 0 || n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
+        let size = int b[24]
+        if x509.equal b[25..25 + size] peerscid then return false
+        out.preferred = PeerID { valid = true, seq = 1, size = size }
+        for i in 0..size { out.preferred.bytes[i] = b[25 + i] }
+        for i in 0..16 { out.preferred.token[i] = b[25 + size + i] }
+      }
+      _ => if kind <= 14 then {
+        var pos = 0
+        let v = packet.number b pos
+        if pos < 0 || pos != n then return false
+        if kind == 1 then out.idlems = v
+        if kind == 3 && v < 1200 then return false
+        if kind == 4 then out.data = v
+        if kind == 5 then out.bidilocal = v
+        if kind == 6 then out.bidiremote = v
+        if (kind == 8 || kind == 9) && v > 0x1000000000000000 then return false
+        if kind == 7 then out.unidata = v
+        if kind == 8 then out.streams = v
+        if kind == 9 then out.unistreams = v
+        if kind == 10 then {
+          if v > 20 then return false
+          out.ackdelayexponent = v
+        }
+        if kind == 11 then {
+          if v >= 16384 then return false
+          out.maxackdelayms = v
+        }
+        if kind == 14 then {
+          if v < 2 then return false
+          out.activeids = v
+        }
       }
     }
   }

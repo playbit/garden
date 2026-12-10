@@ -72,7 +72,7 @@ fn alone n std.scene.Node, placements str -> std.scene.RefusalReason = {
 fn dots n int, w f32 = {
   end = 0
   for i in 0..n {
-    add std.scene.Node { kind = std.scene.Box, x = f32 (i % 40), y = f32 (i / 40), w = w, h = 1, color = WHITE } ""
+    add { kind = std.scene.Box, x = f32 (i % 40), y = f32 (i / 40), w = w, h = 1, color = WHITE } ""
   }
 }
 
@@ -93,20 +93,20 @@ fn drawof id u32, i int -> std.scene.Node = {
 -- that node would refuse. A canvas has no color of its own.
 fn refusals = {
   use std.scene std.scene.store std.text
-  assert put scene.Node { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
-  assert put scene.Node { id = 2, kind = scene.Box, order = 1, x = 100, w = 4, h = 4, color = WHITE }
+  assert put { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
+  assert put { id = 2, kind = scene.Box, order = 1, x = 100, w = 4, h = 4, color = WHITE }
   let box = scene.Node { kind = scene.Box, w = 10, h = 10, color = WHITE }
   end = 0
   add box ""
   add box ""
   assert give 9 == scene.BadId && give 2 == scene.BadKind && give 1 == scene.NoReason
-  assert !put scene.Node { id = 3, kind = scene.Canvas, w = 4, h = 4, color = WHITE }
+  assert !put { id = 3, kind = scene.Canvas, w = 4, h = 4, color = WHITE }
   let c = store.nodeof 0 1
   assert store.nodes[c].listn == 2 && store.lists[0].live == 384
   assert store.list 0 1 draws[0..262336] 0 (end - 16) == scene.BadText
   assert store.list 0 1 draws[0..262336] 0 (scene.LIST_MAX + 192) == scene.BadText
-  assert alone scene.Node { kind = scene.Group } "" == scene.BadKind
-  assert alone scene.Node { kind = scene.Canvas, w = 4, h = 4 } "" == scene.BadKind
+  assert alone { kind = scene.Group } "" == scene.BadKind
+  assert alone { kind = scene.Canvas, w = 4, h = 4 } "" == scene.BadKind
   var bad = box
   bad.id = 3
   assert alone bad "" == scene.BadKind
@@ -194,11 +194,11 @@ fn refusals = {
 fn rooms = {
   use std.scene.store std.scene
   for q in 0..5 {
-    assert put scene.Node { id = u32 (10 + q), kind = scene.Canvas, order = u32 (2 + q), w = 40, h = 35 }
+    assert put { id = u32 (10 + q), kind = scene.Canvas, order = u32 (2 + q), w = 40, h = 35 }
   }
   for q in 0..4 {
     dots 1365 (f32 (q + 1))
-    let over = scene.list.add draws[0..262336] end scene.Node { kind = scene.Box } ""
+    let over = scene.list.add draws[0..262336] end { kind = scene.Box } ""
     assert end == LONGEST && over < 0
     if q < 3 then assert give (u32 (10 + q)) == scene.NoReason
   }
@@ -224,19 +224,19 @@ fn rooms = {
   assert store.lists[0].live == 4 * LONGEST + 192
   assert give 10 == scene.NoReason && store.lists[0].live == 3 * LONGEST + 384
   assert (drawof 10 0).w == 9 && (drawof 11 0).w == 2 && (drawof 11 1364).x == 4 && (drawof 12 700).w == 3 && (drawof 13 1364).w == 4 && (drawof 14 0).w == 9
-  assert put scene.Node { id = 11, kind = scene.Box, order = 3, w = 40, h = 35 }
+  assert put { id = 11, kind = scene.Box, order = 3, w = 40, h = 35 }
   assert store.nodes[store.nodeof 0 11].listlen == 0 && store.lists[0].live == 2 * LONGEST + 384
-  assert put scene.Node { id = 12, kind = scene.Canvas, order = 4, x = 50, w = 40, h = 35 }
+  assert put { id = 12, kind = scene.Canvas, order = 4, x = 50, w = 40, h = 35 }
   assert store.nodes[store.nodeof 0 12].listn == 1365 && (drawof 12 700).w == 3
   for id in 2..15 { let _ = store.delete 0 (u32 id) }
   assert store.lists[0].live == 0
-  assert put scene.Node { id = 2, kind = scene.Canvas, w = 40, h = 35 }
+  assert put { id = 2, kind = scene.Canvas, w = 40, h = 35 }
   dots 1365 1
   assert give 2 == scene.NoReason && store.lists[0].live == LONGEST
   store.clearnodes 0
   assert store.lists[0].live == 0 && store.lists[0].end == 0
   for q in 0..4 {
-    assert put scene.Node { id = u32 (2 + q), kind = scene.Canvas, order = u32 q, w = 40, h = 35 }
+    assert put { id = u32 (2 + q), kind = scene.Canvas, order = u32 q, w = 40, h = 35 }
     assert give (u32 (2 + q)) == scene.NoReason
   }
   assert store.lists[0].live == 4 * LONGEST && store.lists[0].end == 4 * LONGEST
@@ -250,67 +250,76 @@ fn rooms = {
 fn mixed = {
   use std.scene std.text
   end = 0
-  add scene.Node { kind = scene.Box, x = 2, y = 2, w = 12, h = 12, radii = scene.round 4, color = OPAQUE | RED } ""
-  add scene.Node { kind = scene.Box, x = 8, y = 8, w = 12, h = 12, color = WHITE, bordercolor = OPAQUE | BLUE, border = 2 } ""
-  add scene.Node { kind = scene.Box, x = 24, y = 4, w = 8, h = 8, radii = scene.round 2, color = HALF, blur = 2 } ""
+  add { kind = scene.Box, x = 2, y = 2, w = 12, h = 12, radii = scene.round 4, color = OPAQUE | RED } ""
+  add { kind = scene.Box, x = 8, y = 8, w = 12, h = 12, color = WHITE, bordercolor = OPAQUE | BLUE, border = 2 } ""
+  add { kind = scene.Box, x = 24, y = 4, w = 8, h = 8, radii = scene.round 2, color = HALF, blur = 2 } ""
   let glyph = try text.truetype.glyph text.inter.FONT text.face (u32 "H"[0])
   var places = buffer 16 byte
   let one = encode scene.Placement { u32 glyph, 0, i32 (14 * 64) }
   for b in one { push places b }
-  add scene.Node { kind = scene.GlyphRun, x = 2.5, y = 15, w = 16, h = 15, color = WHITE, em = 16, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname } places[0..places.len]
-  add scene.Node { kind = scene.Box, x = 30, y = 20, w = 20, h = 20, color = WHITE } ""
+  add { kind = scene.GlyphRun, x = 2.5, y = 15, w = 16, h = 15, color = WHITE, em = 16, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname } places[0..places.len]
+  add { kind = scene.Box, x = 30, y = 20, w = 20, h = 20, color = WHITE } ""
 }
 
 -- What frame step shows is made: the scene's nodes and their lists.
 fn makes step int = {
   use std.scene std.scene.store
-  if step == 0 then {
-    assert put scene.Node { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
-    mixed ()
-    assert give 1 == scene.NoReason
-  } else if step == 2 then {
-    assert put scene.Node { id = 1, kind = scene.Canvas, x = -100, y = 8, w = 40, h = 30 }
-    assert put scene.Node { id = 20, kind = scene.Group, order = 1, x = 8, y = 8, w = 40, h = 30 }
-    var off = 0
-    var q = 0
-    while off < end {
-      var n = try decode scene.Node draws[off..off + scene.NODE_BYTES]
-      n.id = u32 (21 + q)
-      n.parent = 20
-      n.order = u32 q
-      assert store.put 0 n draws[0..262336] (off + scene.NODE_BYTES) scene.NoReason == scene.NoReason
-      off = off + (scene.NODE_BYTES + int n.textsize + 15) / 16 * 16
-      q = q + 1
+  match step {
+    0 => {
+      assert put { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
+      mixed ()
+      assert give 1 == scene.NoReason
     }
-    assert q == 5
-  } else if step == 3 then {
-    assert store.delete 0 20
-    assert put scene.Node { id = 1, kind = scene.Canvas, x = 60, y = 20, w = 40, h = 30 }
-  } else if step == 4 then {
-    assert store.delete 0 1
-    assert put scene.Node { id = 1, kind = scene.Group, x = 8, y = 8, flags = scene.NODE_OPACITY, color = HALF }
-    assert put scene.Node { id = 2, parent = 1, kind = scene.Canvas, w = 40, h = 30 }
-    end = 0
-    add scene.Node { kind = scene.Box, w = 20, h = 20, color = WHITE } ""
-    add scene.Node { kind = scene.Box, x = 10, w = 20, h = 20, color = WHITE } ""
-    assert give 2 == scene.NoReason
-  } else if step == 5 then {
-    end = 0
-    add scene.Node { kind = scene.Box, w = 20, h = 20, color = WHITE } ""
-    assert give 2 == scene.NoReason
-    assert put scene.Node { id = 3, parent = 1, kind = scene.Canvas, order = 1, w = 40, h = 30 }
-  } else if step == 6 then {
-    assert store.delete 0 1
-    dots 1365 1
-    for q in 0..3 {
-      assert put scene.Node { id = u32 (1 + q), kind = scene.Canvas, order = u32 q, x = f32 (q * 40), w = 40, h = 35, flags = (if q == 0 then scene.NODE_INPUT else 0) }
-      assert give (u32 (1 + q)) == scene.NoReason
+    2 => {
+      assert put { id = 1, kind = scene.Canvas, x = -100, y = 8, w = 40, h = 30 }
+      assert put { id = 20, kind = scene.Group, order = 1, x = 8, y = 8, w = 40, h = 30 }
+      var off = 0
+      var q = 0
+      while off < end {
+        var n = try decode scene.Node draws[off..off + scene.NODE_BYTES]
+        n.id = u32 (21 + q)
+        n.parent = 20
+        n.order = u32 q
+        assert store.put 0 n draws[0..262336] (off + scene.NODE_BYTES) scene.NoReason == scene.NoReason
+        off = off + (scene.NODE_BYTES + int n.textsize + 15) / 16 * 16
+        q = q + 1
+      }
+      assert q == 5
     }
-  } else if step == 7 then {
-    for q in 0..3 { assert store.delete 0 (u32 (1 + q)) }
-    assert put scene.Node { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
-    mixed ()
-    assert give 1 == scene.NoReason
+    3 => {
+      assert store.delete 0 20
+      assert put { id = 1, kind = scene.Canvas, x = 60, y = 20, w = 40, h = 30 }
+    }
+    4 => {
+      assert store.delete 0 1
+      assert put { id = 1, kind = scene.Group, x = 8, y = 8, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 2, parent = 1, kind = scene.Canvas, w = 40, h = 30 }
+      end = 0
+      add { kind = scene.Box, w = 20, h = 20, color = WHITE } ""
+      add { kind = scene.Box, x = 10, w = 20, h = 20, color = WHITE } ""
+      assert give 2 == scene.NoReason
+    }
+    5 => {
+      end = 0
+      add { kind = scene.Box, w = 20, h = 20, color = WHITE } ""
+      assert give 2 == scene.NoReason
+      assert put { id = 3, parent = 1, kind = scene.Canvas, order = 1, w = 40, h = 30 }
+    }
+    6 => {
+      assert store.delete 0 1
+      dots 1365 1
+      for q in 0..3 {
+        assert put { id = u32 (1 + q), kind = scene.Canvas, order = u32 q, x = f32 (q * 40), w = 40, h = 35, flags = (if q == 0 then scene.NODE_INPUT else 0) }
+        assert give (u32 (1 + q)) == scene.NoReason
+      }
+    }
+    7 => {
+      for q in 0..3 { assert store.delete 0 (u32 (1 + q)) }
+      assert put { id = 1, kind = scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
+      mixed ()
+      assert give 1 == scene.NoReason
+    }
+    _ => { }
   }
 }
 
@@ -320,7 +329,7 @@ fn makes step int = {
 fn between step int = {
   if step == 7 then {
     assert std.scene.store.delete 0 1
-    assert put std.scene.Node { id = 1, kind = std.scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
+    assert put { id = 1, kind = std.scene.Canvas, x = 8, y = 8, w = 40, h = 30 }
     assert give 1 == std.scene.NoReason
   }
 }
@@ -351,40 +360,50 @@ fn changed -> int = {
 -- its box and the others not; and at 7 nothing, the frame's canvas
 -- gone before the frame was drawn (between).
 fn reads step int = {
-  if step == 0 then {
-    assert pixel 14 12 == OPAQUE | RED && pixel 10 10 == 0 && pixel 17 17 == OPAQUE | BLUE && pixel 22 22 == WHITE
-    assert alpha 36 16 > 0.3 && alpha 36 16 < 0.55 && alpha 41 16 > 0.01 && alpha 41 16 < 0.3
-    assert pixel 47 37 == WHITE && pixel 48 37 == 0 && pixel 47 38 == 0 && pixel 37 29 == 0
-    assert alpha 12 29 > 0.9 && pixel 16 29 == 0 && alpha 16 30 > 0.4 && frame.scopen == 0
-    print "scenelist: a canvas showed its list cut to its box, " (inked ()) " pixels inked, "
-  } else if step == 1 then assert changed () == 0 && inked () > 400 else if step == 2 then {
-    assert changed () == 0 && inked () > 400
-    print "the list drawn by std.paint in this program was the same pixels, and so were its draws put as nodes under a group with that box\n"
-  } else if step == 3 then {
-    var moved = 0
-    for y in 0..H {
-      for x in 0..W {
-        let inside = x >= 60 && x < 100 && y >= 20 && y < 50
-        if pixel x y != (if inside then before (x - 52) (y - 12) else 0) then moved = moved + 1
-      }
+  match step {
+    0 => {
+      assert pixel 14 12 == OPAQUE | RED && pixel 10 10 == 0 && pixel 17 17 == OPAQUE | BLUE && pixel 22 22 == WHITE
+      assert alpha 36 16 > 0.3 && alpha 36 16 < 0.55 && alpha 41 16 > 0.01 && alpha 41 16 < 0.3
+      assert pixel 47 37 == WHITE && pixel 48 37 == 0 && pixel 47 38 == 0 && pixel 37 29 == 0
+      assert alpha 12 29 > 0.9 && pixel 16 29 == 0 && alpha 16 30 > 0.4 && frame.scopen == 0
+      print "scenelist: a canvas showed its list cut to its box, " (inked ()) " pixels inked, "
     }
-    assert moved == 0 && inked () > 400
-    print "scenelist: a canvas put elsewhere showed the list it had there, pixel for pixel\n"
-  } else if step == 4 then {
-    assert frame.scopen == 1 && frame.scopes[0].used
-    assert near (alpha 12 12) 0.5 && near (alpha 22 12) 0.5 && near (alpha 32 12) 0.5 && pixel 40 12 == 0
-  } else if step == 5 then {
-    assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[0].fade == 0.5
-    assert near (alpha 12 12) 0.5 && pixel 30 12 == 0
-    print "scenelist: a canvas of two draws that overlap under a group at a half was one picture at a half, and one of a single draw under a canvas with no list was drawn at a half with no picture\n"
-  } else if step == 6 then {
-    use std.scene.store
-    assert pixel 0 0 == WHITE && pixel 39 33 == WHITE && pixel 102 8 == WHITE && pixel 84 34 == WHITE && pixel 85 34 == 0 && inked () == 4095
-    assert store.pick frame 39.5 34.5 (-1) == 0 && store.pick frame 45.5 5.5 (-1) < 0 && store.pick frame 39.5 35.5 (-1) < 0
-    print "scenelist: three canvases of 1365 draws each were drawn in two parts, and the first was picked where its list draws nothing\n"
-  } else if step == 7 then {
-    assert inked () == 0
-    print "scenelist: a frame drawn after its canvas went drew nothing of the canvas that took its id\n"
+    1 => assert changed () == 0 && inked () > 400
+    2 => {
+      assert changed () == 0 && inked () > 400
+      print "the list drawn by std.paint in this program was the same pixels, and so were its draws put as nodes under a group with that box\n"
+    }
+    3 => {
+      var moved = 0
+      for y in 0..H {
+        for x in 0..W {
+          let inside = x >= 60 && x < 100 && y >= 20 && y < 50
+          if pixel x y != (if inside then before (x - 52) (y - 12) else 0) then moved = moved + 1
+        }
+      }
+      assert moved == 0 && inked () > 400
+      print "scenelist: a canvas put elsewhere showed the list it had there, pixel for pixel\n"
+    }
+    4 => {
+      assert frame.scopen == 1 && frame.scopes[0].used
+      assert near (alpha 12 12) 0.5 && near (alpha 22 12) 0.5 && near (alpha 32 12) 0.5 && pixel 40 12 == 0
+    }
+    5 => {
+      assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[0].fade == 0.5
+      assert near (alpha 12 12) 0.5 && pixel 30 12 == 0
+      print "scenelist: a canvas of two draws that overlap under a group at a half was one picture at a half, and one of a single draw under a canvas with no list was drawn at a half with no picture\n"
+    }
+    6 => {
+      use std.scene.store
+      assert pixel 0 0 == WHITE && pixel 39 33 == WHITE && pixel 102 8 == WHITE && pixel 84 34 == WHITE && pixel 85 34 == 0 && inked () == 4095
+      assert store.pick frame 39.5 34.5 (-1) == 0 && store.pick frame 45.5 5.5 (-1) < 0 && store.pick frame 39.5 35.5 (-1) < 0
+      print "scenelist: three canvases of 1365 draws each were drawn in two parts, and the first was picked where its list draws nothing\n"
+    }
+    7 => {
+      assert inked () == 0
+      print "scenelist: a frame drawn after its canvas went drew nothing of the canvas that took its id\n"
+    }
+    _ => { }
   }
 }
 
@@ -434,14 +453,14 @@ fn main = {
     for way in 0..2 {
       store.clearnodes 0
       dots 1000 1
-      if way == 0 then assert put scene.Node { id = 1, kind = scene.Canvas, w = 40, h = 35 }
+      if way == 0 then assert put { id = 1, kind = scene.Canvas, w = 40, h = 35 }
       for i in 0..16 {
         let t0 = cpuTicks ()
         if i < 8 && way == 0 then {
           assert give 1 == scene.NoReason
         } else if i < 8 then {
           for b in 0..1000 {
-            assert put scene.Node { id = u32 (1 + b), kind = scene.Box, order = u32 b, x = f32 (b % 40), y = f32 (b / 40), w = 1, h = 1, color = WHITE }
+            assert put { id = u32 (1 + b), kind = scene.Box, order = u32 b, x = f32 (b % 40), y = f32 (b / 40), w = 1, h = 1, color = WHITE }
           }
         } else {
           store.open frame (100 + way * 16 + i) 1 1 1

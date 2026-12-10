@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise CELL_START grants through a test init, optionally on historical disks."""
+"""Exercise a root CELL_SPAWN's grants through a test init, optionally on historical disks."""
 import argparse
 import hashlib
 import re
@@ -59,7 +59,8 @@ def run(directory, args):
         return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
                     "sv: cell 11: exit 0:", *markers)
 
-    starter("/garden/worker.bin", "four grants moved on retry")
+    starter("/garden/worker.bin", "four grants moved on retry",
+            "a root ended at the drop of its Cell handle")
     for marker in ("birth and both retries passed", "both children reopened"):
         starter("/garden/owned.bin", marker, "wrong owners refused", options="prog0=/garden/owned.bin")
     # This fixture gives the same test key to a different owner.

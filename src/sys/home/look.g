@@ -65,8 +65,8 @@ const GAP int = 8
 -- row. Black when focused, grey when on the path.
 fn row k int, indent int, focused bool, onpath bool, body (fn std.ui.Press) -> std.ui.Press = {
   use std.ui
-  ui.press k ui.Box { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center, radius = ROUND } { p =>
-    if indent > 0 then ui.rect ui.Box { w = indent }
+  ui.press k { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center, radius = ROUND } { p =>
+    if indent > 0 then ui.rect { w = indent }
     if focused then ui.paint BLACK else if onpath then ui.paint PATH
     body p
   }
@@ -79,17 +79,23 @@ fn ink focused bool -> u64 = if focused then WHITE else BLACK
 fn dot focused bool = std.ui.icon std.ui.icons.Breadcrumb focused
 
 -- An icon's place left empty: a chevron's, on a row without one.
-fn blank = std.ui.rect std.ui.Box { w = ICON, h = ICON }
+fn blank = std.ui.rect { w = ICON, h = ICON }
 
 -- The icon of an entry's kind.
-fn kindicon kind data.EntryKind -> std.ui.icons.Icon = if kind == data.Namespace then std.ui.icons.Folder else if kind == data.Program then std.ui.icons.Circle else if kind == data.Function then std.ui.icons.Fn else if kind == data.Persistent then std.ui.icons.Pill else std.ui.icons.Table1d
+fn kindicon kind data.EntryKind -> std.ui.icons.Icon = match kind {
+  data.Namespace => std.ui.icons.Folder
+  data.Program => std.ui.icons.Circle
+  data.Function => std.ui.icons.Fn
+  data.Persistent => std.ui.icons.Pill
+  _ => std.ui.icons.Table1d
+}
 
 -- ---- Sections ----
 
 -- A section's title and, when n >= 0, its count beside it in grey.
 fn title s str, n int = {
   use std.ui
-  ui.box ui.Box { row = true, h = ROW, gap = GAP, across = ui.Center } {
+  ui.box { row = true, h = ROW, gap = GAP, across = ui.Center } {
     ui.title s BLACK
     if n >= 0 then ui.text (num "" n) GREY
   }
@@ -98,15 +104,15 @@ fn title s str, n int = {
 -- A key and its value on a line, the value at keyw from the line's start.
 fn kv key str, value str, keyw int, keycolor u64 = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = ROW, across = ui.Center } {
-    ui.box ui.Box { w = keyw } { ui.text key keycolor }
+  ui.box { row = true, w = ui.FILL, h = ROW, across = ui.Center } {
+    ui.box { w = keyw } { ui.text key keycolor }
     ui.cut value BLACK ui.Start
   }
 }
 
 -- A region's content, which the block describes, padded from its edges,
 -- its parts gap apart.
-fn pane gap int, body (fn) = std.ui.box std.ui.Box { w = std.ui.FILL, padx = 16, pady = 12, gap = gap } {
+fn pane gap int, body (fn) = std.ui.box { w = std.ui.FILL, padx = 16, pady = 12, gap = gap } {
   body ()
 }
 
@@ -115,10 +121,9 @@ fn pane gap int, body (fn) = std.ui.box std.ui.Box { w = std.ui.FILL, padx = 16,
 -- A link keyed k: text over a rule a unit high, its colour's. True when
 -- clicked.
 fn link k int, s str, color u64 -> bool = {
-  use std.ui
-  let p = ui.press k ui.Box { } {
-    ui.text s color
-    ui.rule color
+  let p = std.ui.press k { } {
+    std.ui.text s color
+    std.ui.rule color
   }
   p.clicked
 }
@@ -126,9 +131,8 @@ fn link k int, s str, color u64 -> bool = {
 -- A button keyed k: black with white text when filled, else white with a
 -- black border a unit wide. True when clicked.
 fn button k int, s str, filled bool -> bool = {
-  use std.ui
-  let p = ui.press k ui.Box { row = true, h = ROW, padx = 8, across = ui.Center, color = (if filled then BLACK else WHITE), radius = ROUND, border = 1, bordercolor = BLACK } {
-    ui.text s (if filled then WHITE else BLACK)
+  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then BLACK else WHITE), radius = ROUND, border = 1, bordercolor = BLACK } {
+    std.ui.text s (if filled then WHITE else BLACK)
   }
   p.clicked
 }
@@ -137,9 +141,8 @@ fn button k int, s str, filled bool -> bool = {
 -- filled, else a white border a unit wide around white text. True when
 -- clicked.
 fn darkbutton k int, s str, filled bool -> bool = {
-  use std.ui
-  let p = ui.press k ui.Box { row = true, h = ROW, padx = 8, across = ui.Center, color = (if filled then WHITE else DARKGREY), radius = ROUND, border = 1, bordercolor = WHITE } {
-    ui.text s (if filled then BLACK else WHITE)
+  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then WHITE else DARKGREY), radius = ROUND, border = 1, bordercolor = WHITE } {
+    std.ui.text s (if filled then BLACK else WHITE)
   }
   p.clicked
 }
@@ -149,8 +152,8 @@ fn darkbutton k int, s str, filled bool -> bool = {
 -- grey with white text.
 fn bubble s str, mine bool, widest int = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) } {
-    ui.box ui.Box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY), radius = BUBBLEROUND } {
+  ui.box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) } {
+    ui.box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY), radius = BUBBLEROUND } {
       ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) panel.coord
     }
   }
@@ -159,7 +162,7 @@ fn bubble s str, mine bool, widest int = {
 -- A grey line centred across the box it is in.
 fn note s str = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, along = ui.Center } { ui.text s GREY }
+  ui.box { row = true, w = ui.FILL, along = ui.Center } { ui.text s GREY }
 }
 
 -- How wide text s is in units (std.ui.wide), or in the weight of a

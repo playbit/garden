@@ -39,7 +39,7 @@ fn main = {
   let glyph = sha256 atlas[0..4]
   let f = scene.Resource { kind = scene.FontResource, format = scene.FORMAT_RGBA8, w = 1, h = 1, cellw = 1, cellh = 1, first = 65, count = 1, size = 4, hash = glyph }
   try sendraw out (encode scene.Up { kind = scene.MsgResource, resource = f, tag = 1 }) (Some font)
-  scene.put bytes scene.Node { id = 8, kind = scene.Text, y = 2, color = 0x3800000000004000, textsize = 1, resource = glyph } "A"
+  scene.put bytes { id = 8, kind = scene.Text, y = 2, color = 0x3800000000004000, textsize = 1, resource = glyph } "A"
   let ramp = try memcreate 4096
   let gray = try map ramp
   store gray 0 (u32 0xFF000000)
@@ -68,7 +68,7 @@ fn main = {
 }
 
 -- A unit of color at x of the first row.
-fn colorbox ring view byte, id u32, x f32, color u64 = std.scene.put ring std.scene.Node { id = id, kind = std.scene.Box, x = x, w = 1, h = 1, color = color } ""
+fn colorbox ring view byte, id u32, x f32, color u64 = std.scene.put ring { id = id, kind = std.scene.Box, x = x, w = 1, h = 1, color = color } ""
 
 -- An image box one unit high at x, y, w wide, showing the pixels sx to
 -- sx + sw of the first row of the image named hash.

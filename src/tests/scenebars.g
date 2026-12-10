@@ -31,7 +31,7 @@ fn put n std.scene.Node = {
 -- The scroll group the test's bars are of: node 1, 100 by h at 10, 20,
 -- its content wide by tall, scrolled to scrolly.
 fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
-  put std.scene.Node { id = 1, kind = std.scene.Group, x = 10, y = 20, w = 100, h = h, flags = std.scene.NODE_SCROLL, contentw = wide, contenth = tall, scrolly = scrolly }
+  put { id = 1, kind = std.scene.Group, x = 10, y = 20, w = 100, h = h, flags = std.scene.NODE_SCROLL, contentw = wide, contenth = tall, scrolly = scrolly }
   std.scene.store.node 0 1
 }
 
@@ -94,27 +94,27 @@ fn geometry = {
   let _ = group 32.5 300 300 (-267.5)
   r = store.rail i 0 false 1.25
   assert r.span == 13.5 && r.thumb == 13.5 && r.place == 4
-  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 16, flags = scene.NODE_SCROLL, contenth = 1008 }
+  put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 16, flags = scene.NODE_SCROLL, contenth = 1008 }
   r = store.rail i 0 false 1
   assert r.start == 12 && r.span == 312 && r.place == 12
   r = store.rail i 0 true 1
   assert r.start == 9 && r.span == 318
-  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 6, flags = scene.NODE_SCROLL, contenth = 1008 }
+  put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 6, flags = scene.NODE_SCROLL, contenth = 1008 }
   r = store.rail i 0 false 1
   assert r.start == 4 && r.span == 328
   for c in 0..4 {
     var radii = arr 4 f32
     radii[c] = 16
-    put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = radii, flags = scene.NODE_SCROLL, contenth = 1008 }
+    put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = radii, flags = scene.NODE_SCROLL, contenth = 1008 }
     r = store.rail i 0 false 1
     assert r.start == (if c == 1 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
-    put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 336, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 1008, contenth = 100 }
+    put { id = 1, kind = scene.Group, x = 10, y = 20, w = 336, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 1008, contenth = 100 }
     r = store.rail i 1 false 1
     assert r.start == (if c == 3 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
   }
-  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 40, flags = scene.NODE_SCROLL, contenth = 1008 }
+  put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 40, flags = scene.NODE_SCROLL, contenth = 1008 }
   assert (store.rail i 0 false 1).start == 36
-  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, flags = scene.NODE_SCROLL, contenth = 1008, curve = scene.Linear, duration = 100 }
+  put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, flags = scene.NODE_SCROLL, contenth = 1008, curve = scene.Linear, duration = 100 }
   store.advance 0 1
   store.advance 0 5
   r = store.rail i 0 false 1
@@ -160,8 +160,8 @@ fn rowof f ref std.scene.store.Frame, id u32 -> int = {
 fn rows = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 0 1008 0
-  put scene.Node { id = 2, parent = 1, kind = scene.Box, w = 100, h = 1008, flags = scene.NODE_INPUT }
-  put scene.Node { id = 3, kind = scene.Box, order = 1, x = 200, w = 50, h = 50, color = 0x3C00000000003C00 }
+  put { id = 2, parent = 1, kind = scene.Box, w = 100, h = 1008, flags = scene.NODE_INPUT }
+  put { id = 3, kind = scene.Box, order = 1, x = 200, w = 50, h = 50, color = 0x3C00000000003C00 }
   host.compose 1 100 0 0 true 1 1 1 false
   let none, _ = bars host.snapshots[1].frame
   assert none == 0
@@ -202,7 +202,7 @@ fn rows = {
 fn corner = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 300 1008 (-672)
-  put scene.Node { id = 2, parent = 1, kind = scene.Box, w = 300, h = 1008, flags = scene.NODE_INPUT }
+  put { id = 2, parent = 1, kind = scene.Box, w = 300, h = 1008, flags = scene.NODE_INPUT }
   store.barshow i
   assert store.barpoint i 1 0
   host.compose 18 430 0 0 true 1 1 1 false
@@ -242,12 +242,12 @@ fn corner = {
 -- pointer is still on the group (sys.desktop.rebar). Over a group of
 -- 1,000 boxes that are all in the frame, the mean of 100.
 fn costs = {
-  use std.scene.host std.scene
+  use std.scene.host
   let i = group 336 300 1008 0
   for j in 0..1000 {
-    put scene.Node { id = u32 (10 + j), parent = 1, kind = scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 }
+    put { id = u32 (10 + j), parent = 1, kind = std.scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 }
   }
-  scene.store.barshow i
+  std.scene.store.barshow i
   host.compose 20 500 0 0 true 1 1 1 false
   assert host.snapshots[0].frame.drawn >= 1000
   let t0 = cpuTicks ()
@@ -311,12 +311,12 @@ fn goes = {
   assert store.barpoint i 1 1
   host.compose 14 424 0 0 true 1 1 1 false
   assert alpha 0 > 0.89
-  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336 }
+  put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336 }
   let _ = group 336 0 1008 0
   host.compose 15 425 0 0 true 1 1 1 false
   assert alpha 1 == 0
   store.barshow i
-  put scene.Node { id = 1, kind = scene.Box, x = 10, y = 20, w = 100, h = 336 }
+  put { id = 1, kind = scene.Box, x = 10, y = 20, w = 100, h = 336 }
   assert used () == 0
   let _ = group 336 0 1008 0
   store.barshow i

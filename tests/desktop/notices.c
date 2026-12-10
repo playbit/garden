@@ -37,7 +37,7 @@ static void queued(int64_t child, uint32_t kind) {
 
 int64_t __wrap_hcall(
     uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
-    if (op == SYS_OP_CELL_START) {
+    if (op == SYS_OP_CELL_SPAWN) {
         int64_t gate;
         int64_t go = cell_channel_create(
             1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &gate);

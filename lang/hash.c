@@ -143,8 +143,9 @@ enum {
     X_IF = 27,     /* condition, then, else */
     X_IFLET = 28,  /* value, then, else */
     X_MATCH = 29,  /* the value, the list of arms */
-    X_ARM = 30,    /* 1, a reference to the enum and the variant's position, or 0 and the
-                      word; the count of names bound; the body */
+    X_ARM = 30,    /* the head: 1, a reference to the enum and the variant's position, 0
+                      and the word, or 2 and a value; or 3 for _; or 4, the count of heads
+                      and each; then the count of names bound; the body */
     X_SELECT = 31, /* the list of cases */
     X_CASE = 32,   /* the word, the channel or the deadline, 1 and the count of names
                       bound or 0 and the value sent, the body */
@@ -663,16 +664,37 @@ static void put_field(struct hasher* h, uint32_t n) {
     put_u32(h, position(h, fields_of(h, ck->types[through].a), e->tok));
 }
 
-static void put_arm(struct hasher* h, uint32_t n) {
+/* One head of an arm: a variant, Some or None, or a value, a literal or a
+ * constant, put as the expression it is. */
+static void put_head(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
-    uint32_t           d = named_def(h, e->tok);
-    put_u8(h, X_ARM);
+    uint32_t           d = e->kind == N_NAME ? named_def(h, e->tok) : 0;
     if (d != 0 && h->ck->defs[d].kind == D_VARIANT) {
         put_u8(h, 1);
         put_variant(h, d, h->scrut);
+    } else if (e->kind == N_INT || d != 0) {
+        put_u8(h, 2);
+        put_expr(h, n);
     } else {
         put_u8(h, 0);
         put_tok(h, e->tok); /* Some, None */
+    }
+}
+
+static void put_arm(struct hasher* h, uint32_t n) {
+    const struct node* e = at(h, n);
+    uint32_t           heads = list_count(h, e->c);
+    put_u8(h, X_ARM);
+    if (heads == 1) {
+        put_head(h, e->c);
+    } else if (heads == 0) {
+        put_u8(h, 3); /* _ */
+    } else {
+        put_u8(h, 4);
+        put_u32(h, heads);
+        for (uint32_t c = e->c; c != 0; c = at(h, c)->next) {
+            put_head(h, c);
+        }
     }
     put_u32(h, list_count(h, e->a));
     put_expr(h, e->b);

@@ -64,7 +64,7 @@ global last int = 0
 
 fn screen = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
+  ui.box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
     sidebar ()
     ui.rule LINE
     page ()
@@ -75,10 +75,10 @@ fn screen = {
 -- down black with its icon and text white.
 fn sidebar = {
   use std.ui
-  ui.box ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
+  ui.box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
     ui.text "Garden" QUIET
     for i in 0..ROWS {
-      ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center, watch = true } { p =>
+      ui.press i { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center, watch = true } { p =>
         if p.clicked && selected != i then {
           selected = i
           ui.again ()
@@ -95,12 +95,12 @@ fn sidebar = {
 -- the scrolling column.
 fn page = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 } {
+  ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 } {
     ui.text (label selected) INK
     ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
-    ui.box ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+    ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.text "Name" INK
-      if ui.field 1 (ref name) nametext ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
+      if ui.field 1 (ref name) nametext { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
         for i in 0..name.len { said[i] = nametext[i] }
         saidlen = name.len
         ui.again ()
@@ -109,10 +109,10 @@ fn page = {
     ui.text (if saidlen == 0 then "Enter puts what the field holds here" else said[0..saidlen]) QUIET
     ui.text (records ()) QUIET
     ui.rule LINE
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {
+    ui.box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {
       for i in 0..100 {
         ui.key i
-        ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) } {
+        ui.box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) } {
           ui.icon ui.icons.File false
           ui.text (number "Row " i) INK
         }
@@ -149,7 +149,29 @@ fn number s str, v int -> buffer 64 byte = {
 fn depth i int -> int = if i == 0 || i == 8 || i == 10 then 0 else if i == 1 || i == 4 || i == 11 || i == 16 then 1 else 2
 
 fn glyph i int -> std.ui.icons.Icon = if depth i == 0 then std.ui.icons.FolderOpen else if depth i == 1 then std.ui.icons.Folder else std.ui.icons.File
-fn label i int -> str = if i == 0 then "Source" else if i == 1 then "apps" else if i == 2 then "compositor" else if i == 3 then "home" else if i == 4 then "tests" else if i == 5 then "clicker" else if i == 6 then "uidemo" else if i == 7 then "hello" else if i == 8 then "Data" else if i == 9 then "settings" else if i == 10 then "Instances" else if i == 11 then "this Mac" else if i == 12 then "compositor" else if i == 13 then "gateway" else if i == 14 then "gpu" else if i == 15 then "uidemo" else if i == 16 then "another" else if i == 17 then "init" else if i == 18 then "replicator" else "source"
+
+fn label i int -> str = match i {
+  0 => "Source"
+  1 => "apps"
+  2 => "compositor"
+  3 => "home"
+  4 => "tests"
+  5 => "clicker"
+  6 => "uidemo"
+  7 => "hello"
+  8 => "Data"
+  9 => "settings"
+  10 => "Instances"
+  11 => "this Mac"
+  12 => "compositor"
+  13 => "gateway"
+  14 => "gpu"
+  15 => "uidemo"
+  16 => "another"
+  17 => "init"
+  18 => "replicator"
+  _ => "source"
+}
 
 -- ---- The kit's numbers ----
 
@@ -187,9 +209,9 @@ fn us t int -> int = t * 1000000 / cpuHz ()
 -- round.
 fn many round int = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
+  ui.box { w = ui.FILL, h = ui.FILL } {
     for i in 0..666 {
-      ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 } {
+      ui.press i { row = true, w = ui.FILL, h = 20, gap = 4 } {
         ui.icon ui.icons.File false
         ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
       }

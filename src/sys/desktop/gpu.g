@@ -155,7 +155,7 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
   std.scene.store.draw g fonts f.frame s view
   if f.cursor then {
     if !paint.room 1 then paint.part g view
-    paint.image paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } paint.Box { x = f.px, y = f.py, w = 11, h = 19 } paint.Source { 0, 0, 11, 19 } scene.cursor.group 0
+    paint.image paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } { x = f.px, y = f.py, w = 11, h = 19 } paint.Source { 0, 0, 11, 19 } scene.cursor.group 0
   }
   paint.part g view
   if tosurface then {

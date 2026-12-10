@@ -149,4 +149,4 @@ fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
   publication.apply base e (ref c) (ref saved) receiving receiving
 }
 
-fn replay k std.fs.Digest, size int -> std.fs.Status = { admit k size peer.Grant { } }
+fn replay k std.fs.Digest, size int -> std.fs.Status = { admit k size { } }

@@ -148,15 +148,20 @@ fn kept packet str = {
     if resetting then {
       resetting = false
       slot = 1
-      if reply.status == vault.Ok then deposit () else if reply.status == vault.Full then {
-        pending = false
-        error = ResetPending
-      } else if reply.status == vault.Locked then {
-        wipe ()
-        pending = false
-        error = Unkept
-        wish = 2
-      } else unavailable ()
+      match reply.status {
+        vault.Ok => deposit ()
+        vault.Full => {
+          pending = false
+          error = ResetPending
+        }
+        vault.Locked => {
+          wipe ()
+          pending = false
+          error = Unkept
+          wish = 2
+        }
+        _ => unavailable ()
+      }
     } else if reply.status == vault.Full then {
       depositing = false
       pending = false
@@ -215,17 +220,22 @@ fn reply packet str = {
     if serial != 0 then close ()
     ui.again ()
   } else if dialog && pending && serial == generation then {
-    if packet[0] == account.OFFER then {
-      committing = true
-      request account.CONFIRM ""
-    } else if packet[0] == account.REFUSED then {
-      pending = false
-      error = Refused
-      wish = 2
-    } else if packet[0] == account.INCOMPATIBLE then {
-      pending = false
-      error = Incompatible
-    } else unavailable ()
+    match packet[0] {
+      account.OFFER => {
+        committing = true
+        request account.CONFIRM ""
+      }
+      account.REFUSED => {
+        pending = false
+        error = Refused
+        wish = 2
+      }
+      account.INCOMPATIBLE => {
+        pending = false
+        error = Incompatible
+      }
+      _ => unavailable ()
+    }
     ui.again ()
   }
 }
@@ -327,7 +337,7 @@ fn control = {
   use std.ui
   var pressed = false
   if name.len == 0 then pressed = look.darkbutton 740 (label ()) false else {
-    let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center } {
+    let p = ui.press 740 { w = width (), h = look.ROW, along = ui.Center } {
       ui.cuttitle (title ()) look.WHITE ui.Start
     }
     pressed = p.clicked
@@ -355,8 +365,8 @@ fn entry id int, f ref std.ui.Field, t view byte, hint str = {
   let len = f.len
   let caret = f.caret
   let anchor = f.anchor
-  ui.box ui.Box { w = ui.FILL, h = 28, pad = 1, color = look.LIGHTGREY, radius = look.ROUND } {
-    let entered = ui.latin.field id f t ui.Box { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) { what gesture text =>
+  ui.box { w = ui.FILL, h = 28, pad = 1, color = look.LIGHTGREY, radius = look.ROUND } {
+    let entered = ui.latin.field id f t { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE && available && !pending then clip.requestpaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
@@ -388,11 +398,11 @@ fn view = {
     }
   }
   if !editing () && ui.focus != 0 then ui.letgo ()
-  ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
-    ui.box ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND } {
+  ui.press 741 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
+    ui.box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND } {
       if name.len > 0 then ui.para name look.BLACK else if editing () then {
         ui.text "Sign in to your Playbit account" look.BLACK
-        ui.rect ui.Box { h = 18 }
+        ui.rect { h = 18 }
         entry 1 (ref email) emailtext "Email"
         entry 2 (ref key) keytext "Account key"
       }
@@ -409,7 +419,7 @@ fn view = {
         StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.BLACK
         Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
       }
-      ui.box ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
+      ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
         if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
         if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in..." else "Signing out...") look.BLACK else if error == Locked then {
           if look.button 4 "Reset vault" true then reset ()

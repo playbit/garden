@@ -14,7 +14,7 @@ fn main = {
     }
   }
   for n in 0..9 {
-    assert clipboard.emit (ref client.clipboard) clipboard.Head { op = clipboard.READ, request = u32 (10 + n), offer = id, format = 31 } ""
+    assert clipboard.emit (ref client.clipboard) { op = clipboard.READ, request = u32 (10 + n), offer = id, format = 31 } ""
   }
   assert clipboard.publishtext (ref client.clipboard) 29 "replacement"
   var stale = u32 0

@@ -228,11 +228,11 @@ fn screen = {
     if !modal then ui.letgo ()
     menu = false
   }
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
     topbar sw mw pw
-    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
       if sw > 0 then sidebar.view sw
-      ui.box ui.Box { w = mw, h = ui.FILL, clip = true } {
+      ui.box { w = mw, h = ui.FILL, clip = true } {
         if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell mw else nothing ()
       }
       if pw > 0 then panel.view pw
@@ -305,8 +305,7 @@ fn carry w ref std.ui.Window = {
 -- The main area when what is selected has no page yet: Data, Instances, a
 -- machine.
 fn nothing = {
-  use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND } {
+  std.ui.box { w = std.ui.FILL, h = std.ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND } {
     look.note "Nothing to show here yet."
   }
 }
@@ -334,17 +333,17 @@ global panelshown bool = true
 -- the panel's toggle at the far right.
 fn topbar sw int, mw int, pw int = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.Center } {
+  ui.box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.Center } {
     var left = TOGGLEW + 2 * ARROWW + 5
     if sw > 0 then {
       left = sw
-      ui.box ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
+      ui.box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
-        ui.box ui.Box { w = ui.FILL } {
+        ui.box { w = ui.FILL } {
           if data.live then signin.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
         }
         arrows ()
-        ui.rect ui.Box { w = 24 }
+        ui.rect { w = 24 }
       }
     } else {
       if toggler 1 true then flipside ()
@@ -353,7 +352,7 @@ fn topbar sw int, mw int, pw int = {
         signin.control ()
       }
       arrows ()
-      ui.rect ui.Box { w = 5 }
+      ui.rect { w = 5 }
     }
     let right = if pw > 0 then pw else look.min (slotw () + TOGGLEW) (look.max TOGGLEW (ui.winw - left))
     crumbs (look.max 0 (ui.winw - left - right))
@@ -370,9 +369,9 @@ const ARROWW int = 32
 -- white, filled while what it toggles is collapsed. True when pressed.
 fn toggler k int, filled bool -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center } {
-    ui.box ui.Box { w = 10, h = 14, pad = 1, color = look.ONCHROME } {
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
+  let p = ui.press k { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center } {
+    ui.box { w = 10, h = 14, pad = 1, color = look.ONCHROME } {
+      ui.rect { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
     }
   }
   p.clicked
@@ -400,10 +399,10 @@ fn arrows = {
 fn arrow k int, icon std.ui.icons.Icon, can bool -> bool = {
   use std.ui
   if !can then {
-    ui.rect ui.Box { w = ARROWW, h = ARROWW }
+    ui.rect { w = ARROWW, h = ARROWW }
     return false
   }
-  let p = ui.press k ui.Box { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center } {
+  let p = ui.press k { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center } {
     ui.icon icon true
   }
   p.clicked
@@ -486,16 +485,17 @@ fn visit p Place = {
   lastkeyed = false
   let t = if p.thread < data.threads.len then p.thread else data.MAIN
   if t != current then pickthread t
-  if p.kind == PageCell then {
-    if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances
-  } else if p.kind == PageMachine then {
-    if p.id < data.nmachines then selectmachine p.id else choose PageInstances
-  } else if p.kind == PageNode then {
-    choose PageSource
-    gonode p.node
-  } else {
-    choose p.kind
-    if p.concluded then pickconcluded ()
+  match p.kind {
+    PageCell => { if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances }
+    PageMachine => { if p.id < data.nmachines then selectmachine p.id else choose PageInstances }
+    PageNode => {
+      choose PageSource
+      gonode p.node
+    }
+    _ => {
+      choose p.kind
+      if p.concluded then pickconcluded ()
+    }
   }
 }
 
@@ -505,27 +505,33 @@ fn visit p Place = {
 -- Instances, or a machine's name.
 fn crumbs room int = {
   use std.ui
-  ui.box ui.Box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center } {
+  ui.box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center } {
     var t = buffer 256 byte
     var id = buffer 64 byte
-    if selected == PageSource || selected == PageNode then {
-      crumb (ref t) data.threads[current].name false
-      if selected == PageNode && depth > 0 then {
-        crumb (ref t) " / " false
-        let full = data.fullname path[depth - 1]
-        crumb (ref t) full true
+    match selected {
+      PageSource | PageNode => {
+        crumb (ref t) data.threads[current].name false
+        if selected == PageNode && depth > 0 then {
+          crumb (ref t) " / " false
+          let full = data.fullname path[depth - 1]
+          crumb (ref t) full true
+        }
       }
-    } else if selected == PageCell then {
-      let c = data.cellindex selcell
-      if c >= 0 then {
-        crumb (ref t) data.machines[data.cells[c].machine].name false
-        crumb (ref t) " / " false
-        crumb (ref t) data.cells[c].label false
-      } else crumb (ref t) "Cell" false
-      id = look.num "" selcell
-    } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+      PageCell => {
+        let c = data.cellindex selcell
+        if c >= 0 then {
+          crumb (ref t) data.machines[data.cells[c].machine].name false
+          crumb (ref t) " / " false
+          crumb (ref t) data.cells[c].label false
+        } else crumb (ref t) "Cell" false
+        id = look.num "" selcell
+      }
+      PageData => crumb (ref t) "Data" false
+      PageInstances => crumb (ref t) "Instances" false
+      _ => if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+    }
     let idw = if id.len > 0 then look.wide id + look.GAP else 0
-    ui.box ui.Box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
+    ui.box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
     if id.len > 0 then ui.text id look.DIMCHROME
   }
 }
@@ -550,8 +556,8 @@ fn crumb t ref buffer 256 byte, s str, dots bool = {
 fn threadslot pw int, room int = {
   use std.ui
   if pw > 0 then {
-    ui.box ui.Box { row = true, w = pw, h = ui.FILL, across = ui.Center } {
-      ui.rect ui.Box { w = 5 }
+    ui.box { row = true, w = pw, h = ui.FILL, across = ui.Center } {
+      ui.rect { w = 5 }
       slot (pw - 5 - TOGGLEW)
       if toggler 2 (!panelshown) && panelfits then {
         panelopen = !panelopen
@@ -559,7 +565,7 @@ fn threadslot pw int, room int = {
       }
     }
   } else {
-    ui.box ui.Box { row = true, h = ui.FILL, across = ui.Center } {
+    ui.box { row = true, h = ui.FILL, across = ui.Center } {
       slot room
       if toggler 2 (!panelshown) && panelfits then {
         panelopen = !panelopen
@@ -585,11 +591,11 @@ fn slot w int = {
     first {
       ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
     }
-    ui.box ui.Box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
+    ui.box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
     if open then ui.icon ui.icons.Minus true
     if panelshown then {
-      ui.menu 1 (ref menu) ui.Box { w = ui.FILL } {
-        ui.rect ui.Box { h = 2 }
+      ui.menu 1 (ref menu) { w = ui.FILL } {
+        ui.rect { h = 2 }
         threads ()
       }
     }
@@ -605,9 +611,8 @@ const MENUROW int = 28
 const MENUGAP int = 6
 
 fn first body (fn) = {
-  use std.ui
-  ui.box ui.Box { row = true } {
-    ui.rect ui.Box { w = 2 }
+  std.ui.box { row = true } {
+    std.ui.rect { w = 2 }
     body ()
   }
 }
@@ -627,17 +632,17 @@ fn threads = {
       n = n + 1
     }
   }
-  ui.box ui.Box { w = ui.FILL, pady = 4, color = look.SELCHROME, radius = look.CARDROUND, square = ui.TOP } {
+  ui.box { w = ui.FILL, pady = 4, color = look.SELCHROME, radius = look.CARDROUND, square = ui.TOP } {
     if n > 0 then {
-      ui.box ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
+      ui.box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
         for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
       }
-      ui.box ui.Box { w = ui.FILL, h = 10 } {
-        ui.rect ui.Box { h = 4 }
-        ui.rect ui.Box { w = ui.FILL, h = 2, color = look.MENURULE }
+      ui.box { w = ui.FILL, h = 10 } {
+        ui.rect { h = 4 }
+        ui.rect { w = ui.FILL, h = 2, color = look.MENURULE }
       }
     }
-    ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+    ui.press 9999 { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
       if p.clicked then {
         menu = false
         choose PageSource
@@ -653,7 +658,7 @@ fn threads = {
 -- fit, and a dot when it has changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+  ui.press (t + 1) { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
     if p.clicked then pickthread t
     first { if t == current then ui.icon ui.icons.Checkmark true else look.blank () }
     ui.icon ui.icons.ThingsFilled true

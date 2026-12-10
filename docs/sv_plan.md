@@ -157,7 +157,7 @@ code behind it: the spaces' ops and windows (A4), the ports, UDP and the
 clipboard, the inspector's records, the program catalog, init and its
 `EXITED` messages, RAM past the first GiB, and every interleaving finer
 than a step. The model's starts and spawns are a second, smaller
-`sv_cell_start` and `sv_cell_spawn`, and can differ from `main.c`'s. A
+`sv_cell_spawn`, and can differ from `main.c`'s. A
 thread of the model always steps again, so a kick that is not sent goes
 unseen. And a check sees only where its inputs go: the build's streams
 do not reach four of the places a wake is made, which are the fuzzer's
@@ -269,7 +269,7 @@ below is priced in.
 **B1. Starter-supplied data (implemented).** Init chooses the heap,
 default store and descendant key on the boot, cache and recovery paths.
 It opens the two data labels with its Instance handle and passes Space
-handles to `CELL_START`. A label controls what the inspector displays.
+handles to a root's `CELL_SPAWN`. A label controls what the inspector displays.
 The granted Spaces determine what data the child can access.
 
 ```mermaid
@@ -284,13 +284,13 @@ sequenceDiagram
     I->>S: SPACE_OPEN with Instance, store label, DEFAULT_STORE
     S->>S: Derive ID with the store salt
     S-->>I: Store handle
-    I->>S: CELL_START with both Space handles, struct size and optional blob Memory
+    I->>S: CELL_SPAWN with the Instance, both Space handles and optional blob Memory in its struct
     S->>C: Move the Spaces and give the child READ on its blob Memory
-    S-->>I: Slot and incarnation
+    S-->>I: Cell handle, slot and incarnation
 ```
 
-`struct sys_cell_start` is 328 bytes. Word `c` carries that size and
-word `d` the optional blob Memory handle. The starter must
+`struct sys_cell_spawn` is 448 bytes. Word `b` carries that size and
+its `assets` field the optional blob Memory handle. The starter must
 hold the sole capability, with READ and DUPLICATE and no writers. Admission
 checks the target slot’s budget. A successful start transfers the memory
 charge to that slot and grants the child READ. The image's blob catalog is
@@ -420,7 +420,7 @@ functions.
 
 `apps/init.c` holds the root capabilities and chooses each cell's data
 grants. G programs can spawn children. Porting init also requires a G
-interface for its Instance capability, including `CELL_START`, `CELL_STOP`,
+interface for its Instance capability, including `CELL_SPAWN`, `CELL_STOP`,
 `INSTANCE_HALT` and `INSTANCE_INSPECT`. Once C1 covers init, the first proof target is
 its grant policy. Reopening a data label must return the same spaces,
 and distinct labels must receive distinct spaces.

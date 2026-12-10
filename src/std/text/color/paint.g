@@ -38,34 +38,39 @@ fn fixed16 v int -> f32 = f32 v / 65536.0
 fn transformed d str, pos int, m Matrix -> opt Matrix = {
   var t = identity ()
   let kind = d[pos]
-  if kind == 12 then {
-    if pos > d.len - 7 then return None
-    let p = pos + u d (pos + 4) 3
-    if p > d.len - 24 then return None
-    var v = arr 6 int
-    for i in 0..6 {
-      let bits = u d (p + 4 * i) 4
-      v[i] = if bits >= 2147483648 then bits - 4294967296 else bits
+  match kind {
+    12 => {
+      if pos > d.len - 7 then return None
+      let p = pos + u d (pos + 4) 3
+      if p > d.len - 24 then return None
+      var v = arr 6 int
+      for i in 0..6 {
+        let bits = u d (p + 4 * i) 4
+        v[i] = if bits >= 2147483648 then bits - 4294967296 else bits
+      }
+      let det = v[0] * v[3] - v[1] * v[2]
+      t = Matrix { fixed16 v[0], fixed16 v[1], fixed16 v[2], fixed16 v[3], fixed16 v[4], fixed16 v[5], float det / 4294967296.0 }
     }
-    let det = v[0] * v[3] - v[1] * v[2]
-    t = Matrix { fixed16 v[0], fixed16 v[1], fixed16 v[2], fixed16 v[3], fixed16 v[4], fixed16 v[5], float det / 4294967296.0 }
-  } else if kind == 14 then {
-    if pos > d.len - 8 then return None
-    t.x = f32 (short d (pos + 4))
-    t.y = f32 (short d (pos + 6))
-  } else if kind == 16 || kind == 18 || kind == 20 || kind == 22 then {
-    let uniform = kind == 20 || kind == 22
-    let center = kind == 18 || kind == 22
-    let off = if uniform then 6 else 8
-    if pos + off + (if center then 4 else 0) > d.len then return None
-    t.a = f32 (short d (pos + 4)) / 16384.0
-    t.d = if uniform then t.a else f32 (short d (pos + 6)) / 16384.0
-    t.det = float t.a * float t.d
-    if center then {
-      t.x = f32 (short d (pos + off)) * (1.0 - t.a)
-      t.y = f32 (short d (pos + off + 2)) * (1.0 - t.d)
+    14 => {
+      if pos > d.len - 8 then return None
+      t.x = f32 (short d (pos + 4))
+      t.y = f32 (short d (pos + 6))
     }
-  } else return None
+    16 | 18 | 20 | 22 => {
+      let uniform = kind == 20 || kind == 22
+      let center = kind == 18 || kind == 22
+      let off = if uniform then 6 else 8
+      if pos + off + (if center then 4 else 0) > d.len then return None
+      t.a = f32 (short d (pos + 4)) / 16384.0
+      t.d = if uniform then t.a else f32 (short d (pos + 6)) / 16384.0
+      t.det = float t.a * float t.d
+      if center then {
+        t.x = f32 (short d (pos + off)) * (1.0 - t.a)
+        t.y = f32 (short d (pos + off + 2)) * (1.0 - t.d)
+      }
+    }
+    _ => return None
+  }
   let result = product m t
   if !(result.a > -65536 && result.a < 65536 && result.b > -65536 && result.b < 65536 && result.c > -65536 && result.c < 65536 && result.d > -65536 && result.d < 65536 && result.x > -16777216 && result.x < 16777216 && result.y > -16777216 && result.y < 16777216) then return None
   Some result
@@ -199,7 +204,7 @@ fn walk bytes str, f ref Face, start int, measure bool -> bool = {
     let job = stack[pending]
     if job.marker != 0 then {
       level = level + (if job.marker == 1 then 1 else -2)
-      if level < 0 || level > 8 || !emit job.marker false Box { } then return false
+      if level < 0 || level > 8 || !emit job.marker false { } then return false
       continue
     }
     let p = job.pos

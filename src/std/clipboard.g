@@ -47,14 +47,14 @@ fn packet h Head, body str -> arr byte = {
 }
 
 fn emit port ref Link, h Head, body str -> bool = send port.out (packet h body)
-fn begin port ref Link, request u32, offer u64, count u16 -> bool = emit port Head { op = BEGIN, request = request, offer = offer } (encode count)
+fn begin port ref Link, request u32, offer u64, count u16 -> bool = emit port { op = BEGIN, request = request, offer = offer } (encode count)
 
 fn format port ref Link, h Head, name str, promised bool -> bool = {
   if name.len < 1 || name.len > 255 then return false
   var bytes = arr 256 byte
   if promised then bytes[0] = 1
   for i in 0..name.len { bytes[1 + i] = name[i] }
-  emit port Head { op = FORMAT, request = h.request, offer = h.offer, item = h.item, format = h.format } bytes[0..name.len + 1]
+  emit port { op = FORMAT, request = h.request, offer = h.offer, item = h.item, format = h.format } bytes[0..name.len + 1]
 }
 
 fn payload port ref Link, head Head, bytes str -> bool = {
@@ -72,10 +72,10 @@ fn payload port ref Link, head Head, bytes str -> bool = {
 
 fn publishtext port ref Link, id u32, text str -> bool = {
   let h = Head { request = id, offer = u64 id }
-  begin port id h.offer 1 && format port h (textformat ()) false && payload port h text && emit port Head { op = PUBLISH, request = id, offer = h.offer } ""
+  begin port id h.offer 1 && format port h (textformat ()) false && payload port h text && emit port { op = PUBLISH, request = id, offer = h.offer } ""
 }
 
-fn paste port ref Link, id u32, gesture u32 -> bool = emit port Head { op = IMPORT, request = id } (encode (u64 gesture))
+fn paste port ref Link, id u32, gesture u32 -> bool = emit port { op = IMPORT, request = id } (encode (u64 gesture))
 
 -- A cell started with the clipboard grant receives a direct service port.
 -- Graphical clients can use sceneout and scenein with std.ui.windowon.

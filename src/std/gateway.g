@@ -62,13 +62,18 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
       recv boot next => {
         var grant = next
         if grant.kind != u32 sys.BootClient then return false
-        if grant.flags == 0x80000000 then {
-          if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
-        } else if grant.flags == 0x40000000 then {
-          if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
-        } else if grant.flags == 0x10000000 then {
-          if let tx = grant.send then if let rx = grant.recv then home.llm = Some Gateway { out = tx, inbox = rx }
-        } else if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
+        match grant.flags {
+          0x80000000 => {
+            if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+          }
+          0x40000000 => {
+            if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
+          }
+          0x10000000 => {
+            if let tx = grant.send then if let rx = grant.recv then home.llm = Some Gateway { out = tx, inbox = rx }
+          }
+          _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
+        }
       }
       default => { }
     }

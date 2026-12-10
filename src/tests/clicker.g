@@ -45,7 +45,13 @@ fn main = {
           scene.tail = int (try decode scene.Frame m).tail
           break
         }
-        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgInfo then resized bytes (try decode scene.Info m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
+        match kind {
+          scene.MsgPointer => pointer bytes (try decode scene.Pointer m)
+          scene.MsgKey => key (try decode scene.Key m)
+          scene.MsgInfo => resized bytes (try decode scene.Info m)
+          scene.MsgRefused => panic "clicker: FAILED: the compositor refused something\n"
+          _ => { }
+        }
       }
     }
   }
@@ -102,7 +108,7 @@ global tall int
 fn layout ring view byte, info std.scene.Info = {
   width = info.w
   height = info.h
-  std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Box, w = f32 info.w, h = f32 info.h, color = BACKGROUND } ""
+  std.scene.put ring { id = BACKGROUND_ID, kind = std.scene.Box, w = f32 info.w, h = f32 info.h, color = BACKGROUND } ""
   cols = (int info.w - 40) / 160
   if cols > 4 then cols = 4
   if cols < 1 then cols = 1
@@ -155,7 +161,7 @@ fn key k std.scene.Key = {
 }
 
 -- Box i of the grid, on or off: a node whose unnamed fields are zero.
-fn box ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_BOX + u32 i, kind = std.scene.Box, x = f32 (40 + i % cols * 160), y = f32 (60 + i / cols * step), w = 120, h = f32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+fn box ring view byte, i int = std.scene.put ring { id = FIRST_BOX + u32 i, kind = std.scene.Box, x = f32 (40 + i % cols * 160), y = f32 (60 + i / cols * step), w = 120, h = f32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
 
 -- The box clicked last, 0 for none.
 global clicked u32
@@ -176,7 +182,7 @@ fn line ring view byte = {
     digits t (int when)
     for c in " ms" { push t c }
   }
-  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  std.scene.put ring { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
 }
 
 -- A number of units, as tests/clicker.c prints it: whole, or to two
@@ -207,7 +213,15 @@ fn digits t ref buffer 64 byte, v int = {
 
 -- The words printed for a pointer message's kind and a key's value.
 
-fn what w std.scene.PointerAction -> str = if w == std.scene.PointerEnter then "enter" else if w == std.scene.PointerLeave then "leave" else if w == std.scene.PointerMove then "move" else if w == std.scene.PointerDown then "down" else if w == std.scene.PointerUp then "up" else if w == std.scene.PointerWheel then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n"
+fn what w std.scene.PointerAction -> str = match w {
+  std.scene.PointerEnter => "enter"
+  std.scene.PointerLeave => "leave"
+  std.scene.PointerMove => "move"
+  std.scene.PointerDown => "down"
+  std.scene.PointerUp => "up"
+  std.scene.PointerWheel => "wheel"
+}
+
 fn keyword v std.scene.KeyAction -> str = if v == std.scene.KeyDown then " down" else if v == std.scene.KeyUp then " up" else " repeat"
 
 -- The font's name, once std.scene.sendfont has sent it: what a text node names.

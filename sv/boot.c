@@ -235,11 +235,13 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 static const char slot_empty[] = "empty";
 static const char slot_incompatible[] = "its supervisor cannot open this store format";
 
-/* The static ELF's final 16 bytes advertise the store readers in the
- * binary. Earlier supervisors have no trailer and cannot open version 5.
- * The slot's hash covers the trailer along with the executable. */
+/* The static ELF's final 16 bytes advertise the store versions the
+ * binary reads, the first and the last (the Makefile's GRDNSV01 trailer):
+ * a root whose sv reads no version 7 store, as every one built before it,
+ * cannot boot this one. The slot's hash covers the trailer along with the
+ * executable. */
 static int slot_supports(uint32_t version) {
-    _Static_assert(OSTORE_VERSION == 6, "update the Makefile's supervisor reader trailer");
+    _Static_assert(OSTORE_VERSION == 7, "update the Makefile's supervisor reader trailer");
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
     if (s->sv_size < 16)
         return 0;
@@ -314,7 +316,7 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         return "unreadable";
     }
     const char* why = slot_check();
-    if (!why && store_format_version() >= 5 && !slot_supports(store_format_version()))
+    if (!why && !slot_supports(OSTORE_VERSION))
         why = slot_incompatible;
     if (why != NULL && why != slot_empty) {
         print_str(SV_STDERR, "sv: boot: slot ");
@@ -324,33 +326,6 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         print_str(SV_STDERR, "\n");
     }
     return why;
-}
-
-/* Called under the supervisor lock before the one-way format change.
- * The root has already started by the time a cell can create a space.
- * The slot generation caches a refusal while an old fallback is staged. */
-int boot_allows_format(uint32_t version) {
-    static uint32_t checked_version;
-    static uint64_t checked;
-    static int      allowed;
-    uint64_t        id[2], blocks, generation, flags;
-    boot_id(id);
-    int64_t space = store_space_find(id);
-    if (space < 0)
-        return 1; /* line-of-binaries store, with no saved root */
-    store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
-    if (generation && generation == checked && version == checked_version)
-        return allowed;
-    checked = generation;
-    checked_version = version;
-    allowed = 0;
-    for (uint32_t k = SYS_BOOT_SLOT_CURRENT; k <= SYS_BOOT_SLOT_GOOD; k++) {
-        const char* why = slot_load((uint32_t)space, k);
-        if (why != slot_empty && (why || !slot_supports(version)))
-            return 0;
-    }
-    allowed = 1;
-    return 1;
 }
 
 static _Noreturn void power_off(const char* why) {

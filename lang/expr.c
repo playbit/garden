@@ -737,135 +737,194 @@ static void bind_arm(struct checker* ck, uint32_t names, uint32_t fields, uint32
     }
 }
 
-static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
-    const struct node* e = at(ck, n);
-    uint32_t           stmt = flags & X_STMT;
-    uint32_t           arms = flags & (X_STMT | X_READ); /* as check_if */
-    uint32_t           s = type_through(ck, check_expr(ck, e->a, 0, 0, NULL));
-    char               buf[TYPE_STR_MAX];
-    if (ck->types[s].kind == TY_PACKED) {
-        s = ck->types[s].a;
-    }
-    uint32_t variants = 0;
-    uint32_t opt_elem = 0;
-    if (ck->types[s].kind == TY_ENUM) {
-        variants = at(ck, at(ck, ck->defs[ck->types[s].a].node)->a)->a;
-    } else if (ck->types[s].kind == TY_OPT) {
-        opt_elem = ck->types[s].a;
-    } else {
-        if (s != TY_ERR) {
-            check_error(ck, 8, "Type", "match on %s", type_str(ck, s, buf));
-        }
-        return TY_ERR;
-    }
-    uint8_t covered[VARIANTS_MAX];
-    memset(covered, 0, sizeof covered);
-    uint32_t result = TY_NONE;
-    int      lit = 1;  /* every arm's value so far is all literal (join_arm) */
-    int      last = 0; /* the literal arms last (check_if) */
-    uint32_t first = e->b != 0 ? at(ck, e->b)->b : 0;
-    for (uint32_t arm = e->b; arm != 0 && !stmt && first != 0; arm = at(ck, arm)->next) {
-        uint32_t b = at(ck, arm)->b;
-        last |= is_literal(ck, first) && b != 0 && !is_literal(ck, b);
-    }
-    for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
-        const struct node* a = at(ck, arm);
-        uint32_t           mark = ck->scope_len;
-        uint32_t           i = 0;
-        uint32_t           v = 0;
-        if (opt_elem != 0) {
-            /* x.Some is no opt constructor: a qualified name is a definition's */
-            i = ck->u->toks[a->tok].qual   ? 2
-              : tok_is(ck, a->tok, "Some") ? 0
-              : tok_is(ck, a->tok, "None")
-                  ? 1
-                  : 2;
-            if (i == 2) {
-                check_error(
-                    ck,
-                    8,
-                    "Type",
-                    "%.*s is not Some or None",
-                    tok_len(ck, a->tok),
-                    tok_text(ck, a->tok));
+/* Which case of the enum or option s the head h names: its index among
+ * the cases, with *v the variant's node, or VARIANTS_MAX, reported. */
+static uint32_t head_case(
+    struct checker* ck, uint32_t h, uint32_t s, uint32_t variants, uint32_t opt_elem, uint32_t* v) {
+    uint32_t tok = at(ck, h)->tok;
+    char     buf[TYPE_STR_MAX];
+    uint32_t i = 0;
+    *v = 0;
+    if (opt_elem != 0) {
+        /* x.Some is no opt constructor: a qualified name is a definition's */
+        if (at(ck, h)->kind == N_NAME && !ck->u->toks[tok].qual) {
+            if (tok_is(ck, tok, "Some")) {
+                return 0;
             }
-        } else {
-            for (v = variants; v != 0 && !tok_eq(ck, at(ck, v)->tok, a->tok); v = at(ck, v)->next) {
-                i++;
-            }
-            if (v == 0) {
-                check_error(
-                    ck,
-                    8,
-                    "Type",
-                    "%.*s is not a variant of %s",
-                    tok_len(ck, a->tok),
-                    tok_text(ck, a->tok),
-                    type_str(ck, s, buf));
-                i = VARIANTS_MAX;
-            } else if (
-                names_lookup(ck, a->tok) == 0
-                || ck->defs[def_in_type(ck, s, names_lookup(ck, a->tok))].node != v)
-            {
-                /* The arm's constructor is a name like any other, found by
-                 * the rule (lang.md 2, "Namespaces and files"), and the
-                 * passes after this one take the arm's fields from what it
-                 * names: it has to name the variant of the value matched,
-                 * not one of that name in a nearer namespace, or nothing.
-                 * A type's variants are the definitions after it, in order
-                 * (lang/names.c). */
-                char want[DEF_STR_MAX];
-                check_error(
-                    ck,
-                    8,
-                    "Type",
-                    "%.*s does not name %s here",
-                    tok_len(ck, a->tok),
-                    tok_text(ck, a->tok),
-                    def_str(ck, ck->types[s].a + 1 + i, want));
-                v = 0;
-                i = VARIANTS_MAX;
+            if (tok_is(ck, tok, "None")) {
+                return 1;
             }
         }
-        if (i < VARIANTS_MAX && (opt_elem == 0 || i < 2)) {
-            if (covered[i]) {
+        check_error(ck, 8, "Type", "%.*s is not Some or None", tok_len(ck, tok), tok_text(ck, tok));
+        return VARIANTS_MAX;
+    }
+    if (at(ck, h)->kind == N_NAME) {
+        for (*v = variants; *v != 0 && !tok_eq(ck, at(ck, *v)->tok, tok); *v = at(ck, *v)->next) {
+            i++;
+        }
+    }
+    if (*v == 0) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s is not a variant of %s",
+            tok_len(ck, tok),
+            tok_text(ck, tok),
+            type_str(ck, s, buf));
+        return VARIANTS_MAX;
+    }
+    uint32_t d = names_lookup(ck, tok);
+    if (d == 0 || ck->defs[def_in_type(ck, s, d)].node != *v) {
+        /* The arm's constructor is a name like any other, found by the
+         * rule (lang.md 2, "Namespaces and files"), and the passes after
+         * this one take the arm's fields from what it names: it has to
+         * name the variant of the value matched, not one of that name in
+         * a nearer namespace, or nothing. A type's variants are the
+         * definitions after it, in order (lang/names.c). */
+        char want[DEF_STR_MAX];
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s does not name %s here",
+            tok_len(ck, tok),
+            tok_text(ck, tok),
+            def_str(ck, ck->types[s].a + 1 + i, want));
+        *v = 0;
+        return VARIANTS_MAX;
+    }
+    return i;
+}
+
+/* The bits of a head of a match on a number: a literal as written, a
+ * constant as it keeps its value (struct def.value), so that two heads
+ * of one type are one value when their bits are. Returns 0 for any other
+ * head. */
+static int head_bits(struct checker* ck, uint32_t h, uint64_t* bits) {
+    const struct node* e = at(ck, h);
+    if (e->kind == N_INT) {
+        return e->a == 0 && tok_u64(ck->u, e->tok, bits);
+    }
+    uint32_t d = names_lookup(ck, e->tok);
+    if (d == 0 || ck->defs[d].kind != D_CONST) {
+        return 0;
+    }
+    *bits = ck->defs[d].value;
+    return 1;
+}
+
+/* A head h of a match on the number type s, among the arms from the
+ * first: a literal or a constant, typed as the right side of an ==
+ * beside the value matched (lang.md 2, "Expressions and statements"),
+ * and not a value of a head before it. */
+static void head_value(struct checker* ck, uint32_t h, uint32_t s, uint32_t first) {
+    uint32_t t = check_expr(ck, h, s, 0, NULL);
+    uint64_t bits = 0;
+    if (t == TY_ERR) {
+        return;
+    }
+    if (t != s) {
+        type_error(ck, s, t);
+        return;
+    }
+    if (!head_bits(ck, h, &bits)) {
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "%.*s is not a constant",
+            tok_len(ck, at(ck, h)->tok),
+            tok_text(ck, at(ck, h)->tok));
+        return;
+    }
+    /* Bound: the heads written before h. */
+    for (uint32_t arm = first; arm != 0; arm = at(ck, arm)->next) {
+        for (uint32_t g = at(ck, arm)->c; g != 0; g = at(ck, g)->next) {
+            uint64_t other = 0;
+            if (g == h) {
+                return;
+            }
+            if (head_bits(ck, g, &other) && other == bits) {
                 check_error(
                     ck,
                     6,
                     "Duplicate",
                     "%.*s is matched twice",
-                    tok_len(ck, a->tok),
-                    tok_text(ck, a->tok));
-            }
-            covered[i] = 1;
-            if (opt_elem != 0 && i == 1) {
-                if (a->a != 0) {
-                    check_error(ck, 9, "Arity", "None binds no name");
-                }
-            } else {
-                bind_arm(ck, a->a, v != 0 ? at(ck, v)->a : 0, opt_elem);
+                    tok_len(ck, at(ck, h)->tok),
+                    tok_text(ck, at(ck, h)->tok));
+                return;
             }
         }
-        if (last && a->b != 0 && is_literal(ck, a->b)) {
-            scope_pop(ck, mark);
+    }
+}
+
+/* One arm's heads: values on a number, or cases of an enum or an option,
+ * each once, the names an arm of one case binds bound in its scope. */
+static void check_heads(
+    struct checker* ck,
+    uint32_t        arm,
+    uint32_t        first,
+    uint32_t        s,
+    uint32_t        variants,
+    uint32_t        opt_elem,
+    uint8_t*        covered) {
+    const struct node* a = at(ck, arm);
+    int                number = variants == 0 && opt_elem == 0;
+    if (number && a->a != 0) {
+        check_error(ck, 9, "Arity", "a value binds no name");
+        for (uint32_t p = a->a; p != 0; p = at(ck, p)->next) {
+            scope_bind(ck, B_LET, at(ck, p)->tok, TY_ERR, 0); /* reported once, here */
+        }
+    }
+    for (uint32_t h = a->c; h != 0; h = at(ck, h)->next) {
+        uint32_t v = 0;
+        uint32_t i = number ? VARIANTS_MAX : head_case(ck, h, s, variants, opt_elem, &v);
+        if (number) {
+            head_value(ck, h, s, first);
+        }
+        if (i == VARIANTS_MAX) {
             continue;
         }
-        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), arms, NULL);
-        scope_pop(ck, mark);
-        if (!stmt) {
-            result = join_arm(ck, result, &lit, t, a->b);
+        if (covered[i]) {
+            check_error(
+                ck,
+                6,
+                "Duplicate",
+                "%.*s is matched twice",
+                tok_len(ck, at(ck, h)->tok),
+                tok_text(ck, at(ck, h)->tok));
+        }
+        covered[i] = 1;
+        if (opt_elem != 0 && i == 1) {
+            if (a->a != 0) {
+                check_error(ck, 9, "Arity", "None binds no name");
+            }
+        } else {
+            bind_arm(ck, a->a, v != 0 ? at(ck, v)->a : 0, opt_elem);
         }
     }
-    for (uint32_t arm = e->b; arm != 0 && last; arm = at(ck, arm)->next) {
-        uint32_t b = at(ck, arm)->b;
-        if (b != 0 && is_literal(ck, b)) {
-            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), arms, NULL);
-            result = join_arm(ck, result, &lit, t, b);
-        }
-    }
-    /* Exhaustive (lang.md 4): every variant has an arm. */
+}
+
+/* Exhaustive (lang.md 2, "Expressions and statements"): every variant has
+ * an arm, or _ stands for those that have none, and a match on a number
+ * has _; a _ that stands for no case is a case matched twice. */
+static void check_exhaustive(
+    struct checker* ck,
+    uint32_t        s,
+    uint32_t        variants,
+    uint32_t        opt_elem,
+    const uint8_t*  covered,
+    int             blank) {
+    char     buf[TYPE_STR_MAX];
     char     missing[TYPE_STR_MAX];
     uint32_t len = 0;
+    if (variants == 0 && opt_elem == 0) {
+        if (!blank) {
+            check_error(ck, 12, "NonExhaustive", "%s missing _", type_str(ck, s, buf));
+        }
+        return;
+    }
     if (opt_elem != 0) {
         if (!covered[0]) {
             len += (uint32_t)snprintf(missing + len, sizeof missing - len, "Some");
@@ -888,9 +947,75 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
             }
         }
     }
-    if (len != 0) {
+    if (blank && len == 0) {
+        check_error(
+            ck,
+            6,
+            "Duplicate",
+            "_ is matched twice: every case of %s has an arm",
+            type_str(ck, s, buf));
+    } else if (!blank && len != 0) {
         check_error(ck, 12, "NonExhaustive", "%s missing %s", type_str(ck, s, buf), missing);
     }
+}
+
+/* match e { A x => …; 1 | K => …; _ => … }: on an enum, an option or a
+ * number (lang.md 2, "Expressions and statements"). */
+static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct node* e = at(ck, n);
+    uint32_t           stmt = flags & X_STMT;
+    uint32_t           arms = flags & (X_STMT | X_READ); /* as check_if */
+    uint32_t           s = type_through(ck, check_expr(ck, e->a, 0, 0, NULL));
+    char               buf[TYPE_STR_MAX];
+    if (ck->types[s].kind == TY_PACKED) {
+        s = ck->types[s].a;
+    }
+    uint32_t variants = 0;
+    uint32_t opt_elem = 0;
+    if (ck->types[s].kind == TY_ENUM) {
+        variants = at(ck, at(ck, ck->defs[ck->types[s].a].node)->a)->a;
+    } else if (ck->types[s].kind == TY_OPT) {
+        opt_elem = ck->types[s].a;
+    } else if (!type_is_integer(type_scalar(ck, s)) || type_span(ck, s) != 0) {
+        if (s != TY_ERR) {
+            check_error(ck, 8, "Type", "match on %s", type_str(ck, s, buf));
+        }
+        return TY_ERR;
+    }
+    uint8_t covered[VARIANTS_MAX];
+    memset(covered, 0, sizeof covered);
+    uint32_t result = TY_NONE;
+    int      blank = 0;
+    int      lit = 1;  /* every arm's value so far is all literal (join_arm) */
+    int      last = 0; /* the literal arms last (check_if) */
+    uint32_t first = e->b != 0 ? at(ck, e->b)->b : 0;
+    for (uint32_t arm = e->b; arm != 0 && !stmt && first != 0; arm = at(ck, arm)->next) {
+        uint32_t b = at(ck, arm)->b;
+        last |= is_literal(ck, first) && b != 0 && !is_literal(ck, b);
+    }
+    for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
+        const struct node* a = at(ck, arm);
+        uint32_t           mark = ck->scope_len;
+        blank |= a->c == 0;
+        check_heads(ck, arm, e->b, s, variants, opt_elem, covered);
+        if (last && a->b != 0 && is_literal(ck, a->b)) {
+            scope_pop(ck, mark);
+            continue;
+        }
+        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), arms, NULL);
+        scope_pop(ck, mark);
+        if (!stmt) {
+            result = join_arm(ck, result, &lit, t, a->b);
+        }
+    }
+    for (uint32_t arm = e->b; arm != 0 && last; arm = at(ck, arm)->next) {
+        uint32_t b = at(ck, arm)->b;
+        if (b != 0 && is_literal(ck, b)) {
+            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), arms, NULL);
+            result = join_arm(ck, result, &lit, t, b);
+        }
+    }
+    check_exhaustive(ck, s, variants, opt_elem, covered, blank);
     return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
 }
 

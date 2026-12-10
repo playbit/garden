@@ -62,7 +62,11 @@ repeat the checks before granting a fresh one. [Boot-slot selection](../sv/boot.
 Apps and the gateway may ask for a program by identity. The vouched-for
 source cell resolves it in the graph and writes its checked emitter
 output to the port. Init accepts build results on its private Channel
-to that source cell.
+to that source cell. The binary follows its result in pieces of
+`INIT_TRANSFER_SIZE`, a megabyte, through the Memory object the two
+share: init asks for each piece by its offset and writes it into the
+binary's Space, so a binary is never held twice in init. Init's drop of
+its end of the Channel gives the rest up. [The exchange](../cell/build_cache.h)
 
 ```mermaid
 sequenceDiagram
@@ -80,6 +84,10 @@ sequenceDiagram
     S->>H: BUILD with emitted C
     H-->>S: BINARY with digest and bytes, or ERROR
     S-->>I: Checked result and starts, or diagnostic
+    loop each megabyte of the binary
+      I->>S: The piece's offset
+      S-->>I: The offset, once the piece is in the reply memory
+    end
   end
   alt Verified executable available
     I->>I: Verify on fill, start with caller's label and wiring
@@ -98,7 +106,7 @@ ends the request.
 |---|---|---|
 | 1 · INFO | Host, once on a fresh port | ID 0, exactly 32 bytes of host SDK fingerprint. |
 | 2 · BUILD | Source | One translation unit, 1 to 16 MiB of emitted C, sized in bytes. |
-| 3 · BINARY | Host | SHA-256 (32 bytes), then 1 to `BUILD_BINARY_MAX` flat binary bytes (currently 1,048,560). ID echoes BUILD. |
+| 3 · BINARY | Host | SHA-256 (32 bytes), then 1 to `BUILD_BINARY_MAX` flat binary bytes, 16,777,184: with the digest a reply fills the source cell's 16 MiB buffer. ID echoes BUILD. |
 | 4 · ERROR | Host | Three LE u32 fields in order (`stage`, `status`, `truncated`), then 0–8,192 diagnostic bytes. ID echoes BUILD. Set `truncated` to 1 if bytes were discarded, otherwise 0. |
 
 | ERROR stage | Wire value | Meaning of status |
@@ -264,9 +272,10 @@ identity, and teach collection to follow the new edges. [Store contract](store.m
 
 A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
 copies the binary into private Memory, validates its `GRNPRG1` trailer
-and refuses duplicate code hashes. `CELL_SPAWN` resolves the code hash,
-then checks the expected boot type, namespace bindings, name and requested
-endpoint rights against the selected binary and the caller's capabilities.
+and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
+code hash in its `struct sys_cell_spawn`, then checks the expected boot
+type, namespace bindings, name and requested endpoint rights against the
+selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
 [Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 

@@ -19,7 +19,7 @@ fn main = std.wgpu.runsurface { g surface =>
   let target = wgpu.device.createtexture g device wgpu.TextureDescriptor { wgpu.Extent3D { 8, 1, 1 }, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   draw g target 8 1 red.group blue.group
   if let s = surface then {
-    wgpu.surface.configure g s wgpu.SurfaceConfiguration { device = device, mode = wgpu.EdrLinearP3, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+    wgpu.surface.configure g s { device = device, mode = wgpu.EdrLinearP3, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
     loop { if let tick = wgpu.tick g then { if tick.drawable then break } else wgpu.wake g }
     let drawable = wgpu.surface.getcurrenttexture g s
     draw g drawable g.window.width g.window.height red.group blue.group
@@ -29,24 +29,22 @@ fn main = std.wgpu.runsurface { g surface =>
 }
 
 fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.BindGroup, blue std.wgpu.BindGroup = {
-  use std.paint std.wgpu
+  use std.wgpu std.paint
   let view = wgpu.texture.createview g target
   var none = arr 1 paint.Round
   paint.begin g paint.Screen { f32 w, f32 h, 1 } none[0..0]
   let clip = paint.clipto (paint.clipto paint.Clip { 0, 0, f32 w, f32 h, 0 } 1 0 6 1) 2 0 4 1
   let texel = paint.Source { 0, 0, 1, 1 }
-  for _ in 0..paint.INSTANCES - 2 {
-    paint.box clip paint.Box { x = 2, w = 1, h = 1 } 0x3C003C0000000000 0
-  }
-  paint.image clip paint.Box { x = 1, w = 3, h = 1 } texel red 0
-  paint.image clip paint.Box { x = 4, w = 1, h = 1 } texel blue 0
+  for _ in 0..paint.INSTANCES - 2 { paint.box clip { x = 2, w = 1, h = 1 } 0x3C003C0000000000 0 }
+  paint.image clip { x = 1, w = 3, h = 1 } texel red 0
+  paint.image clip { x = 4, w = 1, h = 1 } texel blue 0
   paint.part g view
-  paint.box clip paint.Box { x = 3, w = 1, h = 1 } 0x380000003C000000 0
-  paint.image clip paint.Box { x = 5, w = 3, h = 1 } texel red 0
+  paint.box clip { x = 3, w = 1, h = 1 } 0x380000003C000000 0
+  paint.image clip { x = 5, w = 3, h = 1 } texel red 0
   paint.part g view
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 64, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let enc = wgpu.device.createcommandencoder g paint.renderer.device
-  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
+  wgpu.commandencoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
   let cmd = wgpu.commandencoder.finish g enc
   wgpu.queue.submit g paint.renderer.queue cmd
   var px = arr 64 byte
@@ -244,7 +242,7 @@ fn diagonals g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
 fn snapshot g ref std.wgpu.Gpu, target std.wgpu.Texture, buf std.wgpu.Buffer, pixels view byte = {
   use std.wgpu
   let enc = wgpu.device.createcommandencoder g std.paint.renderer.device
-  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } wgpu.Extent3D { 96, 64, 1 }
+  wgpu.commandencoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } wgpu.Extent3D { 96, 64, 1 }
   let cmd = wgpu.commandencoder.finish g enc
   wgpu.queue.submit g std.paint.renderer.queue cmd
   assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 49152 pixels
@@ -561,7 +559,7 @@ fn worst g ref std.wgpu.Gpu, target std.wgpu.Texture, view std.wgpu.TextureView,
   snapshot g target buf pixels
   var outer = shape b (float scale)
   var inner = shape (inset b) (float scale)
-  var hole = shape paint.Box { x = cut.x0, y = cut.y0, w = cut.x1 - cut.x0, h = cut.y1 - cut.y0, radii = cut.radii } (float scale)
+  var hole = shape { x = cut.x0, y = cut.y0, w = cut.x1 - cut.x0, h = cut.y1 - cut.y0, radii = cut.radii } (float scale)
   var most = float 0
   for y in 0..64 {
     for x in 0..96 {
@@ -674,7 +672,7 @@ fn boxes g ref std.wgpu.Gpu = {
   paint.box all framed 0x3C00000000003C00 0
   var inside = all
   inside.round = 1
-  paint.box inside paint.Box { x = 26, y = 0, w = 30, h = 30 } 0x3C003C003C003C00 0
+  paint.box inside { x = 26, y = 0, w = 30, h = 30 } 0x3C003C003C003C00 0
   paint.part g view
   snapshot g target buf pixels
   assert load u64 pixels (768 * 3 + 10 * 8) == 0x3C003C0000000000 && load u64 pixels (768 * 6 + 12 * 8) == 0x3C00000000003C00
@@ -686,7 +684,7 @@ fn boxes g ref std.wgpu.Gpu = {
   store strip 80 WHITE
   let atlas = paint.picture g 12 1 wgpu.FORMAT_RGBA16FLOAT strip
   paint.begin g paint.Screen { 96, 64, 1 } cut[0..0]
-  paint.image all paint.Box { x = 2, y = 2, w = 4, h = 4 } paint.Source { 10.99995, 0, 0.00004, 1 } atlas.group 0
+  paint.image all { x = 2, y = 2, w = 4, h = 4 } paint.Source { 10.99995, 0, 0.00004, 1 } atlas.group 0
   paint.part g view
   snapshot g target buf pixels
   assert load u64 pixels (768 * 4 + 4 * 8) == WHITE
