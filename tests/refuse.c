@@ -2,7 +2,7 @@
  * (docs/m6.md 5). Entry 0 spawns an entry 1 into a slot never used, hears
  * its line and lets it exit, then spawns another into the slot it left: a
  * first start and a start into a reused slot, which between them make
- * every host call a start makes but one. A SPAWN that returns SYS_E_FULL
+ * every host call a start makes but one. A CELL_FORK that returns SYS_E_FULL
  * is said and made again with the same handle, which the refusal left in
  * this cell's table, and must then succeed. Alone the host refuses nothing
  * and every spawn succeeds at once; with refuse=<n> before the binary sv
@@ -91,16 +91,16 @@ static void filler(void) {
  * host call's refusal. */
 static int fill(uint32_t* refused) {
     for (uint32_t i = 0; i < FILLERS; i++) {
-        int64_t cell = cell_spawn(2, NULL, 0, NULL, 0);
+        int64_t cell = cell_fork(2, NULL, 0, NULL, 0);
         if (cell == SYS_E_FULL) {
-            cell = cell_spawn(2, NULL, 0, NULL, 0);
+            cell = cell_fork(2, NULL, 0, NULL, 0);
             if (cell == SYS_E_FULL) {
                 return 0;
             }
             *refused += 1;
             SAY("refuse: a filling spawn was refused: SYS_E_FULL; made again\n");
         }
-        EXPECT(cell > 0, "SPAWN of entry 2");
+        EXPECT(cell > 0, "CELL_FORK of entry 2");
     }
     return 1;
 }
@@ -114,9 +114,9 @@ static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited)
     uint32_t refused = 0;
     int64_t  clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a SEND clone");
-    int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
+    int64_t cell = cell_fork(1, NULL, 0, &clone, 1);
     if (cell == SYS_E_FULL) {
-        cell = cell_spawn(1, NULL, 0, &clone, 1); /* the handle did not move */
+        cell = cell_fork(1, NULL, 0, &clone, 1); /* the handle did not move */
         if (cell == SYS_E_FULL && limited != NULL) {
             EXPECT(cell_cap_drop(clone) == 0, "the clone of a spawn the limit refused");
             *limited = 1;
@@ -127,12 +127,12 @@ static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited)
         say(which);
         SAY(" spawn was refused: SYS_E_FULL; made again\n");
     }
-    EXPECT(cell > 0, "SPAWN of entry 1");
+    EXPECT(cell > 0, "CELL_FORK of entry 1");
     EXPECT(cell_cap_drop(clone) == SYS_E_INVALID, "the clone moved with the spawn");
     const struct sys_event* e = cell_event_wait();
-    /* The STARTED and ENDED of the cells spawned so far, on their Cell
+    /* The READY and ENDED of the cells spawned so far, on their Cell
      * handles, let go. */
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }

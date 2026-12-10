@@ -6,8 +6,10 @@
 
 -- A request: its kind, the cell or the thread it is about, the full name
 -- it is about, a namespace's, empty for the root; where it reads, a ref,
--- and the second ref of an AskDiff or an AskMerge.
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20
+-- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
+-- operation of the G model's, whose fields are in its slot, cell
+-- (sys.home.llm).
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21
 
 type Ask = rec
   kind RequestKind,
@@ -146,6 +148,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskRun then return gateway.run g name where
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
+  if kind == AskOp then return llm.sendop g asks[i].cell
   gateway.source g gateway.SourceHash 0 "" where name "" ""
 }
 
@@ -265,6 +268,7 @@ fn finish result int = {
   if a.kind == AskCompare then compared a.cell result
   if a.kind == AskMerge then merged a.cell result
   if a.kind == AskRun then running name result
+  if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   sharing.answer a result text err
   if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
@@ -325,7 +329,7 @@ fn cell c std.gateway.Cell = {
 -- the one of its own cell, which the compositor's INFO said (std.ui.mycell),
 -- whatever name it runs under, since its picture is the one a home must
 -- not show. The
--- flags tell init (the System), the compositor (the Display and the
+-- flags tell init (the Instance), the compositor (the Display and the
 -- Input) and the replicator; the gateway, the source cell and the GPU's
 -- cell no flag tells apart from a cell a person started. A root's are
 -- told by their names, the labels init starts them under (apps/init.c,
@@ -335,7 +339,7 @@ fn cell c std.gateway.Cell = {
 -- refusal says otherwise.
 
 -- struct sys_inspect_cell's flags (cell/sys.h, SYS_INSPECT_*): a client
--- of the compositor; the Display, the Input, the System and the
+-- of the compositor; the Display, the Input, the Instance and the
 -- replicator's, each a role's.
 const CLIENT u64 = 8
 
@@ -466,7 +470,7 @@ fn capability c std.gateway.Cap = {
 }
 
 -- An object's kind in a word (cell/sys.h, SYS_OBJ_*).
-fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "System" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
+fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "Instance" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
 
 -- Rights in words (cell/sys.h, SYS_RIGHT_*): "Read + Write".
 fn rights t ref buffer 64 byte, r u32 = {

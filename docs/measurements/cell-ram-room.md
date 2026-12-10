@@ -2,7 +2,7 @@
 
 With this change a cell's RAM past its first two blocks is promised to
 the machine's room and charged to its slot's share of RAM: its `.bss` at
-its start, which `SPAWN` and `CELL_START` refuse with `SYS_E_FULL`, and
+its start, which `CELL_FORK` and `CELL_START` refuse with `SYS_E_FULL`, and
 each block of its data stacks' pool at its first touch, which is handed
 back to the cell as an external abort and ends it. A slot's share is an
 eighth of what the machine held at `sv`'s startup. The step before,
@@ -26,7 +26,7 @@ the first-touch entry's are the cleaner ones for what the exit costs.
 |---|---|
 | a C cell touching one data stack a page at a time, alone | refused at byte 235,102,208 of its stack, past its share: `sv`'s line, the cell's `cell: stack 0: sv has no RAM for byte 235102208`, its fault record; the run goes on |
 | the same, two at once | each refused at the same byte, for its own share; the run goes on |
-| `tests/swell`, four trees | 21 leaves a tree, the next `SPAWN` `SYS_E_FULL` for the share; each root's stack refused at byte 4,288,512 for the share; `sv`: 4 starts and 4 blocks past a share, none for the room |
+| `tests/swell`, four trees | 21 leaves a tree, the next `CELL_FORK` `SYS_E_FULL` for the share; each root's stack refused at byte 4,288,512 for the share; `sv`: 4 starts and 4 blocks past a share, none for the room |
 | `tests/swell`, eight trees, 256 MiB of Memory objects between the roots | 16 to 21 leaves a tree; `sv`: 5 starts and 2 blocks refused for the room, 3 starts and 6 blocks past a share; two roots grew all 48 MiB |
 | `tests/promise`, three trees | 21 leaves a tree, refused for the share, where step 1, which asked as main does, stopped them at the machine's memory, 244 cells between the three; every page of the roots' 64 MiB written and read back |
 | a C cell touching one page in every 2 MiB of 64 stacks, so that a level-3 table is a fresh block's first page | refused inside the page-in, `FAR_EL1` the table page's RAM address: the cell's line named stack 56 and the byte, its fault record followed, and the run went on |

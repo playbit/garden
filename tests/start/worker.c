@@ -1,4 +1,4 @@
-/* Started with all four grants. Return the System handle after checking
+/* Started with all four grants. Return the Instance handle after checking
  * which operations it permits outside the booted init. */
 #include "cell/cell.h"
 
@@ -9,12 +9,12 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(peer, 1);
     const struct sys_event* e = cell_event_wait();
     cell_assert(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 1);
-    int64_t system = (int64_t)e->caps[0];
+    int64_t instance = (int64_t)e->caps[0];
     cell_event_done();
     cell_assert(
         hcall(
             SYS_OP_SPACE_OPEN,
-            system,
+            instance,
             (uintptr_t)label,
             sizeof label - 1,
             SYS_SPACE_OPEN_HEAP,
@@ -26,5 +26,5 @@ void cell_main(const struct sys_boot_info* boot) {
     *value = 42;
     int64_t store = (int64_t)boot->store;
     cell_assert(cell_commit(&store, 1, SYS_COMMIT_SYNC) > 0);
-    cell_assert(cell_msg_send(peer, NULL, 0, &system, 1, 0) == 0);
+    cell_assert(cell_msg_send(peer, NULL, 0, &instance, 1, 0) == 0);
 }

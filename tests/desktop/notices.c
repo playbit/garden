@@ -43,16 +43,16 @@ int64_t __wrap_hcall(
             1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &gate);
         if (go < 0)
             cell_exit(1);
-        int64_t child = cell_spawn(1, NULL, 0, &gate, 1);
+        int64_t child = cell_fork(1, NULL, 0, &gate, 1);
         if (child < 0)
             cell_exit(1);
-        queued(child, SYS_EVENT_STARTED);
+        queued(child, SYS_EVENT_READY);
         if (cell_msg_send(go, NULL, 0, NULL, 0, 0) < 0)
             cell_exit(1);
         queued(child, SYS_EVENT_ENDED);
         if (cell_cap_drop(child) != 0 || cell_cap_drop(go) != 0)
             cell_exit(1);
-        static const char ok[] = "test: released Cell with STARTED and ENDED on init's CQ\n";
+        static const char ok[] = "test: released Cell with READY and ENDED on init's CQ\n";
         cell_write(ok, sizeof ok - 1);
     }
     return __real_hcall(op, a, b, c, d, e, f);

@@ -1,5 +1,5 @@
 /* apps/gateway: the agent's body in Garden (docs/m6.md 3). It holds a
- * Channel whose peer is the agent port, the System with READ, the Input
+ * Channel whose peer is the agent port, the Instance with READ, the Input
  * with WRITE and a Channel to init, all from messages init sends on its
  * boot endpoint, and serves the records that come over the port: a PING
  * is answered with a PONG, INPUT records go to the Input, the binary
@@ -40,18 +40,18 @@
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-static int64_t                         port;    /* the Channel whose peer is the port, from AGENT */
-static int64_t                         system_; /* the System, READ, from SYSTEM */
-static int64_t                         init;    /* the Channel to init, from INIT */
+static int64_t                         port; /* the Channel whose peer is the port, from AGENT */
+static int64_t                         instance_; /* the Instance, READ, from INSTANCE */
+static int64_t                         init;      /* the Channel to init, from INIT */
 static int64_t                         boot_cap;
 static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-/* INSPECT's buffer: a page of 64 cells, of 256 spaces or of 341
+/* INSTANCE_INSPECT's buffer: a page of 64 cells, of 256 spaces or of 341
  * capabilities. */
 static uint8_t inspect_buf[16384];
 static uint8_t tree_copy[SCENE_PICTURE] __attribute__((aligned(8))); /* the tree, not the picture */
-/* The shot kept: INSPECT's header and the rows, and the rectangle they
+/* The shot kept: INSTANCE_INSPECT's header and the rows, and the rectangle they
  * are. 32 MiB that most runs never use, and that the host backs only
  * where a SHOT wrote it: nothing touches .bss at the start
  * (cell/cell.ld). */
@@ -89,7 +89,7 @@ static uint64_t have;            /* bytes of the record being assembled */
 static uint64_t skip;            /* bytes of a refused payload still to drop */
 static uint64_t records_taken;
 static uint64_t errors;
-/* INSPECT's cost as the gateway pays it, the exit and the return included,
+/* INSTANCE_INSPECT's cost as the gateway pays it, the exit and the return included,
  * for the halt line (docs/m6.md 8, acceptance 6). */
 static uint64_t inspect_calls, inspect_min, inspect_max, inspect_sum;
 
@@ -111,6 +111,16 @@ static uint8_t  home_stash[SYS_CQ_ENTRIES][SYS_MSG_MAX];
 static uint32_t home_stash_size[SYS_CQ_ENTRIES];
 static uint32_t home_stash_first, home_stashed;
 static uint8_t  home_msg[SYS_MSG_MAX]; /* the one being served */
+/* A record of the home's longer than a message, a SOURCE with a long text
+ * (std.gateway, operation): its first message holds the header and what
+ * fits, and the messages after it the rest, in order, with nothing of the
+ * home's between them. It is assembled here and then served as one, up to
+ * a SOURCE's request with HOME_TEXT_MAX bytes of text, the G model's
+ * longest put (src/sys/home/llm.g). */
+#define HOME_TEXT_MAX (64u << 10)
+static uint8_t
+    home_long[sizeof(struct agent_header) + sizeof(struct source_request) + HOME_TEXT_MAX];
+static uint32_t home_long_have, home_long_want; /* want is 0 while none is being assembled */
 /* The answers to the home, a record a message, from home_out_head to
  * home_out_tail, sent as the home takes them; a record that does not fit
  * is dropped and the request's DONE says SYS_E_FULL. Two of the source
@@ -260,14 +270,14 @@ static void owe_ran(const uint8_t* payload, uint32_t size) {
     home_owes_ran = 1;
 }
 
-/* INSPECT of what into the buffer, timed: the records' count, or sv's
+/* INSTANCE_INSPECT of what into the buffer, timed: the records' count, or sv's
  * error. which is the cell for CAPS, the index to start from for CELLS
  * and SPACES; from the slot to start from for CAPS, 0 for the rest. */
 static int64_t inspect_call(uint64_t what, uint64_t which, uint64_t from) {
     uint64_t t0 = cell_ticks();
     int64_t  n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)inspect_buf,
         sizeof inspect_buf,
         what,
@@ -286,7 +296,7 @@ static int64_t inspect_call(uint64_t what, uint64_t which, uint64_t from) {
 }
 
 /* The cells, the spaces or a cell's capabilities to the port, every one:
- * a page of INSPECT at a time until a page is empty (docs/m6.md 6), a
+ * a page of INSTANCE_INSPECT at a time until a page is empty (docs/m6.md 6), a
  * record of size bytes each, then DONE with the count of all, or with
  * sv's error. The next page starts past the last record's index, or its
  * slot for the capabilities: a slot not in use, or a record of the store
@@ -497,13 +507,13 @@ static void done(uint32_t type, int64_t result) {
 }
 
 /* The frame presented last on the Display, the rectangle of it r names
- * or all of it, into the shot in one INSPECT, so that every row is of one
- * frame: the rows, or what INSPECT returned. */
+ * or all of it, into the shot in one INSTANCE_INSPECT, so that every row is of one
+ * frame: the rows, or what INSTANCE_INSPECT returned. */
 static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
     t->format = AGENT_SHOT_XRGB8888;
     int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)shot,
         sizeof t->display,
         SYS_INSPECT_DISPLAY,
@@ -522,8 +532,8 @@ static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
     }
     if (n == 0) {
         n = hcall(
-            SYS_OP_INSPECT,
-            (uint64_t)system_,
+            SYS_OP_INSTANCE_INSPECT,
+            (uint64_t)instance_,
             (uint64_t)shot,
             sizeof t->display + (uint64_t)r->w * r->h * 4,
             SYS_INSPECT_DISPLAY,
@@ -611,7 +621,7 @@ static void shot_take(struct agent_rect r) {
         n = shot_picture(&r, &t);
     } else {
         n = shot_display(&r, &t);
-        /* The first compositor picture may have started during INSPECT. */
+        /* The first compositor picture may have started during INSTANCE_INSPECT. */
         __asm__ volatile("dmb ish" ::: "memory");
         if (p != NULL && p->w != 0) {
             n = SYS_E_BUSY;
@@ -1384,7 +1394,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             SAY(" refused");
             if (inspect_calls != 0) {
                 uint64_t per_us = cell_ticks_per_second() / 1000000;
-                SAY("; INSPECT min ");
+                SAY("; INSTANCE_INSPECT min ");
                 put_u64(inspect_min / per_us);
                 SAY(", mean ");
                 put_u64(inspect_sum / inspect_calls / per_us);
@@ -1541,7 +1551,8 @@ static void feed(const uint8_t* p, uint64_t n) {
  * A root's home holds the other end of a Channel init made (apps/init.c,
  * start_gateway), its second requester beside the agent port. Every
  * message from it is one record, a header and its payload, at most
- * SYS_MSG_MAX bytes, and every record back is one message, a SOURCE's
+ * SYS_MSG_MAX bytes, but for a SOURCE with a long text, which comes in
+ * several (home_serve), and every record back is one message, a SOURCE's
  * output or diagnostics longer than that coming as several records of
  * its type, in order. It is served as the port is, by the same code, but
  * for the records it may not send, which are refused with an ERROR of
@@ -1593,6 +1604,7 @@ static void home_close(void) {
     home_credit = 0;
     home_stashed = home_stash_first = 0;
     home_out_head = home_out_tail = 0;
+    home_long_have = home_long_want = 0;
     relay_owed = 0;
     home_owes_cells = home_owes_source = home_owes_share = 0;
     SAY("gateway: the home's Channel closed\n");
@@ -1826,12 +1838,44 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
     }
 }
 
-/* The home's message n bytes at msg, one record, served, its answer put
- * into home_out and the first of it sent. */
+/* The home's message n bytes at msg, a record or a piece of a long one;
+ * a whole record served, its answer put into home_out and the first of it
+ * sent. A piece that runs past its record ends the record with an ERROR
+ * of its size, and the piece is dropped. */
 static void home_serve(const uint8_t* msg, uint32_t n) {
+    struct agent_header h = { .type = 0, .size = 0 };
+    if (home_long_want != 0) {
+        uint32_t room = home_long_want - home_long_have;
+        if (n > room) {
+            memcpy(&h, home_long, sizeof h);
+            home_long_want = home_long_have = 0;
+            to_home = 1;
+            home_overflow = 0;
+            SAY("gateway: a message of the home's ran past its long record, dropped with it\n");
+            error(&h, AGENT_E_SIZE);
+            flush();
+            to_home = 0;
+            return;
+        }
+        memcpy(home_long + home_long_have, msg, n);
+        home_long_have += n;
+        if (home_long_have < home_long_want) {
+            return;
+        }
+        home_long_want = 0;
+        msg = home_long;
+        n = home_long_have;
+    } else if (n >= sizeof h) {
+        memcpy(&h, msg, sizeof h);
+        if (h.size > n - sizeof h && h.size <= sizeof home_long - sizeof h) {
+            memcpy(home_long, msg, n);
+            home_long_have = n;
+            home_long_want = (uint32_t)sizeof h + h.size;
+            return;
+        }
+    }
     to_home = 1;
     home_overflow = 0;
-    struct agent_header h = { .type = 0, .size = 0 };
     if (n >= sizeof h) {
         memcpy(&h, msg, sizeof h);
     }
@@ -2151,9 +2195,9 @@ static void boot_message(const struct sys_event* e) {
                 fail("invalid AP setup grant");
             ap_setup = (int64_t)e->caps[0];
             return;
-        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
-        case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
-        case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;
+        case SYS_BOOT_INSTANCE: instance_ = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INPUT:    input = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INIT:     init = (int64_t)e->caps[0]; return;
         case SYS_BOOT_SOURCE:
             source = (int64_t)e->caps[0];
             source_index = m.cell;
@@ -2221,8 +2265,8 @@ static void boot_message(const struct sys_event* e) {
         }
         default: fail("a boot message the gateway does not expect");
     }
-    if (port != 0 && system_ != 0 && input != 0) {
-        SAY("gateway: the agent port, the System and the Input are held\n");
+    if (port != 0 && instance_ != 0 && input != 0) {
+        SAY("gateway: the agent port, the Instance and the Input are held\n");
     }
 }
 

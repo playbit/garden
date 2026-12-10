@@ -26,8 +26,9 @@ struct agent_header {
                       /* them, answered with DONE carrying its result (docs/m6.md 4) */
 #define AGENT_STOP 4  /* a uint32_t, the cell, or a struct agent_target: CELL_STOP of it, */
                       /* answered with DONE */
-#define AGENT_CELLS \
-    5 /* no payload: INSPECT of the cells, every page (docs/m6.md 6): a CELL per slot, in */
+#define AGENT_CELLS                                                                                \
+    5 /* no payload: INSTANCE_INSPECT of the cells, every page (docs/m6.md 6): a CELL per slot, in \
+       */
       /* the order of the indices, then DONE with the count */
 #define AGENT_CAPS 6 /* a uint32_t, the cell: a CAP per capability of it, then DONE */
 #define AGENT_TREE \
@@ -59,7 +60,7 @@ struct agent_header {
                           /* booted from current */
 #define AGENT_ROOTS 19    /* no payload: a ROOT per slot, then DONE with their count */
 /* The display's pixels (docs/m6.md 6). A shot is taken whole, in one
- * INSPECT, or from the picture the compositor keeps in the tree object
+ * INSTANCE_INSPECT, or from the picture the compositor keeps in the tree object
  * when it draws on a window's surface (cell/scene.h, "The picture"), and
  * kept by the gateway until the next SHOT, whichever connection asks;
  * its rows are asked for after, a record at a time, so that what the
@@ -340,7 +341,7 @@ struct agent_exited {
 };
 _Static_assert(sizeof(struct agent_exited) == 256, "one agent exit record");
 #define AGENT_EXITED_FAULT 1 /* a fault record ended it; code is SYS_EXIT_FAULTED */
-#define AGENT_EXITED_START 2 /* it ended in its start, before it rang STARTED */
+#define AGENT_EXITED_START 2 /* it ended in its start, before it rang CELL_READY */
 
 struct agent_done {
     uint32_t type;     /* the request's */

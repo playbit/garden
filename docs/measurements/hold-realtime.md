@@ -84,7 +84,7 @@ display: the Display's holder beside a cell that commits.
 | `apps/hello`, sync, ns per round trip | 30,590 (29,961 to 31,359) | 30,623 (29,853 to 33,504) |
 | `apps/hello`, batched, ns per op | 35 (32 to 35) | 34 (33 to 34) |
 | `apps/hello`, exits | 1,001,035 | 1,001,035 |
-| `apps/spawn`, the first child, its SPAWN to its first line, us | 3,139 (3,029 to 3,254) | 3,136 (3,074 to 3,751) |
+| `apps/spawn`, the first child, its CELL_FORK to its first line, us | 3,139 (3,029 to 3,254) | 3,136 (3,074 to 3,751) |
 | `apps/spawn`, the second, us | 2,233 (2,136 to 2,447) | 2,244 (2,172 to 2,844) |
 | three trees, 36 a side: a leaf's spawn at a tree's 10th cell, us | 3,228 (2,324 to 6,012) | 3,168 (2,461 to 6,563) |
 | the same at the 100th | 4,650 (3,097 to 10,363) | 4,558 (2,835 to 7,593) |

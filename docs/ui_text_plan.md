@@ -499,13 +499,13 @@ list that has it.
   T10's design says where a glyph's blocks are first read. By
   `docs/file_system.md`, a mapped read ends the cell where a block fails
   its hash or the pool has no unit to load it into. A map takes objects
-  from two slots' shares of 128: the body's from `sys.fs`'s, and each 16
-  MiB extent's from the cell's that first opens it.
-  [playbit/garden#123](https://github.com/playbit/garden/pull/123), open
-  and labelled READY on 2026-12-09, charges each capability to the cell
-  that holds it instead. A first map of this face, one body in three
-  extents, then costs the mapping cell 4 objects and `sys.fs` none, and
-  a cell keeps them until it ends.
+  from the mapping cell's share of 128: one for the body, one small
+  Memory for a body of two or more extents, and one for each 16 MiB
+  extent while the cell has it open, from its first touch. A first map
+  of this face, one body in three extents, then costs the mapping cell 2
+  objects and up to 3 more as it reads, and `sys.fs` none. The cell
+  keeps the first two until it ends, and an extent's until it has no
+  object left for another.
 - **How the face gets to a program.** It is published once as a regular
   public blob, and an instance fetches it by its ID at first need and
   keeps it (choice 14). A program maps it read-only when it first meets
@@ -516,9 +516,12 @@ list that has it.
   is built. By `docs/file_system.md`, `sys.fs` keeps a public blob at
   `SHARE_FETCH`, fetching what it lacks from the provider, and uploads
   one at `SHARE_EXPORT`. The source cell sends both today, for a
-  program's blobs. `garden blob put` does not take this face: a put
-  gathers the bytes in the source cell, and with the default 2 GiB of
-  guest memory a put of 8 MiB is refused.
+  program's blobs. `garden blob put` takes the face: a put goes a piece
+  at a time, no cell holds the blob whole, and 64 MiB of new bytes were
+  kept in 0.39 s (`docs/measurements/blob-stream.md`). One put or fetch
+  runs at a time and a second is refused as busy, so the fetch at first
+  need has to take that answer and ask again. A fetch from the provider
+  is not timed.
 - **The emoji face moves to blob storage** and is mapped the same way
   (choice 15). Today only Home declares it and sends it to the
   compositor. `src/sys/noto-emoji.ttf` leaves `src/` and
@@ -590,9 +593,8 @@ list that has it.
   `sys.fs`. In `src/` only tests call `std.fs.pin`. If a program holds
   none, giving it one changes a cell's authority, and the PR asks for
   human review (AGENTS.md 3.9). Who but the source cell may send
-  `SHARE_FETCH`, and what a fetch of 36 MB costs in memory. How many
-  tuples a glyph has in `gvar`: `std.text.gvar` was written for Inter's
-  two.
+  `SHARE_FETCH`. How many tuples a glyph has in `gvar`: `std.text.gvar`
+  was written for Inter's two.
 
 ## Left out, by name
 
@@ -664,6 +666,8 @@ was read, and the last what was counted.
   `tests/noto/README.md`, and the opening comments of `substitute.g`,
   `position.g`, `variation.g` and `gvar.g` in `src/std/text/`. On GitHub
   on 2026-12-09: the state of playbit/garden#123 and its description.
+  On `main` at `9c0df9d0`: what `docs/file_system.md` and
+  `docs/measurements/blob-stream.md` say of a put and a fetch.
 - **Noto CJK** from its repository on 2026-12-08: the README,
   `Sans/LICENSE`, the file lists under `Sans/Variable`, and the file
   `Sans/Variable/TTF/NotoSansCJKjp-VF.ttf`, downloaded for the count. A

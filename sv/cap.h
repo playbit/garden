@@ -8,7 +8,8 @@
  * the pool, are the next object's.
  * What a cell's ops make is charged to a slot until it is freed, the
  * cell's own or for a spawned cell the one its spawner is charged to
- * (sv/sv.h, cell_share),
+ * (sv/sv.h, cell_share), but for a Space, whose capabilities are charged
+ * to their holders instead (struct share),
  * and a slot's charge never passes its share (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX, SYS_OBJECTS_SHARE): the cells of one slot, and the
  * cells they spawn, do not take the machine's memory or the table from
@@ -82,12 +83,16 @@ _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
  * them, in whatever slots those run (sv/sv.h, cell_share). A slot's, not
  * a cell's: an object that outlives its maker in another cell's table
  * stays charged to the slot, so that a cell cannot shed its charge by
- * handing what it made to another and ending. */
+ * handing what it made to another and ending. A Space is the one kind
+ * whose charge follows its holders instead (struct cap, charged): its
+ * object is sv's, and each capability to it that a cell's op made is one
+ * object of the share of the cell that holds it, or of the sender's
+ * while it travels inside a message (struct message, payer). */
 struct share {
     uint64_t bytes;       /* of its cells' Memory objects not freed yet, as each was */
                           /* promised (sv/cap.c, memory_taken); with ram, against one */
                           /* limit (share_held) */
-    uint32_t objects;     /* entries of the object table */
+    uint32_t objects;     /* entries of the object table, and charged Space capabilities */
     uint32_t dirty[2];    /* units of the block pool with writes not yet committed, huge and */
                           /* small, the slot's cells' stores having found them clean; kept by */
                           /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
@@ -175,15 +180,15 @@ struct object {
     uint32_t cell;
     uint64_t incarnation;
     /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
+     * SYS_EVENT_READY and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
      * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
      * while it is in transit, and its handle there, which the events name;
-     * whether the cell rang STARTED, whether it has ended, and its code;
+     * whether the cell rang CELL_READY, whether it has ended, and its code;
      * and whether an event waits for the holder, which goes with the
      * capability to its next table. */
     uint32_t holder;
     uint64_t holder_handle;
-    bool     started;
+    bool     ready;
     bool     ended;
     bool     tell;
     /* Memory and Space: the capabilities with WRITE on the object, in every table and in
@@ -211,8 +216,11 @@ struct msg_cap {
 
 /* A message queued at an endpoint for its takers (docs/mailbox.md 3). */
 struct message {
-    uint64_t       seq;     /* send order across every endpoint: the oldest goes first */
-    uint64_t       size;    /* payload bytes, 0..SYS_MSG_MAX */
+    uint64_t seq;           /* send order across every endpoint: the oldest goes first */
+    uint32_t size;          /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t payer;         /* the slot whose share pays one object for each Space */
+                            /* capability inside until a cell takes it; OBJECT_OWNER_SV */
+                            /* for none: sv's own messages, whose capabilities pay nothing */
     uint32_t       ncaps;   /* the capabilities moving with it */
     uint32_t       pending; /* 1: its sender waits for TAKEN or CLOSED */
     struct msg_cap caps[SYS_MSG_CAPS];
@@ -254,10 +262,12 @@ struct cap {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
     };
-    struct loan_claim claim;    /* borrower: where its handle returns on close */
-    bool              dormant;  /* lender: reserved until return or abandonment */
-    uint32_t          receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
-                                /* of it in the table's records; 0 for every other slot */
+    struct loan_claim claim;   /* borrower: where its handle returns on close */
+    bool              dormant; /* lender: reserved until return or abandonment */
+    bool              charged; /* Space: one object of the holder's share pays for it */
+                               /* (cap_charge); sv's own installs pay nothing */
+    uint32_t receiver;         /* an endpoint held with RECV: 1 + the index of the cell's record */
+                               /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
@@ -373,7 +383,7 @@ int64_t objects_init(void);
  * entry, the share no room for what the object takes, the machine no
  * memory for it (sv/room.h), the pool no run of units for a small one, or
  * the host no mapping for a large one. */
-/* Private, frozen startup Memory changes owner only on System admission.
+/* Private, frozen startup Memory changes owner only on Instance admission.
  * Ordinary capability moves and same-image spawns retain the owner's charge. */
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
@@ -414,13 +424,25 @@ int64_t object_next_space(uint32_t from);
  * and that has an event waiting for it (struct object, tell), or -1: a
  * walk of the object table, whatever the holder's table holds. */
 int64_t object_next_told(uint32_t holder);
-/* A new object for a space: its index, or SYS_E_FULL. */
-int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share);
+/* A new object for a space, sv's own: its index, or SYS_E_FULL when the
+ * table is full. What pays for it is each capability a cell's op makes
+ * to it (cap_charge). */
+int64_t object_create_space(uint32_t space);
+/* A Space capability k, in the table of a cell charged to share or about
+ * to enter it, is charged to that share from now on: one object, as an
+ * object of the share's own takes; SYS_E_FULL past SYS_OBJECTS_SHARE,
+ * with nothing charged. cap_uncharge gives the charge back, if k has one;
+ * share_pay and share_repay are the same for the capabilities of a
+ * message, which have no slot of a table to say so (struct message, payer). */
+int64_t cap_charge(struct share* share, struct cap* k);
+void    cap_uncharge(struct share* share, struct cap* k);
+int64_t share_pay(struct share* share, uint32_t n);
+void    share_repay(struct share* share, uint32_t n);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
- * the System (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
+ * the Instance (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);
 int64_t object_create_input(void);
-int64_t object_create_system(void);
+int64_t object_create_instance(void);
 int64_t object_create_clipboard(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
 int64_t object_create_cell(
@@ -446,15 +468,25 @@ int      object_unheld(uint32_t object);
 void object_free(uint32_t object, struct share* share);
 /* A blob table's objects (cell/sys.h, SYS_OP_ASSETS_BIND). object_bind:
  * count objects, 1 to SYS_ASSET_OBJECTS_MAX, are the Memory's from here
- * on, in that order, sv holding each with READ: 0, or SYS_E_FULL at
- * SYS_ASSET_TABLES_MAX bound Memory objects. A Memory is bound once.
- * object_bound: the object at index, or SYS_E_INVALID for a Memory with
- * none there. object_unbind, of what a freed Memory's bound field held:
- * its objects into objects, room for SYS_ASSET_OBJECTS_MAX, and how many;
- * the caller releases sv's hold of each. */
+ * on, after those it has, in that order, sv holding each with READ: 0;
+ * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound Memory objects or past
+ * SYS_ASSET_OBJECTS_MAX objects bound to tables no share pays for yet,
+ * SYS_E_INVALID past SYS_ASSET_OBJECTS_MAX objects a Memory, with nothing
+ * held. object_bound: the object at index, or SYS_E_INVALID for a Memory
+ * with none there. object_bound_count: how many objects a Memory has
+ * bound, and into payer the slot that pays for them, OBJECT_OWNER_SV for
+ * none yet. object_bound_adopt: a frozen table's objects one each of to,
+ * owner's share, from here on, and no longer of from, the share that paid
+ * for them, NULL for none, as object_adopt_memory moves the table's own
+ * charge; the caller checked to has room. object_unbind,
+ * of what a freed Memory's bound field held: its objects into objects,
+ * room for SYS_ASSET_OBJECTS_MAX, its payer, and how many; the caller
+ * repays the payer's share and releases sv's hold of each. */
 int64_t  object_bind(uint32_t memory, const uint32_t* objects, uint32_t count);
 int64_t  object_bound(uint32_t memory, uint64_t index);
-uint32_t object_unbind(uint32_t bound, uint32_t* objects);
+uint32_t object_bound_count(uint32_t memory, uint32_t* payer);
+void     object_bound_adopt(uint32_t memory, struct share* from, uint32_t owner, struct share* to);
+uint32_t object_unbind(uint32_t bound, uint32_t* objects, uint32_t* payer);
 /* The same for an endpoint and its peer, both with no holder and empty
  * queues: 1 when they were freed, 0 when the peer is still held. */
 int endpoint_pair_free(uint32_t endpoint, struct share* share);
@@ -518,7 +550,9 @@ int endpoint_receiving(uint32_t index);
 /* The next message sequence number: send order across every endpoint. */
 uint64_t message_seq_next(void);
 /* Appends a message: the payload and the capabilities are copied now, the
- * send not pending. The message, or NULL when the queue is full. */
+ * send not pending, and no share paying for its Space capabilities, which
+ * a cell's send names after (struct message, payer). The message, or NULL
+ * when the queue is full. */
 struct message* queue_push(
     struct queue*         q,
     const uint8_t*        payload,

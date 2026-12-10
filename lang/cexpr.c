@@ -357,12 +357,13 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
     }
     uint8_t blob[32];
     if (const_blob(em->ck, d, blob)) {
-        /* a blob constant: the slice its slot was lent at the cell's start */
+        /* a blob constant: its slot's slice, a store blob's mapped at the
+         * cell's first use of it (lang/emit.c, emit_assets) */
         uint32_t slot = 0;
         while (slot < em->blob_count && memcmp(em->blobs[slot], blob, 32) != 0) {
             slot++;
         }
-        snprintf(out, CX_MAX, "g_blob_%u", slot);
+        snprintf(out, CX_MAX, "(*g_blob(%u))", slot);
         return;
     }
     if (ty(em, t)->kind == TY_SLICE) {

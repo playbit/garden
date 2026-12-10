@@ -138,17 +138,6 @@ void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {
     return (void*)(uintptr_t)va;
 }
 
-void cell_space_hand(uint64_t va, uint64_t count, int64_t from, int64_t to) {
-    cell_assert(from > 0 && to > 0 && from != to && count != 0);
-    cell_assert(va >= SYS_SPACE_VA && va % SYS_BLOCK_SIZE == 0);
-    uint64_t s0 = (va - SYS_SPACE_VA) / SYS_BLOCK_SIZE;
-    cell_assert(s0 < SYS_SPACE_SLOTS && count <= SYS_SPACE_SLOTS - s0);
-    for (uint64_t i = 0; i < count; i++) { /* Bound: the slots */
-        cell_assert(slot_handle[s0 + i] == from && slot_mapped[s0 + i] == 0);
-        slot_handle[s0 + i] = to;
-    }
-}
-
 /* Every block the handle has in the slots unmapped, every slot of its
  * freed, a reserved slot with no block among them; the handle stays. */
 static int release_slots(int64_t handle) {
@@ -365,4 +354,172 @@ int64_t cell_space_fault(uint64_t far, uint32_t write) {
         return run_refused(g, b, r);
     }
     return 0;
+}
+
+/* ---- A body of many spaces side by side (cell/cell.h, cell_space_extents) ---- */
+
+struct extent_run {
+    int64_t         owner;
+    const uint64_t* ids;    /* two words an extent */
+    uint64_t        one[2]; /* the id of a body of one space */
+    uint64_t        first;  /* its first block of the extent range */
+    uint64_t        blocks; /* the body's */
+    uint64_t        each;   /* the blocks of one of its spaces */
+};
+static struct extent_run extent_runs[CELL_EXTENT_RUNS_MAX];
+static uint32_t          extent_run_count;
+static uint64_t          extent_next; /* the first block of the range that no run has */
+
+/* The extents open now, in the order opened: the oldest at extent_oldest. */
+struct extent_open {
+    uint64_t run;
+    uint64_t index;
+    int64_t  handle;
+};
+static struct extent_open extents_open[CELL_EXTENTS_OPEN_MAX];
+static uint32_t           extent_oldest;
+static uint32_t           extent_count;
+
+int64_t cell_space_extents(
+    int64_t         owner,
+    const uint64_t* ids,
+    uint64_t        count,
+    uint64_t        each,
+    uint64_t        blocks,
+    uint64_t*       va) {
+    cell_assert(owner > 0 && ids != NULL && count != 0 && each != 0);
+    if (extent_run_count == CELL_EXTENT_RUNS_MAX
+        || count > (SYS_EXTENT_BLOCKS - extent_next) / each)
+    {
+        return SYS_E_FULL;
+    }
+    cell_assert(blocks > (count - 1) * each && blocks <= count * each);
+    struct extent_run* r = &extent_runs[extent_run_count];
+    r->owner = owner;
+    r->ids = ids;
+    if (count == 1) {
+        r->one[0] = ids[0];
+        r->one[1] = ids[1];
+        r->ids = r->one;
+    }
+    r->first = extent_next;
+    r->blocks = blocks;
+    r->each = each;
+    *va = SYS_EXTENT_VA + extent_next * SYS_BLOCK_SIZE;
+    extent_next += count * each;
+    extent_run_count++; /* last: a fault finds a whole run or none */
+    return 0;
+}
+
+static void extent_close_oldest(void) {
+    cell_assert(extent_count != 0);
+    cell_assert(cell_cap_drop(extents_open[extent_oldest].handle) == 0); /* and its windows */
+    extent_oldest = (extent_oldest + 1) % CELL_EXTENTS_OPEN_MAX;
+    extent_count--;
+}
+
+bool cell_space_extent_shed(void) {
+    if (extent_count == 0) {
+        return false;
+    }
+    extent_close_oldest();
+    return true;
+}
+
+/* Extent index of run r open and its blocks mapped: 0, or sv's error with
+ * nothing of it kept. sv's SYS_E_FULL, no object for the space or no
+ * window for its blocks, closes the oldest and asks again, while that
+ * leaves another open: an access that lies across two extents needs both
+ * at once, and a cell with room for one would open each in turn for
+ * ever. */
+static int64_t extent_open(uint64_t run, uint64_t index) {
+    const struct extent_run*     r = &extent_runs[run];
+    static struct sys_space_info info; /* sv writes the report into RAM */
+    if (extent_count == CELL_EXTENTS_OPEN_MAX) {
+        extent_close_oldest();
+    }
+    int64_t h = cell_space_open(r->owner, r->ids + 2 * index);
+    while (h == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+        extent_close_oldest();
+        h = cell_space_open(r->owner, r->ids + 2 * index);
+    }
+    if (h < 0) {
+        return h;
+    }
+    uint64_t at = index * r->each;
+    uint64_t n = r->blocks - at < r->each ? r->blocks - at : r->each;
+    uint64_t va = SYS_EXTENT_VA + (r->first + at) * SYS_BLOCK_SIZE;
+    int64_t  m = hcall(SYS_OP_SPACE_MAP, (uint64_t)h, 0, n, IPA(&info), 0, va);
+    while (m == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+        extent_close_oldest();
+        m = hcall(SYS_OP_SPACE_MAP, (uint64_t)h, 0, n, IPA(&info), 0, va);
+    }
+    cell_assert(m < 0 || (uint64_t)m == va);
+    if (m >= 0 && info.blocks != r->each) {
+        m = SYS_E_INVALID; /* not a space of this body's */
+    }
+    if (m < 0) {
+        cell_assert(cell_cap_drop(h) == 0);
+        return m;
+    }
+    struct extent_open* o = &extents_open[(extent_oldest + extent_count) % CELL_EXTENTS_OPEN_MAX];
+    o->run = run;
+    o->index = index;
+    o->handle = h;
+    extent_count++;
+    return 0;
+}
+
+/* sv did not open or map extent index of a body: the line, before the
+ * fault record. */
+static void extent_refused(uint64_t index, int64_t r) {
+    static const char name[] = "cell: a mapped body";
+    const char*       text =
+        r == SYS_E_FULL
+            ? ": the cell has no object or window left for its extent "
+            : ": sv refused its extent ";
+    char     line[80];
+    uint64_t n = 0;
+    for (const char* s = text; *s != 0; s++) { /* Bound: the text */
+        line[n++] = *s;
+    }
+    n += put_dec(line + n, index);
+    line[n++] = '\n';
+    cell_write(name, sizeof name - 1);
+    cell_write(line, n);
+}
+
+static int extent_is_open(uint64_t run, uint64_t index) {
+    for (uint32_t i = 0; i < extent_count; i++) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+        const struct extent_open* o = &extents_open[(extent_oldest + i) % CELL_EXTENTS_OPEN_MAX];
+        if (o->run == run && o->index == index) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A fault in the extent range. In a run, at an extent that is not open:
+ * the extent opened, or the line and the record path (1). Then, as for a
+ * slot, sv gives the window its block, or denies an address in no run and
+ * a store. */
+int64_t cell_extent_fault(uint64_t far, uint32_t write) {
+    uint64_t block = (far - SYS_EXTENT_VA) / SYS_BLOCK_SIZE;
+    cell_assert(block < SYS_EXTENT_BLOCKS);
+    for (uint32_t i = 0; i < extent_run_count; i++) { /* Bound: CELL_EXTENT_RUNS_MAX */
+        const struct extent_run* r = &extent_runs[i];
+        if (block < r->first || block - r->first >= r->blocks) {
+            continue;
+        }
+        uint64_t index = (block - r->first) / r->each;
+        if (!extent_is_open(i, index)) {
+            int64_t opened = extent_open(i, index);
+            if (opened < 0) {
+                extent_refused(index, opened);
+                return 1;
+            }
+        }
+        break;
+    }
+    return !task_page_fault(far, write);
 }

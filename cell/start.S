@@ -40,7 +40,7 @@ _start:
   adrp x1, cell_starts_itself
   ldr w1, [x1, :lo12:cell_starts_itself]
   cbnz w1, 2f
-  bl cell_started
+  bl cell_ready
 2:
   mov x0, x19
   bl cell_main

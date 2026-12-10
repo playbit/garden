@@ -264,7 +264,7 @@ identity, and teach collection to follow the new edges. [Store contract](store.m
 
 A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
 copies the binary into private Memory, validates its `GRNPRG1` trailer
-and refuses duplicate code hashes. `SPAWN_PROG` resolves the code hash,
+and refuses duplicate code hashes. `CELL_SPAWN` resolves the code hash,
 then checks the expected boot type, namespace bindings, name and requested
 endpoint rights against the selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
@@ -289,7 +289,7 @@ pin live entries through collection and start a new catalog on toolchain
 change. A boot line may enroll eight targets. The combined catalog holds up to
 32 immutable targets until shutdown. The caller asks the supervisor to
 resolve a miss, waits on its own reply channel, then uses the ordinary
-`SPAWN_PROG` admission path. Init supplies the verified binary and any
+`CELL_SPAWN` admission path. Init supplies the verified binary and any
 frozen blob Memory through `PROGRAM_PUBLISH`.
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
@@ -324,7 +324,7 @@ Both build paths use the order printed by `lang assets`. Each distinct Blob
 ID the program reaches contributes a 32-byte slot, `struct sys_asset_slot`,
 in bytewise order of the ids. Init, the supervisor and the Mac CLI read
 ids out of that order as no manifest. The 16-byte footer contains the eight-byte
-magic `GRNAS02\0`, the 32-bit slot count (1–120) and a zero reserved word.
+magic `GRNAS02\0`, the 32-bit slot count (1–60) and a zero reserved word.
 The executable records no length and no path. The section immediately
 precedes the optional named-program trailer. Bit 1 in the binary flags,
 `SYS_BINARY_ASSETS`, requires the section.
@@ -355,23 +355,26 @@ size is a blob in the filesystem's store: the size is its record's, as the
 filesystem's `SHARE_GRANT` answered it, and the index names the Space the
 record is in. A slot with record size zero is in the image's catalog, which
 the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
-the Spaces and the catalog to the table with `SYS_OP_ASSETS_BIND`, at most
-120 objects, and the supervisor holds them while the table lives. Init
-reads no byte of a store blob.
+each Space and the catalog to the table with `SYS_OP_ASSETS_BIND` as it has
+it, while it writes the table, and drops its own handle, so that it holds
+one grant at a time. A table has at most 60 objects. Init then freezes
+the table, and the supervisor holds the objects while the table lives.
+Init reads no byte of a store blob.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
 The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as
 a table of the program's slots. The cell's
 runtime tells a table from the catalog by its magic. It opens each bound
-object with `SYS_OP_ASSET_OPEN`, maps a Space's record or the catalog, and
-finds a catalog slot by its id. A malformed table or a missing slot ends
-the cell with `SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a
-record that cannot be mapped with the error of the map.
+object with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a
+Space's record at the cell's first use of that slot, and finds a catalog
+slot by its id. A malformed table or a missing slot ends the cell with
+`SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a record that
+cannot be mapped with the error of the map, at that first use.
 Ordinary function spawns
 inherit their executable's blob Memory. A direct start moves the table's
 allocation charge from init to the target slot after
 admission. A catalog entry charges its single shared allocation to the
-System caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
+Instance caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
 original accounting. When an entry is unavailable, its named spawn returns
 that entry’s admission error. Init retries catalog allocations before each boot-line
 program. Once the filesystem is running, init tries each entry with a blob outside the image's catalog once during boot.
@@ -379,5 +382,6 @@ Gateway starts and filesystem recovery retry pending entries. Gateway controls
 can be served while a recovery lookup waits for the filesystem. If an ordinary
 boot-line program lacks its blobs, init records a failing exit status
 and continues to start the other programs. G installs every slice before
-evaluating globals. An image without blob slots skips the exchange entirely.
+evaluating globals, a store blob's to be mapped at its first use. An
+image without blob slots skips the exchange entirely.
 [Filesystem launch sequence](file_system.md#blob-constants-in-g) · [Run the fixture](running.md#programs-with-blob-constants)

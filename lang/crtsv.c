@@ -66,13 +66,13 @@
  *    has it (docs/mailbox.md decision 4), so what a cell stashed and never
  *    received is dropped, and counted, when its last rchan drops or
  *    leaves; the sender was told it was taken.
- *  - Spawning. spawn parks its coroutine on the Cell capability SPAWN gave
- *    until the cell's STARTED or ENDED (docs/mailbox.md 6), and ends this
- *    cell, as a refused SPAWN does, when the cell ended in its start. The
+ *  - Spawning. spawn parks its coroutine on the Cell capability CELL_FORK gave
+ *    until the cell's READY or ENDED (docs/mailbox.md 6), and ends this
+ *    cell, as a refused CELL_FORK does, when the cell ended in its start. The
  *    start is looked for between every two turns of the scheduler while a
  *    spawn waits, and behind a message the cell cannot take yet, and each
- *    STARTED and ENDED so read is taken out of the queue (g_sv_starts). The
- *    program rings STARTED itself (cell_starts_itself, lang/emit.c), so a
+ *    READY and ENDED so read is taken out of the queue (g_sv_starts). The
+ *    program rings CELL_READY itself (cell_starts_itself, lang/emit.c), so a
  *    start is all that runs before the entry: the roots, the globals'
  *    initializers and, in a spawned cell, the check of its first message.
  *  - Kinds. No op says what a capability is, so one that arrived is what the
@@ -143,14 +143,14 @@ void emit_runtime_cells(struct emitter* em) {
     ebuf_put(&em->decls, rt_spawn);
 }
 
-/* g_enter: what a spawned cell runs, by the entry SPAWN was given, a root's
+/* g_enter: what a spawned cell runs, by the entry CELL_FORK was given, a root's
  * tag (lang/cco.c xspawn). The first message is the arguments' record:
  * verified field by field as a message of each parameter's type, its
  * capabilities counted, then the fields into the root's frame and the
  * capabilities made their handles. Decision: the parent is this binary, so a
  * first message that is not the entry's arguments is a bug and ends the
  * cell with a message. The root runs as the cell's first coroutine on
- * stacks from the free list, as a root spawn coro starts does, once STARTED has
+ * stacks from the free list, as a root spawn coro starts does, once CELL_READY has
  * told the spawner that the start is done, and its return ends the cell
  * with 0. */
 void emit_runtime_enter(struct emitter* em) {
@@ -303,7 +303,7 @@ void emit_runtime_enter(struct emitter* em) {
         "    default: G_FAIL(\"spawn: an entry the binary does not have\\n\");\n"
         "    }\n"
         "    cell_event_done();\n"
-        "    cell_started(); /* the start is done: the root runs next */\n"
+        "    cell_ready(); /* the start is done: the root runs next */\n"
         "    g_sched(slot);\n"
         "}\n");
 }

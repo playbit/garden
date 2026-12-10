@@ -118,12 +118,12 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   On the raw link init starts it with `SYS_CELL_REPLICATOR`. Its boot
   endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
-  RECV), SYSTEM (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
+  RECV), INSTANCE (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
   cell with the cell's index, its binary path and its end of a Channel to
   that cell (section 5), at boot and at every later `CELL_START`; EXITED
   (5) when such a cell ends. The replicator never exits on its own; the
   run ends by HALT or when `sv` has nothing else, as with the gateway.
-- **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
+- **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
   6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
   the replicator opens the space by id, which `SPACE_OPEN` with no
@@ -291,7 +291,7 @@ frame give `KVTS_E_STATE`.
   the first the one K3 decision 10 did without for a plain program and
   needs now that the Channel is one of three things a system cell gets.
 - No new op: the snapshot is a flag of `SPACE_MAP`, the trees are found
-  with `INSPECT`, the batches ride a Memory object through a Channel.
+  with `INSTANCE_INSPECT`, the batches ride a Memory object through a Channel.
 
 ## 7) Programs
 
@@ -505,7 +505,7 @@ For the joint check, stage the packaged roles with the additional
 `storeowner=` fixture. Init gives the fixture both SEND ends in one empty
 bootstrap message, first for KVR selection and then for AP admission. The
 fixture creates its own private child on each disk. The raw-link
-`replicator=` keeps its peer port, SYSTEM inspection and general OWNER
+`replicator=` keeps its peer port, INSTANCE inspection and general OWNER
 fanout. These grants are exclusive to the raw topology.
 
 QUIC stays in slot 2 and AP in 6. Init places every AP-only role,

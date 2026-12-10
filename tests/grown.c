@@ -185,7 +185,7 @@ static int spawn_grow(void) {
     if (r <= 0 || s <= 0) {
         fail("a Channel for entry 1");
     }
-    int64_t cell = cell_spawn(1, NULL, 0, &s, 1);
+    int64_t cell = cell_fork(1, NULL, 0, &s, 1);
     if (cell <= 0) {
         fail("entry 1's spawn");
     }
@@ -193,7 +193,7 @@ static int spawn_grow(void) {
     int done = 0;
     for (;;) { /* its byte, then CLOSED when its SEND end went with it */
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done(); /* on its Cell handle, let go */
             continue;
         }

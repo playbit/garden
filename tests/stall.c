@@ -118,18 +118,18 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot->entry == 2) {
         committer(0);
     }
-    int64_t cell = cell_spawn(1, NULL, 0, NULL, 0);
+    int64_t cell = cell_fork(1, NULL, 0, NULL, 0);
     if (cell <= 0) {
-        fail("SPAWN of entry 1");
+        fail("CELL_FORK of entry 1");
     }
     settle();
     PROBE("beside commits with SYNC: ");
     if (cell_cap_drop(cell) != 0) {
         fail("the drop of entry 1");
     }
-    cell = cell_spawn(2, NULL, 0, NULL, 0);
+    cell = cell_fork(2, NULL, 0, NULL, 0);
     if (cell <= 0) {
-        fail("SPAWN of entry 2");
+        fail("CELL_FORK of entry 2");
     }
     settle();
     PROBE("beside commits without SYNC: ");

@@ -3,13 +3,13 @@
 [EL0 on the M5 Max](README.md#november-2026-mac-setups). Each benchmark boot
 used a disposable clone of the same store.
 
-## Named spawn through STARTED
+## Named spawn through CELL_READY
 
 `tests.spawnbench` alternates two entries of the same binary under the same
 name. Both open the child's table. The ordinary entry reads its own committed
 integer. The bound entry also reads the parent's committed integer from a
 one-block table. Both return 1. The parent times from just before spawn
-through STARTED, receives the result and waits for the channel to close
+through CELL_READY, receives the result and waits for the channel to close
 before the next spawn. The benchmark discards one warm-up pair and reports
 the mean of the next 20 pairs per boot.
 

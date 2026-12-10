@@ -1,10 +1,10 @@
 -- tests.startfail: a spawn waits for its cell's start, and fails when the
--- cell ended there (lang.md 4, "Actors"). First spawns whose STARTED is
+-- cell ended there (lang.md 4, "Actors"). First spawns whose READY is
 -- behind messages the spawner has no room for yet: a reader spawned with
 -- sixteen values of 1,000 bytes already queued on its channel, which come
 -- unasked and fill its stash, spawns twenty cells of its own, one after
--- another, before it reads them, so that it must read each one's STARTED
--- from behind them, and each STARTED and ENDED it reads so leaves the
+-- another, before it reads them, so that it must read each one's READY
+-- from behind them, and each READY and ENDED it reads so leaves the
 -- queue the room it took; then it reads all sixteen. Then a start that
 -- fails. Every cell runs the globals' initializers before its entry, and
 -- what a spawned cell makes is charged to its spawner's share of memory,

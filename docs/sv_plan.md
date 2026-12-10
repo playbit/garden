@@ -268,7 +268,7 @@ below is priced in.
 
 **B1. Starter-supplied data (implemented).** Init chooses the heap,
 default store and descendant key on the boot, cache and recovery paths.
-It opens the two data labels with its System handle and passes Space
+It opens the two data labels with its Instance handle and passes Space
 handles to `CELL_START`. A label controls what the inspector displays.
 The granted Spaces determine what data the child can access.
 
@@ -278,10 +278,10 @@ sequenceDiagram
     participant S as sv
     participant C as new cell
     I->>I: Choose data labels and derive spawn key
-    I->>S: SPACE_OPEN with System, heap label, HEAP
+    I->>S: SPACE_OPEN with Instance, heap label, HEAP
     S->>S: Derive ID with the heap salt
     S-->>I: Heap handle
-    I->>S: SPACE_OPEN with System, store label, DEFAULT_STORE
+    I->>S: SPACE_OPEN with Instance, store label, DEFAULT_STORE
     S->>S: Derive ID with the store salt
     S-->>I: Store handle
     I->>S: CELL_START with both Space handles, struct size and optional blob Memory
@@ -296,7 +296,7 @@ checks the target slot’s budget. A successful start transfers the memory
 charge to that slot and grants the child READ. The image's blob catalog is
 the exception: any READ handle to it serves and no slot is charged. Failed starts preserve the grants. Bare development runs still use bootstrap selection.
 Same-binary and program spawns resolve their heap and named table locally.
-The [G root milestone](source_plan.md#g4-the-root-function-in-the-language) can reuse init's common start path. [Start and spawn contract](mailbox.md#6-spawn-and-the-cell-object) · [ABI](../cell/sys.h)
+The [G root milestone](source_plan.md#g4-the-root-function-in-the-language) can reuse init's common start path. [Start and spawn contract](mailbox.md#6-cell_fork-and-the-cell-object) · [ABI](../cell/sys.h)
 
 For a one-writer start, count WRITE holders of the actual default store,
 excluding the incoming grant and the replicator's holdings. A queued WRITE
@@ -319,7 +319,7 @@ session's rights. The proposed split leaves the port in the supervisor.
 [Clipboard authority and protocol](clipboard.md)
 
 **B3. Test facilities.** The frame dump (`png.c` and the hashes in
-`display.c`) can be a cell that reads frames through `INSPECT`, which
+`display.c`) can be a cell that reads frames through `INSTANCE_INSPECT`, which
 `inspect_display` already serves. The input script needs a timer in a
 cell. The UDP Channel's deadline is one caller of such a thing and the
 script would be the second, so a general one-shot deadline on a Channel
@@ -420,8 +420,8 @@ functions.
 
 `apps/init.c` holds the root capabilities and chooses each cell's data
 grants. G programs can spawn children. Porting init also requires a G
-interface for its System capability, including `CELL_START`, `CELL_STOP`,
-`HALT` and `INSPECT`. Once C1 covers init, the first proof target is
+interface for its Instance capability, including `CELL_START`, `CELL_STOP`,
+`INSTANCE_HALT` and `INSTANCE_INSPECT`. Once C1 covers init, the first proof target is
 its grant policy. Reopening a data label must return the same spaces,
 and distinct labels must receive distinct spaces.
 

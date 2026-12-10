@@ -254,9 +254,16 @@ graph as it is: nothing deletes a ref yet.
 
 An **agent** is whatever answers a thread. The conversation is data in
 Garden, in Home's store, in a form no agent's maker owns: who wrote a
-message, its text, and what was done as Garden operations. Garden
-builds no model loop of its own: an agent runs outside it and reaches
-the threads as it reaches everything else, through the agent port.
+message, its text, and what was done as Garden operations. An agent
+outside Garden reaches the threads as it reaches everything else,
+through the agent port. With the `llm=` role on the line Home answers
+its threads itself: a coroutine for each waiting thread asks the G
+model of the llm cell, puts the G it gets into the thread's session,
+checks and repairs it, commits it and answers as "G model"
+(`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
+messages there are when it starts. One written meanwhile starts the next
+turn, and a turn that failed is not tried again until the person writes.
+The agent outside then sees no thread waiting, until the llm cell ends.
 
 ```mermaid
 sequenceDiagram
@@ -570,6 +577,22 @@ in the mean on the memory Display at 60 frames a second
 A motion costs the same while it runs.
 [The gallery's Effects page](../src/sys/ui_gallery.g)
 
+**Glass.** A box with a `backdrop` is filled with what the display
+shows under it, blurred by that many units, 64 at most (docs/m4.md 4).
+The box's `color` is over the blur as a tint and its border over that.
+Its corners, its clip and its `fade` are what they are for any box.
+The compositor makes the picture at every frame it draws, so what
+scrolls or moves under the box is blurred as it goes, and the program
+describes the box once. Home has no such box: the gallery's page is
+the field's caller.
+**Debt:** the blur is the description's at once and moves by no curve.
+A box that fades with glass in it shows each thing in it less by the
+fade, so things in it that overlap show through each other meanwhile.
+A display draws 8 such boxes, of all the programs it shows, the first
+drawn first. A frame with one costs the GPU more
+([measured](measurements/ui-backdrop.md)).
+[The gallery's Backdrop page](../src/sys/ui_gallery.g)
+
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
 description gives it by that curve (cell/scene.h, "Motion"), and takes
@@ -652,7 +675,7 @@ hint, and a window taken from a Channel the program was handed
 (`std.ui.givekeys`, `std.ui.takekeys`), as when it starts an app, so that a game
 has the keys without a click.
 
-**Scene nodes.** A box with a colour or a border is a BOX, its corners
+**Scene nodes.** A box with a colour, a border or a `backdrop` is a BOX, its corners
 `radius` round; a box that clips or scrolls is a GROUP holding its
 content, which it clips at those corners, an emoji at its edge alone;
 a box with a `fade` is a
@@ -996,8 +1019,9 @@ and it is in one place, init's start of the home.
 A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
-then a clipboard channel, an account channel and the vault's control
-channel for each configured service.
+then a clipboard channel, an account channel, the vault's control
+channel and the [llm cell's](llm_plan.md) channel for each configured
+service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -1131,7 +1155,7 @@ shows what the system answers and leaves the rest out:
 | a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
 
 Further design work includes Data's pages,
-an agent inside Garden and
+the choice of agent per thread and
 Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
@@ -1184,7 +1208,7 @@ answers the threads and runs what Run asks for.
    shows that same value before confirmation and beside each installed pin.
 7. Home reaches the system through the gateway, by a Channel from init.
 8. All text is Inter outlines, shaped in the program at the design's one size.
-9. The conversation is Garden's data and an existing harness answers
-   it.
+9. The conversation is Garden's data. An existing harness answers it,
+   or with `llm=` the G model in Garden.
 10. Home describes its window by calls each time it changes, and the
     kit reconciles the changes.

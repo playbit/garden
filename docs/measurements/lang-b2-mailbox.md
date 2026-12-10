@@ -1,4 +1,4 @@
-# 2026-11-09, lang B2, mailbox Channels and SPAWN
+# 2026-11-09, lang B2, mailbox Channels and CELL_FORK
 
 docs/mailbox.md 10, the numbers the note asks for before and after the
 ABI change. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
@@ -25,7 +25,7 @@ boots ran on a quieter machine than the after ones.
 | the clicker, exits | C 532 and `.g` 530 (A6e) | C 532 and once 677, `.g` 532 three times and once 677: the WAITs a boot needs, one per frame whose FRAME was not there already, vary between boots, in C as in the language |
 | `apps/rects` alone, frames 1 to 3 | `a595d1d4f6dd2afa` | `a595d1d4f6dd2afa`, on `main`'s build and this one in the A/B |
 | `apps/slide`, frames 121 and 122 | `73e2fa96e5793556` | `73e2fa96e5793556` |
-| `apps/spawn`: from the parent's `SPAWN` to the child's first instruction, `CLOCK` on both sides | | 3,538 to 3,892 µs over six, booted; 4,248 and 5,504 µs loaded through the gateway |
+| `apps/spawn`: from the parent's `CELL_FORK` to the child's first instruction, `CLOCK` on both sides | | 3,538 to 3,892 µs over six, booted; 4,248 and 5,504 µs loaded through the gateway |
 | `apps/channel`, exits | 29 | 242: the test is eight times the test it was, 129 of the doorbells the pending bound's drain |
 | `apps/spawn` after the review's fixes: the drop into a child asleep in WAIT, then an exit holding another's handle | | a `stopped` line for the child after the drop and another after the parent's exit line, then `all cells exited`, three boots the same (the slot's index in the line is the first free one, 1 on every boot so far, not a property of the test); before the fix of `sv_cell_stop` the same run ended as a false deadlock |
 

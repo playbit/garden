@@ -227,11 +227,11 @@ static void verify(uint8_t* p, int backwards, const char* what, uint64_t what_si
 #define VERIFY(p, backwards, s) verify(p, backwards, s, sizeof s - 1)
 
 /* The next event that is not a COMMITTED, which the commits without SYNC
- * send, nor the second cell's STARTED or ENDED, on its Cell handle. */
+ * send, nor the second cell's READY or ENDED, on its Cell handle. */
 static const struct sys_event* next_event(void) {
     for (;;) { /* Bound: the commits made, each one COMMITTED at most, and two more */
         const struct sys_event* e = cell_event_wait();
-        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_STARTED
+        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_READY
             && e->kind != SYS_EVENT_ENDED)
         {
             return e;
@@ -405,7 +405,7 @@ void cell_main(const struct sys_boot_info* boot) {
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
         &s);
     EXPECT(r > 0 && s > 0, "a Channel for the second cell");
-    int64_t child = cell_spawn(1, NULL, 0, &s, 1);
+    int64_t child = cell_fork(1, NULL, 0, &s, 1);
     EXPECT(child > 0, "the second cell starts beside the 640 mapped blocks");
     EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)r, 1, 0, 0, 0, 0) == 1, "a credit");
     const struct sys_event* e = next_event();
@@ -417,7 +417,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("evict: a second cell started beside them, and wrote, committed and read back 16 blocks\n");
     VERIFY(p, 0, "start to end again");
     EXPECT(cell_space_close(h) == 0, "the space closes");
-    int64_t reader_cell = cell_spawn(2, id, sizeof id, NULL, 0);
+    int64_t reader_cell = cell_fork(2, id, sizeof id, NULL, 0);
     EXPECT(reader_cell > 0, "the reader starts");
     probe();
     EXPECT(cell_cap_drop(reader_cell) == 0, "the reader ends");

@@ -81,7 +81,9 @@ bitmaps, extent free counts and flush workspace. On reopen, an authenticated
 superblock supplies P, including on a larger physical device. Old supervisors
 formatted only the first 64 GiB of a larger disk. Its original trailing
 superblock pair remains a recovery location. The Makefile and `garden`
-create 16 GiB images by default.
+create 16 GiB images by default; `garden boot store=<GiB>` creates a named
+instance's image of another size (docs/m6.md 7). A formatted store does
+not grow, so a larger one is a new image.
 
 | pages | what |
 |---|---|
@@ -2340,10 +2342,11 @@ digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 hashes are 435 bytes. An AP desktop additionally names `quic=` and
 `gardenap=` together, with `source=` present. The QUIC provider occupies the
 replicator slot and Garden AP takes slot 6. The optional `clipboard=`
-role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8. Other roots may name the vault for ordinary programs. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
+role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8. Other roots may name the vault for ordinary programs. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both. An optional `llm=` names the [llm cell](llm_plan.md), which needs `fs=` and `gpu=`, and takes the free slot after every other role.
 An AP root may also name `replicator=` to run an ordinary KVR cell on AP. It takes the lowest free slot after the filesystem roles. The optional `storeowner=` fixture takes the next free slot and requires both AP and KVR. The raw-link replicator keeps its peer port and slot 2. [Selected-store boot](kvr.md#booting-the-packaged-pair)
 
-An AP root built for Mac console port 6 needs the runner from that build,
+An AP root built when Mac console port 6 carried the account profile needs
+the runner from that build,
 including when selected as `good` or by `system=`. The stored root runs its
 own supervisor and init. To update a named development disk, boot that
 same disk with the new binaries on the command line, stage the new AP root,

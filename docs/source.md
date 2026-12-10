@@ -852,7 +852,7 @@ sequenceDiagram
   message per root capability in the shape the compositor and the
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
-  the System with READ and WRITE, the agent port's Channel, the peer
+  the Instance with READ and WRITE, the agent port's Channel, the peer
   port's, the build port's, with `gpu=` the GPU port's and the GPU
   ring, a Memory object (docs/m7.md 3), and the boot space with READ
   and WRITE (section 9), which is the authority over what the next boot
@@ -899,7 +899,7 @@ sequenceDiagram
   its capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
-  in place of calling `sv` itself with the System's WRITE: only init
+  in place of calling `sv` itself with the Instance's WRITE: only init
   can wire what it starts. `fork=`, `snapshot=` and `discard=` stay
   `sv`'s, for the bare form, and are refused beside an init until a run
   needs both; a load's development start is the gateway's `discard`.
@@ -911,7 +911,7 @@ sequenceDiagram
   is told: the replicator's exclusion (docs/kvr.md decision 6,
   `sv/space.c`) is about one cell writing other cells' stores, which no
   capability expresses yet, so init names that cell with the flag.
-- **Exits** reach init, which holds the System, and init tells whoever
+- **Exits** reach init, which holds the Instance, and init tells whoever
   it wired to hear them: the compositor that a client is gone, the
   gateway and the replicator that a cell exited. An `EXITED` that init's
   boot queue has no room for is owed, and the cell's slot kept, until
@@ -1067,7 +1067,7 @@ sequenceDiagram
   counted as failed until someone boots again. When the instance came
   up from good instead, the activation failed and `garden` says so.
 - **Activating a root** is init writing it to current and asking `sv`
-  to restart: `SYS_OP_HALT` gains a restart, on which `sv` ends every
+  to restart: `SYS_OP_INSTANCE_HALT` gains a restart, on which `sv` ends every
   cell, flushes the store and executes itself, which boots as above.
   Cells come back from their committed heaps and stores. One mechanism
   serves a new root, a new `sv` and the way back. A restart gives the
@@ -1376,7 +1376,7 @@ flowchart LR
     B --> C["Supervisor program catalog"]
     P --> I["Init resolves P at the active toolchain"]
     I -->|Verified publication| C
-    P --> S["SPAWN_PROG resolves the code hash"]
+    P --> S["CELL_SPAWN resolves the code hash"]
     C --> S
     S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]
     V --> K["Child main with endpoint and committed snapshot"]
@@ -1505,7 +1505,7 @@ Open:
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
-- A cell made by `SPAWN` under a replicator gets no owner Channel since
+- A cell made by `CELL_FORK` under a replicator gets no owner Channel since
   init, which never hears of a spawn. An unnamed one's store is its
   binary's, filled through its parent's while the parent lives; a named
   one's is its table, which its parent never holds, so the replicator

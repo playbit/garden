@@ -1,5 +1,5 @@
 /* cell/init.h: the records on the Channel between the gateway and init
- * (docs/source.md 8, 9): what the gateway asks of the System's holder of
+ * (docs/source.md 8, 9): what the gateway asks of the Instance's holder of
  * WRITE and of the binary cache for the agent, and init's answers. A
  * request is a struct init_request in one message; every request but HALT
  * gets one struct init_reply; a HALT ends the run. Both ends are ours;
@@ -23,10 +23,11 @@
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
  * source=, gpu=, home=, clipboard=, quic=, gardenap=, vault=, fs=,
- * fsclient= and storeowner=, each at most once. A root requires a gateway.
- * The AP requires source, QUIC and the vault. A replicator beside AP uses
- * a free slot and can have a fixture storeowner. A raw replicator uses
- * slot 2. A filesystem client requires the filesystem. The line fits
+ * fsclient=, storeowner= and llm=, each at most once. A root requires a
+ * gateway. The AP requires source, QUIC and the vault. A replicator beside
+ * AP uses a free slot and can have a fixture storeowner. A raw replicator
+ * uses slot 2. A filesystem client requires the filesystem. The llm cell
+ * requires the filesystem and the GPU and takes the free slot after those. The line fits
  * below SYS_BOOT_LINE_MAX bytes (docs/store.md,
  * "The boot space").
  *
@@ -35,8 +36,8 @@
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
  * second message on the home's boot endpoint. The first carries display-owner
  * control or the remote compositor Channel. Init then sends the clipboard
- * Channel if configured, followed by the account Channel and the vault's
- * control Channel if configured.
+ * Channel if configured, followed by the account Channel, the vault's
+ * control Channel and the llm cell's Channel if configured.
  * It queues these grants before starting Home (apps/init.c, make_home_boot). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H

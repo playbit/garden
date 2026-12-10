@@ -21,7 +21,7 @@ static void expect_exit(int64_t child, int64_t code) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         check(e->endpoint == (uint64_t)child);
-        if (e->kind == SYS_EVENT_STARTED) {
+        if (e->kind == SYS_EVENT_READY) {
             cell_event_done();
             continue;
         }
@@ -29,7 +29,7 @@ static void expect_exit(int64_t child, int64_t code) {
         struct sys_ended end;
         memcpy(&end, e->payload, sizeof end);
         cell_event_done();
-        check(end.code == code && (end.flags & SYS_ENDED_STARTED));
+        check(end.code == code && (end.flags & SYS_ENDED_READY));
         check(cell_cap_drop(child) == 0);
         return;
     }
@@ -37,7 +37,7 @@ static void expect_exit(int64_t child, int64_t code) {
 
 static void run_child(uint64_t entry) {
     expect_exit(
-        cell_spawn(entry, NULL, 0, NULL, 0),
+        cell_fork(entry, NULL, 0, NULL, 0),
         entry == 4 || entry == 7 || entry == 8 ? 0 : SYS_EXIT_FAULTED);
 }
 
@@ -67,7 +67,7 @@ static void send_to_invalid_receiver(void) {
             1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &recv);
     check(ready != NULL && send > 0);
     int64_t caps[] = { mem, recv };
-    int64_t child = cell_spawn(6, NULL, 0, caps, 2);
+    int64_t child = cell_fork(6, NULL, 0, caps, 2);
     check(child > 0);
     uint64_t until = cell_ticks() + 2 * cell_ticks_per_second();
     while (!__atomic_load_n(ready, __ATOMIC_ACQUIRE)) {
@@ -135,10 +135,10 @@ void cell_main(const struct sys_boot_info* boot) {
     check(go != NULL && changed != NULL && recv > 0);
     int64_t caps[] = { cell_cap_clone(command, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE), status, send };
     cell_msg_recv(recv, 1);
-    int64_t waiting = cell_spawn(1, NULL, 0, caps, 3);
+    int64_t waiting = cell_fork(1, NULL, 0, caps, 3);
     check(waiting > 0);
     const struct sys_event* e = cell_event_wait();
-    if (e->kind == SYS_EVENT_STARTED && e->endpoint == (uint64_t)waiting) {
+    if (e->kind == SYS_EVENT_READY && e->endpoint == (uint64_t)waiting) {
         cell_event_done();
         e = cell_event_wait();
     }

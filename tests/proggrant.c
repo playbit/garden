@@ -1,4 +1,4 @@
-/* Raw SPAWN_PROG rights and durable ownership. Run this fixture as both
+/* Raw CELL_SPAWN rights and durable ownership. Run this fixture as both
  * the caller and an operator-enrolled target. */
 #include "cell/cell.h"
 #include <stdbool.h>
@@ -19,7 +19,7 @@ static void space_id(int64_t handle, uint64_t block, uint64_t id[2]) {
 }
 
 static int64_t spawn(int64_t endpoint, uint64_t rights) {
-    return hcall(SYS_OP_SPAWN_PROG, (uintptr_t)&target.key, 0, 0, endpoint, rights, 0);
+    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, endpoint, rights, 0);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -71,7 +71,7 @@ void cell_main(const struct sys_boot_info* boot) {
             struct sys_ended ended;
             cell_assert(e->endpoint == (uint64_t)child && e->size == sizeof ended);
             memcpy(&ended, e->payload, sizeof ended);
-            cell_assert(ended.code == 0 && ended.flags == SYS_ENDED_STARTED);
+            cell_assert(ended.code == 0 && ended.flags == SYS_ENDED_READY);
             finished = true;
         }
         cell_event_done();

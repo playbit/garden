@@ -2,21 +2,21 @@
  * SYS_CELL_RAM_SIZE; docs/m6.md 5, "How many cells"). A cell's .bss is
  * promised to the machine's room and charged to its slot's share at its
  * start, and every block of its data stacks' pool past that at its first
- * touch; a start the share or the room cannot hold is a SPAWN's
+ * touch; a start the share or the room cannot hold is a CELL_FORK's
  * SYS_E_FULL, and a block they cannot hold is handed back to the cell,
  * which ends with its stack's line and its fault record, the run going on.
  *
  * The root first makes 32 MiB of Memory objects and touches none: sv
  * promises them. Then it spawns cells of entry 1, each heard before the
- * next, whose .bss of 10 MiB is promised at their SPAWN and of which they
- * touch 6, until a SPAWN is refused. Then it grows data stack 0 by 48 MiB,
+ * next, whose .bss of 10 MiB is promised at their CELL_FORK and of which they
+ * touch 6, until a CELL_FORK is refused. Then it grows data stack 0 by 48 MiB,
  * saying each megabyte, and exits when it has them all. With the binary
  * four times a root's share is spent on its objects and its cells, and
  * its stack has what is left. Each MiB mapped needs 4 MiB of the share
  * for alias metadata plus any additional blocks its backing pool needs.
  * The root, its objects and its cells are one share, an eighth of what
  * the machine held at startup (sv's "cells" line). Four of this binary on a line are
- * four shares, half the machine's room, so each SPAWN refused and each
+ * four shares, half the machine's room, so each CELL_FORK refused and each
  * root's stack ended is refused for its share. Eight of them are more
  * shares than the room holds beside their 256 MiB of objects, so the
  * later refusals are the room's.
@@ -112,14 +112,14 @@ void cell_main(const struct sys_boot_info* boot) {
         if (clone <= 0) {
             fail("a SEND clone for a leaf");
         }
-        int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
+        int64_t cell = cell_fork(1, NULL, 0, &clone, 1);
         if (cell < 0) {
             refusal = cell;
             break;
         }
         const struct sys_event* e = cell_event_wait();
-        /* A leaf's STARTED and ENDED, on its Cell handle, let go. */
-        while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        /* A leaf's READY and ENDED, on its Cell handle, let go. */
+        while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done();
             e = cell_event_wait();
         }
@@ -131,7 +131,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY("swell: ");
     put_u64(cells);
-    SAY(" cells beside the root, the next SPAWN ");
+    SAY(" cells beside the root, the next CELL_FORK ");
     if (refusal == SYS_E_FULL) {
         SAY("SYS_E_FULL\n");
     } else {

@@ -1,0 +1,102 @@
+-- tests.llmask: the llm cell answering asks itself (docs/llm_plan.md 4,
+-- step 11), from a client in Home's place. With home= on the line init
+-- gives this program Home's grants, the llm cell's Channel among them. It
+-- sends three asks at once, which the cell answers in turn: a short one
+-- of Home's kind, a long one past position 2,050 whose message is more
+-- than a Text record holds, and the short one again with max_tokens 8,
+-- whose id is the largest a client may choose (LAST).
+-- Once they are answered it asks twice more, each ask asked again (again).
+-- Each answer's pieces are printed as they come, between braces, then
+-- its Done: its status, the counts and the times. tools/qwen4/serve.py
+-- gives the same text, counts and finish for the same conversations, at
+-- the same max_tokens, thinking off.
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
+--   _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
+-- run: llmask: ask <id>: {<the answer's text>}
+-- run: llmask: ask <id>: done <status>, <n> tokens read in <ms> ms, <n> written in <ms> ms, <tok/s> a second<, why>
+-- run: llmask: ok
+
+const SYSTEM str = "You write G, the language of the Garden operating system. Reply with one code block holding only the complete definition asked for. Names may be written in full."
+const SHORT str = "In namespace demo.math, add a function clamp that limits x to the range lo to hi, using the functions larger and smaller of the namespace."
+
+-- The third ask's id: any u32 is a client's to choose.
+const LAST u32 = 0xffffffff
+
+-- The long ask's lines: LINES of them, numbered, then its question.
+const LINES int = 110
+
+const LINE str = ": the gpu cell relays each client's frames to vzrun, which runs them on Dawn.\n"
+const QUESTION str = "Add a function lines that counts the lines of the notes above in a str."
+
+fn main = {
+  use std.llm
+  let _, boot = endpoint std.gateway.Boot
+  var first = try recv boot
+  var second = try recv boot
+  let out, inbox = channel std.scene.Msg
+  var h = std.gateway.Home { out = out, inbox = inbox }
+  if !std.gateway.optionalgrants boot (ref h) then fail "a grant of Home's that is none"
+  let link = if let l = h.llm then l else return fail "no Channel to the llm cell: llm= on the line"
+  var c = llm.Client { out = clone link.out }
+  if !llm.ask (ref c) 1 64 || !llm.text (ref c) 1 llm.System SYSTEM || !llm.text (ref c) 1 llm.User SHORT || !llm.complete (ref c) 1 then fail "the first ask"
+  var long = buffer byte
+  for b in "Here are notes on the GPU:\n\n" { push long b }
+  for k in 0..LINES {
+    push long (digit (k / 100))
+    push long (digit (k / 10 % 10))
+    push long (digit (k % 10))
+    for b in LINE { push long b }
+  }
+  push long 10
+  for b in QUESTION { push long b }
+  if !llm.ask (ref c) 2 64 || !llm.text (ref c) 2 llm.System SYSTEM || !llm.text (ref c) 2 llm.User long[0..long.len] || !llm.complete (ref c) 2 then fail "the second ask"
+  if !llm.ask (ref c) LAST 8 || !llm.text (ref c) LAST llm.System SYSTEM || !llm.text (ref c) LAST llm.User SHORT || !llm.complete (ref c) LAST then fail "the third ask"
+  print "llmask: three asks sent; the long one's message is " long.len " bytes\n"
+  var done = 0
+  var wrong = 0
+  var open = false
+  var dones = arr 6 int
+  for m in link.inbox {
+    let r = if let x = llm.header m then x else return fail "a record that is none"
+    if r.kind == u32 llm.Piece then {
+      if !open then print "llmask: ask " r.id ": {"
+      open = true
+      print (llm.payload m)
+    } else if r.kind == u32 llm.Done then {
+      if open then print "}\n"
+      open = false
+      let d = if let x = llm.done m then x else return fail "a Done that is none"
+      print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 (d.tokens - 1) * 1000000 / (d.answerus + 1)) " a second"
+      if (llm.why m).len > 0 then print ", " (llm.why m)
+      print "\n"
+      let k = if r.id == LAST then 3 else int r.id
+      let want = if k >= 3 then llm.Length else llm.Stop
+      if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1
+      if k > 0 && k <= 5 then dones[k] = dones[k] + 1
+      done = done + 1
+      if done == 3 then again (ref c)
+      if done == 5 then break
+    }
+  }
+  if wrong != 0 then fail "an answer of another status or length"
+  for k in 1..6 { if dones[k] != 1 then fail "an ask answered other than once" }
+  print "llmask: ok\n"
+  drop first
+  drop second
+}
+
+-- Asks 4 and 5, each of the short one at max_tokens 8, and each asked
+-- again: 4 before its Go, which forgets the first, and 5 after it, which
+-- ends the first without its Done. Each is answered once.
+fn again c ref std.llm.Client = {
+  use std.llm
+  if !llm.ask c 4 8 || !llm.text c 4 llm.System SYSTEM || !llm.ask c 4 8 || !llm.text c 4 llm.System SYSTEM || !llm.text c 4 llm.User SHORT || !llm.complete c 4 then fail "the fourth ask"
+  if !llm.ask c 5 8 || !llm.text c 5 llm.System SYSTEM || !llm.text c 5 llm.User SHORT || !llm.complete c 5 then fail "the fifth ask"
+  if !llm.ask c 5 8 || !llm.text c 5 llm.System SYSTEM || !llm.text c 5 llm.User SHORT || !llm.complete c 5 then fail "the fifth ask again"
+  print "llmask: asks 4 and 5 sent, each asked again\n"
+}
+
+fn fail why str = {
+  print "llmask: FAILED: " why "\n"
+  exit 1
+}

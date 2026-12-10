@@ -3,10 +3,10 @@
  * of headers, each written by this cell into its own heap, then a child
  * of this binary is spawned onto it: it shares the heap, and the runtime
  * checks and completes the header before the child's cell_main. The parent
- * learns what became of the child on the child's Cell handle: STARTED when
+ * learns what became of the child on the child's Cell handle: READY when
  * its start accepted the header and its cell_main is next, and ENDED, with
- * its exit code and whether it had rung STARTED, when it is gone, however
- * it went (cell/sys.h, SYS_EVENT_STARTED). The parent then reads the
+ * its exit code and whether it had rung CELL_READY, when it is gone, however
+ * it went (cell/sys.h, SYS_EVENT_READY). The parent then reads the
  * header back. A header that is a heap's, whole or still being written,
  * must be completed and the child run and exit 0; one that is not must be
  * as it was written and the child not run, ended by the runtime's
@@ -106,17 +106,17 @@ static void child(uint64_t entry) {
 }
 
 /* Spawns a child of that entry onto the heap as it is and reads its
- * events until it is gone: STARTED if it ran, then ENDED, or one ENDED
- * that says it had rung STARTED. Returns 1 when its cell_main ran, with
+ * events until it is gone: READY if it ran, then ENDED, or one ENDED
+ * that says it had rung CELL_READY. Returns 1 when its cell_main ran, with
  * its exit code at *code. */
 static int spawn(uint64_t entry, int64_t* code) {
-    int64_t cell = cell_spawn(entry, NULL, 0, NULL, 0);
+    int64_t cell = cell_fork(entry, NULL, 0, NULL, 0);
     cell_assert(cell > 0);
     int ran = 0;
-    for (;;) { /* STARTED if the child ran, then its ENDED */
+    for (;;) { /* READY if the child ran, then its ENDED */
         const struct sys_event* e = cell_event_wait();
         cell_assert(e->endpoint == (uint64_t)cell);
-        if (e->kind == SYS_EVENT_STARTED) {
+        if (e->kind == SYS_EVENT_READY) {
             ran = 1;
             cell_event_done();
             continue;
@@ -125,7 +125,7 @@ static int spawn(uint64_t entry, int64_t* code) {
         struct sys_ended end;
         memcpy(&end, e->payload, sizeof end);
         cell_event_done();
-        ran |= (end.flags & SYS_ENDED_STARTED) != 0;
+        ran |= (end.flags & SYS_ENDED_READY) != 0;
         *code = end.code;
         break;
     }

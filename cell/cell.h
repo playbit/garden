@@ -6,6 +6,7 @@
 #ifndef CELL_H
 #define CELL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/scene.h"
@@ -71,14 +72,19 @@ const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
  * bytes and their length, read-only and mapped until the cell ends, found
  * through assets, the Memory sv gave the cell at its start (struct
  * sys_boot_info): the image's catalog, or a blob table whose objects the
- * cell opens, a store record's Space mapped with no copy (cell_record_map).
- * The cell exits with the error when a slot cannot be mapped. */
+ * cell opens. A slot the table places in a store record is NULL here, and
+ * cell_blob_map maps it when the program first uses it, the record's Space
+ * with no copy (cell_record_map): its extents are objects of the cell's
+ * slot (cell/sys.h, SYS_ASSETS_MAX), which a cell that does not use it
+ * does not pay. The cell exits with the error when a slot cannot be
+ * mapped. */
 void cell_blobs(
     uint64_t                     assets,
     const struct sys_asset_slot* slots,
     uint32_t                     count,
     const uint8_t**              bytes,
     uint64_t*                    length);
+void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length);
 
 /* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message
@@ -108,7 +114,10 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * cell_cap_clone: a second handle to the same object with rights, a
  * subset allowed by the object kind. Requires DUPLICATE. cell_cap_drop: retires
  * the handle, its mappings with it; the last SEND or RECV on an endpoint
- * closes its direction, and a Cell's drop ends the cell. */
+ * closes its direction, and a Cell's drop ends the cell. A negative handle,
+ * which an event carries in place of a capability sv refused the cell
+ * (cell/sys.h, SYS_EVENT_MESSAGE), is none: its drop is 0, so that code
+ * dropping a message's capabilities needs no case for it. */
 int64_t cell_channel_create(uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1);
 int64_t cell_msg_send_attached(
     int64_t                      endpoint,
@@ -117,7 +126,7 @@ int64_t cell_msg_send_attached(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags);
-int64_t cell_spawn_attached(
+int64_t cell_fork_attached(
     uint64_t                     entry,
     const void*                  payload,
     uint64_t                     size,
@@ -160,13 +169,13 @@ int64_t cell_msg_send_pull_wait(
     int64_t                      pull);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
-/* SPAWN (docs/mailbox.md 6): a cell from this binary running cell_main
+/* CELL_FORK (docs/mailbox.md 6): a cell from this binary running cell_main
  * with boot->entry = entry, the payload and the handles its first message,
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
-int64_t cell_spawn(
+int64_t cell_fork(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
 /* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,
- * index 0, or with the System handle the cell of that index, paused (how
+ * index 0, or with the Instance handle the cell of that index, paused (how
  * SYS_PAUSE) or resumed (SYS_RESUME): 0, 1 when it was so already, or an
  * error. */
 int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
@@ -258,11 +267,43 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count);
 int64_t  cell_space_map_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 void cell_space_unmap(int64_t handle);
-/* count slots at va, of a run reserved for the handle from and with no
- * block in them, are the handle to's from here on: one run for a record
- * whose extents are spaces of their own, side by side (cell/record.c,
- * cell_record_map). */
-void cell_space_hand(uint64_t va, uint64_t count, int64_t from, int64_t to);
+/* 64 extents of 16 MiB are a GiB mapped at once, the least block pool
+ * (cell/sys.h, SYS_BLOCK_POOL_LEAST): a body the pool holds whole is read
+ * again with no load. They are half the objects of a slot
+ * (SYS_OBJECTS_SHARE) and a quarter of a cell's windows. */
+#define CELL_EXTENTS_OPEN_MAX 64
+/* A program's blob slots (SYS_ASSETS_MAX, 60) and as many bodies again
+ * that it maps through sys.fs, with a few to spare. */
+#define CELL_EXTENT_RUNS_MAX 128
+/* A body kept as count spaces side by side, each of each blocks and the
+ * body blocks long in all, the last space's blocks past it left out: a
+ * run of addresses in the extent range (cell/sys.h, SYS_EXTENT_VA), at
+ * *va, that lasts until the cell ends. Nothing is opened or mapped here.
+ * A touch of an extent that is not open opens its space, whose id is the
+ * two words at ids[2 * i], under owner, and maps its blocks with owner's
+ * rights, in the fault handler. With CELL_EXTENTS_OPEN_MAX open, over
+ * every such body, the extent opened longest ago is closed first, and
+ * its blocks leave the block pool with their last window. So is it when
+ * sv has no object or window left for one more and two or more are open.
+ * So a body of any length takes at most that many objects, and that many
+ * times each windows.
+ * ids is read at every such touch and must be memory that never faults,
+ * cell RAM or a mapped Memory object, and stay. The id of a body of one
+ * space is copied. An extent sv will not open or map, or one that is not
+ * each blocks, ends the cell at the touch with a line that says which,
+ * then the fault record. 0, or SYS_E_FULL with CELL_EXTENT_RUNS_MAX
+ * bodies kept or no run of addresses left. */
+int64_t cell_space_extents(
+    int64_t         owner,
+    const uint64_t* ids,
+    uint64_t        count,
+    uint64_t        each,
+    uint64_t        blocks,
+    uint64_t*       va);
+/* The extent opened longest ago closed, as one more extent would close
+ * it: true, or false with none open. For an object a mapping needs beside
+ * its extents (cell/record.c, ids_kept), when the slot has none left. */
+bool cell_space_extent_shed(void);
 /* The same mapping at the committed revision (docs/kvr.md 2): read-only
  * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
  * the completion queue says when the space committed a newer one, which
@@ -335,7 +376,9 @@ int64_t    cell_store_prepared(
 int64_t cell_store_handle(void);
 /* A private, single-writer plain KV indexes immutable child spaces. An
  * empty key selects the unpublished stage for reads, or discards it at
- * finish. Read/hash return the record's logical length or an error. */
+ * finish. Read/hash return the record's logical length or an error. A
+ * negative mount handle, SYS_E_FULL where sv refused the cell the
+ * capability (cell/sys.h, SYS_EVENT_MESSAGE), is the mount's answer. */
 int64_t cell_record_mount(int64_t handle);
 int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t size);
 int64_t cell_record_edit_read(int64_t slot, int64_t off, uint8_t* dst, int64_t size);
@@ -361,16 +404,22 @@ int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags)
  * size, negative for an extent manifest; or a negative error. It is the
  * caller's to send. cell_record_map, in the cell that received it: the
  * record's bytes from byte 64 on (RECORD_PREFIX, where a blob's payload
- * starts) in one run of slots, read-only and live, so that sv loads a
- * block at its first touch and every cell that maps it shares the unit
+ * starts) at one run of addresses, read-only and live, so that sv loads
+ * a block at its first touch and every cell that maps it shares the unit
  * (cell/sys.h, SYS_OP_SPACE_MAP); their address at bytes, and how many
- * they are. The mapping lasts until the cell ends: the call takes the
- * capability, and holds an extent's beside it. SYS_E_FULL when the cell
- * has no run of slots that long or no object left for an extent,
+ * they are. A record in one Space is mapped in a run of slots here. One
+ * kept as extents has its run in the extent range, and each extent is
+ * opened at its first touch (cell_space_extents). The mapping lasts until
+ * the cell ends: the call takes the capability. SYS_E_FULL when the cell
+ * has no run of slots, or of the extent range, that long, or no object
+ * left for the extents' ids once it has closed every extent it had open,
  * SYS_E_BOUNDS for a size with no byte past the prefix, SYS_E_IO for a
- * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole, an
- * extent never written, and KV_E_FORMAT for a Space that is not the record
- * size says; the capability is dropped then, with nothing left mapped. */
+ * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole,
+ * an extent never written, and KV_E_FORMAT for a Space that is not the
+ * record size says; the capability is dropped then, with nothing left
+ * mapped. A negative space, SYS_E_FULL where sv refused the cell the
+ * capability for want of an object of its share (cell/sys.h,
+ * SYS_EVENT_MESSAGE), is the answer as it is. */
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
@@ -468,14 +517,14 @@ void* cell_pool_run(uint32_t pages);
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
 
-/* Where a cell's start ends (cell/sys.h, SYS_OP_STARTED). With
+/* Where a cell's start ends (cell/sys.h, SYS_OP_CELL_READY). With
  * cell_starts_itself 0, the runtime's weak definition, cell/start.S calls
- * cell_started once cell_init is done, before cell_main. A program whose
- * start goes on in its cell_main defines it 1 and calls cell_started
+ * cell_ready once cell_init is done, before cell_main. A program whose
+ * start goes on in its cell_main defines it 1 and calls cell_ready
  * itself before its entry runs: the C the compiler emits does, after its
  * persistent roots and its globals' initializers (lang/emit.c). */
 extern const uint32_t cell_starts_itself;
-void                  cell_started(void);
+void                  cell_ready(void);
 
 /* Entry and signal handling. The trusted launcher has already supplied the
  * native stack, initial mappings and the saved registers at fault entry. */
@@ -486,6 +535,7 @@ extern volatile _Bool cell_handling_fault;
 void                  cell_stack_init(void);
 int64_t               cell_stack_fault(uint64_t far);
 int64_t               cell_space_fault(uint64_t far, uint32_t write);
+int64_t               cell_extent_fault(uint64_t far, uint32_t write);
 
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);

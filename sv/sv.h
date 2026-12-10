@@ -90,7 +90,7 @@ bool table_live(const uint64_t table[2]);
  * slot from a catalog program at main with a supplied boot endpoint, or
  * from the parent's binary at a function with the payload and the capabilities as
  * its first message; without word (NULL), named by the parent's name and
- * the entry and on the binary's heap and store; with one, a word op_spawn
+ * the entry and on the binary's heap and store; with one, a word op_cell_fork
  * checked, named by the parent's name, "." and the word, on the binary's
  * heap and its table, a store whose id is chained from the parent's key
  * and the word (sv/space.c, space_table_id), its Space object charged to
@@ -136,7 +136,7 @@ void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
  * discarded none, and every slot is free. Nothing for any other endpoint,
  * and nothing while no exit is owed. Under the lock. */
 void sv_queue_left(uint32_t endpoint);
-/* HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
+/* INSTANCE_HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
  * reports, the flush, the power off; with again, the same and then the
  * restart: sv executes itself and boots the boot space (sv/boot.h). Under
  * the lock. */
@@ -235,7 +235,7 @@ static inline struct cell* sv_cell_slot(uint64_t i) {
 
 /* The share c's objects are charged to (cell/sys.h, SYS_MEMORY_SIZE_MAX): its
  * slot's, or for a spawned cell the slot's its spawner was charged to at
- * the SPAWN, which is fixed for the cell's life, whoever holds its Cell
+ * the CELL_FORK, which is fixed for the cell's life, whoever holds its Cell
  * capability by then. That slot may be free or run another cell by now:
  * the share is the slot's and stays. */
 static inline struct share* cell_share(struct cell* c) {

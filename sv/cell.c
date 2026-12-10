@@ -376,7 +376,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->client = 0;
     c->exit_count = 0;
     c->exit_code = 0;
-    c->started = false;
+    c->ready = false;
     c->unnamed = false; /* sv_cell_spawn marks an unnamed spawn */
     c->named = false;   /* and a named one */
     c->table[0] = 0;    /* sv_cell_spawn's for a named one */
@@ -384,7 +384,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->discard = false;              /* cell_set_discard */
     c->one_writer = false;           /* the start's, or the spawner's */
     c->cell_object = CELL_NO_OBJECT; /* sv_cell_spawn names it after this */
-    if (c->cell_tells != 0 || (c->display_writes | c->input_reads | c->system_writes) != 0) {
+    if (c->cell_tells != 0 || (c->display_writes | c->input_reads | c->instance_writes) != 0) {
         sv_die(
             "bug: a cell made in a slot whose last cell's table still counts Cell events or "
             "holders' slots");
@@ -1201,7 +1201,17 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    return cell_cap_give(c, k->object, (uint32_t)s->b);
+    /* A Space capability is one object of the cell's share (sv/cap.h, struct cap). */
+    if (kind == SYS_OBJ_SPACE && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+        return SYS_E_FULL;
+    }
+    int64_t h = cell_cap_give(c, k->object, (uint32_t)s->b);
+    if (h > 0 && kind == SYS_OBJ_SPACE
+        && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0)
+    {
+        sv_die("bug: a share with room for a capability had none");
+    }
+    return h;
 }
 
 /* A spawn's word (cell/sys.h, SYS_SPAWN_WORD_MAX), copied from the cell,
@@ -1296,7 +1306,7 @@ static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
     return sv_request_program(c, &key);
 }
 
-static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     uint64_t direction = s->e & ~(uint64_t)SYS_RIGHT_DELEGATE;
     if (direction != SYS_RIGHT_SEND && direction != SYS_RIGHT_RECV)
         return SYS_E_INVALID;
@@ -1354,13 +1364,13 @@ static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
     return handle;
 }
 
-/* SPAWN (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no System
+/* CELL_FORK (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no Instance
  * handle, an entry index, a Cell capability with WRITE and TRANSFER whose drop
  * ends the cell): a cell from this cell's binary with the entry a, its
  * first message the payload and the handles as MSG_SEND takes them, named
  * by the word at f when f is not 0; the handles leave this table for the
  * new cell's, and the Cell capability comes back. */
-static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     if (s->c > SYS_MSG_MAX) {
         return SYS_E_INVALID;
     }
@@ -1397,6 +1407,12 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    /* Paid for before the spawn's own objects are counted (spawn_room): the
+     * new cell holds the Space ones on this cell's share. */
+    uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
+    if (share_pay(cell_share(c), cost) < 0) {
+        sv_die("bug: a spawn's room in its share, counted by read_handles, was not");
+    }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
         c,
@@ -1408,6 +1424,7 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
         caps,
         (uint32_t)n);
     if (object < 0) {
+        share_repay(cell_share(c), cost);
         return object;
     }
     int64_t handle = spawn_handle(c, (uint32_t)object);
@@ -1666,15 +1683,24 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     if (o->size < p->asset_table)
         return SYS_E_BOUNDS;
     if (cell_asset_charged((uint32_t)asset)) {
+        /* The table and the objects bound to it are the catalog owner's for
+         * the boot: from no share, as while it was written, or from the
+         * slot of a cell started with it that has ended. */
         struct share* target = cell_share(c);
-        if (o->owner != c->charged
-            && (target->objects >= SYS_OBJECTS_SHARE
-                || !cell_share_fits(
+        bool          moves = o->owner != c->charged;
+        uint32_t      payer;
+        uint32_t      bound = object_bound_count((uint32_t)asset - 1, &payer);
+        uint32_t      paid = payer != c->charged ? bound : 0;
+        if ((uint32_t)moves + paid > SYS_OBJECTS_SHARE - target->objects
+            || (moves
+                && !cell_share_fits(
                     target,
                     (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
                     object_memory_charge(o))))
             return SYS_E_FULL;
         object_adopt_memory(o, share_of(o->owner), c->charged, target);
+        if (bound != 0)
+            object_bound_adopt((uint32_t)asset - 1, share_of(payer), c->charged, target);
     }
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
@@ -1693,18 +1719,28 @@ static int64_t bindable(struct cell* c, uint64_t handle) {
     return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object : SYS_E_RIGHTS;
 }
 
+/* One plus the blob table a binder is writing: a Memory of its, with WRITE
+ * and no other capability, which only a frozen copy of starts a cell. */
+static int64_t written_asset(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (!k)
+        return SYS_E_INVALID;
+    const struct object* o = object_at(k->object);
+    if (!(k->rights & SYS_RIGHT_WRITE) || o->holds != 1 || o->owner == OBJECT_OWNER_SV)
+        return SYS_E_RIGHTS;
+    return (int64_t)k->object + 1;
+}
+
 static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
-    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (!system || !s->d || s->d > SYS_ASSET_OBJECTS_MAX || s->e || s->f
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (!instance || !s->d || s->d > SYS_ASSET_OBJECTS_MAX || s->e || s->f
         || !cell_in_ram(c, s->c, s->d * sizeof(uint64_t)))
         return SYS_E_INVALID;
-    if (!(system->rights & SYS_RIGHT_WRITE))
+    if (!(instance->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
-    int64_t table = frozen_asset(c, s->b);
+    int64_t table = written_asset(c, s->b);
     if (table < 0)
         return table;
-    if (object_at((uint32_t)table - 1)->bound)
-        return SYS_E_INVALID;
     static uint32_t objects[SYS_ASSET_OBJECTS_MAX]; /* under the lock, as every op is */
     for (uint32_t i = 0; i < s->d; i++) {           /* Bound: SYS_ASSET_OBJECTS_MAX */
         uint64_t handle;
@@ -1732,10 +1768,10 @@ static int64_t op_asset_open(struct cell* c, const struct sys_slot* s) {
 }
 
 static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
-    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (!system || s->b >= program_count || !(program_asset_mask & (1u << s->b)) || s->e || s->f)
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (!instance || s->b >= program_count || !(program_asset_mask & (1u << s->b)) || s->e || s->f)
         return SYS_E_INVALID;
-    if (!(system->rights & SYS_RIGHT_WRITE))
+    if (!(instance->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
     struct program_binary* p = &programs[s->b];
     if (!s->c) {
@@ -1758,8 +1794,8 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
 /* The immutable object is charged to init, retained for this boot. All
  * checks run under the lock before the catalog exposes a new entry. */
 static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
-    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (!system || !(system->rights & SYS_RIGHT_WRITE) || c != sv_init_cell)
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (!instance || !(instance->rights & SYS_RIGHT_WRITE) || c != sv_init_cell)
         return SYS_E_RIGHTS;
     if (s->f || !cell_in_ram(c, s->d, sizeof(struct sys_program_identity)))
         return SYS_E_INVALID;
@@ -1805,11 +1841,11 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     {
         return SYS_E_INVALID;
     }
-    struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (sys == NULL) {
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (instance == NULL) {
         return SYS_E_INVALID;
     }
-    if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
+    if ((instance->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
     if (!cell_ram_writable(c, s->b, sizeof(struct sys_cell_start))) {
@@ -1896,7 +1932,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
 }
 
 /* Whether the cell in slot index is of incarnation, 0 being any: what the
- * System's holder names a cell by, from the inspector's record, so that a
+ * Instance's holder names a cell by, from the inspector's record, so that a
  * stop or a pause asked from a record never reaches a cell that started in
  * the slot after it (cell/sys.h, CELL_STOP). The slot's count is whole and
  * from 1 once a cell ran there; a slot no cell ran in is no running cell,
@@ -1908,17 +1944,17 @@ static bool cell_is(uint64_t index, uint64_t incarnation) {
     return incarnation == 0 || sv_cell(index)->incarnation == incarnation;
 }
 
-/* CELL_STOP (docs/m6.md 5): by the System's holder of WRITE, of the cell
+/* CELL_STOP (docs/m6.md 5): by the Instance's holder of WRITE, of the cell
  * in slot b if it is of incarnation c, or of any with c = 0. */
 static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
     if ((s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (sys == NULL) {
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (instance == NULL) {
         return SYS_E_INVALID;
     }
-    if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
+    if ((instance->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
     if (!cell_is(s->b, s->c)) {
@@ -1986,7 +2022,7 @@ static int64_t cell_pause(struct cell* k, bool pause) {
     return 0;
 }
 
-/* CELL_PAUSE: by the holder of the cell's Cell capability, or the System's
+/* CELL_PAUSE: by the holder of the cell's Cell capability, or the Instance's
  * holder of WRITE by index and incarnation d, 0 for any, init's own cell
  * refused as CELL_STOP refuses it; never by the cell itself. */
 static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
@@ -1999,7 +2035,7 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(h->object);
     struct cell*         k;
-    if (o->kind == SYS_OBJ_SYSTEM) {
+    if (o->kind == SYS_OBJ_INSTANCE) {
         if ((h->rights & SYS_RIGHT_WRITE) == 0) {
             return SYS_E_RIGHTS;
         }
@@ -2024,13 +2060,13 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     return cell_pause(k, s->c == SYS_PAUSE);
 }
 
-/* INSPECT (docs/m6.md 6): the records of what d names, into the cell's
- * buffer at b, by the System's holder of READ. */
-static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
+/* INSTANCE_INSPECT (docs/m6.md 6): the records of what d names, into the cell's
+ * buffer at b, by the Instance's holder of READ. */
+static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     if (s->f != 0 && s->d != SYS_INSPECT_CAPS) {
         return SYS_E_INVALID;
     }
-    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
         return SYS_E_INVALID;
     }
@@ -2050,14 +2086,14 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
     }
 }
 
-/* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
- * by the System's holder of WRITE; with SYS_HALT_RESTART, sv restarts and
+/* INSTANCE_HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
+ * by the Instance's holder of WRITE; with SYS_HALT_RESTART, sv restarts and
  * boots the boot space (sv/boot.h). Does not return. */
-static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
+static int64_t op_instance_halt(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0 || (s->b & ~(uint64_t)SYS_HALT_RESTART) != 0) {
         return SYS_E_INVALID;
     }
-    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
         return SYS_E_INVALID;
     }
@@ -2071,7 +2107,7 @@ static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
 
 /* ---- A large mapping's end, ahead of its op ------------------------------
  * A large revoke walks the task's page tables. CAP_DROP, MSG_SEND and
- * SPAWN revoke the named grants outside the lock before moving capabilities.
+ * CELL_FORK revoke the named grants outside the lock before moving capabilities.
  * An op that refuses the move restores any grant whose capability stayed.
  * While vm_busy is set, other cells' changes to this task's space windows
  * wait for reconciliation on this thread before the task can run again.
@@ -2177,7 +2213,7 @@ static void mappings_back(struct cell* c, const struct ahead* a) {
     }
 }
 
-/* CAP_DROP, MSG_SEND and SPAWN, each between the two, for a cell that
+/* CAP_DROP, MSG_SEND and CELL_FORK, each between the two, for a cell that
  * has such a mapping (dispatch): most have none, and their ops are
  * served as they always were, with no handle looked up twice. */
 static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
@@ -2188,10 +2224,10 @@ static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
     }
     int64_t r;
     switch (s->op) {
-        case SYS_OP_MSG_SEND: r = op_msg_send(c, s); break;
-        case SYS_OP_SPAWN:    r = op_spawn(c, s); break;
-        case SYS_OP_CAP_DROP: r = op_cap_drop(c, s); break;
-        default:              sv_die("bug: an op that takes no capability out of a table");
+        case SYS_OP_MSG_SEND:  r = op_msg_send(c, s); break;
+        case SYS_OP_CELL_FORK: r = op_cell_fork(c, s); break;
+        case SYS_OP_CAP_DROP:  r = op_cap_drop(c, s); break;
+        default:               sv_die("bug: an op that takes no capability out of a table");
     }
     if (a.count != 0 && c->state != CELL_DONE) {
         mappings_back(c, &a);
@@ -2226,7 +2262,7 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
-        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_SPAWN) { /* those check their own */
+        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -2273,43 +2309,43 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 return SYS_E_INVALID;
             }
             return op_panic(c, s);
-        case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
-        case SYS_OP_MEM_COPY:        return op_mem_copy(c, s);
-        case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
-        case SYS_OP_CLIPBOARD_OPEN:  return clipboard_open(c, s);
-        case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);
-        case SYS_OP_MSG_SEND:        return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
-        case SYS_OP_MSG_RECV:        return op_msg_recv(c, s);
-        case SYS_OP_CAP_CLONE:       return op_cap_clone(c, s);
-        case SYS_OP_SPAWN_PROG:      return op_spawn_program(c, s);
-        case SYS_OP_SPAWN:           return maps_large(c) ? op_leaving(c, s) : op_spawn(c, s);
-        case SYS_OP_STARTED:         return op_started(c, s);
-        case SYS_OP_CAP_DROP:        return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
-        case SYS_OP_SPACE_CREATE:    return space_op_create(c, s);
-        case SYS_OP_SPACE_OPEN:      return space_op_open(c, s);
+        case SYS_OP_MEM_CREATE:       return op_mem_create(c, s);
+        case SYS_OP_MEM_COPY:         return op_mem_copy(c, s);
+        case SYS_OP_MEM_MAP:          return op_mem_map(c, s);
+        case SYS_OP_CLIPBOARD_OPEN:   return clipboard_open(c, s);
+        case SYS_OP_CHANNEL_CREATE:   return op_channel_create(c, s);
+        case SYS_OP_MSG_SEND:         return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
+        case SYS_OP_MSG_RECV:         return op_msg_recv(c, s);
+        case SYS_OP_CAP_CLONE:        return op_cap_clone(c, s);
+        case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
+        case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
+        case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
+        case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
+        case SYS_OP_SPACE_CREATE:     return space_op_create(c, s);
+        case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
         case SYS_OP_STACK_MAP:
-        case SYS_OP_STACK_UNMAP:     return stack_mapping(c, s);
-        case SYS_OP_SPACE_UNMAP:     return space_unmap_handle(c, s);
-        case SYS_OP_SPACE_MAP:       return space_op_map(c, s);
-        case SYS_OP_SPACE_DISCARD:   return space_op_discard(c, s);
-        case SYS_OP_SPACE_PREPARE:   return space_op_prepare(c, s);
-        case SYS_OP_SPACE_GROW:      return space_op_grow(c, s);
-        case SYS_OP_COMMIT:          return space_op_commit(c, s);
-        case SYS_OP_DISPLAY_INFO:    return op_display_info(c, s);
-        case SYS_OP_DISPLAY_MAP:     return op_display_map(c, s);
-        case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
-        case SYS_OP_HALT:            return op_halt(c, s);
-        case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
-        case SYS_OP_PROGRAM_RESOLVE: return op_program_resolve(c, s);
-        case SYS_OP_PROGRAM_PUBLISH: return op_program_publish(c, s);
-        case SYS_OP_PROGRAM_ASSETS:  return op_program_assets(c, s);
-        case SYS_OP_ASSETS_BIND:     return op_assets_bind(c, s);
-        case SYS_OP_ASSET_OPEN:      return op_asset_open(c, s);
-        case SYS_OP_CELL_START:      return op_cell_start(c, s);
-        case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
-        case SYS_OP_CELL_PAUSE:      return op_cell_pause(c, s);
-        case SYS_OP_INSPECT:         return op_inspect(c, s);
-        default:                     return SYS_E_UNSUPPORTED;
+        case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);
+        case SYS_OP_SPACE_UNMAP:      return space_unmap_handle(c, s);
+        case SYS_OP_SPACE_MAP:        return space_op_map(c, s);
+        case SYS_OP_SPACE_DISCARD:    return space_op_discard(c, s);
+        case SYS_OP_SPACE_PREPARE:    return space_op_prepare(c, s);
+        case SYS_OP_SPACE_GROW:       return space_op_grow(c, s);
+        case SYS_OP_COMMIT:           return space_op_commit(c, s);
+        case SYS_OP_DISPLAY_INFO:     return op_display_info(c, s);
+        case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
+        case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);
+        case SYS_OP_INSTANCE_HALT:    return op_instance_halt(c, s);
+        case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
+        case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
+        case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);
+        case SYS_OP_PROGRAM_ASSETS:   return op_program_assets(c, s);
+        case SYS_OP_ASSETS_BIND:      return op_assets_bind(c, s);
+        case SYS_OP_ASSET_OPEN:       return op_asset_open(c, s);
+        case SYS_OP_CELL_START:       return op_cell_start(c, s);
+        case SYS_OP_CELL_STOP:        return op_cell_stop(c, s);
+        case SYS_OP_CELL_PAUSE:       return op_cell_pause(c, s);
+        case SYS_OP_INSTANCE_INSPECT: return op_instance_inspect(c, s);
+        default:                      return SYS_E_UNSUPPORTED;
     }
 }
 
@@ -3047,14 +3083,33 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     vm_deny_fault(&c->vm);
 }
 
+/* Whether the fault slot may carry s. A SPACE_OPEN there is by id under
+ * an owner, an extent the runtime opens at its first touch
+ * (cell/space.c, cell_extent_fault), and no other form: init's by label
+ * can wait for a flush outside the lock. A CAP_DROP there is of a Space
+ * capability alone, the extent closed to open another: a Memory
+ * object's revoke walks the task's page tables outside the lock
+ * (op_leaving), which a doorbell serves and a fault's call does not. */
+static bool fault_op(struct cell* c, const struct sys_slot* s) {
+    switch (s->op) {
+        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_MAP:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_WRITE:
+        case SYS_OP_PANIC:
+        case SYS_OP_STACK_MAP:
+        case SYS_OP_STACK_UNMAP: return true;
+        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                 return false;
+    }
+}
+
 /* A fault or reuse of a stack can occur with a batch pending. Service only
  * the runtime's request in the fault slot, with the ordinary checks. */
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
-    if (s.op != SYS_OP_SPACE_MAP && s.op != SYS_OP_SPACE_GROW && s.op != SYS_OP_WRITE
-        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP && s.op != SYS_OP_STACK_UNMAP)
-    {
+    if (!fault_op(c, &s)) {
         slot->result = SYS_E_INVALID;
         return;
     }

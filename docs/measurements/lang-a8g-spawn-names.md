@@ -1,12 +1,12 @@
 # 2026-11-15, A8g's first change, a spawned cell's name and table: what a named spawn costs
 
 A spawn whose function reaches a persistent root now names its cell and
-gives it a table of its own: `SPAWN` carries a word, and `sv` derives
+gives it a table of its own: `CELL_FORK` carries a word, and `sv` derives
 the table's id from the spawner's and the word, compares it with every
 live named cell's and gives the cell that table, which its start reads
 before its initializers (docs/lang.md 4,
 "Actors"; docs/lang_plan.md A8g). A spawn that names no cell is
-`SPAWN` with `f = 0`, as before, and its start reads no table. What a
+`CELL_FORK` with `f = 0`, as before, and its start reads no table. What a
 named spawn takes against an unnamed one, and whether the unnamed path,
 the ring and a start moved.
 
@@ -62,7 +62,7 @@ Not explained here either.
 |---|---|---|
 | `tests/hello`, a synchronous round trip, ns | 31,849 / 32,041 / 31,195 / 30,913 / 31,033 | 31,065 / 31,336 / 31,595 / 31,213 / 31,701 |
 | `tests/hello`, batched, ns an op | 36 / 34 / 33 / 33 / 33 | 34 / 33 / 33 / 34 / 33 |
-| `tests/spawn`, entry 1 ran after its `SPAWN`, the first and the second, us | 4,156, 2,709 / 3,911, 2,317 / 3,774, 2,354 / 4,291, 2,498 / 3,933, 2,316 | 4,155, 2,447 / 3,627, 2,300 / 3,816, 2,424 / 3,830, 2,315 / 3,797, 2,465 |
+| `tests/spawn`, entry 1 ran after its `CELL_FORK`, the first and the second, us | 4,156, 2,709 / 3,911, 2,317 / 3,774, 2,354 / 4,291, 2,498 / 3,933, 2,316 | 4,155, 2,447 / 3,627, 2,300 / 3,816, 2,424 / 3,830, 2,315 / 3,797, 2,465 |
 | `tests/spawn`, its exits | 89 / 90 / 90 / 90 / 89 | 90 / 90 / 90 / 89 / 88 |
 | `tests.actors`, main's exits | 36 in each | 36 in each |
 | `tests/cells`, a leaf's spawn at the tree's 10th cell, 100th and last, us | 1,686, 1,667, 1,712 / 1,921, 1,728, 1,859 / 1,631, 1,712, 1,803 / 1,735, 1,840, 1,805 | 1,762, 1,957, 2,061 / 1,652, 1,721, 1,738 / 1,551, 1,688, 1,761 / 1,638, 1,734, 1,994 / 1,675, 1,833, 1,741 |
@@ -70,7 +70,7 @@ Not explained here either.
 | `sv`'s "cells" line at startup: cells the memory holds | about 1,765 in each | about 1,765 in each |
 
 Nothing moved past what the Mac's load moves it by. The ring's path is
-not touched: `SPAWN`'s handler reads one more argument, and the three
+not touched: `CELL_FORK`'s handler reads one more argument, and the three
 flags `struct cell` gained sit in the padding after `started`; a table
 is made only for a named cell, so a tree of cells that keep no roots
 costs what it did.

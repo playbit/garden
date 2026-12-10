@@ -172,7 +172,7 @@ stateDiagram-v2
 `tests/stack` grows two independent stacks, checks their contents,
 trims and regrows them, and checks the pool counts. On the M5 Max, range grants reduced
 median growth by 1 MiB from 7.677 ms to 0.273 ms on a fresh stack and
-from 7.380 ms to 0.205 ms on recycled RAM. The timed warm loop took five grants. Linking the System
+from 7.380 ms to 0.205 ms on recycled RAM. The timed warm loop took five grants. Linking the Instance
 inspection buffer changed the layout of recycled pages and reduced that to four. See [stack range grants](measurements/stack-range-grants.md)
 for the alternating runs and [stack growth costs](measurements/stack-growth-costs.md)
 for the grant traces and a 5,000-record append.

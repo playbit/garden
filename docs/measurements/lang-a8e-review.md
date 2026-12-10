@@ -9,7 +9,7 @@ The revised supervisor checks namespace requirements on the child's private
 binary copy. Both entries of `tests.spawnbench` use the same binary and
 spawn name. One reads its own integer and the other also reads the parent's
 committed integer. Each boot discards a warm-up pair. Entries then alternate
-for 20 pairs timed through STARTED. Each cell returns the expected value.
+for 20 pairs timed through CELL_READY. Each cell returns the expected value.
 
 | µs per start | Boot 1 | Boot 2 | Boot 3 | Boot 4 | Boot 5 | Median |
 |---|---:|---:|---:|---:|---:|---:|
