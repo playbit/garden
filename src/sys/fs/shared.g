@@ -32,6 +32,12 @@ type Client = rec out opt wchan Operation
 -- a seal keeps the worker for as long as its hash takes.
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
+  if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
+    var local = read q
+    if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
+  }
+  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
   if let port = client.out then {
     client.out = Some (clone port)
@@ -79,7 +85,13 @@ fn hex digest std.fs.Digest -> buffer 64 byte = {
   digits
 }
 
-fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = {
+fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = putobject pin provider account { pos dst =>
+  blobs.read pin pos dst
+}
+
+-- A buffered object gets its own RETAINED response. Only the complete
+-- range export can answer the caller with the v2 ID.
+fn putobject pin ref blobs.Pin, provider ref Provider, account arr 16 byte, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   if let port = provider.out then {
     provider.out = Some (clone port)
     let output, replies = channel transfer.Offer 1
@@ -88,7 +100,7 @@ fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.St
       var answer = received
       if let tx = answer.tx then if let rx = answer.rx then {
         var stream = std.quic.Stream { tx, rx }
-        let result = transfer.upload stream pin
+        let result = transfer.upload stream pin { pos dst => read pos dst }
         let _ = send done true
         return result
       }
@@ -215,6 +227,7 @@ fn piece q ref Operation -> std.fs.Reply = {
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
+  if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider
   var id = q.digest
   var kept = fs.Missing
   var sealing = -1
@@ -237,8 +250,9 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   }
   let found, info = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_EXPORT then {
+  if q.op == fs.SHARE_EXPORT || q.op == fs.SHARE_EXPORT_RANGE then {
     var pin = blobs.Pin { id, info.descriptor }
+    if q.op == fs.SHARE_EXPORT_RANGE then return ranges.publish pin provider
     let sent = put pin provider (arr 16 byte)
     if sent != blobs.Ok then return fs.Reply { status = status sent }
   }

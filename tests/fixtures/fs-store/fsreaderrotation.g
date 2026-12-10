@@ -34,7 +34,7 @@ fn advance keeper ref std.vault.Link, reader sys.fs.membership.Enrollment, found
   var rejected = arr 32 byte
   assert !removal.apply keeper journal.current.origin previous omitted rejected && journal.current.count == 3
   let text = "continuing reader after rotation"
-  var pin = fs.privateblob.carrier (sha256 text) text.len
+  var pin = sys.fs.transfer.carrier (sha256 text) text.len
   assert fs.transfer.retain text pin true == fs.blobs.Ok
   let opened, sender = fs.privateblob.keys keeper "notice epoch" fsid head
   assert opened == vault.Ok
@@ -76,7 +76,7 @@ fn reopen keeper ref std.vault.Link = {
   var object = arr 32 byte
   assert recordread (sha256 "fixture: successor ciphertext") 0 object == object.len
   let text = "continuing reader after rotation"
-  var expected = fs.privateblob.carrier (sha256 text) text.len
+  var expected = sys.fs.transfer.carrier (sha256 text) text.len
   var offline = fs.shared.Provider { }
   var file = fs.privateblob.open domain object expected.descriptor offline
   assert file.status == fs.blobs.Ok

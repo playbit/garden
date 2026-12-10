@@ -441,7 +441,7 @@ Local edits can be staged and committed offline. Upload resumes under an
 authorized account. A local close and a local durability barrier do not
 promise that a remote reader can already fetch a blob.
 
-A blob descriptor binds its format, logical payload length, a verifiable
+A file revision descriptor binds its format, logical payload length, a verifiable
 payload reference, creation time and modification time. A revision can
 reference shared immutable payload bytes. Equal payloads with different
 times have distinct descriptor IDs. A new file's first ordinary write sets
@@ -673,6 +673,44 @@ Local namespace, reader and offline-use pins have their own lifetimes.
 A signed-out Garden with the read base can fetch and verify both objects
 after the publisher and AP stop.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs)
+
+### Verified public range reads
+
+On a public-blob session, `SHARE_EXPORT_RANGE` (43) accepts a complete,
+locally public v1 Blob ID in the first 32 bytes of `Request.data`. The
+publisher reads its verified store blocks and uploads 2 MiB chunks, followed
+by the ordered manifest and its v2 descriptor. A successful reply carries
+the new **range ID** in `info.blob`. The publisher gives that ID to readers
+through the same trusted channel it uses to distribute other content IDs.
+
+`SHARE_RANGE` (42) takes that 32-byte ID in `data`, a nonnegative byte
+offset and a count from zero through 2 MiB. The reply carries the descriptor,
+actual count and, for a positive count, a Memory containing the bytes. Reads
+stop at EOF. A zero count or an offset at or beyond EOF needs only the
+descriptor. Invalid arguments return `Invalid`. An object the reader cannot
+obtain returns `Unavailable`. A wrong digest, malformed descriptor or
+wrong-length completed object returns `Damaged`. A failed read returns no
+Memory, including when verification of its second chunk fails.
+
+A locally complete, marked v1 blob also supports this operation. On a v1
+cache miss the reader can recognize a v1 descriptor and return `Invalid`
+after fetching metadata alone. `SHARE_FETCH` remains the explicit whole
+fetch. Installation, launch and `SHARE_GRANT` require complete v1 blobs.
+[Format and cache records](store.md#public-range-descriptor-v2)
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant F as sys.fs
+    participant D as HTTP/3 origin
+    C->>F: SHARE_RANGE(trusted ID, offset, count)
+    loop For each missing object needed by this interval
+        F->>D: GET descriptor, ordered manifest or selected chunk by digest
+        D-->>F: Complete object
+        F->>F: Check exact length and SHA-256, then commit private record
+    end
+    F-->>C: Requested bytes in one Memory
+```
 
 ### Blob constants in G
 

@@ -283,6 +283,40 @@ Run `python3 tests/resource-launch.py` to exercise launches
 from the SDK, in-instance compiler, binary cache and program catalog with
 the full Noto font, an empty blob and a 3-byte blob.
 
+### Verified public range reads
+
+Build the image and the [Go AP test peer](../ap/guest.md#run-two-gardens).
+Set `GARDEN_AP_FIXTURE` to the absolute path of that peer. Supply an IPv4
+address on the Mac reachable by the Garden VMs.
+
+```sh
+gmake
+python3 tests/blob-transfer.py --ranges --host "$(ipconfig getifaddr en0)"
+```
+
+The publisher uploads four full 2 MiB chunks and a 97-byte tail. A
+signed-out Garden on a fresh disk reads both ends, crosses the first
+boundary and repeats the reads with its provider disconnected after reboot.
+The host checks the guest's returned byte digests and the origin's exact GET
+paths and response-body byte counts. It also scans the stopped reader disk
+for each chunk’s distinct 64-byte marker. The same fixture checks corrupt and
+misplaced chunks, descriptor and manifest substitution, an interrupted
+transfer and an intact retry, and v1 range and whole-fetch behavior.
+
+On the 8,388,705-byte fixture with garden-ap `17c89c1`, the origin
+reported these response bodies. Chunk numbers start at zero.
+
+| Reads | Payload chunks fetched | Payload bytes | Metadata bytes |
+|---|---|---:|---:|
+| Cold start and end | 0, 4 | 2,097,249 | 224 |
+| Across the first boundary | 1 | 2,097,152 | 0 |
+| Overlap | None | 0 | 0 |
+| Reboot with provider disconnected | None | 0 | 0 |
+
+The cold metadata comprised a 64-byte descriptor and a 160-byte manifest.
+After the overlap, the stopped disk contained markers for 0, 1 and 4.
+The offline read in chunk 2 returned `Unavailable`.
+
 ### Install a program with blob constants offline
 
 Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.

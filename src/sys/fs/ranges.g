@@ -1,0 +1,134 @@
+-- The shared transfer worker owns this window. Network operations can yield,
+-- so neither the filesystem record stage nor the writers' scratch can hold it.
+const CHUNK int = 2097152
+
+const MAX_CHUNKS int = CHUNK / 32
+
+global window arr CHUNK byte
+
+fn count size int -> int = if size == 0 then 0 else 1 + (size - 1) / CHUNK
+
+-- Publish ordered chunks, then the manifest, then the descriptor. Every
+-- step uses the same v1 PUT, whose raw body is readable by its SHA-256.
+fn publish pin ref blobs.Pin, provider ref shared.Provider -> std.fs.Reply = {
+  use std.fs
+  let size = load int pin.descriptor 8
+  let chunks = count size
+  if chunks > MAX_CHUNKS then return fs.Reply { status = fs.Full }
+  var manifest = buffer byte
+  var desc = arr 64 byte
+  store desc 0 (load u64 "GRDNBLB2" 0)
+  store desc 8 size
+  for i in 0..chunks + 2 {
+    var n = 64
+    if i < chunks then {
+      let pos = i * CHUNK
+      n = if size - pos < CHUNK then size - pos else CHUNK
+      var used = 0
+      while used < n {
+        let step = if n - used < blobs.CHUNK then n - used else blobs.CHUNK
+        let got = blobs.read pin (pos + used) window[used..used + step]
+        if got != blobs.Ok then return fs.Reply { status = status got }
+        used = used + step
+      }
+    } else if i == chunks then {
+      n = manifest.len
+      for j in 0..n { window[j] = manifest[j] }
+    } else store window 0 desc
+    let digest = sha256 window[0..n]
+    var carrier = transfer.carrier digest n
+    let sent = shared.putobject carrier provider (arr 16 byte) { pos dst =>
+      for j in 0..dst.len { dst[j] = window[pos + j] }
+      blobs.Ok
+    }
+    if sent != blobs.Ok then return fs.Reply { status = status sent }
+    if i < chunks then for b in digest { push manifest b }
+    if i == chunks then store desc 32 digest
+  }
+  fs.Reply { info = fs.FileInfo { blob = sha256 desc, descriptor = desc } }
+}
+
+fn key id std.fs.Digest -> std.fs.Digest = {
+  var input = arr 40 byte
+  store input 0 (load u64 "GRDNRNG2" 0)
+  store input 8 id
+  sha256 input
+}
+
+-- The record is the verified object. A missing key is the only cache miss.
+-- On a hit the store authenticates the blocks touched by recordread.
+fn ensure id std.fs.Digest, size int, provider ref shared.Provider, base ref buffer 1024 byte -> blobs.Status = {
+  let k = key id
+  let present = recordread k 0 window[0..0]
+  if present >= 0 then return if present == size then blobs.Ok else blobs.Integrity
+  if present != -66 then return blobs.failure present
+  if let port = provider.out then {
+    provider.out = Some (clone port)
+    var offer = transfer.object port id size base
+    if offer.status != blobs.Ok then return offer.status
+    if offer.base.len == 0 || base.len != 0 && !blobs.same base offer.base then return blobs.Integrity
+    if base.len == 0 then for b in offer.base { push base b }
+    if let input = offer.body then {
+      let got = transfer.receivebody input size { pos bytes =>
+        for j in 0..bytes.len { window[pos + j] = bytes[j] }
+        blobs.Ok
+      }
+      if got != blobs.Ok then return got
+      if !blobs.same id (sha256 window[0..size]) then return blobs.Integrity
+      let stage = recordstage size
+      if stage < 0 then return blobs.failure stage
+      let wrote = recordwrite 0 window[0..size]
+      if wrote < 0 then {
+        assert recordfinish "" == 0
+        return blobs.failure wrote
+      }
+      let saved = recordfinish k
+      return if saved < 0 then blobs.failure saved else blobs.Ok
+    }
+  }
+  blobs.Unavailable
+}
+
+fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider -> std.fs.Reply = {
+  use std.fs
+  var base = buffer 1024 byte
+  let meta = ensure id 64 provider base
+  if meta != blobs.Ok then return fs.Reply { status = status meta }
+  var d = arr 64 byte
+  if recordread (key id) 0 d != 64 then return fs.Reply { status = fs.Damaged }
+  if blobs.same d[0..8] "GRDNBLB1" then return fs.Reply { status = fs.Invalid }
+  let size = load int d 8
+  if !blobs.same d[0..8] "GRDNBLB2" || size < 0 || load int d 16 != 0 || load int d 24 != 0 then return fs.Reply { status = fs.Damaged }
+  let chunks = count size
+  if chunks > MAX_CHUNKS then return fs.Reply { status = fs.Full }
+  let manifest = try decode fs.Digest d[32..64]
+  if size == 0 && !blobs.same manifest (sha256 "") then return fs.Reply { status = fs.Damaged }
+  let info = fs.FileInfo { blob = id, descriptor = d }
+  if length == 0 || offset >= size then return fs.Reply { info = info }
+  let listed = ensure manifest (32 * chunks) provider base
+  if listed != blobs.Ok then return fs.Reply { status = status listed }
+  let n = if size - offset < length then size - offset else length
+  if let mem = memcreate ((n + 4095) / 4096 * 4096) then {
+    var pos = offset
+    while pos < offset + n {
+      let i = pos / CHUNK
+      var digest = arr 32 byte
+      if recordread (key manifest) (32 * i) digest != 32 * chunks then return fs.Reply { status = fs.Damaged }
+      let left = size - i * CHUNK
+      let extent = if left < CHUNK then left else CHUNK
+      let verified = ensure digest extent provider base
+      if verified != blobs.Ok then return fs.Reply { status = status verified }
+      let k = key digest
+      let boundary = i * CHUNK + extent
+      let end = if offset + n < boundary then offset + n else boundary
+      while pos < end {
+        let step = if end - pos < blobs.CHUNK then end - pos else blobs.CHUNK
+        if recordread k (pos % CHUNK) window[0..step] != extent then return fs.Reply { status = fs.Damaged }
+        if !memwrite mem (pos - offset) window[0..step] then return fs.Reply { status = fs.Full }
+        pos = pos + step
+      }
+    }
+    return fs.Reply { info = info, count = n, memory = Some (clone mem) }
+  }
+  fs.Reply { status = fs.Full }
+}

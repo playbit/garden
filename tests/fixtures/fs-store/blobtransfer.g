@@ -43,6 +43,8 @@ fn retry dest wchan sys.fs.transfer.Open, p ref sys.ap.Profile, worker wchan blo
   } else print "upload remains pending\n"
 }
 
+type RangePeer = rec owner opt cell
+
 fn main = {
   use sys.fs sys.fs.uploads sys.ap std.vault
   let _, input = endpoint ap.Boot
@@ -78,6 +80,9 @@ fn main = {
   let dest, requests2 = channel fs.transfer.Open
   let _ = spawn coro ap.blobstreams std.quic.Service { clone q.out } requests2
   retry (clone dest) p (clone worker) blobworker.UPLOAD
+  let ranges, rangejobs = channel rangeworker.Request
+  var rangepeer = RangePeer { }
+  var rangestarted = false
   for envelope in port {
     use sys.fs.blobs
     if envelope.len == 0 then continue
@@ -90,6 +95,18 @@ fn main = {
       for i in 0..256 { model.header[i] = record[9 + i] }
       try send worker model
       assert try recv reply == blobs.Ok
+      continue
+    }
+    if record.len == 52 && record[0] == 14 then {
+      if !rangestarted then {
+        rangepeer.owner = Some (try spawn prog rangeworker.main "range-archive" (clone rangejobs))
+        rangestarted = true
+      }
+      let reply, answer = channel bool
+      var job = rangeworker.Request { fsop = int record[1], sequence = record[2], offset = load int record 4, length = load int record 12, id = try decode std.fs.Digest record[20..52], reply = reply }
+      if record[3] != 0 then job.objects = Some (clone dest)
+      try send ranges job
+      assert try recv answer
       continue
     }
     assert record.len == 33

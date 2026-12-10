@@ -43,12 +43,12 @@ fn bufferederror = {
   for attempt in 0..2 {
     store pin.descriptor 8 (attempt * 65537)
     r.begin = 13
-    assert fs.transfer.finishput r commits pin 0 == blobs.Full
+    assert fs.transfer.finishput r commits pin 0 { pos dst => blobs.read pin pos dst } == blobs.Full
   }
   store pin.descriptor 8 (int 0)
   assert send replies2 (encode quic.Header { quic.Write, quic.Ok })
   var malformed = ap.Reader { end = 4 }
-  assert fs.transfer.finishput malformed commits pin 0 == blobs.Integrity
+  assert fs.transfer.finishput malformed commits pin 0 { pos dst => blobs.read pin pos dst } == blobs.Integrity
 }
 
 -- The ordinary file client and service share this worker's named archive.
@@ -140,14 +140,14 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
       let tail = size - large - 1
       cut = large + (if tail < 65536 then tail else 65536)
     }
-    assert transfer.sendrange r stream opened.pin pos cut == blobs.Ok
+    assert transfer.sendrange r stream pos cut { off dst => blobs.read opened.pin off dst } == blobs.Ok
     print "upload prefix sent " cut "\n"
     r.deadline = monotime () + transfer.TIMEOUT
     assert (ap.readframe r stream).len == 0
     print "upload interrupted at " cut "\n"
     return blobs.Unavailable
   }
-  transfer.finishput r stream opened.pin pos
+  transfer.finishput r stream opened.pin pos { off dst => blobs.read opened.pin off dst }
 }
 
 fn run request ref Request -> sys.fs.blobs.Status = {

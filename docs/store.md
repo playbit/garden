@@ -783,6 +783,23 @@ same bytes supplies no public receipt. Source separately owns the program
 roots that select the retained public records.
 [Blob constants in G](file_system.md#blob-constants-in-g)
 
+### Public range descriptor v2
+
+The range ID is SHA-256 of a 64-byte descriptor. Bytes 0–7 are ASCII
+`GRDNBLB2`, bytes 8–15 are the unsigned little-endian payload length,
+bytes 16–31 are zero and bytes 32–63 are SHA-256 of the manifest.
+The manifest concatenates the 32-byte SHA-256 digests of successive
+2 MiB chunks, in payload order. The final chunk has exactly the remaining
+bytes. An empty payload has an empty manifest. The current filesystem
+accepts up to 65,536 chunks (128 GiB), bounding its manifest at 2 MiB.
+
+The reader stores each verified object as its exact bytes in a flat
+private record keyed by SHA-256 of ASCII `GRDNRNG2` followed by its
+32-byte object digest. It needs no empty record. One synchronous record
+commit follows the exact-length and digest checks. These records share
+immutable chunks across range IDs. They confer no whole-blob presence,
+public mark, install pin or provider retention receipt.
+
 ### Encrypted retained files (GRDNEBL1)
 
 The private file ID is SHA-256 of a 152-byte encrypted descriptor.
