@@ -628,7 +628,7 @@ uint32_t objects_free(void) {
 /* The objects the owner may make of the entries the table has now, with
  * no ask of the room: what objects_room answered, less the objects made
  * since. */
-static uint32_t room_now(const struct share* share) {
+static uint32_t entries_room(const struct share* share) {
     uint32_t room = objects_free();
     if (room > OBJECTS_AHEAD) {
         room = OBJECTS_AHEAD; /* what a trim keeps: the answer holds until the objects are made */
@@ -643,7 +643,7 @@ uint32_t objects_room(const struct share* share) {
     if (objects_free() < OBJECTS_AHEAD) {
         objects_grow();
     }
-    return room_now(share);
+    return entries_room(share);
 }
 
 /* The lowest free entry at or past from, object_made where there is
@@ -717,7 +717,7 @@ int channels_room(const struct share* share) {
 static struct object* object_new(uint32_t kind, uint32_t owner, struct share* share) {
     locked();
     share_check(owner, share);
-    if (room_now(share) == 0) {
+    if (entries_room(share) == 0) {
         bug("object_new without room, not checked by the caller");
     }
     uint32_t i = free_from(0);
@@ -1070,7 +1070,7 @@ int64_t object_create_cell(
 void object_create_channel(
     uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1) {
     locked();
-    if (room_now(share) < 2) {
+    if (entries_room(share) < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
     if (depth > SYS_CHANNEL_DEPTH) {
