@@ -27,6 +27,10 @@ The first load at offset 7 also fetches the manifest. The fixture holds that
 response to prove launch order, so its elapsed time depends on the host
 test driver. Offset 2,097,151 already has a mapping and incurs no fault.
 
+After integrating whole-blob eviction and removing the pager coroutine’s
+temporary request, a fresh four-boot run measured 1,545.86 ms cold and
+2.036 ms reboot-cached for chunk 1. The tail took 19.544 ms and 0.114 ms.
+
 ## Synchronous and batched NOPs
 
 Before implementation, one incognito `tests/hello` boot measured 3,996 ns
@@ -44,5 +48,7 @@ million synchronous and one million batched operations.
 A check after changing worker admission measured 1,241 ns synchronous
 and 6 ns batched. The subsequent pager admission fixes measured 1,151 / 1,245 ns
 synchronous and 6 / 6 ns batched in single before/after boots. The paired
-sync ranges overlap. These are Mac guest measurements. There is no
+sync ranges overlap. With whole-blob eviction integrated, hello measured
+1,255 / 1,147 ns synchronous and 6 / 6 ns batched before and after
+removing the temporary request. These are Mac guest measurements. There is no
 Raspberry Pi sample for this change.

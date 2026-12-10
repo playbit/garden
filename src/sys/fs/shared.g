@@ -33,28 +33,30 @@ type Client = rec out opt wchan Operation
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  let digest = try decode fs.Digest q.data[0..32]
   if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
-    var local = read q
+    var local = read digest q.op q.offset q.count
     if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
   }
   if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
-  if let port = client.out then {
-    client.out = Some (clone port)
-    let reply, result = channel fs.Reply 1
-    let digest = try decode fs.Digest q.data[0..32]
-    if send port Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, Some reply, None } then if let r = recv result then return r
-  }
-  fs.Reply { status = fs.Unavailable }
+  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None }
 }
 
-fn recover client ref Client, assigned Assignment -> std.fs.Status = {
+fn submit client ref Client, request Operation -> std.fs.Reply = {
   if let port = client.out then {
     client.out = Some (clone port)
     let reply, result = channel std.fs.Reply 1
-    if send port Operation { reply = Some reply, assigned = Some assigned } then if let r = recv result then return r.status
+    var op = request
+    op.reply = Some reply
+    if send port op then if let r = recv result then return r
   }
-  std.fs.Unavailable
+  std.fs.Reply { status = std.fs.Unavailable }
+}
+
+fn recover client ref Client, assigned Assignment -> std.fs.Status = {
+  let result = submit client { assigned = Some assigned }
+  result.status
 }
 
 -- One transfer worker owns the blob stream and its data stacks.
@@ -170,22 +172,21 @@ fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo, bool = {
   fs.Ok, fs.FileInfo { blob = id, descriptor = descriptor }, cached
 }
 
--- SHARE_MAP and SHARE_GRANT read a public blob this instance has, by its
--- Blob ID in q.data, and wait for no transfer: the cache record exists only after the body
+-- SHARE_MAP and SHARE_GRANT read a public blob this instance has by ID
+-- and wait for no transfer: the cache record exists only after the body
 -- was checked and sealed, and the store checks each block a cell
 -- reads. SHARE_MAP answers the blob's descriptor and a copy of the q.count
 -- bytes at q.offset, at most a WINDOW, or the descriptor alone for a count
 -- of zero. SHARE_GRANT answers with the Space the blob's record is in, as
 -- a whole-body MAP does (mapbody), for the caller to hand to the cell that
 -- maps it.
-fn read q ref std.fs.Request -> std.fs.Reply = {
+fn read id std.fs.Digest, op int, offset int, count int -> std.fs.Reply = {
   use std.fs
-  let id = try decode fs.Digest q.data[0..32]
   let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_GRANT then return mapbody info (if cached then blobs.cachekey id else id)
-  if q.count == 0 then return fs.Reply { info = info }
-  mapbytes info q.offset q.count cached
+  if op == fs.SHARE_GRANT then return mapbody info (if cached then blobs.cachekey id else id)
+  if count == 0 then return fs.Reply { info = info }
+  mapbytes info offset count cached
 }
 
 -- The put under way ends with nothing kept, and the draft is free again.
@@ -296,19 +297,14 @@ fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.f
   var client = dest
   var meta = fs.Reply { status = ready }
   if ready == fs.Ok then {
-    var q = fs.Request { op = fs.SHARE_GRANT }
-    store q.data 0 id
-    var local = read q
+    var local = read id fs.SHARE_GRANT 0 0
     if local.status != fs.Missing then {
       let _ = send tx local
       try send done slot
       return 0
     }
     meta = ranges.metadata id
-    if meta.status == fs.Missing then {
-      q.op = fs.SHARE_RANGE
-      meta = call client q
-    }
+    if meta.status == fs.Missing then { meta = submit client { op = fs.SHARE_RANGE, digest = id } }
     if meta.status == fs.Ok && !blobs.same meta.info.descriptor[0..8] "GRDNBLB2" then meta.status = fs.Invalid
   }
   let admitted = meta.status == fs.Ok

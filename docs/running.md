@@ -408,6 +408,9 @@ The offline boot keeps seven readers alive beside the source session,
 refuses an eighth, and admits a replacement after one exits. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
+The fixture also checks the compiler’s stack report for eight active leases
+with each mix of ordinary and pager sessions that includes a pager, the
+browser reader, the transfer worker and the vault watcher.
 
 ### Install a program with blob constants offline
 

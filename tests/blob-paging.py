@@ -84,6 +84,19 @@ def compile_reader(tree, out, name, source_text):
     return dest / "app.bin"
 
 
+def check_session_stacks():
+    # The Mac fixture runs the native provider. Include the browser reader
+    # and the vault watcher in the compiler's account of the same service.
+    report = subprocess.check_output([BUILD / "lang", "check", ROOT / "src", "sys.fs.main"], text=True)
+    static = int(re.search(r"^stacks (\d+)$", report, re.M)[1])
+    needs = re.findall(r"^suspends fn sys\.fs\.(\S+) need (\d+)$", report, re.M)
+    roots = {name: int(need) for name, need in needs}
+    service = static + roots["watch"] + roots["shared.worker"] + roots["webread.serve"]
+    for pagers in range(1, 9):
+        total = service + pagers * roots["shared.pages"] + (8 - pagers) * roots["serve"]
+        assert total <= 64, (pagers, total)
+
+
 def exercise(host, tmp, public, publication, port, name):
     parts, keys, listing, ident = publish(public, 1)
     other, otherkeys, otherlisting, otherid = publish(public, 2)
@@ -356,6 +369,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
+    check_session_stacks()
     os.umask(0o077)
     name = "pg" + secrets.token_hex(4)
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
