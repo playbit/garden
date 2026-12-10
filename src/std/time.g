@@ -8,5 +8,7 @@
 -- coroutines run meanwhile, and the cell waits when none can. It wakes no
 -- sooner, and later by as long as the cell is busy and the host takes to
 -- wake it. A d of zero or less returns at once and lets no other coroutine
--- run: that is yield ().
+-- run: that is yield (). A sleep is not cut short when the coroutine is
+-- canceled, and tells it nothing: a dropped task whose loop only sleeps
+-- runs on (docs/lang.md 4, canceling).
 fn sleep d Duration = select { until (monotime () + d) => { } }
