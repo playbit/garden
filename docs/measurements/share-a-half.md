@@ -38,7 +38,7 @@ reach a share.
 
 | | Before | After |
 |---|---|---|
-| `sv`'s startup line, 2,048 MiB, every boot of the series | 220 MiB, about 1,772 cells | 884 to 890 MiB, about 1,769 to 1,781 cells |
+| `sv`'s startup line, 2,048 MiB, every boot of the series (9 before, 38 after) | 220 MiB, about 1,770 to 1,774 cells | 882 to 890 MiB, about 1,767 to 1,782 cells |
 | The same on 4,096 MiB, one boot each | 466 MiB, about 3,739 cells | 1,868 MiB, about 3,738 cells |
 
 ## Cells at once
@@ -52,12 +52,12 @@ about.
 | One tree: cells beside the root | 218, 218, at its share | 883, 883, at its share |
 | Three trees, one boot | | 883 beside each root, 2,598 at once, each at its share |
 | Twelve trees: cells at once at the most | 2,498, 2,569 | 5,265, 5,262 |
-| The same: cells beside each root | 218 in all 24 | 883 to 887 in four of each boot, 414 to 452 in the other eight |
+| The same: cells beside each root | 218 in all 24 | 883 in four trees of one boot and 887 in three of the other, 414 to 452 in the rest |
 | The same: starts the share refused / the room refused | 12 / 0, both boots | 4 / 8 and 3 / 9 |
 
 A cell that waits holds about half a megabyte, so twelve shares of 220
-MiB fit the machine. Twelve of 886 do not: four trees reach their
-shares, and the machine's room stops the others.
+MiB fit the machine. Twelve of 886 do not: three or four trees reach
+their shares, and the machine's room stops the others.
 
 ## tests/swell
 
@@ -76,6 +76,14 @@ At a half, four roots are twice the machine: they race for the room and
 a root that loses ends by fault where a share would have stopped it.
 The test's recipe is now one root for the share's refusal and three for
 the room's.
+
+One root beside a full block pool, one boot: `tests/evict` fills the
+pool's 512 huge units, 1 GiB, beside one `tests/swell`. The root had 65
+cells where alone it has 76, and both its last `CELL_FORK` and its
+stack were refused for the room, not its share ("no room for a cell's
+start" and "no room for a data stack's mapping"); `tests/evict` said ok.
+A share of a half and a pool that keeps a half are the machine between
+them.
 
 ## 1 GiB beside a tree, 4,096 MiB
 

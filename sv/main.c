@@ -1151,11 +1151,12 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     /* A slot's share of memory, its cells, their RAM past their first
      * blocks and their objects (sv/cap.h, share_held; sv/cell.h,
      * cell_ram_share): a half of what the machine holds now, before any
-     * cell, so that one program whose RAM runs away, or that makes
-     * objects or cells without end, leaves the other half to the cells
-     * beside it, and a program may hold most of a GiB on a machine of
-     * 2 GiB with no start that names a share. Two that run away at once
-     * take all of it. */
+     * cell, so that a program may hold most of a GiB on a machine of
+     * 2 GiB with no start that names a share, and one whose RAM runs
+     * away, or that makes objects or cells without end, leaves the other
+     * half to the cells beside it, less what the block pool holds, which
+     * keeps up to a half of the machine too (sv/space.c, space_init). Two
+     * that run away at once, or one beside a full pool, take all of it. */
     uint64_t room = room_now();
     cell_ram_share = (uint32_t)(room / 2 / SYS_BLOCK_SIZE);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");

@@ -26,8 +26,8 @@
  * blocks: three pages of the host's, and 6 MiB by sv's count, which
  * promises a block past the first 2 MiB of a cell's RAM whole (sv/main.c,
  * start_memory; sv/room.h). A
- * cell that only waits is half a megabyte, and three trees of those end
- * at their shares of the object table with the machine far from full. */
+ * cell that only waits is half a megabyte, and a tree of those ends at
+ * its share with room left in the machine. */
 #define BLOCK     (2 * 1024 * 1024)
 #define LEAF      (3 * BLOCK)
 #define LEAF_FROM (2 * BLOCK)

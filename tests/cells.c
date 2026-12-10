@@ -25,8 +25,9 @@
  * binary several times on the line: each root has a share, and three of
  * them are some 2,600 cells, each tree at its share, which a machine of
  * 2,048 MiB holds, a cell that waits being half a megabyte; twelve, the
- * most a line has, some 5,260 at once, four trees at their shares and
- * the others at the machine's room; or they reach a limit of 250.
+ * most a line has, some 5,260 at once, three or four trees at their
+ * shares and the others at the machine's room; or they reach a limit of
+ * 250.
  * Under init, first=<cell>, the burst is more ends than init's boot queue
  * and completion queue hold: every EXITED reaches init all the same, most
  * of them owed for a while, the root's last, as sv's "exits owed to init"

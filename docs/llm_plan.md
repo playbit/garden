@@ -112,10 +112,12 @@ cell's engine has not run them yet:
   re-reads its whole conversation: 573 tokens a second of prefill for
   1,022 tokens on an M5 Max. A repair re-reads what came before it.
 - **One conversation at a time in Home**, with 64 KiB of answer and 32 KiB
-  of earlier tries: Home's share of memory, 212 MiB on a 2 GiB machine,
-  has little room. Its static data grown by 200 KB ended it at its first
-  clicks ("sv has no RAM" for a stack page), so the slot sends a put from
-  the answer where it is, and copies nothing to a stack. Why Home holds so
+  of earlier tries: Home's share of memory was 212 MiB on a 2 GiB machine
+  when this was decided, an eighth of it, and had little room. Its static
+  data grown by 200 KB ended it at its first clicks ("sv has no RAM" for
+  a stack page), so the slot sends a put from the answer where it is, and
+  copies nothing to a stack. A share is a half of the machine now, about
+  880 MiB, and one conversation at a time has not been weighed again. Why Home holds so
   much is a question of its own.
 - **A thread's message past 3,944 bytes cannot be read by the outside
   agent** (THREAD_READ holds one message), so a long answer of the G

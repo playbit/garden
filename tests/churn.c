@@ -9,7 +9,7 @@
  *   2. 16 of 4 MiB the same way, each a mapping of sv's own that goes
  *      back to the host;
  *   3. 2,000 of 1 MiB, 2 GiB through a share of 880 MiB, timed;
- *   4. 8,000 Channels, 1,088 MiB of queues through it, timed;
+ *   4. 8,000 Channels, 1,062 MiB of queues through it, timed;
  *   5. 1,000 cells spawned from this binary at entry 1, each saying a
  *      byte and ending, its Cell handle dropped: a megabyte of the share
  *      each while it lives, 1,000 MiB through it;
