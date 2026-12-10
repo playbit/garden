@@ -484,6 +484,17 @@
  * a cell has. */
 #define SYS_SPACE_VA    SYS_U64(0x0000810000000000)
 #define SYS_SPACE_SLOTS 2048
+/* Where the runtime maps a body kept as many spaces side by side, the
+ * extents of a store record (cell/space.c, cell_space_extents): a TiB of
+ * addresses one TiB above the slots, of which a body takes a run as long
+ * as it is. No window is behind an address until the cell touches it:
+ * the runtime then opens that extent's space and maps its blocks, and
+ * closes the extent it opened longest ago once it has
+ * CELL_EXTENTS_OPEN_MAX open (cell/cell.h). So a body longer than every
+ * window a cell has, or than the objects of its slot, is mapped whole,
+ * and the windows and objects it takes do not grow with it. */
+#define SYS_EXTENT_VA     SYS_U64(0x0000820000000000)
+#define SYS_EXTENT_BLOCKS SYS_U64(0x80000)
 /* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
 #define SYS_TX_SPACES_MAX 64
 /* Up to 16 unlinks fit above the smallest device's reclamation floor. */
@@ -596,7 +607,9 @@
  * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
  * slot before replying. The cell then reads the results from the slots
  * it wrote. A fault leaves those slots pending. The fault handler can
- * map or unmap a stack range, MAP or GROW a Space, WRITE or PANIC through
+ * map or unmap a stack range, OPEN a Space by its id under an owner
+ * (a != 0, d = 0), MAP or GROW a Space, drop a Space capability and no
+ * other (CAP_DROP), WRITE or PANIC through
  * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
  * stack uses that same slot to unmap its tail without flushing a batch.
  * A doorbell with nothing pending is a protocol error and terminates the cell.
@@ -722,8 +735,9 @@
 #define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
                                 /* d = IPA of a struct sys_space_info that   */
                                 /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
-                                /* f = requested aligned VA in the heap or   */
-                                /* the space slots. On success, result = f:   */
+                                /* f = requested aligned VA in the heap, the */
+                                /* space slots or the extent range           */
+                                /* (SYS_EXTENT_VA). On success, result = f:  */
                                 /* count consecutive blocks with the handle's */
                                 /* rights, or read-only at the committed     */
                                 /* revision with SNAPSHOT (docs/kvr.md 2);   */
@@ -1403,12 +1417,14 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
     #define SYS_ASSET_MAGIC "GRNAS02"
     /* Blob slots per G program. A store blob costs the slot a program starts
      * in two objects (SYS_OBJECTS_SHARE): its Space bound to the program's
-     * blob table, and the extent the cell opens to map one of 16 MiB or less
-     * (cell/record.c, map_extents). 60 of them, the table, the heap and the
-     * store take 123 of a slot's 128. That is for one cell: each cell the
-     * program spawns maps them again, one object each of its spawner's
-     * slot, a debt (docs/file_system.md). 60 * 32 bytes of ids is within
-     * SYS_MSG_MAX. */
+     * blob table, and the extent a cell has open while it reads one of
+     * 16 MiB or less (cell/space.c, cell_space_extents). 60 of them, the
+     * table, the heap and the store take 123 of a slot's 128 with every
+     * blob's extent open. That is for one cell: each cell the program
+     * spawns opens them again as it reads, one object each of its
+     * spawner's slot, and a cell closes the extent it opened first when
+     * the slot has no object for one more, a debt (docs/file_system.md).
+     * 60 * 32 bytes of ids is within SYS_MSG_MAX. */
     #define SYS_ASSETS_MAX 60
     /* The objects of one blob table: a Space for a slot, and the image's
      * catalog for all the slots it holds. */
@@ -2015,6 +2031,12 @@ _Static_assert(SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000), "the 
 _Static_assert(SYS_SPACE_VA == SYS_HEAP_VA + (SYS_U64(1) << 40), "space slots one TiB up");
 _Static_assert(SYS_SPACE_SLOTS == SYS_SPACE_WINDOWS, "a slot per window");
 _Static_assert(SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000), "the slots cover 4 GiB");
+_Static_assert(
+    SYS_EXTENT_VA == SYS_SPACE_VA + (SYS_U64(1) << 40), "extents one TiB above the slots");
+_Static_assert(
+    SYS_EXTENT_BLOCKS* SYS_BLOCK_SIZE == (SYS_U64(1) << 40)
+        && SYS_EXTENT_VA + SYS_EXTENT_BLOCKS * SYS_BLOCK_SIZE <= (SYS_U64(1) << 48),
+    "the extent range is a TiB inside TTBR0");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(

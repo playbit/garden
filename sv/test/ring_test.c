@@ -1560,13 +1560,13 @@ static void task_fault(struct cell* c, struct vm_exit* e) {
 /* The fault slot: one of the ops a fault handler may ask, or any. */
 static void fault_call(struct cell* c, struct vm_exit* e) {
     static const uint8_t allowed[] = {
-        SYS_OP_STACK_MAP,  SYS_OP_STACK_UNMAP, SYS_OP_SPACE_MAP,
-        SYS_OP_SPACE_GROW, SYS_OP_WRITE,       SYS_OP_PANIC
+        SYS_OP_STACK_MAP, SYS_OP_STACK_UNMAP, SYS_OP_SPACE_MAP,  SYS_OP_SPACE_GROW,
+        SYS_OP_WRITE,     SYS_OP_PANIC,       SYS_OP_SPACE_OPEN, SYS_OP_CAP_DROP
     };
     struct sys_slot s;
     uint8_t         b = next();
-    if (b % 8 < 6)
-        make_op(c, &s, allowed[b % 8]);
+    if (b % 10 < 8)
+        make_op(c, &s, allowed[b % 10]);
     else
         make_slot(c, &s);
     memcpy(cell_ram_at(c, SYS_FAULT_SLOT_IPA), &s, sizeof s);

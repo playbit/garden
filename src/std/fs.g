@@ -270,11 +270,12 @@ fn recover s ref Session, request RequestId -> Result = result (call s Request {
 -- The whole body of a pinned file, mapped read-only with no copy made: the
 -- store's own blocks, loaded as they are read and shared with every cell
 -- that maps them. The bytes stay mapped until the cell ends. Full means the
--- body does not fit the cell's free windows, or that the cell or the file
--- service has no object left for it, Invalid that one of its 16 MiB extents
--- was never written and has no block to map, and Damaged that its record
--- cannot be read. Read such a body with read or maprange. A damaged block
--- of a mapped body ends the cell where it is read.
+-- cell has no run of addresses left for the body, or that the cell or the
+-- file service has no object left for it, Invalid that one of its 16 MiB
+-- extents was never written and has no block to map, and Damaged that its
+-- record cannot be read. Read such a body with read or maprange. A damaged
+-- block of a mapped body ends the cell where it is read, and so does a
+-- part of it the cell has no object or window left to open.
 fn mapping s ref Session, file Token -> Status, FileInfo, str = {
   var r = call s Request { op = MAP, file = file }
   if r.status != Ok then return r.status, r.info, ""

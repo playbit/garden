@@ -513,6 +513,8 @@ static int resolve_fault(const struct sys_fault* fault) {
             return cell_stack_fault(at) == 0;
         } else if (at - SYS_SPACE_VA < SYS_SPACE_SLOTS * SYS_BLOCK_SIZE) {
             return cell_space_fault(at, write) == 0;
+        } else if (at - SYS_EXTENT_VA < SYS_EXTENT_BLOCKS * SYS_BLOCK_SIZE) {
+            return cell_extent_fault(at, write) == 0;
         } else if (
             (at - SYS_CELL_RAM_IPA < SYS_CELL_RAM_SIZE
              || at - SYS_HEAP_VA < SYS_HEAP_BLOCKS_MAX * SYS_BLOCK_SIZE)

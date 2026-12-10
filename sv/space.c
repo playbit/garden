@@ -1701,7 +1701,9 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
              && count <= SYS_HEAP_BLOCKS_MAX - first && va == SYS_HEAP_VA + first * SYS_BLOCK_SIZE;
     bool slots = va >= SYS_SPACE_VA && count <= SYS_SPACE_SLOTS
               && va - SYS_SPACE_VA <= (SYS_SPACE_SLOTS - count) * SYS_BLOCK_SIZE;
-    if ((!heap && !slots) || va % SYS_BLOCK_SIZE != 0) {
+    bool extents = va >= SYS_EXTENT_VA && count <= SYS_EXTENT_BLOCKS
+                && va - SYS_EXTENT_VA <= (SYS_EXTENT_BLOCKS - count) * SYS_BLOCK_SIZE;
+    if ((!heap && !slots && !extents) || va % SYS_BLOCK_SIZE != 0) {
         return SYS_E_INVALID;
     }
     for (uint32_t w = 0; w < c->space_window_top; w++) {
