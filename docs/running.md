@@ -971,7 +971,19 @@ a 15 MiB file that requires both victims. A fifth fetches another blob
 under pressure. Each case verifies the stopped store and the surviving bytes
 after reboot. Omit `--cache` for the complete retained-transfer suite.
 Run `python3 tests/resource-start.py` to check two simultaneous CLI blob
-streams, including release of one reader’s grant on disconnect.
+streams, including release of one reader’s grant on disconnect. To check an
+existing packaged root, build the pre-streaming revision in a separate checkout
+and pass its build directory to the mixed-version fixture:
+
+```sh
+git worktree add --detach ../garden-blob-base dfa35877
+gmake -C ../garden-blob-base -j12
+python3 tests/blob-read-versions.py ../garden-blob-base/_build
+```
+
+The older runner writes the blobs and stages its own supervisor, init, gateway,
+Source and filesystem on a disposable disk. Both runners boot that root by
+hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 
 ### A model's GGUF in a store
 

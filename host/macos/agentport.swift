@@ -99,6 +99,15 @@ private func isSourceBuild(_ bytes: [UInt8]) -> Bool {
     bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30 // SOURCE_BUILD
 }
 
+// The zero Blob ID fills the required where field. Source releases by owner.
+private func blobReadRelease(_ owner: UInt64) -> [UInt8] {
+    var q = [UInt8](repeating: 0, count: 1376) // struct source_request
+    q[0] = 32 // SOURCE_BLOB_READ
+    q[8] = 16 // offset and owner
+    q.replaceSubrange(120..<152, with: repeatElement(UInt8(ascii: "1"), count: 32))
+    return record(AGENT_SOURCE, q + le64(UInt64.max) + le64(owner))
+}
+
 struct QueuedRequest {
     let bytes: [UInt8]
     var buildRefusal: Int64
@@ -111,7 +120,8 @@ final class AgentClient {
     let fd: Int32
     let number: Int
     var inbox: [QueuedRequest] = [] // whole records, under the port's lock
-    var readBlob = false // end the Source read if the client disconnects between ranges
+    weak var blobReadStream: AgentStream? // the guest whose read format was probed
+    var blobReadWithOwner = false // disconnect must release even if the guest port reopened
     var gone = false // its end, or cut off: nothing more is sent to it (under the port's lock)
     var waitNoted: UInt64 = 0 // since when it waits for its turn untold, 0 while it does not (under the port's lock)
     let outLock = NSCondition()
@@ -231,6 +241,7 @@ final class AgentPort {
     var numbered = 0
     var nextClient = 0 // where the round of turns goes on
     var turn: AgentTurn? = nil
+    var blobReadAfterProbe: (client: AgentClient, request: QueuedRequest)?
     var holder: AgentClient? = nil // took a SHOT: its ROWS go first
     var holdUntil: UInt64 = 0 // the hold ends unless the holder's next ROWS came by then
     var holdEnd: UInt64 = 0 // the hold ends then whatever comes
@@ -386,7 +397,7 @@ final class AgentPort {
                     cutOff(c)
                 }
             } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
-                refuseSource(c, refusal)
+                finishSource(c, refusal)
             } else {
                 c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
             }
@@ -398,15 +409,7 @@ final class AgentPort {
         c.gone = true
         c.inbox = []
         clients.removeAll { $0 === c }
-        if c.readBlob {
-            // Source identifies a release by its owner alone. Supply a complete
-            // request with the zero Blob ID in its required where field.
-            var q = [UInt8](repeating: 0, count: 1376) // struct source_request
-            q[0] = 32 // SOURCE_BLOB_READ
-            q[8] = 16 // two u64 text words
-            q.replaceSubrange(120..<152, with: repeatElement(UInt8(ascii: "1"), count: 32))
-            own.append(record(AGENT_SOURCE, q + le64(UInt64.max) + le64(UInt64(c.number))))
-        }
+        if c.blobReadWithOwner { own.append(blobReadRelease(UInt64(c.number))) }
         if runner === c {
             runner = nil
             if let id = runOut { ownRan(id, AGENT_RAN_FAILED, "the agent service went away before it said what became of the run") }
@@ -438,9 +441,11 @@ final class AgentPort {
             holder = nil
             shotOwner = nil
             if !closing {
-                if let t = turn, let c = t.client, !c.gone {
+                if let c = blobReadAfterProbe?.client, !c.gone {
+                    finishSource(c, SYS_E_CLOSED)
+                } else if let t = turn, let c = t.client, !c.gone {
                     if t.type == AGENT_SOURCE {
-                        refuseSource(c, SYS_E_CLOSED)
+                        finishSource(c, SYS_E_CLOSED)
                     } else {
                         let error = le32(t.type) + le32(0) + le32(AGENT_E_CLOSED) + le32(0)
                         if !c.give(record(AGENT_ERROR, error)) { cutOff(c) }
@@ -456,7 +461,7 @@ final class AgentPort {
         lock.unlock()
     }
 
-    private func refuseSource(_ c: AgentClient, _ status: Int64) {
+    private func finishSource(_ c: AgentClient, _ status: Int64) {
         if !c.give(record(AGENT_DONE, le32(AGENT_SOURCE) + le32(0) + le64(UInt64(bitPattern: status)))) {
             cutOff(c)
         }
@@ -517,6 +522,7 @@ final class AgentPort {
         while true { // Bound: the run
             lock.lock()
             var next: (client: AgentClient?, request: QueuedRequest)? = nil
+            var probed = false
             while next == nil { // each wait ends at a request, a marker or a deadline
                 if closing {
                     lock.unlock()
@@ -531,6 +537,14 @@ final class AgentPort {
                         continue
                     }
                     lock.wait(until: Date().addingTimeInterval(Double(left) / 1e9))
+                    continue
+                }
+                if let pending = blobReadAfterProbe {
+                    blobReadAfterProbe = nil
+                    if !pending.client.gone {
+                        next = pending
+                        probed = true
+                    }
                     continue
                 }
                 next = pick()
@@ -560,19 +574,32 @@ final class AgentPort {
                 // here so a client can only release its own guest-side grant.
                 let offsetAt = 8 + 1376 // agent_header and source_request
                 guard bytes.count == offsetAt + 8, word(bytes, 16) == 8 else {
-                    refuseSource(c, -1)
+                    finishSource(c, -1)
                     lock.broadcast()
                     lock.unlock()
                     continue
                 }
-                bytes.replaceSubrange(4..<8, with: le32(UInt32(offsetAt - 8 + 16)))
-                bytes.replaceSubrange(16..<20, with: le32(16))
-                bytes += le64(UInt64(c.number))
-                c.readBlob = true
+                let offset = UInt64(word(bytes, offsetAt)) | UInt64(word(bytes, offsetAt + 4)) << 32
+                if !probed && (offset == 0 || c.blobReadStream !== stream) {
+                    // A release for an unassigned owner has no side effects. Old
+                    // packaged Source refuses its size before looking up the ID.
+                    blobReadAfterProbe = (c, next!.request)
+                    bytes = blobReadRelease(UInt64.max)
+                } else if c.blobReadWithOwner {
+                    bytes.replaceSubrange(4..<8, with: le32(UInt32(offsetAt - 8 + 16)))
+                    bytes.replaceSubrange(16..<20, with: le32(16))
+                    bytes += le64(UInt64(c.number))
+                } else if offset == UInt64.max {
+                    // The offset-only Source holds no reader to release.
+                    finishSource(c, 0)
+                    lock.broadcast()
+                    lock.unlock()
+                    continue
+                }
             }
             let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
             if refusal != 0, let c = next!.client {
-                refuseSource(c, refusal)
+                finishSource(c, refusal)
                 lock.broadcast()
                 lock.unlock()
                 continue
@@ -663,6 +690,7 @@ final class AgentPort {
     // Reserve the next turn for a PING. The single scheduler writes it after
     // the old request, even when the guest closes and reopens between them.
     func resync(acknowledgeActivation: Bool = false) {
+        blobReadAfterProbe = nil
         markers += 1
         let marker = 0x7a72_756e_0000_0000 | markers // "vzrun"'s bytes and a count
         turn = AgentTurn(client: nil, type: AGENT_PING, deadline: now() + AgentPort.resyncSeconds * 1_000_000_000, extends: 0, marker: marker, acknowledgeActivation: acknowledgeActivation)
@@ -769,6 +797,20 @@ final class AgentPort {
                 lock.broadcast()
             }
             return
+        }
+        if blobReadAfterProbe != nil {
+            guard ends else { return } // the probe has no client output
+            if type == AGENT_DONE && bytes.count == 24 && word(bytes, 8) == AGENT_SOURCE {
+                let status = UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32
+                if status == 0 || status == UInt64.max { // supported or SYS_E_INVALID
+                    c.blobReadStream = current
+                    c.blobReadWithOwner = status == 0
+                    turn = nil
+                    lock.broadcast()
+                    return // scheduler now sends the original read
+                }
+            }
+            blobReadAfterProbe = nil // deliver the probe failure to the caller
         }
         if c.gone {
             dropped += bytes.count

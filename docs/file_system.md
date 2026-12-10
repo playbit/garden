@@ -746,8 +746,12 @@ filesystem's public blobs, and answers at most 2 MiB from the offset the
 command asks at, one range of `SHARE_MAP`, which fits what the supervisor
 keeps for the port while the Mac is not reading. The command asks on until an
 answer is short, so it reads at the pace it writes, and checks that the
-bytes make the id. Source keeps a Space grant across requests. A short final
-range or a disconnected reader releases the grant. Reading hashes nothing in the instance: the store
+bytes make the id. Before the first range the broker asks Source to release an
+unused reader number. Source with streaming grants acknowledges the release.
+The broker then stamps each range with the connection's own number and Source
+keeps its Space grant until the short final range or a disconnect. Packaged
+Source from before streaming grants refuses the probe's size and receives its
+original offset-only requests. Reading hashes nothing in the instance: the store
 checks each block as it loads it. The MCP tool `garden_blob` offers both
 operations. `lang blob <file>` prints the same id on the host without an
 instance. [Descriptor and public mark](store.md#private-records-and-local-blobs)
