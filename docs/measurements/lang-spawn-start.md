@@ -1,7 +1,7 @@
 # 2026-11-14, a spawn in the language waits for the cell's start: what a spawn takes
 
 A `spawn` in the language is now a suspension point (docs/lang.md 4,
-"Actors"; [PR 181](https://playbit.garden/historical/pr181.md), step 3): the coroutine that spawns parks on
+"Cells"; [PR 181](https://playbit.garden/historical/pr181.md), step 3): the coroutine that spawns parks on
 the Cell capability until the cell rings `CELL_READY` at the end of its
 start, its globals' initializers and the check of its first message
 among it, or until its `ENDED`. Before, a spawn returned once `CELL_FORK`

@@ -601,7 +601,7 @@ uint32_t emit_roots(struct emitter* em);
 /* commit a b: the roots named written back and made durable (lang.md 3). */
 void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out);
 void xcommit(struct emitter* em, uint32_t n);
-/* Which spawns of the program name their cell (lang.md 4, "Actors"),
+/* Which spawns of the program name their cell (lang.md 4, "Cells"),
  * computed once before anything is emitted, into em->named. */
 void roots_named(struct emitter* em);
 /* The spawn n of the instance g: 1 and its word into word when it names

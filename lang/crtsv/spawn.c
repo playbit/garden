@@ -145,7 +145,7 @@ g_spawn(uint64_t entry, uint32_t bindings, const char* word, void* p, int64_t n,
  * and spawn gives it; else it ended in its start, which ends this cell
  * as a refused CELL_FORK does, naming the entry's root and how the cell
  * ended, since a parent of a cell that never ran cannot go on as if it
- * had (lang.md 4, "Actors"). sv's lines above say why it ended. */
+ * had (lang.md 4, "Cells"). sv's lines above say why it ended. */
 G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {
     if (co->fired == 0) {
         return;

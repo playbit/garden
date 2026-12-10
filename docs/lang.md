@@ -10,7 +10,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Blobs](#blobs) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
 | Mutation and lifetime | [Evaluation order](#the-order-of-evaluation) · [Binding and references](#binding-and-references) · [Links](#links) · [Slices](#slices) |
 | System operations and data exchange | [Builtins](#the-abi-generated) · [Message layout](#messages-are-flat) · [Persistent roots](#persistent-roots) |
-| Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Actors](#actors) |
+| Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Cells](#cells) |
 | Compiler output and source tools | [Diagnostics](#5-what-the-compiler-proves-and-says) · [Stack report](#the-stack-report) · [Source tools](#6-source-tools) |
 
 ## 1) Program model
@@ -829,7 +829,7 @@ Offsets, sizes and buffer indices are `int`. The operands `m` and `d` denote
 `cap Memory` and `cap Display`, respectively. Type arguments are written directly
 after the builtin name. Numeric opcodes, rights, record layouts and limits
 are defined by the [cell ABI](../cell/sys.h). Channel, task and cell operations
-are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-cells).
+are specified in [section 4](#4-concurrency-coroutines-in-a-cell-cells-across-cores).
 
 **Declarations.** The prelude declares each root builtin whose signature G can
 write, as a function without a body and with a comment:
@@ -1358,14 +1358,14 @@ document roots. Dropping the handle releases its mappings. The pending
 transaction retains the Space handle until commit.
 [Stored field and recovery rules](store.md#a-persistent-fields-object) · [Restart test](../tests/objfields.py)
 
-## 4) Concurrency: coroutines in a cell, actors across cells
+## 4) Concurrency: coroutines in a cell, cells across cores
 
 ### Coroutines
 
 `spawn` is followed by one of three kind words, which say what it starts:
 `spawn coro f args` a coroutine of this cell, `spawn cell f args` a cell of
 this program and `spawn prog f end` a cell of another program (below, and
-[Actors](#actors)). `coro`, `cell` and `prog` are kind words only directly
+[Cells](#cells)). `coro`, `cell` and `prog` are kind words only directly
 after `spawn`, so `cell` stays a type and `prog f` an expression. A
 `spawn` without a kind word is `E001`, and so is `go`, a reserved word.
 
@@ -1555,7 +1555,7 @@ send still receives its completion after the capability moves.
 See the [mailbox protocol](mailbox.md) for endpoint credits, queue events,
 rights and capability transfer.
 
-### Actors
+### Cells
 
 `spawn cell f args` starts a cell from this binary at `f`, suspends until startup
 completes, and returns `opt cell`. `f` has no result or block parameters.

@@ -117,7 +117,7 @@ static void storage_reach(struct emitter* em, uint32_t g) {
 }
 
 /* A spawn of g names its cell, and the cell has a table (lang.md 4,
- * "Actors"), when g reaches a root through what it calls, starts with spawn coro
+ * "Cells"), when g reaches a root through what it calls, starts with spawn coro
  * and the blocks it runs; when it reaches so a spawn that names its cell,
  * so that a named cell's ancestors are all named and its name holds no
  * entry index (sv refuses a word from a cell spawned without one); and in

@@ -1,5 +1,5 @@
 -- tests.startfail: a spawn waits for its cell's start, and fails when the
--- cell ended there (lang.md 4, "Actors"). First spawns whose READY is
+-- cell ended there (lang.md 4, "Cells"). First spawns whose READY is
 -- behind messages the spawner has no room for yet: a reader spawned with
 -- sixteen values of 1,000 bytes already queued on its channel, which come
 -- unasked and fill its stash, spawns twenty cells of its own, one after

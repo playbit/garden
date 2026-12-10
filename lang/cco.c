@@ -344,7 +344,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
 
 /* The record of a spawned root's arguments, "struct g_args_<root>": its
  * parameters as the fields p0, p1, ..., which is the cell's first message
- * (lang.md 4, "Actors"). Declared once, into the types, before the frame
+ * (lang.md 4, "Cells"). Declared once, into the types, before the frame
  * of whatever spawns it. */
 static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
     struct checker*     ck = em->ck;

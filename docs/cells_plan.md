@@ -11,7 +11,7 @@ Lines marked **Guess** are not checked against code or a measurement.
 Questions for Rasmus are numbered Q1 to Q7 and collected in section 6.
 Q1 to Q3 are answered: Q1 and Q3 by C0, which is done, and Q2 in 2.1.
 
-[G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
+[G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-cells-across-cores) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
 
 ## 1) Where G stands
@@ -89,7 +89,7 @@ flowchart LR
 | Kept apart by | nothing | the language | the supervisor and the kernel |
 | Suspends the caller | no | until the child has started | until the child has started |
 
-Everything else stays as [the specification](lang.md#actors) has it: the
+Everything else stays as [the specification](lang.md#cells) has it: the
 optional name word, `in shared` bindings, the naming rules, what `None`
 means, and that dropping a `cell` stops it.
 
