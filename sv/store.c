@@ -1,10 +1,11 @@
-/* sv/store.c: the store on a block device, format version 6
+/* sv/store.c: the store on a block device, format version 7
  * (docs/store.md): sv's embedding of the core, lib/ostore.c, which keeps
  * the format. Here: the device and the core's functions over it, sv's lock
  * around every change, the flush's three steps with the futex a flush
- * under the lock waits on, the spaces as sv names them, the commit's diff
- * of a block against its shadow (docs/revisions.md 3), and sv's lines.
- * docs/store_plan.md and docs/revisions.md are the reasons. */
+ * under the lock waits on, the volume's growth, the spaces as sv names
+ * them, the commit's diff of a block against its shadow
+ * (docs/revisions.md 3), and sv's lines. docs/store_plan.md and
+ * docs/revisions.md are the reasons. */
 #include "sv/store.h"
 
 #include "sv/boot.h"
@@ -75,6 +76,20 @@ static uint64_t            st_births;                 /* new spaces a commit nam
  * the flush that frees the last pages. Report once at shutdown. */
 static uint64_t step_ns, step_max_ns;
 static uint64_t unlink_start_ns, reclaimed_ns;
+
+/* The volume a new store is formatted with, 8 GiB, or the largest the
+ * device holds when that is smaller; it doubles as it fills (grown), to
+ * the largest the device holds. Half of it is more than the reserve and
+ * the largest transaction's pages (OSTORE_TX_PAGES of OSTORE_TX_BLOCKS_MAX
+ * blocks), so a refusal for want of pages finds it at least half used.
+ * Its tables are 1 MiB of sv's memory. */
+#define STORE_FIRST_PAGES (UINT64_C(1) << 21)
+_Static_assert(
+    STORE_FIRST_PAGES / 2
+        > STORE_FIRST_PAGES / 64 + OSTORE_FLOOR + OSTORE_OWED(OSTORE_TX_BLOCKS_MAX)
+              + (uint64_t)OSTORE_TX_BLOCKS_MAX
+                    * (OSTORE_BLOCK_PAGES + 5 + 2 * OSTORE_NODE_PAGES * OSTORE_LEVELS),
+    "half the first volume holds the reserve and the largest transaction");
 
 static void require_store(void) {
     if (fd < 0) {
@@ -163,27 +178,14 @@ void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* wh
     print_str(SV_STDERR, "\n");
 }
 
-void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size) {
-    /* One recorded geometry for the lifetime of the supervisor. */
-    if (old || old_size)
-        sv_die("store: device geometry changed during startup");
-    uint64_t page = room_page();
-    uint64_t bytes = (size + page - 1) & ~(page - 1);
-    if (bytes > room_now())
-        sv_die("store: insufficient RAM for device tables");
-    int64_t p = linux_mmap(
-        bytes, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS, -1);
-    if (p < 0)
-        sv_die("store: cannot map device tables");
-    room_own((void*)(uintptr_t)p, bytes, false);
-    return (void*)(uintptr_t)p;
-}
-
 const uint64_t ostore_host_record_size = sizeof(struct store_space_state);
 
+/* The core's two reservations, its volume's tables and its records', each
+ * once, for the device sv opened: its largest volume is the device's for
+ * as long as sv runs. */
 void* ostore_host_reserve(void* old, uint64_t old_size, uint64_t size) {
     if (old || old_size)
-        sv_die("store: record arena geometry changed during startup");
+        sv_die("store: the store's tables reserved twice");
     /* Linux mmap(2), MAP_NORESERVE. Only ranges admitted below are touched. */
     int64_t p = linux_mmap(
         size,
@@ -334,10 +336,6 @@ uint64_t store_flushed(void) {
     return flushed;
 }
 
-uint32_t store_format_version(void) {
-    return st.version;
-}
-
 uint64_t store_flush_target(void) {
     locked();
     struct ostore_stats s;
@@ -373,17 +371,15 @@ static _Noreturn void refuse(void) {
     static uint64_t front[2][SYS_PAGE_SIZE / 8]; /* superblock A's and B's front pages */
     read_at(0, front, sizeof front);
     for (uint32_t c = 0; c < 2; c++) {
-        if (front[c][0] == SB_MAGIC && (front[c][1] < 3 || front[c][1] > OSTORE_VERSION)) {
+        if (front[c][0] == SB_MAGIC && front[c][1] != OSTORE_VERSION) {
             print_str(SV_STDERR, "sv: store: ");
             print_str(SV_STDERR, device);
             print_str(SV_STDERR, " is a format version ");
             print_u64(SV_STDERR, front[c][1]);
             print_str(
                 SV_STDERR,
-                " image; this sv reads versions 3 through 6 (docs/store.md): delete the image, "
-                "which "
-                "wipes "
-                "the store, and the Makefile or garden boot makes a new one\n");
+                " image; this sv reads version 7 only (docs/store.md): delete the image, which "
+                "wipes the store, and the Makefile or garden boot makes a new one\n");
             sv_exit(SV_EXIT_SV_ERROR);
         }
     }
@@ -426,14 +422,22 @@ void store_open(const char* path, uint64_t hwcap) {
     if (e == OSTORE_E_EMPTY) {
         uint64_t id[2];
         store_random_id(id);
-        e = ostore_format(&st, &fd, pages, id);
+        uint64_t volume = STORE_FIRST_PAGES;
+        while (volume > pages) { /* Bound: 5 turns, to OSTORE_DEVICE_MIN */
+            volume /= 2;
+        }
+        e = ostore_format(&st, &fd, pages, volume, id);
         if (e == OSTORE_E_FULL)
             sv_die("store: insufficient RAM for initial store tables");
         if (e < 0) {
             sv_die("store: the format refused the device");
         }
         flushed = 1;
-        print_str(SV_STDERR, "sv: store: formatted\n");
+        print_str(SV_STDERR, "sv: store: formatted, ");
+        print_u64(SV_STDERR, volume);
+        print_str(SV_STDERR, " pages of ");
+        print_u64(SV_STDERR, st.largest);
+        print_str(SV_STDERR, "\n");
         return;
     }
     if (e == OSTORE_E_FULL)
@@ -455,7 +459,9 @@ void store_open(const char* path, uint64_t hwcap) {
     print_u64(SV_STDERR, s.free_pages);
     print_str(SV_STDERR, " of ");
     print_u64(SV_STDERR, s.pages);
-    print_str(SV_STDERR, " pages free, opened in ");
+    print_str(SV_STDERR, " pages free, the volume grows to ");
+    print_u64(SV_STDERR, st.largest);
+    print_str(SV_STDERR, ", opened in ");
     print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000u);
     print_str(SV_STDERR, " us\n");
 }
@@ -466,6 +472,46 @@ void store_identity(uint64_t id[2]) {
     ostore_stats(&st, &s);
     id[0] = s.identity[0];
     id[1] = s.identity[1];
+}
+
+/* ---- The volume's growth --------------------------------------------- */
+
+/* What an operation the core refused for room asks for: the volume
+ * doubled, where the device holds a larger one and at least half of the
+ * volume is in use (docs/store.md, "The device"). A refusal for want of
+ * pages leaves less than half of a volume of STORE_FIRST_PAGES or more
+ * free, more than the reserve and the largest transaction's pages
+ * (OSTORE_TX_PAGES), once the flush a refusal is retried after has
+ * paid what the last one owed; a refusal with half free is for something
+ * else, the records' memory, and grows nothing. A volume grows between
+ * flushes: everything so far flushed first, the flush in flight's end
+ * told the cells (sv_flush). Whether it grew, for the caller to ask
+ * again; a refusal of the tables' memory said and the volume left. */
+static bool grown(void) {
+    locked();
+    if (tx_open || st.free_pages >= st.pages / 2 || 2 * st.pages > st.largest) {
+        return false;
+    }
+    uint64_t start_ns = sv_now_ns();
+    (void)sv_flush();
+    int64_t e = ostore_expand(&st, 2 * st.pages);
+    if (e == OSTORE_E_FULL) {
+        print_str(SV_STDERR, "sv: store: no memory for the tables of a volume of ");
+        print_u64(SV_STDERR, 2 * st.pages);
+        print_str(SV_STDERR, " pages: the volume stays\n");
+        return false;
+    }
+    if (e < 0) {
+        sv_die("store: a growth the core refused");
+    }
+    print_str(SV_STDERR, "sv: store: the volume grown to ");
+    print_u64(SV_STDERR, st.pages);
+    print_str(SV_STDERR, " pages, ");
+    print_u64(SV_STDERR, st.free_pages);
+    print_str(SV_STDERR, " free, in ");
+    print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000u);
+    print_str(SV_STDERR, " us\n");
+    return true;
 }
 
 /* ---- Spaces ----------------------------------------------------------- */
@@ -498,13 +544,6 @@ int64_t store_space_find(const uint64_t id[2]) {
     return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
 }
 
-/* Crossing the old table size changes which supervisors can boot the
- * entire disk. Include pending multi-object starts in the preflight. */
-static int records_allowed(uint32_t n) {
-    return st.version >= 6 || st.table.head->used + 2 + n <= OSTORE_V5_RECORDS
-        || boot_allows_format(6);
-}
-
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
@@ -530,9 +569,10 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
         oflags |= OSTORE_REC_NEW;
         orec = rec_of((uint32_t)owner);
     }
-    if (!records_allowed(1))
-        return SYS_E_BUSY;
     int64_t rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
+    if (rec == OSTORE_E_FULL && grown()) {
+        rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
+    }
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -583,6 +623,9 @@ int64_t store_space_born(uint32_t space) {
         sv_die("store: a birth inside a transaction");
     }
     int64_t e = ostore_born(&st, rec_of(space));
+    if (e == OSTORE_E_FULL && grown()) {
+        e = ostore_born(&st, rec_of(space));
+    }
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -604,6 +647,8 @@ int store_commit_room(struct ostore_tx_size size, uint32_t births, uint32_t dele
     if (size.blocks && OSTORE_FLOOR + marks <= st.reserve)
         return 1;
     uint64_t writes = size.blocks ? OSTORE_TX_PAGES(size) + OSTORE_OWED(size.records) : 0;
+    if (st.free_pages < OSTORE_FLOOR + st.owed + marks + writes && !grown())
+        return 0;
     return st.free_pages >= OSTORE_FLOOR + st.owed + marks + writes;
 }
 
@@ -614,6 +659,9 @@ int64_t store_space_delete(uint32_t space) {
         sv_die("store: a delete inside a transaction");
     uint64_t start = sv_now_ns();
     int64_t  e = ostore_delete(&st, rec_of(space));
+    if (e == OSTORE_E_FULL && grown()) {
+        e = ostore_delete(&st, rec_of(space));
+    }
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -632,6 +680,10 @@ int64_t store_step(void) {
     }
     uint64_t start = sv_now_ns();
     int      r = ostore_step(&st);
+    if (r == OSTORE_E_FULL && grown()) {
+        start = sv_now_ns();
+        r = ostore_step(&st);
+    }
     if (r > 0) {
         uint64_t ns = sv_now_ns() - start;
         step_ns += ns;
@@ -666,7 +718,7 @@ int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned) {
     if (owned > n) {
         sv_die("store: space_room arguments not checked by the caller");
     }
-    return records_allowed(n) && ostore_room(&st, ids, n, owned);
+    return ostore_room(&st, ids, n, owned) || (grown() && ostore_room(&st, ids, n, owned));
 }
 
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
@@ -676,9 +728,10 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     if (id[0] == 0 && id[1] == 0) {
         sv_die("store: space_fork arguments not checked by the caller");
     }
-    if (!records_allowed(1))
-        return SYS_E_BUSY;
     int64_t rec = ostore_clone(&st, rec_of(parent), id, 1);
+    if (rec == OSTORE_E_FULL && grown()) {
+        rec = ostore_clone(&st, rec_of(parent), id, 1);
+    }
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -700,6 +753,9 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
         return SYS_E_FULL;
     }
     int64_t size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
+    if (size == OSTORE_E_FULL && grown()) {
+        size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
+    }
     if (size == OSTORE_E_FULL) {
         return SYS_E_FULL; /* no room above the reserve: the flush's pages, a taller tree's nodes */
     }
@@ -789,6 +845,9 @@ int64_t store_tx_begin(struct ostore_tx_size size) {
     if (tx_open)
         sv_die("store: a transaction begun inside another");
     int64_t e = ostore_tx_begin(&st, size);
+    if (e == OSTORE_E_FULL && grown()) {
+        e = ostore_tx_begin(&st, size);
+    }
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }

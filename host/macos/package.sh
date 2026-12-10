@@ -99,7 +99,7 @@ done
 $garden halt -n package >/dev/null
 trap 'rm -rf "$part"' EXIT
 mv _build/package.store.img "$part/disk.img"
-# The Mac's tar records the file's holes: 16 GiB of which a few MiB are
+# The Mac's tar records the file's holes: 1 TiB of which a few MiB are
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
