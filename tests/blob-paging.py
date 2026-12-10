@@ -100,6 +100,12 @@ def exercise(host, tmp, public, publication, port, name):
     for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3]),
                           ("late", [3 * CHUNK + 8]), ("tail", [4 * CHUNK])]:
         readers[prog] = program(tree, tmp, prog, otherid, indexes, other)
+    readers["lease"] = compile_reader(tree, tmp, "lease", f'''const B str = blob "{ident}"
+fn main = {{
+    print "lease ready " B.len "\\n"
+    select {{ until (monotime () + 120sec) => {{ }} }}
+}}
+''')
 
     # Two different misses race for one free worker queue entry. Each child
     # moves its sole sender so an admission fault wakes its own watcher.
@@ -285,18 +291,40 @@ fn main = {{
         for line in console.read_text().splitlines():
             if "edges byte" in line:
                 print("cached", line)
+        # Source owns the eighth lease. Keep seven independently launched
+        # pagers alive, then demonstrate refusal and reuse of one lease.
+        leased = []
+        for i in range(7):
+            leased.append(start("lease", f"lease{i}"))
+            wait(f"lease ready {4 * CHUNK + 97}", i + 1)
+        digest = hashlib.sha256(readers["lease"].read_bytes()).hexdigest()
+        full = ap.pong.garden("start", name, digest, "overlimit", check=False)
+        assert full.returncode and "the start was refused" in full.stderr, (full.stdout, full.stderr)
+        cli("stop", "-w", "5", leased[0])
+        start("lease", "readmitted")
+        wait(f"lease ready {4 * CHUNK + 97}", 8)
+        traffic([])
+        print("source and seven pagers admitted; eighth pager refused; released lease reused")
     with garden(True):
         path = public / keys[3]
         path.write_bytes(bytes(CHUNK))
+        count = ap.count_log(name, b"lease ready")
+        for i in range(2):
+            start("lease", f"idle{i}")
+            wait(f"lease ready {4 * CHUNK + 97}", count + i + 1)
         hold(keys[3])
-        one = start("missing", "badone")
+        accepted = [start("missing", "bad0")]
         held(keys[3])
-        two = start("missing", "badtwo")
-        parked(one, "badone")
-        parked(two, "badtwo")
+        for i in range(1, 4):
+            accepted.append(start("missing", f"bad{i}"))
+        for i, slot in enumerate(accepted):
+            parked(slot, f"bad{i}")
+        start("missing", "overflow")
+        wait(f"{failing} Full")
+        ping()
         release()
-        wait(f"{failing} Damaged", 2)
-        for slot in [one, two]:
+        wait(f"{failing} Damaged", len(accepted))
+        for slot in accepted:
             wait(f"sv: cell {slot}: fault: data abort")
         assert "missing complete" not in console.read_text()
         traffic([keys[3]])

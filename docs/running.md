@@ -404,6 +404,10 @@ damaged disk block. A paused waiter checks expiry when a late grant is queued.
 Two same-binary siblings submit different misses with one transfer held. One
 queues and one faults `Full`. Their parent reads its cached chunk before
 the origin releases the held response.
+The offline boot keeps seven readers alive beside the source session,
+refuses an eighth, and admits a replacement after one exits. The corrupt
+response stays open while four readers wait, a fifth faults `Full` and
+an unrelated ping finishes. The four admitted readers then report `Damaged`.
 
 ### Install a program with blob constants offline
 

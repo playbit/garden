@@ -1161,10 +1161,12 @@ int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s) {
     /* The privileged binder sponsors the reply channel: its far end may
      * stay with sys.fs after this reader's slot is available for reuse. */
     uint32_t owner = object_at((uint32_t)bound)->owner;
-    if (object_queue(dest)->count >= object_at(dest)->depth || !channels_room(share_of(owner)))
+    if (object_queue(dest)->count >= object_at(dest)->depth)
         return SYS_ASSET_PAGE_FULL;
     if (cell_cap_reserve(c, 1) < 0)
         return SYS_E_FULL;
+    if (!channels_room(share_of(owner)))
+        return SYS_ASSET_PAGE_FULL;
     uint32_t rx, tx;
     object_create_channel(1, owner, share_of(owner), &rx, &tx);
     int64_t h = cell_cap_give(c, rx, SYS_RIGHT_RECV);

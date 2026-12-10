@@ -817,15 +817,6 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     provider.out = Some work
   }
   var port = a
-  if let pages = port.pages then {
-    if source && port.payload && port.scope == 0 then {
-      let _ = shared.pages port pages provider mounted
-    } else {
-      let _ = send port.tx fs.Reply { status = fs.Denied }
-    }
-    try send done slot
-    return 0
-  }
   var ready = if source && (port.scope != 0 || port.payload) then fs.Invalid else mounted
   var info = fs.FileInfo { }
   var scope = -1
@@ -958,13 +949,19 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       dest.out = Some (clone port)
       table.provider.out = Some port
     }
-    var keeper = membership.journal.Gate { owner = table.count }
-    if let gate = table.gate.out then {
-      keeper.out = Some (clone gate)
-      table.gate.out = Some gate
-    }
     leases[slot] = Lease { owner = table.count }
-    table.workers[slot] = Some (spawn coro serve slot table.count a mounted dest keeper source notify)
+    var opening = a
+    if let pages = opening.pages then {
+      let ready = if source && opening.payload && opening.scope == 0 then mounted else std.fs.Denied
+      table.workers[slot] = Some (spawn coro shared.pages slot opening.blob (clone opening.tx) pages dest ready notify)
+    } else {
+      var keeper = membership.journal.Gate { owner = table.count }
+      if let gate = table.gate.out then {
+        keeper.out = Some (clone gate)
+        table.gate.out = Some gate
+      }
+      table.workers[slot] = Some (spawn coro serve slot table.count opening mounted dest keeper source notify)
+    }
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }

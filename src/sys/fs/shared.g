@@ -276,14 +276,23 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
 -- Internal worker message. Only an admitted page session issues it.
 const PAGE int = -1
 
-fn pages port ref std.fs.Attach, requests rchan std.fs.Page, client ref Client, ready std.fs.Status -> int = {
+-- Try the local grant and the range descriptor under the same lease.
+fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.fs.Page, dest Client, ready std.fs.Status, done wchan int -> int = {
   use std.fs
+  var client = dest
   var meta = fs.Reply { status = ready }
   if ready == fs.Ok then {
-    meta = ranges.metadata port.blob
+    var q = fs.Request { op = fs.SHARE_GRANT }
+    store q.data 0 id
+    var local = read q
+    if local.status != fs.Missing then {
+      let _ = send tx local
+      try send done slot
+      return 0
+    }
+    meta = ranges.metadata id
     if meta.status == fs.Missing then {
-      var q = fs.Request { op = fs.SHARE_RANGE }
-      store q.data 0 port.blob
+      q.op = fs.SHARE_RANGE
       meta = call client q
     }
     if meta.status == fs.Ok && !blobs.same meta.info.descriptor[0..8] "GRDNBLB2" then meta.status = fs.Invalid
@@ -291,17 +300,17 @@ fn pages port ref std.fs.Attach, requests rchan std.fs.Page, client ref Client, 
   let admitted = meta.status == fs.Ok
   let size = load int meta.info.descriptor 8
   let manifest = try decode fs.Digest meta.info.descriptor[32..64]
-  if !send port.tx meta || !admitted then return 0
-  for var page in requests {
+  if send tx meta && admitted then for var page in requests {
     if page.offset >= 0 && page.offset < size && page.offset % ranges.CHUNK == 0 then {
       let found, digest, extent = ranges.entry manifest size page.offset
       var cached = fs.PageReply { status = found }
       if found == fs.Ok then cached = grantpage (ranges.key digest) extent
-      if cached.status == fs.Missing then queuepage port.blob page.offset (clone page.reply) client else answerpage (clone page.reply) cached
+      if cached.status == fs.Missing then queuepage id page.offset (clone page.reply) client else answerpage (clone page.reply) cached
     } else {
       answerpage (clone page.reply) { status = fs.Invalid }
     }
   }
+  try send done slot
   0
 }
 
@@ -313,7 +322,10 @@ type Waiter = rec
   offset int,
   reply opt wchan std.fs.PageReply
 
-global waiters arr 64 Waiter
+-- Each retained reply occupies a G channel record. Four pending misses
+-- leave room in the 64-record runtime for all eight sessions, incoming
+-- attachments and the provider's transfer and completion channels.
+global waiters arr 4 Waiter
 
 fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client ref Client = {
   use std.fs

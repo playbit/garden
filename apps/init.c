@@ -515,7 +515,7 @@ static int64_t grant_reply(const struct sys_event* e, int64_t* record, bool page
             memcpy(record, reply.head.descriptor + 8, sizeof *record);
             return *record >= 0 ? 0 : SYS_E_INVALID;
         }
-        if (r == 0 && page)
+        if (r == 0 && page && memcmp(reply.head.descriptor, "GRDNBLB1", 8))
             r = SYS_E_INVALID;
         if (r == 0 && e->ncaps == 1 && reply.space.tag && reply.count) {
             *record = reply.count;
@@ -663,21 +663,13 @@ static int64_t place_blobs(
             places[i].object = in_catalog;
             continue;
         }
-        if (!session) {
-            /* A filesystem not started yet answers nothing: refuse at once,
-             * and the pass after its start asks (wire, restore_fs). */
-            if (fs == NONE || !blob_fs_root || fs_restarting.deadline || !cell_of(fs)
-                || !cell_of(fs)->live)
-            {
-                r = SYS_E_RIGHTS;
-                break;
-            }
-            r = session = fs_session(blob_fs_root, NULL);
-            if (r < 0)
-                break;
+        if (fs == NONE || !blob_fs_root || fs_restarting.deadline || !cell_of(fs)
+            || !cell_of(fs)->live)
+        {
+            r = SYS_E_RIGHTS;
+            break;
         }
-        r = grant_blob(session, id, &places[i].record);
-        if (remote && r == SYS_E_RIGHTS) {
+        if (remote) {
             int64_t pager = 0;
             int64_t meta = fs_session_open(blob_fs_root, id, &pager);
             if (meta < 0) {
@@ -690,10 +682,16 @@ static int64_t place_blobs(
                 r = bind_object(table, pager);
                 if (r == 0)
                     places[i].object = CELL_ASSET_PAGER | held++;
-            } else {
-                drop(pager);
+                continue;
             }
-            continue;
+            drop(pager);
+        } else {
+            if (!session) {
+                r = session = fs_session(blob_fs_root, NULL);
+                if (r < 0)
+                    break;
+            }
+            r = grant_blob(session, id, &places[i].record);
         }
         if (r > 0 && (r = bind_object(table, r)) == 0)
             places[i].object = held++;
@@ -2439,7 +2437,7 @@ static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager
     drop(server);
     if (r >= 0)
         return client;
-    if (pager) {
+    if (pager && *pager > 0) {
         drop(*pager);
         drop(caps[2]);
     }

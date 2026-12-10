@@ -717,9 +717,10 @@ sequenceDiagram
 ### First touch of a public range
 
 An ordinary executable can declare the trusted v2 range ID in a G blob
-constant. Init checks the binary's sorted asset declarations and tries the
-image catalog and a complete local grant first. For a missing ID it opens a
-pager session on the filesystem's public root, scoped to that one ID.
+constant. Init checks the binary's sorted asset declarations. For an ID
+outside the image catalog it opens one session on the filesystem's public
+root, scoped to that ID. The session returns a complete local grant if
+available. Otherwise it serves the range under the same lease.
 The filesystem authenticates the 64-byte descriptor or reads its verified
 cache entry. Init binds the session's SEND endpoint into the frozen asset
 table and records the length. The runtime reserves addresses before G global
@@ -761,7 +762,8 @@ program catalog requires complete local grants that survive service restarts.
 The session serves verified cache hits directly, including while a transfer
 worker awaits an unrelated origin. The filesystem shares one transfer and
 its result among pending faults for the same ID and chunk, with room for
-64 waiters. One transfer runs and one job can wait in the worker's inbox.
+four waiters. This leaves G channel records for session admission and
+transfer completion. One transfer runs and one job can wait in the worker's inbox.
 A further distinct miss returns `Full` when that inbox is occupied. The
 session keeps serving hits and joining existing transfers, including for
 children that share the same table. Every fault owns a fresh reply channel. The privileged binder pays for it while either end
@@ -794,7 +796,7 @@ Decoding and preparing GPU resources belong to consumers.
 | What is being named? | What to keep and who uses it |
 | --- | --- |
 | The bytes | The constant holds the ID of a public descriptor with zero timestamps. A v1 descriptor commits to length and raw payload digest. A v2 descriptor commits to length and the digest of the ordered chunk manifest. The two formats give different IDs for the same bytes. |
-| The author's file | Nothing. The source holds no path, `FileRef`, timestamp or grant, and nothing looks a name up at launch. A person or an agent picks a file, gets its id from `lang blob <file>` or `garden blob put <file>`, and writes the constant. |
+| The author's file | For a complete local blob, use the v1 ID printed by `lang blob <file>` or `garden blob put <file>`. For a public remote range, publish it with `SHARE_EXPORT_RANGE` and put the base58 spelling of the returned `info.blob` in the constant. The source holds no path or private grant. |
 | A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 
 **Storing and reading.** `garden blob put <file>` sends a file's bytes to

@@ -1066,13 +1066,13 @@
  * ASSETS_BIND(a = Instance WRITE, b = the Memory of a blob table being
  * written, WRITE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space or the image's catalog with
- * READ, or a pager endpoint with SEND charged to the binder; e = f = 0) binds the objects to the
- * Memory after those bound to it already, in that order: 0, and sv holds each for as long as the
- * Memory lives, so that a binder can drop each handle as it binds it and hold one at a time. The
- * handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects are
+ * READ, or a buffered pager endpoint with SEND charged to the binder; e = f = 0) binds the objects
+ * to the Memory after those bound to it already, in that order: 0, and sv holds each for as long as
+ * the Memory lives, so that a binder can drop each handle as it binds it and hold one at a time.
+ * The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects are
  * fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until then none
  * does, and sv lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables being written.
- * SYS_E_INVALID for an unsupported object, a list outside RAM or one
+ * SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside RAM or one
  * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
  * without WRITE, with another capability or sv's own, or a handle without
  * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room

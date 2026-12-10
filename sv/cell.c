@@ -1632,10 +1632,12 @@ static int64_t bindable(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
     if (!k) {
         k = cap_lookup(&c->caps, handle, SYS_OBJ_CHANNEL);
-        if (k)
-            return (k->rights & SYS_RIGHT_SEND) && object_at(k->object)->owner == c->charged
-                     ? (int64_t)k->object
-                     : SYS_E_RIGHTS;
+        if (k) {
+            const struct object* pager = object_at(k->object);
+            if (!(k->rights & SYS_RIGHT_SEND) || pager->owner != c->charged)
+                return SYS_E_RIGHTS;
+            return pager->depth ? (int64_t)k->object : SYS_E_INVALID;
+        }
         k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
         if (!k || k->object != system_assets)
             return SYS_E_INVALID;
