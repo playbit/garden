@@ -694,9 +694,9 @@
                                 /* slots after this one and resumes the      */
                                 /* cell. 0 when the clock reaches the        */
                                 /* deadline with the CQ still empty, at once */
-                                /* for a deadline already reached: the one   */
-                                /* timer a cell has, which its runtime       */
-                                /* shares out (docs/m3.md 2).                */
+                                /* for a deadline already reached: a cell's  */
+                                /* timer, which its runtime shares out among */
+                                /* its program's (docs/m3.md 2).             */
                                 /* SYS_E_INVALID, at once, when a MSG_RECV   */
                                 /* of the same doorbell was refused with     */
                                 /* other than SYS_E_CLOSED and the CQ is     */

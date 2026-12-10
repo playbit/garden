@@ -96,15 +96,23 @@ while a coroutine waits until a deadline. The `send` does not share its
 doorbell with the `recv` after it, since that doorbell's `WAIT` has no
 deadline. The supervisor does not lend the thread of a cell whose `WAIT`
 has one. A round trip is then two doorbells and two wakes a side, with one
-reading of the clock after each `WAIT`. A deadline of `std.timer.NEVER` is
-kept nowhere and costs none of this.
+reading of the clock after each `WAIT`. A `yield ()` reads the clock too
+while a coroutine waits until a deadline: 100,000 yields of a lone
+coroutine took 4 to 5 ns each, and 1,331 to 1,338 ns each beside a
+coroutine in `sleep 5sec`, in three boots of a program not kept. A
+deadline of `std.timer.NEVER` is kept nowhere and costs none of this.
 
 `tests.timer` checks the rest: a set's heap in order, a stopped and a
 missed timer, a loop on a channel and a set at once, a deadline on
 another cell's answer, and a sleeper woken while another coroutine's
-`send` and `recv` wait on a cell. That last case ends in the supervisor's
-deadlock report when the `send` rides a `WAIT` without the deadline, as
-it did before the scheduler's count of sleepers kept it from riding.
+`send` and `recv` wait on a cell, and a cell that sleeps while a message
+it has no room for heads its queue. The sleeper under a `send` ends in
+the supervisor's deadlock report when the `send` rides a `WAIT` without
+the deadline, as it did before the scheduler's count of sleepers kept it
+from riding. The cell on a full queue ended with "a message heads the
+queue for a channel that has no room for it and nothing receives on it"
+before the scheduler let a sleeper wake to receive it. Until it does,
+the cell's `WAIT`s return at once, the message being unread: it spins.
 
 ## The host test
 

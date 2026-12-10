@@ -1685,7 +1685,8 @@ flowchart LR
   ([measured](measurements/wait-deadline.md)) and by what the cell's other
   coroutines take: the scheduler reads the clock after each `WAIT`, at each
   `yield ()` and when it hands out events without waiting, and never
-  between two coroutines that keep one another running. A cell with a
+  between two coroutines that keep one another running. Selects found due
+  at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
 - **No deadline.** `std.timer.NEVER`, the largest `MonoTime`, is never
   reached. A case with it is never ready and the cell waits as if the case
@@ -1703,7 +1704,8 @@ A deadline costs a cell its short round trip. While a coroutine waits
 until one, the cell's `WAIT` carries it, so the supervisor does not lend
 the cell's thread ([the hand-off](m3.md#the-hand-off)) and a `send` does
 not share its doorbell with the `recv` after it. A request and its reply
-between two cells then take 24 µs where they take 3.4
+between two cells then take 24 µs where they take 3.4, and a `yield ()`,
+which reads the clock, 1.3 µs where it takes 5 ns
 ([measured](measurements/wait-deadline.md#g)). A deadline of `NEVER` is
 kept nowhere and costs nothing.
 
