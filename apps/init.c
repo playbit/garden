@@ -2510,7 +2510,8 @@ static int dirty;
  * stored, a pin moved or removed, a cell init started from the cache that
  * ended, a pin or a push refused after its collection kept an entry that
  * nothing else names (request). Set at boot, since the last run's changes
- * are unknown; room collects only while it is set. */
+ * are unknown, and left set by a collection whose sweep stopped before
+ * the last entry; room collects only while it is set. */
 static int garbage = 1;
 /* The hash the request being served is about, a root for a collection it
  * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
@@ -3244,9 +3245,9 @@ static void entries_restore(struct kv* s) {
  * the floor and a share for each Space (lib/ostore.h, OSTORE_FLOOR,
  * OSTORE_OWED_DELETE), which the smallest device's reserve holds for
  * fewer than a round's, hence one each. The entries before the first
- * Space that could not be retired are deleted: their count when that
- * refusal was for room, else the refusal. Every handle is consumed or
- * closed. */
+ * Space that could not be retired are deleted: their count when there
+ * are any and that refusal was for room, else the refusal. Every handle
+ * is consumed or closed. */
 static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
     uint32_t done = 0;
     int64_t  r = 0;
