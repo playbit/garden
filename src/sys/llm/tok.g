@@ -1,7 +1,7 @@
 -- sys.llm.tok: the model's tokenizer in the llm cell (docs/llm_plan.md,
 -- step 10), byte-level BPE as llama.cpp runs it for tokenizer.ggml.pre
 -- "qwen4", with the vocabulary and the merges read from the GGUF in
--- sys.llm.blob. It gives tools/qwen4/tok.c's tokens, id for id. Asked to,
+-- sys.llm.MODEL. It gives tools/qwen4/tok.c's tokens, id for id. Asked to,
 -- encode first cuts out the control tokens written as text, each in turn,
 -- longest first. Each run of other text is split into words by the
 -- pre-tokenizer, tokenizer.json's regex written out as tok.c has it:
@@ -146,7 +146,7 @@ global npairs int
 -- refuses, or one past this one's limits, ends the cell with why.
 fn load = {
   if let pre = gguf.string "tokenizer.ggml.pre" then {
-    if !same (blob.read pre.offset pre.count) "qwen4" then fail "tokenizer.ggml.pre is not qwen4" ""
+    if !same MODEL[pre.offset..pre.offset + pre.count] "qwen4" then fail "tokenizer.ggml.pre is not qwen4" ""
   } else {
     fail "no tokenizer.ggml.pre" ""
   }
@@ -174,7 +174,7 @@ fn load = {
     ranks[i] = 0
   }
   for i in 0..n {
-    let t = blob.i32at (typed + 4 * i)
+    let t = gguf.i32at (typed + 4 * i)
     if t == USER then fail "user-defined tokens are not supported" ""
     if t < 0 || t > 255 then fail "a token type past 255" ""
     types[i] = byte t
@@ -245,8 +245,8 @@ fn readtokens p0 int = {
   var used = 0
   starts[0] = 0
   for i in 0..count {
-    let len = int (blob.u64at p)
-    let text = blob.read (p + 8) len
+    let text = gguf.stringat p
+    let len = text.len
     if used > BYTES_MAX - len then fail "the tokens' bytes pass BYTES_MAX" ""
     let n, plain = decode text pieces[used..used + len]
     used = used + n
@@ -290,8 +290,8 @@ fn decode text str, dst view byte -> int, bool = {
 fn readmerges p0 int = {
   var p = p0
   for r in 0..nmerges {
-    let len = int (blob.u64at p)
-    let text = blob.read (p + 8) len
+    let text = gguf.stringat p
+    let len = text.len
     var space = 1
     while space < len && text[space] != 32 { space = space + 1 }
     if space >= len || len - 1 > MERGE_LEN then fail "a merge is not two texts" ""
