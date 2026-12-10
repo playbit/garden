@@ -843,24 +843,20 @@ from it at cold boot, including before the filesystem exists. Such a
 program maps the catalog itself, with no copy. Keep the
 filesystem and its boot dependencies to blobs of the catalog.
 
-When the catalog lacks a slot, init asks the filesystem for each such blob
-with `SHARE_GRANT` (39), on a public-blob session it makes for that one
-launch. The filesystem checks the blob's descriptor against the id and
-that the blob is public. It answers with a READ capability to the Space
-the blob's record is in and the record's size, as a whole-body
-[`map`](#mapping-a-whole-body) does, and with neither for a blob of no bytes.
-It reads none of the body: the body was checked against the descriptor
-when the filesystem kept it. Init reads none either. It binds each
-capability to a blob table in the supervisor as it has it
-(`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
-that places each slot in the image's catalog or in a Space, and freezes
-it. The supervisor holds the capabilities' objects while the page lives. A
-cell of the program opens one (`SYS_OP_ASSET_OPEN`) and maps it where it
-first uses that blob's constant: the store's own blocks, read-only, loaded and
-checked against the store's hashes at the first read, shared by every
-cell that maps the blob and copied for none. A program that reads a few
-bytes of a large blob loads the 2 MiB blocks it touches and no more. G
-exposes each slot as a slice before global initializers run. A named
+For each slot outside the catalog, an ordinary launch opens a public
+filesystem session scoped to the declared ID. A complete local blob yields
+its record size and a READ Space, as a whole-body [map](#mapping-a-whole-body)
+does. An empty blob needs no backing. For a v2 range the session returns
+the authenticated length and serves [page requests](#first-touch-of-a-public-range).
+Enrollment in the permanent named program catalog uses `SHARE_GRANT` (39)
+on one transient session and requires a complete local grant for each such slot.
+
+Init binds each Space or pager to the blob table with `SYS_OP_ASSETS_BIND`,
+drops its own handle and freezes the completed table. The supervisor holds
+the bound objects while the table lives. The cell opens a local Space with
+`SYS_OP_ASSET_OPEN` and maps its blocks read-only. The store checks them
+at first read. A remote reader requests a verified chunk with
+`SYS_OP_ASSET_PAGE`. G exposes each slot as a slice before global initializers run. A named
 spawn uses its enrolled program's table. A same-binary spawn inherits the parent's. A session for the
 public blob operations needs no root grant: init makes its own, and gives
 Source one for put, read and its installation checks.
@@ -870,11 +866,12 @@ Source one for put, read and its installation checks.
 flowchart LR
     P["garden blob put"] -->|file bytes| S["source cell"]
     S -->|SHARE_WRITE: a piece#59; SHARE_PUT: seal and mark public| F["fs cell"]
-    I["init"] -->|SHARE_GRANT by Blob ID| F
-    F -->|the record's Space, READ, and its size| I
-    I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
+    I["init"] -->|ordinary launch: Attach for one ID| F
+    I -->|catalog enrollment: SHARE_GRANT| F
+    F -->|local Space and record size, or v2 descriptor on Attach| I
+    I -->|ASSETS_BIND: Space or scoped pager| V["sv"]
     I -->|CELL_SPAWN with the table| C["G cell"]
-    C -->|at a blob's first use: ASSET_OPEN its Space, map the store's blocks| V
+    C -->|ASSET_OPEN for a local Space or ASSET_PAGE for a remote chunk| V
 ```
 
 Six debts are named here. One put or fetch runs at a time, so a small
@@ -883,9 +880,11 @@ A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
-Each launch's session takes one of the filesystem's eight session leases
-while init asks, one round trip for each slot outside the catalog, and a
-start is refused when none is free. A grant's capability is one object of
+Each session takes one of the filesystem's eight leases. A complete local
+grant releases its scoped session after the reply. A nonempty v2 pager
+keeps its lease until the last table referencing it goes away. An ordinary
+start that requires another lease is refused while all eight are occupied.
+A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's
 until init has bound it and dropped it, one grant at a time
 ([above](#mapping-a-whole-body)). Each object bound to a table is then one

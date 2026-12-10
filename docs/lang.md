@@ -421,8 +421,8 @@ refuse each program that names the file's older id.
 its name is used: index it, slice it, take its `len`, loop over it, pass
 it, or store it in a global or a record. Writing an element is `E014`, as
 for any slice. The slice has a stable address and length for the cell's
-lifetime. Reading a byte faults in its local extent or verified remote
-chunk. Asking for the length or taking a slice requires no payload.
+lifetime. For a remote range, reading a byte faults in its verified chunk.
+Asking for the length or taking a slice fetches no payload.
 Every cell of a program runs the global initializers, each spawned one
 too, so a blob that an initializer uses is mapped in each. The compiler does not hold the bytes, so a blob constant fills no `buffer n byte` field
 of a record constant.
@@ -464,7 +464,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 60 distinct blobs in one program, whose IDs fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. The slot's share pays for the bound objects and for the extents its cells open. |
-| Bytes | All blob slices share a 1 TiB address range. First touch opens a 16 MiB extent of a local store blob or verifies and maps one 2 MiB remote chunk (shorter at the end). Each cell keeps at most 64 extents across its blobs and closes its oldest to make room. See [mapping a whole body](file_system.md#mapping-a-whole-body) and [first touch of a public range](file_system.md#first-touch-of-a-public-range). |
+| Bytes | Image-catalog slices point into catalog Memory. A flat local record maps in the cell's Space window. Extent-backed local records and remote ranges share a 1 TiB address range. First touch opens a 16 MiB local extent or one verified 2 MiB remote chunk (shorter at the end). Each cell keeps at most 64 of these mappings and closes its oldest to make room. See [mapping a whole body](file_system.md#mapping-a-whole-body) and [first touch of a public range](file_system.md#first-touch-of-a-public-range). |
 
 ### Zero values
 

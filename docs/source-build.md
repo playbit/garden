@@ -359,12 +359,12 @@ own Memory. The supervisor keeps that Memory and charges it to no slot,
 and every such program maps the same pages.
 Otherwise init makes a blob table: one frozen page of Memory holding the
 eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
-slot order an i64 record size and a u64 object index. A slot with a record
-size is a blob in the filesystem's store: the size is its record's, as the
-filesystem's `SHARE_GRANT` answered it, and the index names the Space the
-record is in. A slot with record size zero is in the image's catalog, which
+slot order an i64 record size and a u64 object index. For an untagged
+index and a nonzero record size, the size is the signed value from the
+filesystem's complete local grant and the index names the record's Space.
+A slot with record size zero is in the image's catalog, which
 the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
-each Space and the catalog to the table with `SYS_OP_ASSETS_BIND` as it has
+each Space, catalog or pager to the table with `SYS_OP_ASSETS_BIND` as it has
 it, while it writes the table, and drops its own handle, so that it holds
 one grant at a time. On an ordinary launch, bit 63 of a nonempty object
 index marks a pager bound to the slot's v2 range ID. The low bits select
