@@ -9,7 +9,7 @@
  * Two Memory objects of INIT_TRANSFER_SIZE carry what does not fit a
  * message, each mapped once per side for the run, since a mapping's window
  * is not given back (docs/mailbox.md 5): the gateway's, which it writes a
- * PUSH's binary into and whose READ clone is the first PUSH's one
+ * PUSH's piece into and whose READ clone is the first PUSH's one
  * capability, and init's, which it writes a BINARIES listing into and whose
  * READ clone is the first BINARIES reply's. Init reads the gateway's object
  * only while it serves a PUSH, and writes its own only while it serves a
@@ -81,21 +81,30 @@ _Static_assert(
                         /* from sv's SYS_E_INVALID for a cell not running or not of that  */
                         /* incarnation                                                    */
 #define INIT_HALT 3     /* HALT: the run ends */
-#define INIT_PUSH 4     /* the size bytes in the gateway's object into the cache, the hash */
-                        /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */
-                        /* at the cache's cap, or the refusal of the collection that would */
-                        /* have made room (COLLECT) */
+#define INIT_PUSH 4     /* a piece of a binary, the size bytes in the gateway's object: a */
+                        /* struct init_push and the piece's bytes. The piece at offset 0 */
+                        /* begins a binary and ends the one before it that was not whole; */
+                        /* each later one starts where the last ended. INIT_PUSH_MORE for a */
+                        /* piece that is not the last; for the last the hash in the reply */
+                        /* and 0 stored, 1 held already, its bytes the hash's. */
+                        /* SYS_E_INVALID for a piece out of order or past the total, */
+                        /* INIT_E_TOOBIG for a total past INIT_BINARY_MAX, SYS_E_FULL at the */
+                        /* cache's cap, for the refusal of the collection that would have */
+                        /* made room (COLLECT), or with no room for the bytes */
 #define INIT_PIN 5      /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
                         /* a 65th pin or at the cache's cap, or that collection's refusal. */
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
-#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the count deleted; */
+#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the binaries deleted; */
                         /* the roots are the pins, the running cells and every hash a slot */
                         /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
                         /* when a slot holds a root this init cannot read, another */
                         /* version's or one whose line it cannot read. INIT_E_COMPILER */
-                        /* when the trusted grant for compiled rows is absent. */
+                        /* when the trusted grant for compiled rows is absent. SYS_E_FULL */
+                        /* when it deleted no binary and the store's device has no room */
+                        /* to retire a binary's Space or to write init's store, or when */
+                        /* the compiled rows reach more keys than a collection marks. */
 #define INIT_STAGE 9    /* a root into the trial slot: hash the sv's binary, init_hash init's, */
                         /* name the line, each binary in the cache: 0 and the root's hash, the */
                         /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
@@ -131,19 +140,37 @@ _Static_assert(
 #define INIT_E_ASSETS   (-35) /* START: required executable resources could not be verified */
 #define INIT_E_NOBINARY (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
                               /* pin; ACTIVATE: no slot holds the root */
-#define INIT_E_TOOBIG (-33)   /* PUSH: more than INIT_BINARY_MAX bytes; STAGE: a binary larger */
-                              /* than its region of the slot */
+#define INIT_E_TOOBIG (-33)   /* PUSH: a total of more than INIT_BINARY_MAX bytes; STAGE: a */
+                              /* binary larger than its region of the slot; START: a built */
+                              /* binary of more than BUILD_BINARY_MAX bytes (cell/build.h) */
 #define INIT_E_ROLE (-34)     /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
                               /* compositor, the gateway, the replicator, the GPU's cell, the */
                               /* source cell or the home, or for a pause init itself: what */
                               /* runs the system is neither stopped nor paused through it */
 
-/* The largest binary: an entry's value is its 16-byte header and the bytes
- * (docs/store.md, "The binary cache"). */
-#define INIT_BINARY_MAX (KV_VALUE_MAX - 16)
+/* The largest binary the cache holds, 160 blocks. The cache keeps a
+ * binary in a Space of its own (docs/store.md, "The binary cache"), whose
+ * blocks hold writes not yet committed until the one COMMIT that stores
+ * it. sv charges them to init's share (cell/sys.h, SYS_DIRTY_SHARE), and
+ * a store past the share ends the cell, so the share less
+ * INIT_DIRTY_RESERVE is the most a binary takes: the reserve is for what
+ * else init may have written and not committed meanwhile, its own store
+ * through a compaction and the boot space's slots (apps/init.c checks the
+ * sum). A binary as large as the RAM a cell may start with needs a store
+ * of several commits. */
+#define INIT_DIRTY_RESERVE 96
+#define INIT_BINARY_MAX    ((uint64_t)(SYS_DIRTY_SHARE - INIT_DIRTY_RESERVE) * SYS_BLOCK_SIZE)
 /* Each transfer object: the longest record of cell/agent.h, which a PUSH's
- * binary comes in, and a listing of 21,000 binaries. */
+ * piece comes in, and a listing of 21,000 binaries. */
 #define INIT_TRANSFER_SIZE 0x100000
+/* A PUSH's piece, at the start of the gateway's object: where its bytes,
+ * which follow, lie in the binary, and the binary's size, the same in
+ * every piece of it. */
+struct init_push {
+    uint64_t total;  /* the binary's bytes, 1 to INIT_BINARY_MAX */
+    uint64_t offset; /* of this piece's first byte */
+};
+#define INIT_PUSH_MORE 2 /* PUSH's result for a piece taken that is not the binary's last */
 /* A pin's name: 1 to 240 bytes, so that its key, 'p' and the name, fits
  * KV_KEY_MAX with room. A store holds 64 pins at most (docs/store.md). */
 #define INIT_PIN_NAME_MAX 240
@@ -155,7 +182,8 @@ struct init_request {
     uint64_t incarnation;            /* STOP, PAUSE, RESUME: the one the cell must be, as */
                                      /* the inspector said it, or 0 for any (cell/sys.h, */
                                      /* CELL_STOP) */
-    uint64_t size;                   /* PUSH: the binary's bytes; START: its slot's share */
+    uint64_t size;                   /* PUSH: the piece's bytes with its struct init_push; */
+                                     /* START: its slot's share */
                                      /* of RAM in bytes, 0 for the default (cell/sys.h, */
                                      /* struct sys_cell_start) */
     uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
@@ -220,6 +248,7 @@ _Static_assert(sizeof(struct init_request) <= SYS_MSG_MAX, "a request to init is
 _Static_assert(INIT_PIN_NAME_MAX < SYS_BOOT_LINE_MAX, "a pin's name fits a request's name");
 _Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");
 _Static_assert(sizeof(struct init_reply) == 56, "init's reply is 56 bytes");
+_Static_assert(sizeof(struct init_push) == 16, "a piece's header is 16 bytes");
 _Static_assert(sizeof(struct init_binary) == 48, "a listed binary is 48 bytes");
 _Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");
 _Static_assert(1 + INIT_PIN_NAME_MAX <= KV_KEY_MAX, "a pin's key fits the store's");

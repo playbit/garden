@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, binaries larger than one cache entry, debug information, source
+  sync, built binaries of more than a megabyte, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -978,18 +978,19 @@ sequenceDiagram
 ## 9) The binary cache, boot and the way back
 
 - **The cache is init's default store**, a plain map, not a tree, so
-  the replicator leaves it alone. It is derived data, so init commits
-  it only where it must outlive the run: at a collection and at a halt,
-  and with `SYNC` where a root is staged. A push or a pin makes
-  no commit, so a load meets no flush of the store.
+  the replicator leaves it alone, and a private Space of that store for
+  each binary's bytes. It is derived data: a binary stored is committed
+  with its Space, without `SYNC`, a pin with the next commit, a
+  collection's or a halt's, and a root's binaries with `SYNC` where the
+  root is staged.
 
   | key | value |
   |---|---|
-  | `i`, a hash, a toolchain id | the count and list of program hashes this binary starts, the `sv` hash it requires or zero, the binary |
+  | `i`, a binary's content hash | the binary's size and the id of the Space that holds its bytes |
+  | `i`, a program's code hash, a toolchain id | the content hash of the binary built for it, the count and list of program hashes it starts, the `sv` hash it requires or zero |
   | `p`, a name | a hash retained by a named pin, including `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
-  The hash is a program's code hash with the toolchain id of section
-  10, or a binary's content hash with a zero id.
+  The toolchain id is section 10's.
 - **What init serves**, to the gateway for the agent and to the source
   cell, as records the step's note settles:
 
@@ -1001,15 +1002,15 @@ sequenceDiagram
   | `pin`, `unpin`, `binaries`, `collect` | the pins, the entries, a collection |
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
-- **A binary is stored in its entry.** A key-value entry holds 1 MiB
-  (docs/kv.md 2); today's largest binary is `tests.wgputest`'s, 600,440
-  bytes. A larger binary is refused with an error that names its size.
-  The design for it is the store's own rule, a space named by the
-  entry. The store can retire those spaces and grow its record table.
-  The binary cache still uses inline entries.
-- **What runs is what was named.** Init hashes an entry's bytes when it
-  fills a binary object from them and refuses an entry whose bytes are
-  not its key's, whoever wrote the store; a push of the true bytes
+- **A binary is stored in a Space its entry names**, the store's own
+  rule for what is larger than a value (docs/kv.md 2). So a binary is as
+  large as init stores in one commit, 160 blocks, and a push of one
+  comes in pieces, a megabyte of the agent port's record each
+  (docs/m6.md 5). A collection retires a deleted entry's Space.
+  [Entries, Spaces and caps](store.md#the-binary-cache)
+- **What runs is what was named.** Init hashes a binary's bytes when it
+  fills a binary object from its Space and refuses an entry whose bytes
+  are not its key's, whoever wrote the store; a push of the true bytes
   replaces it. And a label that a system cell runs under (init, the
   compositor, the gateway, the replicator, the source cell) is not an
   app's: a label names a heap and a default store, and init's is the
@@ -1549,8 +1550,8 @@ Open:
    it chooses; the language has no capability types of its own.
 6. **A running Garden runs Garden code;** compiled code is a cache that
    a start fills on a miss, and that can be collected.
-7. **A binary is stored in its entry when it fits and as a space
-   otherwise**, as file systems store small files inline.
+7. **A binary is stored in a Space its entry names**, whatever its
+   size, so that there is one way to store one and one way to read it.
 8. **All persistent data syncs; caches do not.** Binaries may sync between
    compatible Gardens later.
 9. **The host's C compiler is a service `vzrun` offers** until there is
@@ -1591,9 +1592,9 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **The binary cache refuses binaries larger than one entry.**
-    The store supports retiring owned spaces in a commit. Using one for a
-    large binary as proposed in decision 7 remains work for init's cache.
+24. **The binary cache stores a binary in one commit**, which bounds
+    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
+    by the build service's transport.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

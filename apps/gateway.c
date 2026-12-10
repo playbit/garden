@@ -65,7 +65,7 @@ static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
  * is sv's bound on an endpoint's credits (docs/mailbox.md 4). */
 #define PORT_PULLS SYS_CQ_ENTRIES
 static uint8_t  message[PORT_PULLS * SYS_MSG_MAX]; /* the port's bytes being fed */
-static uint8_t* transfer;             /* the gateway's object for a PUSH's binary and a SOURCE's */
+static uint8_t* transfer;             /* the gateway's object for a PUSH's piece and a SOURCE's */
                                       /* text, WRITE, made at the first */
 static int64_t        transfer_mem;   /* its handle */
 static int            transfer_sent;  /* its READ clone went with a PUSH */
@@ -76,7 +76,7 @@ static int            source_ended;   /* its EXITED came: the Channel is dropped
 static int source_transfer;           /* the transfer object's READ clone went to the source cell */
 static const uint8_t* source_answers; /* the source cell's reply object, READ, from its first */
                                       /* answer */
-_Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's binary fits the transfer object");
+_Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's piece fits the transfer object");
 /* The port's messages sv delivered between AGENT's arrival and the pull
  * that counts the gateway there, while it stood (docs/mailbox.md 4): all
  * of them were on the completion queue at once, so the queue's size bounds
@@ -675,8 +675,12 @@ static int64_t transfer_make(void) {
     return 0;
 }
 
-/* PUSH: the bytes into the transfer object, made at the first with its
- * READ clone for init; a BINARY with the hash init answers, then DONE. */
+/* PUSH: a piece into the transfer object, made at the first with its READ
+ * clone for init, its header as it came, which is init's (cell/init.h,
+ * struct init_push). DONE with init's answer, after a BINARY with the hash
+ * when the piece was the binary's last. */
+_Static_assert(sizeof(struct agent_push) == sizeof(struct init_push), "a piece's header is init's");
+_Static_assert(AGENT_PUSH_MORE == INIT_PUSH_MORE, "a piece's answer is init's");
 static void push(const uint8_t* payload, uint32_t size) {
     int64_t made = transfer_make();
     if (made < 0) {
@@ -699,11 +703,13 @@ static void push(const uint8_t* payload, uint32_t size) {
     q.kind = INIT_PUSH;
     q.size = size;
     int64_t result = ask_init(&q, clone, &r);
-    if (result >= 0) {
+    if (result == 0 || result == 1) {
+        struct agent_push   p;
         struct agent_binary m;
+        memcpy(&p, payload, sizeof p);
         memset(&m, 0, sizeof m);
         memcpy(m.hash, r.hash, sizeof m.hash);
-        m.size = size;
+        m.size = p.total;
         send(AGENT_BINARY, &m, sizeof m);
     }
     done(AGENT_PUSH, result);
@@ -1056,7 +1062,7 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
             : 0;
     int ok = 0;
     switch (h->type) {
-        case AGENT_PUSH:     ok = h->size != 0; break;
+        case AGENT_PUSH:     ok = h->size > sizeof(struct agent_push); break;
         case AGENT_START:
         case AGENT_PIN:      ok = h->size == want; break;
         case AGENT_RETIRE:   ok = h->size != 0 && h->size < SYS_BOOT_PATH_MAX; break;

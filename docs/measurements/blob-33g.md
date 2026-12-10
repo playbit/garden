@@ -13,8 +13,10 @@ The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB, with
 `driver_async_probe=virtio-pci` on the kernel line. The Mac was shared
 with other sessions and busy throughout: its one-minute load average is
-given with each figure. `tests/hello` gave 1,259 ns a synchronous NOP
-and 6 ns batched on the build with the change, at a load of about 15.
+given with each figure. "The change" below is 88050ec3, the 2 MiB
+answer on 3b695b05, and no figure here is of a later `main`.
+`tests/hello` gave 1,259 ns a synchronous NOP and 6 ns batched on the
+change, at a load of about 15.
 
 ## The workload
 
@@ -29,7 +31,8 @@ blob is a record of 1,998 extents of 16 MiB, 15,983 blocks of 2 MiB.
 ## The put
 
 One put, on the build of a4e0336c, at a load of 53 to 64: 210.2 s,
-152 MiB a second, the rate a put of 5 GiB had. The Blob ID is the one
+152 MiB a second. The puts of 5 GiB below, at a third of that load,
+moved 194 to 252. The Blob ID is the one
 the llm plan names, `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`,
 and the image holds 31 GiB after it.
 
@@ -50,8 +53,9 @@ it was, it did not always:
 
 An answer is now at most 2 MiB, one range of the filesystem's. The
 command has read all of an answer before it asks for the next, so the
-port's buffer is empty at each ask and an answer that fits it cannot be
-refused, however late the Mac reads. A read of the model is 15,983 asks
+port's buffer is empty at each ask but for records nobody asked for, a
+cell's exit, a few hundred bytes each. An answer that fits is then not
+refused for the Mac's reading late. A read of the model is 15,983 asks
 where it was 3,996, and moves 284 to 338 MiB a second where the two
 that finished moved 305 and 308.
 
@@ -97,7 +101,7 @@ Every pass gave the sum the same reads give from the file on the Mac.
 The start is `garden load`'s figure, from the request to the cell's first
 instruction: the cell opens no extent and maps no block before it runs.
 A pass over the blocks takes 1.2 to 1.4 ms a block where the Mac was not
-at its busiest, 1.5 to 1.6 GiB a second, and every pass loads every block
+at its busiest, 1.4 to 1.6 GiB a second, and every pass loads every block
 again, since the pool holds 1 GiB and the cell 64 extents
 ([the cost](blob-lazy-extents.md#19-gib-119-extents)). Touching every
 page adds about 5 s to a pass: 8.2 million page faults. A read far from
@@ -106,7 +110,7 @@ the last costs 2.2 to 2.4 ms.
 Over one boot `sv` counted 64,340 first accesses and 64,343 blocks
 loaded, with no clean unit evicted and 1.37 to 1.85 ms a first access
 under the lock on average. The pool held 917,672 KiB of the host's at the
-end, and the instance had 42 of its 1,024 objects in use after the cell
+end, and the instance had 42 of that build's 1,024 objects in use after the cell
 ended: the cell's own were at most the body's, the Memory of its extents'
 ids, 32 KiB, and 64 extents.
 

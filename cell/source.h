@@ -176,8 +176,9 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
  * while the Mac does not read (sv/port.h, PORT_OUT_MAX), with its record
  * headers: the gateway ends on a send that buffer refuses, and the Mac
  * has read all of an answer before the next is asked for, so one that
- * fits is never refused, however late the Mac reads. An answer of 8 MiB
- * was, on a busy Mac. */
+ * fits is not refused for the Mac's reading late. Only records nobody
+ * asked for share the buffer, a few hundred bytes a cell's exit. An
+ * answer of 8 MiB was refused, on a busy Mac. */
 #define SOURCE_BLOB_RANGE (UINT64_C(2) << 20)
 
 struct source_reply {
