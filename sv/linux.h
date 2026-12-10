@@ -60,6 +60,7 @@
 #define LINUX_O_TRUNC       0x200   /* <asm-generic/fcntl.h>, 01000 octal */
 #define LINUX_O_CLOEXEC     0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
 #define LINUX_O_NONBLOCK    0x800   /* <asm-generic/fcntl.h>, 04000 octal */
+#define LINUX_O_DIRECT      0x10000 /* arch/arm64/include/uapi/asm/fcntl.h, 0200000 octal */
 #define LINUX_PROT_READ     1       /* <asm-generic/mman-common.h> */
 #define LINUX_PROT_WRITE    2       /* <asm-generic/mman-common.h> */
 #define LINUX_MAP_SHARED    1       /* <linux/mman.h> */

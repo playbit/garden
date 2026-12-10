@@ -24,10 +24,12 @@
 
 #define ENV_MAX 64 /* the words sv keeps of its environment; more is refused */
 
+/* slot_buf is on a page: the store reads a slot's block into it
+ * (sv/store.c, read_at). */
 static const char**        env;  /* as the kernel or the last life gave it */
 static const char*         self; /* the file this sv was executed from */
 static uint8_t             self_hash[SHA256_SIZE];
-static uint8_t             slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(16)));
+static uint8_t             slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(SYS_PAGE_SIZE)));
 static struct ostore_block slot_node;
 static struct sys_boot_slot
                          selected; /* header of the running root, independent of later slot reads */

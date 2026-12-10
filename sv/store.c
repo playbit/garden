@@ -38,7 +38,20 @@ static void locked(void) {
 
 /* ---- State ------------------------------------------------------------ */
 
+/* The device twice. Reads go through read_fd, opened O_DIRECT (Linux
+ * open(2)): the kernel keeps no copy of what sv reads and reads nothing
+ * ahead, so the block pool is the one cache of the store and its size is
+ * sv's (sv/room.c). Through the page cache, a guest of 2 GiB that read a
+ * blob larger than the pool held 750 to 830 MiB of the device there
+ * beside the pool and stayed at its least free memory
+ * (docs/measurements/store-direct-reads.md). Writes go through fd and the
+ * page cache: a commit's write, under sv's lock, is a copy, and the
+ * flush's fsync, under no lock, waits for the drive. A direct read first
+ * writes out the pages of its range that a write left in the cache, and
+ * waits for them (Linux block/fops.c, blkdev_read_iter;
+ * mm/filemap.c, kiocb_write_and_wait), so it reads what was written. */
 static int64_t     fd = -1;
+static int64_t     read_fd = -1;
 static const char* device = ""; /* the path store_open was given */
 /* The record table and transaction buffers live here. The free-space
  * and flush tables are allocated from recorded geometry during open. */
@@ -102,11 +115,21 @@ static void require_store(void) {
 /* Both loops are bounded by a count a working device never approaches: a
  * block device moves whole sectors per call. Beyond it, or on any error,
  * sv stops: a store it cannot read or write is not one it can keep. The
- * flush's thread writes with no lock, so nothing here touches state. */
+ * flush's thread writes with no lock, so nothing here touches state.
+ *
+ * A direct read is of whole sectors, at a sector, into memory the device
+ * takes (Linux block/fops.c, blkdev_dio_invalid and
+ * blkdev_iov_iter_get_pages): whole pages on a page are that for every
+ * device, and what the core gives (lib/ostore.h, ostore_host_read). */
 static void read_at(uint64_t offset, void* buf, uint64_t len) {
     uint8_t* p = buf;
+    if ((uintptr_t)p % SYS_PAGE_SIZE != 0 || offset % SYS_PAGE_SIZE != 0
+        || len % SYS_PAGE_SIZE != 0)
+    {
+        sv_die("bug: a store read that is not whole pages on a page");
+    }
     for (uint32_t i = 0; i < 1024 && len > 0; i++) {
-        int64_t n = linux_pread64(fd, p, len, offset);
+        int64_t n = linux_pread64(read_fd, p, len, offset);
         if (n == -LINUX_EINTR) {
             continue;
         }
@@ -368,7 +391,8 @@ void store_random_id(uint64_t id[2]) {
  * its magic and version and is refused by name; anything else is refused
  * as corrupt. */
 static _Noreturn void refuse(void) {
-    static uint64_t front[2][SYS_PAGE_SIZE / 8]; /* superblock A's and B's front pages */
+    /* Superblock A's and B's front pages, on a page as a read is (read_at). */
+    static _Alignas(SYS_PAGE_SIZE) uint64_t front[2][SYS_PAGE_SIZE / 8];
     read_at(0, front, sizeof front);
     for (uint32_t c = 0; c < 2; c++) {
         if (front[c][0] == SB_MAGIC && front[c][1] != OSTORE_VERSION) {
@@ -404,6 +428,10 @@ void store_open(const char* path, uint64_t hwcap) {
     uint64_t size = 0;
     if (linux_ioctl(fd, LINUX_BLKGETSIZE64, &size) < 0) {
         sv_die("store: BLKGETSIZE64 failed: not a block device?");
+    }
+    read_fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_DIRECT | LINUX_O_CLOEXEC);
+    if (read_fd < 0) {
+        sv_die("store: the device does not open for direct reads");
     }
     print_str(SV_STDERR, "sv: store: ");
     print_str(SV_STDERR, path);

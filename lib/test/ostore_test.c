@@ -181,6 +181,7 @@ static uint64_t below(uint64_t n) {
 /* ---- The embedder's functions ----------------------------------------- */
 
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
+    check((uintptr_t)buf % PAGE == 0, "a read into a buffer that is not on a page");
     if (dev == NULL) {
         check(
             ++oversized_reads <= 21 && pages == 2,
@@ -4363,8 +4364,8 @@ static void forge_records(void) {
 
 int main(int argc, char** argv) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
-    srcbuf = malloc(BLOCK_BYTES);
-    readbuf = malloc(BLOCK_BYTES);
+    srcbuf = aligned_alloc(PAGE, BLOCK_BYTES); /* on a page, as sv's are (ostore_host_read) */
+    readbuf = aligned_alloc(PAGE, BLOCK_BYTES);
     reach = calloc(BIG_PAGES, sizeof *reach);
     vreach = calloc(BIG_PAGES, sizeof *vreach);
     over = calloc(BIG_PAGES, sizeof *over);

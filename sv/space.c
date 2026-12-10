@@ -145,8 +145,9 @@ static uint8_t*            pool_huge;  /* the huge units, from a block boundary 
 static uint8_t*            pool_small; /* the small units, likewise */
 static struct ostore_block ram_node;   /* the RAM snapshot's blocks', in turn */
 /* Verify a small block here before copying its nonzero pages into its
- * admitted unit. The RAM snapshot also uses this buffer. */
-static uint8_t staged[SYS_BLOCK_SIZE];
+ * admitted unit. The RAM snapshot also uses this buffer. On a page: the
+ * store reads into it (sv/store.c, read_at). */
+static _Alignas(SYS_PAGE_SIZE) uint8_t staged[SYS_BLOCK_SIZE];
 
 _Static_assert(
     UNITS_LEAST % 64 == 0 && UNITS_SMALL % 64 == 0, "the free map's kinds are whole words");
@@ -3188,8 +3189,9 @@ static void say_snapshot(const struct cell* c, const uint64_t id[2]) {
 
 void space_snapshot_check(struct cell* c) {
     locked();
-    static uint8_t block[SYS_BLOCK_SIZE]; /* read into, hashed, dropped */
-    uint64_t       id[2];
+    /* Read into, hashed, dropped. On a page, as the store reads. */
+    static _Alignas(SYS_PAGE_SIZE) uint8_t block[SYS_BLOCK_SIZE];
+    uint64_t                               id[2];
     snapshot_id(c, id);
     int64_t space = store_space_find(id);
     say_snapshot(c, id);

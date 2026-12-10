@@ -201,7 +201,12 @@ struct ostore_tx_size {
 
 /* The embedder's. dev is what ostore_open or ostore_format was given.
  * Reads and writes are whole pages; a device that fails one is the
- * embedder's to end, and these return only when they succeeded. */
+ * embedder's to end, and these return only when they succeeded. A read's
+ * buf starts on a page of memory when ostore_block_read's dst does: the
+ * core reads into dst, into its record tables, which ostore_host_reserve
+ * gave, or into a buffer of its own that it keeps on a page. So an
+ * embedder may read the device with no cache of its host's between
+ * (Linux open(2), O_DIRECT), as sv does. */
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages);
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages);
 void ostore_host_sync(void* dev);
@@ -468,16 +473,20 @@ struct ostore {
     uint8_t* fl_item_written;
     uint8_t (*fl_item_hash)[OSTORE_HASH_SIZE];
     uint64_t fl_super[OSTORE_PAGE_SIZE / 8];
-    /* Scratch, a buffer each for what uses it. */
-    uint8_t  run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE]; /* a run, a block at most with its node */
-    uint8_t  pre[OSTORE_PREFETCH][OSTORE_PAGE_SIZE];    /* a node and the pages after it */
-    uint8_t  nbuf[2][OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE]; /* a node's copies */
-    uint8_t  nenc[OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE];    /* a node encoded */
-    uint8_t  hbuf[OSTORE_PAGE_SIZE];                        /* a page checked */
-    uint8_t  page_hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
-    uint8_t  hashes[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE]; /* a node's, to hash */
-    uint8_t  page_state[OSTORE_BLOCK_PAGES];
-    uint64_t page_new[OSTORE_BLOCK_PAGES];
+    /* Scratch, a buffer each for what uses it. Those the core reads the
+     * device into are each on a page (ostore_host_read). */
+    /* A run, a block at most with its node. */
+    _Alignas(OSTORE_PAGE_SIZE) uint8_t run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE];
+    /* A node and the pages after it. */
+    _Alignas(OSTORE_PAGE_SIZE) uint8_t pre[OSTORE_PREFETCH][OSTORE_PAGE_SIZE];
+    /* A node's copies. */
+    _Alignas(OSTORE_PAGE_SIZE) uint8_t nbuf[2][OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE];
+    _Alignas(OSTORE_PAGE_SIZE) uint8_t hbuf[OSTORE_PAGE_SIZE];       /* a page checked */
+    uint8_t              nenc[OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE]; /* a node encoded */
+    uint8_t              page_hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
+    uint8_t              hashes[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE]; /* a node's, to hash */
+    uint8_t              page_state[OSTORE_BLOCK_PAGES];
+    uint64_t             page_new[OSTORE_BLOCK_PAGES];
     struct ostore_sort   sort[OSTORE_BLOCK_PAGES];
     struct ostore_node   walk[OSTORE_LEVELS + 1];      /* reads and ostore_block_next */
     struct ostore_node   rel[OSTORE_LEVELS + 1];       /* a relative's path */
