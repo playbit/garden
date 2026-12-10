@@ -109,7 +109,8 @@ struct cell_spawn {
 };
 /* Cells at run time (docs/m6.md 5, docs/mailbox.md 6), under the lock.
  * sv_cell_spawn: a cell from d, a root in the slot it names or the lowest
- * free one whose share nothing holds, a child in the lowest free one. One
+ * free one whose share is free for it (cell/sys.h, SYS_CELL_ANY), a child
+ * in the lowest free one. One
  * admission for both: what is the kind's own is checked first, then the
  * machine's memory, the slot, its thread and the private image, and only
  * then does anything move. The index of its Cell object, which is charged

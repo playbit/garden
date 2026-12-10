@@ -997,7 +997,7 @@
  * named writer check.
  * The Instance with WRITE, a root, under the instance: the binary in a
  * Memory handle, named whole, in its slot or the lowest free one whose
- * share nothing holds, on a share of its own, with the heap, store, boot
+ * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap, store, boot
  * and sync handles moved into its table and its boot info (docs/m6.md 5).
  * No first message. result = a Cell handle with WRITE and TRANSFER, as
  * CELL_FORK's: its drop ends the cell, and its holder gets
