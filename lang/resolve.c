@@ -1050,7 +1050,7 @@ static uint32_t target_def(struct resolver* rs, uint32_t n) {
 }
 
 /* spawn prog f: the parser made f "prog f" (lang/parse.c prog_target).
- * Decision (lang.md 4, "Actors"): name lookup tells a program's
+ * Decision (lang.md 4, "Cells"): name lookup tells a program's
  * function from a value of type prog T, so where f names no function of
  * the tree, a local, a global or any other expression, the prog goes and
  * the value is spawned. A function's prog stays, for check_prog to hold

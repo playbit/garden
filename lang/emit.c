@@ -1827,7 +1827,7 @@ static void emit_assets(struct emitter* em) {
  * program that uses concurrency main is the first coroutine, tag 1, and
  * the scheduler runs until it returns (lang.md 4, "The scheduler"); a cell
  * spawn started runs the root its entry names instead, with its own copy of
- * the globals (lang.md 4, "Actors"), and reads every root from its own
+ * the globals (lang.md 4, "Cells"), and reads every root from its own
  * table when its spawn named it (g_entry_named, lang/crtsv.c), none when
  * not, since it has no table; its g_enter rings CELL_READY once the first
  * message is verified (lang/crtsv.c). */

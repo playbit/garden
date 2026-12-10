@@ -3110,7 +3110,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
 }
 
 /* spawn cell f args: the arguments are the new cell's first message (lang.md 4,
- * "Actors"), so each parameter's type is a message type, flat and
+ * "Cells"), so each parameter's type is a message type, flat and
  * described. Decision: each is fixed-size, since the first message is one
  * record of them at constant offsets; a variable-size argument comes with
  * the program that needs one. */

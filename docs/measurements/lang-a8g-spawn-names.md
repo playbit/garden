@@ -5,7 +5,7 @@ gives it a table of its own: `CELL_FORK` carries a word, and `sv` derives
 the table's id from the spawner's and the word, compares it with every
 live named cell's and gives the cell that table, which its start reads
 before its initializers (docs/lang.md 4,
-"Actors"; docs/lang_plan.md A8g). A spawn that names no cell is
+"Cells"; docs/lang_plan.md A8g). A spawn that names no cell is
 `CELL_FORK` with `f = 0`, as before, and its start reads no table. What a
 named spawn takes against an unnamed one, and whether the unnamed path,
 the ring and a start moved.

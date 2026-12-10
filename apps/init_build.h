@@ -1,6 +1,8 @@
-/* The compiled cache key is i || checked program || active toolchain.
- * Readers authenticate the exact key and counted metadata before using B
- * or following any edge. The byte-hash cache has its own shorter keys. */
+/* The compiled cache key is i || checked program || active toolchain. Its
+ * row is a tag, the metadata and the counted edges. The executable is the
+ * byte-hash cache's binary B, under its own shorter key. Readers
+ * authenticate the exact key and counted metadata before using B or
+ * following any edge. */
 #define COMPILED_KEY   65u
 #define BUILD_TAG_SIZE 32u
 static const uint8_t no_supervisor[32];
@@ -36,8 +38,7 @@ static void binding_tag(
 static uint32_t metadata_size(const struct build_metadata* m) {
     if (m->version != 2 || !m->size || m->count > BUILD_EDGES_MAX)
         return 0;
-    uint32_t n = sizeof *m + m->count * sizeof(struct build_edge);
-    return m->size <= KV_VALUE_MAX - BUILD_TAG_SIZE - n ? n : 0;
+    return sizeof *m + m->count * sizeof(struct build_edge);
 }
 
 static int authenticated(
@@ -46,7 +47,7 @@ static int authenticated(
         return 0;
     memcpy(m, row + BUILD_TAG_SIZE, sizeof *m);
     uint32_t n = metadata_size(m);
-    if (!n || (uint64_t)len != BUILD_TAG_SIZE + n + m->size)
+    if (!n || (uint64_t)len != BUILD_TAG_SIZE + n)
         return 0;
     uint8_t tag[32], diff = 0;
     binding_tag(key, row + BUILD_TAG_SIZE, n, tag);
@@ -55,12 +56,18 @@ static int authenticated(
     return diff == 0;
 }
 
+/* A binary's trailer is the compiler's (cell/sys.h, struct sys_program) and
+ * names program, or is no trailer: C that needs none. */
+static int trailer_matches(const struct sys_program* trailer, const uint8_t program[32]) {
+    return memcmp(trailer->magic, SYS_PROGRAM_MAGIC, 8) || !memcmp(trailer->key.code, program, 32);
+}
+
 static int program_matches(const uint8_t* image, uint32_t size, const uint8_t program[32]) {
     if (size < sizeof(struct sys_program))
         return 1;
     struct sys_program trailer;
     memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
-    return memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || !memcmp(trailer.key.code, program, 32);
+    return trailer_matches(&trailer, program);
 }
 
 /* At most this many reachable keys in one collection. Refuse the collection
@@ -133,6 +140,10 @@ static int64_t mark_compiled(struct kv* s, int64_t t) {
         struct build_metadata m;
         if (!authenticated(mark->key, row, len, &m))
             continue;
+        uint8_t binary[BINARY_KEY]; /* its executable, the cache's binary under its own hash */
+        binary_key(binary, m.binary);
+        if (!mark_key(binary, BINARY_KEY))
+            return SYS_E_FULL;
         for (uint32_t j = 0; j < m.count; j++) {
             struct build_edge edge;
             memcpy(&edge, row + BUILD_TAG_SIZE + sizeof m + j * sizeof edge, sizeof edge);
