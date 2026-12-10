@@ -35,6 +35,8 @@
 -- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
 -- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between
 -- run: uilibrary: an image of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another image each box was put again; and its box lifted from under a group that went was put there bare, with no name of the image it had shown, and by its own put after with the one it shows
+-- run: ui: more than 4 canvases that show a texture in a description: the last 1 are not shown
+-- run: uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, a canvas of draws beside them did not, and the scene took the four that came in their place; a fifth was not shown, and the scene showed none when the four had gone
 
 -- What waits, in mode 44: a line, a paragraph of several rows, a box
 -- with a shadow and a border and a box in it, a box that fades, a box
@@ -117,6 +119,81 @@ fn shimmers = {
 
 -- The image mode 45 shows.
 global shot std.ui.image.Image
+
+-- The first of the textures mode 47 shows.
+global firstdrawn int = 0
+
+-- Texture i of mode 47, as a program that drew it would name it: a
+-- handle of its GPU stream, the handle's generation and a size. No
+-- device made it. The kit and the scene pass the name on and no more.
+fn drawn i int -> std.wgpu.shared.Shared = std.wgpu.shared.Shared { texture = std.wgpu.Texture { id = u32 (100 + i) }, gen = 1, width = 64, height = 32 }
+
+-- Which textures scene 0 shows: bit i for texture i of drawn, each
+-- with the generation and the size drawn gave it.
+fn showing -> u32 = {
+  var which = u32 0
+  for s in 0..std.scene.TEXTURES {
+    use std.scene.store
+    if !store.showing[s].used then continue
+    assert store.showing[s].gen == 1 && store.showing[s].w == 64 && store.showing[s].h == 32
+    which = which | u32 1 << store.showing[s].id - 100
+  }
+  which
+}
+
+-- A canvas that shows a texture (std.ui.image.show) is a canvas's node
+-- and a record of its texture after it: described again nothing is
+-- sent, and another texture is a record alone. Four in a box that goes
+-- out by a motion, one of them in a menu, go at once: each is one of
+-- the scene's four for as long as the scene has it, and the
+-- description that has them no more shows four others, which the
+-- scene must take (frame). The three in the box have a delete each
+-- before the box's put, and the one in the menu goes with the menu's
+-- surface and has none, which the scene would refuse. A canvas of
+-- draws in the box (std.ui.canvas) has none either: it shows no
+-- texture, and goes out with the box. A fifth in a description is not
+-- shown, and when the four go the scene shows none.
+fn shows = {
+  use std.ui
+  mode = 47
+  shown = true
+  menuopen = true
+  firstdrawn = 0
+  frame ()
+  assert ui.ntextureouts == 4 && showing () == 0xF
+  frame ()
+  assert count == 0 && ui.ntextureouts == 0
+  firstdrawn = 4
+  frame ()
+  assert count == 0 && ui.ntextureouts == 4 && showing () == 0xF0
+  shown = false
+  crowd = 4
+  firstdrawn = 8
+  frame ()
+  var canvases = 0
+  var surfaces = 0
+  var exits = 0
+  var came = 0
+  for i in 0..count {
+    let n = records[i].n
+    if records[i].remove && n.kind == std.scene.Canvas then {
+      assert exits == 0
+      canvases = canvases + 1
+    }
+    if records[i].remove && n.kind == std.scene.Surface then surfaces = surfaces + 1
+    if !records[i].remove && n.flags & std.scene.NODE_EXIT != 0 then exits = exits + 1
+    if !records[i].remove && n.kind == std.scene.Canvas then came = came + 1
+  }
+  assert canvases == 3 && surfaces == 1 && exits == 1 && came == 4 && ui.ntextureouts == 4 && showing () == 0xF00
+  crowd = 5
+  frame ()
+  assert count == 0 && ui.ntextureouts == 0 && showing () == 0xF00
+  crowd = 0
+  menuopen = false
+  frame ()
+  assert showing () == 0
+  print "uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, a canvas of draws beside them did not, and the scene took the four that came in their place; a fifth was not shown, and the scene showed none when the four had gone\n"
+}
 
 -- An image of the program's (std.ui.image.draw): a box of the image
 -- paint that names it, the whole of it for its source.
@@ -538,13 +615,18 @@ fn main = {
   shells ()
   shimmers ()
   images ()
+  shows ()
 }
 
--- A description of the window, its records kept.
+-- A description of the window, its records kept. A canvas's texture
+-- (std.ui.image.show) goes into the scene after them, as the kit
+-- writes it (std.ui.frame), for a client whose GPU stream the
+-- compositor calls 1: the scene must take it.
 fn frame = {
+  use std.ui
   count = 0
-  std.ui.describe { view () }
-  std.ui.changes { remove id n payload =>
+  ui.describe { view () }
+  ui.changes { remove id n payload =>
     if count == records.len then push records Sent { remove, id, n } else records[count] = Sent { remove, id, n }
     count = count + 1
     taken remove id n payload
@@ -553,6 +635,9 @@ fn frame = {
       endduring = 0
       ends ended
     }
+  }
+  for i in 0..ui.ntextureouts {
+    if std.scene.store.texture 0 ui.textureouts[i] 1 != std.scene.NoReason then panic "uilibrary: FAILED: the scene refused a canvas's texture\n"
   }
   agrees ()
 }
@@ -667,7 +752,7 @@ fn view = {
 
 -- The views of the cases a review found.
 fn more = {
-  use std.ui std.scene
+  use std.ui std.scene std.ui.image
   match mode {
     27 => {
       ui.box { w = 300, pad = 10, gap = 5 } {
@@ -959,18 +1044,34 @@ fn more = {
       }
     }
     45 => {
-      ui.image.draw shot 40 30
-      ui.box { w = 20, h = 10 } { ui.image.draw shot 20 10 }
+      image.draw shot 40 30
+      ui.box { w = 20, h = 10 } { image.draw shot 20 10 }
     }
     46 => {
       ui.key 1
-      ui.box { w = 200, h = 100, clip = inner } { ui.image.draw shot 40 30 }
+      ui.box { w = 200, h = 100, clip = inner } { image.draw shot 40 30 }
       ui.box { w = 100, h = 20, color = 60 } {
         for m in 0..menus {
           ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) { w = 50, color = 42 } {
             ui.rect { w = ui.FILL, h = 10, color = 43 }
           }
         }
+      }
+    }
+    47 => {
+      if shown then {
+        ui.key 1
+        ui.box { w = 100, h = 60, color = 21, curve = scene.Linear, duration = 200, exity = 40 } {
+          for i in 0..3 { image.show (drawn (firstdrawn + i)) 20 10 }
+          ui.canvas 9 20 10 1 { ui.draw.box 0 0 5 5 0 130 }
+          ui.box { w = 40, h = 10, color = 88 } {
+            ui.menu 12 (ref menuopen) { w = 50, color = 42 } {
+              image.show (drawn (firstdrawn + 3)) 20 10
+            }
+          }
+        }
+      } else {
+        for i in 0..crowd { image.show (drawn (firstdrawn + i)) 20 10 }
       }
     }
     44 => {
