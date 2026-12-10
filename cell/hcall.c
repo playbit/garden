@@ -309,6 +309,9 @@ int64_t cell_spawn(
     uint64_t                      count,
     int64_t                       endpoint,
     uint32_t                      rights) {
+    if (word != NULL && word[0] == 0) {
+        return SYS_E_INVALID; /* a word given names the cell; the struct's empty name is none */
+    }
     /* Static: sv reads the struct in RAM and writes its out fields there,
      * and a caller's stack may be a window outside it (lang/crtsv). */
     static struct sys_cell_spawn a;
