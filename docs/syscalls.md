@@ -125,8 +125,9 @@ what they do.
 | 38 | `PROGRAM_ASSETS` | Instance, WRITE | a boot catalog binary's image, or binds its blob catalog | |
 | 40 | `PROGRAM_RESOLVE` | — | asks for a program by key; a reply channel when it is not resident | |
 | 41 | `PROGRAM_PUBLISH` | init's Instance, WRITE | adds a frozen image to the catalog | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
-| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces and the image's catalog to the table, up to 60; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
-| 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to one of its bound objects | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog and binder-owned pager SEND endpoints to the table, up to 60; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to a bound catalog or Space | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 44 | `ASSET_PAGE` | fault slot and a pager bound to the running cell's asset table | requests a block-aligned byte offset and parks for a verified read-only Space | [First touch](file_system.md#first-touch-of-a-public-range) |
 
 ## 3) Errors
 

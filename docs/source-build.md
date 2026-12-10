@@ -366,15 +366,19 @@ record is in. A slot with record size zero is in the image's catalog, which
 the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
 each Space and the catalog to the table with `SYS_OP_ASSETS_BIND` as it has
 it, while it writes the table, and drops its own handle, so that it holds
-one grant at a time. A table has at most 60 objects. Init then freezes
+one grant at a time. On an ordinary launch, bit 63 of a nonempty object
+index marks a pager bound to the slot's v2 range ID. The low bits select
+the endpoint and the record word holds the authenticated byte length.
+The runtime reserves the range at startup and submits `ASSET_PAGE` through
+the fault slot on a read. [Remote paging](file_system.md#first-touch-of-a-public-range)
+A table has at most 60 objects. Init then freezes
 the table, and the supervisor holds the objects while the table lives.
 Init reads no byte of a store blob.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
 The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as
 a table of the program's slots. The cell's
-runtime tells a table from the catalog by its magic. It opens each bound
-object with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a
+runtime tells a table from the catalog by its magic. It opens a bound catalog or Space with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a
 Space's record at the cell's first use of that slot, and finds a catalog
 slot by its id. A malformed table or a missing slot ends the cell with
 `SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a record that

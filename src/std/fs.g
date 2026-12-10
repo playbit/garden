@@ -90,20 +90,26 @@ type Reply = rec
 -- A call takes both endpoints until it has the matching reply.
 type Session = rec tx opt wchan Request, rx opt rchan Reply, busy bool
 
+-- One scoped pager accepts byte offsets and answers each fault on its own channel.
+type PageReply = rec status Status, space opt cap Space
+
+type Page = rec offset int, reply wchan PageReply
+
 type Attach = rec
   rx rchan Request,
   tx wchan Reply,
   payload bool,
   blob Digest,
   acknowledge bool,
-  scope int
+  scope int,
+  pages opt rchan Page
 
 type Root = rec tx wchan Attach
 
 fn connect root ref Root, payload bool, blob Digest, scope int -> Status, opt Session = {
   let sendreq, requests = channel Request 1
   let answer, replies = channel Reply 1
-  if send root.tx Attach { requests, answer, payload, blob, true, scope } then if let ready = recv replies then {
+  if send root.tx Attach { requests, answer, payload, blob, true, scope, None } then if let ready = recv replies then {
     if ready.status != Ok then return ready.status, None
     return Ok, Some Session { Some sendreq, Some replies, false }
   }

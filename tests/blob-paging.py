@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""First-touch paging through init, sys.fs and the public HTTP/3 provider."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import struct
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+CHUNK = 2 << 20
+
+
+def module(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+blob = module(ROOT / "tests/blob-transfer.py")
+ap = module(ROOT / "tools/sharing/test-ap.py")
+
+
+def until(test, label, seconds=15):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if test():
+            return
+        time.sleep(.02)
+    raise AssertionError(label)
+
+
+def publish(public, seed):
+    def put(body):
+        digest = hashlib.sha256(body).digest()
+        (public / blob.blob_key(digest)).write_bytes(body)
+        return digest
+
+    parts = [hashlib.shake_256(bytes([seed, i])).digest(n)
+             for i, n in enumerate([CHUNK] * 4 + [97])]
+    keys = list(map(put, parts))
+    manifest = put(b"".join(keys))
+    length = 4 * CHUNK + 97
+    descriptor = put(b"GRDNBLB2" + struct.pack("<Q", length) + bytes(16) + manifest)
+    return parts, list(map(blob.blob_key, keys)), blob.blob_key(manifest), blob.blob_key(descriptor)
+
+
+def program(tree, out, name, ident, offsets, parts):
+    lines = [f'const B str = blob "{ident}"', 'fn main = {',
+             f'    print "{name} started " B.len "\\n"',
+             f'    assert B.len == {4 * CHUNK + 97}']
+    if CHUNK in offsets:
+        lines.append(f'    let boundary = B[{CHUNK - 1}..{CHUNK + 1}]')
+    for i, off in enumerate(offsets):
+        load = f'boundary[{off - CHUNK + 1}]' if off in (CHUNK - 1, CHUNK) else f'B[{off}]'
+        lines.extend([f'    let t{i} = monotime ()',
+                      f'    let v{i} = {load}',
+                      f'    let elapsed{i} = monotime () - t{i}',
+                      f'    assert v{i} == {parts[off // CHUNK][off % CHUNK]}',
+                      f'    print "{name} byte {off} " (int v{i}) " ns " elapsed{i} "\\n"'])
+    lines.extend([f'    print "{name} complete\\n"', '}', ''])
+    (tree / "reader.g").write_text("\n".join(lines))
+    dest = out / name
+    dest.mkdir()
+    source = dest / "reader.c"
+    with source.open("wb") as f:
+        subprocess.run([BUILD / "lang", "build", tree, "reader.main"], stdout=f, check=True)
+    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest],
+                   cwd=ROOT, check=True)
+    return dest / "app.bin"
+
+
+def exercise(host, tmp, public, publication, port, name):
+    parts, keys, listing, ident = publish(public, 1)
+    other, otherkeys, otherlisting, otherid = publish(public, 2)
+    assert parts[2][3] != other[2][3]
+    tree = tmp / "src"
+    tree.mkdir()
+    shutil.copy(ROOT / "src/prelude.g", tree)
+    (tree / "std").symlink_to(ROOT / "src/std")
+    offsets = [7, CHUNK - 1, CHUNK, 4 * CHUNK + 96]
+    readers = {}
+    for prog, indexes in [("edges", offsets), ("together", [2 * CHUNK + 3]),
+                          ("missing", [3 * CHUNK + 5])]:
+        readers[prog] = program(tree, tmp, prog, ident, indexes, parts)
+    for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3])]:
+        readers[prog] = program(tree, tmp, prog, otherid, indexes, other)
+
+    observed = tmp / "read-log"
+    observed.touch()
+    arrivals = tmp / "read-starts"
+    arrivals.touch()
+    raw_id = hashlib.sha256((public / ident).read_bytes()).hexdigest()
+    failing = f"remote blob {raw_id} offset {3 * CHUNK + 5}"
+    console = BUILD / (name + ".console")
+    def cli(op, *args):
+        return ap.pong.garden(op, name, *map(str, args)).stdout
+
+    def start(prog, label):
+        binary = readers[prog]
+        cli("push", binary)
+        result = cli("start", hashlib.sha256(binary.read_bytes()).hexdigest(), label)
+        return int(re.search(r"cell (\d+) runs ", result)[1])
+
+    def traffic(want):
+        expected = [f"GET /objects/{key} {(public / key).stat().st_size}" for key in want]
+        until(lambda: len(observed.read_text().splitlines()) >= len(want), expected)
+        lines = observed.read_text().splitlines()
+        assert lines == expected, (lines, expected)
+        observed.write_text("")
+        print("origin:", expected, flush=True)
+
+    def wait(marker, count=1):
+        ap.wait_log(name, marker.encode(), count=count)
+
+    @contextmanager
+    def garden(online):
+        roles = ["offscreen=1", "service=0", "buildport=0", "gateway=0", "source=1", "fs=2"]
+        bins = ["gateway.bin", "source.bin", "fs.g.bin"]
+        if online:
+            roles += ["quic=3", "gardenap=4", "vault=5", "apsetup=1",
+                      "mac=" + ap.guest_mac("pager" + name)]
+            bins += ["quicprovider.g.bin", "gardenap.g.bin", "vault.g.bin"]
+        live = []
+        try:
+            ap.boot_guest(live, name, *roles, *["_build/apps/" + b for b in bins])
+            if online:
+                marker = b"Garden AP profile unlocked"
+                before = ap.count_log(name, marker)
+                subprocess.run(["node", ROOT / "host/macos/profile.mjs", BUILD / (name + ".sock"),
+                                host, port, "garden.test", tmp / "tls.crt", tmp / "reader.unlock"],
+                               check=True, timeout=25, env={**os.environ,
+                               "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
+                ap.wait_log(name, marker, count=before + 1)
+            yield
+        finally:
+            ap.halt_guests(live)
+
+    def hold(key):
+        (tmp / "held-body").unlink(missing_ok=True)
+        (tmp / "hold-body").write_text(key)
+
+    def held(key):
+        until(lambda: (tmp / "held-body").exists() and (tmp / "held-body").read_text() == key, key)
+
+    def release():
+        (tmp / "hold-body").unlink()
+
+    def parked(slot, label):
+        until(lambda: f"cell {slot}: {label}, waiting," in cli("cells"), (slot, label))
+
+    def ping():
+        before = ap.count_log(name, b"ping: ok")
+        r = cli("load", "-w", "5", BUILD / "tests/ping.g.bin")
+        assert "exited with 0" in r, r
+        wait("ping: ok", before + 1)
+
+    with garden(True):
+        hold(listing)
+        start("edges", "first")
+        wait(f"edges started {4 * CHUNK + 97}")
+        held(listing)
+        assert arrivals.read_text().splitlines() == [f"/objects/{ident}", f"/objects/{listing}"]
+        traffic([ident])
+        print("started and authenticated length before any payload GET", flush=True)
+        release()
+        wait("edges complete")
+        traffic([listing, keys[0], keys[1], keys[4]])
+        start("length", "length")
+        wait("length complete")
+        traffic([otherid])
+        hold(keys[2])
+        first = start("together", "cancel")
+        held(keys[2])
+        survivor = start("together", "survivor")
+        parked(first, "cancel")
+        wait("together started", 2)
+        parked(survivor, "survivor")
+        ping()
+        cli("stop", "-w", "5", first)
+        replacement = start("replacement", "different")
+        assert replacement == first, (first, replacement)
+        parked(replacement, "different")
+        assert arrivals.read_text().splitlines().count(f"/objects/{keys[2]}") == 1
+        assert (tmp / "hold-done").read_text() != keys[2]
+        print(f"held chunk 2; both readers parked; ping replied; stopped {first}; "
+              f"replacement in {replacement} parked on a different ID; releasing", flush=True)
+        release()
+        wait("together complete")
+        wait("replacement complete")
+        traffic([keys[2], otherlisting, otherkeys[2]])
+        assert console.read_text().count("together complete") == 1
+        for line in console.read_text().splitlines():
+            if "edges byte" in line:
+                print("online", line)
+    with garden(False):
+        before = ap.count_log(name, b"edges complete")
+        start("edges", "cached")
+        wait("edges complete", before + 1)
+        slot = start("missing", "offline")
+        wait(f"{failing} Unavailable")
+        wait(f"sv: cell {slot}: fault: data abort")
+        assert "missing complete" not in console.read_text()
+        ping()
+        traffic([])
+        for line in console.read_text().splitlines():
+            if "edges byte" in line:
+                print("cached", line)
+    with garden(True):
+        path = public / keys[3]
+        path.write_bytes(bytes(CHUNK))
+        hold(keys[3])
+        one = start("missing", "badone")
+        held(keys[3])
+        two = start("missing", "badtwo")
+        parked(one, "badone")
+        parked(two, "badtwo")
+        release()
+        wait(f"{failing} Damaged", 2)
+        for slot in [one, two]:
+            wait(f"sv: cell {slot}: fault: data abort")
+        assert "missing complete" not in console.read_text()
+        traffic([keys[3]])
+        ping()
+    with garden(False):
+        count = ap.count_log(name, f"{failing} Unavailable".encode())
+        slot = start("missing", "unverified")
+        wait(f"{failing} Unavailable", count + 1)
+        wait(f"sv: cell {slot}: fault: data abort")
+        assert "missing complete" not in console.read_text()
+        traffic([])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    name = "pg" + secrets.token_hex(4)
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        tmp = Path(temp)
+        disk = BUILD / (name + ".store.img")
+        with (tmp / "disk").open("wb") as f:
+            f.truncate(1 << 30)
+        disk.symlink_to(tmp / "disk")
+        try:
+            blob.profiles(tmp)
+            origin = tmp / "origin"
+            subprocess.run(["go", "test", "-c", "-o", origin, "."], cwd=ROOT / "tests/quic/peer", check=True)
+            with blob.origin(tmp, args.host, peer=[origin, "-test.run=^TestResourceOrigin$"]) as pub:
+                with blob.provider(tmp, args.host, "0", pub, []) as (port, _):
+                    exercise(args.host, tmp, Path(pub["GARDEN_TEST_PUBLIC_DIR"]), pub, port, name)
+        finally:
+            disk.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1873,7 +1873,7 @@ static void audit(void) {
             int64_t bound = object_bound(id, j);
             if (bound < 0)
                 break;
-            count((uint32_t)bound, SYS_RIGHT_READ, false);
+            count((uint32_t)bound, bound_rights((uint32_t)bound), false);
         }
     }
     CHECK(free == made - alive);

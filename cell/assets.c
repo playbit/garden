@@ -56,6 +56,16 @@ void cell_blobs(
     for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_place place;
         __builtin_memcpy(&place, places + i * sizeof place, sizeof place);
+        if (place.object != CELL_ASSET_EMPTY && (place.object & CELL_ASSET_PAGER)) {
+            uint64_t va;
+            int64_t  r = cell_space_pager(
+                place.object ^ CELL_ASSET_PAGER, slots[i].blob, (uint64_t)place.record, &va);
+            if (r < 0)
+                cell_exit(r);
+            bytes[i] = (const uint8_t*)(uintptr_t)va;
+            length[i] = (uint64_t)place.record;
+            continue;
+        }
         if (place.record) { /* a store blob: cell_blob_map, at its first use */
             bytes[i] = NULL;
             length[i] = 0;

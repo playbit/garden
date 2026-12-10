@@ -319,6 +319,9 @@ int64_t cell_space_extents(
     uint64_t        each,
     uint64_t        blocks,
     uint64_t*       va);
+/* Reserve a run for the declared range's authenticated length. id points
+ * into the executable and remains valid for diagnostics on a failed touch. */
+int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va);
 /* The extent opened longest ago closed, as one more extent would close
  * it: true, or false with none open. For an object a mapping needs beside
  * its extents (cell/record.c, ids_kept), when the slot has none left. */

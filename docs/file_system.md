@@ -697,7 +697,7 @@ Memory, including when verification of its second chunk fails.
 A locally complete, marked v1 blob also supports this operation. On a v1
 cache miss the reader can recognize a v1 descriptor and return `Invalid`
 after fetching metadata alone. `SHARE_FETCH` remains the explicit whole
-fetch. Installation, launch and `SHARE_GRANT` require complete v1 blobs.
+fetch. Installation pins and `SHARE_GRANT` require complete v1 blobs.
 [Format and cache records](store.md#public-range-descriptor-v2)
 
 ```mermaid
@@ -714,6 +714,68 @@ sequenceDiagram
     F-->>C: Requested bytes in one Memory
 ```
 
+### First touch of a public range
+
+An ordinary executable can declare the trusted v2 range ID in a G blob
+constant. Init checks the binary's sorted asset declarations and tries the
+image catalog and a complete local grant first. For a missing ID it opens a
+pager session on the filesystem's public root, scoped to that one ID.
+The filesystem authenticates the 64-byte descriptor or reads its verified
+cache entry. Init binds the session's SEND endpoint into the frozen asset
+table and records the length. The runtime reserves addresses before G global
+initializers run. Taking a slice or asking its length needs no payload.
+An empty range needs neither addresses nor a live session.
+
+```mermaid
+sequenceDiagram
+    participant I as Init
+    participant C as G cell
+    participant V as Supervisor
+    participant F as sys.fs
+    participant O as HTTP/3 origin
+    I->>F: Attach pager for declared ID
+    F-->>I: Authenticated descriptor
+    I->>V: Bind endpoint and start with frozen table
+    C->>V: First load faults, ASSET_PAGE(index, aligned offset)
+    V->>F: Offset and fresh one-shot reply channel
+    Note over C,V: Reader waits. Other cells run.
+    F->>O: Fetch missing manifest and selected chunk
+    F->>F: Verify and commit complete objects
+    F-->>V: READ Space for the verified chunk
+    V-->>C: Resume fault handler with grant
+    C->>V: Map block read-only and resolve page
+    Note over C: Retry original load
+```
+
+A fault requests one aligned 2 MiB chunk, including the short final chunk.
+The supervisor selects the endpoint from the running executable's own
+table. Only the filesystem knows its bound ID. The service checks the
+offset against the authenticated length. A reader receives a read-only
+Space for the verified record. A same-binary spawn inherits the table.
+Each nonempty pager takes one of the eight ordinary filesystem session
+leases until the last table reference closes its SEND endpoint. The
+filesystem, its AP, QUIC and vault boot roles use local assets. G4 staged
+system roots continue to admit only image-catalog assets.
+
+The filesystem shares one transfer and its result among pending faults
+for the same ID and chunk, with room for 64 waiters. Every fault owns a
+fresh reply channel. The privileged binder pays for it while either end
+lives. The supervisor parks only that cell, releases its lock and waits up
+to 30 seconds. Cell exit or timeout closes the receive end. A late grant
+is dropped even if another reader occupies the old slot. A surviving
+reader pays for its received Space until the runtime closes it. The runtime
+keeps at most 64 extent mappings across its local and remote blobs.
+Closing a mapping releases its handle. Verified range records persist
+across reboot under their existing cache keys. They grant no whole-blob
+receipt or installation pin.
+
+An unsatisfied byte load ends the cell with `SYS_EXIT_FAULTED`. Its console
+line gives the range ID in hex, the exact byte offset and the cause before
+the ordinary data-abort record. `Damaged` identifies a verification or
+store integrity failure, `Full` a resource limit, and `Unavailable` a
+missing provider, timeout or lost session. Failed verification publishes
+no chunk. [Guest recipe](running.md#first-touch-public-blob-paging)
+
 ### Blob constants in G
 
 The G constant `const GRADIENT str = blob "<Blob ID>"` names a public blob
@@ -725,7 +787,7 @@ Decoding and preparing GPU resources belong to consumers.
 
 | What is being named? | What to keep and who uses it |
 | --- | --- |
-| The bytes | The constant holds the Blob ID of a public descriptor, whose two times are zero. The descriptor carries the byte length and the SHA-256 of the **raw payload bytes**, so the id follows from the bytes alone. The same bytes in any file give the same id. |
+| The bytes | The constant holds the ID of a public descriptor with zero timestamps. A v1 descriptor commits to length and raw payload digest. A v2 descriptor commits to length and the digest of the ordered chunk manifest. The two formats give different IDs for the same bytes. |
 | The author's file | Nothing. The source holds no path, `FileRef`, timestamp or grant, and nothing looks a name up at launch. A person or an agent picks a file, gets its id from `lang blob <file>` or `garden blob put <file>`, and writes the constant. |
 | A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 

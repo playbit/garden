@@ -497,7 +497,7 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
 /* sys.fs's answer to a SHARE_GRANT: the Space a public blob's record is in
  * and the record's size into *record, 0 and no size for a blob of no
  * bytes, or the error: SYS_E_RIGHTS for a blob this instance lacks. */
-static int64_t grant_reply(const struct sys_event* e, int64_t* record) {
+static int64_t grant_reply(const struct sys_event* e, int64_t* record, bool page) {
     static struct fs_reply reply;
     int64_t                r = SYS_E_CLOSED;
     if (e->kind == SYS_EVENT_MESSAGE && e->size >= sizeof reply) {
@@ -509,6 +509,14 @@ static int64_t grant_reply(const struct sys_event* e, int64_t* record) {
           : status == FS_BUSY
               ? SYS_E_BUSY
               : SYS_E_INVALID;
+        if (r == 0 && page && !e->ncaps && !reply.count
+            && !memcmp(reply.head.descriptor, "GRDNBLB2", 8))
+        {
+            memcpy(record, reply.head.descriptor + 8, sizeof *record);
+            return *record >= 0 ? 0 : SYS_E_INVALID;
+        }
+        if (r == 0 && page)
+            r = SYS_E_INVALID;
         if (r == 0 && e->ncaps == 1 && reply.space.tag && reply.count) {
             *record = reply.count;
             return (int64_t)e->caps[0];
@@ -526,13 +534,13 @@ static int64_t grant_reply(const struct sys_event* e, int64_t* record) {
  * or for a grant the file-system session of one launch, the caller's to
  * drop. Arm the credit only once the request has been sent. A reply or
  * closure already queued is still seen. */
-enum service_reply { GRANT_REPLY, ERASE_REPLY };
+enum service_reply { GRANT_REPLY, PAGE_REPLY, ERASE_REPLY };
 static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* record) {
     cell_msg_recv(mine, 1);
-    uint64_t deadline = cell_ticks() + (kind == GRANT_REPLY ? 10 : 5) * cell_ticks_per_second();
+    uint64_t deadline = cell_ticks() + (kind != ERASE_REPLY ? 10 : 5) * cell_ticks_per_second();
     for (;;) {
         int64_t canceled = 0;
-        if ((kind == GRANT_REPLY && (fs_restarting.deadline || fs == NONE))
+        if ((kind != ERASE_REPLY && (fs_restarting.deadline || fs == NONE))
             || (kind == ERASE_REPLY && !to_vault))
             canceled = SYS_E_CLOSED;
         else if (cell_ticks() >= deadline)
@@ -560,8 +568,8 @@ static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* rec
                 cell_event_remove(i);
                 break;
             }
-            if (kind == GRANT_REPLY) {
-                int64_t r = grant_reply(e, record);
+            if (kind != ERASE_REPLY) {
+                int64_t r = grant_reply(e, record, kind == PAGE_REPLY);
                 cell_event_remove(i);
                 return r;
             }
@@ -599,7 +607,10 @@ static bool public_assets(const struct cell_asset_manifest* m) {
     return true;
 }
 
-static int64_t fs_session(int64_t root, const uint8_t* blob);
+static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager);
+static int64_t fs_session(int64_t root, const uint8_t* blob) {
+    return fs_session_open(root, blob, NULL);
+}
 
 /* The Space the public blob id's record is in, sys.fs's answer on session,
  * and the record's size; 0 for a blob of no bytes. sys.fs vouches for the
@@ -631,7 +642,10 @@ static int64_t bind_object(int64_t table, int64_t object) {
  * session of this launch alone, so that no late answer reaches another.
  * How many objects, or the error. */
 static int64_t place_blobs(
-    const struct cell_asset_manifest* m, int64_t table, struct cell_asset_place* places) {
+    const struct cell_asset_manifest* m,
+    int64_t                           table,
+    struct cell_asset_place*          places,
+    bool                              remote) {
     int64_t  session = 0, r = 0;
     uint32_t held = 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
@@ -663,6 +677,24 @@ static int64_t place_blobs(
                 break;
         }
         r = grant_blob(session, id, &places[i].record);
+        if (remote && r == SYS_E_RIGHTS) {
+            int64_t pager = 0;
+            int64_t meta = fs_session_open(blob_fs_root, id, &pager);
+            if (meta < 0) {
+                r = meta;
+                break;
+            }
+            r = await_service(meta, PAGE_REPLY, &places[i].record);
+            drop(meta);
+            if (r == 0 && places[i].record > 0) {
+                r = bind_object(table, pager);
+                if (r == 0)
+                    places[i].object = CELL_ASSET_PAGER | held++;
+            } else {
+                drop(pager);
+            }
+            continue;
+        }
         if (r > 0 && (r = bind_object(table, r)) == 0)
             places[i].object = held++;
     }
@@ -674,12 +706,12 @@ static int64_t place_blobs(
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
  * bound while it is written: the sole capability to it, as CELL_SPAWN's
  * assets takes one. A table refused drops what was bound with it. */
-static int64_t blob_table(const struct cell_asset_manifest* m) {
+static int64_t blob_table(const struct cell_asset_manifest* m, bool remote) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
     uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
     uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  r = mem < 0 ? mem : table ? place_blobs(m, mem, places) : SYS_E_FULL;
+    int64_t  r = mem < 0 ? mem : table ? place_blobs(m, mem, places, remote) : SYS_E_FULL;
     if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
@@ -695,7 +727,7 @@ static int64_t blob_table(const struct cell_asset_manifest* m) {
  * the image's public catalog itself when it holds every slot, else a blob
  * table that places each slot, in the catalog or in the file system's
  * store. No byte of a blob is copied or read here. */
-static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry) {
+static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry, bool remote) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
     struct cell_asset_manifest m;
@@ -706,7 +738,7 @@ static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry)
     if (public_assets(&m))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
     private_program_assets |= catalog_entry;
-    return blob_table(&m);
+    return blob_table(&m, remote);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -722,7 +754,7 @@ static void catalog_assets(uint32_t entries) {
             SYS_OP_PROGRAM_ASSETS, (uint64_t)instance_, i, 0, (uint64_t)&size, 0, 0);
         int64_t result = mem;
         if (mem >= 0) {
-            int64_t grant = binary_assets(mem, size, 1u << i);
+            int64_t grant = binary_assets(mem, size, 1u << i, false);
             drop(mem);
             result = grant < 0 ? grant : SYS_E_INVALID;
             if (grant > 0) {
@@ -804,7 +836,13 @@ static int64_t cell_start(
     sha256_update(&key, name, n);
     sha256_final(&key, digest);
     memcpy(a.spawn_root, digest, sizeof a.spawn_root);
-    int64_t assets = binary_assets(mem, size, 0);
+    /* A pager cannot serve the filesystem, transport or credential service
+     * on which it depends. Catalog admission also runs during bootstrap. */
+    bool remote =
+        slot == SYS_CELL_ANY
+        || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client
+            && (int64_t)slot != vault);
+    int64_t assets = binary_assets(mem, size, 0, remote);
     if (assets < 0) {
         if (resource_refused)
             *resource_refused = true;
@@ -2368,28 +2406,43 @@ static void connect_home(void) {
  * with blob NULL one for public blobs, the source cell's or init's own.
  * The service receives the Attach on the root. The loader receives just
  * the two session directions. */
-static int64_t fs_session(int64_t root, const uint8_t* blob) {
+static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
         return r;
     struct {
-        int64_t rx, tx;
-        uint8_t pinned, blob[32], pad[7];
-        int64_t scope;
+        int64_t             rx, tx;
+        uint8_t             pinned, blob[32], acknowledge, pad[6];
+        int64_t             scope;
+        struct sys_cap_slot pages;
     } attach = { .pinned = blob != NULL };
     if (attach.pinned)
         memcpy(attach.blob, blob, sizeof attach.blob);
-    int64_t caps[2] = {
+    int64_t caps[3] = {
         cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
         cell_cap_clone(server, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
     };
     r = caps[0] < 0 ? caps[0] : caps[1];
+    if (r >= 0 && pager) {
+        *pager = cell_channel_create(
+            SYS_CHANNEL_DEPTH,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &caps[2]);
+        r = *pager < 0 ? *pager : uncounted(caps[2]);
+        attach.pages.tag = 1;
+        attach.acknowledge = 1;
+    }
     if (r >= 0)
-        r = cell_msg_send(root, &attach, sizeof attach, caps, 2, SYS_MSG_NOW);
+        r = cell_msg_send(root, &attach, sizeof attach, caps, pager ? 3 : 2, SYS_MSG_NOW);
     drop(server);
     if (r >= 0)
         return client;
+    if (pager) {
+        drop(*pager);
+        drop(caps[2]);
+    }
     if (caps[0] > 0)
         drop(caps[0]);
     if (caps[1] > 0)
@@ -6006,7 +6059,7 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     struct sys_program_identity identity = { .key = *key };
     memcpy(identity.binary, obj->hash, 32);
     uint64_t size = obj->size;
-    int64_t  assets = binary_assets(frozen, size, 0);
+    int64_t  assets = binary_assets(frozen, size, 0, true);
     int64_t  slot =
         assets < 0
             ? assets

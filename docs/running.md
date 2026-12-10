@@ -382,6 +382,25 @@ The cold metadata comprised a 64-byte descriptor and a 160-byte manifest.
 After the overlap, the stopped disk contained markers for 0, 1 and 4.
 The offline read in chunk 2 returned `Unavailable`.
 
+### First-touch public blob paging
+
+Use the same AP test peer and guest-reachable host address as for verified
+public range reads. From the Garden checkout run
+
+```sh
+gmake
+python3 tests/blob-paging.py --host "$(ipconfig getifaddr en0)"
+```
+
+The fixture boots four headless Gardens in turn on one disposable store.
+It builds ordinary G readers containing two independently generated range
+IDs. The origin holds the first manifest while the guest prints its length.
+It later holds chunk 2 while two readers park, an unrelated ping completes
+1,000 round trips, and the stopped waiter's slot starts a different reader.
+Only then does the fixture release the chunk. It checks byte values, GET
+keys and body lengths, records cold and reboot-cached load costs, and checks
+the guest fault records for an offline miss and a corrupt shared response.
+
 ### Install a program with blob constants offline
 
 Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.

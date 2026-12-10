@@ -817,6 +817,15 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     provider.out = Some work
   }
   var port = a
+  if let pages = port.pages then {
+    if source && port.payload && port.scope == 0 then {
+      let _ = shared.pages port pages provider mounted
+    } else {
+      let _ = send port.tx fs.Reply { status = fs.Denied }
+    }
+    try send done slot
+    return 0
+  }
   var ready = if source && (port.scope != 0 || port.payload) then fs.Invalid else mounted
   var info = fs.FileInfo { }
   var scope = -1

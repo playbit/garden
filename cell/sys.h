@@ -1064,16 +1064,14 @@
  * are read from when they are not all in the image's catalog.
  * ASSETS_BIND(a = Instance WRITE, b = the Memory of a blob table being
  * written, WRITE and its only capability, c = IPA of d handles, 1 to
- * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
- * catalog with READ; e = f = 0) binds the objects to the Memory after those
- * bound to it already, in that order: 0, and sv holds each for as long as
- * the Memory lives, so that a binder can drop each handle as it binds it
- * and hold one at a time. The handles stay the
- * caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects
- * are fixed, and the share that takes it pays one object for each
- * (SYS_CAP_SLOTS); until then none does, and sv lends the room for
- * SYS_ASSET_OBJECTS_MAX of them across the tables being written.
- * SYS_E_INVALID for a handle that names neither, a list outside RAM or one
+ * SYS_ASSET_OBJECTS_MAX of them, each a Space or the image's catalog with
+ * READ, or a pager endpoint with SEND charged to the binder; e = f = 0) binds the objects to the
+ * Memory after those bound to it already, in that order: 0, and sv holds each for as long as the
+ * Memory lives, so that a binder can drop each handle as it binds it and hold one at a time. The
+ * handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects are
+ * fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until then none
+ * does, and sv lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables being written.
+ * SYS_E_INVALID for an unsupported object, a list outside RAM or one
  * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
  * without WRITE, with another capability or sv's own, or a handle without
  * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room
@@ -1081,10 +1079,21 @@
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
- * handle without READ, SYS_E_FULL with no room for the capability. A cell
+ * handle without READ or a pager endpoint, SYS_E_FULL with no room for a capability. A cell
  * opens what its start needs of boot->assets, each once. */
-#define SYS_OP_ASSETS_BIND       42
-#define SYS_OP_ASSET_OPEN        43
+#define SYS_OP_ASSETS_BIND 42
+#define SYS_OP_ASSET_OPEN  43
+/* Fault slot only. a indexes a bound SEND endpoint scoped to one asset,
+ * b is its block-aligned byte offset. sv sends a sys_asset_page with a
+ * fresh reply capability and parks this cell for at most 30 seconds.
+ * Result: a read-only Space, an sv error, or -(256 + filesystem status).
+ * The reply never enters the interrupted program's completion queue. */
+#define SYS_OP_ASSET_PAGE     44
+#define SYS_ASSET_PAGE_STATUS 256
+/* Encoded std.fs.Status values that distinguish terminal read faults. */
+#define SYS_ASSET_PAGE_FULL      (-SYS_ASSET_PAGE_STATUS - 4)
+#define SYS_ASSET_PAGE_DAMAGED   (-SYS_ASSET_PAGE_STATUS - 7)
+#define SYS_ASSET_PAGE_WAIT_NS   SYS_U64(30000000000)
 #define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
 #define SYS_BOOT_PROGRAM_REQUEST 25        /* path: sys_program_key; one SEND-only reply */
 #define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
@@ -1655,6 +1664,10 @@ _Static_assert(sizeof(struct sys_attachment) == 16, "a handle and two 32-bit fie
  * word, 0 from a sender, where the receiver in the language finds its
  * handle. A message's capabilities go in the order of their slots, and
  * as many as the slots tagged. */
+struct sys_asset_page {
+    uint64_t offset;
+    uint64_t reply; /* place of the attached SEND endpoint */
+};
 struct sys_cap_slot {
     uint8_t  tag;
     uint8_t  pad[7];
@@ -2016,6 +2029,14 @@ _Static_assert(
     "the fault slot is aligned and separate from boot info");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_ended) == 16, "ENDED's payload is 16 bytes");
+struct sys_asset_page_reply {
+    uint32_t            status;
+    uint32_t            pad;
+    struct sys_cap_slot space;
+};
+_Static_assert(
+    sizeof(struct sys_asset_page) == 16 && sizeof(struct sys_asset_page_reply) == 24,
+    "pager messages match std.fs.Page and PageReply");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
     sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),

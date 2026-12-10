@@ -8,7 +8,8 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 1.149 µs / 5 ns, medians of three boots (1.115–1.202 µs / 5–6 ns), a doorbell answered on the cell's CPU. `main` before it in the same sitting 32.644 µs / 30 ns (24.347–33.745 µs), above its records. Previous 14-boot series 23.956 µs / 27 ns. | [Dec 6, sync doorbell](sync-doorbell.md) · [Dec 2, snapshot grants](kvr-snapshot-grant.md) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
+| `tests/hello`, one synchronous NOP / batched NOP | 1.427 µs / 8 ns, medians of three boots (1.327–1.502 µs / 6–8 ns). Same-sitting main 1.358 µs / 7 ns (1.331–1.430 µs). | [Dec 10, first-touch paging](blob-first-touch-paging.md#synchronous-and-batched-nops) · [Dec 6, sync doorbell](sync-doorbell.md) |
+| First load from a remote 2 MiB chunk, cold / verified on disk after reboot | 2,150–2,436 ms / 2.79–3.86 ms in two runs. A 97-byte tail took 21.1–22.2 ms / 0.559–0.567 ms. | [Dec 10, first-touch paging](blob-first-touch-paging.md#first-load) |
 | Same benchmark, larger reference series, the pipe doorbell before Dec 6 | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Same benchmark, A3 mailbox close, the pipe doorbell | 63.091 µs / 60 ns, medians of three boots on the shared Mac (38.865–64.592 µs / 42–67 ns). | [Dec 2, last SEND drop](sv-mailbox-close.md) |
 | Browser synchronous / batched NOP | 7.91 µs / 90.5 ns on unkernel a406e9d, medians of 16 runs, measured by the host clock in headless Chromium 149. df6d726 read 9.03 µs / 118 ns in the same sitting. | [Dec 5, unkernel](unkernel-a406e9d.md) · [Nov 29, unkernel](unkernel-df6d726.md) |

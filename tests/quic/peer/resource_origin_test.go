@@ -47,6 +47,19 @@ func TestResourceOrigin(t *testing.T) {
 	defer listener.Close()
 	files := http.StripPrefix("/objects/", http.FileServer(http.Dir(public)))
 	handle := func(w http.ResponseWriter, r *http.Request) {
+		// A held response has no completed byte count yet. Record its arrival
+		// separately when the paging fixture needs to prove event order.
+		if f, err := os.OpenFile(filepath.Join(dir, "read-starts"), os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			_, err = fmt.Fprintln(f, r.URL.Path)
+			closeErr := f.Close()
+			if err != nil || closeErr != nil {
+				t.Errorf("record request arrival: write %v, close %v", err, closeErr)
+				return
+			}
+		} else if !os.IsNotExist(err) {
+			t.Error(err)
+			return
+		}
 		if _, err := os.Stat(filepath.Join(dir, "read-log")); err == nil {
 			counter := &countedResponse{ResponseWriter: w}
 			w = counter
