@@ -7,5 +7,6 @@
 -- Suspends the calling coroutine for d, and not the cell: its other
 -- coroutines run meanwhile, and the cell waits when none can. It wakes no
 -- sooner, and later by as long as the cell is busy and the host takes to
--- wake it.
+-- wake it. A d of zero or less returns at once and lets no other coroutine
+-- run: that is yield ().
 fn sleep d Duration = select { until (monotime () + d) => { } }

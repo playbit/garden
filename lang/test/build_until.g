@@ -17,8 +17,7 @@
 -- the deadline takes the recv case; three sleepers wake in the order of
 -- their deadlines, not of their starts; select until as a value; with
 -- default nothing waits; the largest reading is a deadline never ready;
--- sleep, the prelude's, is such a select; and a sleeper is woken at a
--- yield of a coroutine that never waits.
+-- and a sleeper is woken at a yield of a coroutine that never waits.
 fn feeder tx wchan int, d Duration = {
   select { until (monotime () + d) => { } }
   try send tx 7
