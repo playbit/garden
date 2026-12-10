@@ -490,7 +490,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
 | `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's block argument, as in `if has xs { x => x > 0 } then …`. |
-| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
+| `match e { A x y => expr; B => expr }` | An arm per variant, binding payload fields in order, or `_` for those without one (next row). For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
 | `match n { 0 => expr; 1 \| K => expr; _ => expr }` | Match an integer or a named number against integer literals and constants, each typed as the right side of `n == v`. `A \| B` gives one arm several heads that bind no names, values or variants without fields. `_` matches what no other arm does and is the last arm. A match on a number needs `_` (`E012`). On an enum or option, `_` stands for every case without an arm, and needs one to stand for (`E006`). A value or case matched twice is `E006`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
@@ -1454,8 +1454,11 @@ cloning its handle, or awaiting its task can be `E013`. Bind the value
 first. A choice of outer places can lend the selected place when its
 storage is followed (variable-size or containing Memory). A `match` that
 takes its scrutinee moves the selected value. All possible source bindings
-are considered moved afterward. `_` takes nothing, so in a `match` that
-takes, a variant whose fields hold a handle has an arm of its own (`E013`).
+are considered moved afterward. A `match` takes when an arm binds a
+handle, or when its scrutinee holds one and is no binding, field or
+element, a call's result. `_` takes nothing, so in a `match` that takes,
+a variant whose fields hold a handle, or `Some` of one, has an arm of its
+own (`E013`).
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 `await` complete when ready, otherwise return `None` or `false` without

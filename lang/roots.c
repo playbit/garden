@@ -3506,9 +3506,10 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
     return handles;
 }
 
-/* A variant of the enum the match n is on that its _ stands for and whose
- * fields hold a handle, or 0: no arm's names take that handle. */
-static uint32_t blank_handle(struct stacks* st, uint32_t n) {
+/* The case of the match n that its _ stands for and whose fields hold a
+ * handle, by name in *name and *len, or 0: a variant of an enum, or Some
+ * of an option, that no arm heads. */
+static int blank_handle(struct stacks* st, uint32_t n, const char** name, int* len) {
     const struct node* e = at(st, n);
     uint32_t           s = type_through(st->ck, ntype(st, e->a));
     int                blank = 0;
@@ -3518,7 +3519,22 @@ static uint32_t blank_handle(struct stacks* st, uint32_t n) {
     for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
         blank |= at(st, arm)->c == 0;
     }
-    if (!blank || ty(st, s)->kind != TY_ENUM) {
+    if (!blank) {
+        return 0;
+    }
+    if (ty(st, s)->kind == TY_OPT) {
+        for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
+            for (uint32_t h = at(st, arm)->c; h != 0; h = at(st, h)->next) {
+                if (tok_is(st->ck, at(st, h)->tok, "Some")) {
+                    return 0;
+                }
+            }
+        }
+        *name = "Some";
+        *len = 4;
+        return has_handle(st, ty(st, s)->a);
+    }
+    if (ty(st, s)->kind != TY_ENUM) {
         return 0;
     }
     /* Bound: the variants, by the arms' heads, by the fields. */
@@ -3533,7 +3549,9 @@ static uint32_t blank_handle(struct stacks* st, uint32_t n) {
         }
         for (uint32_t f = at(st, v)->a; f != 0 && !covered; f = at(st, f)->next) {
             if (has_handle(st, read_type(st->ck, field_type(st->ck, f)))) {
-                return v;
+                *name = tok_text(st->ck, at(st, v)->tok);
+                *len = (int)tok_len(st->ck, at(st, v)->tok);
+                return 1;
             }
         }
     }
@@ -3587,18 +3605,20 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
     branches_join(st, &paths);
     choice_place(st, out);
-    uint32_t v = consumed ? blank_handle(st, n) : 0;
-    if (v != 0) {
-        /* Decision: _ takes no handle. The arm that binds one takes the
-         * value matched on every path (bind_arm), and on _'s nothing
-         * would own what the variant holds. */
+    const char* name = NULL;
+    int         len = 0;
+    if ((consumed || (spos & P_MOVE) != 0) && blank_handle(st, n, &name, &len)) {
+        /* Decision: _ takes no handle. A match takes the value matched on
+         * every path when an arm binds a handle (bind_arm) or the value is
+         * no place (spos), and on _'s nothing would own what the case
+         * holds. */
         check_error(
             st->ck,
             13,
             "Discarded",
             "_ stands for %.*s, whose handle no arm takes: give it an arm",
-            tok_len(st->ck, at(st, v)->tok),
-            tok_text(st->ck, at(st, v)->tok));
+            len,
+            name);
     }
 }
 
