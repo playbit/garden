@@ -461,12 +461,12 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
 
 -- A whole body is the client's to map: a capability to the record's own
 -- Space, with the size that names its placement, and no byte read here.
-fn mapbody info std.fs.FileInfo -> std.fs.Reply = {
+fn mapbody info std.fs.FileInfo, key std.fs.Digest -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
   if n == 0 then return fs.Reply { info = info }
-  let size, space = recordgrant info.blob
+  let size, space = recordgrant key
   if let body = space then {
     if size != n + blobs.HEADER && size != -(n + blobs.HEADER) then return fs.Reply { status = fs.Damaged }
     return fs.Reply { info = info, count = size, space = Some body }
@@ -478,7 +478,7 @@ fn mapbody info std.fs.FileInfo -> std.fs.Reply = {
 -- its own Memory. There is no suspension point between those operations.
 global mapchunk arr blobs.CHUNK byte
 
-fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
+fn mapbytes info std.fs.FileInfo, offset int, count int, cached bool -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
@@ -486,7 +486,7 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   if offset >= n then return fs.Reply { info = info }
   let size = if count > n - offset then n - offset else count
   if let mem = memcreate ((size + 4095) / 4096 * 4096) then {
-    var pin = blobs.Pin { info.blob, info.descriptor }
+    var pin = blobs.Pin { info.blob, info.descriptor, cached }
     var p = 0
     while p < size {
       let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
@@ -759,8 +759,8 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       let checked = verifybody i info.blob gate grant
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
-    if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info
-    if q.op == fs.MAP then return mapbytes info q.offset q.count
+    if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info info.blob
+    if q.op == fs.MAP then return mapbytes info q.offset q.count false
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
   if q.offset < 0 || q.count < 0 then return fs.Reply { status = fs.Invalid }
@@ -783,7 +783,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   let size = load int info.descriptor 8
   if q.offset >= size then return fs.Reply { }
   var r = fs.Reply { count = (if q.count < size - q.offset then q.count else size - q.offset) }
-  var pin = blobs.Pin { info.blob, info.descriptor }
+  var pin = blobs.Pin { info.blob, info.descriptor, false }
   r.status = status (blobs.read pin q.offset r.data[0..r.count])
   if r.status != fs.Ok then r.count = 0
   r
@@ -820,10 +820,16 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var ready = if source && (port.scope != 0 || port.payload) then fs.Invalid else mounted
   var info = fs.FileInfo { }
   var scope = -1
+  var cached = false
   if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
   if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
   if ready == fs.Ok && port.payload then {
-    let found = blobs.descriptor port.blob port.blob
+    var found = blobs.descriptor port.blob port.blob
+    if found.status == blobs.Unavailable then {
+      found = blobs.descriptor (blobs.cachekey port.blob) port.blob
+      cached = found.status == blobs.Ok
+      if cached then cache.readers[slot] = Some port.blob
+    }
     ready = status found.status
     info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
   }
@@ -839,11 +845,11 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       continue
     }
     if source then {
-      if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_MAP || request.op == fs.SHARE_GRANT then reply = shared.read request else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_WRITE then reply = shared.call provider request else reply.status = fs.Denied
+      if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else if request.op == fs.SHARE_MAP || request.op == fs.SHARE_GRANT then reply = shared.read request else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_WRITE then reply = shared.call provider request else reply.status = fs.Denied
     } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if port.payload then reply = mapbytes info request.offset request.count cached else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true
@@ -857,6 +863,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     trim prefix
     if !send port.tx reply || keeper.retired then break
   }
+  cache.readers[slot] = None
   releasehandles owner
   try send done slot
   0

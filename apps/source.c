@@ -1245,6 +1245,7 @@ static int shared_source(const struct source_request* q) {
             peer.fetching = fetching;
             return 2;
         }
+        refresh_holds = 1;
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
         if (!memcmp(root, peer.root, 32)) {
@@ -1624,6 +1625,7 @@ void cell_main(const struct sys_boot_info* boot) {
     peer.g = &graph;
     peer.send = send_peer;
     store_open();
+    graph.hold_assets = hold_assets;
     graph.transfer_assets = transfer_assets;
     graph.verify_local_assets = verify_local_assets;
     SAY("source: the source graph, for the gateway\n");
@@ -1642,6 +1644,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 share_feed(&stream, deferred, deferred_size, receive_peer, NULL);
             deferred_size = 0;
         }
+        if (refresh_holds)
+            refresh_asset_holds();
         /* Drain messages delivered while the peer endpoint was standing
          * before issuing its first pull. A credit then accounts for exactly
          * one message, including while a gateway reply is outstanding. */
@@ -1725,6 +1729,7 @@ void cell_main(const struct sys_boot_info* boot) {
             memcpy(&m, e->payload, sizeof m);
             if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code != 0 || asset_updates)
                 fail("unexpected source asset grant");
+            refresh_holds = 1;
             asset_session = (int64_t)e->caps[0];
             asset_updates = (int64_t)e->caps[1];
             cell_msg_recv(asset_updates, 1);

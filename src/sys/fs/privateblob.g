@@ -31,7 +31,7 @@ fn storedsize size int -> int = size + 16 * chunks size
 
 fn carrier digest std.fs.Digest, size int -> blobs.Pin = {
   let descriptor = std.fs.blobinfo size 0 0 digest
-  blobs.Pin { sha256 descriptor, descriptor }
+  blobs.Pin { sha256 descriptor, descriptor, false }
 }
 
 type Cipher = rec aad arr 145 byte, rounds arr 240 byte
@@ -249,10 +249,10 @@ fn uploadchecked domain ref Domain, id std.fs.Digest, provider ref shared.Provid
   let got = local payload
   if got.status != blobs.Ok then return got.status
   if !live () then return blobs.Unavailable
-  let sent = shared.put payload provider account
+  let sent = shared.put payload provider account false
   if sent != blobs.Ok then return sent
   if !live () then return blobs.Unavailable
-  shared.put desc provider account
+  shared.put desc provider account false
 }
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry

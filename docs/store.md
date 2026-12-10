@@ -744,8 +744,7 @@ unfinished manifest contains unreadable data. On a full disk a deletion-only
 commit may leave a stale ID whose owner has retired. Its next writer reuses
 the slot. A later record read, stage creation or new edit retries an incomplete
 recovery sweep and skips active writers. Reusing a slot consumes
-no archive KV pages. The filesystem permanently retains published blobs, including historical pins.
-The local archive retains physical child bytes until a collector exists.
+no archive KV pages. The file journal retains its published bodies and historical pins. Public cache records have a separate lifetime.
 General tree discovery skips PRIVATE spaces. In a development fork, an
 inherited binding whose child belongs to the original archive reports
 unavailable. Resealing binds a child owned by the fork. Its children retire
@@ -776,11 +775,22 @@ The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
 For a public blob, both descriptor times are zero, so its Blob ID follows
-from the payload alone. A local put and a public export each record
-the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
-32-byte descriptor ID after verifying the blob. A private file with the
-same bytes supplies no public receipt. Source separately owns the program
-roots that select the retained public records.
+from the payload alone. Original local puts and exports wrote the eight bytes `GRDNSHR1` under
+SHA-256 of that tag followed by the descriptor ID. Readers still accept
+this local verification mark and its canonical body. New public transfers
+seal a private child under SHA-256 of `GRDNCAC1` followed by the Blob ID.
+Opening that child and checking its descriptor establishes local presence.
+A retirement unlinks its physical Space ID. A stale index address opens
+as a miss and the next successful seal replaces it. The manifest owns
+its extents. File bodies, private ciphertext and replay data keep their
+original records and owners.
+
+A separate immutable origin directory starts at ordinal zero. The record
+key is SHA-256 of `GRDNLOC1` and the unsigned little-endian 64-bit ordinal.
+The value contains that eight-byte tag, the 32-byte Blob ID and 1–1,024
+bytes of HTTPS read base. A contiguous prefix records evidence from the
+authenticated upload acknowledgment or from verifying both objects at
+the same retained read origin. Its entries survive retirement and reboot.
 [Blob constants in G](file_system.md#blob-constants-in-g)
 
 ### Encrypted retained files (GRDNEBL1)

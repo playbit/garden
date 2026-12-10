@@ -57,6 +57,8 @@ fn main = {
   let port = try setup
   let worker, requests = channel blobworker.Request
   let _ = try spawn prog blobworker.main "archive" requests
+  let cache, jobs = channel blobworker.Request
+  let _ = try spawn prog blobcache.main "public-cache" jobs
   var profile = try recv port
   while profile.len == 0 { profile = try recv port }
   var enrolling = ap.Enrollment { }
@@ -96,7 +98,11 @@ fn main = {
     let op = record[0]
     var id = arr 32 byte
     for i in 0..32 { id[i] = record[i + 1] }
-    if op == blobworker.PRIVATE_UPLOAD || op == blobworker.PRIVATE_FETCH || op == blobworker.PRIVATE_OFFLINE then {
+    if op >= blobcache.CACHE_PUBLISH then {
+      let out, answer = channel blobs.Status
+      try send cache blobworker.Request { op = op, id = id, objects = Some (clone dest), reply = out }
+      assert try recv answer == blobs.Ok
+    } else if op == blobworker.PRIVATE_UPLOAD || op == blobworker.PRIVATE_FETCH || op == blobworker.PRIVATE_OFFLINE then {
       assert p.enrolled == (op == blobworker.PRIVATE_UPLOAD)
       let out, answer = channel blobs.Status
       var job = blobworker.Request { op = op, id = id, reply = out }

@@ -34,6 +34,7 @@ const SHARE_MAP int = 37
 const SHARE_PUT int = 38
 const SHARE_GRANT int = 39
 const SHARE_WRITE int = 40
+const SHARE_HOLDS int = 41
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256

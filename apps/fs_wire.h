@@ -53,7 +53,8 @@ enum {
     FSHARE_MAP = 37,
     FSHARE_PUT = 38,
     FSHARE_GRANT = 39,
-    FSHARE_WRITE = 40
+    FSHARE_WRITE = 40,
+    FSHARE_HOLDS = 41
 };
 /* std.fs.WINDOW: the most bytes one MAP of a range copies. */
 #define FS_WINDOW (UINT32_C(2) << 20)

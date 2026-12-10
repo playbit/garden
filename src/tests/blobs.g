@@ -80,7 +80,8 @@ fn readlarge id std.fs.Digest -> bool = {
 -- copy, through the capability another cell would be sent.
 fn mapped id std.fs.Digest = {
   let size, space = recordgrant id
-  assert size == sys.fs.blobs.HEADER + LARGE
+  let length = sys.fs.blobs.HEADER + LARGE
+  assert size == length || size == -length
   let code, bytes = recordmap (try space) size
   assert code == 0 && bytes.len == LARGE
   for i in 0..LARGE / 4099 { assert bytes[i * 4099] == byte (i * 4099 % 251) }

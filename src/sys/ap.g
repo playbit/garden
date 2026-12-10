@@ -672,7 +672,7 @@ fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   if let result = await opening then if let opened = result then {
     if epoch != version then return false
     var stream = opened
-    if send open.reply fs.transfer.Offer { tx = Some (clone stream.out), rx = Some (clone stream.inbox) } then {
+    if send open.reply fs.transfer.Offer { base = p.readbase, tx = Some (clone stream.out), rx = Some (clone stream.inbox) } then {
       let _ = recv open.done
     }
     return true

@@ -9,6 +9,7 @@ static struct cell_asset_catalog catalog;
 static int64_t                   asset_session, asset_updates;
 static uint64_t                  retired_asset_session;
 static uint64_t                  asset_renew_at;
+static int                       refresh_holds;
 
 static void retire_asset_session(void) {
     if (asset_session) {
@@ -26,6 +27,7 @@ static int asset_event(const struct sys_event* e) {
             retire_asset_session();
             asset_session = (int64_t)e->caps[0];
             asset_renew_at = 0;
+            refresh_holds = 1;
             cell_msg_recv(asset_updates, 1);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             if (cell_cap_drop(asset_updates) < 0)
@@ -151,6 +153,75 @@ static int fs_exchange(
     if ((q->op == FSHARE_EXPORT || q->op == FSHARE_FETCH) && install_deadline)
         until = install_deadline;
     return fs_receive(result, memory, until);
+}
+
+/* A snapshot supersedes provisional install holds only after the source
+ * store settled its flags. A lost reply or failed install can only keep
+ * extra bytes until the next snapshot. The session is init's private grant. */
+static int send_asset_holds(const struct share_asset* assets, uint32_t count, int adding) {
+    struct fs_message q = { .op = FSHARE_HOLDS, .mode = adding, .count = count };
+    struct fs_result  r;
+    int64_t           gift = 0;
+    if (count) {
+        uint32_t bytes = count * sizeof *assets;
+        int64_t  h = cell_mem_create((bytes + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+        if (h < 0)
+            return 0;
+        void* p = cell_mem_map(h, NULL);
+        if (p) {
+            memcpy(p, assets, bytes);
+            gift = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        }
+        cell_assert(cell_cap_drop(h) == 0);
+        if (gift <= 0)
+            return 0;
+        q.memory.tag = 1;
+    }
+    int ok = fs_exchange(&q, &r, NULL, count ? &gift : NULL) && !r.status;
+    if (gift > 0)
+        cell_assert(cell_cap_drop(gift) == 0);
+    return ok;
+}
+
+static int hold_assets(const struct share_assets* assets) {
+    struct share_assets held = { 0 };
+    for (uint32_t i = 0; i < assets->count; i++) {
+        uint64_t length;
+        if (!cell_asset(&catalog, assets->entries[i].id, &length))
+            held.entries[held.count++] = assets->entries[i];
+    }
+    if (!held.count)
+        return 1;
+    refresh_holds = 1;
+    return ensure_asset_session() && send_asset_holds(held.entries, held.count, 1);
+}
+
+static void refresh_asset_holds(void) {
+    static struct share_asset ids[SHARE_PINS_MAX * BLOBS_MAX];
+    uint32_t                  count = 0;
+    refresh_holds = 0;
+    if (!asset_session || !graph_begin(&graph))
+        return;
+    struct kv_cursor c;
+    uint8_t          prefix = 'p';
+    int64_t          r = kv_seek(graph.s, graph.r1, &c, &prefix, 1);
+    while (!r && c.key_len && c.key[0] == prefix) {
+        char name[DEF_STR_MAX];
+        if (c.key_len != 33 || c.value_len != 1 || !c.value[0]
+            || (c.value[0] & ~(SHARE_INSTALLED | SHARE_PUBLISHED))
+            || share_walk(&graph, c.key + 1, &closure, name) != SHARE_OK
+            || closure.assets.count > SHARE_PINS_MAX * BLOBS_MAX - count)
+        {
+            graph_end(&graph, 2);
+            return;
+        }
+        memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
+        count += closure.assets.count;
+        r = kv_next(graph.s, &c);
+    }
+    graph_end(&graph, 0);
+    if (!r || r == KV_E_NOTFOUND)
+        (void)send_asset_holds(ids, count, 0);
 }
 
 /* Whether this instance has the blob id, in the catalog or as a public
