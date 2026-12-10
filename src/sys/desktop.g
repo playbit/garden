@@ -969,7 +969,13 @@ fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, butto
 -- The modifiers from the keys held: the kernel's codes for the shifts,
 -- controls, alts and metas.
 fn modifier code u32, down bool = {
-  let bit = if code == 42 || code == 54 then std.scene.MOD_SHIFT else if code == 29 || code == 97 then std.scene.MOD_CTRL else if code == 56 || code == 100 then std.scene.MOD_ALT else if code == 125 || code == 126 then std.scene.MOD_META else 0
+  let bit = match code {
+    42 | 54 => std.scene.MOD_SHIFT
+    29 | 97 => std.scene.MOD_CTRL
+    56 | 100 => std.scene.MOD_ALT
+    125 | 126 => std.scene.MOD_META
+    _ => 0
+  }
   if down then modifiers = modifiers | bit else modifiers = modifiers & (0xFFFFFFFF ^ bit)
 }
 

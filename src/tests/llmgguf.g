@@ -61,39 +61,45 @@ fn printkey k ref sys.llm.gguf.Key = {
     return
   }
   let head = typename k.kind
-  if k.kind == gguf.UINT32 then {
-    let v = blob.u32at k.offset
-    assert u64 v == k.value
-    assert try gguf.u32value k.name == v
-    print "key " k.name " " head " @" k.offset " " v "\n"
-  } else if k.kind == gguf.INT32 then {
-    let v = blob.i32at k.offset
-    assert load u32 (encode v) 0 == u32 k.value
-    print "key " k.name " " head " @" k.offset " " v "\n"
-  } else if k.kind == gguf.FLOAT32 then {
-    let v = blob.f32at k.offset
-    let bits = blob.u32at k.offset
-    assert u64 bits == k.value
-    assert load u32 (encode (try gguf.f32value k.name)) 0 == bits
-    var hex = buffer 8 byte
-    for j in 0..8 { push hex (hexdigit (byte (bits >> u32 (28 - 4 * j) & 15))) }
-    print "key " k.name " " head " @" k.offset " " v " 0x" hex "\n"
-  } else if k.kind == gguf.UINT64 then {
-    let v = blob.u64at k.offset
-    assert v == k.value && try gguf.u64value k.name == v
-    print "key " k.name " " head " @" k.offset " " v "\n"
-  } else if k.kind == gguf.BOOL then {
-    print "key " k.name " " head " @" k.offset " " (k.value != 0) "\n"
-  } else if k.kind == gguf.INT8 || k.kind == gguf.INT16 then {
-    let top = if k.kind == gguf.INT8 then 128 else 32768
-    let v = int k.value
-    print "key " k.name " " head " @" k.offset " " (if v >= top then v - 2 * top else v) "\n"
-  } else if k.kind == gguf.INT64 then {
-    print "key " k.name " " head " @" k.offset " " (load int (encode k.value) 0) "\n"
-  } else if k.kind == gguf.FLOAT64 then {
-    print "key " k.name " " head " @" k.offset " " (load float (encode k.value) 0) "\n"
-  } else {
-    print "key " k.name " " head " @" k.offset " " k.value "\n"
+  match k.kind {
+    gguf.UINT32 => {
+      let v = blob.u32at k.offset
+      assert u64 v == k.value
+      assert try gguf.u32value k.name == v
+      print "key " k.name " " head " @" k.offset " " v "\n"
+    }
+    gguf.INT32 => {
+      let v = blob.i32at k.offset
+      assert load u32 (encode v) 0 == u32 k.value
+      print "key " k.name " " head " @" k.offset " " v "\n"
+    }
+    gguf.FLOAT32 => {
+      let v = blob.f32at k.offset
+      let bits = blob.u32at k.offset
+      assert u64 bits == k.value
+      assert load u32 (encode (try gguf.f32value k.name)) 0 == bits
+      var hex = buffer 8 byte
+      for j in 0..8 { push hex (hexdigit (byte (bits >> u32 (28 - 4 * j) & 15))) }
+      print "key " k.name " " head " @" k.offset " " v " 0x" hex "\n"
+    }
+    gguf.UINT64 => {
+      let v = blob.u64at k.offset
+      assert v == k.value && try gguf.u64value k.name == v
+      print "key " k.name " " head " @" k.offset " " v "\n"
+    }
+    gguf.BOOL => { print "key " k.name " " head " @" k.offset " " (k.value != 0) "\n" }
+    gguf.INT8 | gguf.INT16 => {
+      let top = if k.kind == gguf.INT8 then 128 else 32768
+      let v = int k.value
+      print "key " k.name " " head " @" k.offset " " (if v >= top then v - 2 * top else v) "\n"
+    }
+    gguf.INT64 => {
+      print "key " k.name " " head " @" k.offset " " (load int (encode k.value) 0) "\n"
+    }
+    gguf.FLOAT64 => {
+      print "key " k.name " " head " @" k.offset " " (load float (encode k.value) 0) "\n"
+    }
+    _ => { print "key " k.name " " head " @" k.offset " " k.value "\n" }
   }
 }
 

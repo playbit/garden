@@ -30,7 +30,12 @@ fn codepoint text str, b int -> u32, int = {
   let c = text[b]
   let n = if c < 0x80 then 1 else if c & 0xE0 == 0xC0 then 2 else if c & 0xF0 == 0xE0 then 3 else if c & 0xF8 == 0xF0 then 4 else 0
   if n == 0 || b + n > size then return 0xFFFFFFFF, 1
-  var cp = if n == 1 then u32 c else if n == 2 then u32 (c & 0x1F) else if n == 3 then u32 (c & 0x0F) else u32 (c & 0x07)
+  var cp = match n {
+    1 => u32 c
+    2 => u32 (c & 0x1F)
+    3 => u32 (c & 0x0F)
+    _ => u32 (c & 0x07)
+  }
   for j in 1..n {
     let t = text[b + j]
     if t & 0xC0 != 0x80 then return 0xFFFFFFFF, 1

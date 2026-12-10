@@ -37,11 +37,16 @@ static void refs_node(const struct checker* ck, uint32_t n, ref_fn* fn, void* ar
     if (s != 0 && ck->sys_decl[s - 1] != 0 && !u->ref_ns[e->a]) {
         fn(arg, ck->sys_decl[s - 1]);
     }
+    if (e->kind == N_ARM) {
+        refs_list(ck, e->c, fn, arg); /* the heads, written before the names and the body */
+    }
     refs_list(ck, e->a, fn, arg);
     if (e->kind != N_PARAM) {
         refs_list(ck, e->b, fn, arg);
     }
-    refs_list(ck, e->c, fn, arg);
+    if (e->kind != N_ARM) {
+        refs_list(ck, e->c, fn, arg);
+    }
 }
 
 static void refs_list(const struct checker* ck, uint32_t n, ref_fn* fn, void* arg) {

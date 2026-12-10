@@ -1884,6 +1884,9 @@ static void bind_arm(
     char               part[CX_MAX];
     char               name[40];
     int                handles = 0;
+    if (a->a == 0) {
+        return; /* binds no name: a value, a case of none, several or _ */
+    }
     if (opt_elem != 0) {
         handles = a->a != 0 && has_handle(em->st, opt_elem);
         if (a->a != 0) {
@@ -1932,16 +1935,45 @@ static void bind_arm(
     }
 }
 
-/* match as a chain of ifs on the tag, in source order (Decision: not a
- * switch, so that break and continue inside an arm reach the enclosing
- * loop); the arm that no tag reaches is a failed check, which
- * exhaustiveness makes unreachable. */
+/* The test of one head of an arm on the matched value s: its tag on an
+ * enum, Some or None on an option, or the value on a number. */
+static void head_test(
+    struct emitter* em, uint32_t h, const char* s, uint32_t opt_elem, int number, char* out) {
+    if (number) {
+        char v[CX_MAX];
+        xemit(em, h, v); /* a literal or a constant, typed as s (lang/expr.c head_value) */
+        snprintf(out, CX_MAX, "%s == %s", s, v);
+    } else if (opt_elem != 0) {
+        int some = tok_is(em->ck, at(em, h)->tok, "Some");
+        if (is_ref_type(em, opt_elem)) {
+            ref_test(em, opt_elem, s, some, out);
+        } else {
+            snprintf(out, CX_MAX, "%s%s.tag", some ? "" : "!", s);
+        }
+    } else {
+        uint32_t d = names_lookup(em->ck, at(em, h)->tok);
+        snprintf(
+            out,
+            CX_MAX,
+            "%s.tag == %lluu",
+            s,
+            (unsigned long long)variant_tag(em->ck->u, em->ck->defs[d].node));
+    }
+}
+
+/* match as a chain of ifs, in source order (Decision: not a switch, so
+ * that break and continue inside an arm reach the enclosing loop; clang
+ * makes a chain of tests of one value a switch of its own): an arm's
+ * heads tested in turn, and _ the last else. Without _, the else that no
+ * value reaches is a failed check, which exhaustiveness makes
+ * unreachable. */
 static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     const struct node* e = at(em, n);
     uint32_t           st;
     char               s[CX_MAX];
     char               ptr[CX_MAX];
     char               test[CX_MAX];
+    int                blank = 0;
     through(em, e->a, ptr, &st);
     lvalue(em, ptr, st, s);
     if (ty(em, st)->kind == TY_PACKED) {
@@ -1950,39 +1982,44 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
     uint32_t opt_elem = ty(em, st)->kind == TY_OPT ? ty(em, st)->a : 0;
     uint32_t variants =
         ty(em, st)->kind == TY_ENUM ? at(em, at(em, em->ck->defs[ty(em, st)->a].node)->a)->a : 0;
-    if (opt_elem == 0 && variants == 0) {
+    int number = opt_elem == 0 && variants == 0;
+    if (number && !type_is_integer(type_scalar(em->ck, st))) {
         type_refused(em, st);
         return;
     }
     for (uint32_t arm = e->b; arm != 0; arm = at(em, arm)->next) {
         const struct node* a = at(em, arm);
         uint32_t           mark = scope_mark(em);
-        if (opt_elem != 0) {
-            int some = tok_is(em->ck, a->tok, "Some");
-            if (is_ref_type(em, opt_elem)) {
-                ref_test(em, opt_elem, s, some, test);
-            } else {
-                snprintf(test, sizeof test, "%s%s.tag", some ? "" : "!", s);
-            }
+        if (a->c == 0) {
+            eline(em, "%s{", arm == e->b ? "" : "} else ");
+            blank = 1;
         } else {
-            uint32_t d = names_lookup(em->ck, a->tok);
-            snprintf(
-                test,
-                sizeof test,
-                "%s.tag == %lluu",
-                s,
-                (unsigned long long)variant_tag(em->ck->u, em->ck->defs[d].node));
+            /* a head's test a line, each at most one C expression */
+            for (uint32_t h = a->c; h != 0; h = at(em, h)->next) {
+                head_test(em, h, s, opt_elem, number, test);
+                int lone = h == a->c && at(em, h)->next == 0;
+                if (lone) {
+                    eline(em, "%sif (%s) {", arm == e->b ? "" : "} else ", test);
+                } else if (h == a->c) {
+                    eline(em, "%sif ((%s)", arm == e->b ? "" : "} else ", test);
+                } else {
+                    eline(em, "    || (%s)%s", test, at(em, h)->next == 0 ? ") {" : "");
+                }
+            }
         }
-        eline(em, "%sif (%s) {", arm == e->b ? "" : "} else ", test);
         em->indent++;
         bind_arm(em, arm, e->a, s, opt_elem);
         semit(em, a->b, dest, want);
         scope_end(em, mark, a->b, dest, want);
         em->indent--;
     }
-    eline(em, "%s{", e->b == 0 ? "" : "} else ");
-    em->indent++;
-    emit_fail(em, "no arm");
+    if (!blank) {
+        eline(em, "%s{", e->b == 0 ? "" : "} else ");
+        em->indent++;
+        emit_fail(em, "no arm");
+    } else {
+        em->indent++;
+    }
     eclose(em);
 }
 
