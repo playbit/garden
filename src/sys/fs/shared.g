@@ -140,12 +140,14 @@ fn receiptof id std.fs.Digest -> std.fs.Digest = {
   sha256 key
 }
 
-fn receipted receipt std.fs.Digest -> std.fs.Status = {
+-- Older stores used a public mark and a canonical body. Preserve store
+-- failures from either lookup so the caller can retry a capacity refusal.
+fn legacy id std.fs.Digest -> blobs.Result = {
   var value = arr 8 byte
-  let found = recordread receipt 0 value
-  if found == -66 then return std.fs.Missing
-  if found < 0 then return status (blobs.failure found)
-  if found == 8 && blobs.same value "GRDNSHR1" then std.fs.Ok else std.fs.Damaged
+  let n = recordread (receiptof id) 0 value
+  if n < 0 then return blobs.Result { status = blobs.failure n }
+  if n != 8 || !blobs.same value "GRDNSHR1" then return blobs.Result { status = blobs.Integrity }
+  blobs.descriptor id id
 }
 
 -- The descriptor of a blob the store has, which must be a public blob's:
@@ -155,9 +157,8 @@ fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo, bool = {
   var checked = blobs.descriptor (blobs.cachekey id) id
   let cached = checked.status == blobs.Ok
   if checked.status == blobs.Unavailable then {
-    let marked = receipted (receiptof id)
-    if marked != fs.Ok then return marked, fs.FileInfo { }, false
-    checked = blobs.descriptor id id
+    checked = legacy id
+    if checked.status == blobs.Unavailable then return fs.Missing, fs.FileInfo { }, false
   }
   if checked.status != blobs.Ok then return status checked.status, fs.FileInfo { }, false
   let descriptor = checked.pin.descriptor

@@ -237,11 +237,8 @@ fn finishstored size int, created int, modified int, expected str, cached bool, 
       let saved = cache.remember pin.id origin
       if saved != blobs.Ok then return blobs.Result { status = saved }
     }
-    let public = shared.receipted (shared.receiptof pin.id)
-    if public == std.fs.Ok then {
-      let canonical = blobs.pin pin.id
-      if canonical.status != blobs.Unavailable then return canonical
-    } else if public != std.fs.Missing then return blobs.Result { status = blobs.Integrity }
+    let canonical = shared.legacy pin.id
+    if canonical.status != blobs.Unavailable then return canonical
     let old = blobs.verify (blobs.storage pin) pin.id
     if old.status == blobs.Ok then return blobs.Result { blobs.Ok, pin }
     if old.status != blobs.Unavailable then return old
@@ -316,7 +313,7 @@ fn fetch port opt wchan Open, id std.fs.Digest, base str, public bool, put int, 
 fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> Fetched = {
   if !live () then return Fetched { status = blobs.Unavailable }
   var meta = object (clone port) id blobs.HEADER base
-  let retrybase = meta.status == blobs.Unavailable && base.len != 0
+  let retrybase = public && meta.status == blobs.Unavailable && base.len != 0
   if retrybase then meta = object (clone port) id blobs.HEADER ""
   if meta.status != blobs.Ok then return Fetched { status = meta.status }
   if meta.base.len == 0 || !retrybase && base.len != 0 && !blobs.same base meta.base then return Fetched { status = blobs.Integrity }

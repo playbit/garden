@@ -449,7 +449,9 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             def account_args(account):
                 return [(private / (account + ".id")).read_text(), private / (account + ".seed"), account + "@example.invalid"]
             env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"] if read_base is None else read_base}
-            if args.read_ca:
+            if not env["GARDEN_BLOB_READ_BASE"]:
+                env.pop("GARDEN_BLOB_CA", None)
+            elif args.read_ca:
                 env["GARDEN_BLOB_CA"] = str(args.read_ca)
             subprocess.run(provision + (account_args("alice") if enroll else []), check=True, timeout=25, env=env)
             wait_for("quicprovider.g.bin", log, vm)

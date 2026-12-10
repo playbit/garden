@@ -97,11 +97,8 @@ fn preparestored slot int, size int, created int, modified int, cached bool, liv
   let d = std.fs.blobinfo size created modified sum
   var p = Pin { sha256 d, d, cached }
   if cached then {
-    let public = shared.receipted (shared.receiptof p.id)
-    if public == std.fs.Ok then {
-      let canonical = descriptor p.id p.id
-      if canonical.status == Ok then p.cached = false else if canonical.status != Unavailable then return canonical, false
-    } else if public != std.fs.Missing then return Result { status = Integrity }, false
+    let canonical = shared.legacy p.id
+    if canonical.status == Ok then p.cached = false else if canonical.status != Unavailable then return canonical, false
   }
   let key = storage p
   var stored = arr 64 byte
