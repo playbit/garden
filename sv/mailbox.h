@@ -38,12 +38,12 @@ int64_t check_handles(
  * the table paid passes it on (attachment_sent). read_handles refused
  * a send whose share has no room for the cost. */
 uint32_t attachments_cost(struct cap* const* sent, const struct msg_cap* caps, uint64_t n);
-void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent);
-void mailbox_discard(void);
-void mailbox_deliver(struct cell* c);
-void cell_wake_if_waiting(struct cell* k);
-void cell_receiver_full(struct cell* c);
-void cell_notify_ended(struct cell* c, int64_t code);
-void cell_caps_end(struct cell* c);
+void     attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent);
+void     mailbox_discard(void);
+void     mailbox_deliver(struct cell* c);
+void     cell_wake_if_waiting(struct cell* k);
+void     cell_receiver_full(struct cell* c);
+void     cell_notify_ended(struct cell* c, int64_t code);
+void     cell_caps_end(struct cell* c);
 
 #endif /* SV_MAILBOX_H */

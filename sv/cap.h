@@ -216,7 +216,7 @@ struct msg_cap {
 
 /* A message queued at an endpoint for its takers (docs/mailbox.md 3). */
 struct message {
-    uint64_t       seq;     /* send order across every endpoint: the oldest goes first */
+    uint64_t seq;           /* send order across every endpoint: the oldest goes first */
     uint32_t size;          /* payload bytes, 0..SYS_MSG_MAX */
     uint32_t payer;         /* the slot whose share pays one object for each Space */
                             /* capability inside until a cell takes it; OBJECT_OWNER_SV */
@@ -262,12 +262,12 @@ struct cap {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
     };
-    struct loan_claim claim;    /* borrower: where its handle returns on close */
-    bool              dormant;  /* lender: reserved until return or abandonment */
+    struct loan_claim claim;   /* borrower: where its handle returns on close */
+    bool              dormant; /* lender: reserved until return or abandonment */
     bool              charged; /* Space: one object of the holder's share pays for it */
                                /* (cap_charge); sv's own installs pay nothing */
-    uint32_t          receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
-                                /* of it in the table's records; 0 for every other slot */
+    uint32_t receiver;         /* an endpoint held with RECV: 1 + the index of the cell's record */
+                               /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 

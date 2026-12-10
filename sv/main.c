@@ -1255,13 +1255,11 @@ static bool slot_share_held(uint32_t i) {
 }
 
 /* The objects that come to a root's slot with the cell: its Cell object
- * (sv_cell_spawn), a blob table charged to a slot, the starter's or that of a cell started with it that
- * has ended, and the objects bound to it (sv/cap.h, object_bind), on no
- * share yet or on that ended cell's slot, and the heap and store where
- * the starter paid for them,
- * whose charge follows them (sv/mailbox.c, cell_cap_move). None of them
- * is on the slot the start takes already: a slot whose share holds the
- * table's bytes is passed over (slot_share_held). */
+ * (sv_cell_spawn), a blob table charged to a slot, the starter's or that of a cell started with it
+ * that has ended, and the objects bound to it (sv/cap.h, object_bind), on no share yet or on that
+ * ended cell's slot, and the heap and store where the starter paid for them, whose charge follows
+ * them (sv/mailbox.c, cell_cap_move). None of them is on the slot the start takes already: a slot
+ * whose share holds the table's bytes is passed over (slot_share_held). */
 static uint32_t start_objects(uint32_t assets, const struct cap* heap, const struct cap* store) {
     _Static_assert(
         SYS_ASSET_OBJECTS_MAX + 4 <= SYS_OBJECTS_SHARE, "a root's objects fit a fresh share");
