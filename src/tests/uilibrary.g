@@ -36,7 +36,7 @@
 -- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between
 -- run: uilibrary: an image of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another image each box was put again; and its box lifted from under a group that went was put there bare, with no name of the image it had shown, and by its own put after with the one it shows
 -- run: ui: more than 4 canvases that show a texture in a description: the last 1 are not shown
--- run: uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, and the scene took the four that came in their place; a fifth was not shown
+-- run: uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, a canvas of draws beside them did not, and the scene took the four that came in their place; a fifth was not shown, and the scene showed none when the four had gone
 
 -- What waits, in mode 44: a line, a paragraph of several rows, a box
 -- with a shadow and a border and a box in it, a box that fades, a box
@@ -128,17 +128,17 @@ global firstdrawn int = 0
 -- device made it. The kit and the scene pass the name on and no more.
 fn drawn i int -> std.wgpu.shared.Shared = std.wgpu.shared.Shared { texture = std.wgpu.Texture { id = u32 (100 + i) }, gen = 1, width = 64, height = 32 }
 
--- How many textures scene 0 shows, and the least of their handles.
-fn showing -> int, int = {
-  var shows = 0
-  var least = 0
+-- Which textures scene 0 shows: bit i for texture i of drawn, each
+-- with the generation and the size drawn gave it.
+fn showing -> u32 = {
+  var which = u32 0
   for s in 0..std.scene.TEXTURES {
     use std.scene.store
     if !store.showing[s].used then continue
-    if shows == 0 || int store.showing[s].id < least then least = int store.showing[s].id
-    shows = shows + 1
+    assert store.showing[s].gen == 1 && store.showing[s].w == 64 && store.showing[s].h == 32
+    which = which | u32 1 << store.showing[s].id - 100
   }
-  shows, least
+  which
 }
 
 -- A canvas that shows a texture (std.ui.image.show) is a canvas's node
@@ -149,8 +149,10 @@ fn showing -> int, int = {
 -- description that has them no more shows four others, which the
 -- scene must take (frame). The three in the box have a delete each
 -- before the box's put, and the one in the menu goes with the menu's
--- surface and has none, which the scene would refuse. A fifth in a
--- description is not shown.
+-- surface and has none, which the scene would refuse. A canvas of
+-- draws in the box (std.ui.canvas) has none either: it shows no
+-- texture, and goes out with the box. A fifth in a description is not
+-- shown, and when the four go the scene shows none.
 fn shows = {
   use std.ui
   mode = 47
@@ -158,14 +160,12 @@ fn shows = {
   menuopen = true
   firstdrawn = 0
   frame ()
-  let first, low = showing ()
-  assert ui.ntextureouts == 4 && first == 4 && low == 100
+  assert ui.ntextureouts == 4 && showing () == 0xF
   frame ()
   assert count == 0 && ui.ntextureouts == 0
   firstdrawn = 4
   frame ()
-  let next, lower = showing ()
-  assert count == 0 && ui.ntextureouts == 4 && next == 4 && lower == 104
+  assert count == 0 && ui.ntextureouts == 4 && showing () == 0xF0
   shown = false
   crowd = 4
   firstdrawn = 8
@@ -184,18 +184,15 @@ fn shows = {
     if !records[i].remove && n.flags & std.scene.NODE_EXIT != 0 then exits = exits + 1
     if !records[i].remove && n.kind == std.scene.Canvas then came = came + 1
   }
-  let last, least = showing ()
-  assert canvases == 3 && surfaces == 1 && exits == 1 && came == 4 && ui.ntextureouts == 4 && last == 4 && least == 108
+  assert canvases == 3 && surfaces == 1 && exits == 1 && came == 4 && ui.ntextureouts == 4 && showing () == 0xF00
   crowd = 5
   frame ()
-  let still, _ = showing ()
-  assert count == 0 && ui.ntextureouts == 0 && still == 4
+  assert count == 0 && ui.ntextureouts == 0 && showing () == 0xF00
   crowd = 0
   menuopen = false
   frame ()
-  let none, _ = showing ()
-  assert none == 0
-  print "uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, and the scene took the four that came in their place; a fifth was not shown\n"
+  assert showing () == 0
+  print "uilibrary: a canvas that shows a texture was a canvas's node and a record of its texture, nothing when described again and a record alone for another texture; four in a box that went out by a motion, one of them in a menu, went at once, a canvas of draws beside them did not, and the scene took the four that came in their place; a fifth was not shown, and the scene showed none when the four had gone\n"
 }
 
 -- An image of the program's (std.ui.image.draw): a box of the image
@@ -624,8 +621,9 @@ fn main = {
 -- A description of the window, its records kept. A canvas's texture
 -- (std.ui.image.show) goes into the scene after them, as the kit
 -- writes it (std.ui.frame), for a client whose GPU stream the
--- compositor calls 1: the scene must take it, and the kit then has it
--- as sent.
+-- compositor calls 1: the scene must take it. The kit then has it as
+-- sent by two lines that are std.ui.frame's, copied here: this test
+-- does not run that function, which writes into a ring.
 fn frame = {
   use std.ui
   count = 0
@@ -1070,6 +1068,7 @@ fn more = {
         ui.key 1
         ui.box { w = 100, h = 60, color = 21, curve = scene.Linear, duration = 200, exity = 40 } {
           for i in 0..3 { image.show (drawn (firstdrawn + i)) 20 10 }
+          ui.canvas 9 20 10 1 { ui.draw.box 0 0 5 5 0 130 }
           ui.box { w = 40, h = 10, color = 88 } {
             ui.menu 12 (ref menuopen) { w = 50, color = 42 } {
               image.show (drawn (firstdrawn + 3)) 20 10
