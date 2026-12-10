@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, built binaries of more than a megabyte, debug information, source
+  sync, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -1593,8 +1593,8 @@ Each of these is open to being overruled:
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
-    by the build service's transport.
+    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+    less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

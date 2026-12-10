@@ -97,7 +97,8 @@ argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
-persistent hit and damaged entry recovery on a disposable profile. Add
+persistent hit, a program whose binary is 1.8 MiB and damaged entry
+recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
