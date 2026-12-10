@@ -2446,6 +2446,6 @@ since the next life's pool is on the memory `vzrun` maps (docs/m7.md
 two seconds, saying so: the next boot boots the boot space as a restart
 would have, and an activation from such a life is completed by that
 boot and a `GOOD`.
-`system=<root>` boots
-whichever slot holds the root, current, good, trial in that order, and
-counts nothing.
+`system=<root>` counts no attempt. For a source hash it prefers trial,
+then good, then current, so a trial runs the same build that activation
+would select. For a packaged hash it prefers current, then good, then trial.

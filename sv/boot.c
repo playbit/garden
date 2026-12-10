@@ -361,18 +361,24 @@ static void parse_hash(const char* w, uint8_t out[SHA256_SIZE]) {
     }
 }
 
-/* system=: the slot holding that root, current, good, trial in that order;
- * no attempt is counted. */
+/* Packaged roots identify one build. Source roots can name several:
+ * use the same trial, good, current preference as init's activate. */
 static uint32_t choose_system(uint32_t space, const char* w) {
-    uint8_t want[SHA256_SIZE];
+    uint8_t  want[SHA256_SIZE];
+    uint32_t source = SYS_BOOT_SLOTS;
     parse_hash(w, want);
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
-        if (slot_load(space, k) == NULL
-            && memcmp(((const struct sys_boot_slot*)slot_buf)->root, want, SHA256_SIZE) == 0)
-        {
+        if (slot_load(space, k) != NULL)
+            continue;
+        const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+        if (memcmp(s->root, want, sizeof want))
+            continue;
+        if (s->version == SYS_BOOT_SLOT_VERSION || k == SYS_BOOT_SLOT_TRIAL)
             return k;
-        }
+        source = k; /* good takes precedence over current */
     }
+    if (source < SYS_BOOT_SLOTS && !slot_load(space, source))
+        return source;
     print_str(SV_STDERR, "sv: boot: system=");
     print_hash(want);
     print_str(SV_STDERR, ": no slot holds that root\n");

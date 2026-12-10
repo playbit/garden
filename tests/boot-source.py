@@ -127,11 +127,13 @@ def exercise(tmp, name, packaged):
         garden("collect")
         garden("halt")
         report(select(second, "trial", "second", trial=False))
-        report(select(first, "current", "first", trial=False))
+        report(select(first, "good", "first", trial=False))
         report(select("ff" * 32, None))
         manage()
         # Name now points at the second source. Stage the first closure again by S.
         assert first in garden("stage", first)
+        # All three slots now carry S. A trial must exercise the staged build.
+        report(select(first, "trial", "first"))
         # Neither executable identity is a source selector.
         for executable in builds[first]:
             assert "source stage failed" in garden("stage", executable, ok=False)
