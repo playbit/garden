@@ -745,8 +745,10 @@ func repoSDK() throws -> String {
 // write it again before this push would read it.
 func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
     let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
-    guard label.utf8.count < BOOT_PATH_MAX else {
-        throw Failure("the program and ref exceed the \(BOOT_PATH_MAX - 1)-byte cell label limit. Run its installed source hash or use garden start with a shorter label.")
+    // The label names the program and the ref to whoever reads the cells (Home's run rows), so it
+    // must be whole in the inspector's record, which shows less of a name than a start takes.
+    guard label.utf8.count < INSPECT_NAME_MAX else {
+        throw Failure("the program and ref exceed the \(INSPECT_NAME_MAX - 1)-byte run label limit, what the inspector shows of a cell's name. Run its installed source hash or use garden start with a shorter label.")
     }
     let b = try buildAt(c, app: program, at: at)
     guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }

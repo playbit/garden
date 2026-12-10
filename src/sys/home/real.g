@@ -351,7 +351,11 @@ fn rootrole whole str -> bool = data.same whole "compositor" || data.same whole 
 -- A run's cell, started under <program>@<where> (data.run, garden run):
 -- its row reads as the program, its namespace, and what it follows, the
 -- ref or the session it was built at, which the sidebar shows beside it.
+-- A name that fills the record's field (std.gateway.Cell) may be cut, and
+-- is read as a label alone: a run's is shorter (garden run refuses one
+-- that is not).
 fn runlabel row ref data.Cell, whole str = {
+  if whole.len >= 191 then return
   var mark = -1
   for i in 0..whole.len {
     if whole[i] == 47 then return
