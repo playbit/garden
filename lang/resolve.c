@@ -1252,16 +1252,11 @@ static void walk(struct resolver* rs, uint32_t n) {
              * type, which the call took (bare_cons, short_cons) */
             rs->u->nodes[n].flags &= (uint8_t)~NF_CONS_SHORT;
             if (e->flags & NF_CONS_BARE) {
+                /* of no type: the checker says so (check_cons) */
                 rs->u->tok_def[e->tok] = 0;
                 rs->u->tok_local[e->tok] = 0;
                 rs->u->ref_ns[n] = 0;
                 rs->u->nodes[n].d = 0;
-                check_error(
-                    rs->ck,
-                    8,
-                    "Type",
-                    "a construction names its type here: only a function's argument "
-                    "at a parameter of a named type leaves it out");
             } else {
                 name_ref(rs, n, e->tok, e->b);
             }
