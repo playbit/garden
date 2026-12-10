@@ -214,8 +214,8 @@ func inputCommand(_ instance: Instance) throws {
 // words, or nothing: a client of the compositor, a development start
 // (docs/lang.md 3, "A type that changed"), and the share of memory of the
 // cell's slot, for it and the cells spawned under it, their RAM, their
-// Memory objects and their capability tables together, where the default
-// is a half of the machine (cell/sys.h, struct sys_cell_spawn).
+// Memory objects and their capability tables together, where init gives
+// one that names none a half of the machine (apps/init.c, START_SHARE_PART).
 func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, vault: Bool, ramMiB: UInt32) {
     var client = false
     var discard = false

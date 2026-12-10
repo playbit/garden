@@ -15,7 +15,7 @@
  * left. Each MiB mapped needs 4 MiB of the share for alias metadata plus
  * any additional blocks its backing pool needs. The root, its objects
  * and its cells are one share, a half of what the machine held at
- * startup (sv's "cells" line). One of this binary on a line is one share,
+ * startup, run.sh's cellshare=2 (sv's "cells" line). One of this binary on a line is one share,
  * so its CELL_FORK refused and its stack ended are refused for its share:
  *   ./run.sh incognito=1 _build/tests/swell.bin
  * Three of them are more shares than the room holds, so each CELL_FORK

@@ -1944,13 +1944,15 @@ static int64_t root_read(
 }
 
 /* SYS_CELL_CHECK: what a root's spawn would be refused for before a slot
- * is chosen, of its image, its blobs and its share of RAM. */
-static int64_t root_check(const struct cell_spawn* d) {
+ * is chosen, of its image, its blobs and its share of RAM, the one it
+ * names or its spawner's own limit (sv/main.c, root_admit). */
+static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, NULL);
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
-    uint32_t limit = a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_share;
+    uint32_t limit =
+        a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
     uint64_t bytes;
     return cell_ram_start_room(blocks, NULL, limit, sv_root_charge(d), &bytes);
 }
@@ -1989,7 +1991,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         return n;
     }
     if (a.flags & SYS_CELL_CHECK) {
-        return root_check(&d);
+        return root_check(c, &d);
     }
     int64_t r = cell_cap_reserve(c, 1); /* for the Cell handle */
     if (r < 0) {
@@ -2608,12 +2610,10 @@ static void cell_drain(struct cell* c) {
  * SYS_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
  * holds after them, its start's and those of the units committed at a
  * first touch, is charged to its slot's share, cell_ram_limit blocks,
- * with the steps of its cells' capability tables (cell_cap_grow), and
- * promised to the machine's room whole when committed, owed until the
- * host backs it (sv/room.h). A start the share or the room cannot hold is
- * SYS_E_FULL to whoever asked; a first touch is refused to the cell
- * (ram_refuse). Its end gives them back. */
-uint32_t cell_ram_share;
+ * what its start gave (struct share, limit), with the steps of its cells' capability tables
+ * (cell_cap_grow), and promised to the machine's room whole when committed, owed until the host
+ * backs it (sv/room.h). A start the share or the room cannot hold is SYS_E_FULL to whoever asked; a
+ * first touch is refused to the cell (ram_refuse). Its end gives them back. */
 
 static struct {
     uint64_t starts; /* starts whose blocks would pass their slot's share */
@@ -2730,7 +2730,7 @@ void cell_ram_check(void) {
 }
 
 uint32_t cell_ram_limit(const struct share* share) {
-    return share->ram_named != 0 ? share->ram_named : cell_ram_share;
+    return share->limit;
 }
 
 int64_t cell_ram_start_room(
@@ -3570,8 +3570,6 @@ void cell_report(void) {
         print_str(SV_STDERR, " starts and ");
         print_u64(SV_STDERR, ram_refusals.share);
         print_str(SV_STDERR, " units past their slot's share, ");
-        print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
-        print_str(SV_STDERR, " MiB where its start named none, ");
         print_u64(SV_STDERR, ram_refusals.room);
         print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);

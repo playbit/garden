@@ -738,9 +738,22 @@ static void catalog_assets(uint32_t entries) {
     }
 }
 
+/* A start's share of memory when it names none, in bytes (cell_start): a
+ * half of init's own limit, which is the machine's room at startup
+ * (sv/main.c, boot_limits_set), in whole blocks. A half, so that a program
+ * may hold most of a GiB on a machine of 2 GiB with no start that names a
+ * share, and one whose RAM runs away, or that makes objects or cells
+ * without end, leaves the other half to the cells beside it, less what the
+ * block pool holds, which keeps up to a half of the machine too (sv/space.c,
+ * space_init). Two that run away at once, or one beside a full pool, take
+ * all of it. sv holds no fraction; this is the one, and a start that names
+ * its share is given that instead. */
+#define START_SHARE_PART 2
+static uint64_t start_share;
+
 /* CELL_SPAWN of a root from a binary in slot (or SYS_CELL_ANY), boot and
  * sync moved on success, its slot's share of RAM ram_share bytes or 0 for
- * the default: the index, with *made the cell's incarnation and its Cell
+ * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
  * handle, or sv's error. */
 static int64_t cell_start(
     uint64_t              slot,
@@ -768,7 +781,9 @@ static int64_t cell_start(
         a.sync = (struct sys_attachment){ .handle = (uint64_t)sync, .rights = SYS_RIGHT_SAME };
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT);
     a.slot = slot;
-    a.ram_share = ram_share;
+    if (start_share == 0)
+        fail("bug: a start before init knew its own share (self_look)");
+    a.ram_share = ram_share != 0 ? ram_share : start_share;
     if (resource_refused)
         *resource_refused = false;
     uint64_t n = length(name, sizeof a.name);
@@ -1305,6 +1320,10 @@ static void self_look(void) {
     }
     self_index = inspect_cells[0].index;
     self_known = 1;
+    start_share = inspect_cells[0].limit / START_SHARE_PART / SYS_BLOCK_SIZE * SYS_BLOCK_SIZE;
+    if (inspect_cells[0].share != self_index || start_share == 0) {
+        fail("init's own share of memory, which a start's is part of");
+    }
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
 }
 

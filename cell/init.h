@@ -184,8 +184,8 @@ struct init_request {
                                      /* CELL_STOP) */
     uint64_t size;                   /* PUSH: the piece's bytes with its struct init_push; */
                                      /* START: its slot's share */
-                                     /* of RAM in bytes, 0 for the default (cell/sys.h, */
-                                     /* struct sys_cell_spawn) */
+                                     /* of RAM in bytes, 0 for init's, a half of the */
+                                     /* machine (apps/init.c, START_SHARE_PART) */
     uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
     uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's binary's */
     char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */

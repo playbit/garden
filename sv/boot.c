@@ -95,9 +95,10 @@ void boot_start(const char** envp, const char* path) {
  * that say something only without one. cells=, the limit of cells
  * (sv/main.c), is of neither kind, and no test's: a restart keeps it. */
 static const char* const line_words[] = {
-    "first=", "compositor=", "gateway=",     "peer=",     "replicator=", "gpu=",    "source=",
-    "home=",  "quic=",       "quic_client=", "gardenap=", "clipboard=",  "fs=",     "fsclient=",
-    "vault=", "storeowner=", "llm=",         "fork=",     "snapshot=",   "refuse=", "discard=",
+    "first=",    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=",
+    "source=",   "home=",       "quic=",    "quic_client=", "gardenap=",   "clipboard=",
+    "fs=",       "fsclient=",   "vault=",   "storeowner=",  "llm=",        "fork=",
+    "snapshot=", "refuse=",     "discard=", "cellshare=",
 };
 static const char* const root_words[] = { "system=", "slot=" };
 

@@ -113,9 +113,11 @@ struct share {
     uint32_t ram;         /* blocks of RAM its cells hold past their first */
                           /* SYS_RAM_START_LEAST, their starts' and those committed at a  */
                           /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
-    uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_SPAWN that began */
-                          /* in the slot named one; 0 for the default (sv/cell.c, */
-                          /* cell_ram_limit) */
+    uint32_t limit;       /* the most share_held may be, in blocks: init's, the machine's */
+                          /* room at startup; a root's, what its CELL_SPAWN named or its */
+                          /* spawner's own (sv/main.c, root_admit); a cell sv boots on a */
+                          /* line without init, the part cellshare= names; 0 in a slot */
+                          /* nothing was started in as a root, which nothing is charged to */
     uint64_t cap_bytes;   /* bytes of its cells' capability tables past their first step */
                           /* (cap_table_bytes), counted with ram against the slot's limit */
                           /* (sv/cell.c, cell_cap_grow), until each cell ends */
@@ -136,8 +138,8 @@ uint64_t queues_charge(uint32_t n);
  * Memory objects, their capability tables past the first step, their
  * stack aliases, and what sv keeps for the objects they made, entries and
  * queues. One count against one limit,
- * the slot's share of memory, cell_ram_limit blocks, its named share or
- * the default, so that neither a cell's stacks nor its objects nor its
+ * the slot's share of memory, cell_ram_limit blocks, what its start
+ * gave, so that neither a cell's stacks nor its objects nor its
  * handles nor the cells it spawns take the machine from the others
  * (sv/cell.c, cell_ram_limit;
  * cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is

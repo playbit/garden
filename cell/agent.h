@@ -292,9 +292,9 @@ struct agent_start {
     uint32_t flags;                /* cell and service flags accepted by INIT_START */
     uint32_t ram_mib;              /* its slot's share of memory in MiB, for the cell and */
                                    /* the cells spawned under it, their RAM, their Memory */
-                                   /* objects and their capability tables; 0 for the */
-                                   /* default, a half of the machine (cell/sys.h, */
-                                   /* struct sys_cell_spawn) */
+                                   /* objects and their capability tables; 0 for */
+                                   /* init's, a half of the machine (apps/init.c, */
+                                   /* START_SHARE_PART) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */
 };

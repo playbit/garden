@@ -457,6 +457,7 @@ static void old_owner(void) {
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
     read_boot();
+    self_look(); /* init's own share, which a start that names none takes a part of */
     const char* name = binaries[0].path;
     for (const char* p = name; *p; p++)
         if (*p == '/')

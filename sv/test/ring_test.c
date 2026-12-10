@@ -122,7 +122,7 @@ enum {
     STEPS = 4096,     /* a run's most steps */
     GRANTS = 1024,    /* the grants of one task the model records at once */
     SHARED = 16,      /* the capabilities a step's other tasks may write through */
-    SHARE_BLOCKS = 8, /* a slot's share of memory */
+    SHARE_BLOCKS = 8, /* a boot cell's share of memory, and its roots' that name none */
     IMAGE = 0x8000,   /* a binary's bytes, two 16 KiB host pages */
     SEEDS = 32,       /* the streams a build runs */
     STREAM = 16384,   /* and their bytes */
@@ -365,8 +365,12 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
-    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    uint64_t most = (uint64_t)(named != 0 ? named : cell_ram_share) * SYS_BLOCK_SIZE;
+    /* What the spawn names, or its spawner's own limit (sv/main.c, root_admit) */
+    uint32_t limit =
+        a->ram_share != 0
+            ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE)
+            : cell_ram_limit(cell_share(parent));
+    uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
     uint64_t need =
         (uint64_t)(blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0) * SYS_BLOCK_SIZE
         + SV_CELL_RAM + sv_root_charge(d);
@@ -385,9 +389,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (!objects_room(NULL, 1))
         return SYS_E_FULL; /* an entry for its Cell object */
     uint64_t bytes;        /* with the cell, the objects that come to its share */
-    if (cell_ram_start_room(
-            blocks, &c->share, named != 0 ? named : cell_ram_share, sv_root_charge(d), &bytes)
-            < 0
+    if (cell_ram_start_room(blocks, &c->share, limit, sv_root_charge(d), &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     int64_t r = slot_thread(c);
@@ -407,7 +409,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
         by);
     if (r < 0)
         return r;
-    c->share.ram_named = named;
+    c->share.limit = limit;
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, d->heap, c));
     cell_set_store(c, cell_cap_move(parent, d->store, c));
@@ -1920,6 +1922,7 @@ static struct cell* boot_cell(uint32_t i) {
             "model",
             "by the model")
         == 0);
+    c->share.limit = SHARE_BLOCKS; /* what a boot gives (sv/main.c, boot_share) */
     return c;
 }
 
@@ -1974,7 +1977,6 @@ static void world_make(void) {
         made_first = objects_made();
         cell_host_isa(UINT64_MAX);
         cell_ram_check();
-        cell_ram_share = SHARE_BLOCKS;
         sv_chunks[0] = slots;
         sv_cell_count = CELLS;
         host_between = other_tasks;

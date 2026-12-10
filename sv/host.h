@@ -63,7 +63,7 @@ void sv_unmap_later(uint8_t* mapping, uint64_t size);
 int  sv_locked(void);
 /* Under the lock, reclaim inactive stack mappings if needed. */
 bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes);
-/* A share's limit in blocks: what its start named, or the default. */
+/* A share's limit in blocks: what its start gave (struct share, limit). */
 uint32_t cell_ram_limit(const struct share* share);
 
 #endif /* SV_HOST_H */

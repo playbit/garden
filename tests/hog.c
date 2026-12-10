@@ -1,10 +1,10 @@
 /* tests/hog: a cell that takes Memory objects without end, and beside it
  * tests/neighbour, which must still get one (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX: a slot's share of memory, a half of the machine,
- * about 880 MiB of 2,048). The hog creates objects of 4 MiB and keeps every
- * handle until sv refuses, then objects of 64 KiB, the least sv makes,
- * until sv refuses those too, so that no Memory it may have is left; it
- * says what it got and knocks
+ * about 880 MiB of 2,048, the part run.sh's cellshare=2 or init gives it). The
+ * hog creates objects of 4 MiB and keeps every handle until sv refuses,
+ * then objects of 64 KiB, the least sv makes, until sv refuses those too,
+ * so that no Memory it may have is left; it says what it got and knocks
  * on the boot Channel. The neighbour answers whether its own MEM_CREATE
  * was served while the hog holds what it took. Then the hog drops every
  * handle and takes the same again: what it gave back is its to have.

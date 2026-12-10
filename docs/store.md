@@ -1598,10 +1598,8 @@ as large as the RAM a cell may start with, 511 blocks, needs a store of
 several commits, and that a record of the unfinished Space, so that a
 crash leaves none that nothing names. And a running binary's Memory
 object is charged to init's slot, so the binaries that run at once fit
-init's share of memory together, a half of what the machine has free
-at boot: on a guest of 2 GiB, about 880 MiB, two of the largest
-binaries run at once and a third is refused its start. Both are debts
-of this design and no part of the format.
+init's share of memory together, the machine's room at boot. Both
+are debts of this design and no part of the format.
 
 The 65-byte compiled key selects this layout. Offsets are bytes.
 

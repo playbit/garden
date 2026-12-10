@@ -284,8 +284,8 @@ void space_init(void) {
     /* The pool is aligned to 2 MiB, the size of one window.
      *
      * The huge units are half of what the machine holds now, before any
-     * cell and before the pool's tables, as a slot's share is a half of
-     * it (sv/main.c, cells_limit_set), in whole words of the free map
+     * cell and before the pool's tables, as init gives a start that names
+     * no share a half of it (apps/init.c, START_SHARE_PART), in whole words of the free map
      * and never fewer than the least pool's: 512 on a machine of
      * 2,048 MiB, which holds about 1,780 MiB then, 1,920 on 8,192 MiB,
      * and about 32,700 on one of 128 GiB. Fixed for the run, and given
