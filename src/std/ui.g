@@ -1995,7 +1995,8 @@ global nout int = 0
 
 -- The canvases of this description that show a texture
 -- (std.ui.image.show) whose node the scene has not been told that
--- texture for: a record each, written after the nodes (frame).
+-- texture for: a record each, which the caller of changes writes after
+-- the nodes (frame), the node having that texture as sent from then.
 -- textured counts the description's such canvases, of which a scene
 -- shows TEXTURES; losttextures those past that, which are not shown,
 -- and saidtextures is the count the log last said.
@@ -2747,11 +2748,7 @@ fn frame w ref Window, body (fn) = {
       while !scene.trylist r.bytes drawns[i].id (drawnbytes i) { flush w }
       listwritten ()
     }
-    for i in 0..ntextureouts {
-      while !scene.trytexture r.bytes textureouts[i] { flush w }
-      sent[int textureouts[i].id].texture = textureouts[i].texture
-      sent[int textureouts[i].id].texturegen = textureouts[i].gen
-    }
+    for i in 0..ntextureouts { while !scene.trytexture r.bytes textureouts[i] { flush w } }
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2820,7 +2817,9 @@ fn describe body (fn) = {
 -- One write of the caller's block serves all four, since a block is
 -- inlined where it is called. The nodes' looks in their states are not
 -- written here: the caller writes stateouts after the nodes, which a
--- state's record needs there (frame).
+-- state's record needs there (frame). So with the canvases' lists and
+-- textures (drawns, textureouts): the caller writes them after the
+-- nodes, and each is the node's as sent from here on.
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
@@ -2870,6 +2869,10 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     listing = listing + 1
   }
   ndrawn = listing
+  for i in 0..ntextureouts {
+    sent[int textureouts[i].id].texture = textureouts[i].texture
+    sent[int textureouts[i].id].texturegen = textureouts[i].gen
+  }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
   if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"

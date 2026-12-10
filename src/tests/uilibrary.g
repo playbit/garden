@@ -621,9 +621,7 @@ fn main = {
 -- A description of the window, its records kept. A canvas's texture
 -- (std.ui.image.show) goes into the scene after them, as the kit
 -- writes it (std.ui.frame), for a client whose GPU stream the
--- compositor calls 1: the scene must take it. The kit then has it as
--- sent by two lines that are std.ui.frame's, copied here: this test
--- does not run that function, which writes into a ring.
+-- compositor calls 1: the scene must take it.
 fn frame = {
   use std.ui
   count = 0
@@ -639,10 +637,7 @@ fn frame = {
     }
   }
   for i in 0..ui.ntextureouts {
-    let t = ui.textureouts[i]
-    if std.scene.store.texture 0 t 1 != std.scene.NoReason then panic "uilibrary: FAILED: the scene refused a canvas's texture\n"
-    ui.sent[int t.id].texture = t.texture
-    ui.sent[int t.id].texturegen = t.gen
+    if std.scene.store.texture 0 ui.textureouts[i] 1 != std.scene.NoReason then panic "uilibrary: FAILED: the scene refused a canvas's texture\n"
   }
   agrees ()
 }
