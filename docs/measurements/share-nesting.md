@@ -31,7 +31,7 @@ the pair and 1.3 ns to the check.
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB, 16 KiB host pages, no nesting,
 `incognito=1`. Other sessions shared the Mac, its load average over one
-minute 2 to 4.
+minute 3.5 to 4.5.
 
 - **Before**: step 3a at `e53e278e` (PR 159).
 - **After**: this change on it.
