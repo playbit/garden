@@ -2333,9 +2333,28 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
     return got == (int64_t)s->b ? 0 : SYS_E_IO;
 }
 
+/* Only an opted-in store reservation refusal can request cleanup. One
+ * batch before each retry and at most 16 batches (1,024 walk steps, the
+ * maximum dirty blocks in one commit) bound the work of one caller. */
+static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
+    uint64_t idle = 0;
+    for (uint32_t batch = 0;; batch++) {
+        int64_t r;
+        switch (s->op) {
+            case SYS_OP_SPACE_CREATE: r = space_op_create(c, s); break;
+            case SYS_OP_SPACE_GROW:   r = space_op_grow(c, s); break;
+            case SYS_OP_COMMIT:       r = space_op_commit(c, s); break;
+            default:                  sv_die("bug: unexpected disk admission op");
+        }
+        if (r != SYS_E_DISK_FULL || batch == 16 || !sv_reclaim_batch(&idle))
+            return r;
+    }
+}
+
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
-    if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
-        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
+    if (s->flags != 0 && s->op != SYS_OP_SPACE_CREATE && s->op != SYS_OP_SPACE_GROW
+        && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND && s->op != SYS_OP_MSG_RECV
+        && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -2394,7 +2413,9 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
         case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
-        case SYS_OP_SPACE_CREATE:     return space_op_create(c, s);
+        case SYS_OP_SPACE_CREATE:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_COMMIT:           return disk_admission(c, s);
         case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
         case SYS_OP_STACK_MAP:
         case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);
@@ -2402,8 +2423,6 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_SPACE_MAP:        return space_op_map(c, s);
         case SYS_OP_SPACE_DISCARD:    return space_op_discard(c, s);
         case SYS_OP_SPACE_PREPARE:    return space_op_prepare(c, s);
-        case SYS_OP_SPACE_GROW:       return space_op_grow(c, s);
-        case SYS_OP_COMMIT:           return space_op_commit(c, s);
         case SYS_OP_DISPLAY_INFO:     return op_display_info(c, s);
         case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);

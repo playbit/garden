@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Start programs with blob constants on disposable instances, including a real GPU surface."""
+from collections import Counter
 import hashlib
 import os
 from pathlib import Path
@@ -302,7 +303,39 @@ def main():
             # bounds them: 5 MiB and 64 MiB on this 2 GiB guest.
             large = temp / "large"
             large.write_bytes(os.urandom(5 << 20))
-            assert read(put(large)) == large.read_bytes()
+            large_id = put(large)
+            expected = large.read_bytes()
+
+            # Pause two real CLI streams at their first output window. Each
+            # socket keeps its own grant even while another client disconnects.
+            def spaces():
+                return Counter(re.findall(r"^slot \d+: Space .*?, object (\d+),",
+                                          garden("caps", "1"), re.MULTILINE))
+
+            before = spaces()
+            cmd = [BUILD / "garden", "blob", "-n", name, "read", large_id]
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE) as first_read, \
+                 subprocess.Popen(cmd, stdout=subprocess.PIPE) as second_read:
+                try:
+                    assert first_read.stdout.read(1) == second_read.stdout.read(1) == expected[:1]
+                    held = spaces() - before
+                    assert len(held) == 1 and sum(held.values()) == 2, held
+                    first_read.terminate()
+                    first_read.wait(timeout=10)
+                    # The disconnect and inspect have separate broker turns.
+                    for _ in range(32):
+                        if sum((spaces() - before).values()) == 1:
+                            break
+                    else:
+                        raise AssertionError("disconnected blob reader retained its grant")
+                    assert expected[:1] + second_read.stdout.read() == expected
+                    assert second_read.wait(timeout=15) == 0
+                finally:
+                    for proc in (first_read, second_read):
+                        if proc.poll() is None:
+                            proc.kill()
+            assert spaces() == before
+            print("Two stalled CLI streams held two grants; disconnect and EOF released one each", flush=True)
             large.write_bytes(bytes(64 << 20))
             assert read(put(large)) == bytes(64 << 20)
             large.unlink()

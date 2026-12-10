@@ -288,6 +288,10 @@ void sv_cell_park(struct cell* c, bool parked) {
 }
 
 void sv_cell_stopped(void) {}
+bool sv_reclaim_batch(uint64_t* idle) {
+    (void)idle;
+    return false; /* the host ring fixture has no store walk */
+}
 
 void sv_thread_policy(struct cell* c) {
     (void)c;

@@ -181,6 +181,7 @@ void    sv_init_dead(void);
  * caller in the middle of something the others may not see. */
 uint64_t sv_flush(void);
 uint64_t sv_flush_wait(void);
+bool     sv_reclaim_batch(uint64_t* idle);
 void     sv_flush_later(struct cell* c);
 /* A record of the store changed outside a cell's transaction, by a step
  * of its walk or a commit's births it refused (docs/store_plan.md 13): the

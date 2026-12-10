@@ -30,6 +30,8 @@ test driver. Offset 2,097,151 already has a mapping and incurs no fault.
 After integrating whole-blob eviction and removing the pager coroutine’s
 temporary request, a fresh four-boot run measured 1,545.86 ms cold and
 2.036 ms reboot-cached for chunk 1. The tail took 19.544 ms and 0.114 ms.
+With LRU eviction integrated, chunk 1 took 1,690.25 ms cold and 2.651 ms
+reboot-cached. The tail took 19.478 ms and 0.276 ms respectively.
 
 ## Synchronous and batched NOPs
 

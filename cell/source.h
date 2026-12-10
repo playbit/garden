@@ -83,8 +83,9 @@ enum source_ap_op {
 #define SOURCE_BLOB_PUT                                                       \
     31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \
         */
-#define SOURCE_BLOB_READ \
-    32 /* where: a base58 Blob ID, text: a 64-bit offset; bytes from there on OUT */
+#define SOURCE_BLOB_READ                                                                         \
+    32 /* where: a base58 ID; socket text: u64 offset. The broker appends its u64 client number. \
+        */
 #define SOURCE_KINDS 32
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
@@ -179,7 +180,8 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
  * fits is not refused for the Mac's reading late. Only records nobody
  * asked for share the buffer, a few hundred bytes a cell's exit. An
  * answer of 8 MiB was refused, on a busy Mac. */
-#define SOURCE_BLOB_RANGE (UINT64_C(2) << 20)
+#define SOURCE_BLOB_RANGE   (UINT64_C(2) << 20)
+#define SOURCE_BLOB_READERS 32 /* one ongoing read per agent-port client */
 
 struct source_reply {
     uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */

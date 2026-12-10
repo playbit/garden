@@ -575,7 +575,7 @@ static int64_t put_index(
     s->prepare = NULL;
     if (r < 0) {
         cell_assert(kv_abort(s, w) == 0);
-        return r;
+        return r == KV_E_FULL && cell_space_grow_refused() ? SYS_E_DISK_FULL : r;
     }
     /* KV COW only changes the meta page at commit. Restore it upon a
      * refused multi-space commit and return any grown pages to the allocator. */
@@ -636,10 +636,15 @@ int64_t cell_record_finish(const uint8_t* key, int64_t size, uint32_t flags) {
             int64_t discarded = record_draft_drop(slot, flags);
             return r < 0 ? r : discarded;
         }
-        return record_draft_finish(slot, key, active_size, flags);
+        r = record_draft_finish(slot, key, active_size, flags);
+        if (r == SYS_E_DISK_FULL)
+            active_draft = slot;
+        return r;
     }
     if (size && r >= 0)
         r = record_index(key, &stage.entry, stage.handle, 0, flags);
+    if (r == SYS_E_DISK_FULL)
+        return r;
     cell_assert(cell_space_close(stage.handle) == 0);
     memset(&stage, 0, sizeof stage);
     return r;
