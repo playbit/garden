@@ -639,7 +639,6 @@ static struct share_field share_field(struct share* share, enum share_count what
         case SHARE_RAM:         return field32(&share->ram, "blocks of RAM");
         case SHARE_CAP_BYTES:   return field64(&share->cap_bytes, "table bytes");
         case SHARE_STACK_PAGES: return field64(&share->stack_pages, "stack aliases");
-        case SHARE_COUNTS:      break;
     }
     bug("a share's count of no kind");
 }

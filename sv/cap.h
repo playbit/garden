@@ -138,7 +138,6 @@ enum share_count {
     SHARE_RAM,
     SHARE_CAP_BYTES,
     SHARE_STACK_PAGES,
-    SHARE_COUNTS,
 };
 
 /* n more, or n fewer, of what in share's count. A count taken below zero
