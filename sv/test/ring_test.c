@@ -2789,9 +2789,22 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
  * that B runs on its own thread, and the turn after completes A's WAIT
  * with 0. The same with A paused by B on that thread, and the clock past
  * A's deadline before B resumes it: the thread runs B with no deadline
- * meanwhile, and the lend ends at the turn after the resume. A waits
- * again, for B's answer. */
-static uint32_t lends[3]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a pause */
+ * meanwhile, and the lend ends at the turn after the resume. The same
+ * with A resumed by a third cell, C, on its own thread, where it is still
+ * live and runnable: the resume kicks A's thread out of B's task for the
+ * deadline (cell_pause, lend_kick). A waits again, for B's answer. */
+static uint32_t lends[4]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a
+                           * pause that B resumes, one and a pause that C resumes */
+
+/* A capability to the Instance with WRITE, for CELL_PAUSE: c's own, or a
+ * new one where the stream dropped it. */
+static uint64_t instance_of(struct cell* c) {
+    uint64_t          h = handle(c, SYS_OBJ_INSTANCE);
+    const struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_INSTANCE);
+    if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0)
+        return h;
+    return (uint64_t)give(c, made(object_create_instance()), SYS_RIGHT_WRITE);
+}
 
 static void wait_deadline_handoff(void) {
     struct cell* a = sv_cell(0);
@@ -2801,13 +2814,14 @@ static void wait_deadline_handoff(void) {
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
     struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
-    uint64_t        instance = handle(b, SYS_OBJ_INSTANCE);
-    if (cap_lookup(&b->caps, instance, SYS_OBJ_INSTANCE) == NULL) /* dropped by the stream */
-        instance = (uint64_t)give(b, made(object_create_instance()), SYS_RIGHT_WRITE);
-    struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance, .c = SYS_PAUSE };
-    struct sys_slot resume = { .op = SYS_OP_CELL_PAUSE, .a = instance, .c = SYS_RESUME };
-    for (uint32_t how = 0; how < 3; how++) {
+    struct cell*    c = sv_cell(2);
+    struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
+    struct sys_slot resume = pause;
+    resume.c = SYS_RESUME;
+    for (uint32_t how = 0; how < 4; how++) {
         uint32_t timed = how != 0;
+        if (how == 3 && !(live(c) && c->state == CELL_RUNNABLE && !c->stopping))
+            break; /* no third cell to resume A from its own thread */
         mail_ring(1, 1, &wait, 1);
         CHECK(b->state == CELL_WAITING && mail_step(1));
         uint64_t until = timed ? m.clock + 20000 : 0;
@@ -2826,11 +2840,21 @@ static void wait_deadline_handoff(void) {
             lends[how]++;
             CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread: B's WAIT */
             uint32_t word = b->wake;
-            if (how == 2) {
+            if (how >= 2) {
                 mail_ring(1, 0, &pause, 1);
                 CHECK(a->paused && a->lent == b && cell_wake_by(a) == 0);
-                m.clock = until; /* B's task ran past it, with no deadline */
-                mail_ring(1, 0, &resume, 1);
+                m.clock = m.clock > until ? m.clock : until; /* B ran past it, with no deadline */
+                CHECK(!b->vm.kicked);
+                if (how == 2) {
+                    mail_ring(1, 0, &resume, 1); /* on A's thread: its next turn sees it */
+                    CHECK(!b->vm.kicked);
+                } else {
+                    struct sys_slot r = { .op = SYS_OP_CELL_PAUSE, .c = SYS_RESUME };
+                    r.a = instance_of(c);
+                    c->ring->cq_tail = c->cq_head;
+                    CHECK(mail_op(2, r) == 0);
+                    CHECK(b->vm.kicked); /* out of B's task, for A's deadline */
+                }
                 CHECK(!a->paused && a->lent == b && cell_wake_by(a) == until);
             } else {
                 m.at_until = true;
@@ -3590,10 +3614,9 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
-    CHECK(
-        lends[0] != 0 && lends[1] != 0
-        && lends[2] != 0); /* wait_deadline_handoff lent: where slot 0 is not */
-                           /* the Display's holder, as in a seed's second run */
+    /* wait_deadline_handoff lent where slot 0 is not the Display's holder,
+     * as in a seed's second run, and a third cell was there to resume A */
+    CHECK(lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0);
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }
