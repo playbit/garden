@@ -701,8 +701,9 @@ The command checks that id against its own hash. It uploads nothing, and a
 repeated put of the same bytes gives the same id.
 `garden blob read <id>` writes a blob's bytes to standard output. Source
 finds a blob by id in the system image's public catalog, else among the
-filesystem's public blobs, and answers at most 8 MiB from the offset the
-command asks at, in ranges of `SHARE_MAP`. The command asks on until an
+filesystem's public blobs, and answers at most 2 MiB from the offset the
+command asks at, one range of `SHARE_MAP`, which fits what the supervisor
+keeps for the port while the Mac is not reading. The command asks on until an
 answer is short, so it reads at the pace it writes, and checks that the
 bytes make the id. Reading hashes nothing in the instance: the store
 checks each block as it loads it. The MCP tool `garden_blob` offers both
@@ -809,12 +810,11 @@ supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
 program with a blob outside the catalog.
 
-A put, a read and a fetch take a blob as large as the store has room for,
-[measured with 5 GiB](measurements/blob-stream.md). A program maps one as
-large too, up to the TiB of addresses its mapped blobs share: a blob of
-5 GiB was mapped and read through on a guest of 2 GiB
-([the map's bounds](#mapping-a-whole-body),
-[measured](measurements/blob-lazy-extents.md)).
+A put, a read and a fetch take a blob as large as the store has room for.
+A program maps one as large too, up to the TiB of addresses its mapped
+blobs share ([the map's bounds](#mapping-a-whole-body)). A blob of
+33.5 GB was put, read back, and mapped and read through on a guest of
+2 GiB ([measured](measurements/blob-33g.md)).
 
 #### Sharing and retention
 
