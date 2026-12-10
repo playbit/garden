@@ -144,16 +144,19 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: its text is at most 3.75 MiB, and its tree has
+/* The size a unit may reach: its text is at most 4.5 MiB, and its tree has
  * fewer nodes than it has tokens. Decision: a source tree is one unit for
  * now, so these bound the tree; they were one file's. The compiler takes
  * what they need before it starts (lang/run.c), and Garden's source cell
  * holds that as static data, promised whole at its start (apps/source.c). */
-#define SRC_MAX         (3840u << 10)
-#define EDIT_BYTES_MAX  (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
-#define AST_NODES_MAX   LEX_TOKENS_MAX
-#define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
-#define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
+#define SRC_MAX        (4608u << 10)
+#define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
+#define AST_NODES_MAX  LEX_TOKENS_MAX
+/* The rendering holds one file or one definition at a time, a file is at
+ * most the unit, and the rendering adds spaces, never much. The checker
+ * keeps its nested scopes there too, 8 MiB (lang/check.c). */
+#define OUT_MAX         (2u * SRC_MAX)
+#define PARSE_DEPTH_MAX 64u /* nested expressions, blocks and types */
 
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
  * depth of 8 and 4,096 entries a namespace, the definitions and the free
