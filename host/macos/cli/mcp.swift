@@ -432,7 +432,7 @@ let tools: [Tool] = [
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
          description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
-             + "flushed, sv executes the root's sv, which starts the root's init. The result comes once the restarted instance "
+             + "flushed, sv executes the root's sv, which starts the root's init. For a G root it reports the commit, or just the send if an older gateway restarts before confirming. For a packaged root it returns once the restarted instance "
              + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
              + "error naming both.",
          properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
@@ -1369,7 +1369,15 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         held.removeValue(forKey: name) // the restart may close it: activate hands back the one that answers
         let r: ActivateResult
         do {
-            r = try activate(c, root: root)
+            switch try activate(c, root: root) {
+            case .sent(let digest):
+                return ToolResult(lines: ["sent activation for \(digest); commit unconfirmed. See \(c.instance.consolePath) for the boot"],
+                                  structured: ["root": digest, "sent": true])
+            case .committed(let digest):
+                return ToolResult(lines: ["committed \(digest) to current for restart; see \(c.instance.consolePath) for the boot"],
+                                  structured: ["root": digest, "committed": true])
+            case .restarted(let result): r = result
+            }
         } catch let e as Failure where !e.lost {
             held[name] = c // a refusal before any restart: the connection is as it was
             throw e
@@ -1535,9 +1543,11 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "garden_console, and end the instance with garden_halt. " + graphStartInstructions + "A program of the instance's source graph, as it is at a ref or a "
     + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
     + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
-    + "holds as current. A root contains sv, init and its configured roles, including the gateway: garden_stage puts "
-    + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
-    + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
+    + "holds as current. Packaged roots contain sv, init and the configured roles. garden_stage puts one in trial and "
+    + "garden_try boots it beside the instance. garden_activate confirms a packaged root through its gateway. "
+    + "For a staged G root, garden_activate returns the source hash with committed=true when init confirms the commit. "
+    + "If a hash-only gateway gives no confirmation, it returns sent=true. Check garden_console for the boot and the G root's readiness. "
+    + "An unconfirmed current can fall back to good after two attempts. garden_roots lists the slots. "
     + "A load is a garden_push of the binary into the instance's "
     + "binary cache, which outlives a boot and names a binary by the SHA-256 of its bytes, and a garden_start of that hash "
     + "under a label; garden_binaries lists the cache and its pins, and garden_collect deletes what no pin or running cell "

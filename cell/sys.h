@@ -1213,9 +1213,9 @@
 /* WORDS, to init: in a test run path holds the role words of sv's line
  * (compositor=, gateway=, peer=, replicator=, gpu=), each followed by one
  * space, NUL-terminated, and code is how many BINARY messages follow; in a
- * boot from the boot space flags is SYS_BOOT_WORDS_ROOT, cell the slot
- * booted (SYS_BOOT_SLOT_*), code 0 and path empty: init reads the root's
- * line from that slot. Its capability is the boot space, READ and WRITE
+ * boot from the boot space flags includes SYS_BOOT_WORDS_ROOT, cell is the
+ * slot booted (SYS_BOOT_SLOT_*), code 0 and path empty: init reads the
+ * selected slot. Its capability is the boot space, READ and WRITE
  * (docs/store.md, "The boot space"), in a test run too, where the first
  * root is staged: what init boots and what it may boot next in one
  * message, since sv's queue of boot messages has no slot for another
@@ -1259,7 +1259,7 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD 19 /* build Channel; sv also supplies the approved source digest in path */
+#define SYS_BOOT_BUILD 19 /* build Channel; path to init contains Source, init and sv digests */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
@@ -1301,11 +1301,13 @@
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
-#define SYS_BOOT_CLIENT_VAULT   (1u << 30) /* CLIENT to Home: its control Channel to the vault */
-#define SYS_BOOT_CLIENT_LLM     (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
-#define SYS_BOOT_INPUT_WRITE    1          /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_AP_SETUP 2          /* explicitly enable AP provisioning through the agent */
-#define SYS_BOOT_WORDS_ROOT     1          /* WORDS: a boot from the boot space; cell is the slot */
+#define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
+#define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
+#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
+/* An automatic boot of current: init may confirm the source build on readiness. */
+#define SYS_BOOT_WORDS_PROMOTE  4
+#define SYS_BOOT_WORDS_AP_SETUP 2 /* explicitly enable AP provisioning through the agent */
+#define SYS_BOOT_WORDS_ROOT     1 /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
@@ -1320,7 +1322,8 @@
  * line for the role words whose ports and grants it gives init (gpu=,
  * vault= and the like; sv/main.c, give_init) and no further, and
  * writes the
- * attempts of current while its root is not the one good holds. A root's hash is SHA-256 over the 8
+ * attempts of current until good holds its build. A v3 root is its source hash
+ * and cell/boot.h binds it to its build. A v2 root's hash is SHA-256 over the 8
  * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv binary's hash, init's, the line's length as
  * a uint32_t and the line, little-endian. */
 #define SYS_BOOT_SLOTS         3
@@ -1328,9 +1331,10 @@
 #define SYS_BOOT_SLOT_GOOD     1 /* what it falls back to after two attempts */
 #define SYS_BOOT_SLOT_TRIAL    2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC    SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
-#define SYS_BOOT_SLOT_VERSION  2
-#define SYS_BOOT_SLOT_EMPTY    0                 /* state: no root */
-#define SYS_BOOT_SLOT_ROOT     1                 /* state: a root */
+#define SYS_BOOT_SLOT_SOURCE   3 /* source-selected slot, with a checked program list */
+#define SYS_BOOT_SLOT_VERSION  2 /* packaged slot, with a role line */
+#define SYS_BOOT_SLOT_EMPTY    0 /* state: no root */
+#define SYS_BOOT_SLOT_ROOT     1 /* state: a root */
 #define SYS_BOOT_SLOT_SV       SYS_U64(0x1000)   /* the sv binary's offset in a slot */
 #define SYS_BOOT_SLOT_SV_MAX   SYS_U64(0xFF000)  /* its region: 1,044,480 bytes */
 #define SYS_BOOT_SLOT_INIT     SYS_U64(0x100000) /* init's binary's offset */
@@ -1734,18 +1738,25 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
 /* The first 1,280 bytes of a slot of the boot space (docs/store.md, "The
  * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_SV. */
 struct sys_boot_slot {
-    uint64_t magic;                   /* SYS_BOOT_SLOT_MAGIC */
-    uint32_t version;                 /* SYS_BOOT_SLOT_VERSION */
-    uint32_t state;                   /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
-    uint32_t attempts;                /* boots as current while good held another root */
-    uint32_t line_len;                /* the line's bytes, below SYS_BOOT_LINE_MAX */
-    uint64_t sv_size;                 /* the sv binary's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
-    uint64_t init_size;               /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
-    uint8_t  root[32];                /* the root's hash, over the three below */
-    uint8_t  sv_hash[32];             /* SHA-256 of the sv binary */
-    uint8_t  init_hash[32];           /* SHA-256 of init's binary */
-    uint8_t  zero[120];               /* zero */
-    char     line[SYS_BOOT_LINE_MAX]; /* role=hash words, NUL-padded (cell/init.h) */
+    uint64_t magic;         /* SYS_BOOT_SLOT_MAGIC */
+    uint32_t version;       /* SYS_BOOT_SLOT_VERSION or SYS_BOOT_SLOT_SOURCE */
+    uint32_t state;         /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
+    uint32_t attempts;      /* boots as current while good held another root */
+    uint32_t line_len;      /* the line's bytes, below SYS_BOOT_LINE_MAX */
+    uint64_t sv_size;       /* the sv binary's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
+    uint64_t init_size;     /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
+    uint8_t  root[32];      /* source hash (v3) or packaged root hash (v2) */
+    uint8_t  sv_hash[32];   /* SHA-256 of the sv binary */
+    uint8_t  init_hash[32]; /* SHA-256 of init's binary */
+    uint32_t program_count; /* v3: root followed by its local program closure */
+    uint8_t  binding[32];   /* v3: checksum of source and staged build identities */
+    uint8_t  zero[84];
+    union {
+        char line[SYS_BOOT_LINE_MAX]; /* v2: NUL-padded role words */
+        struct sys_boot_program {
+            uint8_t code[32], binary[32];
+        } programs[SYS_BOOT_LINE_MAX / 64];
+    };
 };
 
     /* What CELL_SPAWN reads at its a (docs/m6.md 5, docs/mailbox.md 6).

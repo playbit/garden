@@ -74,7 +74,7 @@ import Virtualization
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
 fileprivate let AGENT_ROWS: UInt32 = 21, AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
-fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29
+fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 fileprivate let AGENT_RUN_ASKED: UInt32 = 123
 // vzrun's own record to a client, never the gateway's: a u32, the
@@ -185,6 +185,8 @@ struct AgentTurn {
     let extends: UInt64 // each record of the answer moves the deadline this far on; 0: it does not
     var marker: UInt64 = 0 // a resync PING's eight bytes
     var ping: [UInt8] = [] // a client's PING's eight bytes, which its PONG carries back
+    var acknowledgeActivation = false
+    var awaitingReceipt = false
     var building = false
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
@@ -358,7 +360,10 @@ final class AgentPort {
                 continue
             }
             lock.lock()
-            while c.inbox.count >= AgentPort.inboxMax && !closing { lock.wait() }
+            // A receipt ends the active turn and never enters the inbox.
+            // That turn must finish before the scheduler can free a slot.
+            let receipt = type == AGENT_ACTIVATE && size == 0
+            while !receipt && c.inbox.count >= AgentPort.inboxMax && !closing { lock.wait() }
             if closing {
                 lock.unlock()
                 break
@@ -371,7 +376,15 @@ final class AgentPort {
                     client.inbox.contains { $0.buildRefusal == 0 && isSourceBuild($0.bytes) }
                 }) { refusal = SYS_E_BUSY }
             }
-            if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
+            if receipt {
+                // This socket has read its commit reply. The scheduler forwards
+                // the receipt even if the CLI closes the socket immediately.
+                if turn?.awaitingReceipt == true && turn?.client === c {
+                    resync(acknowledgeActivation: true)
+                } else if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64.max))) {
+                    cutOff(c)
+                }
+            } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
                 refuseSource(c, refusal)
             } else {
                 c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
@@ -380,6 +393,7 @@ final class AgentPort {
             lock.unlock()
         }
         lock.lock()
+        if turn?.awaitingReceipt == true && turn?.client === c { resync() }
         c.gone = true
         c.inbox = []
         clients.removeAll { $0 === c }
@@ -479,6 +493,7 @@ final class AgentPort {
         switch type {
         case AGENT_THREADS...AGENT_THREAD_SET: return (threadSeconds * s, 0)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
+        case AGENT_STAGE_SOURCE: return (1500 * s, otherSeconds * s) // root lookup and up to 16 cold builds
         case AGENT_START: return (200 * s, 0) // build and up to nine resource lookups
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)
@@ -522,8 +537,10 @@ final class AgentPort {
                 let marker = pendingMarker
                 pendingMarker = 0
                 let current = stream
+                // Forward the client's receipt before the new guest stream answers the marker.
+                let receipt = turn?.acknowledgeActivation == true ? record(AGENT_ACTIVATE, []) : []
                 lock.unlock()
-                send(record(AGENT_PING, le64(marker)), current)
+                send(receipt + record(AGENT_PING, le64(marker)), current)
                 continue
             }
             let bytes = next!.request.bytes
@@ -544,8 +561,12 @@ final class AgentPort {
                 continue
             }
             if type == AGENT_SHOT { shotOwner = next!.client }
+            let ack = type == AGENT_ACTIVATE && bytes.count == 44 && word(bytes, 40) == 1 // INIT_ACTIVATE_ACK
             let l = AgentPort.limits(type)
-            turn = AgentTurn(client: next!.client, type: type, deadline: now() + l.first, extends: l.extends)
+            // Wait for the durable commit when the client asked for its result.
+            let first = ack ? AgentPort.otherSeconds * 1_000_000_000 : l.first
+            turn = AgentTurn(client: next!.client, type: type, deadline: now() + first,
+                             extends: l.extends, acknowledgeActivation: ack)
             turn!.building = isSourceBuild(bytes)
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
@@ -591,6 +612,13 @@ final class AgentPort {
     // never comes; its turn simply ends, and a PONG that comes late is
     // dropped as one no turn asked for (route).
     func expire(_ t: inout AgentTurn) {
+        if t.awaitingReceipt, let c = t.client {
+            // A client which has not acknowledged in time must reconnect and
+            // activate again. Its old socket cannot authorize a later restart.
+            shutdown(c.fd, SHUT_RDWR)
+            resync()
+            return
+        }
         if t.type == AGENT_PING && t.client != nil {
             turn = nil
             lock.broadcast()
@@ -608,10 +636,10 @@ final class AgentPort {
 
     // Reserve the next turn for a PING. The single scheduler writes it after
     // the old request, even when the guest closes and reopens between them.
-    func resync() {
+    func resync(acknowledgeActivation: Bool = false) {
         markers += 1
         let marker = 0x7a72_756e_0000_0000 | markers // "vzrun"'s bytes and a count
-        turn = AgentTurn(client: nil, type: AGENT_PING, deadline: now() + AgentPort.resyncSeconds * 1_000_000_000, extends: 0, marker: marker)
+        turn = AgentTurn(client: nil, type: AGENT_PING, deadline: now() + AgentPort.resyncSeconds * 1_000_000_000, extends: 0, marker: marker, acknowledgeActivation: acknowledgeActivation)
         pendingMarker = marker
         lock.broadcast()
     }
@@ -743,7 +771,15 @@ final class AgentPort {
                 holder = nil // refused, or the last rows read
             }
         }
-        if t.type == AGENT_ACTIVATE && type == AGENT_DONE { resync() } // the restart comes: the next life answers it
+        if t.type == AGENT_ACTIVATE && type == AGENT_DONE {
+            if t.acknowledgeActivation && !c.gone && result == 0 && word(bytes, 8) == AGENT_ACTIVATE {
+                t.awaitingReceipt = true
+                t.deadline = now() + AgentPort.otherSeconds * 1_000_000_000
+                turn = t
+            } else {
+                resync()
+            }
+        }
         lock.broadcast()
     }
     // A RAN of vzrun's own for the run of id, first in the round, under the lock.

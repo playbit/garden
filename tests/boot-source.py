@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Local G4 acceptance on a disposable Mac profile and disk, after gmake."""
+from hashlib import sha256
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+HEX = r"[0-9a-f]{64}"
+
+
+def exercise(tmp, name, packaged):
+    disk = BUILD / (name + ".store.img")
+    image = tmp / "disk"
+    with image.open("xb") as f:
+        f.truncate(512 << 20)
+    disk.symlink_to(image)
+    env = dict(os.environ, GARDEN_PROFILE=str(tmp))
+    console = BUILD / (name + ".console")
+
+    def garden(op, *args, ok=True):
+        cmd = ["_build/garden", op, "-n", name, *map(str, args)]
+        print(shlex.join(cmd), flush=True)
+        r = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=240)
+        assert (r.returncode == 0) == ok, r.stdout
+        return r.stdout
+
+    def manage():
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+               "_build/apps/gateway.bin", "_build/apps/source.bin")
+
+    builds = {}
+
+    def stage():
+        garden("src", "import", tree)
+        digest, code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
+        trial = garden("stage", digest)
+        assert f"trial: root {digest}, attempts 0" in trial and code in trial, trial
+        compiled = re.search(r"G root code and binary: (" + HEX + ") (" + HEX + ")", trial)
+        assert compiled and compiled[1] == code and len({digest, code, compiled[2]}) == 3, trial
+        builds[digest] = (code, compiled[2])
+        print(trial, end="", flush=True)
+        return digest
+
+    def wait_off():
+        pidfile = BUILD / (name + ".pid")
+        until = time.monotonic() + 30
+        while pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), 0)
+            except (FileNotFoundError, ProcessLookupError):
+                break
+            if time.monotonic() >= until:
+                raise RuntimeError(console.read_text()[-3000:])
+            time.sleep(.05)
+        return console.read_text(errors="replace")
+
+    def select(digest, slot, edition=None, trial=True):
+        op = "try" if trial else "boot"
+        log = garden(op, "console=1", "buildport=0", digest if trial else "system=" + digest,
+                     ok=slot is not None)
+        if slot:
+            assert f"the root {digest} in slot {slot}, chosen by system=" in log, log
+            code, binary = builds[digest]
+            assert f"G root code {code}, binary {binary}" in log, log
+        else:
+            assert f"system={digest}: no slot holds that root" in log, log
+        if edition:
+            assert f"G4 child: {edition} edition" in log and "init: G root ready" in log, log
+            assert "current copied to good" not in log, log
+        return log
+
+    def report(log):
+        print("\n".join(line for line in log.splitlines() if any(marker in line for marker in (
+            "G4 ", "G root", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
+
+    try:
+        tree = tmp / "src"
+        shutil.copytree(ROOT / "tests/fixtures/g4", tree)
+        sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
+        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        manage()
+        parts = (f"sv={packaged}/sv", f"init={packaged}/apps/init.bin",
+                 f"gateway={packaged}/apps/gateway.bin")
+        legacy = garden("stage", *parts)
+        old = re.search(r"trial: root (" + HEX + ")", legacy)[1]
+        garden("halt")
+        refused = garden("boot", "console=1", "buildport=0", "system=" + old, ok=False)
+        assert "a role without its port" in refused and "could not start G root" in refused, refused
+        garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + old)
+        # Let that system's own init write the v2 slot which this image boots next.
+        assert f"trial: root {old}" in garden("stage", *parts)
+        garden("halt")
+        manage()
+        garden("try", "offscreen=1", "buildport=0", old)
+        other = name + "-try"
+        subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
+        # A stored v2 line may pair an older gateway with this build's init.
+        mixed = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", parts[2])
+        mixed_hash = re.search(r"trial: root (" + HEX + ")", mixed)[1]
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        garden("activate", mixed_hash)
+        assert f"good: root {mixed_hash}, attempts 0" in garden("roots")
+        garden("halt")
+        manage()
+        first = stage()
+        report(select(first, "trial", "first"))
+        # Only the destination is a G slot. The running gateway comes from
+        # the stored package, including its hash-only ACTIVATE on pre-G4.
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        assert f"trial: root {first}" in garden("roots")
+        activation = garden("activate", first)
+        print(activation, end="", flush=True)
+        assert (f"committed {first} to current for restart" in activation or
+                f"sent activation for {first}; commit unconfirmed" in activation), activation
+        log = wait_off()
+        report(log)
+        assert f"the root {first} in slot current" in log, log
+        assert "current copied to good" in log and log.count("G4 child: first edition") == 1, log
+
+        manage()
+        assert f"good: root {first}, attempts 0" in garden("roots")
+        assert f"committed {first} to current for restart" in garden("activate", first)
+        assert "G4 child: first edition" in wait_off()
+
+        manage()
+        child = tree / "child.g"
+        child.write_text(child.read_text().replace("first edition", "second edition"))
+        second = stage()
+        assert second != first
+        assert builds[second][0] != builds[first][0]
+        garden("collect")
+        garden("halt")
+        report(select(second, "trial", "second", trial=False))
+        report(select(first, "good", "first", trial=False))
+        report(select("ff" * 32, None))
+        manage()
+        # Name now points at the second source. Stage the first closure again by S.
+        assert first in garden("stage", first)
+        # All three slots now carry S. A trial must exercise the staged build.
+        report(select(first, "trial", "first"))
+        # Neither executable identity is a source selector.
+        for executable in builds[first]:
+            assert "source stage failed" in garden("stage", executable, ok=False)
+        # Only the child changed between these two builds. Now fault the root
+        # itself before it signals readiness, after acquiring its startup end.
+        root = tree / "system.g"
+        root.write_text(root.read_text().replace("  try send ready 1",
+                        '  if cpuTicks () > 0 then panic "G4 root fault before good"\n  try send ready 1'))
+        failed = stage()
+        explicit = select(failed, "trial")
+        report(explicit)
+        assert "fault: BRK" in explicit and "booting good" not in explicit, explicit
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "garden_activate", "arguments": {"instance": name, "root": failed}}}
+        mcp = subprocess.run([BUILD / "garden", "mcp"], cwd=ROOT, env=env, text=True,
+                             input=json.dumps(call) + "\n", capture_output=True, check=True, timeout=30)
+        accepted = next(r["result"] for line in mcp.stdout.splitlines()
+                        if (r := json.loads(line)).get("id") == 1)
+        assert accepted.get("structuredContent") == {"committed": True, "root": failed}, accepted
+        fallback = wait_off()
+        report(fallback)
+        expected = [f"the root {failed} in slot current, attempt 1", "fault: BRK",
+                    f"the root {failed} in slot current, attempt 2", "fault: BRK",
+                    "booted 2 times and not declared good: booting good",
+                    f"the root {first} in slot good", "G4 child: first edition"]
+        for marker in expected:
+            assert marker in fallback, marker + "\n" + fallback
+            fallback = fallback.split(marker, 1)[1]
+        manage()
+        slots = garden("roots")
+        print(slots, end="")
+        assert f"current: root {failed}, attempts 2" in slots
+        assert f"good: root {first}, attempts 0" in slots
+        assert f"trial: root {failed}, attempts 0" in slots
+        assert "source stage failed" in garden("stage", "ff" * 32, ok=False)
+        child_text = child.read_text()
+        child.write_text('const PRIVATE str = blob "BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF"\n\n'
+                         + child_text.replace('  write "G4', '  write PRIVATE\n  write "G4'))
+        garden("src", "import", tree)
+        needs_blob = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "public boot catalog" in garden("stage", needs_blob, ok=False)
+        assert garden("roots") == slots
+        child.write_text(child_text)
+        (tree / "platform.g").write_text('const SV str = "' + "ee" * 32 + '"\n')
+        garden("src", "import", tree)
+        wrong_sv, wrong_code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
+        for label in ("cold", "warm"):
+            assert "different supervisor" in garden("start", wrong_code, label, ok=False)
+        assert "supervisor" in garden("stage", wrong_sv, ok=False)
+        assert garden("roots") == slots
+        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        root_text = (ROOT / "tests/fixtures/g4/system.g").read_text()
+        root.write_text("persist witness int in shared\n" + root_text.replace(
+            "  try send ready 1", "  try send ready witness"))
+        garden("src", "import", tree)
+        bound = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "external namespace bindings" in garden("stage", bound, ok=False)
+        assert garden("roots") == slots
+
+        # This parent owns the table and supplies the child's external binding.
+        # The ordinary app named system keeps its own value across the boot.
+        root.write_text("persist witness int\n" + root_text.replace(
+            "  let report", "  assert witness == 0\n  witness = 7\n  commit witness\n  let report"
+        ).replace("child.main report", 'child.main "reader" report in shared') + """
+fn app = {
+  supervisor platform.SV
+  if witness == 0 then {
+    witness = 41
+    commit witness
+    write "G4 app initialized\\n"
+  } else {
+    assert witness == 41
+    write "G4 app retained 41\\n"
+  }
+}
+""")
+        child.write_text("persist witness int in shared\n" + child_text.replace("send report 7", "send report witness"))
+        isolated = stage()
+        app = re.findall(HEX, garden("src", "hash", "main", "system.app"))[1]
+        assert "exited with 0" in garden("start", "-w", "100", app, "system")
+        assert "G4 app initialized" in console.read_text()
+        garden("halt")
+        report(select(isolated, "trial", "second", trial=False))
+        manage()
+        assert "exited with 0" in garden("start", "-w", "100", app, "system")
+        assert "G4 app retained 41" in console.read_text()
+
+        # The ordinary build cache can hold this child, but PROGRAM_PUBLISH
+        # cannot. Keep the prior trial when any reached executable is too big.
+        slots = garden("roots")
+        root.write_text(root_text)
+        calls = []
+        for i in range(18):
+            # Distinct literals survive suffix merging. Each definition fits
+            # one graph object; together the bytes alone exceed 1 MiB.
+            data = chr(ord("a") + i) * (60 << 10)
+            (tree / f"part{i}.g").write_text(f'fn emit = write "{data}"\n')
+            calls.append(f"  part{i}.emit ()\n")
+        child.write_text(child_text.replace("  try send report", "".join(calls) + "  try send report"))
+        garden("src", "import", tree)
+        large = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        refused = garden("stage", large, ok=False)
+        assert "1 MiB" in refused, refused
+        assert garden("roots") == slots
+
+        # An old packaged current cannot promote a replacement it hasn't booted.
+        packaged_slot = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
+                               "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin")
+        packaged_hash = re.search(r"trial: root (" + HEX + ")", packaged_slot)[1]
+        garden("activate", packaged_hash)
+        assert first in garden("stage", first)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(35)
+            client.connect(str(BUILD / (name + ".sock")))
+            client.sendall(struct.pack("<II32sI", 17, 36, bytes.fromhex(first), 1))
+            with client.makefile("rb") as stream:
+                kind, length = struct.unpack("<II", stream.read(8))
+                assert kind == 107 and length == 16
+                assert struct.unpack("<IIq", stream.read(16)) == (17, 0, 0)
+            with socket.socket(socket.AF_UNIX) as other_client:
+                other_client.settimeout(5)
+                other_client.connect(str(BUILD / (name + ".sock")))
+                other_client.sendall(struct.pack("<II", 17, 0))
+                with other_client.makefile("rb") as stream:
+                    assert struct.unpack("<IIIIq", stream.read(24)) == (107, 16, 17, 0, -1)
+            # Disconnect after reading the durable commit, before sending the receipt.
+        garden("activate", "ff" * 32, ok=False)
+        assert "-7" in garden("good", ok=False)
+        pending = garden("roots")
+        assert f"current: root {first}, attempts 0" in pending, pending
+        assert f"good: root {packaged_hash}, attempts 0" in pending, pending
+        # Keep the socket open with all 16 inbox slots occupied. Its receipt
+        # completes the active turn while those ordinary requests still wait.
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(35)
+            client.connect(str(BUILD / (name + ".sock")))
+            client.sendall(struct.pack("<II32sI", 17, 36, bytes.fromhex(first), 1))
+            with client.makefile("rb") as stream:
+                assert struct.unpack("<IIIIq", stream.read(24)) == (107, 16, 17, 0, 0)
+            client.sendall(struct.pack("<II", 19, 0) * 16 + struct.pack("<II", 17, 0))
+            restarted = wait_off()
+        assert f"the root {first} in slot current" in restarted, restarted
+        assert "G4 child: first edition" in restarted and "current copied to good" in restarted, restarted
+        report(restarted)
+    finally:
+        for n in (name, name + "-try"):
+            subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        disk.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packaged-build", type=Path, default=BUILD,
+                        help="optional earlier store-compatible build with a version 2 supervisor")
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)

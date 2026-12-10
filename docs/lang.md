@@ -1584,6 +1584,14 @@ message and signals `CELL_READY` before executing `f`. Returning from `f` ends t
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
+A local system root can begin its body with `supervisor digest`. This
+declaration requires a parameterless function and a string literal or
+string constant containing the 64 lowercase hexadecimal digits of its
+supervisor's SHA-256. The all-zero digest is reserved for a program with
+no declaration. The checked build records the requirement. A staged
+root receives the sending end of `endpoint int` and sends 1 to declare
+startup complete. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
 `p: prog T`; name lookup tells them apart, and a function's name stands for

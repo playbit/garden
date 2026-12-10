@@ -2728,9 +2728,10 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             }
             return;
         case SB_EMPTY:
-        case SB_PROG:   return; /* prog f: a hash, rooted nowhere; f is no value */
+        case SB_SUPERVISOR:
+        case SB_PROG:       return; /* prog f: a hash, rooted nowhere; f is no value */
         case SB_PRINT:
-        case SB_COMMIT: {
+        case SB_COMMIT:     {
             /* every argument evaluated before any is used (lang.md 4) */
             struct hold_save hs;
             hold_begin(st, &hs);

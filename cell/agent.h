@@ -56,9 +56,11 @@ struct agent_header {
                           /* DONE, 0, or INIT_E_NOBINARY, INIT_E_TOOBIG, SYS_E_INVALID */
 #define AGENT_ACTIVATE 17 /* a root's hash, 32 bytes: DONE 0, and the run restarts, which */
                           /* may end it before the DONE goes out; or INIT_E_NOBINARY */
-#define AGENT_GOOD 18     /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
-                          /* booted from current */
-#define AGENT_ROOTS 19    /* no payload: a ROOT per slot, then DONE with their count */
+/* A trailing uint32_t INIT_ACTIVATE_ACK requests DONE on commit. The requesting client
+ * reads DONE and sends an empty ACTIVATE on the same connection to request restart. */
+#define AGENT_GOOD 18  /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
+                       /* booted from current, or SYS_E_BUSY after committing a replacement */
+#define AGENT_ROOTS 19 /* no payload: a ROOT per slot, then DONE with their count */
 /* The display's pixels (docs/m6.md 6). A shot is taken whole, in one
  * INSTANCE_INSPECT, or from the picture the compositor keeps in the tree object
  * when it draws on a window's surface (cell/scene.h, "The picture"), and
@@ -160,6 +162,8 @@ struct agent_header {
  * A different selected profile requires restarting the instance. */
 #define AGENT_AP_SELECT  34
 #define AGENT_AP_RESTART (-200)
+
+#define AGENT_STAGE_SOURCE 35 /* full G root source hash, 32 bytes; trial ROOT then DONE */
 
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that

@@ -42,6 +42,8 @@
 #include <stdbool.h>
 
 #include "cell/cell.h"
+#include "cell/boot.h"
+#include "cell/namespace.h"
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
@@ -120,28 +122,30 @@ static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, pe
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
-static uint8_t       source_digest[32];
-static int64_t       fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
-static uint64_t      fs_nonce[2], fs_started;
-static int           fs_retried;
-static int64_t       fs_boot(void);
-static int           hex_digit(char c);
-static uint8_t       fs_payload[32];
-static char          fs_consent[80]; /* immutable local instruction, outside peer traffic */
-static int           fs_pinned;
-static int64_t       source_asset_session, source_asset_updates, fs_root;
-static int64_t       blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
-static int64_t       blob_read_port;
-static int64_t       fs_number(const char** cursor);
-static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
-static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
-static int64_t       home_account;                        /* Private Channel to the AP client. */
-static int64_t       quic = NONE, quic_client = NONE;
-static int           ap_client, ap_setup;
-static int64_t       ap_setup_reader, vault_open_reader;
-static int64_t       store_owner = NONE;
-static int64_t       owner_select, owner_admit; /* SEND, held by init until an owner starts */
-static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
+static uint8_t       source_digest[32], bootstrap_digest[32], supervisor_digest[32];
+static bool          promote_source;
+static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
+static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
+static uint64_t                    fs_nonce[2], fs_started;
+static int                         fs_retried;
+static int64_t                     fs_boot(void);
+static int                         hex_digit(char c);
+static uint8_t                     fs_payload[32];
+static char    fs_consent[80]; /* immutable local instruction, outside peer traffic */
+static int     fs_pinned;
+static int64_t source_asset_session, source_asset_updates, fs_root;
+static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
+static int64_t blob_read_port;
+static int64_t fs_number(const char** cursor);
+static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
+static uint8_t clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
+static int64_t home_account;                        /* Private Channel to the AP client. */
+static int64_t quic = NONE, quic_client = NONE;
+static int     ap_client, ap_setup;
+static int64_t ap_setup_reader, vault_open_reader;
+static int64_t store_owner = NONE;
+static int64_t owner_select, owner_admit; /* SEND, held by init until an owner starts */
+static int64_t ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
 /* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
@@ -1029,6 +1033,8 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_BUILD:
             build_port = cap;
             memcpy(source_digest, m->path, sizeof source_digest);
+            memcpy(bootstrap_digest, m->path + 32, 32);
+            memcpy(supervisor_digest, m->path + 64, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -1098,6 +1104,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             ap_setup = (m->flags & SYS_BOOT_WORDS_AP_SETUP) != 0;
             root_slot = m->cell;
+            promote_source = (m->flags & SYS_BOOT_WORDS_PROMOTE) != 0;
             pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
             {
@@ -4195,7 +4202,9 @@ static int64_t built_store(
 }
 
 static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
-    struct build_request q;
+    struct build_request q = { 0 };
+    if (staging)
+        memcpy(q.source, staging->root, 32);
     memcpy(&q.identity, key + 1, sizeof q.identity);
     q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
     int64_t mine, reply_end;
@@ -4224,9 +4233,7 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
         r = n ? 0 : INIT_E_BUILD;
     if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
         r = INIT_E_TOOBIG; /* more than a build's result carries */
-    if (r == 0
-        && (memcmp(&q.identity, &built.identity, sizeof q.identity)
-            || memcmp(built.meta.supervisor, no_supervisor, 32)))
+    if (r == 0 && memcmp(&q.identity, &built.identity, sizeof q.identity))
         r = INIT_E_BUILD;
     for (uint32_t i = 0; r == 0 && i < built.meta.count; i++)
         if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
@@ -4268,8 +4275,7 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     const uint8_t*         row;
     int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
     struct build_metadata* m = &result->meta;
-    bool                   found =
-        len >= 0 && authenticated(key, row, len, m) && !memcmp(m->supervisor, no_supervisor, 32);
+    bool                   found = len >= 0 && authenticated(key, row, len, m);
     if (found)
         memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
     (void)kv_end_read(s, t);
@@ -4283,6 +4289,9 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
         garbage |= removed >= 0; /* compaction can reclaim the rejected row */
         return removed < 0 ? removed : o;
     }
+    if (o >= 0 && memcmp(m->supervisor, no_supervisor, 32)
+        && memcmp(m->supervisor, supervisor_digest, 32))
+        return SYS_E_UNSUPPORTED;
     return o;
 }
 
@@ -4458,8 +4467,9 @@ struct root_line {
 
 static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_binaries), */
                        /* or else at the first request that needs them */
-static uint8_t  slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
-static uint8_t  slot_hashes[SYS_BOOT_SLOTS * (2 + ROOT_ROLES)][SHA256_SIZE];
+static uint8_t slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
+static uint8_t slot_hashes[SYS_BOOT_SLOTS * (2 + BOOT_PROGRAMS_MAX)][SHA256_SIZE];
+_Static_assert(BOOT_PROGRAMS_MAX >= ROOT_ROLES, "room for either slot format");
 static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
 
 static int hex_digit(char c) {
@@ -4534,8 +4544,16 @@ static int slot_empty(uint32_t k) {
 /* Whether slot k's header says it holds a root; sv checks the rest. */
 static int slot_root(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
-    return s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_VERSION
-        && s->state == SYS_BOOT_SLOT_ROOT && s->line_len < SYS_BOOT_LINE_MAX;
+    if (s->magic != SYS_BOOT_SLOT_MAGIC || s->state != SYS_BOOT_SLOT_ROOT)
+        return 0;
+    if (s->version == SYS_BOOT_SLOT_SOURCE) {
+        uint8_t binding[32];
+        if (s->line_len || !s->program_count || s->program_count > BOOT_PROGRAMS_MAX)
+            return 0;
+        boot_binding(s, binding);
+        return !memcmp(binding, s->binding, sizeof binding);
+    }
+    return s->version == SYS_BOOT_SLOT_VERSION && s->line_len < SYS_BOOT_LINE_MAX;
 }
 
 /* A boot from the boot space: the line of the slot sv booted, read from
@@ -4653,6 +4671,11 @@ static int64_t slot_hashes_load(void) {
         struct root_line            r;
         memcpy(slot_hashes[slot_hash_count++], s->sv_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
+        if (s->version == SYS_BOOT_SLOT_SOURCE) {
+            for (uint32_t i = 0; i < s->program_count; i++)
+                memcpy(slot_hashes[slot_hash_count++], s->programs[i].binary, 32);
+            continue;
+        }
         if (line_parse(s->line, s->line_len, &r) < 0) {
             return SYS_E_INVALID; /* a line with a word this init does not know */
         }
@@ -4666,6 +4689,13 @@ static int64_t slot_hashes_load(void) {
 }
 
 static int slot_named(const uint8_t hash[SHA256_SIZE]) {
+    if (staging) {
+        if (!memcmp(hash, staging->init_hash, 32) || !memcmp(hash, staging->sv_hash, 32))
+            return 1;
+        for (uint32_t i = 0; i < staging->program_count; i++)
+            if (!memcmp(hash, staging->programs[i].binary, 32))
+                return 1;
+    }
     for (uint32_t i = 0; i < slot_hash_count; i++) {
         if (memcmp(slot_hashes[i], hash, SHA256_SIZE) == 0) {
             return 1;
@@ -4707,85 +4737,153 @@ static int64_t stage_binary(
     return r < 0 ? r : (int64_t)e.size;
 }
 
-/* STAGE's checks and the trial slot written: 0 with the root's hash, or
- * the refusal with the slot as it was. */
-static int64_t stage_write(
-    const struct init_request* q,
-    const struct root_line*    r,
-    uint8_t                    root[SHA256_SIZE],
-    const uint8_t**            corrupt) {
-    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
-        struct binary_entry e;
-        int64_t             kept = r->has[k] ? entry_get(r->hash[k], &e) : 0;
-        if (kept == KV_E_CORRUPT) {
-            *corrupt = r->hash[k];
-        }
-        if (kept < 0) {
-            return kept;
-        }
-    }
-    uint8_t* b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
+/* The rest of the slot is private until all builds have succeeded. Restore
+ * the old trial on a cache read or commit failure. */
+static int64_t stage_write(struct sys_boot_slot* h) {
+    const uint8_t* corrupt = NULL;
+    uint8_t*       b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
     memset(b, 0, SYS_BLOCK_SIZE);
-    int64_t sv_size = stage_binary(q->hash, SYS_BOOT_SLOT_SV_MAX, b + SYS_BOOT_SLOT_SV, corrupt);
+    int64_t sv_size = stage_binary(
+        h->sv_hash, SYS_BOOT_SLOT_SV_MAX, b + SYS_BOOT_SLOT_SV, &corrupt);
     int64_t init_size =
         sv_size < 0
             ? sv_size
-            : stage_binary(q->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, corrupt);
+            : stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, &corrupt);
     if (init_size < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        if (corrupt)
+            (void)entry_drop(corrupt);
         return init_size;
     }
-    struct sys_boot_slot h;
-    memset(&h, 0, sizeof h);
-    h.magic = SYS_BOOT_SLOT_MAGIC;
-    h.version = SYS_BOOT_SLOT_VERSION;
-    h.state = SYS_BOOT_SLOT_ROOT;
-    h.line_len = (uint32_t)length(q->name, SYS_BOOT_LINE_MAX - 1);
-    h.sv_size = (uint64_t)sv_size;
-    h.init_size = (uint64_t)init_size;
-    memcpy(h.sv_hash, q->hash, SHA256_SIZE);
-    memcpy(h.init_hash, q->init_hash, SHA256_SIZE);
-    memcpy(h.line, q->name, h.line_len);
-    root_hash(&h, h.root);
-    memcpy(root, h.root, SHA256_SIZE);
-    memcpy(b, &h, sizeof h);
+    h->sv_size = (uint64_t)sv_size;
+    h->init_size = (uint64_t)init_size;
+    memcpy(b, h, sizeof *h);
+    int64_t r = slots_commit();
+    if (r < 0)
+        memcpy(b, slot_save, SYS_BLOCK_SIZE);
+    return r;
+}
+
+/* A source system has the image's public assets at boot, before any filesystem. */
+static int64_t stage_program_image(int64_t o, const uint8_t code[32], bool root) {
+    if (objects[o].size > SYS_PROGRAM_SIZE_MAX)
+        return INIT_E_TOOBIG;
+    struct sys_mem_info info;
+    const uint8_t*      image = cell_mem_map(objects[o].mem, &info);
+    uint64_t            size = objects[o].size;
+    struct sys_program  trailer;
+    if (!image)
+        return SYS_E_FULL;
+    if (size > info.size || size < sizeof trailer)
+        return INIT_E_BUILD;
+    memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, code, 32))
+        return INIT_E_BUILD;
+    struct sys_namespace_access access;
+    if (root && !cell_namespace_access(image, size, 0, &access, NULL))
+        return INIT_E_BUILD;
+    if (root && (access.reads & ~1u))
+        return SYS_E_RIGHTS; /* a direct start supplies no external namespace bindings */
+    struct cell_asset_manifest manifest;
+    return cell_assets(image, size, &manifest) && public_assets(&manifest) ? 0 : INIT_E_ASSETS;
+}
+
+/* Ask only the verified Source on init's private build endpoint. A PUSH
+ * and a self-reported binary trailer cannot identify a source closure. */
+static int64_t stage_programs(struct sys_boot_slot* h) {
+    if (!build_jobs)
+        return INIT_E_COMPILER;
+    int64_t mine, reply;
+    int64_t r = pair_of(1, &mine, &reply);
+    if (r < 0)
+        return r;
+    cell_msg_recv(mine, 1);
+    r = cell_msg_send(build_jobs, h->root, 32, &reply, 1, SYS_MSG_NOW);
+    union {
+        uint8_t program[32];
+        int64_t error;
+    } answer;
+    if (r < 0)
+        drop(reply);
+    else
+        r = build_await(mine, cell_ticks() + 30 * cell_ticks_per_second(), &answer, sizeof answer);
+    drop(mine);
+    if (r == sizeof answer.error && answer.error < 0)
+        return answer.error;
+    if (r != sizeof answer.program)
+        return r < 0 ? r : INIT_E_BUILD;
+    memcpy(h->sv_hash, supervisor_digest, 32);
+    memcpy(h->init_hash, bootstrap_digest, 32);
+    memcpy(h->programs[0].code, answer.program, 32);
+    h->program_count = 1;
+    for (uint32_t i = 0; i < h->program_count; i++) {
+        struct build_result build;
+        int64_t             o = resolve_code(h->programs[i].code, &build);
+        if (o < 0)
+            return o;
+        if (!i && !memcmp(build.meta.supervisor, no_supervisor, 32))
+            return SYS_E_UNSUPPORTED;
+        r = stage_program_image(o, h->programs[i].code, i == 0);
+        if (r < 0)
+            return r;
+        memcpy(h->programs[i].binary, build.meta.binary, 32);
+        for (uint32_t j = 0; j < build.meta.count; j++) {
+            const struct build_edge* edge = &build.edges[j];
+            if (edge->kind != BUILD_CODE)
+                return SYS_E_UNSUPPORTED;
+            uint32_t k = 0;
+            while (k < h->program_count && memcmp(h->programs[k].code, edge->hash, 32))
+                k++;
+            if (k < h->program_count)
+                continue;
+            if (k == BOOT_PROGRAMS_MAX)
+                return INIT_E_TOOBIG;
+            memcpy(h->programs[h->program_count++].code, edge->hash, 32);
+        }
+    }
+    boot_binding(h, h->binding);
     return 0;
 }
 
-/* STAGE: the line checked, every binary it names, the sv and init in the
- * cache, the two binaries within their regions, the trial slot written and
- * committed with the cache, SYNC. 0 and the root's hash, or the refusal
- * with the slot as it was. A line with a compositor and no GPU's cell is
- * refused here, where a root is made: the compositor draws with that cell
- * and with nothing else (docs/m7.md 7), so such a root would come up with
- * nothing on screen. A Home display owner needs the same GPU role. */
-static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
-    struct root_line r;
-    uint64_t         len = length(q->name, sizeof q->name);
-    if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0) {
-        return SYS_E_INVALID;
-    }
-    if ((r.has[ROLE_COMPOSITOR] || r.has[ROLE_HOME]) && !r.has[ROLE_GPU]) {
-        return SYS_E_INVALID;
-    }
-    int64_t made = listing_make(); /* the reply's listing: made before anything changes */
-    if (made < 0 || slots_map() == NULL) {
+static int64_t stage(const struct init_request* q, uint8_t root[32]) {
+    struct sys_boot_slot h = { .magic = SYS_BOOT_SLOT_MAGIC, .state = SYS_BOOT_SLOT_ROOT };
+    int64_t              made = listing_make();
+    if (made < 0 || !slots_map())
         return made < 0 ? made : SYS_E_FULL;
+    if (q->kind == INIT_STAGE_SOURCE) {
+        h.version = SYS_BOOT_SLOT_SOURCE;
+        memcpy(h.root, q->hash, 32);
+        staging = &h;
+        int64_t r = stage_programs(&h);
+        staging = NULL;
+        if (r < 0)
+            return r;
+    } else {
+        struct root_line r;
+        uint64_t         len = length(q->name, sizeof q->name);
+        if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0
+            || ((r.has[ROLE_COMPOSITOR] || r.has[ROLE_HOME]) && !r.has[ROLE_GPU]))
+            return SYS_E_INVALID;
+        for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+            struct binary_entry e;
+            int64_t             kept = r.has[k] ? entry_get(r.hash[k], &e) : 0;
+            if (kept == KV_E_CORRUPT) {
+                (void)entry_drop(r.hash[k]);
+            }
+            if (kept < 0) {
+                return kept;
+            }
+        }
+        h.version = SYS_BOOT_SLOT_VERSION;
+        memcpy(h.sv_hash, q->hash, 32);
+        memcpy(h.init_hash, q->init_hash, 32);
+        h.line_len = (uint32_t)len;
+        memcpy(h.line, q->name, len);
+        root_hash(&h, h.root);
     }
-    const uint8_t* corrupt = NULL;
-    int64_t        res = stage_write(q, &r, root, &corrupt);
-    if (corrupt != NULL) {
-        (void)entry_drop(corrupt);
-    }
-    if (res < 0) {
-        return res;
-    }
-    res = slots_commit();
-    if (res < 0) {
-        memcpy(slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE, slot_save, SYS_BLOCK_SIZE);
-    }
-    return res;
+    memcpy(root, h.root, 32);
+    return stage_write(&h);
 }
 
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
@@ -4880,8 +4978,10 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash, uint64_t i
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
-    int carry = (kind == INIT_BINARIES || kind == INIT_ROOTS || kind == INIT_STAGE) && result >= 0
-             && listing_clone != 0;
+    int carry =
+        (kind == INIT_BINARIES || kind == INIT_ROOTS || kind == INIT_STAGE
+         || kind == INIT_STAGE_SOURCE)
+        && result >= 0 && listing_clone != 0;
     if (requests == 0) {
         return;
     }
@@ -5759,9 +5859,11 @@ static int request_fields(const struct init_request* q) {
     uint32_t             k = q->kind;
     int                  uses_name =
         k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_RETIRE || k == INIT_STAGE;
-    int      uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_ACTIVATE;
+    int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
+                 || k == INIT_ACTIVATE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
-    return (k == INIT_START || q->flags == 0)
+    return (k == INIT_START || q->flags == 0 || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
+            || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
             || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
@@ -5773,6 +5875,7 @@ static int request_fields(const struct init_request* q) {
 /* A request of the gateway's, and its reply. The first PUSH carries the
  * gateway's transfer object; any other capability is dropped. */
 static int request(const struct sys_event* e, uint32_t index, enum request_mode mode) {
+    static bool         activated;
     struct init_request q;
     if (e->size != sizeof q) {
         SAY("init: a request that is not cell/init.h's, refused\n");
@@ -5795,8 +5898,12 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     cell_event_remove(index);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
     if (kind == INIT_HALT) {
+        if (q.flags && !activated) {
+            reply(q.kind, SYS_E_INVALID, NULL, 0);
+            return 1;
+        }
         commit_if_dirty();
-        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
+        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, q.flags, 0, 0, 0, 0);
         fail("INSTANCE_HALT returned");
     }
     if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
@@ -5826,32 +5933,38 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     int64_t  result = SYS_E_INVALID;
     int      later = 0;
     uint64_t incarnation = 0;
-    held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
+    held = q.kind == INIT_START || q.kind == INIT_PIN || q.kind == INIT_STAGE_SOURCE
+             ? q.hash
+             : NULL; /* a PUSH sets its own */
     collected_held = 0;
     diagnostic_size = 0;
     switch (kind) {
-        case INIT_RETIRE:   result = retire_data(q.name); break;
-        case INIT_START:    result = start_request(&q, &later, &incarnation); break;
-        case INIT_PUSH:     result = push(&q, hash); break;
+        case INIT_RETIRE:       result = retire_data(q.name); break;
+        case INIT_START:        result = start_request(&q, &later, &incarnation); break;
+        case INIT_PUSH:         result = push(&q, hash); break;
         case INIT_PIN:
-        case INIT_UNPIN:    result = pin_request(&q); break;
-        case INIT_BINARIES: result = binaries_request(); break;
-        case INIT_COLLECT:  result = collect(); break;
-        case INIT_STAGE:    result = stage(&q, hash); break;
+        case INIT_UNPIN:        result = pin_request(&q); break;
+        case INIT_BINARIES:     result = binaries_request(); break;
+        case INIT_COLLECT:      result = collect(); break;
+        case INIT_STAGE_SOURCE:
+        case INIT_STAGE:        result = stage(&q, hash); break;
         case INIT_ACTIVATE:
             result = activate(q.hash);
-            if (result == 0) { /* the reply, then the restart: the run's end by design */
+            if (result == 0)
+                activated = true; /* this init no longer runs the build in current */
+            if (result == 0 && !q.flags) {
                 reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
                 hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
                 fail("INSTANCE_HALT returned");
             }
             break;
-        case INIT_GOOD:  result = good(); break;
+        case INIT_GOOD:  result = activated ? SYS_E_BUSY : good(); break;
         case INIT_ROOTS: result = roots_request(); break;
         default:         break;
     }
-    if (q.kind == INIT_STAGE && result == 0 && roots_request() < 0) {
+    if ((q.kind == INIT_STAGE || q.kind == INIT_STAGE_SOURCE) && result == 0 && roots_request() < 0)
+    {
         fail("bug: the roots after a stage"); /* the listing and the map were made before it */
     }
     held = NULL;
@@ -5877,11 +5990,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     return 1;
 }
 
-static int64_t publish_target(const struct sys_program_key* key) {
-    struct build_result result;
-    int64_t             o = resolve_code(key->code, &result);
-    if (o < 0)
-        return o;
+static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     struct object* obj = &objects[o];
     if (obj->size < sizeof(struct sys_program))
         return SYS_E_INVALID;
@@ -5922,6 +6031,12 @@ static int64_t publish_target(const struct sys_program_key* key) {
         memcpy(published[published_count++], key->code, 32);
     }
     return 0;
+}
+
+static int64_t publish_target(const struct sys_program_key* key) {
+    struct build_result result;
+    int64_t             o = resolve_code(key->code, &result);
+    return o < 0 ? o : publish_object(o, key);
 }
 
 static int target_request(const struct sys_event* e, uint32_t index, int available) {
@@ -6015,6 +6130,74 @@ static void lifecycle(const struct sys_event* e) {
     }
 }
 
+/* The slot's build closure is a catalog, not a list of starts. Only G
+ * chooses a child and moves grants. No compiler or source cell is needed. */
+static _Noreturn void source_boot(const struct sys_boot_slot* s) {
+    int64_t root = -1;
+    for (uint32_t i = s->program_count; i-- > 0;) {
+        const struct sys_boot_program* p = &s->programs[i];
+        int64_t                        o = object_for(p->binary);
+        struct sys_program             trailer;
+        if (o < 0 || objects[o].size < sizeof trailer)
+            fail("source slot binary missing or corrupt");
+        object_trailer(o, &trailer);
+        if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, p->code, 32))
+            fail("source slot program identity mismatch");
+        if (publish_object(o, &trailer.key) < 0)
+            fail("cannot publish a source slot program");
+        if (!i)
+            root = o;
+    }
+    int64_t child;
+    int64_t ready = cell_channel_create(
+        1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &child);
+    if (ready < 0)
+        fail("cannot create source root readiness channel");
+    struct started made;
+    int64_t        index = cell_start(
+        SYS_CELL_ANY,
+        0,
+        objects[root].mem,
+        objects[root].size,
+        "#system", /* START and RETIRE reserve #, including on packaged boots. */
+        child,
+        0,
+        0,
+        &made,
+        NULL,
+        NULL,
+        NULL,
+        SYS_SPACE_OPEN_DEFAULT_STORE);
+    if (index < 0)
+        fail("cannot start the G system root");
+    SAY("init: started G root\n");
+    bool confirmed = false;
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
+            int64_t signal = 0;
+            if (!e->ncaps && e->size == sizeof signal)
+                memcpy(&signal, e->payload, sizeof signal);
+            if (signal != 1 || confirmed)
+                fail("invalid source root readiness message");
+            if (promote_source && good() < 0)
+                fail("cannot commit good source root");
+            SAY("init: G root ready");
+            if (promote_source)
+                SAY(", current copied to good");
+            SAY("\n");
+            confirmed = true;
+        } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
+            struct sys_boot_message m;
+            boot_message(e, &m);
+            if (m.kind == SYS_BOOT_EXITED && m.cell == (uint32_t)index
+                && m.incarnation == (uint32_t)made.incarnation)
+                leave(confirmed && !m.code ? 0 : 1);
+        }
+        cell_event_done();
+    }
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
     if (boot_cap == 0) {
@@ -6023,6 +6206,9 @@ void cell_main(const struct sys_boot_info* boot) {
     read_boot();
     self_look();
     if (root_boot) {
+        if (slots_map() && slot_root(root_slot)
+            && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
+            source_boot(slot_at(root_slot));
         root_binaries();
     }
     roles();

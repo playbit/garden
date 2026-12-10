@@ -1129,6 +1129,39 @@ static uint32_t call_builtin(
             }
             return type_new(ck, TY_REF, elem, 0);
         }
+        case SB_SUPERVISOR: {
+            struct def* f = &ck->defs[ck->def];
+            uint32_t    body = at(ck, f->node)->c;
+            if (f->kind != D_FN || at(ck, f->node)->a || at(ck, body)->kind != N_BLOCK
+                || at(ck, body)->b != n || count_list(ck, args) != 1)
+            {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "supervisor takes one digest as a root function's first statement");
+                return TY_ERR;
+            }
+            check_expr(ck, args, 0, 0, NULL);
+            uint32_t    lit = str_node(ck, args);
+            const char* s = lit ? tok_text(ck, at(ck, lit)->tok) + 1 : "";
+            int         valid = lit && ck->u->toks[at(ck, lit)->tok].len == 66;
+            int         nonzero = 0;
+            for (uint32_t i = 0; valid && i < 64; i++) {
+                valid = (s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f');
+                nonzero |= s[i] != '0';
+            }
+            if (!valid || !nonzero) {
+                check_error(
+                    ck,
+                    10,
+                    "Literal",
+                    "supervisor needs a nonzero constant SHA-256 in lowercase hex");
+                return TY_ERR;
+            }
+            f->supervisor = lit;
+            return TY_UNIT;
+        }
         case SB_ENDPOINT:    return endpoint_type(ck, n);
         case SB_PROG:        return check_prog(ck, n, args);
         case SB_CHANNEL:

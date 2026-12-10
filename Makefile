@@ -631,7 +631,7 @@ $(B)/sv: $(B)/sv-core.ok
 
 # The core, linked to the sequential test host under ASan and UBSan: the
 # capability table alone, and the ring's ops over a model of the shell.
-SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h lib/ostore.h lib/sha256.h
+SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
 $(B)/captest: sv/cap.c sv/test/host.c sv/test/cap_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)

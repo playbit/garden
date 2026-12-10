@@ -19,6 +19,7 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
+//   garden stage [-n <name>] <source-hash>
 //   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
@@ -146,14 +147,16 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
     var spec = BootSpec()
     for a in words {
         switch a {
+        case "console=1": spec.console = true
         case "offscreen=1": spec.offscreen = true
         case "background=1": spec.background = true
         case "incognito=1": spec.incognito = true
         case "display=1": break // the default
         case "service=0": spec.service = false
         case "buildport=0": spec.buildPort = false
+        case "network=0": spec.network = false
         default:
-            for word in ["offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
+            for word in ["console=", "offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
             if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the compiler") }
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
@@ -319,6 +322,32 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
+    if rest.count == 1 && !rest[0].contains("=") {
+        let hash = try parseHash(rest[0])
+        try withConnection(instance) { c in
+            _ = try push(c, binary: "_build/sv")
+            _ = try push(c, binary: "_build/apps/init.bin")
+            try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+            var trial: RootInfo?
+            let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
+                if type == AGENT_ROOT { trial = try parseRoot(p) }
+            }
+            if result == INIT_E_TOOBIG {
+                throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 1 MiB each, or a bootstrap binary too large for its region)")
+            }
+            if result == -6 { // SYS_E_RIGHTS
+                throw Failure("source stage failed: the root requires external namespace bindings")
+            }
+            if result == INIT_E_ASSETS {
+                throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
+            }
+            guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
+                throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
+            }
+            for line in t.lines { say(line) }
+        }
+        return
+    }
     let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"]
     var parts: [String: String] = [:]
     for a in rest {
@@ -365,7 +394,16 @@ func tryCommand(_ instance: Instance) throws {
 func activateCommand(_ instance: Instance) throws {
     guard rest.count == 1 else { throw Failure("garden activate <root>") }
     let c = try connect(instance)
-    let r = try activate(c, root: rest[0])
+    let r: ActivateResult
+    switch try activate(c, root: rest[0]) {
+    case .sent(let digest):
+        say("garden: sent activation for \(digest); commit unconfirmed. See \(instance.consolePath) for the boot")
+        return
+    case .committed(let digest):
+        say("garden: committed \(digest) to current for restart; see \(instance.consolePath) for the boot")
+        return
+    case .restarted(let result): r = result
+    }
     defer { close(r.connection.fd) }
     for line in r.roots.flatMap({ $0.lines }) { say(line) }
     if r.fellBack {

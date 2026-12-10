@@ -18,6 +18,7 @@ let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGE
 let AGENT_RETIRE: UInt32 = 32
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
 let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
+let AGENT_STAGE_SOURCE: UInt32 = 35
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_STARTED: UInt32 = 126
@@ -25,7 +26,7 @@ let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 1
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
 let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
-let AGENT_E_LATE: UInt32 = 5
+let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
 let AGENT_E_CLOSED: UInt32 = 6
 let AGENT_RECORD_MAX = 0x100000
 
@@ -52,6 +53,7 @@ let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what th
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
+let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1, SYS_E_BUSY: Int64 = -7
 let CELL_CLIENT: UInt32 = 1
@@ -62,9 +64,15 @@ let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 struct Failure: Error {
     let message: String
     let lost: Bool // the connection to the instance is gone
-    init(_ message: String, lost: Bool = false) {
+    let agentError: [UInt8]
+    init(_ message: String, lost: Bool = false, agentError: [UInt8] = []) {
         self.message = message
         self.lost = lost
+        self.agentError = agentError
+    }
+
+    func refused(_ type: UInt32, size: UInt32, reason: UInt32) -> Bool {
+        agentError == le32(type) + le32(size) + le32(reason) + le32(0)
     }
 }
 
@@ -387,18 +395,19 @@ var exitedHandler: (Instance, Exited) -> Void = { _, x in say("garden: " + x.lin
 
 func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
     let reason = payload.count == 16 ? u32(payload[8..<12]) : 0
+    let message: String
     if reason == AGENT_E_CLOSED {
-        return Failure("the guest port of \(c.instance.name) closed before the request completed")
+        message = "the guest port of \(c.instance.name) closed before the request completed"
+    } else if reason == AGENT_E_LATE {
+        message = "vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
+            + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck"
+    } else if reason == AGENT_E_NOHOME {
+        message = "the gateway of \(c.instance.name) refused the request: reason \(reason), no home answers threads: "
+            + "a line names one with home=<cell> beside gateway=, a root with garden stage home=; or the home ended"
+    } else {
+        message = "the gateway of \(c.instance.name) refused the request: reason \(reason)"
     }
-    if reason == AGENT_E_LATE {
-        return Failure("vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
-            + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck")
-    }
-    if reason == AGENT_E_NOHOME {
-        return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason), no home answers threads: "
-            + "a line names one with home=<cell> beside gateway=, a root with garden stage home=; or the home ended")
-    }
-    return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason)")
+    return Failure(message, agentError: payload)
 }
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
@@ -417,7 +426,7 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
+        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected START record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
@@ -579,10 +588,12 @@ struct BootSpec {
     var binaries: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
+    var console = false // a foreground VM with its console on this terminal
     var offscreen = false
     var background = false
     var incognito = false // the store on a clone of the image that the run throws away
     var buildPort = true
+    var network = true // network=0 omits the VM's NIC, including across restarts
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
@@ -614,7 +625,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         // open gives the app none of this process's environment, so the
         // profile's name is passed by its own option.
         if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
-            || spec.incognito || spec.store != nil
+            || spec.incognito || spec.store != nil || spec.console || !spec.network
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
@@ -698,25 +709,58 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     argv += (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
     if spec.offscreen || spec.background { argv.append("-g") }
-    argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
+    var vm = [ "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
-    if spec.incognito { argv.append("incognito=1") }
-    if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
-    if spec.background { argv.append("background=1") }
-    argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
-    if spec.service { argv.append("service=1") }
+    if spec.incognito { vm.append("incognito=1") }
+    if spec.console {
+        guard !spec.background, spec.size == nil else { throw Failure("console=1 runs headless") }
+        // A local console system can have no gateway. Forward the serial
+        // stream until power-off. An explicit selection must have booted.
+        let proc = Process(), serial = Pipe()
+        proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
+        proc.arguments = vm + ["pid=" + instance.pidPath] + vzrunWords
+        if !spec.buildPort {
+            proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BUILD_PORT": "0"]) { _, new in new }
+        }
+        proc.standardOutput = serial
+        let root = spec.options.first { $0.hasPrefix("system=") }.map { String($0.dropFirst(7)).lowercased() }
+        var selected = root == nil, started = !spec.binaries.isEmpty
+        var tail = ""
+        try proc.run()
+        while true {
+            let bytes = serial.fileHandleForReading.availableData
+            if bytes.isEmpty { break }
+            FileHandle.standardOutput.write(bytes)
+            if !started {
+                let chunk = tail + String(decoding: bytes, as: UTF8.self)
+                if let root { selected = selected || chunk.contains("sv: boot: the root \(root) in slot ") }
+                started = selected && chunk.contains("init: started G root")
+                tail = String(chunk.suffix(128))
+            }
+        }
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 { exit(proc.terminationStatus) }
+        if !selected, let root { throw Failure("could not boot the selected root \(root)") }
+        if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
+        exit(0)
+    }
+    if !spec.offscreen { vm.append("display=" + (spec.size ?? "1")) }
+    if spec.background { vm.append("background=1") }
+    vm += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
+    if spec.service { vm.append("service=1") }
     // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
     // root's line, which may name a replicator or a GPU cell, is not known here, a test run
     // may restart into such a root, and vzrun's devices are the same across a restart. Init
     // refuses a role without its port; sv makes the GPU ring only for a line that names a
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
-    argv.append("peer=" + instance.peerSocketPath)
-    argv.append("vault=" + instance.vaultSocketPath)
-    argv.append("gpu=1")
+    vm.append("peer=" + instance.peerSocketPath)
+    vm.append("vault=" + instance.vaultSocketPath)
+    vm.append("gpu=1")
     // A staged root can request QUIC after a restart of this same VM.
     // Init grants the UDP endpoint only to the root’s QUIC provider.
-    argv.append("network=1")
-    argv += vzrunWords
+    if spec.network { vm.append("network=1") }
+    vm += vzrunWords
+    argv += ["-a", bundle, "--args"] + vm
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
@@ -1251,6 +1295,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let attempts: UInt32
     let root: String, sv: String, initBinary: String // hashes
     let svSize: UInt64, initSize: UInt64
+    let sourceRoot: Bool
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
     var lines: [String] {
@@ -1259,7 +1304,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
                 "  sv \(sv), \(svSize) bytes; init \(initBinary), \(initSize) bytes",
-                "  line: \(words)"]
+                sourceRoot ? "  G root code and binary: \(words)" : "  line: \(words)"]
     }
 }
 
@@ -1269,13 +1314,15 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
     let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
     let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
+    let sourceRoot = version == 3
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
-                    isRoot: magic == slotMagic && version == slotVersion && state == 1,
-                    otherVersion: magic == slotMagic && version != slotVersion ? version : nil,
+                    isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
+                    otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,
                     attempts: u32(h[24..<28]),
                     root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
                     svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
-                    words: String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
+                    sourceRoot: sourceRoot,
+                    words: sourceRoot ? hashHex(h[264..<296]) + " " + hashHex(h[296..<328]) : String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
 
 // A hash, or a file whose binary is pushed first: its hash.
@@ -1368,6 +1415,57 @@ struct ActivateResult {
     }
 }
 
+enum Activation {
+    case sent(String) // a hash-only gateway restarted or timed out before DONE
+    case committed(String) // a G root confirms itself; the old connection is closed
+    case restarted(ActivateResult)
+}
+
+func activate(_ c: Connection, root: String) throws -> Activation {
+    let hash = try parseHash(root)
+    let digest = hashHex(hash[...])
+    do {
+        let slots = try roots(c)
+        if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
+            let outcome = try activateSource(c, hash: hash, digest: digest)
+            close(c.fd)
+            return outcome
+        }
+    } catch let e as Failure where e.lost {
+        close(c.fd)
+        throw e
+    }
+    return .restarted(try activatePackaged(c, hash: hash, want: digest))
+}
+
+private func activateSource(_ c: Connection, hash: [UInt8], digest: String) throws -> Activation {
+    let acknowledged = hash + le32(1) // INIT_ACTIVATE_ACK
+    try sendRecord(c, AGENT_ACTIVATE, acknowledged)
+    let result: Int64?
+    do {
+        result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000)
+    } catch let e as Failure where e.refused(AGENT_ACTIVATE, size: UInt32(acknowledged.count), reason: AGENT_E_SIZE) {
+        // A stored gateway can list a G slot through today's init but accept
+        // only the hash. Its size refusal precedes any request to init.
+        try sendRecord(c, AGENT_ACTIVATE, hash)
+        do {
+            if let reply = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000) {
+                if reply != 0 { throw Failure("source root activation refused (\(reply))") }
+                return .committed(digest)
+            }
+        } catch let e as Failure where e.refused(AGENT_ACTIVATE, size: 0, reason: AGENT_E_CLOSED)
+            || e.refused(AGENT_ACTIVATE, size: 0, reason: AGENT_E_LATE) {
+            // Restart can take the old gateway down before its DONE arrives.
+        }
+        return .sent(digest)
+    }
+    guard let result else { throw Failure("no acknowledgement of activation for \(digest)", lost: true) }
+    if result != 0 { throw Failure("source root activation refused (\(result))") }
+    do { try sendRecord(c, AGENT_ACTIVATE, []) }
+    catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
+    return .committed(digest)
+}
+
 // ACTIVATE, then the restarted instance: pings until a gateway answers and
 // asks it for the roots, until it says it was booted from current with
 // this root, or from good. Bytes sent as the restart begins are lost, and
@@ -1377,12 +1475,10 @@ struct ActivateResult {
 // good holds already is not on trial: sv counts no attempt for it and
 // there is nothing to declare. A Failure that is not lost leaves c open
 // and the caller's; a lost one leaves none.
-func activate(_ c: Connection, root: String) throws -> ActivateResult {
-    let h = try parseHash(root)
-    let want = hashHex(h[0..<32])
+private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) throws -> ActivateResult {
     let start = DispatchTime.now().uptimeNanoseconds
     do {
-        try sendRecord(c, AGENT_ACTIVATE, h)
+        try sendRecord(c, AGENT_ACTIVATE, hash)
     } catch let e as Failure where e.lost {
         close(c.fd) // a lost one leaves none
         throw e
@@ -1610,6 +1706,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
+    case -2: throw Failure("\(hash): the program requires a different supervisor")
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")

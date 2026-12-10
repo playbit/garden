@@ -6,7 +6,7 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
 A start by code hash uses init's verified build cache and builds on a miss.
-A start replaces the cell at its label. Booting a G root function remains open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start replaces the cell at its label. A local G root boots by its source hash and chooses its children and their grants. The packaged desktop still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -349,12 +349,10 @@ A person could pin the resolved hash or follow the name for updates.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
 
-The same rule applies to the planned system root. Given a source hash, or
-a symbol such as `garden/stable` resolved once to that hash, the root must
-identify the required supervisor, system cells and Home. Their compiled
-binaries are build results. Today's boot slot instead identifies the staged
-supervisor, init and its line of role hashes (section 9). G4 supplies the G
-root that replaces that line.
+A local G system is selected by the source hash of its root function.
+Changing a child named by `prog` changes that hash. The packaged desktop
+still uses the identity of its supervisor, init and role line. Published
+system names remain planned.
 
 ## 4) The graph
 
@@ -935,36 +933,26 @@ sequenceDiagram
   (section 9). The kernel keeps `init=` and `root=` for itself and
   hands neither to its init, so the words here are `first=` and, in
   section 9, `system=`.
-- **The root function in the language** needs three builtins, each a
-  small one whose shape its step settles; the first is built:
-  - `prog f`: the hash of a program, a constant the compiler computes.
-    `f` is a function, giving its code hash, or, from G4, an entry of
-    kind `binary`, giving the content hash. Because the hash is in the
-    root's code, the root's own hash covers every program it names. Its
-    type is `prog T`, `T` what the program speaks on its boot endpoint
-    (section 11). L5 defines the value. A8g emits its code hash in executable code.
-  - `start`: a cell from a `prog T`, a label and a boot endpoint of
-    `T`, over a root's `CELL_SPAWN` and the cache. The hash is a `prog` the root
-    names or a value that arrived as data, which is how an app the root
-    never knew is started.
-  - `supervisor p`: the `sv` this root requires, recorded with the
-    root's binary.
-  It also needs to receive every root capability from a message. `sv`
-  moves them (lang_plan.md B2), and the language receives a Memory
-  capability, a channel's handles and a `cell` handle (lang_plan.md
-  A7), but a capability whose kind its type does not say, `cap Any` or
-  `cap Channel`, stays in its cell (docs/lang.md 3).
-- **The first init is C**, `apps/init.c`, because of that last need. It
-  wires from **words**: which program is the compositor, which the
-  gateway, which the replicator, which the source cell, which hold the
-  peer, which are clients. In a test run the words are `sv`'s
-  line and name binaries by their place on it. In a boot from the boot
-  space they are a line stored with init's binary and name programs by
-  hash. Until the root function exists in the language, **a root is
-  that pair**, init's binary and its line, and a root's hash is over
-  both. The line is the list of options this design sets out to end;
-  it ends when the language can say the root, and from then a root's
-  hash is a function's hash.
+- **The local G root.** A parameterless function declares its supervisor
+  with `supervisor p` as its first statement. The operand is the SHA-256
+  of the supervisor executable, written as a lowercase hex string literal
+  or a G string constant. It is part of the checked function and its source
+  closure. At startup the function takes `endpoint int`. Its SEND end
+  authorizes one readiness message, the integer 1. The root sends it after
+  its own startup checks. It creates channels and starts children with
+  `spawn prog`, choosing the program, the direction of each boot grant and
+  any namespace bindings in G.
+- **The C bootstrap.** In a source slot, init admits the staged
+  executables to the ordinary program catalog and directly starts the G
+  root under the reserved label `#system`. Ordinary app starts and retirement
+  exclude `#`, so the heap, default store and descendant table of an app
+  labelled `system` remain its own. Init gives the root the readiness endpoint
+  and keeps the Instance, device and boot-space capabilities. Init copies
+  current to good on readiness only when the supervisor selected current
+  automatically for confirmation. The G root's exit ends init, so the
+  existing attempt and fallback policy applies. Packaged systems retain
+  their own init's role parser and service wiring.
+
 - **C programs are leaves.** `make` writes an entry of kind
   `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
@@ -979,6 +967,40 @@ sequenceDiagram
   function when the program is ported.
 
 ## 9) The binary cache, boot and the way back
+
+For a local G system, `garden stage <source-hash>` asks the trusted source
+cell to walk that immutable closure and check its root. The result names
+the executable code hash for the existing toolchain-specific build cache.
+Its authenticated metadata supplies the supervisor requirement. This slice
+accepts the supervisor in the local build manifest. Init follows the checked
+build edges, verifies each binary and program trailer, and commits the build identities
+to trial. Each published program must fit 1 MiB. The root entry must run
+without external namespace bindings. Ordinary code-hash starts and catalog
+lookups also check a declared supervisor against the running one. Staging
+checks that the image's public asset catalog covers each program's blob manifest. Each later boot uses that catalog, the
+slot and the local byte cache.
+[Local boot recipe](running.md#boot-a-local-g-system)
+
+```mermaid
+sequenceDiagram
+  participant D as Developer
+  participant I as C init
+  participant S as Source and local SDK
+  participant B as Boot space
+  participant G as G root
+  D->>I: Stage source hash
+  I->>S: Verify source closure and supervisor declaration
+  S-->>I: Root code hash
+  I->>S: Build uncached programs from this closure
+  S-->>I: Checked builds with supervisor requirement and program edges
+  I->>B: Commit checked identities and bootstrap binaries to trial
+  D->>B: Select by hash or activate current
+  B->>I: Supervisor boots the selected slot
+  I->>G: Start root with readiness endpoint
+  G->>G: Spawn chosen child with channel grant and check reply
+  G-->>I: Ready
+  I->>B: Confirm an automatic boot from current
+```
 
 - **The cache is init's default store**, a plain map, not a tree, so
   the replicator leaves it alone, and a private Space of that store for
@@ -1034,8 +1056,9 @@ sequenceDiagram
 - **The boot space** is a raw space of three blocks whose id `sv`
   derives as it derives a heap's. Each block is a slot: the root's
   hash, the required `sv`'s hash and binary, init's binary and its
-  SHA-256, init's line of words while the root is a pair (section 8),
-  and a count of attempts. The slots are **current**, **good** and
+  SHA-256, and a count of attempts. A packaged slot carries its role
+  line. A source slot carries its checked program list and build binding.
+  The slots are **current**, **good** and
   **trial**. `sv` reads the space with the store code it has, checks
   every length in it as it checks anything a cell wrote, and parses no
   key-value page. Init writes it, through a capability `sv` gives init
@@ -1043,7 +1066,7 @@ sequenceDiagram
   as PID 1, so no cell may open the boot space by its id. The slot's
   bytes are docs/store.md's, "The boot space".
 - **Boot.** With no binary on its line `sv` boots the boot space. While
-  current's root is not the one good holds, it adds one to current's
+  good has yet to confirm the build in current, it adds one to current's
   attempts and commits; if the count was already 2 it boots good
   instead and says so, or current still when good holds no root, since
   the count only chooses between the two. A current that was declared
@@ -1062,7 +1085,8 @@ sequenceDiagram
   root, or the slot was chosen by `system=`, `sv` says which root ended
   and powers off. In a test run init's end ends the
   run, as the last cell's does today.
-- **Good** is declared from outside: `garden activate` waits for the
+- **For a G system**, the root reports readiness on its granted endpoint.
+  For a packaged system, `garden activate` waits for the
   gateway's pong after the restart, sees that the instance came up from
   current, and tells init, which copies current to good and zeroes the
   attempts. Init keeps no timer, so "no fault for a time" is not
@@ -1581,8 +1605,9 @@ Each of these is open to being overruled:
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.
-17. **Init is written in C.** It reads a boot slot's binary and role line.
-    [G4](source_plan.md#g4-the-root-function-in-the-language) tracks the G root function.
+17. **C init bootstraps a local G root** with its readiness channel,
+    or wires the roles of a packaged system. The G root starts its children.
+    [G4](source_plan.md#g4-the-root-function-in-the-language) tracks the desktop conversion.
 18. **A function's own name is in its code hash** while the emitted code
     prints it.
 19. **C programs are `binary` entries**, so that a root's hash covers the

@@ -47,6 +47,7 @@ void boot_self(uint64_t hwcap);
 void boot_root_choose(void);
 /* The slot booted, SYS_BOOT_SLOT_*, or -1 for a test run. */
 int64_t boot_root_slot(void);
+int     boot_root_source(void);
 /* The chosen slot's init binary in a new Memory object, READ for whoever
  * gets it: the object, its bytes at *size. */
 uint32_t boot_root_init(uint64_t* size);
@@ -57,6 +58,7 @@ void boot_root_say(void);
  * when the slot was chosen. With no root in good a restart would reach
  * nothing else. */
 int boot_root_restarts(void);
+int boot_root_promote(void);
 /* Check a role prefix on a word boundary before granting the selected root
  * its GPU ring or UDP port. Init parses and validates the whole line. */
 int boot_root_role(const char* word, uint32_t len);

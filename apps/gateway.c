@@ -471,7 +471,8 @@ static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_r
                 fail("a reply from init that is not cell/init.h's");
             }
             memcpy(r, e->payload, sizeof *r);
-            int lists = q->kind == INIT_BINARIES || q->kind == INIT_ROOTS || q->kind == INIT_STAGE;
+            int lists = q->kind == INIT_BINARIES || q->kind == INIT_ROOTS || q->kind == INIT_STAGE
+                     || q->kind == INIT_STAGE_SOURCE;
             if (e->ncaps == 1 && lists && listing == NULL) {
                 adopt_listing((int64_t)e->caps[0]);
             } else if (e->ncaps == 1 && cell_cap_drop((int64_t)e->caps[0]) != 0) {
@@ -977,6 +978,12 @@ static void boot_ask(const struct agent_header* h, const uint8_t* payload) {
     struct init_request q;
     struct init_reply   r;
     memset(&q, 0, sizeof q);
+    if (h->type == AGENT_STAGE_SOURCE) {
+        q.kind = INIT_STAGE_SOURCE;
+        memcpy(q.hash, payload, sizeof q.hash);
+        done(h->type, roots_send(ask_init(&q, 0, &r), 1));
+        return;
+    }
     if (h->type == AGENT_STAGE) {
         struct agent_stage a;
         memcpy(&a, payload, sizeof a);
@@ -1000,7 +1007,21 @@ static void boot_ask(const struct agent_header* h, const uint8_t* payload) {
                ? INIT_GOOD
                : INIT_ROOTS;
     if (h->type == AGENT_ACTIVATE) {
+        /* The host received the commit reply. Init checks the pending activation. */
+        if (!h->size) {
+            q.kind = INIT_HALT;
+            q.flags = SYS_HALT_RESTART;
+            done(h->type, ask_init(&q, 0, &r)); /* only a refusal returns */
+            return;
+        }
         memcpy(q.hash, payload, sizeof q.hash);
+        if (h->size > sizeof q.hash) {
+            memcpy(&q.flags, payload + sizeof q.hash, sizeof q.flags);
+            if (q.flags != INIT_ACTIVATE_ACK) {
+                done(h->type, SYS_E_INVALID);
+                return;
+            }
+        }
     }
     int64_t result = ask_init(&q, 0, &r);
     done(h->type, h->type == AGENT_ROOTS ? roots_send(result, 0) : result);
@@ -1062,18 +1083,21 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
             : 0;
     int ok = 0;
     switch (h->type) {
-        case AGENT_PUSH:     ok = h->size > sizeof(struct agent_push); break;
+        case AGENT_PUSH:         ok = h->size > sizeof(struct agent_push); break;
         case AGENT_START:
-        case AGENT_PIN:      ok = h->size == want; break;
-        case AGENT_RETIRE:   ok = h->size != 0 && h->size < SYS_BOOT_PATH_MAX; break;
-        case AGENT_UNPIN:    ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
+        case AGENT_PIN:          ok = h->size == want; break;
+        case AGENT_RETIRE:       ok = h->size != 0 && h->size < SYS_BOOT_PATH_MAX; break;
+        case AGENT_UNPIN:        ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
         case AGENT_BINARIES:
         case AGENT_COLLECT:
         case AGENT_GOOD:
-        case AGENT_ROOTS:    ok = h->size == 0; break;
-        case AGENT_STAGE:    ok = h->size == sizeof(struct agent_stage); break;
-        case AGENT_ACTIVATE: ok = h->size == SHA256_SIZE; break;
-        default:             return 0;
+        case AGENT_ROOTS:        ok = h->size == 0; break;
+        case AGENT_STAGE:        ok = h->size == sizeof(struct agent_stage); break;
+        case AGENT_STAGE_SOURCE: ok = h->size == SHA256_SIZE; break;
+        case AGENT_ACTIVATE:
+            ok = !h->size || h->size == SHA256_SIZE || h->size == SHA256_SIZE + sizeof(uint32_t);
+            break;
+        default: return 0;
     }
     if (!ok) {
         error(h, AGENT_E_SIZE);
@@ -1086,7 +1110,8 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
         binaries();
     } else if (h->type == AGENT_COLLECT) {
         done(AGENT_COLLECT, ask(INIT_COLLECT, 0, 0));
-    } else if (h->type >= AGENT_STAGE && h->type <= AGENT_ROOTS) {
+    } else if ((h->type >= AGENT_STAGE && h->type <= AGENT_ROOTS) || h->type == AGENT_STAGE_SOURCE)
+    {
         boot_ask(h, payload);
     } else {
         cache_ask(h, payload);
