@@ -425,8 +425,8 @@ void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
  * each, of their RAM past each one's first SYS_RAM_START_LEAST blocks, of
  * the Memory objects they made, of their capability tables past the first
  * step of each, of stack aliases and of what sv keeps for their objects,
- * together (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). An
- * eighth of what the machine held at startup, set then (sv/main.c,
+ * together (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). A
+ * half of what the machine held at startup, set then (sv/main.c,
  * cells_limit_set). */
 extern uint32_t cell_ram_share;
 /* Whether a start of a binary of that many blocks of RAM fits the share,

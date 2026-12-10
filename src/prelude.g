@@ -197,12 +197,6 @@ fn exit code int
 -- Duration to one for a deadline. It does not say the date: walltime does.
 fn monotime -> MonoTime
 
--- Suspends this coroutine for d: the cell's others run meanwhile, and the
--- cell waits when none can. It wakes no sooner, and later by as long as the
--- cell is busy and the host takes to wake it. One deadline beside channels
--- is a select's until case, and many are std.timer's.
-fn sleep d Duration = select { until (monotime () + d) => { } }
-
 -- The wall clock from the supervisor, in nanoseconds since 1970 UTC. It can
 -- step when the host's clock is set.
 fn walltime -> int

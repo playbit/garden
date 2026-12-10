@@ -293,7 +293,7 @@ struct agent_start {
     uint32_t ram_mib;              /* its slot's share of memory in MiB, for the cell and */
                                    /* the cells spawned under it, their RAM, their Memory */
                                    /* objects and their capability tables; 0 for the */
-                                   /* default, an eighth of the machine (cell/sys.h, */
+                                   /* default, a half of the machine (cell/sys.h, */
                                    /* struct sys_cell_spawn) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */

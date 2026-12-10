@@ -978,7 +978,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * names, .bss and the pool's first 512 KiB (cell/sys.h, SYS_BINARY_RAM),
  * and each block of its data stacks' pool after that at its first touch
  * (sv/cell.c, ram_access). Both are charged to its slot's share,
- * cell_ram_share blocks, an eighth of what the machine held at startup.
+ * cell_ram_share blocks, a half of what the machine held at startup.
  * A start that the share or the room does not hold is SYS_E_FULL; a block
  * is refused to the cell, which ends with its stack's line and its fault
  * record, and the run goes on. What a cell touches of its first
@@ -1119,9 +1119,9 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
 
 /* The limit, once, before any cell: cells=<n>, or the machine's; and the
  * line that says it, with what the machine's memory holds now, before any
- * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
+ * cell: "sv: cells: the machine's memory holds about 1769 more at 1 MiB a
  * cell; at most 131072 at once, every index there is; a slot's share of
- * memory 220 MiB, for its cells, their RAM past the first 2 MiB and their
+ * memory 884 MiB, for its cells, their RAM past the first 2 MiB and their
  * objects". About:
  * the number
  * is the room there is now over SV_CELL_RAM, what a start asks for, and
@@ -1150,12 +1150,15 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     cell_ram_check();
     /* A slot's share of memory, its cells, their RAM past their first
      * blocks and their objects (sv/cap.h, share_held; sv/cell.h,
-     * cell_ram_share): an eighth of what
-     * the machine holds now, before any cell, so that one program whose
-     * RAM runs away, or that makes objects or cells without end, leaves
-     * the rest to the cells beside it. */
+     * cell_ram_share): a half of what the machine holds now, before any
+     * cell, so that a program may hold most of a GiB on a machine of
+     * 2 GiB with no start that names a share, and one whose RAM runs
+     * away, or that makes objects or cells without end, leaves the other
+     * half to the cells beside it, less what the block pool holds, which
+     * keeps up to a half of the machine too (sv/space.c, space_init). Two
+     * that run away at once, or one beside a full pool, take all of it. */
     uint64_t room = room_now();
-    cell_ram_share = (uint32_t)(room / 8 / SYS_BLOCK_SIZE);
+    cell_ram_share = (uint32_t)(room / 2 / SYS_BLOCK_SIZE);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
     print_u64(SV_STDERR, room / SV_CELL_RAM);
     print_str(SV_STDERR, " more at ");
