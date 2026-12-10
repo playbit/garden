@@ -12,13 +12,14 @@ tail. [Guest recipe](../running.md#first-touch-public-blob-paging)
 Two runs on fresh stores. Each cold sample includes the HTTP/3 request,
 verification, durable commit, grant and mapping. Each cached sample boots a
 new instance on that store with the provider disconnected and includes a
-fresh grant and mapping. The G reader samples its monotonic clock immediately before and after the
-ordinary load, then checks and prints the byte. The two values in each column follow run order.
+fresh grant and mapping. The G reader samples its monotonic clock immediately
+before and after the ordinary load, then checks and prints the byte. Each
+column gives the two samples in run order.
 
 | Byte offset | Cold | Reboot-cached |
 |---:|---:|---:|
-| 2,097,152, first byte of chunk 1 | 2,150.09 / 2,435.65 ms | 2.789 / 3.865 ms |
-| 8,388,704, last byte of the 97-byte tail | 21.086 / 22.240 ms | 0.559 / 0.567 ms |
+| 2,097,152, first byte of chunk 1 | 1,484.16 / 1,553.83 ms | 2.221 / 2.565 ms |
+| 8,388,704, last byte of the 97-byte tail | 18.640 / 19.748 ms | 0.157 / 0.216 ms |
 
 The first load at offset 7 also fetches the manifest. The fixture holds that
 response to prove launch order, so its elapsed time depends on the host
@@ -35,8 +36,8 @@ million synchronous and one million batched operations.
 
 | Build | Sync ns / round trip | Median | Batched ns / op | Median |
 |---|---|---:|---|---:|
-| Main | 1,430 / 1,358 / 1,331 | 1,358 | 7 / 7 / 7 | 7 |
-| Pager | 1,427 / 1,327 / 1,502 | 1,427 | 8 / 6 / 8 | 8 |
+| Main | 1,126 / 1,146 / 1,159 | 1,146 | 5 / 5 / 5 | 5 |
+| Pager | 1,142 / 1,155 / 1,142 | 1,142 | 5 / 5 / 6 | 5 |
 
 The sync ranges overlap. These are Mac guest measurements. There is no
 Raspberry Pi sample for this change.

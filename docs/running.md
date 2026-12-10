@@ -395,11 +395,12 @@ python3 tests/blob-paging.py --host "$(ipconfig getifaddr en0)"
 The fixture boots four headless Gardens in turn on one disposable store.
 It builds ordinary G readers containing two independently generated range
 IDs. The origin holds the first manifest while the guest prints its length.
-It later holds chunk 2 while two readers park, an unrelated ping completes
+It later holds chunk 2 while two readers park, a cached reader finishes, an unrelated ping completes
 1,000 round trips, and the stopped waiter's slot starts a different reader.
 Only then does the fixture release the chunk. It checks byte values, GET
 keys and body lengths, records cold and reboot-cached load costs, and checks
-the guest fault records for an offline miss and a corrupt shared response.
+the guest fault records for an offline miss, a corrupt shared response and a
+damaged disk block. A paused waiter checks expiry when a late grant is queued.
 
 ### Install a program with blob constants offline
 

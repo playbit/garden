@@ -6059,8 +6059,9 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     struct sys_program_identity identity = { .key = *key };
     memcpy(identity.binary, obj->hash, 32);
     uint64_t size = obj->size;
-    int64_t  assets = binary_assets(frozen, size, 0, true);
-    int64_t  slot =
+    /* The named catalog retains its grants through filesystem restarts. */
+    int64_t assets = binary_assets(frozen, size, 0, false);
+    int64_t slot =
         assets < 0
             ? assets
             : hcall(

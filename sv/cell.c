@@ -3189,15 +3189,16 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
  * (op_leaving), which a doorbell serves and a fault's call does not. */
 static bool fault_op(struct cell* c, const struct sys_slot* s) {
     switch (s->op) {
-        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_OPEN:    return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_PREPARE: return s->b == SYS_RIGHT_READ;
         case SYS_OP_SPACE_MAP:
         case SYS_OP_SPACE_GROW:
         case SYS_OP_WRITE:
         case SYS_OP_PANIC:
         case SYS_OP_STACK_MAP:
-        case SYS_OP_STACK_UNMAP: return true;
-        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
-        default:                 return false;
+        case SYS_OP_STACK_UNMAP:   return true;
+        case SYS_OP_CAP_DROP:      return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                   return false;
     }
 }
 

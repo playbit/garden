@@ -90,7 +90,7 @@ what they do.
 | 11 | `SPACE_CREATE` | owner Space, WRITE | a new space, born at the first `COMMIT` that names it | [Operations](m2.md#5-operations) |
 | 12 | `SPACE_OPEN` | owner Space; init's Instance WRITE by label; none for the replicator | a handle to an existing space by id or label | [Operations](m2.md#5-operations) |
 | 13 | `SPACE_MAP` | Space | maps blocks live, or read-only at the committed revision | [Operations](m2.md#5-operations) |
-| 37 | `SPACE_PREPARE` | a live writable window | makes a block writable now, so a later store into it cannot fault | [Operations](m2.md#5-operations) |
+| 37 | `SPACE_PREPARE` | a mapped window, writable for a write | prepares its block for a write or read and returns any fill error | [Operations](m2.md#5-operations) |
 | 14 | `SPACE_GROW` | Space, WRITE | adds blocks | [Operations](m2.md#5-operations) |
 | 36 | `SPACE_DISCARD` | Space, WRITE | zeroes block ranges until the next commit | [Writing](store.md#writing) |
 | 31 | `SPACE_UNMAP` | Space | removes its windows, keeps the handle | [Operations](m2.md#5-operations) |

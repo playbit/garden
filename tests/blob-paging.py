@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import importlib.util
+import mmap
 import os
 from pathlib import Path
 import re
@@ -90,9 +91,10 @@ def exercise(host, tmp, public, publication, port, name):
     offsets = [7, CHUNK - 1, CHUNK, 4 * CHUNK + 96]
     readers = {}
     for prog, indexes in [("edges", offsets), ("together", [2 * CHUNK + 3]),
-                          ("missing", [3 * CHUNK + 5])]:
+                          ("cachedread", [CHUNK]), ("missing", [3 * CHUNK + 5])]:
         readers[prog] = program(tree, tmp, prog, ident, indexes, parts)
-    for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3])]:
+    for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3]),
+                          ("late", [3 * CHUNK + 8])]:
         readers[prog] = program(tree, tmp, prog, otherid, indexes, other)
 
     observed = tmp / "read-log"
@@ -185,6 +187,8 @@ def exercise(host, tmp, public, publication, port, name):
         parked(first, "cancel")
         wait("together started", 2)
         parked(survivor, "survivor")
+        start("cachedread", "resident")
+        wait("cachedread complete")
         ping()
         cli("stop", "-w", "5", first)
         replacement = start("replacement", "different")
@@ -192,7 +196,7 @@ def exercise(host, tmp, public, publication, port, name):
         parked(replacement, "different")
         assert arrivals.read_text().splitlines().count(f"/objects/{keys[2]}") == 1
         assert (tmp / "hold-done").read_text() != keys[2]
-        print(f"held chunk 2; both readers parked; ping replied; stopped {first}; "
+        print(f"held chunk 2; both readers parked; cached reader finished; ping replied; stopped {first}; "
               f"replacement in {replacement} parked on a different ID; releasing", flush=True)
         release()
         wait("together complete")
@@ -202,6 +206,26 @@ def exercise(host, tmp, public, publication, port, name):
         for line in console.read_text().splitlines():
             if "edges byte" in line:
                 print("online", line)
+        # The second waiter reaches its deadline after the first one. Resume
+        # the paused reader only after the worker has sent its late answer.
+        hold(otherkeys[3])
+        paused = start("late", "paused")
+        held(otherkeys[3])
+        parked(paused, "paused")
+        cli("pause", paused)
+        expired = start("late", "deadline")
+        parked(expired, "deadline")
+        ap.wait_log(name, f"sv: cell {expired}: fault: data abort".encode(), seconds=45)
+        assert (tmp / "hold-done").read_text() != otherkeys[3]
+        release()
+        start("late", "healthy")
+        wait("late complete")
+        cli("resume", paused)
+        wait(f"sv: cell {paused}: fault: data abort")
+        otherhex = hashlib.sha256((public / otherid).read_bytes()).hexdigest()
+        wait(f"remote blob {otherhex} offset {3 * CHUNK + 8} Unavailable", 2)
+        assert console.read_text().count("late complete") == 1
+        traffic([otherkeys[3]])
     with garden(False):
         before = ap.count_log(name, b"edges complete")
         start("edges", "cached")
@@ -231,12 +255,26 @@ def exercise(host, tmp, public, publication, port, name):
         assert "missing complete" not in console.read_text()
         traffic([keys[3]])
         ping()
+    # The worker granted a cache Space before sv checked the stored block.
+    # Alter just this known payload on the stopped fixture's disposable disk.
+    marker = parts[0][:64]
+    with (tmp / "disk").open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as image:
+        pos = image.find(marker)
+        assert pos >= 0
+        while pos >= 0:
+            image[pos] ^= 1
+            pos = image.find(marker, pos + len(marker))
     with garden(False):
         count = ap.count_log(name, f"{failing} Unavailable".encode())
         slot = start("missing", "unverified")
         wait(f"{failing} Unavailable", count + 1)
         wait(f"sv: cell {slot}: fault: data abort")
         assert "missing complete" not in console.read_text()
+        damaged = start("edges", "diskfault")
+        wait(f"remote blob {raw_id} offset 7 Damaged")
+        wait(f"sv: cell {damaged}: fault: data abort")
+        assert "edges byte 7 " not in console.read_text()
+        ping()
         traffic([])
 
 

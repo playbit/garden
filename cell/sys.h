@@ -1039,9 +1039,10 @@
 #define SYS_OP_RANDOM  33
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 
-/* Prepare the live writable window at the block-aligned VA in a. A
- * successful call holds the block dirty under the caller's normal quota
- * until commit or last close; FULL or IO is recoverable without a fault. */
+/* Prepare the mapped window at the block-aligned VA in a, c..f = 0.
+ * With b = 0 make it writable and hold the dirty block under the caller's
+ * quota until commit or last close. With b = READ, load it for a read,
+ * also from the fault slot. Both return FULL or IO on a failed fill. */
 #define SYS_OP_SPACE_PREPARE 37
 
 /* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length

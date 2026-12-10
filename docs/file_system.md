@@ -749,20 +749,24 @@ sequenceDiagram
 
 A fault requests one aligned 2 MiB chunk, including the short final chunk.
 The supervisor selects the endpoint from the running executable's own
-table. Only the filesystem knows its bound ID. The service checks the
+table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
 Each nonempty pager takes one of the eight ordinary filesystem session
 leases until the last table reference closes its SEND endpoint. The
 filesystem, its AP, QUIC and vault boot roles use local assets. G4 staged
-system roots continue to admit only image-catalog assets.
+system roots continue to admit only image-catalog assets. The permanent named
+program catalog requires complete local grants that survive service restarts.
 
-The filesystem shares one transfer and its result among pending faults
-for the same ID and chunk, with room for 64 waiters. Every fault owns a
+The session serves verified cache hits directly, including while a transfer
+worker awaits an unrelated origin. The filesystem shares one transfer and
+its result among pending faults for the same ID and chunk, with room for
+64 waiters. Every fault owns a
 fresh reply channel. The privileged binder pays for it while either end
 lives. The supervisor parks only that cell, releases its lock and waits up
-to 30 seconds. Cell exit or timeout closes the receive end. A late grant
-is dropped even if another reader occupies the old slot. A surviving
+to 30 seconds. Exit closes the receive end. At expiry the reader releases
+any queued grant and faults. A paused reader makes this check on resume.
+A late grant is dropped even if another reader occupies the old slot. A surviving
 reader pays for its received Space until the runtime closes it. The runtime
 keeps at most 64 extent mappings across its local and remote blobs.
 Closing a mapping releases its handle. Verified range records persist

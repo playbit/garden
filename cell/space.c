@@ -460,12 +460,14 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     if (extent_count == CELL_EXTENTS_OPEN_MAX) {
         extent_close_oldest();
     }
-    int64_t h = r->range_id
-                  ? hcall(SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
-                  : cell_space_open(r->owner, r->ids + 2 * index);
-    while (!r->range_id && h == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+    int64_t h;
+    for (;;) { /* Bound: CELL_EXTENTS_OPEN_MAX. Keep two neighbors for a split load. */
+        h = r->range_id
+              ? hcall(SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
+              : cell_space_open(r->owner, r->ids + 2 * index);
+        if (h != SYS_E_FULL || extent_count <= 1)
+            break;
         extent_close_oldest();
-        h = cell_space_open(r->owner, r->ids + 2 * index);
     }
     if (h < 0) {
         return h;
@@ -573,11 +575,14 @@ int64_t cell_extent_fault(uint64_t far, uint32_t write) {
         }
         /* Linux arm64 UAPI asm/sigcontext.h: sigreturn restores the saved
          * PC. Retry only after sv has installed the verified read mapping. */
-        if (task_page_fault(far, write))
-            return 0;
-        if (r->range_id)
-            page_refused(r, offset, SYS_E_IO);
-        return 1;
+        if (r->range_id) {
+            int64_t loaded = hcall(
+                SYS_OP_SPACE_PREPARE, far & ~(SYS_BLOCK_SIZE - 1), SYS_RIGHT_READ, 0, 0, 0, 0);
+            if (loaded < 0)
+                page_refused(r, offset, loaded);
+            return loaded < 0;
+        }
+        break;
     }
     return !task_page_fault(far, write);
 }

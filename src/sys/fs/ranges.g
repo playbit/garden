@@ -150,12 +150,20 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider, 
 }
 
 fn verified manifest std.fs.Digest, size int, pos int, provider ref shared.Provider, base ref buffer 1024 byte -> std.fs.Status, std.fs.Digest, int = {
-  let i = pos / CHUNK
-  var digest = arr 32 byte
-  let entry = archive.readexact (key manifest) (32 * i) digest (32 * count size)
-  if entry != std.fs.Ok then return entry, digest, 0
-  let left = size - i * CHUNK
-  let extent = if left < CHUNK then left else CHUNK
+  let found, digest, extent = entry manifest size pos
+  if found != std.fs.Ok then return found, digest, 0
   let got = ensure digest extent provider base
   status got, key digest, extent
+}
+
+-- Both a cache hit and a fetch select the digest from the verified manifest.
+fn entry manifest std.fs.Digest, size int, pos int -> std.fs.Status, std.fs.Digest, int = {
+  let i = pos / CHUNK
+  var digest = arr 32 byte
+  let n = recordread (key manifest) (32 * i) digest
+  if n == -66 then return std.fs.Missing, digest, 0
+  if n < 0 then return status (blobs.failure n), digest, 0
+  if n != 32 * count size then return std.fs.Damaged, digest, 0
+  let left = size - i * CHUNK
+  std.fs.Ok, digest, if left < CHUNK then left else CHUNK
 }

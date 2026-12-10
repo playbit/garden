@@ -290,10 +290,14 @@ fn pages port ref std.fs.Attach, requests rchan std.fs.Page, client ref Client, 
   }
   let admitted = meta.status == fs.Ok
   let size = load int meta.info.descriptor 8
+  let manifest = try decode fs.Digest meta.info.descriptor[32..64]
   if !send port.tx meta || !admitted then return 0
   for var page in requests {
     if page.offset >= 0 && page.offset < size && page.offset % ranges.CHUNK == 0 then {
-      queuepage port.blob page.offset (clone page.reply) client
+      let found, digest, extent = ranges.entry manifest size page.offset
+      var cached = fs.PageReply { status = found }
+      if found == fs.Ok then cached = grantpage (ranges.key digest) extent
+      if cached.status == fs.Missing then queuepage port.blob page.offset (clone page.reply) client else answerpage (clone page.reply) cached
     } else {
       answerpage (clone page.reply) { status = fs.Invalid }
     }
@@ -339,15 +343,21 @@ fn finishpage id std.fs.Digest, offset int, found ref std.fs.Reply = {
     if !w.active || w.offset != offset || !blobs.same w.id id then continue
     if let reply = w.reply then {
       var answer = std.fs.PageReply { status = found.status }
-      if found.status == std.fs.Ok then {
-        let n, space = recordgrant found.info.blob
-        if n == found.count then answer.space = space else answer.status = if n < 0 then status (blobs.failure n) else std.fs.Damaged
-      }
+      if found.status == std.fs.Ok then answer = grantpage found.info.blob found.count
       w.active = false
       w.reply = None
       answerpage reply answer
     }
   }
+}
+
+fn grantpage k std.fs.Digest, extent int -> std.fs.PageReply = {
+  use std.fs
+  let n, space = recordgrant k
+  if n == -66 then return fs.PageReply { status = fs.Missing }
+  if n < 0 then return fs.PageReply { status = status (blobs.failure n) }
+  if n != extent then return fs.PageReply { status = fs.Damaged }
+  fs.PageReply { space = space }
 }
 
 -- The fault owns a fresh depth-one reply. A closed or full endpoint takes

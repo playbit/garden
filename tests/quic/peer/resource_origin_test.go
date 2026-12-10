@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -138,7 +139,13 @@ func TestResourceOrigin(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	server := http3.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}, Handler: http.HandlerFunc(handle)}
+	// The fixture owns release of a held body, including across a guest
+	// fault deadline. Keep the QUIC idle timer from ending that wait.
+	server := http3.Server{
+		TLSConfig:  &tls.Config{Certificates: []tls.Certificate{cert}},
+		QUICConfig: &quic.Config{KeepAlivePeriod: 2 * time.Second},
+		Handler:    http.HandlerFunc(handle),
+	}
 	fmt.Println(listener.LocalAddr())
 	t.Fatal(server.Serve(listener))
 }
