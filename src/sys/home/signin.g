@@ -148,15 +148,20 @@ fn kept packet str = {
     if resetting then {
       resetting = false
       slot = 1
-      if reply.status == vault.Ok then deposit () else if reply.status == vault.Full then {
-        pending = false
-        error = ResetPending
-      } else if reply.status == vault.Locked then {
-        wipe ()
-        pending = false
-        error = Unkept
-        wish = 2
-      } else unavailable ()
+      match reply.status {
+        vault.Ok => deposit ()
+        vault.Full => {
+          pending = false
+          error = ResetPending
+        }
+        vault.Locked => {
+          wipe ()
+          pending = false
+          error = Unkept
+          wish = 2
+        }
+        _ => unavailable ()
+      }
     } else if reply.status == vault.Full then {
       depositing = false
       pending = false
@@ -215,17 +220,22 @@ fn reply packet str = {
     if serial != 0 then close ()
     ui.again ()
   } else if dialog && pending && serial == generation then {
-    if packet[0] == account.OFFER then {
-      committing = true
-      request account.CONFIRM ""
-    } else if packet[0] == account.REFUSED then {
-      pending = false
-      error = Refused
-      wish = 2
-    } else if packet[0] == account.INCOMPATIBLE then {
-      pending = false
-      error = Incompatible
-    } else unavailable ()
+    match packet[0] {
+      account.OFFER => {
+        committing = true
+        request account.CONFIRM ""
+      }
+      account.REFUSED => {
+        pending = false
+        error = Refused
+        wish = 2
+      }
+      account.INCOMPATIBLE => {
+        pending = false
+        error = Incompatible
+      }
+      _ => unavailable ()
+    }
     ui.again ()
   }
 }

@@ -144,7 +144,13 @@ fn refused m str = if let e = std.gateway.fault m then {
   exit 1
 }
 
-fn state s std.gateway.CellState -> str = if s == std.gateway.Runnable then "runnable" else if s == std.gateway.Waiting then "waiting" else if s == std.gateway.Paused then "paused" else if s == std.gateway.Exited then "done" else "free"
+fn state s std.gateway.CellState -> str = match s {
+  std.gateway.Runnable => "runnable"
+  std.gateway.Waiting => "waiting"
+  std.gateway.Paused => "paused"
+  std.gateway.Exited => "done"
+  _ => "free"
+}
 
 fn fail what str = {
   print "reach: FAILED: " what "\n"

@@ -222,7 +222,13 @@ fn clamp v f32, lo f32, hi f32 -> f32 = if v < lo then lo else if v > hi then hi
 fn sine h int -> f32 = {
   let q = h % 8
   let i = if q > 4 then 8 - q else q
-  let value = if i == 0 then f32 0 else if i == 1 then 0.38268343 else if i == 2 then 0.70710678 else if i == 3 then 0.92387953 else 1
+  let value = match i {
+    0 => f32 0
+    1 => 0.38268343
+    2 => 0.70710678
+    3 => 0.92387953
+    _ => 1
+  }
   if h % 16 >= 8 then -value else value
 }
 

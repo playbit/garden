@@ -470,7 +470,17 @@ fn capability c std.gateway.Cap = {
 }
 
 -- An object's kind in a word (cell/sys.h, SYS_OBJ_*).
-fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "Instance" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
+fn objectkind k u32 -> str = match k {
+  1 => "Memory"
+  2 => "Channel"
+  3 => "Space"
+  4 => "Display"
+  5 => "Input"
+  6 => "Instance"
+  7 => "Cell"
+  8 => "virt clipboard"
+  _ => "?"
+}
 
 -- Rights in words (cell/sys.h, SYS_RIGHT_*): "Read + Write".
 fn rights t ref buffer 64 byte, r u32 = {

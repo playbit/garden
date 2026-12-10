@@ -45,7 +45,13 @@ fn main = {
           scene.tail = int (try decode scene.Frame m).tail
           break
         }
-        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgInfo then resized bytes (try decode scene.Info m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
+        match kind {
+          scene.MsgPointer => pointer bytes (try decode scene.Pointer m)
+          scene.MsgKey => key (try decode scene.Key m)
+          scene.MsgInfo => resized bytes (try decode scene.Info m)
+          scene.MsgRefused => panic "clicker: FAILED: the compositor refused something\n"
+          _ => { }
+        }
       }
     }
   }
@@ -207,7 +213,15 @@ fn digits t ref buffer 64 byte, v int = {
 
 -- The words printed for a pointer message's kind and a key's value.
 
-fn what w std.scene.PointerAction -> str = if w == std.scene.PointerEnter then "enter" else if w == std.scene.PointerLeave then "leave" else if w == std.scene.PointerMove then "move" else if w == std.scene.PointerDown then "down" else if w == std.scene.PointerUp then "up" else if w == std.scene.PointerWheel then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n"
+fn what w std.scene.PointerAction -> str = match w {
+  std.scene.PointerEnter => "enter"
+  std.scene.PointerLeave => "leave"
+  std.scene.PointerMove => "move"
+  std.scene.PointerDown => "down"
+  std.scene.PointerUp => "up"
+  std.scene.PointerWheel => "wheel"
+}
+
 fn keyword v std.scene.KeyAction -> str = if v == std.scene.KeyDown then " down" else if v == std.scene.KeyUp then " up" else " repeat"
 
 -- The font's name, once std.scene.sendfont has sent it: what a text node names.

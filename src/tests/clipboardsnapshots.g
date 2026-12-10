@@ -72,14 +72,19 @@ fn replacefull bus ref Bus, host ref std.clipboard.Link, client ref std.clipboar
   for _ in 0..4 {
     let packet = try recv host.inbox
     let h = clipboard.header packet
-    if h.op == clipboard.BEGIN then stage = h else if h.op == clipboard.RELEASE then {
-      assert h.offer == 117 && !released
-      released = true
-    } else if h.op == clipboard.IMPORT then {
-      assert released && load u64 packet clipboard.HEADER == ticket
-      forwarded = h
-    } else {
-      assert h.op == clipboard.PUBLISH && stage.request == h.request && stage.offer == h.offer && forwarded.request != 0
+    match h.op {
+      clipboard.BEGIN => stage = h
+      clipboard.RELEASE => {
+        assert h.offer == 117 && !released
+        released = true
+      }
+      clipboard.IMPORT => {
+        assert released && load u64 packet clipboard.HEADER == ticket
+        forwarded = h
+      }
+      _ => {
+        assert h.op == clipboard.PUBLISH && stage.request == h.request && stage.offer == h.offer && forwarded.request != 0
+      }
     }
   }
   ids[7] = complete bus client forwarded paste.request 118

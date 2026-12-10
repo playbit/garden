@@ -249,100 +249,133 @@ fn run shaded bool, order u32 = {
 const STEPS int = 27
 
 -- The display's tick of frame step, and its pixels a unit.
-fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step == 21 then 85 else if step == 22 then 84 else if step == 23 then 90 else if step == 24 then 100 else if step > 24 then 131 else if step >= 16 && step < 20 then 35 else 20
+fn tick step int -> u64 = match step {
+  2 | 6 => 52
+  3 => 4
+  4 => 84
+  14 => 10
+  19 => 24
+  21 => 85
+  22 => 84
+  23 => 90
+  24 => 100
+  _ => if step > 24 then 131 else if step >= 16 && step < 20 then 35 else 20
+}
 
 fn scale step int -> f32 = if step == 14 then 2 else 1
 
 -- The scene of frame step.
 fn before step int = {
   use std.scene.store std.scene
-  if step == 0 then {
-    var n = box 1 0
-    n.paint = scene.ColorPaint
-    n.effect = 0
-    n.source = numbers 0 0 0 0
-    assert put n
-  } else if step == 1 then assert put (box 1 0) else if step == 5 then {
-    assert store.delete 0 1 && put (box 1 0)
-  } else if step == 6 then assert put (box 1 0x80000000) else if step == 7 then {
-    var n = box 1 0
-    n.source = numbers 1 128 0.5 0.5
-    assert put n
-  } else if step == 8 then {
-    var n = box 1 0
-    n.color = 0x00003C003C003C00
-    n.border = 2
-    n.bordercolor = WHITE
-    assert put n
-  } else if step == 9 then {
-    var n = box 1 0
-    n.x = 200
-    assert put n
-  } else if step == 10 then {
-    assert put (box 1 0)
-    var n = box 2 0
-    n.x = 200
-    assert put n
-  } else if step == 11 then {
-    var n = box 2 0
-    n.x = 40
-    n.y = 32
-    assert put n
-  } else if step == 12 then {
-    assert store.delete 0 2 && store.delete 0 1
-    assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY }
-    var n = box 1 0
-    n.parent = 10
-    assert put n
-  } else if step == 13 then {
-    assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-    var n = box 2 0
-    n.parent = 10
-    n.order = 1
-    n.y = 16
-    assert put n
-  } else if step == 14 then {
-    assert store.delete 0 10
-    var n = box 1 0
-    n.x = 4
-    n.y = 4
-    n.w = 32
-    n.h = 8
-    assert put n
-  } else if step == 15 then {
-    var n = box 1 0
-    n.border = 2
-    n.bordercolor = OPAQUE | RED
-    assert put n
-  } else if step == 16 then {
-    assert store.delete 0 1
-    run false 0
-  } else if step == 17 then run true 0 else if step == 18 then {
-    run true 1
-    var n = box 2 0
-    n.order = 2
-    n.y = 0
-    n.h = 4
-    assert put n
-    assert put scene.Node { id = 3, kind = scene.Box, x = 104, y = 4, w = 16, h = 4, color = WHITE }
-    assert put scene.Node { id = 4, kind = scene.Box, order = 3, x = 104, y = 60, w = 16, h = 4, color = WHITE }
-  } else if step == 19 then {
-    assert store.delete 0 4 && store.delete 0 3 && store.delete 0 2 && store.delete 0 1
-    var n = box 1 0
-    n.source = numbers 2 64 (f32 LOW) (f32 HIGH)
-    assert put n
-  } else if step == 20 then {
-    var n = box 1 0
-    n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
-    assert put n
-  } else if step == 23 then {
-    var n = box 1 0
-    n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
-    n.x = 24
-    n.curve = scene.Linear
-    n.duration = 2000
-    assert put n
-  } else if step == 24 then assert put (box 1 0) else if step == 25 then store.setperiod 31250000 else if step == 26 then store.setperiod 15625000
+  match step {
+    0 => {
+      var n = box 1 0
+      n.paint = scene.ColorPaint
+      n.effect = 0
+      n.source = numbers 0 0 0 0
+      assert put n
+    }
+    1 => assert put (box 1 0)
+    5 => { assert store.delete 0 1 && put (box 1 0) }
+    6 => assert put (box 1 0x80000000)
+    7 => {
+      var n = box 1 0
+      n.source = numbers 1 128 0.5 0.5
+      assert put n
+    }
+    8 => {
+      var n = box 1 0
+      n.color = 0x00003C003C003C00
+      n.border = 2
+      n.bordercolor = WHITE
+      assert put n
+    }
+    9 => {
+      var n = box 1 0
+      n.x = 200
+      assert put n
+    }
+    10 => {
+      assert put (box 1 0)
+      var n = box 2 0
+      n.x = 200
+      assert put n
+    }
+    11 => {
+      var n = box 2 0
+      n.x = 40
+      n.y = 32
+      assert put n
+    }
+    12 => {
+      assert store.delete 0 2 && store.delete 0 1
+      assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY }
+      var n = box 1 0
+      n.parent = 10
+      assert put n
+    }
+    13 => {
+      assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+      var n = box 2 0
+      n.parent = 10
+      n.order = 1
+      n.y = 16
+      assert put n
+    }
+    14 => {
+      assert store.delete 0 10
+      var n = box 1 0
+      n.x = 4
+      n.y = 4
+      n.w = 32
+      n.h = 8
+      assert put n
+    }
+    15 => {
+      var n = box 1 0
+      n.border = 2
+      n.bordercolor = OPAQUE | RED
+      assert put n
+    }
+    16 => {
+      assert store.delete 0 1
+      run false 0
+    }
+    17 => run true 0
+    18 => {
+      run true 1
+      var n = box 2 0
+      n.order = 2
+      n.y = 0
+      n.h = 4
+      assert put n
+      assert put scene.Node { id = 3, kind = scene.Box, x = 104, y = 4, w = 16, h = 4, color = WHITE }
+      assert put scene.Node { id = 4, kind = scene.Box, order = 3, x = 104, y = 60, w = 16, h = 4, color = WHITE }
+    }
+    19 => {
+      assert store.delete 0 4 && store.delete 0 3 && store.delete 0 2 && store.delete 0 1
+      var n = box 1 0
+      n.source = numbers 2 64 (f32 LOW) (f32 HIGH)
+      assert put n
+    }
+    20 => {
+      var n = box 1 0
+      n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
+      assert put n
+    }
+    23 => {
+      var n = box 1 0
+      n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
+      n.x = 24
+      n.curve = scene.Linear
+      n.duration = 2000
+      assert put n
+    }
+    24 => assert put (box 1 0)
+    25 => store.setperiod 31250000
+    26 => store.setperiod 15625000
+    _ => { }
+  }
 }
 
 -- What frame step showed. A band's middle is at twice the tick: at 40,
@@ -367,76 +400,98 @@ fn before step int = {
 -- was at every tick.
 fn after step int = {
   use std.scene.store
-  if step == 0 then {
-    assert near (alpha 40 12) 1 && near (alpha 4 12) 0 && store.stillmoving == 0
-    kept = px
-  } else if step == 1 then {
-    let wrong, inked = amiss 0 H 40
-    assert wrong == 0 && inked == 64 * 16
-    assert near (alpha 39 12) 0.98828125 && near (alpha 40 12) 0.98828125 && near (alpha 8 12) 0.26171875 && near (alpha 71 12) 0.26171875
-    assert store.stillmoving == 1
-    mid = px
-  } else if step == 2 then {
-    let wrong, _ = amiss 0 H 104
-    assert wrong == 0 && near (alpha 8 12) LOW && near (alpha 71 12) LOW
-  } else if step == 3 then {
-    let wrong, _ = amiss 0 H 8
-    assert wrong == 0 && near (alpha 8 12) 0.98828125 && near (alpha 40 12) LOW
-  } else if step == 4 || step == 5 then assert asmid () else if step == 6 then {
-    assert asmid ()
-    print "scenefx: a shimmering box was its color's box times the wave at every pixel, with a band at its middle, past it and at its edge, the same pixels a period later, after it was put again and for a seed of a half: frame " (hash ()) "\n"
-  } else if step == 7 then {
-    assert near (alpha 8 12) 0.5 && near (alpha 40 12) 0.5 && store.stillmoving == 0
-  } else if step == 8 then {
-    for x in 10..70 { assert alpha x 12 == 0 }
-    assert near (alpha 8 12) 1 && near (alpha 9 12) 1 && near (alpha 70 12) 1 && near (alpha 71 12) 1 && near (alpha 40 9) 1
-    assert store.stillmoving == 0
-  } else if step == 9 then {
-    assert near (alpha 40 12) 0 && store.stillmoving == 0 && store.effects == 0
-  } else if step == 10 then {
-    assert asmid () && store.stillmoving == 1 && store.effects == 1
-  } else if step == 11 then {
-    assert store.stillmoving == 2 && store.effects == 2 && near (alpha 40 12) 0.98828125 && near (alpha 40 40) 0.98828125 && near (alpha 56 40) 0.61328125 && near (alpha 72 40) LOW
-  } else if step == 12 then {
-    assert near (alpha 40 12) 0 && store.stillmoving == 0
-    print "scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity\n"
-  } else if step == 13 then {
-    assert frame.scopen == 1 && frame.scopes[0].used && store.stillmoving == 2
-    assert near (alpha 40 10) 0.494140625 && near (alpha 8 10) 0.130859375 && near (alpha 40 30) 0.494140625
-  } else if step == 14 then {
-    assert near (alpha 40 12) 0.994140625 && near (alpha 39 12) 0.994140625 && near (alpha 8 12) 0.630859375 && near (alpha 71 12) 0.630859375 && near (alpha 40 7) 0
-  } else if step == 15 then {
-    assert near (alpha 8 8) 1 && near (alpha 9 16) 1 && near (alpha 40 16) 0.98828125 && near (alpha 12 16) 0.35546875
-    print "scenefx: under a group at a half a shimmering box was at half the wave, in the group's picture too, at two pixels a unit the band was at the same unit, and a border was not the wave's\n"
-  } else if step == 16 then {
-    kept = px
-    assert store.stillmoving == 0
-  } else if step == 17 then {
-    let wrong, inked = amiss 0 H 70
-    assert wrong == 0 && inked > 200 && store.stillmoving == 1
-    runink = inked
-  } else if step == 18 then {
-    let wrong, _ = amiss 8 60 70
-    assert wrong == 0 && store.stillmoving == 2 && near (alpha 40 2) 0.30859375 && near (alpha 110 6) 1 && near (alpha 110 62) 1 && near (alpha 110 2) 0
-    print "scenefx: a shimmering run of two glyphs was its color's run times the wave at each of " runink " inked pixels, and so it was between boxes of a color and one that shimmers\n"
-  } else if step == 19 then {
-    assert near (alpha 12 12) 0.9765625 && near (alpha 11 12) 0.9765625 && near (alpha 20 12) 0.6015625 && near (alpha 28 12) LOW && near (alpha 44 12) LOW && near (alpha 68 12) 0.6484375
-    assert store.stillmoving == 1
-    print "scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it\n"
-  } else if step == 20 then {
-    assert near (alpha 39 12) 0.997314453125 && near (alpha 8 12) 0.276123046875 && store.stillmoving == 1
-    mid = px
-    let least = std.fx.pack std.scene.EFFECT_SHIMMER (numbers 0.125 128 (f32 LOW) (f32 HIGH)) 0 7 1.0
-    assert least[0] == 0
-  } else if step == 21 then assert asmid () else if step == 22 then {
-    assert !asmid ()
-    print "scenefx: a wave whose length passes in 64.64 ticks passed in 65: the same pixels 65 ticks on, and others 64 on; one whose length passes in an eighth of a tick passed in one\n"
-  } else if step == 23 then {
-    assert store.stillmoving == 2 && store.effects == 1
-    print "scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve\n"
-  } else if step == 24 then mid = px else if step == 25 then assert asmid () else if step == 26 then {
-    assert !asmid ()
-    print "scenefx: a frame drawn again after its scene's clock went on 31 ticks, of twice the time each, was the pixels it was, and a frame placed then was others\n"
+  match step {
+    0 => {
+      assert near (alpha 40 12) 1 && near (alpha 4 12) 0 && store.stillmoving == 0
+      kept = px
+    }
+    1 => {
+      let wrong, inked = amiss 0 H 40
+      assert wrong == 0 && inked == 64 * 16
+      assert near (alpha 39 12) 0.98828125 && near (alpha 40 12) 0.98828125 && near (alpha 8 12) 0.26171875 && near (alpha 71 12) 0.26171875
+      assert store.stillmoving == 1
+      mid = px
+    }
+    2 => {
+      let wrong, _ = amiss 0 H 104
+      assert wrong == 0 && near (alpha 8 12) LOW && near (alpha 71 12) LOW
+    }
+    3 => {
+      let wrong, _ = amiss 0 H 8
+      assert wrong == 0 && near (alpha 8 12) 0.98828125 && near (alpha 40 12) LOW
+    }
+    4 | 5 => assert asmid ()
+    6 => {
+      assert asmid ()
+      print "scenefx: a shimmering box was its color's box times the wave at every pixel, with a band at its middle, past it and at its edge, the same pixels a period later, after it was put again and for a seed of a half: frame " (hash ()) "\n"
+    }
+    7 => { assert near (alpha 8 12) 0.5 && near (alpha 40 12) 0.5 && store.stillmoving == 0 }
+    8 => {
+      for x in 10..70 { assert alpha x 12 == 0 }
+      assert near (alpha 8 12) 1 && near (alpha 9 12) 1 && near (alpha 70 12) 1 && near (alpha 71 12) 1 && near (alpha 40 9) 1
+      assert store.stillmoving == 0
+    }
+    9 => { assert near (alpha 40 12) 0 && store.stillmoving == 0 && store.effects == 0 }
+    10 => { assert asmid () && store.stillmoving == 1 && store.effects == 1 }
+    11 => {
+      assert store.stillmoving == 2 && store.effects == 2 && near (alpha 40 12) 0.98828125 && near (alpha 40 40) 0.98828125 && near (alpha 56 40) 0.61328125 && near (alpha 72 40) LOW
+    }
+    12 => {
+      assert near (alpha 40 12) 0 && store.stillmoving == 0
+      print "scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity\n"
+    }
+    13 => {
+      assert frame.scopen == 1 && frame.scopes[0].used && store.stillmoving == 2
+      assert near (alpha 40 10) 0.494140625 && near (alpha 8 10) 0.130859375 && near (alpha 40 30) 0.494140625
+    }
+    14 => {
+      assert near (alpha 40 12) 0.994140625 && near (alpha 39 12) 0.994140625 && near (alpha 8 12) 0.630859375 && near (alpha 71 12) 0.630859375 && near (alpha 40 7) 0
+    }
+    15 => {
+      assert near (alpha 8 8) 1 && near (alpha 9 16) 1 && near (alpha 40 16) 0.98828125 && near (alpha 12 16) 0.35546875
+      print "scenefx: under a group at a half a shimmering box was at half the wave, in the group's picture too, at two pixels a unit the band was at the same unit, and a border was not the wave's\n"
+    }
+    16 => {
+      kept = px
+      assert store.stillmoving == 0
+    }
+    17 => {
+      let wrong, inked = amiss 0 H 70
+      assert wrong == 0 && inked > 200 && store.stillmoving == 1
+      runink = inked
+    }
+    18 => {
+      let wrong, _ = amiss 8 60 70
+      assert wrong == 0 && store.stillmoving == 2 && near (alpha 40 2) 0.30859375 && near (alpha 110 6) 1 && near (alpha 110 62) 1 && near (alpha 110 2) 0
+      print "scenefx: a shimmering run of two glyphs was its color's run times the wave at each of " runink " inked pixels, and so it was between boxes of a color and one that shimmers\n"
+    }
+    19 => {
+      assert near (alpha 12 12) 0.9765625 && near (alpha 11 12) 0.9765625 && near (alpha 20 12) 0.6015625 && near (alpha 28 12) LOW && near (alpha 44 12) LOW && near (alpha 68 12) 0.6484375
+      assert store.stillmoving == 1
+      print "scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it\n"
+    }
+    20 => {
+      assert near (alpha 39 12) 0.997314453125 && near (alpha 8 12) 0.276123046875 && store.stillmoving == 1
+      mid = px
+      let least = std.fx.pack std.scene.EFFECT_SHIMMER (numbers 0.125 128 (f32 LOW) (f32 HIGH)) 0 7 1.0
+      assert least[0] == 0
+    }
+    21 => assert asmid ()
+    22 => {
+      assert !asmid ()
+      print "scenefx: a wave whose length passes in 64.64 ticks passed in 65: the same pixels 65 ticks on, and others 64 on; one whose length passes in an eighth of a tick passed in one\n"
+    }
+    23 => {
+      assert store.stillmoving == 2 && store.effects == 1
+      print "scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve\n"
+    }
+    24 => mid = px
+    25 => assert asmid ()
+    26 => {
+      assert !asmid ()
+      print "scenefx: a frame drawn again after its scene's clock went on 31 ticks, of twice the time each, was the pixels it was, and a frame placed then was others\n"
+    }
+    _ => { }
   }
 }
 

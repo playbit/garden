@@ -86,206 +86,224 @@ fn view = {
     bump = false
     version = version + 1
   }
-  if mode == 0 then {
-    ui.box ui.Box { padx = (if aside then 30 else 0) } {
-      ui.canvas 1 200 100 version {
-        runs[0] = runs[0] + 1
-        draw.box 0 0 10 10 2 110
-        wide = draw.text 4 20 "Hi" INK
-        draw.box 20 0 10 10 0 111
-        if long then { for _ in 0..1400 { draw.box 0 0 1 1 0 113 } }
-      }
-    }
-  } else if mode == 1 then {
-    for q in 0..(if sixth then 6 else 5) {
-      ui.canvas (10 + q) 40 35 version {
-        runs[1 + q] = runs[1 + q] + 1
-        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
-      }
-    }
-  } else if mode == 2 then {
-    ui.memo 5 1 ui.Box { } {
-      ui.canvas 6 20 20 1 {
-        runs[6] = runs[6] + 1
-        draw.box 0 0 5 5 0 130
-      }
-    }
-    ui.canvas 7 20 20 1 {
-      runs[7] = runs[7] + 1
-      draw.box 0 0 5 5 0 131
-    }
-  } else if mode == 3 then {
-    ui.canvas 20 MARKS 100 version {
-      for i in 0..MARKS { draw.box (f32 i) (f32 (100 - high i)) 1 (f32 (high i)) 0 140 }
-    }
-  } else if mode == 4 then {
-    ui.box ui.Box { row = true, h = 100, across = ui.End } {
-      for i in 0..MARKS { ui.rect ui.Box { w = 1, h = high i, color = 140 } }
-    }
-  } else if mode == 6 then {
-    if version > 1 then {
-      ui.canvas 30 20 20 version {
-        runs[0] = runs[0] + 1
-        draw.box 0 0 5 5 0 150
-      }
-    }
-    ui.key (40 + int version)
-    ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
-  } else if mode == 7 then {
-    ui.memo 5 version ui.Box { } {
-      ui.canvas 6 20 20 version {
-        runs[6] = runs[6] + 1
-        draw.box 0 0 5 5 0 (200 + version)
-      }
-    }
-  } else if mode == 8 then {
-    if swap then {
-      ui.key 1
-      ui.rect ui.Box { w = 20, h = 20, color = 160 }
-    } else {
-      ui.canvas 1 20 20 7 {
-        runs[0] = runs[0] + 1
-        draw.box 0 0 5 5 0 161
-      }
-    }
-  } else if mode == 9 then {
-    ui.canvas 1 20 20 version {
-      draw.box 0 4 10 (-3) (-1) 170
-      draw.box (nought / nought) 0 1 1 0 171
-      draw.box 0 0 (nought / nought) 1 0 172
-      draw.box 20000000 0 1 1 0 173
-      draw.box (-20000000) 0 1 1 0 179
-      draw.box 0 (nought / nought) 1 1 0 175
-      draw.box 0 20000000 1 1 0 181
-      draw.box 0 (-20000000) 1 1 0 182
-      draw.box 0 0 1 1 0 0x7C00
-      draw.box 0 0 1 1 0 0x7C000000
-      draw.box 0 0 1 1 0 0x7C0000000000
-      draw.box 0 0 1 20000000 0 176
-      draw.box 0 0 1 1 20000000 177
-      let _ = draw.text (nought / nought) 0 "x" INK
-      draw.box 0 0 (-2) 6 0 178
-      draw.box 0 0 1 1 0 174
-    }
-  } else if mode == 10 then {
-    ui.box ui.Box { row = true } {
-      ui.rect ui.Box { w = (if aside then 120 else 0) }
-      ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
-        ui.canvas 1 50 50 version {
+  match mode {
+    0 => {
+      ui.box ui.Box { padx = (if aside then 30 else 0) } {
+        ui.canvas 1 200 100 version {
           runs[0] = runs[0] + 1
-          draw.box 0 0 5 5 0 180
+          draw.box 0 0 10 10 2 110
+          wide = draw.text 4 20 "Hi" INK
+          draw.box 20 0 10 10 0 111
+          if long then { for _ in 0..1400 { draw.box 0 0 1 1 0 113 } }
         }
       }
     }
-  } else if mode == 11 then {
-    for q in 0..4 {
-      ui.canvas (10 + q) 40 35 version {
-        runs[1 + q] = runs[1 + q] + 1
-        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
+    1 => {
+      for q in 0..(if sixth then 6 else 5) {
+        ui.canvas (10 + q) 40 35 version {
+          runs[1 + q] = runs[1 + q] + 1
+          for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
+        }
       }
     }
-    if swap then {
-      ui.key 1
-      ui.rect ui.Box { w = 20, h = 20, color = 160 }
-    } else {
-      ui.canvas 1 20 20 7 {
-        runs[0] = runs[0] + 1
-        draw.box 0 0 5 5 0 161
+    2 => {
+      ui.memo 5 1 ui.Box { } {
+        ui.canvas 6 20 20 1 {
+          runs[6] = runs[6] + 1
+          draw.box 0 0 5 5 0 130
+        }
+      }
+      ui.canvas 7 20 20 1 {
+        runs[7] = runs[7] + 1
+        draw.box 0 0 5 5 0 131
       }
     }
-  } else if mode == 12 then {
-    ui.box ui.Box { h = 30 } {
-      ui.rect ui.Box { h = 30 }
-      ui.box ui.Box { clip = true, w = 50, h = ui.FILL } {
-        for q in 0..(if many then 64 else 4) {
-          ui.canvas (10 + q) 40 35 version {
-            runs[1] = runs[1] + 1
-            for i in 0..(if many then 1 else 1041) {
-              draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 190
+    3 => {
+      ui.canvas 20 MARKS 100 version {
+        for i in 0..MARKS { draw.box (f32 i) (f32 (100 - high i)) 1 (f32 (high i)) 0 140 }
+      }
+    }
+    4 => {
+      ui.box ui.Box { row = true, h = 100, across = ui.End } {
+        for i in 0..MARKS { ui.rect ui.Box { w = 1, h = high i, color = 140 } }
+      }
+    }
+    6 => {
+      if version > 1 then {
+        ui.canvas 30 20 20 version {
+          runs[0] = runs[0] + 1
+          draw.box 0 0 5 5 0 150
+        }
+      }
+      ui.key (40 + int version)
+      ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
+    }
+    7 => {
+      ui.memo 5 version ui.Box { } {
+        ui.canvas 6 20 20 version {
+          runs[6] = runs[6] + 1
+          draw.box 0 0 5 5 0 (200 + version)
+        }
+      }
+    }
+    8 => {
+      if swap then {
+        ui.key 1
+        ui.rect ui.Box { w = 20, h = 20, color = 160 }
+      } else {
+        ui.canvas 1 20 20 7 {
+          runs[0] = runs[0] + 1
+          draw.box 0 0 5 5 0 161
+        }
+      }
+    }
+    9 => {
+      ui.canvas 1 20 20 version {
+        draw.box 0 4 10 (-3) (-1) 170
+        draw.box (nought / nought) 0 1 1 0 171
+        draw.box 0 0 (nought / nought) 1 0 172
+        draw.box 20000000 0 1 1 0 173
+        draw.box (-20000000) 0 1 1 0 179
+        draw.box 0 (nought / nought) 1 1 0 175
+        draw.box 0 20000000 1 1 0 181
+        draw.box 0 (-20000000) 1 1 0 182
+        draw.box 0 0 1 1 0 0x7C00
+        draw.box 0 0 1 1 0 0x7C000000
+        draw.box 0 0 1 1 0 0x7C0000000000
+        draw.box 0 0 1 20000000 0 176
+        draw.box 0 0 1 1 20000000 177
+        let _ = draw.text (nought / nought) 0 "x" INK
+        draw.box 0 0 (-2) 6 0 178
+        draw.box 0 0 1 1 0 174
+      }
+    }
+    10 => {
+      ui.box ui.Box { row = true } {
+        ui.rect ui.Box { w = (if aside then 120 else 0) }
+        ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+          ui.canvas 1 50 50 version {
+            runs[0] = runs[0] + 1
+            draw.box 0 0 5 5 0 180
+          }
+        }
+      }
+    }
+    11 => {
+      for q in 0..4 {
+        ui.canvas (10 + q) 40 35 version {
+          runs[1 + q] = runs[1 + q] + 1
+          for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
+        }
+      }
+      if swap then {
+        ui.key 1
+        ui.rect ui.Box { w = 20, h = 20, color = 160 }
+      } else {
+        ui.canvas 1 20 20 7 {
+          runs[0] = runs[0] + 1
+          draw.box 0 0 5 5 0 161
+        }
+      }
+    }
+    12 => {
+      ui.box ui.Box { h = 30 } {
+        ui.rect ui.Box { h = 30 }
+        ui.box ui.Box { clip = true, w = 50, h = ui.FILL } {
+          for q in 0..(if many then 64 else 4) {
+            ui.canvas (10 + q) 40 35 version {
+              runs[1] = runs[1] + 1
+              for i in 0..(if many then 1 else 1041) {
+                draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 190
+              }
             }
           }
         }
       }
+      ui.canvas 1 20 20 version {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 191
+      }
     }
-    ui.canvas 1 20 20 version {
-      runs[0] = runs[0] + 1
-      draw.box 0 0 5 5 0 191
-    }
-  } else if mode == 13 then {
-    for row in 0..10 {
-      ui.box ui.Box { row = true } {
-        for q in 0..20 {
-          ui.canvas (10 + row * 20 + q) 4 4 version {
-            ran[row * 20 + q] = ran[row * 20 + q] + 1
-            draw.box 0 0 2 2 0 192
+    13 => {
+      for row in 0..10 {
+        ui.box ui.Box { row = true } {
+          for q in 0..20 {
+            ui.canvas (10 + row * 20 + q) 4 4 version {
+              ran[row * 20 + q] = ran[row * 20 + q] + 1
+              draw.box 0 0 2 2 0 192
+            }
           }
         }
       }
-    }
-    ui.canvas 1 20 20 7 {
-      runs[0] = runs[0] + 1
-      draw.box 0 0 5 5 0 193
-    }
-  } else if mode == 14 || mode == 15 then {
-    if flips then {
-      ui.canvas 9 6 6 (if first then 1 else 2) {
-        runs[7] = runs[7] + 1
-        draw.box 0 0 2 2 0 200
+      ui.canvas 1 20 20 7 {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 193
       }
     }
-    for q in 0..(if mode == 14 then 8 else 4) {
-      ui.canvas (10 + q) 40 35 version {
-        ran[q] = ran[q] + 1
-        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 194 }
+    14 | 15 => {
+      if flips then {
+        ui.canvas 9 6 6 (if first then 1 else 2) {
+          runs[7] = runs[7] + 1
+          draw.box 0 0 2 2 0 200
+        }
+      }
+      for q in 0..(if mode == 14 then 8 else 4) {
+        ui.canvas (10 + q) 40 35 version {
+          ran[q] = ran[q] + 1
+          for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 194 }
+        }
+      }
+      ui.canvas 1 20 20 (if mode == 14 then 7 else version) {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 195
+      }
+      if mode == 15 then {
+        ui.canvas (1000 + fresh) 6 6 1 {
+          runs[7] = runs[7] + 1
+          draw.box 0 0 2 2 0 196
+        }
       }
     }
-    ui.canvas 1 20 20 (if mode == 14 then 7 else version) {
-      runs[0] = runs[0] + 1
-      draw.box 0 0 5 5 0 195
-    }
-    if mode == 15 then {
+    18 => {
+      for q in 0..4 {
+        ui.canvas (10 + q) 40 35 version {
+          for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 201 }
+        }
+      }
+      ui.key (40 + int version)
+      ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
       ui.canvas (1000 + fresh) 6 6 1 {
         runs[7] = runs[7] + 1
-        draw.box 0 0 2 2 0 196
+        draw.box 0 0 2 2 0 202
+      }
+      ui.canvas 1 20 20 version {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 203
       }
     }
-  } else if mode == 18 then {
-    for q in 0..4 {
-      ui.canvas (10 + q) 40 35 version {
-        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 201 }
-      }
-    }
-    ui.key (40 + int version)
-    ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
-    ui.canvas (1000 + fresh) 6 6 1 {
-      runs[7] = runs[7] + 1
-      draw.box 0 0 2 2 0 202
-    }
-    ui.canvas 1 20 20 version {
-      runs[0] = runs[0] + 1
-      draw.box 0 0 5 5 0 203
-    }
-  } else if mode == 17 then {
-    for q in 0..4 {
-      ui.canvas (10 + q) 40 35 version {
-        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 197 }
-      }
-    }
-    for q in 0..2 {
-      if (fresh + q) % 2 == 0 then {
-        ui.canvas (20 + q) 6 6 1 {
-          runs[7] = runs[7] + 1
-          draw.box 0 0 2 2 0 198
+    17 => {
+      for q in 0..4 {
+        ui.canvas (10 + q) 40 35 version {
+          for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 197 }
         }
-      } else {
-        ui.key (20 + q)
-        ui.rect ui.Box { w = 6, h = 6, color = 160 }
+      }
+      for q in 0..2 {
+        if (fresh + q) % 2 == 0 then {
+          ui.canvas (20 + q) 6 6 1 {
+            runs[7] = runs[7] + 1
+            draw.box 0 0 2 2 0 198
+          }
+        } else {
+          ui.key (20 + q)
+          ui.rect ui.Box { w = 6, h = 6, color = 160 }
+        }
+      }
+      ui.canvas 1 20 20 version {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 199
       }
     }
-    ui.canvas 1 20 20 version {
-      runs[0] = runs[0] + 1
-      draw.box 0 0 5 5 0 199
-    }
+    _ => { }
   }
 }
 
