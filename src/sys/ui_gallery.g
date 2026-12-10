@@ -73,7 +73,22 @@ const PAGES int = 14
 -- The Images page's place among them.
 const IMAGES int = 12
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else if i == 11 then "Effects" else if i == 12 then "Images" else "Backdrop"
+fn pagename i int -> str = match i {
+  0 => "Boxes"
+  1 => "Motion"
+  2 => "Sizes"
+  3 => "Presence"
+  4 => "List"
+  5 => "Kept"
+  6 => "States"
+  7 => "Menus"
+  8 => "Scopes"
+  9 => "Fields"
+  10 => "Canvas"
+  11 => "Effects"
+  12 => "Images"
+  _ => "Backdrop"
+}
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -128,7 +143,22 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else if page == 11 then effects () else if page == 12 then images () else backdrops ()
+      match page {
+        0 => boxes ()
+        1 => motion ()
+        2 => sizes ()
+        3 => presence ()
+        4 => rows ()
+        5 => keeps ()
+        6 => states ()
+        7 => menus ()
+        8 => scopes ()
+        9 => fields ()
+        10 => charts ()
+        11 => effects ()
+        12 => images ()
+        _ => backdrops ()
+      }
     }
   }
 }
@@ -172,7 +202,15 @@ fn boxes = {
   heading "Corners"
   swatches {
     for i in 0..7 {
-      let r = if i == 0 then 0 else if i == 1 then 3 else if i == 2 then 6 else if i == 3 then 12 else if i == 4 then 16 else if i == 5 then 24 else 32
+      let r = match i {
+        0 => 0
+        1 => 3
+        2 => 6
+        3 => 12
+        4 => 16
+        5 => 24
+        _ => 32
+      }
       ui.key i
       swatch ui.Box { w = 64, h = 64, color = INK, radius = r } (number r)
     }
@@ -184,7 +222,12 @@ fn boxes = {
   heading "Borders"
   swatches {
     for i in 0..4 {
-      let b = if i == 0 then 1 else if i == 1 then 2 else if i == 2 then 4 else 8
+      let b = match i {
+        0 => 1
+        1 => 2
+        2 => 4
+        _ => 8
+      }
       ui.key i
       swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, border = b, bordercolor = INK } (number b)
     }
@@ -265,7 +308,15 @@ fn motion = {
   ui.box ui.Box { w = ui.FILL, gap = 8 } {
     for i in 0..7 {
       let curve = if i < 2 then scene.Spring else if i == 2 then scene.Linear else if i == 3 then scene.Ease else if i == 4 then scene.EaseIn else if i == 5 then scene.EaseOut else scene.EaseInOut
-      let said = if i == 0 then "spring" else if i == 1 then "spring, bounce 0.4" else if i == 2 then "linear" else if i == 3 then "ease" else if i == 4 then "ease in" else if i == 5 then "ease out" else "ease in out"
+      let said = match i {
+        0 => "spring"
+        1 => "spring, bounce 0.4"
+        2 => "linear"
+        3 => "ease"
+        4 => "ease in"
+        5 => "ease out"
+        _ => "ease in out"
+      }
       ui.key i
       ui.box ui.Box { row = true, w = ui.FILL, h = 32, gap = 12, across = ui.Center } {
         ui.box ui.Box { w = 160 } { ui.text said GREY }
@@ -509,7 +560,13 @@ fn menus = {
   heading "Shadows"
   ui.box ui.Box { row = true, w = ui.FILL, gap = 56, pady = 8 } {
     for i in 0..5 {
-      let blur = if i == 0 then 1 else if i == 1 then 2 else if i == 2 then 4 else if i == 3 then 8 else 16
+      let blur = match i {
+        0 => 1
+        1 => 2
+        2 => 4
+        3 => 8
+        _ => 16
+      }
       ui.key i
       swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, shadow = blur, shadowcolor = INK } (number blur)
     }
@@ -550,7 +607,15 @@ fn menus = {
     }
     ui.box ui.Box { row = true, gap = 6 } {
       ui.text "chosen:" GREY
-      ui.text (if chosen == 0 then "none" else if chosen == 1 then "First" else if chosen == 2 then "Second" else if chosen == 3 then "Third" else if chosen == 4 then "Fourth" else if chosen == 5 then "Fifth" else "Wide") INK
+      ui.text (match chosen {
+        0 => "none"
+        1 => "First"
+        2 => "Second"
+        3 => "Third"
+        4 => "Fourth"
+        5 => "Fifth"
+        _ => "Wide"
+      }) INK
     }
     ui.rect ui.Box { w = ui.FILL }
     let edge = ui.press 501 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = (if edgeopen then DARK else INK), hover = DARK, radius = 3 } { _ =>

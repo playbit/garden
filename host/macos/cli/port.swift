@@ -1806,7 +1806,7 @@ let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
 let SOURCE_CONTINUE: Int64 = 4
-let SOURCE_BLOB_RANGE = 8 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
+let SOURCE_BLOB_RANGE = 2 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
 let SOURCE_IMPORT_MAX = 8 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8

@@ -142,7 +142,12 @@ const DECOMPRESSION_FAILED int = 0x200
 
 fn required r ref ap.Reader, s ref quic.Stream, dst view byte -> int = {
   let status = ap.takestatus r s dst
-  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else if status == quic.Lost || status == quic.Drained then DISCONNECTED else -1
+  match status {
+    quic.Ok => 0
+    quic.Eof => -FRAME_ERROR
+    quic.Lost | quic.Drained => DISCONNECTED
+    _ => -1
+  }
 }
 
 fn frameint r ref ap.Reader, s ref quic.Stream -> int = {

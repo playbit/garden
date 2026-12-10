@@ -98,7 +98,7 @@ This is a naming convention. Lookup and access follow the usual rules.
 2. For `a.b`, the first `a` found decides the interpretation. A local or
    value selects a field. A namespace selects a member in that namespace.
    A missing qualified name is `E007`. The same lookup applies to a variant
-   constructor in a construction or pattern.
+   constructor in a construction and to an arm's head.
 3. `@a.b` starts at the root regardless of shadowing. Components traverse
    namespaces up to a definition, then fields of its value. `@f` names a root
    definition. An absolute type name ends in an upper-case word. `@` cannot
@@ -490,7 +490,8 @@ declaration order. An omitted field without a zero is `E009`.
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
 | `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's block argument, as in `if has xs { x => x > 0 } then …`. |
-| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
+| `match e { A x y => expr; B => expr }` | An arm per variant, binding payload fields in order, or `_` for those without one (next row). For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
+| `match n { 0 => expr; 1 \| K => expr; _ => expr }` | Match an integer or a named number against integer literals and constants, each typed as the right side of `n == v`. A literal head is not negative (`-1` is an operator on 1); a negative constant is a head. `A \| B` gives one arm several heads that bind no names, values or variants without fields. `_` matches what no other arm does and is the last arm. A match on a number needs `_` (`E012`). On an enum or option, `_` stands for every case without an arm, and needs one to stand for (`E006`). A value or case matched twice is `E006`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
 | `return`, `return x`, `return x, y` | Return the declared results. Inside a trailing block, plain `return` exits the block. `return x from f` exits its lexically enclosing function `f`. |
@@ -1453,7 +1454,12 @@ cloning its handle, or awaiting its task can be `E013`. Bind the value
 first. A choice of outer places can lend the selected place when its
 storage is followed (variable-size or containing Memory). A `match` that
 takes its scrutinee moves the selected value. All possible source bindings
-are considered moved afterward.
+are considered moved afterward. A `match` takes when an arm binds a
+handle, or when its scrutinee holds one and is no binding, field or
+element, under `try` or not: a call's result, a construction or a
+choice. `_` takes nothing, so in a `match` that takes,
+a variant whose fields hold a handle, or `Some` of one, has an arm of its
+own (`E013`).
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 `await` complete when ready, otherwise return `None` or `false` without
@@ -1677,13 +1683,13 @@ failures use the function’s bare name and statement index.
 | E003 | Nesting | Parser depth exceeded. |
 | E004 | Limit | A bounded compiler table, source unit, layout or app index exceeded its limit. |
 | E005 | UnknownType | Type name does not resolve to a type. |
-| E006 | Duplicate | Duplicate or reserved definition, constructor or binding. |
+| E006 | Duplicate | Duplicate or reserved definition, constructor or binding, a value or case that a `match` matches twice, or a `_` that stands for no case. |
 | E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
 | E011 | Generic | Inconsistent or undetermined generic types, a generic type's parameter that nothing binds, or a program hash requiring a template. |
-| E012 | NonExhaustive | A `match` omits a variant or option case. |
+| E012 | NonExhaustive | A `match` omits a variant or option case, or a match on a number has no `_`. |
 | E013 | Discarded | Unhandled `bool` or option, discarded results after a comma, or a handle without an owning binding. |
 | E014 | Immutable | Attempted modification or mutable borrow of an immutable place, slice element or `in` field pair. |
 | E015 | Escape | A function or trailing block used as an escaping value. |

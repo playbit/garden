@@ -6,7 +6,7 @@
 -- expect: E008 m1:1 Type p has no value
 -- expect: E008 n:3 Type expected int, got ref int
 -- expect: E008 p:1 Type expected no value, got int
--- expect: E008 q:1 Type match on int
+-- expect: E008 q:1 Type match on float
 -- expect: E008 r:1 Type no field w in int
 -- Type mismatches: a reference is not its value (copy is), print is a
 -- statement, a function without a result returns none.
@@ -17,5 +17,5 @@ fn k = { var x = 1; let r = ref x; let y = r + 1; }
 fn m1 -> int = { let p = print 1; 0; }
 fn n -> int = { var x = 1; let r = ref x; r; }
 fn p = { return 1; }
-fn q x int -> int = match x { Some y => y; }
+fn q x float -> int = match x { Some y => y; }
 fn r x int -> int = x.w

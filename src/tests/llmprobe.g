@@ -54,6 +54,11 @@ fn main = {
       askout = Some tx
       askin = Some rx
     }
-    print "llmprobe: grant " g.kind (if g.kind == 1 then ", a client: " else if g.kind == 2 then ", the GPU: " else if g.kind == 3 then ", the model: " else ", of no kind: ") (if both then "tx and rx\n" else "not both ends\n")
+    print "llmprobe: grant " g.kind (match g.kind {
+      1 => ", a client: "
+      2 => ", the GPU: "
+      3 => ", the model: "
+      _ => ", of no kind: "
+    }) (if both then "tx and rx\n" else "not both ends\n")
   }
 }

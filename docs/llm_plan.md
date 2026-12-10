@@ -47,9 +47,9 @@ token and a DONE with a status, the token counts and the times.
   hex `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
   It is not a blob constant: the cell reads the 33.5 GB once and in
   order, 2 MiB at a time through a session init pins to the blob. A blob
-  constant of that size maps too
-  ([the map's bounds](file_system.md#mapping-a-whole-body)), and reading
-  the model that way is not measured.
+  constant of that size maps too: a program read the model through one
+  in 25 to 27 s, a byte of each page
+  ([measured](measurements/blob-33g.md)). The cell does not yet.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.

@@ -859,7 +859,14 @@ const SX int = 4
 const SY int = 5
 
 -- Where track g's numbers start among the 18: the fifth is their end.
-fn trackat g int -> int = if g == 0 then 0 else if g == 1 then 2 else if g == 2 then 4 else if g == 3 then 6 else if g == 4 then 10 else 18
+fn trackat g int -> int = match g {
+  0 => 0
+  1 => 2
+  2 => 4
+  3 => 6
+  4 => 10
+  _ => 18
+}
 
 -- How near its target a track's numbers are when it is taken to be at
 -- rest: a 256th of a unit, a 64th of a pixel at the largest scale; and
