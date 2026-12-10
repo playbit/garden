@@ -583,7 +583,6 @@ struct BootSpec {
     var incognito = false // the store on a clone of the image that the run throws away
     var buildPort = true
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
-    var storeGiB: Int? = nil // store=<GiB>: the size of the instance's image when this boot makes it
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
 
@@ -614,7 +613,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         // open gives the app none of this process's environment, so the
         // profile's name is passed by its own option.
         if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
-            || spec.incognito || spec.store != nil || spec.storeGiB != nil
+            || spec.incognito || spec.store != nil
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
@@ -676,21 +675,13 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
     var created: String? = nil
     let storePath = spec.store ?? instance.storePath
     if spec.store != nil && !FileManager.default.isReadableFile(atPath: storePath) { throw Failure("\(storePath): no such store image") }
-    if spec.store != nil && spec.storeGiB != nil { throw Failure("store= sizes the instance's own image, and this boot runs on a clone of another's") }
-    // sv formats the image whole at its first boot and keeps that size after
-    // (docs/store.md, "The device"), so store= sizes a new image and is
-    // refused for one of another size.
-    let storeBytes = off_t(spec.storeGiB ?? 16) << 30
-    var st = stat()
-    if let gib = spec.storeGiB, stat(storePath, &st) == 0, st.st_size != storeBytes {
-        throw Failure("store=\(gib): \(storePath) is \(st.st_size >> 30) GiB, and a store keeps the size it was formatted at: "
-            + "boot without store=, or delete the image, and what it holds, for a new one")
-    }
     if !FileManager.default.isReadableFile(atPath: storePath) {
-        // A named instance's own store, sparse, as the Makefile makes _build/store.img;
+        // A named instance's own store, sparse, 1 TiB, as the Makefile makes
+        // _build/store.img: the largest volume sv grows the store to, of which
+        // the Mac's disk holds what is written (docs/store.md, "The device");
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
-        if fd < 0 || ftruncate(fd, storeBytes) < 0 { throw Failure("cannot create \(instance.storePath)") }
+        if fd < 0 || ftruncate(fd, off_t(1) << 40) < 0 { throw Failure("cannot create \(instance.storePath)") }
         close(fd)
         created = instance.storePath
     }

@@ -48,7 +48,8 @@ gmake
 
 `gmake -j` is supported. The default build formats sources, builds the
 supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
-It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
+It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
+whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to

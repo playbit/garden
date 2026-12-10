@@ -1076,12 +1076,13 @@ include deps/llvm/build.mk
 include host/macos/package.mk
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
-# and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of
-# 2 MiB. Created empty once; sv formats
-# it on the first boot; deleting it wipes the store.
+# and sv keeps its own layout on (docs/store.md): 1 TiB, the largest volume
+# the store grows to, of which the Mac's disk holds what sv has written.
+# Created empty once; sv formats a first volume of 8 GiB on the first boot
+# and doubles it as it fills; deleting the image wipes the store.
 $(B)/store.img:
-	@echo "create $@ (sparse, 8192 extents of 2 MiB)"
-	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=8192 2>/dev/null
+	@echo "create $@ (sparse, 1 TiB)"
+	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=524288 2>/dev/null
 endif
 
 # ---- clangd --------------------------------------------------------------
