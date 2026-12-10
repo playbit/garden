@@ -50,3 +50,14 @@ both.
 `sys.llm` itself, after the change, loaded the model in 40.5 s
 (`tests.llmask`) and 42.9 s (Home) in the same hour, booted before these.
 An earlier boot of the change gave 45.3 s.
+
+## After #138 and #143
+
+The change rebased onto main after #138, which maps a store blob at its
+first read, and again after #143, whose format 7 took a new store: the
+same source graph and the model put again with `garden blob put`, with
+the same Blob ID. One boot each, `tests.llmengine` loaded the model in
+24.7 s at 1,333 MB/s on efa7b06c and 26.5 s at 1,241 MB/s on da67ad16,
+with 88,947 and 88,924 exits, and q4's ids. `sys.llm` loaded it in 26.6
+and 28.3 s for `tests.llmask` and 25.5 and 26.4 s for Home. `main` was
+not booted beside these: its path is the one the change deletes.

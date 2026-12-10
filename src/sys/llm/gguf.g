@@ -91,9 +91,11 @@ global keys arr KEYS Key
 global tensors arr TENSORS Tensor
 
 -- Reads the header of the GGUF in sys.llm.MODEL into header, keys and
--- tensors. A file that is not a GGUF of version 3, runs past the blob,
--- passes a limit or has a tensor of a type this does not read ends the
--- cell with why.
+-- tensors. A file that is not a GGUF of version 3, passes a limit or has
+-- a tensor of a type this does not read ends the cell with why; a read
+-- past the blob's end ends it at that load's or slice's bounds check
+-- (docs/lang.md). The Blob ID fixes the bytes, so either needs a MODEL
+-- that names another blob.
 fn parse = {
   if load u32 MODEL 0 != MAGIC then fail "not a GGUF" "" 0
   let version = load u32 MODEL 4

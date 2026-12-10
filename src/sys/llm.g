@@ -217,8 +217,8 @@ fn done id u32, fields std.llm.Outcome, why str -> arr byte = {
 
 -- The engine: the model's header read, its tokenizer made and the model
 -- loaded, then each ask the loop hands it, in turn. A header or a
--- vocabulary the readers refuse ends the cell with why (sys.llm.gguf,
--- sys.llm.tok). A conversation is made tokens by a coroutine of its own
+-- vocabulary the readers refuse ends the cell, with why or at a read's
+-- bounds check (sys.llm.gguf, sys.llm.tok). A conversation is made tokens by a coroutine of its own
 -- (render), outside the GPU's block, in which the tokenizer's growing
 -- tables could not shrink.
 fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job -> int = {

@@ -148,7 +148,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
-| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and maps its model, a blob constant, from the store. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
+| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
 | Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
@@ -867,8 +867,8 @@ store without the blob starts none of them.
 `tests.llmgguf` reads the model's header from the blob as the llm cell
 does, with `sys.llm.gguf`, and prints every metadata key and tensor and
 a few lookups. `tools/qwen4/gguf-dump.py` prints the same lines from the file;
-only the `time:` line differs. After the cell's exit, about a second
-after its start, diff them:
+only the `time:` line differs. After the cell's exit, within a second
+of its start, diff them:
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 \
@@ -886,7 +886,7 @@ text, and each of the corpus's conversations rendered by `sys.llm.chat`.
 `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok` (build `q4`
 with `tools/qwen4/build.sh`) and checks the conversations against
 `serve.py`'s rendering; only the `time:` lines differ. After the cell's
-exit, about a second after its start, diff them:
+exit, within a second of its start, diff them:
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 \
@@ -898,7 +898,7 @@ _build/garden halt -n llmstore
 ```
 
 `tests.llmengine` runs the model in the cell, in the llm role's place:
-init grants it the gpu cell and maps the model's blob constant. It loads
+init grants it the gpu cell and the model's blob constant. It loads
 the model with `sys.llm.engine`, about 30 s on an M5 Max, prints the
 SHA-256 of its op list, which
 `Q4_OPS=<file>` makes q4 write for `shasum -a 256`, and runs the three
