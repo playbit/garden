@@ -13,7 +13,7 @@ docs of what it changed. The last one removes the file (AGENTS.md 3.12).
 
 Ten steps take the text decisions of 2026-12-08 from decided to built.
 Nine need no choice, and one is built only if a measurement asks for it.
-None of the ten is built on `main` at `d4a97552` of 2026-12-09, the
+None of the ten is built on `main` at `2b86c0b7` of 2026-12-10, the
 commit this plan was last checked against.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
@@ -22,7 +22,8 @@ fields in the kit, built in
 section 5 lists as left out what is planned here: a key's own text,
 composed text, selecting shown text, text on device pixels and a large
 field laid out in slices. The steps are named T1 to T10 so that they do
-not collide with that plan's step numbers.
+not collide with the step numbers of the plan that built the scene,
+which its measurement entries and pull requests cite.
 
 Three things the egui study asked for came with kit fields and are not
 steps here:
@@ -104,7 +105,9 @@ build on, are on `main` since
 change to blob mapping, which T10's map of the face builds on, is on
 `main` since
 [playbit/garden#108](https://github.com/playbit/garden/pull/108) of
-2026-12-09.
+2026-12-09. The scene's last parts, a canvas that shows a texture and
+the backdrop, are on `main` too, and took neither the node flag T8
+names nor a reserved word of a node, of which T5 takes one of two.
 
 ## The steps
 
@@ -152,6 +155,13 @@ answers what 0.2 ms for a paragraph of 600 bytes is made of.
   (`tests.text`). HarfBuzz 15.2.0 took 0.08 to 0.11 µs a byte on words
   and 1.28 on brackets on a loaded host, and 0.034 on words with `calt`
   off. The two were not taken under the same conditions.
+- **A quiet machine.** `docs/measurements/ui-baseline-quiet.md` says
+  what quiet was for its series: each boot waited until the Mac had
+  been at least 85% idle for two seconds with no build or VM of any
+  session running, and gives the load and the time since the last
+  input. A frame drew more slowly there than on a busy Mac. So T1's
+  tables give the same beside each series and compare within one
+  sitting.
 
 ### T2. A large field laid out in slices
 
@@ -484,28 +494,36 @@ list that has it.
 - **Not by a blob constant.** Since
   [playbit/garden#122](https://github.com/playbit/garden/pull/122) a
   blob constant that the image lacks is mapped from the store's blocks
-  too, with no copy and nothing read at start. But init asks `sys.fs`
+  too, with no copy, and since
+  [playbit/garden#138](https://github.com/playbit/garden/pull/138) a
+  cell maps it where it first uses the constant, so a program that
+  never reads the face would map nothing. But init still asks `sys.fs`
   for each such constant at every start of a program that reaches it,
-  and refuses the start when the instance lacks the blob
-  (`apps/init.c`). A constant in `std.text` would make every program of
-  the kit wait on a face that most never draw. So the face is mapped at
-  first need, as choice 13 has it, and the emoji face the same way.
+  a round trip a constant on one of the filesystem's eight session
+  leases, and does not start a program when the instance lacks one of
+  its blobs (`start_binary` in `apps/init.c`). A constant in `std.text`
+  would keep every program of the kit from starting on an instance that
+  has not fetched the face. So the face is mapped at first need by the
+  program's own call, as choice 13 has it, and the emoji face the same
+  way.
 - **What the map asks of a caller.** By this file's layout, a line of
   Japanese touches 8 of the face's 18 blocks, which is 16 MiB of pool
   that is shared, charged to no cell and given back under pressure.
-  playbit/garden#108 measured 2.3 ms for a block's first read, so by
-  that figure those 8 blocks take about 18 ms, once for all cells and
-  again after a block is given back. That is longer than a frame, so
-  T10's design says where a glyph's blocks are first read. By
-  `docs/file_system.md`, a mapped read ends the cell where a block fails
-  its hash or the pool has no unit to load it into. A map takes objects,
+  playbit/garden#108 measured 2.3 ms for a block's first read
+  (`docs/measurements/blob-map.md`), so by that figure those 8 blocks
+  take about 18 ms, once for all cells and again after a block is given
+  back. That is longer than a frame, so T10's design says where a
+  glyph's blocks are first read. By `docs/file_system.md`, a mapped
+  read ends the cell where a block fails its hash or the pool has no
+  unit to load it into, and where the cell has no object or window left
+  for an extent with fewer than two open. A map takes objects,
   430 bytes each of the mapping cell's share of memory: one for the body, one small
   Memory for a body of two or more extents, and one for each 16 MiB
   extent while the cell has it open, from its first touch. A first map
   of this face, one body in three extents, then costs the mapping cell 2
   objects and up to 3 more as it reads, and `sys.fs` none. The cell
-  keeps the first two until it ends, and an extent's until it has no
-  object left for another.
+  keeps the first two until it ends, and an extent's until it has 64
+  extents open or no object left for another.
 - **How the face gets to a program.** It is published once as a regular
   public blob, and an instance fetches it by its ID at first need and
   keeps it (choice 14). A program maps it read-only when it first meets
@@ -520,13 +538,29 @@ list that has it.
   at a time, no cell holds the blob whole, and 64 MiB of new bytes were
   kept in 0.39 s (`docs/measurements/blob-stream.md`). One put or fetch
   runs at a time and a second is refused as busy, so the fetch at first
-  need has to take that answer and ask again. A fetch from the provider
-  is not timed.
+  need has to take that answer and ask again. A whole fetch of a blob
+  this size from the provider is not timed.
+  `docs/measurements/public-blob-reads.md` has the transport's own
+  figures: 8 MiB down one stream to the guest's provider in 2.7 to
+  3.1 s with its receive ring of 512 KiB, at a round trip near 40 ms.
+- **Range reads, new since choices 13 and 14.** Since
+  [playbit/garden#168](https://github.com/playbit/garden/pull/168)
+  `sys.fs` also reads a public blob by range (`SHARE_RANGE`): at most
+  2 MiB a call, by a range ID its publisher made with
+  `SHARE_EXPORT_RANGE`, each chunk fetched and checked as it is asked
+  for, the blob never whole on the instance. A map takes a whole blob
+  (`SHARE_GRANT`), so the choices stand as decided: the face is fetched
+  whole and mapped. A range read answers with a copy in a Memory object,
+  not with the store's blocks, so it would serve only a design that
+  copies what it reads of the face.
 - **The emoji face moves to blob storage** and is mapped the same way
   (choice 15). Today only Home declares it and sends it to the
-  compositor. `src/sys/noto-emoji.ttf` leaves `src/` and
-  `SYSTEM_ASSETS`, the image is 5 MB smaller, and `tests/noto`, which
-  reads the file from `src/sys/`, moves with it. An instance then draws
+  compositor, and `tests.emoji` and `tests.homepanel` open Home's
+  constant. `src/sys/noto-emoji.ttf` leaves `src/` and `SYSTEM_ASSETS`,
+  the image is 5 MB smaller, and what reads the file from `src/sys/`
+  moves with it: `tests/noto` with the Makefile's rule for its pages,
+  `tests/resource-launch.py` and `tests/home-latin.py`. An instance
+  then draws
   no emoji until it has fetched the face. Inter stays in the image,
   since it is needed before the file system is ready. This is a change
   of its own after the chain works (AGENTS.md 3.2). Not sized.
@@ -630,13 +664,24 @@ Nothing of Garden's was built or run for this plan. Each line says what
 was read, and the last what was counted.
 
 - **The kit and the protocol**, read first at `f2028350` on branch
-  `ui-5d-kit-fields`: `docs/ui_plan.md`, `src/std/ui/edit.g`,
+  `ui-5d-kit-fields`: `docs/ui_plan.md` (now `docs/scene.md`),
+  `src/std/ui/edit.g`,
   `src/std/ui/latin.g`, `src/std/ui.g`, `src/std/paint/glyphs.g`, the
   walk and the draw of `src/std/scene/store.g`, `cell/scene.h`,
   `cell/sys.h` and `cell/keymap.c`. On `main` at `d4a97552` each
   function, record, flag and number that this plan names was looked up
   again, with `docs/clipboard.md` and `docs/measurements/ui-fields.md`.
-  The files were not read whole again.
+  The files were not read whole again. On `main` at `2b86c0b7` of
+  2026-12-10, after the scene's last parts merged, they were looked up
+  once more: every one is there under its name, the two key records
+  are 32 bytes, `0x80` is free after `SCENE_NODE_OPACITY`, a node has
+  two reserved words, and the entries' figures are as quoted. Since
+  `d4a97552`, `src/std/ui/edit.g`, `src/std/ui/latin.g` and
+  `src/std/text` changed only by two re-spellings of G
+  ([playbit/garden#142](https://github.com/playbit/garden/pull/142),
+  [playbit/garden#144](https://github.com/playbit/garden/pull/144)).
+  `src/std/ui.g`, `src/std/scene/store.g` and `cell/scene.h` took the
+  scene's last parts as well.
 - **Field timings** from `docs/measurements/ui-fields.md` on `main`:
   `tests.uiedit` and `tests.uifields` on an M5 Max that was not quiet,
   the least of eight keys, in three boots.
@@ -665,9 +710,15 @@ was read, and the last what was counted.
   `src/std/text/truetype.g`, `src/std/text.g`, `src/std/outline.g` and
   `tests/noto/README.md`, and the opening comments of `substitute.g`,
   `position.g`, `variation.g` and `gvar.g` in `src/std/text/`. On GitHub
-  on 2026-12-09: the state of playbit/garden#123 and its description.
-  On `main` at `9c0df9d0`: what `docs/file_system.md` and
-  `docs/measurements/blob-stream.md` say of a put and a fetch.
+  on 2026-12-09: the state of playbit/garden#123 and its description,
+  since merged. On `main` at `9c0df9d0`: what `docs/file_system.md` and
+  `docs/measurements/blob-stream.md` say of a put and a fetch. On `main`
+  at `2b86c0b7`, read again because these files moved most:
+  `docs/file_system.md` on mapping a whole body, on blob constants and
+  on verified range reads, the blobs section of `docs/lang.md`,
+  `start_binary` and `grant_reply` in `apps/init.c`, and the entries
+  `blob-map.md`, `blob-first-use.md`, `blob-constant-start.md` and
+  `public-blob-reads.md` under `docs/measurements/`.
 - **Noto CJK** from its repository on 2026-12-08: the README,
   `Sans/LICENSE`, the file lists under `Sans/Variable`, and the file
   `Sans/Variable/TTF/NotoSansCJKjp-VF.ttf`, downloaded for the count. A
