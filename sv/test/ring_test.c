@@ -317,7 +317,7 @@ int64_t sv_cell_stop(uint64_t index) {
 
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
-    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0 || s->objects != 0;
+    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0;
 }
 
 /* The slot's thread, made at the first start into it (sv/main.c,
@@ -326,18 +326,27 @@ static int64_t slot_thread(struct cell* c) {
     return c->has_thread ? 0 : cell_thread_start(c);
 }
 
-/* The lowest free slot, for a root one whose share nothing holds
- * (sv/main.c, free_slot). */
-static int64_t free_slot(bool start) {
+/* The lowest free slot, for a root one whose share nothing holds and
+ * has room, at the root's limit, for need bytes: its megabyte, its
+ * blocks past the first and the objects that come with it (sv/main.c,
+ * free_slot). */
+static int64_t free_slot(bool root, uint64_t need, uint64_t most) {
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
-        if (c->state == CELL_FREE && !(start && slot_held(c)))
+        if (c->state != CELL_FREE)
+            continue;
+        if (!root || (!slot_held(c) && need <= most && share_held(&c->share) <= most - need))
             return i;
     }
     return SYS_E_FULL;
 }
 
 static void other_tasks(void);
+
+/* sv/main.c, sv_root_charge: the model has no blob table. */
+uint64_t sv_root_charge(const struct cell_spawn* d) {
+    return objects_charge(1 + (uint32_t)d->heap->charged + (uint32_t)d->store->charged);
+}
 
 /* A root (sv/main.c, root_admit and root_install): its slot, room in the
  * slot's share for the objects that come with it, its Cell object and the
@@ -350,10 +359,14 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
-    uint32_t moved = 1 + (uint32_t)d->heap->charged + (uint32_t)d->store->charged;
-    int64_t  index;
+    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    uint64_t most = (uint64_t)(named != 0 ? named : cell_ram_share) * SYS_BLOCK_SIZE;
+    uint64_t need =
+        (uint64_t)(blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0) * SYS_BLOCK_SIZE
+        + SV_CELL_RAM + sv_root_charge(d);
+    int64_t index;
     if (a->slot == SYS_CELL_ANY)
-        index = free_slot(true);
+        index = free_slot(true, need, most);
     else if (a->slot >= CELLS)
         index = a->slot == CELLS ? SYS_E_FULL : SYS_E_INVALID;
     else if (sv_cell(a->slot)->state != CELL_FREE)
@@ -365,10 +378,9 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     struct cell* c = sv_cell((uint64_t)index);
     if (!objects_room(NULL, 1))
         return SYS_E_FULL; /* an entry for its Cell object */
-    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    uint64_t bytes; /* with the cell, the objects that come to its share */
+    uint64_t bytes;        /* with the cell, the objects that come to its share */
     if (cell_ram_start_room(
-            blocks, &c->share, named != 0 ? named : cell_ram_share, objects_charge(moved), &bytes)
+            blocks, &c->share, named != 0 ? named : cell_ram_share, sv_root_charge(d), &bytes)
             < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
@@ -432,7 +444,7 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     struct share* share = cell_share(parent);
     if (!objects_room(NULL, 1))
         return SYS_E_FULL; /* an entry for its Cell object */
-    int64_t index = free_slot(false);
+    int64_t index = free_slot(false, 0, 0);
     if (index < 0)
         return index;
     uint64_t bytes; /* with the cell, its Cell object on the spawner's share */

@@ -137,8 +137,14 @@ struct cell_spawn {
  * then (sv/main.c, "The exits owed to init"); or the run ends when it was
  * init and another cell lives. */
 int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d);
-int64_t sv_cell_stop(uint64_t index);
-void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
+/* What comes to a root's slot's share with the cell, beside its RAM: its
+ * blob table's bytes, and an entry for its Cell object, for a heap and a
+ * store its starter paid for, and for the table and each object bound to
+ * it. What its admission and its dry run (SYS_CELL_CHECK) ask of the
+ * share. */
+uint64_t sv_root_charge(const struct cell_spawn* d);
+int64_t  sv_cell_stop(uint64_t index);
+void     sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* A message left endpoint's queue for a cell's completion queue, or the
  * queue was discarded with its receivers gone: when it is init's boot
  * endpoint, the exits owed to init go into the room there is, oldest

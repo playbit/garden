@@ -1239,25 +1239,39 @@ static int slot_reserved(uint32_t index) {
     return index < SV_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held still (cell/sys.h, SYS_DIRTY_SHARE and
- * SYS_MEMORY_SIZE_MAX): by units
+/* Whether slot i's share is held by more than objects' entries and
+ * queues (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
  * of the block pool with writes not yet committed, which a program
  * charged to the slot left in spaces another cell still holds; by a live
  * cell charged to it, spawned by such a program and outliving it through
- * a Cell capability sent away, which may write more; or by what its
- * cells made or paid for that another cell still holds: a Memory object's
- * bytes, and every object's entry, a Channel's queues with it, which are
- * in the one sum the slot's RAM and its tables are held against (sv/cap.h,
+ * a Cell capability sent away, which may write more; or by Memory objects
+ * its cells made that another cell still holds, whose bytes are in the
+ * one sum the slot's RAM and its tables are held against (sv/cap.h,
  * share_held). A cell started there would be charged with those writes
  * and ended at a store that its own did not take past the share, or
  * refused its start, or ended at its first unit of RAM, for memory it
  * never made, so a start passes the slot over until the writes are
  * committed or let go of, the cells have ended and the objects are
- * freed; a spawned cell, charged to its spawner's share, may take it. */
+ * freed; a spawned cell, charged to its spawner's share, may take it.
+ * The entries and queues of other objects its cells made, which another
+ * cell still holds or a starter has not dropped yet, as a root's own
+ * Cell object is until then, stay on the share and are the next root's
+ * to have beside (slot_share_room). */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &sv_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
-        || share->objects != 0;
+    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
+}
+
+/* Whether slot i's share, at the limit a root's spawn names, has room
+ * beside what it holds still for the root and what comes with it: what
+ * start_memory then asks of it (sv/cell.c, cell_ram_start_room). No
+ * overflow: blocks is a cell's RAM at the most, charge a blob table and
+ * objects. */
+static bool slot_share_room(uint32_t i, uint32_t blocks, uint32_t limit, uint64_t charge) {
+    uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
+    uint64_t need = (uint64_t)past * SYS_BLOCK_SIZE + SV_CELL_RAM + charge;
+    uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
+    return need <= most && share_held(&sv_cell(i)->share) <= most - need;
 }
 
 /* The objects that come to a root's slot with the cell: its Cell object
@@ -1273,6 +1287,12 @@ static uint32_t start_objects(uint32_t assets, const struct cap* heap, const str
         objects += 1 + object_bound_count(assets - 1, &payer);
     }
     return objects;
+}
+
+uint64_t sv_root_charge(const struct cell_spawn* d) {
+    const struct object* bundle = cell_asset_charged(d->assets);
+    return (bundle ? object_memory_charge(bundle) : 0)
+         + objects_charge(start_objects(d->assets, d->heap, d->store));
 }
 
 /* A started cell's blob table and the objects bound to it, those of
@@ -1291,8 +1311,10 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
 }
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
- * or the next never used; for a start, not one whose share holds dirty
- * units, live cells or objects (slot_share_held); SYS_E_FULL when
+ * or the next never used; for a root, of blocks and charge in a share of
+ * limit, not one whose share holds dirty units, live cells or Memory
+ * objects (slot_share_held) or lacks room for it (slot_share_room), so
+ * that a root goes where it fits; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
  * queue has no room for yet ("The exits owed to init" below), which is
  * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and
@@ -1305,9 +1327,12 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
  * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
  * (docs/measurements/cells-table.md): no list of the free slots before a
  * start is that much cheaper. */
-static int64_t free_slot(bool start) {
+static int64_t free_slot(bool root, uint32_t blocks, uint32_t limit, uint64_t charge) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
-        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i) && !(start && slot_share_held(i))) {
+        if (sv_cell(i)->state != CELL_FREE || slot_reserved(i)) {
+            continue;
+        }
+        if (!root || (!slot_share_held(i) && slot_share_room(i, blocks, limit, charge))) {
             return (int64_t)i;
         }
     }
@@ -1633,25 +1658,23 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     {
         return SYS_E_BUSY;
     }
-    uint32_t moved = start_objects(d->assets, d->heap, d->store);
-    a->index = s->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(s->slot);
+    /* Its share of RAM: what the spawn names, for the cell and every cell
+     * spawned under it, or the default (cell/sys.h, struct sys_cell_spawn). */
+    a->ram_named = (uint32_t)(s->ram_share / SYS_BLOCK_SIZE);
+    a->limit = a->ram_named != 0 ? a->ram_named : cell_ram_share;
+    a->charge = sv_root_charge(d);
+    a->index = s->slot == SYS_CELL_ANY
+                 ? free_slot(true, a->blocks, a->limit, a->charge)
+                 : named_slot(s->slot);
     if (a->index < 0) {
         return a->index;
     }
     /* The slot's share: what cells it started or spawned still hold, if
      * the slot was made before; a cell started in it begins there. */
     a->share = (uint32_t)a->index < sv_cell_count ? &sv_cell((uint32_t)a->index)->share : NULL;
-    /* Its share of RAM: what the spawn names, for the cell and every cell
-     * spawned under it, or the default (cell/sys.h, struct sys_cell_spawn). */
-    a->ram_named = (uint32_t)(s->ram_share / SYS_BLOCK_SIZE);
     if (!objects_room(NULL, 1)) {
         return SYS_E_FULL; /* no entry for its Cell object */
     }
-    const struct object* bundle = cell_asset_charged(d->assets);
-    a->limit = a->ram_named != 0 ? a->ram_named : cell_ram_share;
-    /* What comes to the slot's share with the cell: the blob table's
-     * bytes, and an object for each of start_objects. */
-    a->charge = (bundle ? object_memory_charge(bundle) : 0) + objects_charge(moved);
     a->heap_space = object_at(d->heap->object)->space;
     a->binary = d->binary;
     a->size = s->size;
@@ -1678,7 +1701,7 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
     if (r < 0) {
         return r;
     }
-    a->index = free_slot(false);
+    a->index = free_slot(false, 0, 0, 0);
     if (a->index < 0) {
         return a->index;
     }

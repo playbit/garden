@@ -1743,11 +1743,13 @@ struct sys_boot_slot {
      * SYS_CELL_ANY as the slot is the lowest free one, which is what a
      * load at run time asks for; init names the slot of a binary's place
      * on the line, so that a cell's index is the one typed. A slot is free
-     * for a root when no cell runs in it and its share holds nothing: no
-     * unit with writes not yet committed, no live cell spawned under it
-     * (SYS_DIRTY_SHARE) and no object its cells made that is not freed
-     * yet (SYS_MEMORY_SIZE_MAX), which the new cell would be charged
-     * with. */
+     * for a root when no cell runs in it and its share holds no unit with
+     * writes not yet committed and no live cell spawned under it
+     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with.
+     * SYS_CELL_ANY also passes over a slot whose share lacks room, at the
+     * limit the spawn names, for the cell and the objects that come with
+     * it, its Cell object, a heap and a store the caller paid for and a
+     * blob table's, which a fresh slot has. */
     #define SYS_CELL_ANY (~SYS_U64(0))
     /* A root's flags. CLIENT: a client of the compositor, for the
      * inspector. REPLICATOR: the replicator, whom the exclusion rule of

@@ -1926,10 +1926,8 @@ static int64_t root_check(const struct cell_spawn* d) {
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
     uint32_t limit = a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_share;
-    const struct object* bundle = cell_asset_charged(d->assets);
-    uint64_t             charge = bundle ? object_memory_charge(bundle) : 0;
-    uint64_t             bytes;
-    return cell_ram_start_room(blocks, NULL, limit, charge, &bytes);
+    uint64_t bytes;
+    return cell_ram_start_room(blocks, NULL, limit, sv_root_charge(d), &bytes);
 }
 
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of

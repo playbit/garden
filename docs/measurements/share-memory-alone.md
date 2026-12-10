@@ -76,6 +76,12 @@ a tree is charged to its root's share.
 A cell that waits holds about half a megabyte, so the machine's room
 held twelve shares of cells at a megabyte each and refused none.
 
+After `main` at 98aa30bf was merged, where one op makes a cell and a
+root's Cell object is of its own share, one boot each of the merged
+build: a tree is 216 cells beside the root in a share of 218 MiB, and
+twelve trees are 2,545 cells at once, 216 beside each root, none refused
+by the machine's room. `tests/hello` on it read 1,161 ns and 5 ns.
+
 ## 1 GiB beside the trees, 4,096 MiB
 
 One boot of the after build: `./run.sh mem=4096 agent=1 incognito=1
