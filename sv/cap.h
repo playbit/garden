@@ -156,9 +156,10 @@ enum share_count {
  * past its field's width is sv's bug, which ends it; so is no share. The
  * callers checked what their op asks first, of share and its chain
  * (share_chain_fits), so that a refusal is theirs and not one of these.
- * A share that holds nothing after share_sub hangs from nothing: no
- * chain is kept for a slot no cell is charged to, which a root's start
- * may hang elsewhere (share_parent_set). */
+ * A share that holds nothing after share_sub hangs from nothing, and so
+ * does each share up its chain that it leaves holding nothing: no chain
+ * is kept for a slot no cell is charged to, which a root's start may
+ * hang elsewhere (share_parent_set). */
 void share_add(struct share* share, enum share_count what, uint64_t n);
 void share_sub(struct share* share, enum share_count what, uint64_t n);
 /* n of what off from's count and onto to's: share_sub, then share_add. */

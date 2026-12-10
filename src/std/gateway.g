@@ -118,7 +118,9 @@ type Error = rec
 -- what the record showed name, so that sv refuses them for a cell that
 -- started in the slot since; and its program's share of memory: the slot
 -- whose share the cell is charged to, its own or its spawner's, what that
--- share holds and its limit, in bytes.
+-- share holds with the shares that hang from it, the roots it started
+-- (so init's is the tree's, and a sum over cells counts one twice), and
+-- its limit, in bytes.
 type Cell = rec
   index u32,
   state CellState,

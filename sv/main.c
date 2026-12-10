@@ -1846,6 +1846,14 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0) {
         return r;
     }
+    /* cell_prepare charges the slot's own share with the cell and its
+     * start's blocks (ram_charge_start, sv_cell_state_set). A reused slot
+     * that still holds its object (slot_share_held) still hangs from its
+     * last chain, which those charges then reach unchecked, until
+     * root_install hangs the share from the spawner's or child_install
+     * moves them to it. Nothing reads that chain between: sv holds the
+     * lock from the top of this call to its end, and nothing called here
+     * lets it go. */
     r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, a.by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */

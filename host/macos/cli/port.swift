@@ -915,7 +915,7 @@ struct CellInfo { // struct sys_inspect_cell
     let incarnation: UInt64 // which of the cells that ran in the slot this is: what a stop, a pause or a resume may name
     let name: String
     let share: UInt32 // the slot whose share of memory the cell is charged to: its own, or its spawner's
-    let held: UInt64 // bytes that share holds, of every kind it counts, not pages alone
+    let held: UInt64 // bytes that share holds, of every kind it counts, not pages alone, with the shares hanging from it
     let limit: UInt64 // bytes it may hold
     var stateName: String { Int(state) < cellStates.count ? cellStates[Int(state)] : "state \(state)" }
     var holds: [String] {

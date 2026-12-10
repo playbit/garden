@@ -63,7 +63,8 @@ void sv_unmap_later(uint8_t* mapping, uint64_t size);
 int  sv_locked(void);
 /* Whether bytes more fit share, at limit, and each share above it
  * (sv/cap.h, share_chain_fits). Under the lock, reclaim inactive stack
- * mappings of share's own cells if needed. */
+ * mappings of share's own cells if that makes room for both; the other
+ * shares on the chain keep theirs. */
 bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes);
 /* A share's limit in blocks: what its start gave (struct share, limit). */
 uint32_t cell_ram_limit(const struct share* share);

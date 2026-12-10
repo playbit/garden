@@ -748,7 +748,8 @@ static void edge(void) {
  * and no more, far within its own; both keep their counts, and the
  * parent's below is their sum. All freed, below is 0 again, and the
  * children, holding nothing, hang from nothing. Then a chain of
- * SYS_SHARE_DEPTH_MAX shares, charged at its foot. */
+ * SYS_SHARE_DEPTH_MAX shares, charged at its foot, and one of four whose
+ * shares hang free once its foot gives back what it paid. */
 static void nested(void) {
     struct share parent = { 0 }, child[2] = { { 0 }, { 0 } };
     share_limit_set(&parent, 3);
@@ -803,7 +804,29 @@ static void nested(void) {
         CHECK(chain[i].below == (foot == &chain[i] ? 0 : one) && share_held(&chain[i]) == one);
     share_repay(foot, 1);
     for (uint32_t i = 0; i < SYS_SHARE_DEPTH_MAX; i++)
-        CHECK(chain[i].below == 0 && share_held(&chain[i]) == 0);
+        CHECK(chain[i].below == 0 && share_held(&chain[i]) == 0 && chain[i].parent == NULL);
+    /* Shares the foot's repay leaves holding nothing hang free with it,
+     * the middle ones too: E under D under C under P, an object paid at
+     * E and given back. Their slots reused the other way up, C under D,
+     * the chain is the new one alone; a stale one would put D under C,
+     * and C's hanging under D would be sv's bug. */
+    struct share p = { 0 }, c = { 0 }, d = { 0 }, e = { 0 };
+    share_limit_set(&p, 3);
+    share_limit_set(&c, 3);
+    share_limit_set(&d, 3);
+    share_limit_set(&e, 3);
+    share_parent_set(&c, &p);
+    share_parent_set(&d, &c);
+    share_parent_set(&e, &d);
+    share_pay(&e, 1);
+    CHECK(p.below == one && c.below == one && d.below == one && share_depth(&e) == 4);
+    share_repay(&e, 1);
+    CHECK(e.parent == NULL && d.parent == NULL && c.parent == NULL && p.below == 0);
+    share_parent_set(&c, &d);
+    share_pay(&c, 1);
+    CHECK(share_depth(&c) == 2 && d.below == one && share_held(&d) == one && p.below == 0);
+    share_repay(&c, 1);
+    CHECK(c.parent == NULL && d.below == 0 && share_held(&d) == 0);
 }
 
 /* The records that leave the share of tables 0 and 2 with room for

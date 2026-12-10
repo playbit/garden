@@ -30,7 +30,8 @@ type ScreenState = enum#u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 -- A root role cannot be paused or stopped. An action names the cell's
 -- incarnation so a reused slot cannot receive it. Home itself has no embedded picture.
 -- Its program's share of memory: the cell whose share it is charged to,
--- its own or its spawner's, what that share holds and its limit, in bytes.
+-- its own or its spawner's, what that share holds with the shares that
+-- hang from it, and its limit, in bytes.
 type Cell = rec
   id int,
   incarnation u64,

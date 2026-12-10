@@ -675,13 +675,27 @@ static void chain_add(struct share* first, uint64_t bytes) {
     }
 }
 
+/* A share that holds nothing hangs from nothing (sv/cap.h, share_add):
+ * after a count of its, or below, comes down, so that a slot no cell is
+ * charged to keeps no chain for its next start to walk. */
+static void share_unhang_empty(struct share* share) {
+    if (share_held(share) == 0) {
+        share->parent = NULL;
+    }
+}
+
+/* Each share emptied on the way hangs free, the next up read first: the
+ * bytes come off every share of the chain as it was. */
 static void chain_sub(struct share* first, uint64_t bytes) {
     struct share* s = first;
-    for (uint32_t i = 0; s != NULL; i++, s = s->parent) {
+    for (uint32_t i = 0; s != NULL; i++) {
         if (i == SYS_SHARE_DEPTH_MAX || bytes > s->below) {
             bug("a share's chain past SYS_SHARE_DEPTH_MAX, or its below below zero");
         }
         s->below -= bytes;
+        struct share* next = s->parent;
+        share_unhang_empty(s);
+        s = next;
     }
 }
 
@@ -728,9 +742,7 @@ void share_sub(struct share* share, enum share_count what, uint64_t n) {
         *f.wide -= n;
     }
     chain_sub(share->parent, chain_bytes(share, what, n));
-    if (share_held(share) == 0) {
-        share->parent = NULL; /* nothing left of it on the chain (sv/cap.h, share_add) */
-    }
+    share_unhang_empty(share);
 }
 
 void share_move(struct share* from, struct share* to, enum share_count what, uint64_t n) {

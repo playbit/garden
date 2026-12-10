@@ -1135,7 +1135,7 @@ static uint64_t share_limit(const struct share* share) {
 /* For the report: the most slots one table made, and the steps refused. */
 static struct {
     uint32_t top;
-    uint64_t share; /* steps past their slot's share */
+    uint64_t share; /* steps past their slot's share, or a share it hangs from */
     uint64_t room;  /* steps the machine had no room for */
     uint64_t index; /* reserves of a table at every index there is */
 } cap_tables;
@@ -2600,8 +2600,8 @@ static void cell_drain(struct cell* c) {
  * first touch is refused to the cell (ram_refuse). Its end gives them back. */
 
 static struct {
-    uint64_t starts; /* starts whose blocks would pass their slot's share */
-    uint64_t share;  /* first touches past their slot's share */
+    uint64_t starts; /* starts whose blocks would pass their slot's share or one up its chain */
+    uint64_t share;  /* first touches past their slot's share, or a share it hangs from */
     uint64_t room;   /* first touches the machine had no room for */
     uint64_t host;   /* first touches whose mapping the host refused */
     uint64_t guard;  /* touches of the guard below a native stack */
@@ -2735,9 +2735,14 @@ int64_t cell_ram_start_room(
     startup_charge += SV_CELL_RAM;
     /* What a root's slot holds still, an object at the most (sv/main.c,
      * slot_share_held), comes onto above's chain with it (root_install),
-     * unless the slot hangs from above already. Where it hangs from
-     * another share on that chain or below it, it is counted twice there:
-     * a start refused an object's charge early, never one let past. */
+     * unless the slot hangs from above already. The chain is asked for
+     * all of startup_charge as well, of which what the spawner paid for
+     * and hands down only moves down the chain: the heap and the store,
+     * and a blob table and the objects bound to it that its slot holds
+     * (sv/main.c, sv_root_charge); so does the slot's object where it
+     * hangs from another share on the chain or below it. Each is counted
+     * twice there, so that a spawner near its limit needs room for it
+     * twice: a start refused early, never one let past. */
     uint64_t moving = share != NULL && share->parent != above ? share_held(share) : 0;
     if (want > most || startup_charge > most - want
         || (share != NULL && !share_own_fits(share, most, want + startup_charge))
@@ -2874,11 +2879,19 @@ static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t b
     return false;
 }
 
-/* share's own room, then its chain's. Known limit of this step: no
- * share above it reclaims its cells' aliases for the charge, so that a
- * chain that is full of idle aliases refuses what share's own would not. */
+/* share's room and its chain's in one check of its own: an alias of
+ * share's freed comes off share_held of share and of each share above
+ * it alike, so that bytes fit both once share_held + bytes is within
+ * the lesser of limit and held + the chain's room (share_chain_left),
+ * both taken before any alias is freed. No chain check after it, which
+ * that one implies, and share's aliases go only to make room for both.
+ * Known limit: a share above that is full frees no alias of the other
+ * shares hanging from it, so that a chain full of theirs refuses. */
 bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
-    return share_own_fits(share, limit, bytes) && share_chain_fits(share->parent, bytes);
+    uint64_t held = share_held(share);
+    uint64_t above = share_chain_left(share->parent); /* UINT64_MAX for none */
+    uint64_t chain = above > UINT64_MAX - held ? UINT64_MAX : held + above;
+    return share_own_fits(share, chain < limit ? chain : limit, bytes);
 }
 
 /* At c's end, before its pages go: its blocks off its slot's share, and
@@ -2988,6 +3001,9 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
             print_str(SV_STDERR, ", ");
             print_u64(SV_STDERR, share->bytes >> 20);
             print_str(SV_STDERR, " MiB of it its Memory objects'");
+        }
+        if (share->parent != NULL) { /* or the chain's (cell_share_fits) */
+            print_str(SV_STDERR, ", or a share it hangs from");
         }
     }
     print_str(SV_STDERR, "\n");
@@ -3556,7 +3572,7 @@ void cell_report(void) {
         print_u64(SV_STDERR, cap_tables.top);
         print_str(SV_STDERR, " slots; steps refused: ");
         print_u64(SV_STDERR, cap_tables.share);
-        print_str(SV_STDERR, " past a slot's share, ");
+        print_str(SV_STDERR, " past a slot's share or one it hangs from, ");
         print_u64(SV_STDERR, cap_tables.room);
         print_str(SV_STDERR, " the machine had no room for, ");
         print_u64(SV_STDERR, cap_tables.index);
@@ -3570,7 +3586,7 @@ void cell_report(void) {
         print_u64(SV_STDERR, ram_refusals.starts);
         print_str(SV_STDERR, " starts and ");
         print_u64(SV_STDERR, ram_refusals.share);
-        print_str(SV_STDERR, " units past their slot's share, ");
+        print_str(SV_STDERR, " units past their slot's share or one it hangs from, ");
         print_u64(SV_STDERR, ram_refusals.room);
         print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);

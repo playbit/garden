@@ -444,7 +444,8 @@ let tools: [Tool] = [
              + "garden_pause and garden_resume), name, state (runnable, waiting, paused, done, free), vCPU exits, what each holds "
              + "(the Display and the Input, the gateway, a client of the compositor), the exit code of one that ended, and its "
              + "program's share of memory: share, the cell whose share it is charged to (its own, or its spawner's), held_bytes, "
-             + "what that share holds of every kind it counts, and limit_bytes, the most it may hold.",
+             + "what that share holds of every kind it counts, the shares of the roots it started with it (init's is the whole "
+             + "tree, so a sum over cells counts a root's twice), and limit_bytes, the most it may hold.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
          description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, Instance, Cell), rights, "

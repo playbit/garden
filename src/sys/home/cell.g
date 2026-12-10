@@ -109,9 +109,10 @@ fn card c int = {
 -- The memory cell c's program holds and the most it may, in MiB, and a
 -- bar under them, its whole the limit and its filled part what is held:
 -- every kind a share of memory counts (cell/sys.h, struct
--- sys_inspect_cell), not pages alone. A cell spawned under another is
--- charged to that one's share, which it shows and names: the bar is the
--- program's, not the cell's.
+-- sys_inspect_cell), not pages alone, with the shares of the roots it
+-- started, which hang from it: init's bar is the tree's. A cell spawned
+-- under another is charged to that one's share, which it shows and names:
+-- the bar is the program's, not the cell's.
 fn memory c int = {
   let cell = data.cells[c]
   var t = mib cell.held
