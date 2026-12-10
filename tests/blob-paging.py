@@ -69,7 +69,11 @@ def program(tree, out, name, ident, offsets, parts):
                       f'    assert v{i} == {parts[off // CHUNK][off % CHUNK]}',
                       f'    print "{name} byte {off} " (int v{i}) " ns " elapsed{i} "\\n"'])
     lines.extend([f'    print "{name} complete\\n"', '}', ''])
-    (tree / "reader.g").write_text("\n".join(lines))
+    return compile_reader(tree, out, name, "\n".join(lines))
+
+
+def compile_reader(tree, out, name, source_text):
+    (tree / "reader.g").write_text(source_text)
     dest = out / name
     dest.mkdir()
     source = dest / "reader.c"
@@ -94,9 +98,38 @@ def exercise(host, tmp, public, publication, port, name):
                           ("cachedread", [CHUNK]), ("missing", [3 * CHUNK + 5])]:
         readers[prog] = program(tree, tmp, prog, ident, indexes, parts)
     for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3]),
-                          ("late", [3 * CHUNK + 8])]:
+                          ("late", [3 * CHUNK + 8]), ("tail", [4 * CHUNK])]:
         readers[prog] = program(tree, tmp, prog, otherid, indexes, other)
 
+    # Two different misses race for one free worker queue entry. Each child
+    # moves its sole sender so an admission fault wakes its own watcher.
+    readers["family"] = compile_reader(tree, tmp, "family", f'''const B str = blob "{otherid}"
+fn child off int, expected int, answer wchan bool = {{
+    assert int B[off] == expected
+    try send answer true
+}}
+fn watch result rchan bool, done wchan bool -> int = {{
+    let ok = if let v = recv result then v else false
+    try send done ok
+    0
+}}
+fn main = {{
+    let a, ar = channel bool
+    let b, br = channel bool
+    let done, rx = channel bool 2
+    let wa = spawn coro watch ar (clone done)
+    let wb = spawn coro watch br done
+    let _ = try spawn cell child 0 {other[0][0]} a
+    let _ = try spawn cell child {CHUNK} {other[1][0]} b
+    assert !(try recv rx)
+    assert int B[{2 * CHUNK + 3}] == {other[2][3]}
+    print "family cached at capacity\\n"
+    assert try recv rx
+    let _ = await wa
+    let _ = await wb
+    print "family complete\\n"
+}}
+''')
     observed = tmp / "read-log"
     observed.touch()
     arrivals = tmp / "read-starts"
@@ -226,6 +259,19 @@ def exercise(host, tmp, public, publication, port, name):
         wait(f"remote blob {otherhex} offset {3 * CHUNK + 8} Unavailable", 2)
         assert console.read_text().count("late complete") == 1
         traffic([otherkeys[3]])
+        hold(otherkeys[4])
+        start("tail", "heldtail")
+        held(otherkeys[4])
+        start("family", "siblings")
+        wait("family cached at capacity")
+        assert (tmp / "hold-done").read_text() != otherkeys[4]
+        assert any(f"remote blob {otherhex} offset {off} Full" in console.read_text()
+                   for off in [0, CHUNK])
+        release()
+        wait("family complete")
+        wait("tail complete")
+        queued = 1 if f"remote blob {otherhex} offset 0 Full" in console.read_text() else 0
+        traffic([otherkeys[4], otherkeys[queued]])
     with garden(False):
         before = ap.count_log(name, b"edges complete")
         start("edges", "cached")

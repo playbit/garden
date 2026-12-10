@@ -316,6 +316,7 @@ type Waiter = rec
 global waiters arr 64 Waiter
 
 fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client ref Client = {
+  use std.fs
   var free = -1
   var fetching = false
   for i in 0..waiters.len {
@@ -324,16 +325,21 @@ fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client
     } else free = i
   }
   if free < 0 then {
-    answerpage (clone answer) { status = std.fs.Full }
+    answerpage (clone answer) { status = fs.Full }
     return
   }
   waiters[free] = Waiter { true, id, offset, Some answer }
   if fetching then return
+  var failed = fs.Reply { status = fs.Unavailable }
   if let work = client.out then {
     client.out = Some (clone work)
-    if send work Operation { op = PAGE, offset = offset, digest = id } then return
+    let queued = select {
+      send work Operation { op = PAGE, offset = offset, digest = id } => true
+      default => false
+    }
+    if queued then return
+    failed.status = fs.Full
   }
-  var failed = std.fs.Reply { status = std.fs.Unavailable }
   finishpage id offset failed
 }
 

@@ -761,8 +761,10 @@ program catalog requires complete local grants that survive service restarts.
 The session serves verified cache hits directly, including while a transfer
 worker awaits an unrelated origin. The filesystem shares one transfer and
 its result among pending faults for the same ID and chunk, with room for
-64 waiters. Every fault owns a
-fresh reply channel. The privileged binder pays for it while either end
+64 waiters. One transfer runs and one job can wait in the worker's inbox.
+A further distinct miss returns `Full` when that inbox is occupied. The
+session keeps serving hits and joining existing transfers, including for
+children that share the same table. Every fault owns a fresh reply channel. The privileged binder pays for it while either end
 lives. The supervisor parks only that cell, releases its lock and waits up
 to 30 seconds. Exit closes the receive end. At expiry the reader releases
 any queued grant and faults. A paused reader makes this check on resume.

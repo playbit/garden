@@ -401,6 +401,9 @@ Only then does the fixture release the chunk. It checks byte values, GET
 keys and body lengths, records cold and reboot-cached load costs, and checks
 the guest fault records for an offline miss, a corrupt shared response and a
 damaged disk block. A paused waiter checks expiry when a late grant is queued.
+Two same-binary siblings submit different misses with one transfer held. One
+queues and one faults `Full`. Their parent reads its cached chunk before
+the origin releases the held response.
 
 ### Install a program with blob constants offline
 
