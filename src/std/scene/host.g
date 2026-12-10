@@ -717,14 +717,14 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
           if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
             if let bytes = map snapshot then {
               wgpu.blit bytes 0 v 0 n
-              hold c k r paint.Mapped { mem = snapshot, bytes = bytes }
+              hold c k r { mem = snapshot, bytes = bytes }
               return
             }
           }
           refuse c k RefusedResource 0 BadFull
           return
         }
-        hold c k r paint.Mapped { mem = h, bytes = v }
+        hold c k r { mem = h, bytes = v }
         return
       }
     }
@@ -986,8 +986,8 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {
     if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then {
-      store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
-      store.above snapshots[s].frame paint.Clip { }
+      store.place snapshots[s].frame k { } TREE_NO_TILE
+      store.above snapshots[s].frame { }
     }
     snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
     let answers = clients[k].presented || clients[k].asked

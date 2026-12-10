@@ -159,10 +159,10 @@ fn main = {
   try send c.out (encode scene.Up { kind = scene.MsgInfo })
   var up = false
   while !up { up = try scene.kind (try recv c.inbox) == scene.MsgInfo }
-  scene.put bytes scene.Node { id = 1, kind = scene.Canvas, w = f32 W, h = f32 H } ""
-  scene.put bytes scene.Node { id = 2, kind = scene.Box, order = 1, x = 80, w = 20, h = 20, color = 0x3C003C003C003C00 } ""
+  scene.put bytes { id = 1, kind = scene.Canvas, w = f32 W, h = f32 H } ""
+  scene.put bytes { id = 2, kind = scene.Box, order = 1, x = 80, w = 20, h = 20, color = 0x3C003C003C003C00 } ""
   for i in 3..7 {
-    scene.put bytes scene.Node { id = u32 i, kind = scene.Canvas, order = u32 i, x = f32 (i * 10), y = 40, w = 8, h = 8 } ""
+    scene.put bytes { id = u32 i, kind = scene.Canvas, order = u32 i, x = f32 (i * 10), y = 40, w = 8, h = 8 } ""
   }
   expect (ref c) bytes scene.CanvasTexture { 1, 1, 0, u32 W, u32 H } scene.BadResource
   var grant = std.ui.image.gpu (clone c.out)
@@ -301,7 +301,7 @@ fn clear g ref std.wgpu.Gpu, s ref Stage, view std.wgpu.TextureView, red float, 
 fn read g ref std.wgpu.Gpu, s ref Stage, texture std.wgpu.Texture, into view byte -> bool = {
   use std.wgpu
   let encoder = wgpu.device.createcommandencoder g s.device
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = texture } wgpu.TexelCopyBufferInfo { s.readback, 0, u32 (W * 8), u32 H } wgpu.Extent3D { u32 W, u32 H, 1 }
+  wgpu.commandencoder.copytexturetobuffer g encoder { texture = texture } wgpu.TexelCopyBufferInfo { s.readback, 0, u32 (W * 8), u32 H } wgpu.Extent3D { u32 W, u32 H, 1 }
   let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g s.queue commands
   wgpu.commandbuffer.release g commands

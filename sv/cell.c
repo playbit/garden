@@ -920,8 +920,7 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    int64_t object = object_create_memory(
-        s->a, c->charged, cell_share(c), cell_ram_limit(cell_share(c)));
+    int64_t object = object_create_memory(s->a, c->charged, cell_share(c));
     if (object < 0) {
         return object;
     }
@@ -1031,7 +1030,10 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * Only supervisor threads with the same scheduler policy lend. A cell with
  * large mapped objects keeps its own thread because revoke can block in the
  * kernel after dropping sv's lock. A doorbell that releases the lock also
- * releases its deferred wake (cell_handoff_off).
+ * releases its deferred wake (cell_handoff_off). A cell whose WAIT has a
+ * deadline lends too: its thread, inside the borrowed cell's task, stops
+ * that task at the deadline as a kick would (cell_run, vm_run), and the
+ * lend ends there (lend_turn), its own WAIT served again on that thread.
  */
 static struct cell* handoff_from;
 static struct cell* handoff_to;
@@ -1049,6 +1051,7 @@ static struct {
     uint64_t large_ended;      /* lends ended by the borrowed cell's map of a large object */
     uint64_t large_refused;    /* hand-offs not taken because the cell to run maps one */
     uint64_t paused_ended;     /* lends ended by a pause of the cell lent to */
+    uint64_t timed_ended;      /* lends ended at the deadline of the lender's WAIT */
 } handoffs;
 
 /* May c's thread run k's task? The two Decisions above. */
@@ -1058,6 +1061,20 @@ static int lend_allowed(const struct cell* c, const struct cell* k) {
 
 static int lend_large(const struct cell* k) {
     return maps_large(k);
+}
+
+/* c lends its thread: that thread out of the task of the cell it lent
+ * itself to, unless this is that thread, which sees c's state at its next
+ * turn (lend_turn). Whether it was kicked. Under the lock. */
+static bool lend_kick(struct cell* c) {
+    if (c->lent == NULL) {
+        sv_die("bug: a lend's kick for a cell that does not lend");
+    }
+    if (sv_thread() == 1 + c->index) {
+        return false;
+    }
+    cell_kick(c->lent);
+    return true;
 }
 
 /* Asleep in WAIT with an event to show: the cell is runnable, and its
@@ -1201,14 +1218,12 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
         return r;
     }
     /* A Space capability is one object of the cell's share (sv/cap.h, struct cap). */
-    if (kind == SYS_OBJ_SPACE && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+    if (kind == SYS_OBJ_SPACE && !share_room(cell_share(c), 1)) {
         return SYS_E_FULL;
     }
     int64_t h = cell_cap_give(c, k->object, (uint32_t)s->b);
-    if (h > 0 && kind == SYS_OBJ_SPACE
-        && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0)
-    {
-        sv_die("bug: a share with room for a capability had none");
+    if (h > 0 && kind == SYS_OBJ_SPACE) {
+        cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     }
     return h;
 }
@@ -1358,9 +1373,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     /* Paid for before the spawn's own objects are counted (spawn_room): the
      * new cell holds the Space ones on this cell's share. */
     uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
-    if (share_pay(cell_share(c), cost) < 0) {
-        sv_die("bug: a spawn's room in its share, counted by read_handles, was not");
-    }
+    share_pay(cell_share(c), cost); /* read_handles found the room */
     struct cell_spawn d = {
         .entry = { .index = s->a, .bindings = s->flags, .one_writer = c->one_writer },
         .word = s->f != 0 ? word : NULL,
@@ -1399,10 +1412,16 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
  * (docs/mailbox.md 3, Decision 19 of docs/mailbox.md 13): a cell that
  * sends and waits for the answer in one doorbell sent nothing, and would
  * wait for an answer nobody owes it; the refusal is in the send's slot. A refused pull comes
- * first: it is a bug in the program, a refused send is not. A bad
- * argument: the error. */
+ * first: it is a bug in the program, a refused send is not. And unless
+ * the clock has reached the deadline in a, after which a WAIT on an empty
+ * CQ completes with 0 as well: at once for a deadline already reached,
+ * and for one reached while the cell was parked when its thread, which
+ * slept or ran the cell it lent itself to no later (cell_step,
+ * cell_wake_by, lend_turn), has the drain served again from this slot
+ * (cell_turn). The clock is read only for a WAIT that has
+ * a deadline and no event. A bad argument: the error. */
 static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
-    if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     uint32_t unread = c->cq_head - c->ring->cq_tail;
@@ -1411,12 +1430,13 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             slot->result = SYS_E_INVALID;
             return 1;
         }
-        if (c->send_refused) {
+        if (c->send_refused || (s->a != 0 && sv_now_ns() >= s->a)) {
             slot->result = 0;
             return 1;
         }
         sv_cell_state_set(c, CELL_WAITING);
         c->parked = 1; /* the rest of this drain is the next turn's to finish (cell_turn) */
+        c->wait_until = s->a;
         return 0;
     }
     slot->result = (int64_t)unread;
@@ -1625,12 +1645,12 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
         uint32_t      payer;
         uint32_t      bound = object_bound_count((uint32_t)asset - 1, &payer);
         uint32_t      paid = payer != c->charged ? bound : 0;
-        if ((uint32_t)moves + paid > SYS_OBJECTS_SHARE - target->objects
-            || (moves
-                && !cell_share_fits(
-                    target,
-                    (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
-                    object_memory_charge(o))))
+        /* One question of the share for all that moves onto it: the
+         * table's bytes and entry, and an object for each it binds. */
+        if (!cell_share_fits(
+                target,
+                share_limit(target),
+                objects_charge((uint32_t)moves + paid) + (moves ? object_memory_charge(o) : 0)))
             return SYS_E_FULL;
         object_adopt_memory(o, share_of(o->owner), c->charged, target);
         if (bound != 0)
@@ -1924,17 +1944,17 @@ static int64_t root_read(
 }
 
 /* SYS_CELL_CHECK: what a root's spawn would be refused for before a slot
- * is chosen, of its image, its blobs and its share of RAM. */
-static int64_t root_check(const struct cell_spawn* d) {
+ * is chosen, of its image, its blobs and its share of RAM, the one it
+ * names or its spawner's own limit (sv/main.c, root_admit). */
+static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, NULL);
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
-    uint32_t limit = a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_share;
-    const struct object* bundle = cell_asset_charged(d->assets);
-    uint64_t             charge = bundle ? object_memory_charge(bundle) : 0;
-    uint64_t             bytes;
-    return cell_ram_start_room(blocks, NULL, limit, charge, &bytes);
+    uint32_t limit =
+        a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
+    uint64_t bytes;
+    return cell_ram_start_room(blocks, NULL, limit, sv_root_charge(d), &bytes);
 }
 
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of
@@ -1971,7 +1991,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         return n;
     }
     if (a.flags & SYS_CELL_CHECK) {
-        return root_check(&d);
+        return root_check(c, &d);
     }
     int64_t r = cell_cap_reserve(c, 1); /* for the Cell handle */
     if (r < 0) {
@@ -2082,6 +2102,18 @@ static int64_t cell_pause(struct cell* k, bool pause) {
         cell_wake(k);
     } else {
         cell_wake_if_waiting(k);
+        if (k->state == CELL_WAITING && k->wait_until != 0) {
+            /* Its thread sleeps, or runs the cell it lent itself to, with no
+             * deadline while the cell is paused (cell_wake_by, cell_run):
+             * until this one from here, or it finds it reached. Out of that
+             * task for it, which recalls nothing: the lend ends at the
+             * deadline (lend_turn). */
+            if (k->lent != NULL) {
+                (void)lend_kick(k);
+            } else {
+                cell_wake(k);
+            }
+        }
     }
     if (k->paused || k->pause_parked) {
         sv_die("bug: a resumed cell still paused");
@@ -2578,12 +2610,10 @@ static void cell_drain(struct cell* c) {
  * SYS_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
  * holds after them, its start's and those of the units committed at a
  * first touch, is charged to its slot's share, cell_ram_limit blocks,
- * with the steps of its cells' capability tables (cell_cap_grow), and
- * promised to the machine's room whole when committed, owed until the
- * host backs it (sv/room.h). A start the share or the room cannot hold is
- * SYS_E_FULL to whoever asked; a first touch is refused to the cell
- * (ram_refuse). Its end gives them back. */
-uint32_t cell_ram_share;
+ * what its start gave (struct share, limit), with the steps of its cells' capability tables
+ * (cell_cap_grow), and promised to the machine's room whole when committed, owed until the host
+ * backs it (sv/room.h). A start the share or the room cannot hold is SYS_E_FULL to whoever asked; a
+ * first touch is refused to the cell (ram_refuse). Its end gives them back. */
 
 static struct {
     uint64_t starts; /* starts whose blocks would pass their slot's share */
@@ -2700,7 +2730,7 @@ void cell_ram_check(void) {
 }
 
 uint32_t cell_ram_limit(const struct share* share) {
-    return share->ram_named != 0 ? share->ram_named : cell_ram_share;
+    return share->limit;
 }
 
 int64_t cell_ram_start_room(
@@ -2712,6 +2742,10 @@ int64_t cell_ram_start_room(
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
     uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
+    /* The cell itself is SV_CELL_RAM of the share while it lives (sv/cap.h,
+     * share_held), counted there once it is live (sv_cell_state_set). No
+     * overflow: the caller's charges are objects' and a blob table's. */
+    startup_charge += SV_CELL_RAM;
     if (want > most || startup_charge > most - want
         || (share != NULL && !cell_share_fits(share, most, want + startup_charge)))
     {
@@ -3187,12 +3221,15 @@ static void cell_fault_call(struct cell* c) {
 
 /* One supervisor thread resumes the task and awaits its next event outside
  * the lock. vm_run stops or reaps the task before dispatch under the lock.
- * Ownership of its next turn may pass between threads only at that point. */
+ * Ownership of its next turn may pass between threads only at that point.
+ * A borrowed thread stops the task no later than its lender's deadline,
+ * which its lend's turn ends the lend at (lend_turn). */
 static void cell_run(struct cell* c) {
+    uint64_t until = c->borrower != NULL ? cell_wake_by(c->borrower) : 0;
     c->in_task = true;
     sv_unlock();
     struct vm_exit e;
-    vm_run(&c->vm, &e);
+    vm_run(&c->vm, &e, until);
     sv_lock();
     c->in_task = false;
     c->exit_count++;
@@ -3300,7 +3337,9 @@ static void lend_end(struct cell* c) {
          * (sv_cell_stop), for the deadlock rule. */
         sv_cell_state_set(k, CELL_RUNNABLE);
     }
-    if (k->state == CELL_RUNNABLE) {
+    if (k->state == CELL_RUNNABLE || (k->state == CELL_WAITING && k->wait_until != 0)) {
+        /* Parked on this thread at a WAIT with a deadline: its own thread,
+         * asleep since before the WAIT, sleeps again until then (cell_wake_by). */
         cell_wake(k);
     }
 }
@@ -3320,12 +3359,14 @@ static void lend_finish(struct cell* c) {
 /* One turn of c's thread while it is lent to k: it runs k as k's own
  * thread would, for as long as c waits, k can run, neither is to stop
  * (c's own stop is seen before this, at the top of its thread's loop), k
- * is not paused (c may be: it waits either way, cell/sys.h) and
- * the two may share a thread. Each is looked at again here every turn,
- * under the lock, and whoever changes one from another thread kicks this
- * one out of vm_run (cell_wake, cell_kick, holder_changed), so the lend
- * ends within one exit of its reason. A kick left with no reason, by a
- * holder that came and went, is taken back before k runs. */
+ * is not paused (c may be: it waits either way, cell/sys.h), the two may
+ * share a thread and the clock has not reached the deadline of c's WAIT.
+ * Each is looked at again here every turn, under the lock, and whoever
+ * changes one from another thread kicks this one out of vm_run
+ * (cell_wake, cell_kick, holder_changed), so the lend ends within one exit
+ * of its reason; the deadline is this thread's own, which takes it out of
+ * vm_run there (cell_run). A kick left with no reason, by a holder that
+ * came and went, is taken back before k runs. */
 static void lend_turn(struct cell* c) {
     struct cell* k = c->lent;
     if (k->stopping) {
@@ -3349,6 +3390,12 @@ static void lend_turn(struct cell* c) {
     }
     if (lend_large(k)) {
         handoffs.large_ended++; /* mapped in k's last doorbell, on this thread */
+        lend_end(c);
+        return;
+    }
+    uint64_t until = cell_wake_by(c);
+    if (until != 0 && sv_now_ns() >= until) {
+        handoffs.timed_ended++; /* c's next step completes its WAIT (cell_step) */
         lend_end(c);
         return;
     }
@@ -3387,6 +3434,15 @@ bool cell_step(struct cell* c) {
     if (c->state == CELL_DONE && !c->exit_owed) {
         sv_die("bug: a cell done whose slot the end of its turn left neither free nor owed");
     }
+    if (c->state == CELL_WAITING) {
+        uint64_t until = cell_wake_by(c);
+        if (until != 0 && sv_now_ns() >= until) {
+            /* The deadline of its WAIT: runnable as an event makes it, and
+             * the drain served again from that slot completes it, with 0
+             * unless an event came after all (op_wait). */
+            sv_cell_state_set(c, CELL_RUNNABLE);
+        }
+    }
     if (c->state != CELL_RUNNABLE) { /* waiting, free, or done with its exit owed */
         if (c->state == CELL_WAITING) {
             sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
@@ -3405,6 +3461,25 @@ bool cell_step(struct cell* c) {
         return true;
     }
     cell_turn(c);
+    return false;
+}
+
+uint64_t cell_wake_by(const struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell's deadline read without the lock");
+    }
+    if (c->state != CELL_WAITING || c->paused || c->wait_until == 0) {
+        return 0;
+    }
+    return c->wait_until;
+}
+
+bool cell_timed_any(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
+        if (cell_wake_by(sv_cell(i)) != 0) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -3430,14 +3505,9 @@ void cell_wake(struct cell* c) {
     }
     if (c->lent != NULL) {
         /* Not asleep: in the task of the cell it lent itself to, about to
-         * enter it, or back from it and after the lock. Out of it, unless
-         * this is that thread, which sees its cell's state at its next
-         * turn (lend_turn). */
-        if (sv_thread() != 1 + c->index) {
-            if (!c->stopping) {
-                handoffs.recalled++;
-            }
-            cell_kick(c->lent);
+         * enter it, or back from it and after the lock. Out of it. */
+        if (lend_kick(c) && !c->stopping) {
+            handoffs.recalled++;
         }
         return;
     }
@@ -3500,8 +3570,6 @@ void cell_report(void) {
         print_str(SV_STDERR, " starts and ");
         print_u64(SV_STDERR, ram_refusals.share);
         print_str(SV_STDERR, " units past their slot's share, ");
-        print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
-        print_str(SV_STDERR, " MiB where its start named none, ");
         print_u64(SV_STDERR, ram_refusals.room);
         print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);
@@ -3549,6 +3617,11 @@ void cell_report(void) {
         print_str(SV_STDERR, "; ");
         print_u64(SV_STDERR, handoffs.paused_ended);
         print_str(SV_STDERR, " ended by a pause of the borrowed cell");
+    }
+    if (handoffs.timed_ended != 0) {
+        print_str(SV_STDERR, "; ");
+        print_u64(SV_STDERR, handoffs.timed_ended);
+        print_str(SV_STDERR, " ended at the deadline of the lender's WAIT");
     }
     print_str(SV_STDERR, "\n");
 }

@@ -192,8 +192,9 @@ struct cell {
     uint32_t tx_unflushed; /* CELL_TX_* bits: its transactions without SYNC that no */
                            /* flush has ended for yet (sv/main.c, flush_ended) */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
-    volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable; */
-                                /* its thread sleeps on it in WAIT (docs/m3.md 2) */
+    volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable, */
+                                /* or is given a deadline its sleeping thread has not */
+                                /* read; its thread sleeps on it in WAIT (docs/m3.md 2) */
     uint8_t  line[256];         /* its stdout up to the next newline: a line goes out whole */
     uint32_t line_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
@@ -211,6 +212,9 @@ struct cell {
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
                            /* again, the one drain no doorbell starts (cell_turn) */
+    uint64_t wait_until;   /* the deadline of the WAIT the cell is parked at, 0 for */
+                           /* none: written at every park (op_wait), so it says */
+                           /* something only while the state is CELL_WAITING */
     /* The message the latest MSG_SEND of this doorbell left pending, and
      * its seq; NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
      * leaves its pull there, made when the send completes (op_msg_recv). */
@@ -417,25 +421,22 @@ void cell_set_binding(struct cell* c, uint32_t object);
 void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
-/* A slot's share of memory, in blocks: of its cells' RAM past each one's
- * first SYS_RAM_START_LEAST blocks, of the Memory objects they made and
- * of their capability tables past the first step of each and of stack aliases, together
- * (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). An
- * eighth of what the machine held at startup, set then (sv/main.c,
- * cells_limit_set), as the object table is shared. */
-extern uint32_t cell_ram_share;
 /* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),
- * and what it asks the machine's room for past its first block,
- * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
+ * with the cell itself, SV_CELL_RAM, and with startup_charge, what else
+ * comes to the share with the start; and what it asks the machine's room
+ * for past its first block, promised whole: 0 and *bytes, or SYS_E_FULL,
+ * counted. */
 int64_t cell_ram_start_room(
     uint32_t            blocks,
     const struct share* share,
     uint32_t            limit,
     uint64_t            startup_charge,
     uint64_t*           bytes);
-/* A slot's share of RAM in blocks: what the CELL_SPAWN that began in the
- * slot named, or the default, cell_ram_share. */
+/* A slot's share of memory in blocks, the limit of all it holds (sv/cap.h,
+ * share_held; struct share, limit): what its start gave, init's the
+ * machine's room, a root's what its CELL_SPAWN named or its spawner's
+ * own. */
 uint32_t cell_ram_limit(const struct share* share);
 /* The unit table and the extents, checked once at sv's start. */
 void cell_ram_check(void);
@@ -478,9 +479,19 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
  * with nothing made. */
 int64_t cell_thread_start(struct cell* c);
 /* One step of that thread, under the lock: true when it is to sleep until
- * c's wake moves. The thread calls it for good (sv/host.h,
- * host_thread_start). */
+ * c's wake moves, or until the clock reads cell_wake_by(c) when that is
+ * not 0. The thread calls it for good (sv/host.h, host_thread_start). */
 bool cell_step(struct cell* c);
+/* The reading of the clock (sv_now_ns) c's thread is to sleep no later
+ * than, 0 for none: the deadline of the WAIT its cell is parked at
+ * (cell/sys.h, SYS_OP_WAIT), which a paused cell does not reach. Under the
+ * lock, after the step that said to sleep; and before a lent thread enters
+ * the borrowed cell's task, which it leaves at that deadline (cell_run). */
+uint64_t cell_wake_by(const struct cell* c);
+/* Is a cell parked at a WAIT whose deadline will complete it, with no
+ * event from anyone? Then the run is not at a deadlock (sv/main.c,
+ * sv_cell_stopped). Under the lock. */
+bool cell_timed_any(void);
 
 /* A flush made the cell's transactions durable up to generation: the
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT

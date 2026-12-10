@@ -190,7 +190,6 @@ uint64_t store_flushed(void);
  * caller that waits for the drive waits for store_flushed to reach. Under
  * the lock. */
 uint64_t store_flush_target(void);
-uint32_t store_format_version(void); /* required by the current records, including staged spaces */
 /* At the end of a run: the commits, the blocks written whole, the nodes,
  * the pages written, the folds, the blocks a shadow told apart, the new
  * spaces born, the steps of the walk and the records on its list. */

@@ -291,7 +291,7 @@ $(LIB_TESTS_OK): %.ok: %
 	@touch $@
 
 # ---- the object store's test ---------------------------------------------
-# lib/ostore.c is the store of format version 6 (lib/ostore.h), which sv
+# lib/ostore.c is the store of format version 7 (lib/ostore.h), which sv
 # keeps its store with (sv/store.c embeds it). Its model test runs under
 # ASan and UBSan, and a core that fails it builds no sv.
 $(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
@@ -691,7 +691,7 @@ $(B)/offline-network.cpio: tests/network/hold-link.c $(SV_OBJS) $(B)/initramfs.c
 $(B)/sv: $(SV_OBJS) $(B)/ostoretest.ok
 	@echo "link $@"
 	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
-	@printf 'GRDNSV01\003\000\000\000\006\000\000\000' >> $@
+	@printf 'GRDNSV01\007\000\000\000\007\000\000\000' >> $@
 	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
 	  echo "Makefile: sv has an interpreter or dynamic section" >&2; \
 	  exit 1; \
@@ -1076,12 +1076,13 @@ include deps/llvm/build.mk
 include host/macos/package.mk
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
-# and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of
-# 2 MiB. Created empty once; sv formats
-# it on the first boot; deleting it wipes the store.
+# and sv keeps its own layout on (docs/store.md): 1 TiB, the largest volume
+# the store grows to, of which the Mac's disk holds what sv has written.
+# Created empty once; sv formats a first volume of 8 GiB on the first boot
+# and doubles it as it fills; deleting the image wipes the store.
 $(B)/store.img:
-	@echo "create $@ (sparse, 8192 extents of 2 MiB)"
-	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=8192 2>/dev/null
+	@echo "create $@ (sparse, 1 TiB)"
+	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=524288 2>/dev/null
 endif
 
 # ---- clangd --------------------------------------------------------------

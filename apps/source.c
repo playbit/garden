@@ -44,7 +44,7 @@ _Static_assert(
  * 2 MiB count against its slot's share of available RAM. Round the
  * compiler and graph workspace from graph_work_bytes() up to a whole MiB.
  * Startup reports both sizes and stops if the layout outgrows this area. */
-#define WORK_BYTES (188u << 20)
+#define WORK_BYTES (198u << 20)
 
 static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;
@@ -235,11 +235,10 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
-_Static_assert(
-    BUILD_BINARY_MAX <= INIT_TRANSFER_SIZE, "a built binary fits the object init takes it in");
 static int64_t             compiler, build_jobs;
 static uint8_t             sdk_digest[32], frontend[32];
 static uint8_t*            job_bytes;
+static const uint8_t*      job_binary; /* a private build's binary, in the build buffer */
 static struct build_result job;
 
 static uint64_t retired_compiler;
@@ -382,6 +381,56 @@ static int send_unit(const void* data, uint32_t size, uint64_t until) {
     return 0;
 }
 
+/* A private build's result to init on reply, and then its binary through
+ * the object the two share, a piece for each offset init asks for
+ * (cell/build_cache.h), until the last piece, init's end of the Channel
+ * or the deadline. What the result's send gave. A credit stands while a
+ * request is awaited, so that init's drop of its end is heard, and
+ * nothing of reply is left on the queue for the loop that follows. */
+static int64_t job_answer(int64_t reply, uint64_t deadline) {
+    cell_msg_recv(reply, 1);
+    int64_t  sent = cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
+    uint64_t at = 0;
+    int      open = sent == 0;
+    while (open && at < job.meta.size && cell_ticks() < deadline) {
+        (void)build_now(); /* CLOCK gives consumed CQ slots back while polling */
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)reply)
+                continue;
+            uint64_t asked = UINT64_MAX; /* a CLOSED, or what is no request: the end */
+            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asked && !e->ncaps)
+                memcpy(&asked, e->payload, sizeof asked);
+            cell_event_remove(i);
+            open = asked == at;
+            if (!open)
+                break;
+            uint64_t n = job.meta.size - at;
+            if (n > INIT_TRANSFER_SIZE)
+                n = INIT_TRANSFER_SIZE;
+            memcpy(job_bytes, job_binary + at, n);
+            at += n;
+            if (at < job.meta.size)
+                cell_msg_recv(reply, 1);
+            open = cell_msg_send(reply, &asked, sizeof asked, NULL, 0, 0) == 0;
+            break;
+        }
+    }
+    (void)hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)reply, 0, 0, 0, 0, 0);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
+        const struct sys_event* e = cell_event_peek(i);
+        if (!e)
+            break;
+        if (e->endpoint == (uint64_t)reply)
+            cell_event_remove(i);
+        else
+            i++;
+    }
+    return sent;
+}
+
 static int build_result(void) {
     if (build_reply.kind == BUILD_BINARY) {
         uint8_t  digest[32];
@@ -416,7 +465,7 @@ static int build_result(void) {
             if (private_build) {
                 job.meta.size = n;
                 memcpy(job.meta.binary, digest, 32);
-                memcpy(job_bytes, build_buffer + sizeof digest, n);
+                job_binary = build_buffer + sizeof digest;
             } else
                 answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
             return 0;
@@ -1649,7 +1698,7 @@ void cell_main(const struct sys_boot_info* boot) {
             int64_t sent =
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
-                       : cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
+                       : job_answer(reply, q.deadline);
             if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                 fail("private build completion");
             continue;

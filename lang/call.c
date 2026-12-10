@@ -1324,15 +1324,6 @@ static uint32_t call_builtin(
                 }
             }
             return TY_UNIT;
-        case SB_SLEEP:
-            /* lang.md 4 names sleep as a suspension point, but sv has no
-             * timer op to wake a cell at a time (docs/lang_plan.md 5), so
-             * nothing could complete it; refused rather than invented. */
-            for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
-                check_expr(ck, a, TY_INT, 0, NULL);
-            }
-            check_error(ck, 35, "Timer", "sleep waits for a timer op in sv, which has none");
-            return TY_ERR;
         case SB_EMPTY: {
             /* Decision: a buffer, or an arr with a count, written as a
              * value is its empty or zero value, as in "var items = buffer Item".
@@ -1683,14 +1674,33 @@ static int cons_field(
 
 uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
-    int                len = tok_len(ck, e->tok);
-    const char*        text = tok_text(ck, e->tok);
+    int                bare = (e->flags & NF_CONS_BARE) != 0;
     uint32_t           d = names_lookup(ck, e->tok);
     uint32_t           fields;
     uint32_t           result;
     uint32_t           g = 0; /* the generic type constructed: its parameters are bound here */
     uint32_t           bindings[FN_VARS_MAX] = { 0 };
     int                fit = 1; /* every value fit its field's pattern */
+    if (d == 0 && bare) {
+        /* Said here and not by the resolver, which found no signature to
+         * read: a callee or a parameter's type that names nothing is that
+         * name's error, said where it stands (lang/resolve.c
+         * signature_wrong). */
+        if (!(e->flags & NF_CONS_SAID)) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a construction names its type here: only a function's argument "
+                "at a parameter of a named type leaves it out");
+        }
+        return TY_ERR;
+    }
+    /* A construction that names no type is of the type its parameter
+     * names (lang/resolve.c bare_cons), which its messages name. */
+    uint32_t    name = bare ? ck->defs[d].tok : e->tok;
+    int         len = tok_len(ck, name);
+    const char* text = tok_text(ck, name);
     if (d == 0) {
         check_unresolved(ck, pending_name(ck, e->tok), "%.*s", len, text);
         return TY_ERR;

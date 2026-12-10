@@ -138,7 +138,7 @@ $ show w.first 50
 = 0
 -- A construction among a call's arguments, not the last.
 fn first -> int =
-  pick Item { id = 1, weight = 2000 } 100
+  pick { id = 12345, weight = 2000000 } 100
 
 fn w.pick item Item, limit int -> int
 type w.Item = rec id int, weight int
@@ -146,9 +146,9 @@ $ show w.first 40
 = 0
 -- A construction among a call's arguments, not the last.
 fn first -> int =
-  pick Item {
-    id = 1,
-    weight = 2000,
+  pick {
+    id = 12345,
+    weight = 2000000,
   } 100
 
 fn w.pick item Item, limit int -> int

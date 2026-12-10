@@ -5,19 +5,19 @@
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
  * until a CELL_FORK is refused. Each cell's 10 MiB of .bss is promised at its
  * CELL_FORK and charged to the tree's share of memory, which holds the 64 MiB
- * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with three of
- * this binary on a line, or eight, it is the share that refuses first,
- * at 14 cells a tree. With nine it is the machine's room, on 2,048 MiB:
- * sv's "memory" line then says "no room for a cell's start", where a
+ * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with one of
+ * this binary on a line, or two, it is the share that refuses first, at
+ * 73 to 76 cells a tree, by what the share is at the boot. With three it
+ * is the machine's room, on 2,048 MiB: sv's "memory" line then says "no
+ * room for a cell's start", where a
  * share's refusal is on its "RAM refused" line. The root hears
  * SYS_E_FULL for either. Then the
  * root maps every object and writes and reads back every page of it,
  * with the machine as full as sv lets it be. Before sv counted what it
  * had promised, that was the kernel's panic; now every byte is there,
  * the root says so and exits, which ends its cells.
- *   ./run.sh incognito=1 _build/tests/promise.bin _build/tests/promise.bin \
- *       _build/tests/promise.bin
- * and the same with nine of it for the machine's refusal. */
+ *   ./run.sh incognito=1 _build/tests/promise.bin
+ * and the same with three of it for the machine's refusal. */
 #include "cell/cell.h"
 
 #define PIECE  (4 * 1024 * 1024)
@@ -27,8 +27,8 @@
  * blocks: three pages of the host's, and 6 MiB by sv's count, which
  * promises a block past the first 2 MiB of a cell's RAM whole (sv/main.c,
  * start_memory; sv/room.h). A
- * cell that only waits is half a megabyte, and three trees of those end
- * at their shares of the object table with the machine far from full. */
+ * cell that only waits is half a megabyte, and a tree of those ends at
+ * its share with room left in the machine. */
 #define BLOCK     (2 * 1024 * 1024)
 #define LEAF      (3 * BLOCK)
 #define LEAF_FROM (2 * BLOCK)

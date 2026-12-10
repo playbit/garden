@@ -183,9 +183,7 @@ let tools: [Tool] = [
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
                       "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
-                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default"),
-                      "store": prop("integer", "the size in GiB of the store image this boot makes for the instance, sparse, 16 without it; "
-                                    + "refused when the image exists with another size, since a store keeps the size it was formatted at")],
+                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
     Tool(name: "garden_halt",
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
@@ -267,7 +265,7 @@ let tools: [Tool] = [
                       "vault": prop("boolean", "give this program its labeled compartment through std.vault.open"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
-                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
+                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; without it, init gives a half of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["binary"], readOnly: false),
     Tool(name: "garden_push",
@@ -286,7 +284,7 @@ let tools: [Tool] = [
                       "vault": prop("boolean", "give this program its labeled compartment through std.vault.open"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
-                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
+                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; without it, init gives a half of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["hash", "label"], readOnly: false),
     Tool(name: "garden_binaries",
@@ -444,7 +442,9 @@ let tools: [Tool] = [
     Tool(name: "garden_cells",
          description: "The cells: index, incarnation (which of the cells that ran at that index this one is: give it to garden_stop, "
              + "garden_pause and garden_resume), name, state (runnable, waiting, paused, done, free), vCPU exits, what each holds "
-             + "(the Display and the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
+             + "(the Display and the Input, the gateway, a client of the compositor), the exit code of one that ended, and its "
+             + "program's share of memory: share, the cell whose share it is charged to (its own, or its spawner's), held_bytes, "
+             + "what that share holds of every kind it counts, and limit_bytes, the most it may hold.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
          description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, Instance, Cell), rights, "
@@ -597,7 +597,7 @@ struct Arguments {
     }
 }
 
-// A load's or a start's ram: the share of memory in MiB, 0 for the default.
+// A load's or a start's ram: the share of memory in MiB, 0 for init's, a half.
 func ramMiB(_ a: Arguments) throws -> UInt32 {
     guard let n = try a.int("ram") else { return 0 }
     guard n > 0, n <= Int(UInt32.max), ramShareValid(UInt32(n)) else { throw RPCError(-32602, "ram: \(ramShareRule)") }
@@ -745,8 +745,11 @@ func repoSDK() throws -> String {
 // write it again before this push would read it.
 func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
     let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
-    guard label.utf8.count < BOOT_PATH_MAX else {
-        throw Failure("the program and ref exceed the \(BOOT_PATH_MAX - 1)-byte cell label limit. Run its installed source hash or use garden start with a shorter label.")
+    // The label names the program and the ref to whoever reads the cells (Home's run rows), so it
+    // must be shorter than the inspector's record holds: a name that fills the field may be cut,
+    // and is read as a label alone (sys.home.real.runlabel).
+    guard label.utf8.count < INSPECT_NAME_MAX - 1 else {
+        throw Failure("the program and ref exceed the \(INSPECT_NAME_MAX - 2)-byte run label limit, less than what the inspector shows of a cell's name. Run its installed source hash or use garden start with a shorter label.")
     }
     let b = try buildAt(c, app: program, at: at)
     guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
@@ -866,7 +869,8 @@ func incarnationArg(_ a: Arguments) throws -> UInt64 {
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
     return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
-            "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code)]
+            "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code),
+            "share": Int(c.share), "held_bytes": Int(c.held), "limit_bytes": Int(c.limit)]
 }
 
 func capJSON(_ c: CapInfo) -> [String: Any] {
@@ -1110,15 +1114,11 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         spec.offscreen = try a.bool("offscreen") ?? false
         spec.background = try a.bool("background") ?? false
         spec.incognito = try a.bool("incognito") ?? false
-        if let gib = try a.int("store") {
-            if gib < 1 || gib > 65536 { throw RPCError(-32602, "store: GiB, 1 to 65536") }
-            spec.storeGiB = gib
-        }
         let r = try boot(instance, spec)
         if let old = held.removeValue(forKey: instance.name) { close(old.fd) } // to a vzrun that is gone
         held[instance.name] = r.connection
         booted.insert(instance.name)
-        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse, \(spec.storeGiB ?? 16) GiB"] } ?? [])
+        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse, 1 TiB"] } ?? [])
                               + ["\(instance.name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us", "console:"]
                               + consoleTail(instance, 20).map { "  " + $0 },
                           structured: ["instance": instance.name, "pid": Int(r.pid), "boot_ms": Int(r.ms), "pong_us": Int(r.us)])

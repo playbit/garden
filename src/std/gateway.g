@@ -116,7 +116,9 @@ type Error = rec
 -- struct sys_inspect_cell: a slot of sv's table of cells, and the cell
 -- that runs there, its incarnation, which a stop, a pause and a resume of
 -- what the record showed name, so that sv refuses them for a cell that
--- started in the slot since.
+-- started in the slot since; and its program's share of memory: the slot
+-- whose share the cell is charged to, its own or its spawner's, what that
+-- share holds and its limit, in bytes.
 type Cell = rec
   index u32,
   state CellState,
@@ -124,7 +126,11 @@ type Cell = rec
   exits u64,
   flags u64,
   incarnation u64,
-  name arr 216 byte
+  name arr 192 byte,
+  share u32,
+  zero u32,
+  held u64,
+  limit u64
 
 type CellState = enum#u32 Free#0 | Runnable#1 | Waiting#2 | Exited#3 | Paused#4
 
@@ -295,7 +301,7 @@ fn fault m str -> opt Error = if kind m == u32 MsgError then decode Error (paylo
 -- A cell's name, to its NUL.
 fn cellname c Cell -> arr byte = {
   var n = 0
-  while n < 216 && c.name[n] != 0 { n = n + 1 }
+  while n < 192 && c.name[n] != 0 { n = n + 1 }
   copy c.name[0..n]
 }
 

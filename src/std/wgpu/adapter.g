@@ -2,7 +2,7 @@
 
 -- A device with no feature and the default limits, requestdevicewith's
 -- default descriptor.
-fn requestdevice g ref Gpu, adapter Adapter -> opt Device = requestdevicewith g adapter DeviceDescriptor { }
+fn requestdevice g ref Gpu, adapter Adapter -> opt Device = requestdevicewith g adapter { }
 
 -- AdapterRequestDeviceTransfer, WGPUDeviceDescriptorTransfer, the
 -- required features' WGPUFeatureNames and the required limits'

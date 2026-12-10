@@ -40,10 +40,13 @@ fn machine name str, here bool = {
 
 -- A cell of the sample: a client has a picture, which the sample stands
 -- in for (sys.home.cell), a role is neither paused nor stopped, and the
--- first machine's Garden Home is this one.
+-- first machine's Garden Home is this one. A cell started under another
+-- is charged to that one's share of memory, which holds a few MiB for
+-- each id and may hold 512.
 fn cell id int, label str, parent int, m int, screen data.ScreenState, follows str, program str, client bool, role bool = {
   let i = data.ncells
-  data.cells[i] = data.Cell { id = id, parent = parent, machine = m, screen = screen, client = client, role = role, home = id == 3 }
+  let share = if parent == data.NOPARENT then id else parent
+  data.cells[i] = data.Cell { id = id, share = share, held = (1 + share % 97) * 1572864, limit = 536870912, parent = parent, machine = m, screen = screen, client = client, role = role, home = id == 3 }
   data.add (ref data.cells[i].label) label
   data.add (ref data.cells[i].follows) follows
   data.add128 (ref data.cells[i].program) program

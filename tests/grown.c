@@ -20,7 +20,7 @@
  *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
  * sv's last lines then say how far a cell's RAM went: 1,664 units at
  * first touches, where blocks of 2 MiB would be 2,566, in 3 extents. On
- * the usual 2,048 MiB guest the default share runs out on stack 0,
+ * the usual 2,048 MiB guest init's half runs out on stack 0,
  * entry 1 prints its fault record and entry 0 exits 1. */
 #include "cell/cell.h"
 

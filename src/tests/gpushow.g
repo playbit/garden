@@ -92,7 +92,7 @@ fn ask g ref std.wgpu.Gpu, b ref Brush, n int -> Found = {
 fn has g ref std.wgpu.Gpu, e ref Eye, texture std.wgpu.Texture, n int -> bool = {
   use std.wgpu
   let encoder = wgpu.device.createcommandencoder g e.device
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = texture } wgpu.TexelCopyBufferInfo { e.readback, 0, u32 (W * 8), u32 H } wgpu.Extent3D { u32 W, u32 H, 1 }
+  wgpu.commandencoder.copytexturetobuffer g encoder { texture = texture } wgpu.TexelCopyBufferInfo { e.readback, 0, u32 (W * 8), u32 H } wgpu.Extent3D { u32 W, u32 H, 1 }
   wgpu.queue.submit g e.queue (wgpu.commandencoder.finish g encoder)
   let came = wgpu.buffer.mapasync g e.readback wgpu.MAP_READ 0 (u64 BYTES) px[0..BYTES]
   wgpu.buffer.unmap g e.readback
@@ -211,7 +211,7 @@ fn painter grant std.wgpu.Grant, todo rchan int, done wchan Found = {
       }
       if what == DONE then {
         picture n
-        wgpu.queue.writetexture gpu queue wgpu.TexelCopyTextureInfo { texture = s.texture } wanted[0..BYTES] wgpu.TexelCopyBufferLayout { 0, u32 (W * 8) } wgpu.Extent3D { u32 W, u32 H, 1 }
+        wgpu.queue.writetexture gpu queue { texture = s.texture } wanted[0..BYTES] wgpu.TexelCopyBufferLayout { 0, u32 (W * 8) } wgpu.Extent3D { u32 W, u32 H, 1 }
         wgpu.shared.present gpu s
       }
       try send done Found { what, gpu.stream, s.texture.id, s.gen }

@@ -70,7 +70,9 @@ enum node_kind {
     N_INDEX,  /* a = base, b = index, an N_RANGE for a slice */
     N_RANGE,  /* a = low, b = high */
     N_CALL,   /* a = head, b = arguments; no arguments is the call "f ()" */
-    N_CONS,   /* tok = type name, a = fields: expressions or N_NAMED, b = its qualifier */
+    N_CONS,   /* tok = type name, or its "{" (NF_CONS_BARE), a = fields: expressions or
+                 N_NAMED, b = its qualifier; d = with NF_CONS_BARE, once resolved,
+                 the type's name token in its definition, which the full form writes */
     N_NAMED,  /* tok = field name, a = value */
     N_BLOCK,  /* a = parameters (N_NAME), b = statements, c = use declarations */
     N_UNARY,  /* tok = - or !, a = operand */
@@ -87,8 +89,9 @@ enum node_kind {
                  b = body, c = the heads joined by |, each an N_NAME (a constructor
                  or a constant) or an N_INT, or 0 for _ */
     N_SELECT, /* a = cases */
-    N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
-                 (recv) or the value sent (send), c = body */
+    N_CASE,   /* tok = recv, send, until or default; a = channel, or the deadline
+                 (until), b = the name bound (recv) or the value sent (send),
+                 c = body */
     N_LOOP,   /* a = block */
     N_WHILE,  /* a = condition, b = block */
     N_FOR,    /* tok = name, a = iterated, b = block */
@@ -111,6 +114,9 @@ enum node_kind {
 };
 
 #define NF_FOR_VAR    1u /* N_FOR: receive into a mutable binding */
+#define NF_CONS_BARE  1u /* N_CONS: no type name; tok is its "{" (lang/resolve.c bare_cons) */
+#define NF_CONS_SHORT 2u /* N_CONS: at a parameter of its type: the short form writes no name */
+#define NF_CONS_SAID  4u /* N_CONS: no type, at a parameter whose declared type is its error */
 #define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */
@@ -138,16 +144,25 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: its text is at most 3.75 MiB, and its tree has
+/* The size a unit may reach: its text is at most 4.5 MiB, and its tree has
  * fewer nodes than it has tokens. Decision: a source tree is one unit for
  * now, so these bound the tree; they were one file's. The compiler takes
  * what they need before it starts (lang/run.c), and Garden's source cell
  * holds that as static data, promised whole at its start (apps/source.c). */
-#define SRC_MAX         (3840u << 10)
-#define EDIT_BYTES_MAX  (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
-#define AST_NODES_MAX   LEX_TOKENS_MAX
-#define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
-#define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
+#define SRC_MAX        (4608u << 10)
+#define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
+#define AST_NODES_MAX  LEX_TOKENS_MAX
+/* The rendering holds one file or one definition at a time, or a listing
+ * (list, show, find). A file's text is at most the unit, and its canonical
+ * form may be longer: indentation for each nested block, and in the full
+ * form each reference qualified. A rendering past this is refused; its
+ * canonical form is past SRC_MAX, and no stored tree holds it either. A
+ * listing past it is refused too, and nothing bounds one by the unit: find
+ * writes a line, the referrer's full name, for each statement that refers
+ * to the name. The checker keeps its nested scopes here too, 8 MiB
+ * (lang/check.c). */
+#define OUT_MAX         (2u * SRC_MAX)
+#define PARSE_DEPTH_MAX 64u /* nested expressions, blocks and types */
 
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
  * depth of 8 and 4,096 entries a namespace, the definitions and the free

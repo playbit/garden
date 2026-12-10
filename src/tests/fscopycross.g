@@ -1,14 +1,13 @@
 fn pending s ref std.fs.Session, dest std.fs.Result, name str, mode int, n u64 -> std.fs.Result = {
   use std.fs
-  let r = fs.result (fs.call s fs.Request { op = fs.COPY_PREPARE, destination = dest.file, filesystem = dest.info.filesystem, path = name, mode = mode, request = fsclient.id n })
+  let r = fs.result (fs.call s { op = fs.COPY_PREPARE, destination = dest.file, filesystem = dest.info.filesystem, path = name, mode = mode, request = fsclient.id n })
   assert r.status == fs.Ok && r.info.file == 0
   r
 }
 
 fn exportfile s ref std.fs.Session, file std.fs.Result, prepare std.fs.Result, mode int -> std.fs.Reply = {
-  use std.fs
-  let r = fs.call s fs.Request { op = fs.COPY_EXPORT, file = file.file, mode = mode, expected = prepare.file, filesystem = file.info.filesystem }
-  assert r.status == fs.Ok
+  let r = std.fs.call s { op = std.fs.COPY_EXPORT, file = file.file, mode = mode, expected = prepare.file, filesystem = file.info.filesystem }
+  assert r.status == std.fs.Ok
   r
 }
 
@@ -17,21 +16,21 @@ fn races left ref std.fs.Session, source std.fs.Result, right ref std.fs.Session
   let pre = pending right dest "race" fs.EXCLUSIVE 11
   var packet = exportfile left source pre fs.EXCLUSIVE
   fsclient.save right "race" "winner" 12
-  let fail = fs.call right fs.Request { op = fs.COPY_IMPORT, file = pre.file, memory = packet.memory, count = packet.count, request = fsclient.id 11 }
+  let fail = fs.call right { op = fs.COPY_IMPORT, file = pre.file, memory = packet.memory, count = packet.count, request = fsclient.id 11 }
   assert fail.status == fs.Occupied && (fs.recover right (fsclient.id 11)).status == fs.Missing
   fsclient.body right "race" "winner"
   let one = pending right dest "one" 0 13
   let two = pending right dest "two" 0 14
   var signed = exportfile left source one 0
-  let wrong = fs.call right fs.Request { op = fs.COPY_IMPORT, file = two.file, memory = signed.memory, count = signed.count, request = fsclient.id 14 }
+  let wrong = fs.call right { op = fs.COPY_IMPORT, file = two.file, memory = signed.memory, count = signed.count, request = fsclient.id 14 }
   assert wrong.status == fs.Denied
   let memory = try memcreate 4096
-  let empty = fs.call right fs.Request { op = fs.COPY_IMPORT, file = one.file, memory = Some memory, count = 96, request = fsclient.id 13 }
+  let empty = fs.call right { op = fs.COPY_IMPORT, file = one.file, memory = Some memory, count = 96, request = fsclient.id 13 }
   assert empty.status == fs.Denied
   let large = pending right dest "size" 0 15
   let oversized = try memcreate (sys.fs.copytransfer.LIMIT + 4096)
   assert memsize oversized == sys.fs.copytransfer.LIMIT + 4096
-  let refused = fs.call right fs.Request { op = fs.COPY_IMPORT, file = large.file, memory = Some oversized, count = 96, request = fsclient.id 15 }
+  let refused = fs.call right { op = fs.COPY_IMPORT, file = large.file, memory = Some oversized, count = 96, request = fsclient.id 15 }
   assert refused.status == fs.Invalid && (fs.recover right (fsclient.id 15)).status == fs.Missing
   fsmoves.missing right "size"
   fsmoves.missing right "one"
@@ -48,7 +47,7 @@ fn reparented left ref std.fs.Session, source std.fs.Result, right ref std.fs.Se
     var snapshot = exportfile left source staged 0
     fsaliases.metadata right "base" fs.EDIT_INFO (fsaliases.target root.info) (request + 1)
     if i == 1 then { fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2) }
-    let failed = fs.call right fs.Request { op = fs.COPY_IMPORT, file = staged.file, request = fsclient.id request, count = snapshot.count, memory = snapshot.memory }
+    let failed = fs.call right { op = fs.COPY_IMPORT, file = staged.file, request = fsclient.id request, count = snapshot.count, memory = snapshot.memory }
     assert failed.status == fs.Conflict && (fs.recover right (fsclient.id request)).status == fs.Missing
     fsmoves.missing right "base/child"
     if i == 0 then { fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2) }

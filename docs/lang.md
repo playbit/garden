@@ -54,7 +54,8 @@ loop while break continue return from match assert panic try go await spawn
 select default raw asm at align section true false
 ```
 
-`deprecated` is contextual. `Some`, `None` and `it` cannot name definitions. They denote the option
+`deprecated` is contextual, and `until` is a word only at the head of a
+`select` case. `Some`, `None` and `it` cannot name definitions. They denote the option
 constructors and an implicit block parameter, respectively. Type words such as `arr` and `buffer`
 are ordinary lower-case words in name positions.
 
@@ -458,7 +459,7 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 60 distinct blobs in one program, so that the objects of its store blobs fit the slot it starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell with no object left for one more piece, or for a large blob's list of its pieces, closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
+| Slots | 60 distinct blobs in one program, whose ids fit one message. A store blob is two objects of the share of memory of the slot the program starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell whose slot's share has no room for one more piece, or for a large blob's list of its pieces, closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
 | Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and maps no store blob: a cell maps one at its first use, a run of addresses as long as it is in a TiB all of a program's mapped blobs share, and opens 16 MiB of it at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
 
 ### Zero values
@@ -489,7 +490,8 @@ declaration order. An omitted field without a zero is `E009`.
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
-| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's block argument, as in `if has xs { x => x > 0 } then …`. |
+| `g { f = x }`, `g { }` | A construction as a function's argument may leave out its type's name where the parameter's declared type is that name: `ui.box { gap = 8 } { … }` is `ui.box ui.Box { gap = 8 } { … }`. The callee's signature tells braces apart there: `{ }` and `{ f = x }` construct where the parameter takes a value and are a block where it takes a fn. The full form writes the name, `@std.ui.Box { gap = 8 }`, so the two are one definition. The short form leaves it out wherever the fields are named, and puts the braces in parentheses after an upper-case name, where `N {` would construct an `N`. Anywhere else a construction names its type (`E008`). |
+| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's argument in braces, as in `if has xs { x => x > 0 } then …`. |
 | `match e { A x y => expr; B => expr }` | An arm per variant, binding payload fields in order, or `_` for those without one (next row). For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
 | `match n { 0 => expr; 1 \| K => expr; _ => expr }` | Match an integer or a named number against integer literals and constants, each typed as the right side of `n == v`. A literal head is not negative (`-1` is an operator on 1); a negative constant is a head. `A \| B` gives one arm several heads that bind no names, values or variants without fields. `_` matches what no other arm does and is the last arm. A match on a number needs `_` (`E012`). On an enum or option, `_` stands for every case without an arm, and needs one to stand for (`E006`). A value or case matched twice is `E006`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
@@ -886,7 +888,7 @@ program [shared by hash](source.md) carries that type.
 The root builtins that take a type or any number of arguments have no
 declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
 `push`, `trim`, `drop`, `clone`,
-`sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
+`commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
 
 | Call | Result | Effect |
@@ -1382,7 +1384,8 @@ the end of the ready queue.
 
 The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `spawn prog`, `select` without
-`default`, `for` over a channel and calls that transitively suspend. A
+`default`, `for` over a channel and calls that transitively suspend,
+`std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and base of its data stacks. Variable-size arguments are
@@ -1463,7 +1466,9 @@ own (`E013`).
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 `await` complete when ready, otherwise return `None` or `false` without
-waiting. A `select` has no cancellation result and continues to wait.
+waiting. A `select` has no cancellation result and continues to wait, to
+its [`until`](#timers) case's deadline when it has one. So a canceled
+coroutine whose loop only sleeps does not learn of it and runs on.
 The coroutine runs until it returns. Children started by it are born
 canceled. Dropping its remaining tasks propagates cancellation.
 
@@ -1480,7 +1485,7 @@ delivery rules below. Endpoints close by holder count.
 | `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops its handles. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
-| `select { recv rx v => e; send tx x => e; default => e }` | Evaluate channels and send values once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
+| `select { recv rx v => e; send tx x => e; until t => e; default => e }` | Evaluate channels, send values and the deadline once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. An `until` case is ready once the clock has reached `t` ([Timers](#timers)). Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
 
 A local rendezvous copies from the sender’s stable storage directly to the
 receiver. A buffered variable-size channel uses a length-prefixed FIFO with
@@ -1504,7 +1509,8 @@ For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
-channel uses two of the program group’s 128 supervisor objects. The boot
+channel is two supervisor objects and their queues, 137 KiB of the program
+group’s share of memory on a host of 4 KiB pages. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 
@@ -1540,7 +1546,8 @@ send still receives its completion after the capability moves.
   reach the supervisor first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
   not canceled), the send, the receive's request and the `WAIT` go to the
-  supervisor together, the request made when the send completes, at once
+  supervisor together, the `WAIT` no later than the soonest deadline a
+  `select` waits until ([Timers](#timers)), the request made when the send completes, at once
   or when its message is taken or discarded, as the receive would have
   made it then (except that, for a pending send, a request another
   receiver of the channel left unused meanwhile is not reused, so one
@@ -1554,7 +1561,12 @@ send still receives its completion after the capability moves.
   the queue head if there is no room to stash it or import its handles. If
   the cell can then only wait on other cells, it ends with a diagnostic.
   A waiting spawn can read its startup event past such a message, provided
-  the queue has room to receive the event. Two read ends of the same
+  the queue has room to receive the event. A cell with a `select` waiting
+  [until a deadline](#timers) does not end either, since that coroutine may
+  wake and receive the message. Until it does the cell's `WAIT` returns at
+  once, the message being unread, so the cell spins, and one that keeps a
+  repeating timer and never receives the message spins for good with no
+  diagnostic. Two read ends of the same
   supervisor channel imported independently have separate local records.
   A message can wait in one while a coroutine waits on the other.
 
@@ -1649,12 +1661,82 @@ fn main = {
 }
 ```
 
+### Timers
+
+A cell has one deadline, its `WAIT`'s
+([Waiting and waking](m3.md#the-deadline)). A coroutine has one too, the
+`until` case of a `select`, and the scheduler gives the supervisor the
+soonest.
+
+```
+fn patient rx rchan int -> int = {
+  let deadline = monotime () + 250ms
+  select {
+    recv rx v => v
+    until deadline => -1
+  }
+}
+```
+
+```mermaid
+flowchart LR
+  a["select { …#59; until t => e }"] -- "not ready: t kept on the coroutine" --> s["scheduler: nothing can run"]
+  s -- "WAIT, a = the soonest t" --> sv["sv: an event, or 0 at the deadline"]
+  sv -- "the clock read: each select whose t it reached runs its until case" --> a
+```
+
+- **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
+  channel operand. A `select` has at most one (`E034`): the earlier of two
+  deadlines is one deadline.
+- **Ready.** The case is ready when the clock has reached `t`. Cases are
+  tried in source order, and the clock is read where the case stands, one
+  call of the supervisor, only when no case before it was ready. Written
+  first, a deadline that has passed wins over a channel that is ready, and
+  every evaluation reads the clock. Written last, the clock is read only
+  when the coroutine would wait.
+- **Waiting.** A `select` with an `until` case and no `default` suspends on
+  its channels and its deadline. It runs the `until` case no sooner than
+  `t`. It runs it later by what the host takes to wake a cell
+  ([measured](measurements/wait-deadline.md)) and by what the cell's other
+  coroutines take: the scheduler reads the clock after each `WAIT`, at each
+  `yield ()` and when it hands out events without waiting, and never
+  between two coroutines that keep one another running. Selects found due
+  at one reading run in the order of their deadlines. A cell with a
+  coroutine waiting until a deadline is not deadlocked.
+- **No deadline.** `std.timer.NEVER`, the largest `MonoTime`, is never
+  reached. A case with it is never ready and the cell waits as if the case
+  were not there, so a loop writes one `select` whether or not it has a
+  deadline.
+- **`std.time.sleep d`.** [`std.time`](../src/std/time.g)'s `sleep` is a
+  `select` with only an `until` case, `d` from now: the calling coroutine
+  waits and the cell's others run.
+- **Many timers.** [`std.timer`](../src/std/timer.g) keeps a set of
+  timers, each due once or every period, as a heap in the loop that
+  waits for them: the loop waits `until (std.timer.next ts)` beside its
+  channels and takes what is due with `std.timer.due`. Its top comment
+  shows the loop. Cases are tried in order, so a channel that always has
+  a value keeps an `until` written after it from being tried, and the
+  timers wait. Written first it is tried every time, for one reading of
+  the clock.
+
+A deadline costs a cell a reading of the clock where it hands out
+events. While a coroutine waits until one, the cell's `WAIT` carries it:
+a `send` shares its doorbell with the `recv` after it, and the supervisor
+lends the cell's thread no later than the deadline
+([the hand-off](m3.md#the-hand-off)). A request and its reply between two
+cells then take 5.9 µs where they take 2.9, with one doorbell more, the
+clock's ([measured](measurements/wait-deadline-lend.md)), and a `yield ()`,
+which reads the clock, 1.3 µs where it takes 5 ns
+([measured](measurements/wait-deadline.md#g)). A deadline of `NEVER` is
+kept nowhere and costs nothing.
+
 ### Scheduler
 
 A FIFO run queue dispatches fixed-size coroutine frames by tag. Direct calls
 that suspend are inlined state machines. When all coroutines wait, the
 scheduler dispatches completion-queue events to their channels or waiting
-spawns and issues `WAIT` if needed. Spawn completion is also checked between
+spawns and issues `WAIT` if needed, no later than the soonest deadline a
+`select` waits until. Spawn completion is also checked between
 runnable coroutine turns. A cell with only unsatisfiable local waits exits
 with status 2 and a report of each sleeping coroutine and its wait. Inter-cell
 deadlock is reported by the supervisor. A `print` formats and writes after
@@ -1710,8 +1792,7 @@ failures use the function’s bare name and statement index.
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
 | E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
 | E033 | Persist | Persistent key, zero value, enum tag type, schema size/depth, entry size or object-root limit violated. |
-| E034 | Select | `select` has no cases. |
-| E035 | Timer | `sleep` is rejected. |
+| E034 | Select | `select` has no cases, or more than one `until` case. |
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |
@@ -1850,7 +1931,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 983,040 tokens and 3.75 MiB of text, excluding
+A source unit holds up to 1,179,648 tokens and 4.5 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables

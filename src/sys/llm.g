@@ -6,15 +6,15 @@
 -- tokens by sys.llm.chat, prefilled, and decoded greedily, each token's
 -- text sent to the client as a Piece as it is made, and a Done ends the
 -- answer with its counts and times. The engine loads the model when init
--- has granted the GPU and the model's Channel, at the cell's start: until
--- it has, asks wait, and once it has failed, each is answered Failed with
--- why.
+-- has granted the GPU, at the cell's start: until it has, asks wait.
 
--- The model's blob: its Blob ID, the GGUF of Qwen4-35B-A3B with the G
--- LoRA (tools/qwen4), a public blob put with garden blob put, which this
--- cell asks init for a session of. A blob constant would map it at the
--- cell's start, which its 33.5 GB does not fit (docs/llm_plan.md).
-const BLOB str = "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
+-- The model: the GGUF of Qwen4-35B-A3B with the G LoRA (tools/qwen4),
+-- 33.5 GB, a public blob put with garden blob put. Its bytes are mapped
+-- for the cell's life and read where they lie, a block loaded at its
+-- first read (docs/file_system.md, "Mapping a whole body"). Init starts
+-- no llm cell when the store has no such blob, and Home's threads go to
+-- the outside agent (apps/init.c, start_llm).
+const MODEL str = blob "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
 
 -- Asks a client may have out (LLM_ASKS_MAX), a conversation's bytes at
 -- most (LLM_CONVERSATION_MAX) and its messages (LLM_MESSAGES_MAX).
@@ -28,27 +28,18 @@ const DEADLINE Duration = 15minute
 
 -- Init's grants (apps/init.c, struct llm_grant), each with the ends of a
 -- Channel in the slots of its kind: a client's Channel (tx, rx), which a
--- later one replaces, as after Home's restart; the Channel to the gpu cell
--- (gputx, gpurx); and the Channel on which this cell asks init for a
--- session of its model's blob (asktx, askrx).
+-- later one replaces, as after Home's restart; and the Channel to the gpu
+-- cell (gputx, gpurx).
 const GRANT_CLIENT int = 1
 
 const GRANT_GPU int = 2
-const GRANT_MODEL int = 3
 
 type Grant = rec
   kind int,
   tx opt wchan std.scene.Msg,
   rx opt rchan std.scene.Msg,
   gputx opt wchan std.wgpu.Note,
-  gpurx opt rchan std.wgpu.Note,
-  asktx opt wchan ModelAsk,
-  askrx opt rchan std.fs.Session
-
--- An ask for a session of a blob (struct llm_model_ask): its Blob ID.
--- Init answers with a std.fs.Session of that blob alone, read-only, with
--- no ends when it gives none.
-type ModelAsk = rec blob arr 32 byte
+  gpurx opt rchan std.wgpu.Note
 
 -- An ask out: the client's id and this cell's number for it (serial);
 -- its max_tokens; whether its Go came (ready) and the engine has it; its
@@ -73,18 +64,6 @@ type Message = rec role u32, start int, len int
 -- the client is sent its answer on.
 type Job = rec place int, serial u32, out wchan std.scene.Msg
 
--- The ends of the gpu cell's Channel and of the model's, held until the
--- engine takes them, once both have come (gpu, model).
-type Held = rec
-  gputx opt wchan std.wgpu.Note,
-  gpurx opt rchan std.wgpu.Note,
-  asktx opt wchan ModelAsk,
-  askrx opt rchan std.fs.Session,
-  jobs opt rchan Job,
-  gpu bool,
-  model bool,
-  started bool
-
 -- The ends this cell sends on: the client's, and the engine's queue of
 -- asks.
 type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job
@@ -95,8 +74,9 @@ global messages arr 256 Message
 global serial u32
 global links Links
 
--- The coroutines that read the client and run the engine.
-type Tasks = rec reader opt task int, engine opt task int
+-- The coroutines that read the client and run the engine, and the
+-- engine's end of its queue of asks until the engine starts (jobs).
+type Tasks = rec reader opt task int, engine opt task int, jobs opt rchan Job
 
 -- The grants on the boot endpoint, and the client's records. Each client's
 -- records come on a channel of their own, so that a new client's grant
@@ -106,8 +86,7 @@ fn main = {
   let _, unasked = channel std.scene.Msg 16
   var clientrx = unasked
   let queue, jobs = channel Job 16
-  var tasks = Tasks { }
-  var held = Held { jobs = Some jobs }
+  var tasks = Tasks { jobs = Some jobs }
   let l = ref links
   l.queue = Some queue
   loop {
@@ -116,14 +95,7 @@ fn main = {
         var grant = g
         match grant.kind {
           GRANT_GPU => {
-            if let tx = grant.gputx then held.gputx = Some tx
-            if let rx = grant.gpurx then held.gpurx = Some rx
-            held.gpu = true
-          }
-          GRANT_MODEL => {
-            if let tx = grant.asktx then held.asktx = Some tx
-            if let rx = grant.askrx then held.askrx = Some rx
-            held.model = true
+            if let tx = grant.gputx then if let rx = grant.gpurx then if let j = tasks.jobs then tasks.engine = Some (spawn coro serve tx rx j)
           }
           GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
             tasks.reader = None
@@ -134,10 +106,6 @@ fn main = {
             tasks.reader = Some (spawn coro forward rx fromclient)
           }
           _ => { }
-        }
-        if held.gpu && held.model && !held.started then {
-          held.started = true
-          if let a = held.gputx then if let b = held.gpurx then if let c = held.asktx then if let d = held.askrx then if let e = held.jobs then tasks.engine = Some (spawn coro serve a b c d e)
         }
       }
       recv clientrx m => asked l m
@@ -232,7 +200,7 @@ fn answer l ref Links, id u32, status std.llm.Status, why str = {
   if let end = l.client then {
     let out = clone end
     l.client = Some end
-    let _ = send out (done id std.llm.Outcome { status = status } why)
+    let _ = send out (done id { status = status } why)
   }
 }
 
@@ -247,46 +215,31 @@ fn done id u32, fields std.llm.Outcome, why str -> arr byte = {
   copy r[0..r.len]
 }
 
--- The engine: the model's blob opened, its tokenizer and the model loaded,
--- then each ask the loop hands it, in turn. A conversation is made tokens
--- by a coroutine of its own (render), outside the GPU's block, in which
--- the tokenizer's growing tables could not shrink.
-fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, asktx wchan ModelAsk, askrx rchan std.fs.Session, jobs rchan Job -> int = {
-  let why = prepare asktx askrx
-  if why.len != 0 then quit why
+-- The engine: the model's header read, its tokenizer made and the model
+-- loaded, then each ask the loop hands it, in turn. A header or a
+-- vocabulary the readers refuse ends the cell, with why or at a read's
+-- bounds check (sys.llm.gguf, sys.llm.tok). A conversation is made tokens by a coroutine of its own
+-- (render), outside the GPU's block, in which the tokenizer's growing
+-- tables could not shrink.
+fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job -> int = {
+  let t0 = monotime ()
+  gguf.parse ()
+  tok.load ()
+  print "sys.llm: the model's header read and its tokenizer made in " ((monotime () - t0) / 1ms) " ms\n"
   let tx, asks = channel int 1
   let counts, rx = channel int 1
   let renderer = spawn coro render asks counts
   var p = Pipe { tx, rx }
   std.wgpu.runon gputx gpurx { g =>
-    let t0 = monotime ()
+    let t1 = monotime ()
     if engine.loadmodel g then {
-      print "sys.llm: the model loaded in " ((monotime () - t0) / 1ms) " ms: " engine.uploaded " bytes, " (engine.uploaded / (engine.uploadns / 1000 + 1)) " MB/s\n"
+      print "sys.llm: the model loaded in " ((monotime () - t1) / 1ms) " ms: " engine.uploaded " bytes, " (engine.uploaded / (engine.uploadns / 1000 + 1)) " MB/s\n"
       for job in jobs { run g job (ref p) }
     }
   }
   drop renderer
   quit "the model did not load on the GPU, or the GPU's Channel ended"
   0
-}
-
--- The model's blob opened and its header and tokenizer read: "", or why
--- not.
-fn prepare asktx wchan ModelAsk, askrx rchan std.fs.Session -> str = {
-  let named, id = std.base58.decode32 BLOB
-  if !named then return "the model's Blob ID is not the base58 of 32 bytes"
-  if !send asktx ModelAsk { blob = id } then return "init took no ask for the model"
-  let s = if let x = recv askrx then x else return "init gave no session of the model's blob"
-  let t0 = monotime ()
-  let status = blob.open s
-  if status != std.fs.Ok then {
-    print "sys.llm: the model's blob: status " (u32 status) "\n"
-    return "the model's blob cannot be read"
-  }
-  gguf.parse ()
-  tok.load ()
-  print "sys.llm: the model's blob read and its tokenizer made in " ((monotime () - t0) / 1ms) " ms\n"
-  ""
 }
 
 -- The engine cannot run: why to the log, and the cell ended, so that init

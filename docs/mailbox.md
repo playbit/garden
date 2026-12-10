@@ -450,8 +450,9 @@ and drop eventually exhaust that address range, including alignment.
 A receiving cell with too few capability slots ends. The queued message
 remains available to another taker or is discarded on close.
 
-A Space capability is one object of its holder's share of the table
-(`SYS_OBJECTS_SHARE`), the sender's while a message carries it. A clone of
+A Space capability is one object's entry of its holder's share of memory
+(cell/sys.h, `SYS_MEMORY_SIZE_MAX`), the sender's while a message carries
+it. A clone of
 one, and an attachment that is lent or that `sv` gave the sender at no
 charge, its heap's or its store's, are `SYS_E_FULL` past the share; a moved
 one takes its charge along. A receiving cell whose share has no room takes
@@ -654,11 +655,13 @@ sequenceDiagram
 - **The limit.** Live cells are bounded by the machine's memory, which
   `sv` asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
   many cells"), their indices by `SYS_CELL_INDEX_LIMIT`, and the
-  Cell objects a started cell and the cells spawned under it hold at
-  once by their one share of the table, `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is
+  cells that a started cell and those spawned under it are at once by
+  their one share of memory, of which a live cell is a megabyte and its
+  Cell object an entry (cell/sys.h, `SYS_MEMORY_SIZE_MAX`): the megabyte
+  comes back when the cell ends and the entry when its capability is
   dropped (docs/m6.md decision 5), so a program that spawns a worker per
   request and drops each handle spawns without end (tests/churn spawns
-  150). Everything a spawn makes is
+  300). Everything a spawn makes is
   counted before the slot is taken, and `SYS_E_FULL` is the answer when
   any of it is missing: the Cell object, charged to the spawner's share, which
   is also what everything the spawned cell makes is charged to for its
@@ -802,8 +805,8 @@ flowchart TB
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
   handles, count, flags)`; `cell_msg_send_wait` with the same
   arguments, that send and a `cell_wait` in one doorbell (section 3),
-  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s and a
-  pull between the two with `SYS_RECV_IF_SENT`;
+  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s, a
+  pull between the two with `SYS_RECV_IF_SENT` and the `WAIT`'s deadline;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_fork(entry, payload,
@@ -829,7 +832,7 @@ flowchart TB
   TAKEN or CLOSED is owed (the record counts a pending one's only once
   that event comes, so that another receiver that parks meanwhile asks
   for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
-  run or ring first;
+  run or ring first, with the deadline the scheduler's `WAIT` would carry;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `CELL_FORK` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`

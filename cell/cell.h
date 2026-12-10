@@ -158,7 +158,9 @@ int64_t cell_msg_send_wait(
  * and, when pull is an endpoint, a pull of one credit on it between the
  * send and the WAIT, made when the send completes, not when it was
  * refused (SYS_RECV_IF_SENT): a sender that receives next asks for its answer in
- * the send's doorbell (docs/mailbox.md 4). */
+ * the send's doorbell (docs/mailbox.md 4). A WAIT stopped no later than
+ * until when it is not 0, as cell_wait_until's: then no event may be unread
+ * after a send that was not refused. */
 int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,
     const void*                  payload,
@@ -166,7 +168,8 @@ int64_t cell_msg_send_pull_wait(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags,
-    int64_t                      pull);
+    int64_t                      pull,
+    uint64_t                     until);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
 /* CELL_FORK (docs/mailbox.md 6): a cell from this binary running cell_main
@@ -201,6 +204,9 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
  * until at least one unread event exists and returns how many there are;
  * 0, without stopping, when the latest MSG_SEND the program pushed into
  * the same doorbell was refused (cell/sys.h, SYS_OP_WAIT).
+ * cell_wait_until: the same, stopped no later than deadline, a reading of
+ * SYS_OP_CLOCK that is not 0: 0 when the clock reached it with no event
+ * unread, at once for one already reached.
  * cell_event_wait: the oldest unread event, waiting for one if needed.
  * cell_event_peek: the unread event k places behind the oldest, 0 being
  * the oldest, or NULL past the newest; nothing is released and the sync
@@ -212,6 +218,7 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
 const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);
 int64_t                 cell_wait(void);
+int64_t                 cell_wait_until(uint64_t deadline);
 const struct sys_event* cell_event_wait(void);
 const struct sys_event* cell_event_peek(uint32_t k);
 void                    cell_event_remove(uint32_t k);
@@ -282,8 +289,7 @@ int64_t  cell_space_map_at(
 void cell_space_unmap(int64_t handle);
 /* 64 extents of 16 MiB are a GiB mapped at once, the least block pool
  * (cell/sys.h, SYS_BLOCK_POOL_LEAST): a body the pool holds whole is read
- * again with no load. They are half the objects of a slot
- * (SYS_OBJECTS_SHARE) and a quarter of a cell's windows. */
+ * again with no load. They are a quarter of a cell's windows. */
 #define CELL_EXTENTS_OPEN_MAX 64
 /* A program's blob slots (SYS_ASSETS_MAX, 60) and as many bodies again
  * that it maps through sys.fs, with a few to spare. */

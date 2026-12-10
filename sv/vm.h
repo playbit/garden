@@ -93,7 +93,9 @@ void vm_reap(struct vm* vm);
 void vm_destroy(struct vm* vm);
 void vm_terminate(const struct vm* vm);
 void vm_reap_previous(void);
-void vm_run(struct vm* vm, struct vm_exit* exit);
+/* The task resumed until its next exit, or until the clock (sv_now_ns)
+ * reads until when that is not 0: VM_EXIT_INTR then, as for a kick. */
+void vm_run(struct vm* vm, struct vm_exit* exit, uint64_t until);
 void vm_kick(struct vm* vm);
 void vm_unkick(struct vm* vm);
 void vm_deny_fault(struct vm* vm);

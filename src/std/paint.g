@@ -224,7 +224,7 @@ fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = {
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
   targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
-  let made = wgpu.device.createrenderpipeline g renderer.device wgpu.RenderPipelineDescriptor { layout = renderer.plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
+  let made = wgpu.device.createrenderpipeline g renderer.device { layout = renderer.plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
   wgpu.shadermodule.release g module
   made
 }
@@ -309,7 +309,7 @@ fn picture g ref wgpu.Gpu, w u32, h u32, format u32, bytes view byte -> Texture 
   let size = wgpu.Extent3D { w, h, 1 }
   let hdr = format == wgpu.FORMAT_RGBA16FLOAT
   let texture = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { size, format, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST }
-  wgpu.queue.writetexture g renderer.queue wgpu.TexelCopyTextureInfo { texture = texture } bytes wgpu.TexelCopyBufferLayout { 0, w * (if hdr then 8 else 4) } size
+  wgpu.queue.writetexture g renderer.queue { texture = texture } bytes wgpu.TexelCopyBufferLayout { 0, w * (if hdr then 8 else 4) } size
   bound g texture
 }
 
@@ -388,7 +388,7 @@ fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> 
 -- A box filled with fill.
 fn box k Clip, b Box, fill u64, dim u32 = {
   if fill >> 48 == 0 && (b.blur > 0 || b.borderw <= 0 || b.border >> 48 == 0) then return
-  let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, blur = b.blur, kind = u32 BoxQuad | dim } wgpu.BindGroup { }
+  let _ = quad k b.x b.y b.w b.h { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, blur = b.blur, kind = u32 BoxQuad | dim } { }
 }
 
 -- The part of a texture a box shows, in its texels.
@@ -400,7 +400,7 @@ type Source = rec
 
 -- A box filled with the part source of group's texture.
 fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
-  let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+  let _ = quad k b.x b.y b.w b.h { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
 -- The backdrop's two stages. The WGSL is src/std/paint/backdrop.wgsl.
@@ -582,7 +582,7 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
     batch.numbers[1] = f32 (scratch.ly * scratch.step)
     batch.numbers[2] = 1 / f32 scratch.step
     batch.numbers[3] = 0
-    let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, fill = tint, border = b.border, borderw = b.borderw, limx1 = w, limy1 = h, kind = u32 BoxQuad } scratch.pair[0].group
+    let _ = quad k b.x b.y b.w b.h { radii = b.radii, fill = tint, border = b.border, borderw = b.borderw, limx1 = w, limy1 = h, kind = u32 BoxQuad } scratch.pair[0].group
     shade pipe numbers
     return wgpu.TextureView { }
   }
@@ -643,7 +643,7 @@ fn rest g ref wgpu.Gpu = if scratch.w != 0 then {
 -- A glyph of a fixed-cell face, group's atlas, its ink color.
 fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
   let u = f32 (int placed.id * face.cellw)
-  let _ = quad k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) Instance { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
+  let _ = quad k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
 }
 
 -- The least an outline's box may be across, in pixels, to be drawn: a

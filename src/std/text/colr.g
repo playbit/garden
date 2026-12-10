@@ -71,7 +71,7 @@ fn atlas g ref wgpu.Gpu, dev wgpu.Device, q wgpu.Queue, curves str, paints view 
   assert rows > 0 && rows * 1024 <= words.len
   let extent = wgpu.Extent3D { 256, u32 rows, 1 }
   let tex = wgpu.device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
-  wgpu.queue.writetexture g q wgpu.TexelCopyTextureInfo { texture = tex } words[0..rows * 1024] wgpu.TexelCopyBufferLayout { 0, 1024 } extent
+  wgpu.queue.writetexture g q { texture = tex } words[0..rows * 1024] wgpu.TexelCopyBufferLayout { 0, 1024 } extent
   Atlas { tex, rows * 1024, paths }
 }
 

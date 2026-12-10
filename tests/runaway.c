@@ -3,11 +3,11 @@
  * ram_share). One stack, a word stored in every page of it for ever. sv
  * refuses backing RAM or a stack alias when its charge exceeds the share. The
  * cell says the stack and the byte, and ends with its fault record; the
- * run goes on. The share is an eighth of the machine, 220 MiB of 2,048,
- * unless the start named one:
+ * run goes on. The share is init's half of the machine, about 880 MiB of
+ * 2,048, unless the start named one:
  *   _build/garden boot offscreen=1 incognito=1 gateway=0 _build/apps/gateway.bin
  *   _build/garden load _build/tests/runaway.bin
- *   _build/garden load _build/tests/runaway.bin ram=512
+ *   _build/garden load _build/tests/runaway.bin ram=1536
  *   _build/garden console
  *   _build/garden halt
  * Every MiB mapped costs 4 MiB of the share for aliases, plus the RAM

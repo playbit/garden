@@ -92,7 +92,7 @@ const KEY_TAB u32 = 15
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 300 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 } name
   std.scene.store.make 0
   coord = std.ui.latin.medium ()
   keys ()
@@ -121,11 +121,11 @@ fn view = {
     lastread = ui.keycodes[k - 1]
     if !leaves then ui.used k
   }
-  let p = ui.press 9 ui.Box { w = 50, h = 20, color = 9 } { _ => }
+  let p = ui.press 9 { w = 50, h = 20, color = 9 } { _ => }
   if p.clicked then clicks = clicks + 1
   if !hide then {
     take 1
-    let sent = ui.latin.field 1 (ref a) atext ui.Box { w = 150, h = 24, padx = 4, color = 11 } INK "hint" GREY coord { what gesture text =>
+    let sent = ui.latin.field 1 (ref a) atext { w = 150, h = 24, padx = 4, color = 11 } INK "hint" GREY coord { what gesture text =>
       if what == ui.edit.PASTE then { let _ = ui.paste (ref a) atext board[0..board.len] }
       clipped what gesture text
     }
@@ -144,14 +144,14 @@ fn view = {
     }
   }
   take 2
-  let second = if hinting then ui.hinted 2 (ref b) btext ui.Box { w = 160, h = 24, color = 12 } INK "second" GREY else ui.field 2 (ref b) btext ui.Box { w = 160, h = 24, color = 12 } INK
+  let second = if hinting then ui.hinted 2 (ref b) btext { w = 160, h = 24, color = 12 } INK "second" GREY else ui.field 2 (ref b) btext { w = 160, h = 24, color = 12 } INK
   if second then bsubmits = bsubmits + 1
   take 3
-  let _ = ui.latin.field 3 (ref c) ctext ui.Box { w = 170, h = 24, color = 13, keyed = 23 } INK "secret" GREY coord { what gesture text =>
+  let _ = ui.latin.field 3 (ref c) ctext { w = 170, h = 24, color = 13, keyed = 23 } INK "secret" GREY coord { what gesture text =>
     clipped what gesture text
   }
   take 4
-  let last = ui.latin.field 4 (ref n) ntext ui.Box { w = nwide, minh = 40, maxh = 80, padx = 4, pady = 4, color = 14 } INK "" GREY coord { _ _ _ =>
+  let last = ui.latin.field 4 (ref n) ntext { w = nwide, minh = 40, maxh = 80, padx = 4, pady = 4, color = 14 } INK "" GREY coord { _ _ _ =>
     false
   }
   if last then {
@@ -161,18 +161,18 @@ fn view = {
     let _ = ui.set (ref n) ntext ""
   }
   if many then {
-    ui.box ui.Box { row = true, gap = 2 } {
+    ui.box { row = true, gap = 2 } {
       for i in 0..4 {
-        let _ = ui.field (10 + i) (ref notes[i]) pages[i * 64..i * 64 + 64] ui.Box { w = 70, minh = 24, padx = 4, pady = 4, color = u64 (30 + i) } INK
+        let _ = ui.field (10 + i) (ref notes[i]) pages[i * 64..i * 64 + 64] { w = 70, minh = 24, padx = 4, pady = 4, color = u64 (30 + i) } INK
       }
-      ui.memo 20 1 ui.Box { w = 70 } {
-        let _ = ui.field 14 (ref notes[4]) pages[256..320] ui.Box { w = ui.FILL, minh = 24, padx = 4, pady = 4, color = 34 } INK
+      ui.memo 20 1 { w = 70 } {
+        let _ = ui.field 14 (ref notes[4]) pages[256..320] { w = ui.FILL, minh = 24, padx = 4, pady = 4, color = 34 } INK
       }
     }
   }
   if extra then {
     take 5
-    let _ = ui.field 5 (ref e) etext ui.Box { w = ewide, h = 24, padx = 4, color = 15 } INK
+    let _ = ui.field 5 (ref e) etext { w = ewide, h = 24, padx = 4, color = 15 } INK
   }
 }
 

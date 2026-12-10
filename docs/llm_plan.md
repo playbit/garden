@@ -10,8 +10,10 @@ in the store, which other instances fetch by its hash.
 
 The engine runs in the cell (section 4): `sys.llm` renders a
 conversation into tokens, runs `q4`'s engine (`tools/qwen4`) on the GPU
-through `std.wgpu`, and reads the weights from the model's blob in
-`sys.fs`. A first round bridged the cell over a console port of its own to
+through `std.wgpu`, and reads the weights from the model's blob, a blob
+constant that init grants at the cell's start and the cell maps at its
+first read. A first round
+bridged the cell over a console port of its own to
 `q4 serve` on the Mac, under `garden agent` (steps 2 and 4), so that Home,
 the cell's records and the coroutines were built and tried for real
 first; step 12 removed the bridge.
@@ -24,7 +26,7 @@ flowchart LR
   L["llm cell (sys.llm)<br/>template, tokenizer, engine"]
   C1 -- "ASK, TEXT…, GO" --> L
   L -- "PIECE…, DONE" --> C1
-  L -- "the model's blob" --> F["sys.fs"]
+  F["sys.fs<br/>the model's public blob"] -- "MODEL, a blob constant,<br/>mapped at its first read" --> L
   L -- "std.wgpu: qwen4.wgsl" --> G["gpu cell"] --> V["vzrun's Dawn"]
   C1 -- "source put, check, commit<br/>through the gateway" --> GW["gateway and source cell"]
 ```
@@ -40,16 +42,19 @@ token and a DONE with a status, the token counts and the times.
 - **A reply is matched by the ask's id.** Init's grants to Home are byte
   Channels, so an answer carries the id its client chose, not a Channel
   of its own.
-- **The model is named by its Blob ID**, which the cell holds as a
-  constant in its source and asks init for a session of. The blob is the
-  GGUF put as a public blob with `garden blob put`, so that its ID depends
-  only on the bytes: `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`, in
-  hex `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
-  It is not a blob constant: the cell reads the 33.5 GB once and in
-  order, 2 MiB at a time through a session init pins to the blob. A blob
-  constant of that size maps too: a program read the model through one
-  in 25 to 27 s, a byte of each page
-  ([measured](measurements/blob-33g.md)). The cell does not yet.
+- **The model is a blob constant**, `sys.llm.MODEL`, named by its Blob
+  ID. The blob is the GGUF put as a public blob with `garden blob put`,
+  so that its ID depends only on the bytes:
+  `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`, in hex
+  `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
+  Init grants it at the cell's start as any program's blob constant, the
+  cell maps its 33.5 GB at its first read of it, and reads the header and
+  the weights where they lie, each 2 MiB block loaded from the store and
+  checked at its first read
+  ([mapping a whole body](file_system.md#mapping-a-whole-body); a byte of
+  each page of it takes 25 to 27 s, [measured](measurements/blob-33g.md)).
+  A store without the blob starts no llm cell: the role is gone, and the
+  outside agent answers Home's threads.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.
@@ -70,13 +75,14 @@ Each step builds and runs before the next. Commit per step.
 ### Trying it
 
 Seed a store with a copy of `src`, never the checkout's own (the import
-writes `.base` back), and with the model's GGUF in its filesystem
+writes `.base` back), and with the model's public blob
 ([put](running.md#a-models-gguf-in-a-store)), then boot Home
-with the role. The cell loads the model in 35 to 50 s; an ask waits for
-it.
+with the role. The cell loads the model in 25 to 45 s; an ask waits for
+it. On a store without the blob init starts no llm cell, and the outside
+agent answers Home's threads.
 
 ```sh
-_build/garden boot -n gm offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n gm offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden src -n gm import <copy of src>
 _build/garden blob put -n gm <the model's GGUF>
@@ -100,31 +106,40 @@ cell's engine has not run them yet:
 
 ## 3) Debts
 
-- **A cell has no timer.** `sleep` waits for a timer op sv does not have,
-  so `sys.llm` reads the clock between prefill chunks and between tokens
-  and ends an ask Failed 15 minutes after its prefill started. An ask
-  waits with no deadline while the model loads and while the asks before
-  it run, and a GPU step that never returns ends nothing.
+- **The engine keeps its deadline between steps.** `sys.llm` was written
+  when a cell had no timer, so it reads the clock between prefill chunks
+  and between tokens and ends an ask Failed 15 minutes after its prefill
+  started. An ask waits with no deadline while the model loads and while
+  the asks before it run, and a GPU step that never returns ends nothing.
+  A `select` can now wait [until a deadline](lang.md#timers).
 - **The n-gram table on the GPU.** All 33.5 GB is resident while the
   model is loaded, where q4 touches only the table's rows it reads. A
   second model, `q4`'s or another instance's, does not fit beside it.
+- **A slow sys.fs at boot leaves the role gone.** Init asks sys.fs for
+  the model's blob at the cell's start, as for any program's store blob,
+  and waits 10 s for the answer (`apps/init.c`, `await_service`). A
+  sys.fs that has not answered by then, or is restarting, refuses the
+  start, and the role is gone until the next boot, as on a store without
+  the model. It answered in time in every boot of step 15.
 - **One answer at a time.** The engine runs the asks in turn. Each ask
   re-reads its whole conversation: 573 tokens a second of prefill for
   1,022 tokens on an M5 Max. A repair re-reads what came before it.
 - **One conversation at a time in Home**, with 64 KiB of answer and 32 KiB
-  of earlier tries: Home's share of memory, 212 MiB on a 2 GiB machine,
-  has little room. Its static data grown by 200 KB ended it at its first
-  clicks ("sv has no RAM" for a stack page), so the slot sends a put from
-  the answer where it is, and copies nothing to a stack. Why Home holds so
-  much is a question of its own.
+  of earlier tries: Home's share of memory was 212 MiB on a 2 GiB machine
+  when this was decided, an eighth of it, and had little room. Its static
+  data grown by 200 KB ended it at its first clicks ("sv has no RAM" for
+  a stack page), so the slot sends a put from the answer where it is, and
+  copies nothing to a stack. A share is a half of the machine now, about
+  880 MiB, and one conversation at a time has not been weighed again. Why
+  Home holds so much is a question of its own.
 - **A thread's message past 3,944 bytes cannot be read by the outside
   agent** (THREAD_READ holds one message), so a long answer of the G
   model's is Home's alone.
 - **No choice of agent per thread.** With `llm=` Home answers every
   thread with the model; without it the outside agent answers as before,
-  and so it does after the llm cell ends. The cell ends when init gives it
-  no session of its model's blob or the model does not load, so a store
-  without the model leaves the threads to the outside agent until the
+  and so it does after the llm cell ends. Init starts no llm cell on a
+  store without the model's blob, and the cell ends when the model does
+  not load, so either leaves the threads to the outside agent until the
   next boot.
 - **No flow control on the client's Channel.** A send to the llm cell
   fails when the Channel's 16 slots are full. Home then notes that the
@@ -148,20 +163,22 @@ with what of the records only the Mac read (step 12).
 ```mermaid
 flowchart LR
   H["Home's coroutines"] -- "ASK, TEXT, GO / PIECE, DONE" --> L["llm cell<br/>tokenizer, template, op graph"]
-  L -- "maprange, 2 MiB at a time" --> F["sys.fs<br/>the model's public blob"]
+  F["sys.fs<br/>the model's public blob"] -- "MODEL's Space, at the cell's start<br/>(init's SHARE_GRANT)" --> L
+  L -- "a 2 MiB block of MODEL<br/>at its first read" --> S["sv<br/>the store's blocks"]
   L -- "std.wgpu: buffers, qwen4.wgsl, dispatches" --> G["gpu cell"] --> V["vzrun's Dawn"]
 ```
 
 | Step | What | Acceptance |
 |---|---|---|
-| 7 | A deadline and a large ceiling | Done. A cell has no timer to keep a deadline with (`sleep` waits for a timer op sv does not have), so the engine keeps them where it runs: on the Mac `garden agent` ends an engine that does not start in 5 minutes, says nothing for 2 while it serves, or takes past 15 for an ask, and answers Failed with which (tried with a q4 that never answers, `GARDEN_LLM_LIMITS`); in the cell the engine will check the clock between tokens. Home turns the end of its Channel to the llm cell into Failed for what waits (not run: init does not stop a role's cell). An answer may be 8,192 tokens and 64 KiB, and a put 64 KiB: the gateway assembles a record of Home's over several messages (tried with the first message cut to 512 bytes, a 1.4 KB put over two). |
+| 7 | A deadline and a large ceiling | Done. The engine keeps them where it runs, having been written when a cell had no timer: on the Mac `garden agent` ends an engine that does not start in 5 minutes, says nothing for 2 while it serves, or takes past 15 for an ask, and answers Failed with which (tried with a q4 that never answers, `GARDEN_LLM_LIMITS`); in the cell the engine will check the clock between tokens. Home turns the end of its Channel to the llm cell into Failed for what waits (not run: init does not stop a role's cell). An answer may be 8,192 tokens and 64 KiB, and a put 64 KiB: the gateway assembles a record of Home's over several messages (tried with the first message cut to 512 bytes, a 1.4 KB put over two). |
 | 8 | The device | Done. `wgpu.adapter.requestdevicewith` asks for the adapter's limits and `subgroups`; on the M5 Max a buffer and a binding may be 4 GiB less a byte. `tests.wgpulimits` binds 1 GiB, fills it with `writebuffer` at 4.4 GiB/s and sums it with `subgroupAdd`, right. The request's bytes are Dawn's own client's. |
-| 9 | The weights in the store | Done. `garden boot store=<GiB>` sizes a new store, and the model is a public blob in it (step 14); its first put sealed it with zero times through a put of the agent port's own, at 59 MB/s. |
+| 9 | The weights in the store | Done. The store's volume grows as it fills (docs/store.md, "The device"), and the model is a public blob in it (step 14); its first put sealed it with zero times through a put of the agent port's own, at 59 MB/s. |
 | 10 | The tokenizer in G | Done. `sys.llm.tok` reads the vocabulary and merges from the blob's GGUF (71 ms) and gives q4's ids on 52 texts of G, prose, five scripts, emoji, whitespace and control-token names, with control tokens off and on, at about 3.5 million tokens a second; `sys.llm.chat` renders a conversation as q4's chat does. Its tables are 10.35 MiB. `tests.llmtok`'s corpus is a system asset, 49 KB in every image, so the test boots without a source cell. |
 | 11 | The engine in G | Done on an M5 Max. Home's requests of step 6 and two more, in one thread on a store with both the source graph and the model's blob, took 8 to 9 s each from the first key to the committed answer, and the answers are the bridge's where the conversation is the same (clamp, sumto, parse, and area, which does not parse and is put back). Init grants the llm cell the gpu cell and a session of the blob it names (`cell/llm.h`); `sys.llm.engine` and `sys.llm.ops` are q4's engine without subgroup matrices, its op list hashing the same as q4's (`Q4_OPS`). The load: 26 s for sys.fs's check of the blob, 60 s to upload 33 GB from it (550 MB/s, the blob's reads), 1.5 s for the pipelines. `tests.llmengine`'s three prompts (89, 1,022 and 2,830 tokens) give q4's 64 greedy ids; `tests.llmask`'s three asks, run by `sys.llm` in turn, give `q4 serve`'s text, counts and status. Decode 106 tokens a second at 89 tokens of context (q4 104), 86 at 2,724 (q4 84); prefill 573 a second for 1,022 tokens (q4 515), 504 for 2,724 (q4 515). [Recipes](running.md#a-models-gguf-in-a-store) |
 | 12 | The port goes | Done. Gone with their docs: console port 6 and `SYS_BOOT_LLM`, whose 4 MiB output ring leaves sv's .bss (101,892,309 to 97,693,893 bytes), with `CAP_AHEAD_MAX` back to 5 and sv's refusal of `fspayload=` beside `llm=`, which only the port's boot message needed; the port's grant (the grants are CLIENT 1, GPU 2 and MODEL 3), an ASK's model and `NoEngine` (`Busy` is 3); vzrun's `llm=<socket>`, `garden boot`'s `<name>.llm.sock` and run.sh's; garden agent's `llm.swift` with `GARDEN_LLM` and `GARDEN_LLM_LIMITS`; and `q4 serve`'s chat request. `llm=` stays a role word. `tests.llmprobe` prints the three grants beside Home with no model in the store; `tests.llmask`'s three asks give step 11's text, counts and statuses. |
 | 13 | On main again | Done. Rebased on main after #107 to #112: the shader and the tests' data are blob constants in the image's catalog, init's sessions are `fs_session(root, blob)` (pinned to a blob, or the source cell's with none), and `TIMELESS` stays without the save pins. A pinned session no longer checks the whole blob before its first range (#108), so the model loads in 33 to 34 s at 970 to 1,023 MB/s. `tests.llmgguf` and `tests.llmtok` give q4's lines, `tests.llmengine` q4's ids, `tests.llmask` five answers, each once, two of them to asks asked again before and after their Go, and Home answers a request in `std.math` with a `clamp` that checks and is committed. |
 | 14 | A public blob | Done. Merged main after #128, which puts and reads a public blob a piece at a time: `garden blob put` put the model in a new 64 GiB store in 285 s, about 116 MB/s, with the Blob ID the zero-time seal had, and `garden fs put`, `std.fs.TIMELESS`, the agent port's file records and the gateway's filesystem root (`SYS_BOOT_FS`) are deleted. The cell names the blob in base58 (`std.base58.decode32`). On that store `tests.llmgguf` and `tests.llmtok` give the Mac's lines, `tests.llmengine` q4's ids and `tests.llmask` its answers, and Home answers two requests in one thread, each checked and committed. The load took 39 to 49 s on the new store and 45 s on the old one in the same hour, with the Mac busier than at step 13. |
+| 15 | The model a blob constant | Done. `sys.llm.MODEL` is `const MODEL str = blob "F5xu…"`: the cell maps its 33.5 GB (#132, #138), and `sys.llm.gguf`, `sys.llm.tok` and `sys.llm.engine` read the header, the vocabulary and the weights where they lie. Gone with their docs: the model's grant (`LLM_GRANT_MODEL`, `struct llm_model_ask` and `struct llm_model`; `struct llm_grant` is 72 bytes), init's `llm_model` and the session of `sys.fs` it gave, `prepare`, `sys.llm.blob` and `std.base58.decode32`. A store without the blob refuses the llm cell at launch, and init, which ended the run when sv refused the role, leaves it gone: Home starts with no Channel to it and its threads wait for the outside agent. `tests.llmgguf` and `tests.llmtok` give the Mac's lines in about a second of the cell's time where the session took 28 to 30 s, `tests.llmengine` q4's ids and `tests.llmask` its answers, and Home answers a request in `std.math` with a `clamp` that checks and is committed. `tests.llmengine` loads the model in 27 to 33 s, where `main` took 46 to 62 s booted in turn, with 551,000 fewer exits, and in 25 to 27 s once rebased onto #138 and #143 ([measurement](measurements/llm-model-mapped.md)). |
 
 What is not decided yet:
 

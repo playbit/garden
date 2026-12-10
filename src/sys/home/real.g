@@ -309,7 +309,7 @@ fn cell c std.gateway.Cell = {
   var e = whole.len
   if ends whole ".g.bin" then e = e - 6 else if ends whole ".bin" then e = e - 4
   if e < s then e = s
-  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
+  var row = data.Cell { id = int c.index, incarnation = c.incarnation, share = int c.share, held = int c.held, limit = int c.limit, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
   row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
@@ -351,7 +351,11 @@ fn rootrole whole str -> bool = data.same whole "compositor" || data.same whole 
 -- A run's cell, started under <program>@<where> (data.run, garden run):
 -- its row reads as the program, its namespace, and what it follows, the
 -- ref or the session it was built at, which the sidebar shows beside it.
+-- A name that fills the record's field (std.gateway.Cell) may be cut, and
+-- is read as a label alone: a run's is shorter (garden run refuses one
+-- of 191 bytes or more).
 fn runlabel row ref data.Cell, whole str = {
+  if whole.len >= 191 then return
   var mark = -1
   for i in 0..whole.len {
     if whole[i] == 47 then return

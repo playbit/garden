@@ -11,10 +11,10 @@
  * cell's own or for a spawned cell the one its spawner is charged to
  * (sv/sv.h, cell_share), but for a Space, whose capabilities are charged
  * to their holders instead (struct share),
- * and a slot's charge never passes its share (cell/sys.h,
- * SYS_MEMORY_SIZE_MAX, SYS_OBJECTS_SHARE): the cells of one slot, and the
- * cells they spawn, do not take the machine's memory or the table from
- * the others.
+ * and a slot's charge never passes its share of memory (cell/sys.h,
+ * SYS_MEMORY_SIZE_MAX): an object costs its slot the bytes sv keeps for
+ * it, so the cells of one slot, and the cells they spawn, do not take the
+ * machine's memory from the others, and no count of objects refuses one.
  * Handles are encoded as cell/sys.h says. Every function that takes a
  * handle validates it: a handle is untrusted input like everything else a
  * cell writes.
@@ -79,6 +79,13 @@ _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
 #define STACK_TABLE_ROOM   (3 * SYS_PAGE_SIZE)
 #define STACK_ALIAS_CHARGE (SYS_PAGE_SIZE + STACK_TABLE_ROOM)
 
+/* What a live cell is counted as: of the machine's room at its start
+ * (sv/main.c, "The cells' limit", which says what is in the number), and
+ * of its slot's share of memory for as long as it lives (share_held), so
+ * that the cells a program spawns are held against the share as what
+ * else it takes is. 1 MiB. */
+#define SV_CELL_RAM (SYS_U64(1) << 20)
+
 /* What the cells charged to one slot made and is not freed yet: the
  * slot's own cells, but for the spawned ones, and the cells spawned under
  * them, in whatever slots those run (sv/sv.h, cell_share). A slot's, not
@@ -93,7 +100,10 @@ struct share {
     uint64_t bytes;       /* of its cells' Memory objects not freed yet, as each was */
                           /* promised (sv/cap.c, memory_taken); with ram, against one */
                           /* limit (share_held) */
-    uint32_t objects;     /* entries of the object table, and charged Space capabilities */
+    uint32_t objects;     /* entries of the object table, charged Space capabilities and */
+                          /* the objects bound to its blob tables: objects_charge of each */
+    uint32_t queues;      /* those of its entries that are Channel endpoints, a queue each */
+                          /* (queues_charge) */
     uint32_t dirty[2];    /* units of the block pool with writes not yet committed, huge and */
                           /* small, the slot's cells' stores having found them clean; kept by */
                           /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
@@ -103,27 +113,42 @@ struct share {
     uint32_t ram;         /* blocks of RAM its cells hold past their first */
                           /* SYS_RAM_START_LEAST, their starts' and those committed at a  */
                           /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
-    uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_SPAWN that began */
-                          /* in the slot named one; 0 for the default (sv/cell.c, */
-                          /* cell_ram_limit) */
+    uint32_t limit;       /* the most share_held may be, in blocks: init's, the machine's */
+                          /* room at startup; a root's, what its CELL_SPAWN named or its */
+                          /* spawner's own (sv/main.c, root_admit); a cell sv boots on a */
+                          /* line without init, the part cellshare= names; 0 in a slot */
+                          /* nothing was started in as a root, which nothing is charged to */
     uint64_t cap_bytes;   /* bytes of its cells' capability tables past their first step */
                           /* (cap_table_bytes), counted with ram against the slot's limit */
                           /* (sv/cell.c, cell_cap_grow), until each cell ends */
     uint64_t stack_pages; /* live data stack aliases across the share's cells */
 };
 
-/* What a share holds of the machine's memory, in bytes: its cells' RAM
- * past each one's first blocks, their Memory objects, and their
- * capability tables past the first step, and their stack aliases. One count against one limit,
- * the slot's share of memory, cell_ram_limit blocks, its named share or
- * the default, so that neither a cell's stacks nor its objects nor its
- * handles take the machine from the others (sv/cell.c, cell_ram_limit;
+/* What n objects cost the share that pays for them, in bytes: an entry
+ * of the object table and its rows of the tables kept by object index
+ * each, as a step of the table is asked of the machine's room (sv/cap.c,
+ * objects_grow), 430 bytes. And what n Channel endpoints cost besides:
+ * the host's pages of a queue each, written when the Channel is made,
+ * 68 KiB on a host of 4 KiB pages. */
+uint64_t objects_charge(uint32_t n);
+uint64_t queues_charge(uint32_t n);
+
+/* What a share holds of the machine's memory, in bytes: its live cells
+ * at SV_CELL_RAM each, their RAM past each one's first blocks, their
+ * Memory objects, their capability tables past the first step, their
+ * stack aliases, and what sv keeps for the objects they made, entries and
+ * queues. One count against one limit,
+ * the slot's share of memory, cell_ram_limit blocks, what its start
+ * gave, so that neither a cell's stacks nor its objects nor its
+ * handles nor the cells it spawns take the machine from the others
+ * (sv/cell.c, cell_ram_limit;
  * cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is
  * 32 bits of blocks, and the other charges were each within a limit of that
  * many. */
 static inline uint64_t share_held(const struct share* share) {
     return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes
-         + share->stack_pages * STACK_ALIAS_CHARGE;
+         + share->stack_pages * STACK_ALIAS_CHARGE + (uint64_t)share->cells * SV_CELL_RAM
+         + objects_charge(share->objects) + queues_charge(share->queues);
 }
 
 /* The owner of an object sv made for itself: charged to no slot. */
@@ -391,16 +416,15 @@ void* objects_side_table(uint64_t row);
  * A Memory object of size bytes (a multiple of SYS_PAGE_SIZE to
  * SYS_MEMORY_SIZE_MAX, checked by the caller), every byte zero: one of a
  * block or more in a mapping of its own, a smaller one from the pool.
- * limit is the share's, in blocks (sv/cell.c, cell_ram_limit), read for a
- * share that is not NULL. Its index, or SYS_E_FULL when the table has no
- * entry, the share no room for what the object takes, the machine no
- * memory for it (sv/room.h), the pool no run of units for a small one, or
- * the host no mapping for a large one. */
+ * Its index, or SYS_E_FULL when the table has no entry, the share no room
+ * for what the object takes and its entry, the machine no memory for it
+ * (sv/room.h), the pool no run of units for a small one, or the host no
+ * mapping for a large one. */
 /* Private, frozen startup Memory changes owner only on Instance admission.
  * Ordinary capability moves and same-image spawns retain the owner's charge. */
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
-int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share, uint32_t limit);
+int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
 /* The Memory objects' part of what sv has promised and the host has not
  * backed (sv/room.h). An object's bytes are promised whole when it is
  * made, and taken from the host when a cell or sv touches them, which sv
@@ -420,30 +444,36 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
 uint64_t memory_owed(void);
 uint64_t memory_recount(void);
 /* The free entries objects_room keeps made while the machine has room for
- * a step, the most it answers, and what a trim of the table keeps free
- * (sv/cap.c, table_trim): more than a caller asks about at once, of which
- * init's objects at boot are the most (sv/main.c, give_init). */
+ * a step, the most it is asked about, and what a trim of the table keeps
+ * free (sv/cap.c, table_trim): more than a caller asks about at once, of
+ * which init's objects at boot are the most (sv/main.c, give_init). */
 #define OBJECTS_AHEAD 64
-/* How many objects the owner may make now: the table's free entries,
- * after a step more where few are free and the machine has room for one
- * (sv/room.h), no more than OBJECTS_AHEAD and no more than its share has
- * left. Fewer than asked for is SYS_E_FULL to the caller's cell. The
- * answer holds until the objects are made, whatever the room is asked in
- * between. */
-uint32_t objects_room(const struct share* share);
+/* Whether the owner may make n objects now, 1 to OBJECTS_AHEAD: its
+ * share, NULL for sv's own, has room for what they cost (objects_charge),
+ * and the table has n free entries, after a step more where few are free
+ * and the machine has room for one (sv/room.h). No is SYS_E_FULL to the
+ * caller's cell. A yes holds until the objects are made, whatever the
+ * room is asked in between, and while nothing else is charged to the
+ * share. */
+int objects_room(const struct share* share, uint32_t n);
+/* Whether share has room for n objects more that it pays for and does not
+ * make: a Space capability each, or an object bound to a blob table
+ * (share_pay). */
+int share_room(const struct share* share, uint32_t n);
 /* The entries the table has now, in use or free: every index below it is
  * an entry, for a walk of the table. And those of them that are free. */
 uint32_t objects_made(void);
 uint32_t objects_free(void);
-/* Whether the owner may make a Channel now: objects_room for its two
- * endpoints, and the machine's room for the queues that the entries they
- * take have not kept. Asked right before object_create_channel, with no
- * object made in between. */
+/* Whether the owner may make a Channel now: its share has room for two
+ * entries and two queues, the table has the entries (objects_room), and
+ * the machine has room for the queues that the entries they take have
+ * not kept. Asked right before object_create_channel, with no object
+ * made in between. */
 int channels_room(const struct share* share);
 /* Two Channel endpoint objects, each the other's peer, with empty queues
  * and the depth (0..SYS_CHANNEL_DEPTH, checked by the caller); the caller
  * checked channels_room(), or at boot, where the machine has the room,
- * objects_room() >= 2. */
+ * objects_room() for two. */
 void object_create_channel(
     uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1);
 /* The one object for a space (a store index), shared by every capability
@@ -462,14 +492,15 @@ int64_t object_next_told(uint32_t holder);
 int64_t object_create_space(uint32_t space);
 /* A Space capability k, in the table of a cell charged to share or about
  * to enter it, is charged to that share from now on: one object, as an
- * object of the share's own takes; SYS_E_FULL past SYS_OBJECTS_SHARE,
- * with nothing charged. cap_uncharge gives the charge back, if k has one;
- * share_pay and share_repay are the same for the capabilities of a
- * message, which have no slot of a table to say so (struct message, payer). */
-int64_t cap_charge(struct share* share, struct cap* k);
-void    cap_uncharge(struct share* share, struct cap* k);
-int64_t share_pay(struct share* share, uint32_t n);
-void    share_repay(struct share* share, uint32_t n);
+ * object of the share's own takes (objects_charge); the caller checked
+ * the share has room (share_room). cap_uncharge gives the charge back, if
+ * k has one; share_pay and share_repay are the same for the capabilities
+ * of a message, which have no slot of a table to say so (struct message,
+ * payer). */
+void cap_charge(struct share* share, struct cap* k);
+void cap_uncharge(struct share* share, struct cap* k);
+void share_pay(struct share* share, uint32_t n);
+void share_repay(struct share* share, uint32_t n);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
  * the Instance (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);

@@ -803,6 +803,22 @@ else
   fail hashes "named: the C of app.main is not its twin's"
 fi
 
+# A construction written without its type's name is a construction of the
+# type its parameter names (docs/lang.md 2, "Expressions and statements"),
+# and the full form writes that name: a program written with the names and
+# its twin written without them have one text hash and one code hash and
+# emit one C, byte for byte.
+same "bare: text of app.main" "$(text_of hash_bare_a app.main)" "$(text_of hash_bare_b app.main)"
+same "bare: code of app.main" "$(code_of hash_bare_a app.main)" "$(code_of hash_bare_b app.main)"
+"$lang" build lang/test/hash_bare_a app.main > "$OUT/hash_bare_a.c" 2>&1 || true
+"$lang" build lang/test/hash_bare_b app.main > "$OUT/hash_bare_b.c" 2>&1 || true
+if cmp -s "$OUT/hash_bare_a.c" "$OUT/hash_bare_b.c"; then
+  passed=$((passed + 1))
+else
+  diff "$OUT/hash_bare_a.c" "$OUT/hash_bare_b.c" >&2 || true
+  fail hashes "bare: the C of app.main is not its twin's"
+fi
+
 # A number with a unit is its folded value to the code (docs/lang.md 2,
 # "Units"): a program written with units and its twin written with the
 # numbers they fold to have one code hash and emit one C, byte for byte;
@@ -1039,7 +1055,7 @@ done < lang/test/cursor.txt
 # The protocol: a text longer than a unit holds is refused and the next
 # request is answered; a line that is no length and a newline ends the
 # process with status 2.
-oversized=$(((3840 + 2 * 960) * 1024 + 1)) # EDIT_BYTES_MAX + 1
+oversized=$(((4608 + 2 * 1152) * 1024 + 1)) # EDIT_BYTES_MAX + 1
 got=$({
   printf '8\nfn f = 1'
   printf '%s\n' "$oversized"

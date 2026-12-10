@@ -32,7 +32,10 @@
  *            (device_event)
  *   then     nothing more for a thread that was not inside a task (one
  *            woken, which goes on to a task's door or back to sleep);
- *            else what the task did before it left (task_runs): the low
+ *            for a task on a thread lent by a cell whose WAIT has a
+ *            deadline, a byte first: one time in four the task ran past
+ *            that deadline, where the thread stopped it (vm_run), having
+ *            done nothing; else what the task did before it left (task_runs): the low
  *            nibble of a byte selects a
  *            doorbell (0..9, 12..15; 9 a longer batch, 15 one that ends
  *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from the
@@ -119,7 +122,7 @@ enum {
     STEPS = 4096,     /* a run's most steps */
     GRANTS = 1024,    /* the grants of one task the model records at once */
     SHARED = 16,      /* the capabilities a step's other tasks may write through */
-    SHARE_BLOCKS = 8, /* a slot's share of memory */
+    SHARE_BLOCKS = 8, /* a boot cell's share of memory, and its roots' that name none */
     IMAGE = 0x8000,   /* a binary's bytes, two 16 KiB host pages */
     SEEDS = 32,       /* the streams a build runs */
     STREAM = 16384,   /* and their bytes */
@@ -148,11 +151,13 @@ static struct {
     uint32_t       thread;        /* the slot whose thread steps */
     bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
     uint32_t       seen[CELLS];
+    uint64_t       until[CELLS];   /* and the deadline it sleeps no later than, 0 for none */
     bool           threads[CELLS]; /* the threads the host made */
     uint32_t       task[CELLS];    /* 1 + the cell whose task a thread is inside; 0: none */
     bool           entering;       /* a thread goes on from a step to its task's door */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           mailbox;        /* a single prepared mailbox op in vm_run */
+    bool           at_until;       /* a trace's task in vm_run runs to the deadline it is given */
     uint32_t       port_eof;       /* 1 + the endpoint owed a build-port EOF, 0 for none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
@@ -317,7 +322,8 @@ int64_t sv_cell_stop(uint64_t index) {
 
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
-    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0;
+    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0 || s->queues != 0
+        || s->objects > 1;
 }
 
 /* The slot's thread, made at the first start into it (sv/main.c,
@@ -326,19 +332,27 @@ static int64_t slot_thread(struct cell* c) {
     return c->has_thread ? 0 : cell_thread_start(c);
 }
 
-/* The lowest free slot, for a root one whose share nothing holds and has
- * room for the objects that come with the cell (sv/main.c, free_slot). */
-static int64_t free_slot(bool start, uint32_t objects) {
+/* The lowest free slot, for a root one whose share nothing holds and
+ * has room, at the root's limit, for need bytes: its megabyte, its
+ * blocks past the first and the objects that come with it (sv/main.c,
+ * free_slot). */
+static int64_t free_slot(bool root, uint64_t need, uint64_t most) {
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
-        if (c->state == CELL_FREE
-            && !(start && (slot_held(c) || objects > SYS_OBJECTS_SHARE - c->share.objects)))
+        if (c->state != CELL_FREE)
+            continue;
+        if (!root || (!slot_held(c) && need <= most && share_held(&c->share) <= most - need))
             return i;
     }
     return SYS_E_FULL;
 }
 
 static void other_tasks(void);
+
+/* sv/main.c, sv_root_charge: the model has no blob table. */
+uint64_t sv_root_charge(const struct cell_spawn* d) {
+    return objects_charge(1 + (uint32_t)d->heap->charged + (uint32_t)d->store->charged);
+}
 
 /* A root (sv/main.c, root_admit and root_install): its slot, room in the
  * slot's share for the objects that come with it, its Cell object and the
@@ -351,10 +365,18 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
-    uint32_t moved = 1 + (uint32_t)d->heap->charged + (uint32_t)d->store->charged;
-    int64_t  index;
+    /* What the spawn names, or its spawner's own limit (sv/main.c, root_admit) */
+    uint32_t limit =
+        a->ram_share != 0
+            ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE)
+            : cell_ram_limit(cell_share(parent));
+    uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
+    uint64_t need =
+        (uint64_t)(blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0) * SYS_BLOCK_SIZE
+        + SV_CELL_RAM + sv_root_charge(d);
+    int64_t index;
     if (a->slot == SYS_CELL_ANY)
-        index = free_slot(true, moved);
+        index = free_slot(true, need, most);
     else if (a->slot >= CELLS)
         index = a->slot == CELLS ? SYS_E_FULL : SYS_E_INVALID;
     else if (sv_cell(a->slot)->state != CELL_FREE)
@@ -364,11 +386,10 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (index < 0)
         return index;
     struct cell* c = sv_cell((uint64_t)index);
-    if (objects_room(NULL) == 0 || moved > SYS_OBJECTS_SHARE - c->share.objects)
-        return SYS_E_FULL;
-    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    uint64_t bytes;
-    if (cell_ram_start_room(blocks, &c->share, named != 0 ? named : cell_ram_share, 0, &bytes) < 0
+    if (!objects_room(NULL, 1))
+        return SYS_E_FULL; /* an entry for its Cell object */
+    uint64_t bytes;        /* with the cell, the objects that come to its share */
+    if (cell_ram_start_room(blocks, &c->share, limit, sv_root_charge(d), &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     int64_t r = slot_thread(c);
@@ -388,7 +409,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
         by);
     if (r < 0)
         return r;
-    c->share.ram_named = named;
+    c->share.limit = limit;
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, d->heap, c));
     cell_set_store(c, cell_cap_move(parent, d->store, c));
@@ -429,13 +450,15 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (n < 0 || n >= SYS_BOOT_PATH_MAX)
         return SYS_E_INVALID;
     struct share* share = cell_share(parent);
-    if (objects_room(share) == 0)
-        return SYS_E_FULL; /* for its Cell object */
-    int64_t index = free_slot(false, 0);
+    if (!objects_room(NULL, 1))
+        return SYS_E_FULL; /* an entry for its Cell object */
+    int64_t index = free_slot(false, 0, 0);
     if (index < 0)
         return index;
-    uint64_t bytes;
-    if (cell_ram_start_room(parent->ram_start, share, cell_ram_limit(share), 0, &bytes) < 0
+    uint64_t bytes; /* with the cell, its Cell object on the spawner's share */
+    if (cell_ram_start_room(
+            parent->ram_start, share, cell_ram_limit(share), objects_charge(1), &bytes)
+            < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     struct cell* c = sv_cell((uint64_t)index);
@@ -655,15 +678,27 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     return (int64_t)pages;
 }
 
-static void task_runs(struct cell* c, struct vm_exit* e);
+static void     task_runs(struct cell* c, struct vm_exit* e);
+static uint64_t wake_by(const struct cell* c);
 
-void vm_run(struct vm* vm, struct vm_exit* e) {
+/* until is the deadline of the WAIT of the cell that lent its thread to
+ * the task's, and of no other (sv/cell.c, cell_run): the task leaves at it,
+ * stopped by the thread, as a kick stops it, when a byte says it ran so
+ * long. The clock is then at it. One already reached is not resumed past:
+ * the task stays held, as for a kick (sv/task.c). */
+void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
     CHECK(!sv_locked());
+    const struct cell* lender = cell_of(vm)->borrower;
+    CHECK(until == (lender != NULL ? wake_by(lender) : 0));
     *e = (struct vm_exit){ .kind = VM_EXIT_FAILED };
     if (vm->reaped)
         return;
     CHECK(vm->stopped);
     if (vm->kicked) {
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    if (until != 0 && sv_now_ns() >= until) {
         e->kind = VM_EXIT_INTR;
         return;
     }
@@ -679,6 +714,14 @@ void vm_run(struct vm* vm, struct vm_exit* e) {
     }
     vm->reply = 0;
     vm->stopped = 0;
+    if (until != 0 && (m.at_until || (!m.mailbox && next() % 4 == 0))) {
+        m.at_until = false;
+        m.clock = m.clock > until ? m.clock : until;
+        vm->stopped = 1; /* by SIGSTOP: not held in a call */
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    CHECK(!m.at_until);
     if (m.mailbox)
         e->kind = VM_EXIT_DOORBELL;
     else
@@ -695,7 +738,7 @@ uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool opt
     if (optional)
         return UINT32_MAX;
     CHECK(strcmp(path, "model") == 0 && IMAGE <= max);
-    int64_t object = object_create_memory(IMAGE, OBJECT_OWNER_SV, NULL, 0);
+    int64_t object = object_create_memory(IMAGE, OBJECT_OWNER_SV, NULL);
     CHECK(object >= 0);
     uint64_t word = SYS_RAM_START_LEAST; /* flags 0: no namespace, any entry */
     memcpy(object_at((uint32_t)object)->host + SYS_BINARY_RAM, &word, sizeof word);
@@ -930,7 +973,8 @@ void clipboard_resume(void) {}
 
 /* A Space handle h of c's that c's share pays for from now on. */
 static int64_t charged(struct cell* c, int64_t h) {
-    CHECK(h > 0 && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) == 0);
+    CHECK(h > 0);
+    cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     return h;
 }
 
@@ -946,7 +990,7 @@ static int64_t space_op(struct cell* c, const struct sys_slot* s) {
  * capability paid for by the cell's share. */
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     (void)s;
-    if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0)
+    if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1))
         return SYS_E_FULL;
     int64_t object = object_create_space(m.spaces++);
     CHECK(object >= 0);
@@ -1346,8 +1390,11 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
     switch (op) {
         case SYS_OP_NOP:
         case SYS_OP_CLOCK:
-        case SYS_OP_WAIT:
         case SYS_OP_CELL_READY: break;
+        case SYS_OP_WAIT:
+            if (b < 128) /* a deadline: reached, or a few readings of the clock away */
+                s->a = m.clock + (uint64_t)(b % 16) * 1000;
+            break;
         case SYS_OP_EXIT:
         case SYS_OP_PANIC:
         case SYS_OP_INSTANCE_HALT:
@@ -1663,8 +1710,10 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
                 .b = 1,
                 .flags = SYS_RECV_IF_SENT
             };
-        if (how == 15 && i == n - 1)
-            batch[i] = (struct sys_slot){ .op = SYS_OP_WAIT };
+        if (how == 15 && i == n - 1) /* with a deadline one time in four, handed off all the same */
+            batch[i] = (struct sys_slot){
+                .op = SYS_OP_WAIT, .a = (next() & 3) == 0 ? m.clock + 16000 : 0
+            };
         memcpy((void*)(uintptr_t)&ring->slots[head], &batch[i], sizeof batch[i]);
         head = head + 1 == SYS_RING_SLOT_COUNT ? 0 : head + 1;
     }
@@ -1713,6 +1762,7 @@ static void count(uint32_t id, uint32_t rights, bool dormant) {
 static void audit(void) {
     uint32_t pending[CELLS] = { 0 };
     uint32_t objects[CELLS] = { 0 }; /* each slot's share: objects, charged Space capabilities */
+    uint32_t queues[CELLS] = { 0 };  /* and of its objects, the Channel endpoints */
     memset(want, 0, sizeof want);
     count(m.binary, SYS_RIGHT_READ, false);
     for (uint32_t i = 0; i < CELLS; i++) {
@@ -1750,6 +1800,7 @@ static void audit(void) {
         if (m.objects[id].owner != OBJECT_OWNER_SV) {
             CHECK(m.objects[id].kind != SYS_OBJ_SPACE && m.objects[id].owner < CELLS);
             objects[m.objects[id].owner]++;
+            queues[m.objects[id].owner] += m.objects[id].kind == SYS_OBJ_CHANNEL;
         }
         if (m.objects[id].kind != SYS_OBJ_CHANNEL)
             continue;
@@ -1786,8 +1837,12 @@ static void audit(void) {
         }
     }
     CHECK(lent <= SYS_ASSET_OBJECTS_MAX);
-    for (uint32_t i = 0; i < CELLS; i++) /* nothing charged to a slot is missed */
-        CHECK(sv_cell(i)->share.objects == objects[i]);
+    for (uint32_t i = 0; i < CELLS;
+         i++) { /* nothing charged to a slot is missed, or past its limit */
+        const struct share* s = &sv_cell(i)->share;
+        CHECK(s->objects == objects[i] && s->queues == queues[i]);
+        CHECK(share_held(s) <= (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE);
+    }
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
         if (live(c))
@@ -1867,6 +1922,7 @@ static struct cell* boot_cell(uint32_t i) {
             "model",
             "by the model")
         == 0);
+    c->share.limit = SHARE_BLOCKS; /* what a boot gives (sv/main.c, boot_share) */
     return c;
 }
 
@@ -1899,8 +1955,8 @@ static void boot(void) {
     for (uint32_t i = 0; i < 4; i++)
         charged(root, give(root, made(object_create_space(m.spaces++)), all));
     give(root, made(object_create_space(m.spaces++)), SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
-    give(root, made(object_create_memory(IMAGE, 0, &root->share, SHARE_BLOCKS)), all);
-    give(peer, made(object_create_memory(2 * IMAGE, 1, &peer->share, SHARE_BLOCKS)), all);
+    give(root, made(object_create_memory(IMAGE, 0, &root->share)), all);
+    give(peer, made(object_create_memory(2 * IMAGE, 1, &peer->share)), all);
     give(peer, made(object_create_space(m.spaces++)), all);
     if ((how & 3) == 0)
         for (uint32_t i = 0; i < 110; i++)
@@ -1917,11 +1973,10 @@ static void world_make(void) {
         CHECK(cap_tables_init() == 0 && objects_init() == 0 && mailbox_init() == 0);
         /* The object table's first step, as sv's boot makes it for its own
          * objects: what a world's end trims the table back to. */
-        CHECK(objects_room(NULL) != 0);
+        CHECK(objects_room(NULL, 1));
         made_first = objects_made();
         cell_host_isa(UINT64_MAX);
         cell_ram_check();
-        cell_ram_share = SHARE_BLOCKS;
         sv_chunks[0] = slots;
         sv_cell_count = CELLS;
         host_between = other_tasks;
@@ -1989,8 +2044,35 @@ static void world_end(void) {
 
 /* A thread that will take a step: one that exists and is not asleep on a
  * wake word that has not moved. */
+/* The deadline a cell's thread sleeps no later than, as cell_wake_by says
+ * it, without asking for the lock: 0 for none. */
+static uint64_t wake_by(const struct cell* c) {
+    return live(c) && c->state == CELL_WAITING && !c->paused ? c->wait_until : 0;
+}
+
+/* A thread asleep steps again when its wake word moved, or when the clock
+ * reached the deadline it read as it went to sleep (sv/host.c,
+ * thread_entry): one its cell was given since is nothing to it, unless
+ * the word moved too. */
 static bool awake(uint32_t i) {
-    return sv_cell(i)->has_thread && (!m.asleep[i] || sv_cell(i)->wake != m.seen[i]);
+    const struct cell* c = sv_cell(i);
+    return c->has_thread
+        && (!m.asleep[i] || c->wake != m.seen[i] || (m.until[i] != 0 && m.clock >= m.until[i]));
+}
+
+/* With every thread asleep, time passes: the clock reaches the soonest
+ * deadline a thread sleeps no later than, so that thread steps next.
+ * False when no thread has one. */
+static bool time_passes(void) {
+    uint64_t soonest = 0;
+    for (uint32_t i = 0; i < CELLS; i++) {
+        uint64_t until = sv_cell(i)->has_thread ? m.until[i] : 0;
+        if (until != 0 && (soonest == 0 || until < soonest))
+            soonest = until;
+    }
+    if (soonest > m.clock)
+        m.clock = soonest;
+    return soonest != 0;
 }
 
 static bool any_awake(void) {
@@ -2018,6 +2100,9 @@ static void threads_check(void) {
         CHECK(c->lent == NULL || c->borrower == NULL);
         if (c->borrower != NULL)
             continue;
+        /* Parked at a WAIT with a deadline on a thread it borrowed, its own
+         * thread was woken to sleep until then (lend_end). */
+        CHECK(wake_by(c) == 0 || awake(i) || (m.until[i] != 0 && m.until[i] <= wake_by(c)));
         if (c->lent != NULL || c->stopping || (c->state == CELL_RUNNABLE && !c->paused))
             CHECK(awake(i));
         else if (c->state == CELL_RUNNABLE)
@@ -2113,6 +2198,7 @@ static void thread_step(uint32_t i) {
     }
     m.entering = false;
     m.seen[i] = c->wake;
+    m.until[i] = wake_by(c);
     m.thread = NO_THREAD;
 }
 
@@ -2652,6 +2738,194 @@ static void pull_after_parked_wait(void) {
     CHECK(e->seq == (uint64_t)answer);
 }
 
+/* One step of slot's thread with a doorbell at the door, as mail_op
+ * takes it, the cell left wherever the slots leave it. */
+static bool mail_step(uint32_t slot) {
+    m.thread = slot;
+    m.mailbox = true;
+    bool asleep = cell_step(sv_cell(slot));
+    m.mailbox = false;
+    m.thread = NO_THREAD;
+    audit();
+    return asleep;
+}
+
+/* A WAIT with a deadline (cell/sys.h, SYS_OP_WAIT). Reached already: 0 at
+ * once. Not yet: the cell parks and its thread is to sleep no later
+ * (cell_wake_by); every step before then leaves it asleep, and the one at
+ * the deadline has the drain served on from the WAIT, which is 0, and the
+ * slot behind it. An event before the deadline completes the WAIT with the
+ * count, as it does one with no deadline. */
+static void wait_deadline(void) {
+    struct cell* a = sv_cell(0);
+    a->ring->cq_tail = a->cq_head;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1 }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = m.clock + 1000 }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1, .b = 1 }) == SYS_E_INVALID);
+    for (uint32_t event = 0; event < 2; event++) {
+        uint64_t until = event ? UINT64_MAX : m.clock + 20000;
+        uint32_t pos = a->ring_tail;
+        a->ring->slots[pos] = (struct sys_slot){ .op = SYS_OP_WAIT, .a = until };
+        a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT] = (struct sys_slot){ .op = SYS_OP_CLOCK };
+        a->ring->head = (pos + 2) % SYS_RING_SLOT_COUNT;
+        CHECK(!mail_step(0)); /* the doorbell: the cell parks */
+        CHECK(a->state == CELL_WAITING && a->parked && a->ring_tail == pos);
+        CHECK(cell_wake_by(a) == until && wake_by(a) == until);
+        uint32_t sleeps = 0;
+        if (event) {
+            CHECK(mail_step(0) && a->state == CELL_WAITING); /* no deadline near: asleep */
+            cell_committed(a, 7);
+            CHECK(a->state == CELL_RUNNABLE);
+            CHECK(!mail_step(0));
+        } else {
+            while (mail_step(0)) { /* Bound: a reading of the clock a step, 1000 ns each */
+                CHECK(a->state == CELL_WAITING && a->ring_tail == pos && m.clock < until);
+                CHECK(++sleeps < 32);
+            }
+            CHECK(sleeps > 0 && m.clock >= until);
+        }
+        CHECK(a->state == CELL_RUNNABLE && !a->parked && a->ring_tail == a->ring->head);
+        CHECK(a->ring->slots[pos].result == (int64_t)event);
+        CHECK(a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT].result >= (int64_t)m.clock - 1000);
+        a->ring->cq_tail = a->cq_head;
+    }
+}
+
+/* slot's cell rings n slots, having read its events, and its thread, or
+ * the one it borrowed, takes the step. */
+static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops, uint32_t n) {
+    struct cell* c = sv_cell(slot);
+    CHECK(c->state == CELL_RUNNABLE && c->ring_tail == c->ring->head);
+    c->ring->cq_tail = c->cq_head;
+    for (uint32_t i = 0; i < n; i++)
+        c->ring->slots[(c->ring_tail + i) % SYS_RING_SLOT_COUNT] = ops[i];
+    c->ring->head = (c->ring_tail + n) % SYS_RING_SLOT_COUNT;
+    CHECK(!mail_step(thread));
+}
+
+/* The hand-off and a WAIT with a deadline (sv/cell.c, "The hand-off"). A
+ * sends to B, which waits, and waits itself in the same doorbell, and A's
+ * thread is lent to B. With no deadline on A's WAIT, B then parks on that
+ * thread at a WAIT with a deadline, and the lend's end moves B's wake
+ * word, so that B's own thread, asleep since before, sleeps until the
+ * deadline and completes the WAIT. With a deadline on A's WAIT, B's task,
+ * entered on A's thread, runs past it: the thread stops the task there
+ * (vm_run), the lend ends at its next turn and moves B's wake word, so
+ * that B runs on its own thread, and the turn after completes A's WAIT
+ * with 0. The same with A paused by B on that thread, and the clock past
+ * A's deadline before B resumes it: the thread runs B with no deadline
+ * meanwhile, and the lend ends at the turn after the resume. The same
+ * with A resumed by a third cell, C, on its own thread: the resume kicks
+ * A's thread out of B's task for the deadline (cell_pause, lend_kick). A
+ * waits again, for B's answer. */
+static uint32_t lends[4]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a
+                           * pause that B resumes, one and a pause that C resumes */
+
+/* A capability to the Instance with WRITE, for CELL_PAUSE: one c holds,
+ * or a new one where c holds none that handle finds (cell 1's, the stream
+ * may have dropped; a cell the mailbox trace booted is given none). */
+static uint64_t instance_of(struct cell* c) {
+    uint64_t          h = handle(c, SYS_OBJ_INSTANCE);
+    const struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_INSTANCE);
+    if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0)
+        return h;
+    return (uint64_t)give(c, made(object_create_instance()), SYS_RIGHT_WRITE);
+}
+
+static void wait_deadline_handoff(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint32_t     both = SYS_RIGHT_SEND | SYS_RIGHT_RECV, left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    int64_t         ah = give(a, left, both), bh = give(b, right, both);
+    struct sys_slot wait = { .op = SYS_OP_WAIT };
+    struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
+    struct cell*    c = sv_cell(2);
+    struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
+    struct sys_slot resume = pause;
+    resume.c = SYS_RESUME;
+    for (uint32_t how = 0; how < 4; how++) {
+        uint32_t timed = how != 0;
+        if (how == 3) /* booted by the mailbox trace, its doorbells mail_op's alone */
+            CHECK(
+                live(c) && c->state == CELL_RUNNABLE && !c->stopping && !c->paused
+                && c->ring_tail == c->ring->head);
+        mail_ring(1, 1, &wait, 1);
+        CHECK(b->state == CELL_WAITING && mail_step(1));
+        uint64_t until = timed ? m.clock + 20000 : 0;
+        send_wait[1].a = until;
+        mail_ring(0, 0, send_wait, 2);
+        CHECK(a->state == CELL_WAITING && b->state == CELL_RUNNABLE);
+        CHECK(
+            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
+            == 0);
+        CHECK(cell_wake_by(a) == until);
+        if (a->lent == NULL) { /* where a seed's world refuses the lend */
+            CHECK(b->borrower == NULL);
+            CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
+        } else if (timed) {
+            CHECK(a->lent == b && b->borrower == a);
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread: B's WAIT */
+            uint32_t word = b->wake;
+            if (how >= 2) {
+                mail_ring(1, 0, &pause, 1);
+                CHECK(a->paused && a->lent == b && cell_wake_by(a) == 0);
+                m.clock = m.clock > until ? m.clock : until; /* B ran past it, with no deadline */
+                CHECK(!b->vm.kicked);
+                if (how == 2) {
+                    mail_ring(1, 0, &resume, 1); /* on A's thread: its next turn sees it */
+                    CHECK(!b->vm.kicked);
+                } else {
+                    struct sys_slot r = { .op = SYS_OP_CELL_PAUSE, .c = SYS_RESUME };
+                    r.a = instance_of(c);
+                    c->ring->cq_tail = c->cq_head;
+                    CHECK(mail_op(2, r) == 0);
+                    CHECK(b->vm.kicked); /* out of B's task, for A's deadline */
+                }
+                CHECK(!a->paused && a->lent == b && cell_wake_by(a) == until);
+            } else {
+                m.at_until = true;
+                CHECK(!mail_step(0) && !m.at_until && m.clock >= until); /* to A's deadline */
+            }
+            CHECK(a->lent == b && b->state == CELL_RUNNABLE);
+            CHECK(!mail_step(0)); /* the lend's end */
+            CHECK(a->lent == NULL && b->borrower == NULL && b->wake != word);
+            CHECK(a->state == CELL_WAITING && a->parked);
+            uint32_t pos = a->ring_tail;
+            CHECK(!mail_step(0) && a->state == CELL_RUNNABLE); /* A's WAIT, at its deadline */
+            CHECK(a->ring->slots[pos].result == 0 && a->ring_tail == a->ring->head);
+            mail_ring(0, 0, &wait, 1);
+            CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
+        } else {
+            CHECK(a->lent == b && b->borrower == a);
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread */
+            until = m.clock + 20000;
+            mail_ring(1, 0, &(struct sys_slot){ .op = SYS_OP_WAIT, .a = until }, 1);
+            CHECK(b->state == CELL_WAITING && b->borrower == a);
+            uint32_t word = b->wake;
+            CHECK(!mail_step(0)); /* the lend's end */
+            CHECK(a->lent == NULL && b->borrower == NULL && cell_wake_by(b) == until);
+            CHECK(b->wake != word);
+            uint32_t sleeps = 0;
+            while (mail_step(1)) /* Bound: a reading of the clock a step */
+                CHECK(++sleeps < 32);
+            CHECK(b->state == CELL_RUNNABLE && m.clock >= until);
+            CHECK(mail_step(0) && a->state == CELL_WAITING); /* A waits on, for B's answer */
+        }
+        CHECK(b->ring_tail == b->ring->head);
+        b->ring->cq_tail = b->cq_head;
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh }) == 0);
+        CHECK(a->state == CELL_RUNNABLE && !mail_step(0) && a->ring_tail == a->ring->head);
+        CHECK(
+            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
+            == 1);
+    }
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+}
+
 /* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
  * (docs/mailbox.md 4). A is counted with no credit on each channel, so
  * that only a pull lets in the answer B queued first. Taken at once: the
@@ -2819,6 +3093,8 @@ static void pull_if_sent(void) {
         == SYS_E_INVALID);
     pull_made_now();
     pull_after_parked_wait();
+    wait_deadline();
+    wait_deadline_handoff();
 }
 
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
@@ -2900,7 +3176,7 @@ static void blob_table_bound(void) {
     struct cell* b = sv_cell(1);
     uint64_t     instance = handle(a, SYS_OBJ_INSTANCE);
     CHECK(cap_lookup(&a->caps, instance, SYS_OBJ_INSTANCE) != NULL);
-    uint32_t table = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    uint32_t table = made(object_create_memory(IMAGE, 0, &a->share));
     uint32_t space = made(object_create_space(m.spaces++));
     uint64_t ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     /* the binder's, as init takes it from sys.fs's SHARE_GRANT: charged */
@@ -2917,7 +3193,7 @@ static void blob_table_bound(void) {
     bind.d = 1;
     CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
     /* sv lends room for one table's objects while no share pays for them */
-    uint32_t other = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    uint32_t other = made(object_create_memory(IMAGE, 0, &a->share));
     bind.b = give(a, other, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     CHECK(mail_op(0, bind) == SYS_E_FULL && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
@@ -2948,14 +3224,14 @@ static void blob_table_bound(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)opened }) == 0);
     /* A table dropped while it is written, partly bound, as init drops one
      * a grant was refused for: sv's holds go with it. */
-    uint32_t partial = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    uint32_t partial = made(object_create_memory(IMAGE, 0, &a->share));
     bind.b = give(a, partial, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 2);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
     CHECK(m.objects[partial].kind == 0 && m.objects[space].holds == 1);
     /* A frozen table a share takes, as a start or the catalog would: one
      * object of that share for each bound, given back when it goes. */
-    uint32_t taken = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    uint32_t taken = made(object_create_memory(IMAGE, 0, &a->share));
     bind.b = give(a, taken, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     bind.d = 2;
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
@@ -3159,6 +3435,34 @@ static void refused_in_the_send(int64_t ah, int64_t bh) {
     }
 }
 
+/* Cell k's share filled, to where it has room for no object more: with
+ * Memory objects by the block, then of SYS_MAP_ALIGN, then with Space
+ * capabilities. Its table has the slots first, grown around capabilities
+ * that cost its share nothing and are dropped again, so that no step of
+ * it is asked of a share nearly full. */
+static void share_fill(uint32_t k) {
+    enum { FILL_MAX = 1024 };
+    struct cell*   c = sv_cell(k);
+    struct share*  share = cell_share(c);
+    const uint64_t sizes[] = { SYS_BLOCK_SIZE, SYS_MAP_ALIGN };
+    uint64_t       most =
+        SHARE_BLOCKS + SYS_BLOCK_SIZE / SYS_MAP_ALIGN + SYS_MAP_ALIGN / objects_charge(1);
+    int64_t slots[FILL_MAX];
+    CHECK(most <= FILL_MAX);
+    for (uint32_t n = 0; n < most; n++)
+        slots[n] = give(c, made(object_create_space(m.spaces++)), SYS_RIGHT_READ);
+    for (uint32_t n = 0; n < most; n++)
+        CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)slots[n] }) == 0);
+    CHECK(c->caps.free >= most);
+    for (uint32_t i = 0; i < 2; i++) {
+        struct sys_slot create = { .op = SYS_OP_MEM_CREATE, .a = sizes[i] };
+        for (uint32_t n = 0; n < most && mail_op(k, create) > 0; n++) {}
+    }
+    for (uint32_t n = 0; n < most && share_room(share, 1); n++)
+        (void)space_paid(c, SYS_RIGHT_READ);
+    CHECK(!share_room(share, 1));
+}
+
 /* A Space capability's charge follows it (sv/cap.h, struct cap, charged):
  * the sender's share pays while it travels, and the taker's once taken; a
  * take into a share with no room is refused, SYS_E_FULL in its place,
@@ -3207,14 +3511,14 @@ static void space_charge_follows(void) {
     CHECK(cap_lookup(&b->caps, (uint64_t)moved, SYS_OBJ_SPACE)->charged);
     CHECK(as->objects == a0 + 1 && bs->objects == b0 + 2);
 
-    while (bs->objects < SYS_OBJECTS_SHARE)
-        (void)space_paid(b, SYS_RIGHT_READ);
-    uint32_t object = cap_lookup(&a->caps, (uint64_t)h, SYS_OBJ_SPACE)->object;
+    share_fill(1);
+    const uint32_t b_full = bs->objects;
+    uint32_t       object = cap_lookup(&a->caps, (uint64_t)h, SYS_OBJ_SPACE)->object;
     CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == a0 + 1);
     CHECK(take_space(bh) == SYS_E_FULL); /* refused: released, as a drop */
-    CHECK(as->objects == a0 && bs->objects == SYS_OBJECTS_SHARE && m.objects[object].kind == 0);
+    CHECK(as->objects == a0 && bs->objects == b_full && m.objects[object].kind == 0);
     refused_in_the_send(ah, bh);
-    CHECK(as->objects == a0 && bs->objects == SYS_OBJECTS_SHARE);
+    CHECK(as->objects == a0 && bs->objects == b_full);
 
     h = space_paid(a, moving | SYS_RIGHT_DUPLICATE);
     int64_t clone = mail_op(
@@ -3222,17 +3526,17 @@ static void space_charge_follows(void) {
     CHECK(clone > 0 && cap_lookup(&a->caps, (uint64_t)clone, SYS_OBJ_SPACE)->charged);
     CHECK(as->objects == a0 + 2);
     int64_t unpaid = give(a, made(object_create_space(m.spaces++)), moving); /* sv's, a start's */
-    while (as->objects < SYS_OBJECTS_SHARE)
-        (void)space_paid(a, SYS_RIGHT_READ);
+    share_fill(0);
+    const uint32_t a_full = as->objects;
     CHECK(
         mail_op(
             0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = (uint64_t)h, .b = SYS_RIGHT_READ })
         == SYS_E_FULL);
     CHECK(send_space(ah, unpaid, SYS_CAP_MOVE) == SYS_E_FULL);
     CHECK(send_space(ah, h, SYS_CAP_LEND) == SYS_E_FULL);
-    CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == SYS_OBJECTS_SHARE);
-    CHECK(take_space(bh) == SYS_E_FULL && as->objects == SYS_OBJECTS_SHARE - 1);
-    CHECK(send_space(ah, unpaid, SYS_CAP_MOVE) == 0 && as->objects == SYS_OBJECTS_SHARE);
+    CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == a_full);
+    CHECK(take_space(bh) == SYS_E_FULL && as->objects == a_full - 1);
+    CHECK(send_space(ah, unpaid, SYS_CAP_MOVE) == 0 && as->objects == a_full);
     /* left in the queue: the cells' ends discard it, and a's share with it */
 }
 
@@ -3259,7 +3563,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                 tail[k] = sv_cell(k)->ring_tail;
                 incarnation[k] = live(sv_cell(k)) ? sv_cell(k)->incarnation : 0;
             }
-            if (asleep == CELLS || b >> 2 == 61) {
+            if (asleep == CELLS && time_passes()) {
+                CHECK(any_awake()); /* the WAIT's deadline: its thread steps next */
+            } else if (asleep == CELLS || b >> 2 == 61) {
                 /* With every thread asleep, the flush's end for a cell that
                  * waits, so that the run goes on while one can. */
                 uint8_t event = next();
@@ -3364,6 +3670,9 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
+    /* wait_deadline_handoff lent, in every pass: where boot gave slot 0 no
+     * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
+    CHECK(lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0);
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }

@@ -44,7 +44,7 @@ fn test g ref std.wgpu.Gpu = {
   if freq == 0 then fail "CNTFRQ_EL0 is zero"
   let adapter = try wgpu.requestadapter g
   if adapter.features & wgpu.FEATURE_SUBGROUPS == 0 then fail "the adapter has no subgroups"
-  let dev = try wgpu.adapter.requestdevicewith g adapter wgpu.DeviceDescriptor { requiredfeatures = wgpu.FEATURE_SUBGROUPS, requiredlimits = Some adapter.limits }
+  let dev = try wgpu.adapter.requestdevicewith g adapter { requiredfeatures = wgpu.FEATURE_SUBGROUPS, requiredlimits = Some adapter.limits }
   if device.features g dev & wgpu.FEATURE_SUBGROUPS == 0 then fail "the device has no subgroups"
   let l = device.limits g dev
   let mine = encode l

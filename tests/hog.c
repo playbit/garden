@@ -1,29 +1,37 @@
 /* tests/hog: a cell that takes Memory objects without end, and beside it
  * tests/neighbour, which must still get one (cell/sys.h,
- * SYS_MEMORY_SIZE_MAX: a slot's share of memory, an eighth of the machine,
- * 220 MiB of 2,048). The hog creates objects of 4 MiB and keeps every
- * handle until sv refuses, then objects of 64 KiB, the least sv makes,
- * until sv refuses those too, so that nothing it may have is left; it says what it got and knocks
+ * SYS_MEMORY_SIZE_MAX: a slot's share of memory, a half of the machine,
+ * about 880 MiB of 2,048, the part run.sh's cellshare=2 or init gives it). The
+ * hog creates objects of 4 MiB and keeps every handle until sv refuses,
+ * then objects of 64 KiB, the least sv makes, until sv refuses those too,
+ * so that no Memory it may have is left; it says what it got and knocks
  * on the boot Channel. The neighbour answers whether its own MEM_CREATE
  * was served while the hog holds what it took. Then the hog drops every
  * handle and takes the same again: what it gave back is its to have.
  * Last, a cell it spawns has no share of its own (sv/sv.h, cell_share),
- * and neither has one that cell spawns: such a cell's cell, spawned while
- * the hog holds its share, gets nothing, a cell spawned after the hog
- * dropped 8 MiB gets those and the hog none of them, and once that cell
- * is ended by the drop of its Cell handle the hog has them again. Its
+ * and neither has one that cell spawns, and each is a megabyte of the
+ * hog's share itself: a spawn while the hog holds its share is refused,
+ * a cell spawned after the hog dropped 8 MiB gets those less its own
+ * megabyte and the hog none of them, a cell that a cell it spawns then
+ * spawns gets less again, by its spawner, and once they are ended by the
+ * drop of a Cell handle the hog has the 8 MiB again, but 64 KiB it
+ * leaves for a step of its table of handles. Its
  * exit code is 0 when the neighbour got its memory, the second taking
  * was the first's and the spawned cells got what the hog left.
  *
  *   ./run.sh incognito=1 _build/tests/hog.bin _build/tests/neighbour.bin
  *
- * 4 MiB a piece first, so that the objects, at most SYS_OBJECTS_SHARE
- * for the cells of a share, are not what runs out before the memory
- * does. */
+ * 4 MiB a piece first, so that the hog's table of handles, of which a
+ * step is 14 KiB of its share, is not much of what it took. */
 #include "cell/cell.h"
 
 #define PIECE (4 * 1024 * 1024)
 #define CRUMB (64 * 1024)
+#define MIB   (1024 * 1024)
+/* The handles the hog keeps: 4 MiB each of a share of 16 GiB, which a
+ * machine of 128 GiB has, and what is left of a piece in 64 KiB ones. */
+#define PIECES 4096
+#define CRUMBS (PIECE / CRUMB)
 
 static void put_str(const char* s) {
     uint64_t n = 0;
@@ -43,7 +51,7 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-static int64_t  held[SYS_OBJECTS_SHARE];
+static int64_t  held[PIECES + CRUMBS];
 static uint64_t held_count;
 
 /* Objects of size until sv refuses or the handles are spent: how many,
@@ -69,8 +77,8 @@ static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
  * SYS_E_FULL. */
 static int take_all(uint64_t* pieces, uint64_t* crumbs) {
     int64_t r;
-    *pieces = take(PIECE, SYS_OBJECTS_SHARE / 2, &r);
-    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_OBJECTS_SHARE / 2, &r) : 0;
+    *pieces = take(PIECE, PIECES, &r);
+    *crumbs = r == SYS_E_FULL ? take(CRUMB, CRUMBS, &r) : 0;
     put_str("hog: ");
     put_u64(*pieces);
     put_str(" objects of 4 MiB and ");
@@ -82,8 +90,9 @@ static int take_all(uint64_t* pieces, uint64_t* crumbs) {
 }
 
 /* Entry 1, a cell the hog or its entry 2 spawned: it takes all sv lets it
- * have, says how many KiB that was on the SEND end it was given, and
- * waits, holding them, for the drop of its Cell handle to end it. */
+ * have, says how many KiB that was on the SEND end it was given, the
+ * hog's, and waits, holding them, for the drop of its Cell handle, or of
+ * its spawner's, to end it. */
 static void spawned(void) {
     const struct sys_event* e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
@@ -93,9 +102,9 @@ static void spawned(void) {
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
     int64_t  r;
-    uint64_t kib = take(PIECE, SYS_OBJECTS_SHARE / 2, &r) * (PIECE / 1024);
+    uint64_t kib = take(PIECE, PIECES, &r) * (PIECE / 1024);
     if (r == SYS_E_FULL) {
-        kib += take(CRUMB, SYS_OBJECTS_SHARE / 2, &r) * (CRUMB / 1024);
+        kib += take(CRUMB, CRUMBS, &r) * (CRUMB / 1024);
     }
     if (r != SYS_E_FULL || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0) {
         put_str("hog: a spawned cell that was not refused, or could not say so\n");
@@ -142,9 +151,10 @@ static int spawn_one(uint64_t entry, int64_t* cell, int64_t* recv, uint64_t* kib
     return said;
 }
 
-/* Entry 2, between the hog and a cell of entry 1: it spawns that cell,
- * passes on what it says it got, and waits as it does, holding its Cell
- * handle, so that the hog's drop of this cell's ends both. */
+/* Entry 2, between the hog and a cell of entry 1: it spawns that cell
+ * with the hog's SEND end, so that the cell says what it got to the hog
+ * itself, and waits, holding its Cell handle, so that the hog's drop of
+ * this cell's ends both. */
 static void between(void) {
     const struct sys_event* e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
@@ -153,22 +163,22 @@ static void between(void) {
     }
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
-    int64_t  cell;
-    int64_t  recv;
-    uint64_t kib;
-    if (!spawn_one(1, &cell, &recv, &kib) || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0)
-    {
-        put_str("hog: a spawned cell that could not spawn, or could not say what its cell got\n");
-        cell_exit(1);
+    if (cell_fork(1, NULL, 0, &out, 1) <= 0) {
+        put_str("hog: a spawned cell that could not spawn\n");
+        cell_exit(1); /* which closes the hog's SEND end: it hears CLOSED for an answer */
     }
-    (void)cell_wait();
-    cell_exit(1); /* nothing can wake it, as the cell of entry 1 */
+    for (;;) { /* Bound: the hog's drop of this cell's handle */
+        (void)event_wait();
+        cell_event_done();
+    }
 }
 
-/* The spawned cell ended by the drop of its Cell handle: 1 once its SEND
- * end's close is heard, by when sv has freed everything it held. A cell
- * it spawned is stopped by then and ends a moment later, which is why
- * the one that goes through entry 2 holds nothing when it is dropped. */
+/* The spawned cell ended by the drop of its Cell handle: 1 once the close
+ * of the SEND end is heard, by when sv has freed everything its holder
+ * held, the megabyte the cell was with it. A cell it spawned is stopped
+ * by then and ends a moment later: the one that goes through entry 2
+ * gave that cell the SEND end, so the close is that cell's end, the later
+ * of the two. */
 static int end_one(int64_t cell, int64_t recv) {
     if (cell_cap_drop(cell) != 0) {
         return 0;
@@ -179,39 +189,69 @@ static int end_one(int64_t cell, int64_t recv) {
     return closed && cell_cap_drop(recv) == 0;
 }
 
-/* The hog holds its whole share, in pieces of 4 MiB: what a cell it
- * spawns may have is what the hog leaves of it. 1 when that held. */
-static int spawned_share(void) {
-    int64_t  cell;
-    int64_t  recv;
-    uint64_t kib = 1;
-    if (!spawn_one(2, &cell, &recv, &kib) || kib != 0 || !end_one(cell, recv)) {
-        put_str("hog: a cell of a cell it spawned got memory past the hog's share, or none ran\n");
-        return 0;
-    }
-    put_str("hog: a cell of a cell it spawned got 0 KiB while the hog holds its share\n");
-    if (cell_cap_drop(held[0]) != 0 || cell_cap_drop(held[1]) != 0) {
-        return 0;
-    }
-    if (!spawn_one(1, &cell, &recv, &kib) || kib != 2 * PIECE / 1024) {
-        put_str("hog: a cell it spawned did not get the 8 MiB the hog dropped\n");
+/* What a cell spawned at entry, alone under the hog or with a cell
+ * between, got of the 8 MiB the hog dropped: at least a piece, and no
+ * more than they leave beside the megabyte each cell is; the hog none
+ * while the cell holds it. 1 when that held and the cells ended. */
+static int spawned_took(uint64_t entry, uint64_t cells, uint64_t* kib) {
+    int64_t cell;
+    int64_t recv;
+    if (!spawn_one(entry, &cell, &recv, kib) || *kib < PIECE / 1024
+        || *kib > (2 * PIECE - cells * MIB) / 1024)
+    {
+        put_str("hog: a spawned cell did not get what the hog dropped less the cells' megabytes\n");
         return 0;
     }
     if (cell_mem_create(CRUMB) != SYS_E_FULL) {
         put_str("hog: the hog got memory while its spawned cell holds the rest of its share\n");
         return 0;
     }
-    put_str("hog: 8 MiB dropped, a cell it spawned got 8192 KiB, and the hog none\n");
-    if (!end_one(cell, recv)) {
+    put_str(cells == 1 ? "hog: a cell it spawned got " : "hog: a cell of a cell it spawned got ");
+    put_u64(*kib);
+    put_str(" KiB of the 8192 dropped, and the hog none\n");
+    return end_one(cell, recv);
+}
+
+/* The hog holds its whole share, in pieces of 4 MiB: a cell it spawns
+ * is a megabyte of that share, and what the cell may have is what the
+ * hog and the cells leave of it. 1 when that held. */
+static int spawned_share(void) {
+    if (cell_fork(1, NULL, 0, NULL, 0) != SYS_E_FULL) {
+        put_str("hog: a spawn was not refused while the hog holds its share\n");
         return 0;
     }
+    put_str("hog: a spawn is refused while the hog holds its share\n");
+    if (cell_cap_drop(held[0]) != 0 || cell_cap_drop(held[1]) != 0) {
+        return 0;
+    }
+    uint64_t one;
+    uint64_t two;
+    if (!spawned_took(1, 1, &one) || !spawned_took(2, 2, &two)) {
+        return 0;
+    }
+    /* A megabyte is 15 objects of 64 KiB with their entries, and a part. */
+    if (two + 15 * (CRUMB / 1024) > one) {
+        put_str("hog: the cell between cost the share less than its megabyte\n");
+        return 0;
+    }
+    /* All of it but 64 KiB: the hog's table of handles may have grown a
+     * step for the three handles of a spawn, where its taking left the
+     * table full, and a step stays its share's. The last object is under
+     * a block, so that it is charged its size and not 2 MiB. Then two
+     * objects of 64 KiB are more than the share has, with the step or
+     * without. */
     held[0] = cell_mem_create(PIECE);
-    held[1] = cell_mem_create(PIECE);
-    if (held[0] <= 0 || held[1] <= 0 || cell_mem_create(CRUMB) != SYS_E_FULL) {
-        put_str("hog: what its spawned cell held did not come back to the hog\n");
+    held[1] = cell_mem_create(PIECE / 2);
+    int64_t last = cell_mem_create(PIECE / 2 - CRUMB);
+    if (held[0] <= 0 || held[1] <= 0 || last <= 0) {
+        put_str("hog: what its spawned cells held did not come back to the hog\n");
         return 0;
     }
-    put_str("hog: the spawned cell ended, and the hog took the 8 MiB again\n");
+    if (cell_mem_create(CRUMB) > 0 && cell_mem_create(CRUMB) > 0) {
+        put_str("hog: the hog took more again than it dropped\n");
+        return 0;
+    }
+    put_str("hog: the spawned cells ended, and the hog took 8 MiB less 64 KiB again\n");
     return 1;
 }
 

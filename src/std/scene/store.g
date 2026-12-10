@@ -2802,7 +2802,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           paint.fade sc.fade
           var k = sc.outer
           k.round = roundsin k.round outer
-          paint.image k paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[targetof f inner].t.group paint.FLAG_PREMULTIPLIED
+          paint.image k { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[targetof f inner].t.group paint.FLAG_PREMULTIPLIED
         }
         i = sc.end
         while inner < f.scopen && f.scopes[inner].first < i { inner = inner + 1 }
@@ -2861,7 +2861,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
       }
       if picture != 0 then {
-        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k paint.Box { x = x, y = y, w = n.w, h = n.h } paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
+        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k { x = x, y = y, w = n.w, h = n.h } paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
       } else if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
@@ -2889,14 +2889,14 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           offset = after
         }
       }
-      if lit then paint.shade wgpu.RenderPipeline { } (arr 4 f32)
+      if lit then paint.shade { } (arr 4 f32)
     }
     paint.fade 0
     if pass >= 0 || glass then paint.part g onto
   }
   if glass then {
     paint.turn ()
-    paint.image paint.Clip { 0, 0, s.w / s.scale, s.h / s.scale, 0 } paint.Box { x = 0, y = 0, w = s.w / s.scale, h = s.h / s.scale } paint.Source { 0, 0, s.w, s.h } ground.t.group paint.FLAG_PREMULTIPLIED
+    paint.image paint.Clip { 0, 0, s.w / s.scale, s.h / s.scale, 0 } { x = 0, y = 0, w = s.w / s.scale, h = s.h / s.scale } paint.Source { 0, 0, s.w, s.h } ground.t.group paint.FLAG_PREMULTIPLIED
   }
   for t in targetof f f.scopen..TARGETS {
     if targets[t].w != 0 then {

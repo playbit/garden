@@ -34,7 +34,6 @@
 /* ---- the diagnostics (lang.md 5) -------------------------------------------- */
 
 #define E_SELECT 34 /* Select: a select with no cases */
-#define E_TIMER  35 /* Timer: sleep, which waits for a timer op in sv */
 
 /* ---- the pass ----------------------------------------------------------------- */
 

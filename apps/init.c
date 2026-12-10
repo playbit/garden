@@ -69,13 +69,11 @@ struct binary {
 
 /* A cell init started and has not heard end, found by its index (cell_of):
  * sv gives a START any index, and the cells other cells spawn have
- * indices too, of which init keeps nothing. 64: a Channel init makes for
- * a cell it wires, a client's or an owner's, is two objects of the share
- * sv gives init's slot, 128 (SYS_OBJECTS_SHARE), so the Channels of 64
- * such cells are that whole share and sv refuses one before this table
- * is full, which then bounds the cells with no Channel alone; and the
- * replicator's table of owners is as large. A START with no record free
- * is refused with SYS_E_FULL before anything is started. */
+ * indices too, of which init keeps nothing. 64, as the replicator's table
+ * of owners is: a Channel init makes for a cell it wires, a client's or
+ * an owner's, is 137 KiB of the share of memory sv gives init's slot
+ * (cell/sys.h, SYS_CAP_SLOTS), 9 MiB for 64 of them. A START with no
+ * record free is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
 struct launch {
     int64_t  mem;
@@ -151,11 +149,10 @@ static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vaul
 static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
 /* The llm cell (docs/llm_plan.md, cell/llm.h): its cell, init's end of
  * its boot Channel, on which every grant goes, Home's end of its Channel
- * to the cell until Home's boot carries it (make_home_boot), its end of
- * its Channel to the GPU's cell until its grant carries it (start_gpu,
- * start_llm), and init's end of the Channel on which it asks for its model
- * (llm_model). */
-static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu, llm_asks;
+ * to the cell until Home's boot carries it (make_home_boot), and its end
+ * of its Channel to the GPU's cell until its grant carries it (start_gpu,
+ * start_llm). */
+static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -615,8 +612,7 @@ static int64_t grant_blob(int64_t session, const uint8_t id[32], int64_t* record
 
 /* object bound to table, the blob table being written, after the objects
  * bound to it already, and dropped: the supervisor holds it from here on,
- * so that init holds one grant at a time, an object of its share
- * (SYS_OBJECTS_SHARE), and not a program's every one. */
+ * so that init holds one grant at a time, and not a program's every one. */
 static int64_t bind_object(int64_t table, int64_t object) {
     static int64_t handle; /* outside the stack: sv reads the list from RAM */
     handle = object;
@@ -742,9 +738,22 @@ static void catalog_assets(uint32_t entries) {
     }
 }
 
+/* A start's share of memory when it names none, in bytes (cell_start): a
+ * half of init's own limit, which is the machine's room at startup
+ * (sv/main.c, boot_limits_set), in whole blocks. A half, so that a program
+ * may hold most of a GiB on a machine of 2 GiB with no start that names a
+ * share, and one whose RAM runs away, or that makes objects or cells
+ * without end, leaves the other half to the cells beside it, less what the
+ * block pool holds, which keeps up to a half of the machine too (sv/space.c,
+ * space_init). Two that run away at once, or one beside a full pool, take
+ * all of it. sv holds no fraction; this is the one, and a start that names
+ * its share is given that instead. */
+#define START_SHARE_PART 2
+static uint64_t start_share;
+
 /* CELL_SPAWN of a root from a binary in slot (or SYS_CELL_ANY), boot and
  * sync moved on success, its slot's share of RAM ram_share bytes or 0 for
- * the default: the index, with *made the cell's incarnation and its Cell
+ * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
  * handle, or sv's error. */
 static int64_t cell_start(
     uint64_t              slot,
@@ -772,7 +781,9 @@ static int64_t cell_start(
         a.sync = (struct sys_attachment){ .handle = (uint64_t)sync, .rights = SYS_RIGHT_SAME };
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT);
     a.slot = slot;
-    a.ram_share = ram_share;
+    if (start_share == 0)
+        fail("bug: a start before init knew its own share (self_look)");
+    a.ram_share = ram_share != 0 ? ram_share : start_share;
     if (resource_refused)
         *resource_refused = false;
     uint64_t n = length(name, sizeof a.name);
@@ -921,7 +932,9 @@ static void tell_or_say(
  * or a writable replicator window on the heap or store. A plain program
  * missing its resources also skips launch and sets a failing exit status.
  * Notify the compositor and GPU of the skipped client so neither waits for it.
- * A refused role or any other refusal ends init. */
+ * The llm cell is left the same way, its model a blob the store may lack,
+ * and its role is gone (start_llm). A refused role or any other refusal
+ * ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
@@ -951,7 +964,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         NULL,
         NULL,
         k == vault ? SYS_SPACE_OPEN_PRIVATE_STORE : SYS_SPACE_OPEN_DEFAULT_STORE);
-    if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
+    if ((r == SYS_E_BUSY || resource_refused) && (plain(k) || k == llm_cell)) {
         if (resource_refused && !first_code)
             first_code = 1;
         say_cell(
@@ -962,7 +975,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         drop(boot); /* left in this table, as every handle of a refused start */
         drop(o0);
         drop(o1);
-        if (to_display != 0) {
+        if (to_display != 0 && plain(k)) {
             tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
         }
         if (binaries[k].gpu_client && to_gpu != 0) {
@@ -1307,6 +1320,10 @@ static void self_look(void) {
     }
     self_index = inspect_cells[0].index;
     self_known = 1;
+    start_share = inspect_cells[0].limit / START_SHARE_PART / SYS_BLOCK_SIZE * SYS_BLOCK_SIZE;
+    if (inspect_cells[0].share != self_index || start_share == 0) {
+        fail("init's own share of memory, which a start's is part of");
+    }
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
 }
 
@@ -2139,8 +2156,6 @@ static int64_t llm_grant(int64_t kind, int64_t end) {
     struct llm_grant g = { .kind = kind };
     if (kind == LLM_GRANT_GPU)
         g.gputx.tag = g.gpurx.tag = 1;
-    else if (kind == LLM_GRANT_MODEL)
-        g.asktx.tag = g.askrx.tag = 1;
     else
         g.tx.tag = g.rx.tag = 1;
     int64_t caps[2] = {
@@ -2181,33 +2196,35 @@ static void llm_client(void) {
 }
 
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
- * (start_gpu), the Channel on which it asks for its model, and with a home
- * Home's Channel, each a struct llm_grant on its boot Channel, before Home
- * starts. Init takes what comes on the model's Channel (llm_model); the
- * cell's end is counted with no credit while init holds it. */
+ * (start_gpu), and with a home Home's Channel, each a struct llm_grant on
+ * its boot Channel, before Home starts. Its model is a blob constant, which
+ * the start places as any program's (place_blobs): a store without the
+ * blob, or a start sv refuses as busy, starts no cell, as start_binary
+ * says, and the role is gone, as after role_ended: Home starts with no
+ * Channel to it, and the outside agent answers its threads. wire forgets
+ * the role's slot once the plain binaries have started. */
 static void start_llm(void) {
-    int64_t child, end;
+    int64_t child;
     to_llm = boot_channel(&child);
     if (uncounted(child) < 0)
         fail("MSG_RECV with no credit on the llm cell's boot endpoint");
     start_binary(llm_cell, 0, child);
+    if (cell_of(llm_cell) == NULL) {
+        drop(to_llm);
+        drop(llm_gpu);
+        to_llm = llm_gpu = 0;
+        return;
+    }
     if (llm_grant(LLM_GRANT_GPU, llm_gpu) < 0)
         fail("the llm cell's Channel to the GPU's cell");
     llm_gpu = 0;
-    llm_asks = cell_channel_create(
-        SYS_CHANNEL_DEPTH,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-        &end);
-    if (llm_asks < 0 || uncounted(end) < 0 || llm_grant(LLM_GRANT_MODEL, end) < 0)
-        fail("the llm cell's Channel for its model");
     if (home_cell != NONE)
         llm_client();
     say_cell(
         llm_cell,
         home_cell != NONE
-            ? "is the llm cell: the GPU, its model's Channel and Home's"
-            : "is the llm cell: the GPU and its model's Channel");
+            ? "is the llm cell: the GPU and Home's Channel"
+            : "is the llm cell: the GPU's Channel");
 }
 
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
@@ -2340,10 +2357,10 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce a std.fs.Session: one pinned to blob, as the payload's is and
- * the llm cell's model's, or with blob NULL one for public blobs, the
- * source cell's or init's own. The service receives the Attach on the
- * root. The loader receives just the two session directions. */
+/* Introduce a std.fs.Session: one pinned to blob, as the payload's is, or
+ * with blob NULL one for public blobs, the source cell's or init's own.
+ * The service receives the Attach on the root. The loader receives just
+ * the two session directions. */
 static int64_t fs_session(int64_t root, const uint8_t* blob) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
@@ -2393,49 +2410,6 @@ static int64_t fs_payload_boot(int64_t root) {
     drop(boot);
     drop(client);
     return child;
-}
-
-/* An ask of the llm cell's on the model's Channel (struct llm_model_ask):
- * the answer is a session of the blob it names alone, read-only and
- * map-only, as fspayload= gives fsclient= one (fs_payload_boot), or both
- * slots empty while the filesystem is restarting or refuses the session.
- * Attachments of the cell's are dropped. The answer is sent at once or
- * not at all: init does not wait on the cell. The first ask is the only
- * one: init then closes the Channel, so that the cell holds at most one
- * of sys.fs's sessions (src/sys/fs.g, SESSIONS) for its life. */
-static void llm_model(const struct sys_event* e) {
-    for (uint32_t i = 0; i < e->ncaps; i++)
-        drop((int64_t)e->caps[i]);
-    struct llm_model_ask ask;
-    if (e->size != sizeof ask || e->ncaps != 0)
-        return;
-    memcpy(&ask, e->payload, sizeof ask);
-    struct llm_model answer = { 0 };
-    int64_t          caps[2] = { 0, 0 };
-    uint32_t         n = 0;
-    int64_t          client = fs_restarting.deadline ? SYS_E_BUSY : fs_session(fs_root, ask.blob);
-    if (client > 0) {
-        caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-        caps[1] = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-        drop(client);
-        if (caps[0] > 0 && caps[1] > 0) {
-            answer.tx.tag = answer.rx.tag = 1;
-            n = 2;
-        }
-    }
-    int sent = cell_msg_send(llm_asks, &answer, sizeof answer, caps, n, SYS_MSG_NOW) >= 0;
-    if (!sent || n == 0) {
-        if (caps[0] > 0)
-            drop(caps[0]);
-        if (caps[1] > 0)
-            drop(caps[1]);
-    }
-    drop(llm_asks);
-    llm_asks = 0;
-    if (sent && n == 2)
-        SAY("init: the llm cell's model: a session of the blob it named\n");
-    else
-        SAY("init: the llm cell's model: no session of the blob it named\n");
 }
 
 static void wire(void) {
@@ -2543,6 +2517,10 @@ static void wire(void) {
             client_boot[k] = 0;
         }
     }
+    /* An llm cell that did not start (start_llm) holds no slot: from here
+     * a slot is the role's only while the cell runs, as after role_ended. */
+    if (llm_cell != NONE && cell_of(llm_cell) == NULL)
+        llm_cell = NONE;
     connect_home();
     /* What no role took: nobody holds the Display or reads the Input. */
     if (display_owner == NONE) {
@@ -4123,26 +4101,19 @@ static int object_matches(int64_t o, const uint8_t program[32]) {
 
 static struct build_error_reply build_failure;
 static uint32_t                 diagnostic_size;
-static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
-    struct build_request q;
-    memcpy(&q.identity, key + 1, sizeof q.identity);
-    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
-    int64_t mine, reply_end;
-    int64_t r = pair_of(1, &mine, &reply_end);
-    if (r < 0)
-        return r;
-    cell_msg_recv(mine, 1);
-    r = cell_msg_send(build_jobs, &q, sizeof q, &reply_end, 1, SYS_MSG_NOW);
-    if (r < 0) {
-        drop(mine);
-        drop(reply_end);
-        return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
-    }
-    struct build_result built = { 0 };
-    r = INIT_E_BUILD;
+_Static_assert(
+    sizeof(struct build_error_reply) < sizeof(struct build_result),
+    "a result's size tells it apart");
+
+/* The next message of a build's reply Channel, on which init has a credit,
+ * into msg, of at most max bytes: its size, or INIT_E_BUILD for what is no
+ * such message. What else arrives is served as between requests. Once the
+ * deadline has passed or the source cell has gone the credit is taken
+ * back: INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
+static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max) {
     for (;;) {
         int source_gone = !cell_of(source_cell) || !cell_of(source_cell)->live;
-        int expired = cell_ticks() >= q.deadline || source_gone;
+        int expired = cell_ticks() >= deadline || source_gone;
         if (expired && uncounted(mine) < 0)
             fail("cancel build reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -4163,63 +4134,108 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
                 cell_event_remove(i);
                 break;
             }
-            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps) {
-                if (e->size == sizeof built) {
-                    memcpy(&built, e->payload, sizeof built);
-                    r = 0;
-                } else if (e->size >= sizeof r && e->size <= sizeof build_failure) {
-                    memcpy(&build_failure, e->payload, e->size);
-                    diagnostic_size = e->size - sizeof r;
-                    r = build_failure.status;
-                    if (r >= 0)
-                        r = INIT_E_BUILD;
-                }
+            int64_t n = INIT_E_BUILD;
+            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size <= max) {
+                memcpy(msg, e->payload, e->size);
+                n = e->size;
             }
             cell_event_remove(i);
-            goto finished;
+            return n;
         }
         if (expired) {
             static const char timeout[] = "source: build deadline expired";
-            r = source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
             if (!source_gone) {
                 memcpy(build_failure.diagnostic, timeout, sizeof timeout - 1);
                 diagnostic_size = sizeof timeout - 1;
             }
-            break;
+            return source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
         }
         hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
     }
-finished:
-    drop(mine);
-    if (r < 0)
-        return r;
-    uint32_t n = metadata_size(&built.meta);
-    if (!n)
-        return INIT_E_BUILD;
-    if (built.meta.size > BUILD_BINARY_MAX)
-        return INIT_E_TOOBIG; /* more than a build's result carries */
-    if (memcmp(&q.identity, &built.identity, sizeof q.identity)
-        || memcmp(built.meta.supervisor, no_supervisor, 32))
-        return INIT_E_BUILD;
-    for (uint32_t i = 0; i < built.meta.count; i++)
-        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
-            return INIT_E_BUILD;
-    /* The executable is the cache's binary under its own hash, stored as a
-     * push stores one, and the row is what names it for P and T. */
+}
+
+/* A built binary of size bytes into the cache under its hash, digest: the
+ * source cell puts each piece init asks for in the object the two share
+ * (cell/build_cache.h), and the whole is stored as a push stores one. 0,
+ * or INIT_E_BUILD for bytes that are not the build's, or a refusal. */
+static int64_t built_store(
+    int64_t                      mine,
+    const struct build_request*  q,
+    const struct build_metadata* meta,
+    uint8_t                      digest[32]) {
     struct draft* d = &built_draft;
-    uint8_t       digest[32];
-    r = draft_begin(d, built.meta.size);
-    if (r == 0)
-        r = draft_write(d, build_bytes, built.meta.size);
+    int64_t       r = draft_begin(d, meta->size);
+    for (uint64_t at = 0; r == 0 && at < meta->size;) { /* Bound: the binary's pieces */
+        uint64_t got = UINT64_MAX, n = meta->size - at;
+        if (n > INIT_TRANSFER_SIZE)
+            n = INIT_TRANSFER_SIZE;
+        /* The credit follows the send: a pull on a Channel the source cell
+         * has let go of would leave a CLOSED here that nothing takes. The
+         * answer waits in the Channel's one slot until the credit. */
+        if (cell_msg_send(mine, &at, sizeof at, NULL, 0, SYS_MSG_NOW) != 0) {
+            r = INIT_E_BUILD;
+            break;
+        }
+        cell_msg_recv(mine, 1);
+        r = build_await(mine, q->deadline, &got, sizeof got);
+        if (r >= 0)
+            r = r == sizeof got && got == at ? draft_write(d, build_bytes, n) : INIT_E_BUILD;
+        at += n;
+    }
     if (r == 0) {
         sha256_final(&d->sum, digest);
-        if (memcmp(digest, built.meta.binary, 32)
-            || !program_matches(d->base, built.meta.size, q.identity.program))
+        if (memcmp(digest, meta->binary, 32)
+            || !program_matches(d->base, meta->size, q->identity.program))
             r = INIT_E_BUILD;
     }
     if (r == 0)
         r = draft_store(d, digest);
     draft_drop(d);
+    return r;
+}
+
+static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
+    struct build_request q;
+    memcpy(&q.identity, key + 1, sizeof q.identity);
+    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    int64_t mine, reply_end;
+    int64_t r = pair_of(1, &mine, &reply_end);
+    if (r < 0)
+        return r;
+    cell_msg_recv(mine, 1);
+    r = cell_msg_send(build_jobs, &q, sizeof q, &reply_end, 1, SYS_MSG_NOW);
+    if (r < 0) {
+        drop(mine);
+        drop(reply_end);
+        return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
+    }
+    struct build_result built = { 0 };
+    uint8_t             digest[32];
+    r = build_await(mine, q.deadline, &built, sizeof built);
+    if (r >= (int64_t)sizeof r && r <= (int64_t)sizeof build_failure) {
+        memcpy(&build_failure, &built, (size_t)r);
+        diagnostic_size = (uint32_t)r - sizeof r;
+        r = build_failure.status < 0 ? build_failure.status : INIT_E_BUILD;
+    } else if (r >= 0 && r != sizeof built) {
+        r = INIT_E_BUILD;
+    }
+    uint32_t n = r < 0 ? 0 : metadata_size(&built.meta);
+    if (r >= 0)
+        r = n ? 0 : INIT_E_BUILD;
+    if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
+        r = INIT_E_TOOBIG; /* more than a build's result carries */
+    if (r == 0
+        && (memcmp(&q.identity, &built.identity, sizeof q.identity)
+            || memcmp(built.meta.supervisor, no_supervisor, 32)))
+        r = INIT_E_BUILD;
+    for (uint32_t i = 0; r == 0 && i < built.meta.count; i++)
+        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
+            r = INIT_E_BUILD;
+    /* The executable is the cache's binary under its own hash, and the row
+     * is what names it for P and T. */
+    if (r == 0)
+        r = built_store(mine, &q, &built.meta, digest);
+    drop(mine);
     if (r < 0)
         return r;
     static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];
@@ -4962,8 +4978,7 @@ static void role_ended(int64_t k, int64_t code) {
         vault = NONE;
     } else if (k == llm_cell) {
         drop(to_llm);
-        drop(llm_asks);
-        to_llm = llm_asks = 0;
+        to_llm = 0;
         llm_cell = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
@@ -5966,8 +5981,6 @@ static void lifecycle(const struct sys_event* e) {
                 && !g.rx.tag)
                 clipboard_busy[g.slot] = 0;
         }
-    } else if (e->kind == SYS_EVENT_MESSAGE && llm_asks != 0 && e->endpoint == (uint64_t)llm_asks) {
-        llm_model(e);
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away) {
         display_away = 0;
         SAY("init: Display loan returned on handle ");

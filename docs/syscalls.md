@@ -20,7 +20,8 @@ Asynchronous news arrives on the completion queue as a `struct
 sys_event`: messages, `COMMITTED`, `FRAME`, `INPUT`, `REVISION`,
 `TAKEN`, `CLOSED`, `READY`, `ENDED` and `RETURNED`. `WAIT` is the one
 op that can block. With the queue empty, the cell stops at that slot
-until an event arrives.
+until an event arrives, or until the clock reaches the deadline the
+`WAIT` gave, if it gave one.
 
 ```mermaid
 sequenceDiagram
@@ -78,7 +79,7 @@ what they do.
 | 7 | `CHANNEL_CREATE` | — | two endpoints, a depth and each one's rights | [The ABI](mailbox.md#7-the-abi) |
 | 8 | `MSG_SEND` | Channel, SEND | up to 4,000 bytes and 8 attachments | [Sending](mailbox.md#3-sending-depth-pending-sends-taken) |
 | 25 | `MSG_RECV` | Channel, RECV | adds or cancels pull credits | [Receiving](mailbox.md#4-receiving-standing-by-default-a-pull-by-opt-in) |
-| 9 | `WAIT` | — | blocks until the CQ has an event | [Waiting and waking](m3.md#2-waiting-and-waking) |
+| 9 | `WAIT` | — | blocks until the CQ has an event, or until a deadline | [Waiting and waking](m3.md#2-waiting-and-waking) |
 | 26 | `CAP_CLONE` | DUPLICATE | a second handle with a subset of the rights | [Rights, moves and loans](mailbox.md#5-handle-rights-moves-and-loans) |
 | 10 | `CAP_DROP` | any handle | releases it and removes its mappings | [Holders and the close rule](mailbox.md#2-holders-and-the-close-rule) |
 

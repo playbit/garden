@@ -17,13 +17,17 @@
  * receiver). Then cells spawned from this binary, each filling its table
  * with clones of a clone of the Memory capability, all charged to this
  * cell's slot's share, until one is refused before its table is full: the
- * share bounds the tables of a cell and of the cells it spawns. A share
- * of 220 MiB, an eighth of 2,048 MiB, holds 43 full tables, 5 MiB each,
- * beside this cell's; one past about 500 MiB, a larger machine's or a
- * start's ram=, holds more than the tree's 100 cells, and the test says
- * so and fails. sv's "capability tables" line at the end says the
- * largest table and the steps refused. Exit 0 when every count is what
- * it should be. */
+ * share bounds the tables of a cell and of the cells it spawns. A leaf is
+ * about 10 MiB of the share, its table's steps and its megabyte, so a
+ * share of 884 MiB, a half of 2,048 MiB, holds some 87 beside this cell;
+ * one past about 4 GiB, a larger machine's or a start's ram=, holds more
+ * than the tree's LEAVES_MAX cells, and the test says so and fails. Where
+ * the share ends can fall between a leaf's table and the next leaf's
+ * start, by what the share is at the boot: this cell holds RESERVE while
+ * it spawns, and when a spawn is refused it drops that and spawns again,
+ * so that the leaf then started has less of the share than a full table.
+ * sv's "capability tables" line at the end says the largest table and the
+ * steps refused. Exit 0 when every count is what it should be. */
 #include "cell/cell.h"
 
 #define SAY(s)     cell_write(s, sizeof s - 1)
@@ -32,7 +36,10 @@
 #define PAIRS      1000000
 #define TRIPS_FEW  10000
 #define TRIPS_FULL 1000
-#define LEAVES_MAX 100
+#define LEAVES_MAX 400
+/* More than a leaf's start takes of the share, its megabyte, and less
+ * than its full table's steps, 7 MiB. */
+#define RESERVE (4 * 1024 * 1024)
 
 static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;
 static int64_t                         held[SLOTS];
@@ -235,8 +242,12 @@ static const struct sys_event* event_wait(void) {
  * least one filled its table and then one was refused. */
 static int tree(int64_t m) {
     static int64_t cells[LEAVES_MAX];
-    int64_t        send;
-    int64_t        recv = cell_channel_create(
+    int64_t        reserve = cell_mem_create(RESERVE);
+    if (reserve <= 0) {
+        fail("the reserve", reserve);
+    }
+    int64_t send;
+    int64_t recv = cell_channel_create(
         SYS_CHANNEL_DEPTH,
         SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
@@ -252,6 +263,13 @@ static int tree(int64_t m) {
             cell_cap_clone(send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE)
         };
         int64_t c = cell_fork(1, NULL, 0, handles, 2);
+        if (c == SYS_E_FULL && reserve != 0) {
+            if (cell_cap_drop(reserve) != 0) {
+                fail("the drop of the reserve", 0);
+            }
+            reserve = 0;
+            c = cell_fork(1, NULL, 0, handles, 2);
+        }
         if (handles[0] <= 0 || handles[1] <= 0 || c <= 0) {
             fail("a leaf's spawn", c);
         }
@@ -269,8 +287,10 @@ static int tree(int64_t m) {
             fail("the drop of a leaf's Cell handle", 0);
         }
     }
-    if (cell_cap_drop(send) != 0 || cell_cap_drop(recv) != 0) {
-        fail("the drop of the leaves' Channel", 0);
+    if (cell_cap_drop(send) != 0 || cell_cap_drop(recv) != 0
+        || (reserve != 0 && cell_cap_drop(reserve) != 0))
+    {
+        fail("the drop of the leaves' Channel or the reserve", 0);
     }
     if (last.full) {
         put_u64(leaves);

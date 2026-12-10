@@ -10,18 +10,21 @@
  * promises them. Then it spawns cells of entry 1, each heard before the
  * next, whose .bss of 10 MiB is promised at their CELL_FORK and of which they
  * touch 6, until a CELL_FORK is refused. Then it grows data stack 0 by 48 MiB,
- * saying each megabyte, and exits when it has them all. With the binary
- * four times a root's share is spent on its objects and its cells, and
- * its stack has what is left. Each MiB mapped needs 4 MiB of the share
- * for alias metadata plus any additional blocks its backing pool needs.
- * The root, its objects and its cells are one share, an eighth of what
- * the machine held at startup (sv's "cells" line). Four of this binary on a line are
- * four shares, half the machine's room, so each CELL_FORK refused and each
- * root's stack ended is refused for its share. Eight of them are more
- * shares than the room holds beside their 256 MiB of objects, so the
- * later refusals are the room's.
+ * saying each megabyte, and exits when it has them all. Alone, a root's
+ * share is spent on its objects and its cells, and its stack has what is
+ * left. Each MiB mapped needs 4 MiB of the share for alias metadata plus
+ * any additional blocks its backing pool needs. The root, its objects
+ * and its cells are one share, a half of what the machine held at
+ * startup, run.sh's cellshare=2 (sv's "cells" line). One of this binary on a line is one share,
+ * so its CELL_FORK refused and its stack ended are refused for its share:
+ *   ./run.sh incognito=1 _build/tests/swell.bin
+ * Three of them are more shares than the room holds, so each CELL_FORK
+ * refused is refused for the room, and each root's stack is refused for
+ * the room or has what another root's end gave back:
  *   ./run.sh incognito=1 _build/tests/swell.bin _build/tests/swell.bin \
- *       _build/tests/swell.bin _build/tests/swell.bin */
+ *       _build/tests/swell.bin
+ * Two shares are about what the room holds; their refusals have been
+ * their shares'. */
 #include "cell/cell.h"
 
 #define STEP  (2 * 1024 * 1024)

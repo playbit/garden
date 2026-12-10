@@ -411,7 +411,7 @@ fn numbers key str, n int, which int = {
   let a = if let x = gguf.array key then x else return fail key 0
   if a.elemkind != gguf.UINT64 || a.count != n then fail key a.count
   for j in 0..n {
-    let v = blob.u64at (a.offset + 8 * j)
+    let v = load u64 MODEL (a.offset + 8 * j)
     if which == 0 then plemult[j] = v else if which == 1 then pleoff[j] = v else plevocab[j] = v
   }
 }

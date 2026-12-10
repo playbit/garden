@@ -225,12 +225,12 @@ fn installed = {
   use std.ui
   if pins.len == 0 then return
   ui.text "Play installed programs" look.GREY
-  ui.box ui.Box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true } {
+  ui.box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true } {
     var i = 0
     while i < pins.len {
       let end = real.lineend pins i
       if end > i + 65 && pins[i + 64] == 32 && look.ishex pins[i..i + 64] then {
-        let row = ui.press (800 + i) ui.Box { w = ui.FILL, pady = 4, gap = 2 } {
+        let row = ui.press (800 + i) { w = ui.FILL, pady = 4, gap = 2 } {
           ui.cut pins[i + 65..end] look.BLACK ui.Start
           ui.para (look.sourcehash pins[i..i + 64]) look.GREY
         }
@@ -261,15 +261,15 @@ fn view = {
       return
     }
   }
-  ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
-    ui.box ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
+  ui.press 752 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
+    ui.box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
       ui.text (if author then "Share program" else "Add by hash") look.BLACK
       if phase == Entry then {
         if wantkeys then {
           ui.grab ()
           wantkeys = false
         }
-        let submit = ui.latin.field 1 (ref field) hashtext ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
+        let submit = ui.latin.field 1 (ref field) hashtext { w = ui.FILL, pad = 8, color = look.LIGHTGREY, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
           if what == ui.edit.PASTE then clip.requestpaste gesture
           what != ui.edit.PASTE && clip.publish text
         }
@@ -286,7 +286,7 @@ fn view = {
       if phase == Adding then ui.text "Installing verified source..." look.BLACK
       if phase == Building then ui.text "Building and opening the installed program..." look.BLACK
       if message.len > 0 then ui.para message look.BLACK
-      ui.box ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
+      ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
         if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
           if look.button 753 "Cancel" false then close ()
         } else if look.button 757 "Close" false then close ()

@@ -137,6 +137,17 @@ is the exception: a failed check's SIGTRAP gets its syndrome from the
 info, so without it `sv` prints "fault: unknown reason" where it prints
 "fault: BRK instruction", for a cell that ends either way.
 
+A control boot on the image's own kernel, reading the model through the
+same passes with the same sums, logged a second kind once: "page
+allocation failure: order:1" with the same mode, from a thread of `sv`,
+which the kernel names `init`, with 39 MiB free. A block `sv` read with
+`pread64` set off the kernel's readahead, and virtio-blk asked for two
+pages to hold a request's table of indirect descriptors. Without them the
+ring holds the request's descriptors itself (drivers/virtio/virtio_ring.c,
+`virtqueue_add_packed`), and a request it has no room for goes back on
+the block layer's queue (drivers/block/virtio_blk.c,
+`virtblk_add_req_batch`), so a read loses nothing either.
+
 Memory is that tight because `sv` reads the store's blocks with `pread64`
 and no `O_DIRECT` (`sv/store.c`): a block loaded into the pool stays in
 the device's page cache too, with what the kernel read ahead of it. The

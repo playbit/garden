@@ -60,7 +60,7 @@ fn start g ref wgpu.Gpu, t Target = {
   colors[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
   var buffers = arr 1 wgpu.VertexBufferLayout
   var attrs = arr 1 wgpu.VertexAttribute
-  convert = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" colors[0..1]
+  convert = wgpu.device.createrenderpipeline g device { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" colors[0..1]
   let layout = wgpu.renderpipeline.getbindgrouplayout g convert 0
   var entries = arr 1 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = t.view }
@@ -97,7 +97,7 @@ fn show g ref wgpu.Gpu, px view byte -> bool = {
 fn capture g ref wgpu.Gpu, t Target, px view byte -> bool = copyout g (wgpu.device.createcommandencoder g renderer.device) t px
 
 fn copyout g ref wgpu.Gpu, encoder wgpu.CommandEncoder, t Target, px view byte -> bool = {
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = t.texture } wgpu.TexelCopyBufferInfo { t.readback, 0, t.pitch, t.h } wgpu.Extent3D { t.w, t.h, 1 }
+  wgpu.commandencoder.copytexturetobuffer g encoder { texture = t.texture } wgpu.TexelCopyBufferInfo { t.readback, 0, t.pitch, t.h } wgpu.Extent3D { t.w, t.h, 1 }
   let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g renderer.queue commands
   wgpu.commandbuffer.release g commands

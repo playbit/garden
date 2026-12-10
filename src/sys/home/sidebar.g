@@ -6,8 +6,8 @@ fn view w int = {
   use std.ui
   data.wantcells ()
   for t in 0..data.threads.len { if data.threads[t].state == data.Open then data.wantchanges t }
-  ui.box ui.Box { w = w, h = ui.FILL, padx = 4 } {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, scroll = true } {
+  ui.box { w = w, h = ui.FILL, padx = 4 } {
+    ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       sourcerow ()
       if !isclosed SOURCEROW then threads ()
       branch 2 0 DATAROW ui.icons.Folder "Data" PageData
@@ -22,8 +22,8 @@ fn view w int = {
 -- happened to the row. SELCHROME when focused.
 fn row k int, level int, focused bool, body (fn std.ui.Press) -> std.ui.Press = {
   use std.ui
-  ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center, radius = look.ROUND } { p =>
-    if level > 0 then ui.rect ui.Box { w = level * look.INDENT - look.GAP }
+  ui.press k { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center, radius = look.ROUND } { p =>
+    if level > 0 then ui.rect { w = level * look.INDENT - look.GAP }
     if focused then ui.paint look.SELCHROME
     body p
   }
@@ -47,7 +47,7 @@ fn sourcerow = {
     chevron SOURCEROW
     ui.icon ui.icons.BookOpen true
     ui.text "Source" look.ONCHROME
-    ui.rect ui.Box { w = ui.FILL }
+    ui.rect { w = ui.FILL }
     var changes = false
     for t in 0..data.threads.len {
       if data.threads[t].state == data.Open && data.changecount t > 0 then changes = true
@@ -113,7 +113,7 @@ fn branch k int, level int, shut int, icon std.ui.icons.Icon, label str, kind Pa
 -- The chevron of row key shut: pressed, it opens or closes the row.
 fn chevron shut int = {
   use std.ui
-  ui.press 1 ui.Box { w = look.ICON, h = look.ICON } { p =>
+  ui.press 1 { w = look.ICON, h = look.ICON } { p =>
     if p.clicked then toggle shut
     ui.icon (if isclosed shut then ui.icons.ChevronRight else ui.icons.ChevronDown) true
   }

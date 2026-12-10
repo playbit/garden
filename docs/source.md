@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, built binaries of more than a megabyte, debug information, source
+  sync, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -171,9 +171,10 @@ flowchart TB
   everywhere.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
-  resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@scene.put`, and is
-  what the graph stores and hashes. Import expands block-local aliases and
+  resolves to its definition, and none for a construction passed where
+  the parameter's declared type names its type (docs/lang.md 2). The
+  **full form** writes every reference to a definition as `@` and its
+  full name, `@scene.put`, and is what the graph stores and hashes. Import expands block-local aliases and
   drops their directives. A missing member under a known alias keeps its
   absolute path, so exporting and reimporting a draft preserves that name.
   Short renderings derive their directives from repeated references in the
@@ -432,7 +433,7 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 3.75 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 188 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
+  | a tree's text, as full forms | 4.5 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 198 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -1064,7 +1065,7 @@ sequenceDiagram
 - **Good** is declared from outside: `garden activate` waits for the
   gateway's pong after the restart, sees that the instance came up from
   current, and tells init, which copies current to good and zeroes the
-  attempts. Init has no timer, so "no fault for a time" is not
+  attempts. Init keeps no timer, so "no fault for a time" is not
   something it can observe; a root that boots and then hangs is not
   counted as failed until someone boots again. When the instance came
   up from good instead, the activation failed and `garden` says so.
@@ -1466,11 +1467,11 @@ Open:
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.
-- Where the unit's 3.75 MiB, counted over full forms (section 4), meets
-  a tree. The full forms of `src/` are 17 per cent longer than its files:
-  2,508,702 bytes for 2,146,460 on 2026-12-04, 64 per cent of the unit,
-  in 623,446 tokens of `LEX_TOKENS_MAX`'s 983,040. At that rate a tree
-  of files past about 3.2 MiB does not fit.
+- Where the unit's 4.5 MiB, counted over full forms (section 4), meets
+  a tree. The full forms of `src/` are 19 per cent longer than its files:
+  3,886,645 bytes for 3,253,638 on 2026-12-09, 82 per cent of the unit,
+  in 940,636 tokens of `LEX_TOKENS_MAX`'s 1,179,648. At that rate a tree
+  of files past about 3.8 MiB does not fit.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).
@@ -1595,8 +1596,8 @@ Each of these is open to being overruled:
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
-    by the build service's transport.
+    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+    less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

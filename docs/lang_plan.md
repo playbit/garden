@@ -93,5 +93,5 @@ A self-hosted compiler, a rewrite of `sv` in G and the Pi are separate
 project decisions. The existing source cell embeds the C front end, and
 Garden already runs cells as isolated EL0 processes. [Project milestones](project.md#6-milestones-after-m0)
 
-Other deferred language work includes read-only references, explicit
-`move` on send and timers. The compiler rejects `sleep` with `E035`.
+Other deferred language work includes read-only references and explicit
+`move` on send.

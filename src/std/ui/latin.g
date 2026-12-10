@@ -233,7 +233,7 @@ fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
   for j in 0..s.len + 1 {
     if j == s.len || s[j] == 10 then {
-      if j == start then rect Box { h = LINE } else { line s[start..j] ink limit coord }
+      if j == start then rect { h = LINE } else { line s[start..j] ink limit coord }
       start = j + 1
     }
   }
@@ -643,8 +643,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   if multi then {
     if edit.ed.moved then rowto (edit.headrow ())
     let high = LINE
-    list 1 Box { w = FILL, h = FILL } edit.ed.rows high { r =>
-      box Box { } { rowline t r color hint hintcolor coord shown }
+    list 1 { w = FILL, h = FILL } edit.ed.rows high { r =>
+      box { } { rowline t r color hint hintcolor coord shown }
     }
   } else rowline t 0 color hint hintcolor coord shown
   edit.unbind f

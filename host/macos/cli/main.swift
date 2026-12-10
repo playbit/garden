@@ -5,7 +5,7 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
-//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [store=<GiB>] [name=value]... [<binary>...]
+//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]
@@ -138,8 +138,7 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; service=0 leaves out
 // the agent service that vzrun otherwise starts beside the instance
-// (agent.swift); store=<GiB> sizes the store image this boot makes, 16 GiB
-// without it, and is refused for an image of another size; every other name=value
+// (agent.swift); every other name=value
 // word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
 // the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
@@ -159,10 +158,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
-            if a.hasPrefix("store=") {
-                guard let gib = Int(a.dropFirst("store=".count)), gib >= 1, gib <= 65536 else { throw Failure("\(a): store=<GiB>, 1 to 65536") }
-                spec.storeGiB = gib
-            } else if a.hasPrefix("display=") {
+            // sv's own store= names its device, which the boot gives it: a
+            // store=<GiB> from before the store grew would reach sv as a path.
+            if a.hasPrefix("store=") { throw Failure("\(a): garden boot has no store=; the store's volume grows as it fills (docs/store.md)") }
+            if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
             } else if a.contains("=") {
                 spec.options.append(a)
@@ -178,7 +177,7 @@ func bootCommand(_ instance: Instance) throws {
     let spec = try bootSpec(rest)
     let r = try boot(instance, spec) { failureExitStatus = 1 }
     close(r.connection.fd)
-    if let path = r.created { say("garden: created \(path) (sparse, \(spec.storeGiB ?? 16) GiB)") }
+    if let path = r.created { say("garden: created \(path) (sparse, 1 TiB)") }
     say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
     showConsole(instance, lines)
 }
@@ -215,8 +214,8 @@ func inputCommand(_ instance: Instance) throws {
 // words, or nothing: a client of the compositor, a development start
 // (docs/lang.md 3, "A type that changed"), and the share of memory of the
 // cell's slot, for it and the cells spawned under it, their RAM, their
-// Memory objects and their capability tables together, where the default
-// is an eighth of the machine (cell/sys.h, struct sys_cell_spawn).
+// Memory objects and their capability tables together, where init gives
+// one that names none a half of the machine (apps/init.c, START_SHARE_PART).
 func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, vault: Bool, ramMiB: UInt32) {
     var client = false
     var discard = false

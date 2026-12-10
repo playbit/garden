@@ -1,8 +1,8 @@
 -- sys.home.cell: the main area while a cell is selected (docs/home.md
 -- 2): at its left the cell's picture, as wide as the main area leaves,
 -- and at its right edge the inspector card: its toolbar, the cell's
--- state and Show Source, Pause, Resume and Terminate; its id and its
--- label; and its capabilities.
+-- state and Show Source, Pause, Resume and Terminate; its id, its label
+-- and its program's memory; and its capabilities.
 
 -- The card's width, and the ground between it and the picture; the card
 -- the whole main area mw where that has no room for both, the picture
@@ -23,12 +23,12 @@ fn view id int, mw int = {
       visit places[placeat]
     } else choose PageInstances
   }
-  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+  ui.box { row = true, w = ui.FILL, h = ui.FILL } {
     if mw > CARDW + SPACE then {
       picture c
-      ui.rect ui.Box { w = SPACE }
-    } else ui.rect ui.Box { w = ui.FILL }
-    ui.box ui.Box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
+      ui.rect { w = SPACE }
+    } else ui.rect { w = ui.FILL }
+    ui.box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
       if c < 0 then gone id else card c
     }
   }
@@ -43,16 +43,16 @@ fn view id int, mw int = {
 fn picture c int = {
   use std.ui
   if c < 0 then {
-    ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
+    ui.rect { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
     return
   }
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
-    ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
+    ui.show (u32 cell.id) paused { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
     if !paused then showing = cell.id
   } else {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
+    ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
       var t = look.words "The picture of "
       data.add (ref t) cell.label
       ui.text t (if paused then look.GREY else look.WHITE)
@@ -63,7 +63,7 @@ fn picture c int = {
 -- A white card in the picture's place with s centred in it, dim.
 fn placeholder s str = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND } {
+  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND } {
     ui.text s look.GREY
   }
 }
@@ -79,7 +79,7 @@ global showing int = -1
 
 -- The card of a cell that is no row: it ended, or was stopped.
 fn gone id int = {
-  std.ui.rect std.ui.Box { h = 24 }
+  std.ui.rect { h = 24 }
   let t = look.num2 id " is not running."
   var line = look.words "Cell "
   data.add (ref line) t
@@ -87,23 +87,68 @@ fn gone id int = {
 }
 
 -- Cell c's card: its toolbar and a rule; what refused the last action on
--- it; its id and label; a rule, its capabilities.
+-- it; its id, label and memory; a rule, its capabilities.
 fn card c int = {
   use std.ui
   let cell = data.cells[c]
   toolbar c
   divider ()
   if data.noted == cell.id && data.cellnote.len > 0 then {
-    ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.GREY }
+    ui.box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.GREY }
     divider ()
   }
-  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 12 } {
+  ui.box { w = ui.FILL, padx = 16, pady = 12 } {
     look.kv "CID" (look.num "" cell.id) KEYW look.GREY
     look.kv "Source" cell.label KEYW look.GREY
+    memory c
   }
   divider ()
   capabilities ()
 }
+
+-- The memory cell c's program holds and the most it may, in MiB, and a
+-- bar under them, its whole the limit and its filled part what is held:
+-- every kind a share of memory counts (cell/sys.h, struct
+-- sys_inspect_cell), not pages alone. A cell spawned under another is
+-- charged to that one's share, which it shows and names: the bar is the
+-- program's, not the cell's.
+fn memory c int = {
+  let cell = data.cells[c]
+  var t = mib cell.held
+  data.add (ref t) " of "
+  data.add (ref t) (mib cell.limit)
+  data.add (ref t) " MiB held"
+  if cell.share != cell.id then data.add (ref t) (look.num " by CID " cell.share)
+  look.kv "Memory" t KEYW look.GREY
+  std.ui.rect { h = 4 }
+  bar cell.held cell.limit
+}
+
+-- v bytes in MiB, to a tenth, without a tenth of 0.
+fn mib v int -> buffer 64 byte = {
+  let tenths = v * 10 / 1048576
+  var t = look.num "" (tenths / 10)
+  if tenths % 10 != 0 then {
+    data.add (ref t) "."
+    push t (digit (tenths % 10))
+  }
+  t
+}
+
+-- A bar as wide as it is given, BARH high: limit its whole and held its
+-- filled part, in thousandths, one at the least while anything is held.
+fn bar held int, limit int = {
+  use std.ui
+  var part = if limit > 0 then held * 1000 / limit else 0
+  if part > 1000 then part = 1000
+  if held > 0 && part == 0 then part = 1
+  ui.box { row = true, w = ui.FILL, h = BARH, color = look.RULE, radius = BARH / 2 } {
+    if part > 0 then ui.rect { w = ui.fill part, h = BARH, color = look.BLACK, radius = BARH / 2 }
+    if part < 1000 then ui.rect { w = ui.fill (1000 - part), h = BARH }
+  }
+}
+
+const BARH int = 6
 
 -- ---- The toolbar ----
 
@@ -125,12 +170,12 @@ fn toolbar c int = {
   let paused = cell.state == data.Paused
   let busy = data.acting == cell.id
   var over = 0
-  ui.box ui.Box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
-    ui.rect ui.Box { w = 4 }
-    ui.box ui.Box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) } {
+  ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
+    ui.rect { w = 4 }
+    ui.box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) } {
       ui.text (state cell.state busy) look.BLACK
     }
-    ui.box ui.Box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
+    ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
     if paused && !cell.role && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
     if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
     if !cell.role && cell.state != data.Stopped then {
@@ -171,7 +216,7 @@ fn tipname k int -> str = match k {
 -- the name the card shows of the button it is on. True when clicked.
 fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
+  let p = ui.press k { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
     if q.hovered then {
       ui.paint look.PATH
       over = k
@@ -184,7 +229,7 @@ fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
 -- Where a value starts on a line of the card.
 const KEYW int = 76
 
-fn divider = std.ui.rect std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+fn divider = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
 
 -- The node of cell c's program selected, at the thread its label's where
 -- is when it is one: main, stable, a thread by its name, its ref or its
@@ -204,10 +249,9 @@ fn showsource c int = {
 
 -- The capabilities, a row each: the handle, the kind and the rights.
 fn capabilities = {
-  use std.ui
-  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 12 } {
+  std.ui.box { w = std.ui.FILL, padx = 16, pady = 12 } {
     look.title "Capabilities" (-1)
-    ui.rect ui.Box { h = 4 }
+    std.ui.rect { h = 4 }
     tablerow "Handle" "Kind" "Rights" look.GREY
     for k in 0..data.ncaps {
       let cap = data.caps[k]
@@ -218,9 +262,9 @@ fn capabilities = {
 
 fn tablerow a str, b str, r str, color u64 = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center } {
-    ui.box ui.Box { w = 97 } { ui.cut a color ui.Start }
-    ui.box ui.Box { w = 120 } { ui.cut b color ui.Start }
-    ui.box ui.Box { w = ui.FILL } { ui.cut r color ui.Start }
+  ui.box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center } {
+    ui.box { w = 97 } { ui.cut a color ui.Start }
+    ui.box { w = 120 } { ui.cut b color ui.Start }
+    ui.box { w = ui.FILL } { ui.cut r color ui.Start }
   }
 }
