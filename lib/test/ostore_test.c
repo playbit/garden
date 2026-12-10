@@ -2330,6 +2330,7 @@ static void growth_cut_twice(void) {
         }
         check(1 - st.letter == first, "the letter the growth's flush writes first");
         op_expand();
+        phase = "growth cut twice";
         journal_reset();
         uint64_t g = ostore_flush_begin(&st);
         ostore_flush_write(&st);
@@ -2353,7 +2354,11 @@ static void growth_cut_twice(void) {
         memcpy(dmain.mem + (st.pages - 1 - first) * PAGE, j_old + (uint64_t)(j_n - 1) * PAGE, PAGE);
         journal_reset();
         reports_allowed = 1;
+        reports_n = 0;
         check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens with a torn front");
+        check(
+            reports_n == 1 && report_place[0] == 1 - first,
+            "the torn front reported, and nothing else");
         check(
             st.pages == 2 * SMALL_PAGES && st.flushed == g,
             "the grown volume at the growth's generation");
