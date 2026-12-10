@@ -117,7 +117,12 @@ fn answer g ref std.gateway.Gateway -> int = {
   return 0
 }
 
-fn outcome r int, done str -> str = if r == 0 then done else if r == 1 then "so already" else if r == std.gateway.ROLE then "refused: a role of the root" else "refused"
+fn outcome r int, done str -> str = match r {
+  0 => done
+  1 => "so already"
+  std.gateway.ROLE => "refused: a role of the root"
+  _ => "refused"
+}
 
 -- A source operation's answer: its output and diagnostics printed after
 -- what, until its DONE, whose status is 0.
