@@ -8,7 +8,7 @@ global receipts int
 
 fn key i int -> std.fs.Digest = {
   var bytes = arr 16 byte
-  store bytes 0 (load u64 "GRDNLOC1" 0)
+  store bytes 0 (load u64 "GRDNGET1" 0)
   store bytes 8 i
   sha256 bytes
 }
@@ -34,7 +34,7 @@ fn restore -> blobs.Status = {
     if n <= 40 || n > bytes.len || recordread k 0 bytes[0..n] != n then return blobs.Integrity
     var entry = Origin { id = try decode std.fs.Digest bytes[8..40] }
     for b in bytes[40..n] { push entry.base b }
-    if blobs.same bytes[0..8] "GRDNLOC1" then push origins entry else if blobs.same bytes[0..8] "GRDNURL1" then {
+    if blobs.same bytes[0..8] "GRDNGET1" then push origins entry else if blobs.same bytes[0..8] "GRDNURL1" then {
       let i = find entry.id
       if i < 0 then return blobs.Integrity
       origins[i].base = entry.base
@@ -50,7 +50,7 @@ fn remember id std.fs.Digest, base str -> blobs.Status = {
   let i = find id
   if i >= 0 && blobs.same origins[i].base base then return blobs.Ok
   var bytes = arr 1064 byte
-  store bytes 0 (if i < 0 then load u64 "GRDNLOC1" 0 else load u64 "GRDNURL1" 0)
+  store bytes 0 (if i < 0 then load u64 "GRDNGET1" 0 else load u64 "GRDNURL1" 0)
   store bytes 8 id
   var entry = Origin { id = id }
   for j in 0..base.len {

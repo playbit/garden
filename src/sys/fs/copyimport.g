@@ -125,11 +125,11 @@ fn proposal rows slice copies.Row, stamp std.fs.Token, first int, parent int, re
 
 fn keep info ref std.fs.FileInfo, input str, wire str -> std.fs.Status = {
   let body = wire[privateblob.DESCRIPTOR..wire.len]
-  var carrier = privateblob.carrier (sha256 body) body.len
+  var carrier = transfer.carrier (sha256 body) body.len
   let stored = transfer.retain body carrier true
   if stored != blobs.Ok then return status stored
   let desc = wire[0..privateblob.DESCRIPTOR]
-  carrier = privateblob.carrier (sha256 desc) desc.len
+  carrier = transfer.carrier (sha256 desc) desc.len
   let metadata = transfer.retain desc carrier true
   if metadata != blobs.Ok then return status metadata
   copytransfer.retain info input

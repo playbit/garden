@@ -46,7 +46,8 @@ _Static_assert(
 /* src/std/fs.g. WRITE takes a piece of a put and PUT seals it into a public
  * blob, EXPORT uploads one the instance has, FETCH gets one from the
  * provider, MAP copies a range of one and GRANT answers with the Space it
- * is in. */
+ * is in. RANGE takes a trusted range ID, offset and count. EXPORT_RANGE
+ * takes a local public Blob ID and returns the retained range ID in blob. */
 enum {
     FSHARE_EXPORT = 35,
     FSHARE_FETCH = 36,
@@ -54,7 +55,9 @@ enum {
     FSHARE_PUT = 38,
     FSHARE_GRANT = 39,
     FSHARE_WRITE = 40,
-    FSHARE_HOLDS = 41
+    FSHARE_HOLDS = 41,
+    FSHARE_RANGE = 42,
+    FSHARE_EXPORT_RANGE = 43
 };
 /* std.fs.WINDOW: the most bytes one MAP of a range copies. */
 #define FS_WINDOW (UINT32_C(2) << 20)

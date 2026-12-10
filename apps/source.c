@@ -1740,6 +1740,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("unexpected source asset grant");
             refresh_holds = 1;
             asset_session = (int64_t)e->caps[0];
+            cell_msg_recv(asset_session, 1);
             asset_updates = (int64_t)e->caps[1];
             cell_msg_recv(asset_updates, 1);
             cell_event_done();

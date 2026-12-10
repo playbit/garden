@@ -1,6 +1,6 @@
 # 2026-12-08, scopes: what a group's opacity and its rounded clip cost
 
-Step 6 of [the UI system](../ui_plan.md): a group's opacity is over
+Step 6 of [the UI system](../scene.md): a group's opacity is over
 what is in it as one picture, and a group that clips cuts at its round
 corners ([the protocol](../m4.md), "Scopes"). Before is Garden
 `406a49f1`, [menus and shadows](ui-menus.md). After is this change.

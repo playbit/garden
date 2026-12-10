@@ -1,8 +1,9 @@
 # 2026-12-06, the UI system's baselines: `tests/scenebench` and Home's first frame, on the Mac and in a browser tab
 
 What the scene protocol, the compositor and the kit cost before
-[the UI system](../ui_plan.md) changes them: step 0 of that plan. Every
-later step that touches the compositor's turn is measured against these.
+[the UI system](../scene.md) changes them: step 0 of the plan it was
+built by. Every later step that touches the compositor's turn is
+measured against these.
 
 Garden `c9f17577`. Nothing in this change is built into Garden. Two
 probes, each a few lines, were built aside and are given below.
@@ -162,11 +163,13 @@ is 2.6 MiB of them.
   screen is told the display sleeps. It needs a minute with the screen
   unlocked and nobody at the keyboard. The draw-alone column is the
   nearest thing taken: the same code as a window's turn, less the
-  surface's two calls.
+  surface's two calls. Taken on December 10:
+  [in a window](ui-baseline-quiet.md#testsscenebench-in-a-window).
 - **A quiet machine.** The plan asks for one. The load is beside each
   series. The draw-alone figures and the tab's instruction counts move
   little with it. The stock offscreen figures and every wall-clock
-  figure of the tab do.
+  figure of the tab do. Taken on December 10, with the tree after the
+  plan beside this one: [the quiet sitting](ui-baseline-quiet.md).
 - Glass time, input latency, the Raspberry Pi, a visible browser.
 
 Seen in passing: with Home on its line the page measured the screen's

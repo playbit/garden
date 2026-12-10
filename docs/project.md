@@ -159,7 +159,8 @@ flowchart TB
 - **Scene graph**: clients publish retained nodes and resources to the display
   owner. Home and the standalone compositor render these trees through
   WebGPU and expose their geometry to the inspector. A surface client can
-  also draw directly to the window. [Scene protocol](m4.md) · [WebGPU](m7.md)
+  also draw directly to the window. [Scene protocol](m4.md) · [WebGPU](m7.md) ·
+  [The scene](scene.md)
 
 - **Inspector**: a capability that lets AI tools read the capability graph,
   memory objects, and the scene tree as one uniform tree of typed records with
@@ -186,8 +187,8 @@ flowchart TB
    acknowledges confinement before `sv` grants application memory, and
    closes its copy of the listener once `sv` answers. A cell
    can execute arbitrary native instructions with its EL0 permissions.
-5. **Scene graph, not pixels.** See vocabulary. A proposed surface
-   node would let an app embed a texture it renders. [Surface nodes](m7.md#11-after-m7)
+5. **Scene graph, not pixels.** See vocabulary. A canvas shows a
+   texture its app renders. [Shared textures](m7.md#6-vzruns-side)
 6. **WebGPU, by Dawn, remoted over its wire.** WebGPU was designed to be
    remoted across a privilege boundary (Chrome encodes in the renderer,
    executes in the GPU process over `dawn_wire`), which is exactly cell to

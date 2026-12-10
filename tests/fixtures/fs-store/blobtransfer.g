@@ -43,6 +43,21 @@ fn retry dest wchan sys.fs.transfer.Open, p ref sys.ap.Profile, worker wchan blo
   } else print "upload remains pending\n"
 }
 
+type RangePeer = rec owner opt cell, switcher opt task int
+
+-- Complete the first PUT, confirm the fixture's second account through the
+-- vault, then serve the remaining requests on the newly selected connection.
+fn switchpublisher writes rchan sys.fs.transfer.Open, next sys.ap.Enrollment, keeper std.vault.Link, service std.quic.Service -> int = {
+  use sys.ap
+  var first = try recv writes
+  var initial = ap.active
+  assert first.upload && ap.uploadstream initial first
+  let switched = ap.provision keeper next true
+  assert switched.changed && switched.status == std.vault.Ok && std.ap.equal ap.active.account next.account && !std.ap.equal initial.account next.account
+  print "range publisher switched accounts after the first PUT\n"
+  ap.blobstreams service writes
+}
+
 fn main = {
   use sys.fs sys.fs.uploads sys.ap std.vault
   let _, input = endpoint ap.Boot
@@ -80,9 +95,17 @@ fn main = {
   let dest, requests2 = channel fs.transfer.Open
   let _ = spawn coro ap.blobstreams std.quic.Service { clone q.out } requests2
   retry (clone dest) p (clone worker) blobworker.UPLOAD
+  let ranges, rangejobs = channel rangeworker.Request
+  var rangepeer = RangePeer { }
+  var rangestarted = false
+  var replacement = ap.Enrollment { }
   for envelope in port {
     use sys.fs.blobs
     if envelope.len == 0 then continue
+    if envelope[0] != 255 then {
+      if let selected = ap.profile envelope replacement then assert ap.sameendpoint selected else panic "invalid replacement profile"
+      continue
+    }
     assert envelope.len > 1 && envelope[0] == 255
     let record = envelope[1..envelope.len]
     if record.len == 265 && record[0] == 7 then {
@@ -92,6 +115,24 @@ fn main = {
       for i in 0..256 { model.header[i] = record[9 + i] }
       try send worker model
       assert try recv reply == blobs.Ok
+      continue
+    }
+    if record.len == 52 && record[0] == 14 then {
+      if !rangestarted then {
+        rangepeer.owner = Some (try spawn prog rangeworker.main "range-archive" (clone rangejobs))
+        rangestarted = true
+      }
+      let reply, answer = channel bool
+      var job = rangeworker.Request { fsop = int record[1], sequence = record[2], offset = load int record 4, length = load int record 12, id = try decode std.fs.Digest record[20..52], reply = reply }
+      if replacement.slot != 0 then {
+        assert int record[1] == std.fs.SHARE_EXPORT_RANGE && record[3] != 0
+        let writes, opens = channel fs.transfer.Open
+        rangepeer.switcher = Some (spawn coro switchpublisher opens replacement (vault.share v) (std.quic.Service { clone q.out }))
+        replacement = ap.Enrollment { }
+        job.objects = Some writes
+      } else if record[3] != 0 then job.objects = Some (clone dest)
+      try send ranges job
+      assert try recv answer
       continue
     }
     assert record.len == 33

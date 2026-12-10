@@ -86,7 +86,7 @@ fn publish provider ref sys.fs.shared.Provider -> sys.fs.blobs.Status = {
     let result = fs.privateblob.upload d id provider
     if result != fs.blobs.Ok then return result
   }
-  var outer = fs.privateblob.carrier id fs.privateblob.DESCRIPTOR
+  var outer = sys.fs.transfer.carrier id fs.privateblob.DESCRIPTOR
   var encrypted = arr fs.privateblob.DESCRIPTOR byte
   assert fs.blobs.read outer 0 encrypted == fs.blobs.Ok
   let ok, rev = fs.privateblob.parse d encrypted

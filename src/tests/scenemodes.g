@@ -1,5 +1,5 @@
 -- tests.scenemodes: one scene, for the three ways a scene runs
--- (docs/ui_plan.md 3.1): its records, which tests.scenemodes.central
+-- (docs/scene.md 3.1): its records, which tests.scenemodes.central
 -- sends to the compositor, tests.scenemodes.worker to a display owner in
 -- a cell it spawned, and tests.scenemodes.inprogram puts into the store
 -- by a call. python3 tests/scene-modes.py boots each and says whether

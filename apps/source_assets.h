@@ -18,6 +18,8 @@ static void retire_asset_session(void) {
         if (cell_cap_drop(asset_session) < 0)
             fail("drop source asset session");
         asset_session = 0;
+        refresh_holds = 1;
+        refresh_at = 0;
     }
 }
 /* Only init can deliver a replacement session on this private channel:
@@ -27,6 +29,7 @@ static int asset_event(const struct sys_event* e) {
         if (e->kind == SYS_EVENT_MESSAGE && !e->size && e->ncaps == 1) {
             retire_asset_session();
             asset_session = (int64_t)e->caps[0];
+            cell_msg_recv(asset_session, 1);
             asset_renew_at = 0;
             refresh_holds = 1;
             refresh_at = 0;
@@ -126,7 +129,9 @@ static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until)
                 for (uint32_t j = 0; j < e->ncaps; j++)
                     cell_cap_drop((int64_t)e->caps[j]);
             cell_event_remove(i);
-            if (!valid)
+            if (valid)
+                cell_msg_recv(asset_session, 1); /* observe CLOSED even while Source is idle */
+            else
                 retire_asset_session();
             return valid;
         }
@@ -140,7 +145,6 @@ static int fs_exchange(
     struct fs_message* q, struct fs_result* result, int64_t* memory, int64_t* gift) {
     if (!asset_session)
         return 0;
-    cell_msg_recv(asset_session, 1);
     uint64_t until = fs_wait_until();
     int64_t  sent;
     do {

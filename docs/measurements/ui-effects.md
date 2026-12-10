@@ -1,9 +1,9 @@
 # 2026-12-09, effects: what a shimmer costs
 
-Step 8 of [the UI system](../ui_plan.md): an effect is a paint of a
+Step 8 of [the UI system](../scene.md): an effect is a paint of a
 fixed catalog, which the compositor draws as a function of the pixel,
 four numbers, a seed and the display's tick
-([the plan](../ui_plan.md), 3.7). The catalog has one entry, a shimmer.
+([the design](../scene.md), 3.7). The catalog has one entry, a shimmer.
 Before is Garden `b08e6f22`, [the canvas](ui-canvas.md). After is this
 change. The same compiler built both.
 

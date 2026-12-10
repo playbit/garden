@@ -340,6 +340,15 @@ same base. Check its exact length and hash before sealing with the original
 timestamps. A client that already knows the payload digest can fetch it
 directly. The object namespace contains only complete, verified bytes.
 
+For a public range export the publisher divides the payload into 2 MiB
+chunks. It publishes the chunks, the ordered manifest, then the v2
+descriptor, waiting for RETAINED on each PUT. Each PUT carries an ordinary
+zero-time v1 descriptor for the object being uploaded. The raw object's
+digest addresses its bytes at the same anonymous GET endpoint. The publisher
+returns the digest of the raw v2 descriptor as the range ID. Readers obtain
+this ID from their caller and authenticate each link before reading bytes.
+[Range descriptor and manifest](../docs/store.md#public-range-descriptor-v2)
+
 **Durable publication.** Resume a matching PUT from its reported OFFSET.
 A retry may start at a smaller offset, including zero. A bucket-backed AP
 hashes the incoming bytes as it uploads each private multipart part. After
@@ -349,7 +358,8 @@ AP checks the whole SHA-256, including the saved prefix, and the length.
 A disk-backed AP can rehash its private staging file at COMMIT. Publish the payload
 before the descriptor. Confirm both are available through the configured
 base before replying RETAINED. A retry after a lost receipt returns the same
-ID.
+ID. RETAINED carries no read URL. A guest records a reacquisition origin
+only after verifying the descriptor and payload there.
 The descriptor has a 64-bit payload length. A provider can return FULL when
 storage is exhausted or BUSY when competing work prevents admission. If the
 connection closes before RETAINED, a later PUT can reuse the provider's

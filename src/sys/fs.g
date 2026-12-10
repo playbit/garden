@@ -845,7 +845,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       continue
     }
     if source then {
-      if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else if request.op == fs.SHARE_MAP || request.op == fs.SHARE_GRANT then reply = shared.read request else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_WRITE then reply = shared.call provider request else reply.status = fs.Denied
+      if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {

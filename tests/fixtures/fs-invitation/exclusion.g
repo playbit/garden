@@ -29,14 +29,14 @@ fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample 
     let body = signed[fs.membership.STATEMENT + fs.membership.SIG..signed.len]
     if load u64 signed 0 != fs.membership.statementmagic 0 || load int body 0 != 1 then continue
     let id = try decode std.fs.Digest body[8..40]
-    var desc = privateblob.carrier id privateblob.DESCRIPTOR
+    var desc = sys.fs.transfer.carrier id privateblob.DESCRIPTOR
     assert fs.blobs.read desc 0 sample.descriptor == fs.blobs.Ok
     assert fs.blobs.same (sha256 sample.descriptor) id
     let checked, revision = privateblob.parse domain sample.descriptor
     assert checked == fs.blobs.Ok
     if !fs.blobs.same revision.inner[32..64] (sha256 (plain ())) then continue
     sample.inner = revision.inner
-    var payload = privateblob.carrier revision.payload sample.payload.len
+    var payload = sys.fs.transfer.carrier revision.payload sample.payload.len
     assert fs.blobs.read payload 0 sample.payload == fs.blobs.Ok
     assert fs.blobs.same (sha256 sample.payload) revision.payload && payloadopens domain sample
     return true

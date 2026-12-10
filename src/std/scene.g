@@ -145,7 +145,7 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | NodeList#5
+type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | NodeList#5 | NodeTexture#6
 type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. A Box is a rectangle with four corner
@@ -351,6 +351,39 @@ fn trylist ring view byte, id u32, draws str -> bool = {
   store ring (RING_HEADER + pos + 16) List { id, u32 draws.len }
   for k in 0..draws.len { ring[RING_HEADER + pos + 16 + LIST_BYTES + k] = draws[k] }
   publish ring pos body
+  true
+}
+
+-- A client's canvases that show a texture at once, the bytes of their
+-- pixels in all at 8 a pixel, and a side of one at most (cell/scene.h,
+-- SCENE_TEXTURES_MAX, SCENE_TEXTURE_SIZE_MAX, SCENE_IMAGE_SIDE_MAX).
+const TEXTURES int = 4
+
+const TEXTURE_SIZE_MAX int = 67108864
+const TEXTURE_SIDE_MAX u32 = 8192
+
+-- cell/scene.h, struct scene_texture: canvas id shows the texture the
+-- client shares under the handle texture, gen, of w by h pixels.
+type CanvasTexture = rec
+  id u32,
+  texture u32,
+  gen u32,
+  w u32,
+  h u32
+
+const TEXTURE_BYTES int = 20
+
+-- A record that gives canvas id the texture s to show, one the program
+-- made with a GPU stream of its own and shares
+-- (std.wgpu.shared.make), in place of the one it had; false, and
+-- nothing written, when the ring has no room, as tryput.
+fn trytexture ring view byte, s CanvasTexture -> bool = {
+  let pos = reserve ring TEXTURE_BYTES
+  if pos < 0 then return false
+  seq = seq + 1
+  store ring (RING_HEADER + pos) Record { 48, NodeTexture, seq }
+  store ring (RING_HEADER + pos + 16) s
+  publish ring pos TEXTURE_BYTES
   true
 }
 

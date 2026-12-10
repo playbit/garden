@@ -1,4 +1,4 @@
--- tests.uicanvas: the kit's canvas (std.ui.canvas, docs/ui_plan.md 3.6)
+-- tests.uicanvas: the kit's canvas (std.ui.canvas, docs/scene.md 3.6)
 -- with no compositor: each description's records and display lists
 -- go into scene 0 of std.scene.store, the compositor's own, which
 -- must take them.

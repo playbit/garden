@@ -1,4 +1,4 @@
--- std.fx: the catalog of effects (docs/ui_plan.md 3.7). An effect is a
+-- std.fx: the catalog of effects (docs/scene.md 3.7). An effect is a
 -- paint: a node names one by its number, with four numbers and a seed
 -- (cell/scene.h, SCENE_PAINT_EFFECT), and its shape is filled with what
 -- the entry makes of the node's color. An entry is a fragment stage,

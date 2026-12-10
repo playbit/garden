@@ -786,15 +786,32 @@ its extents. File bodies, private ciphertext and replay data keep their
 original records and owners.
 
 A separate immutable origin directory starts at ordinal zero. The record
-key is SHA-256 of `GRDNLOC1` and the unsigned little-endian 64-bit ordinal.
+key is SHA-256 of `GRDNGET1` and the unsigned little-endian 64-bit ordinal.
 The value contains that eight-byte tag, the 32-byte Blob ID and 1–1,024
 bytes of HTTPS read base. A contiguous prefix records evidence from the
-authenticated upload acknowledgment or from verifying both objects at
+verification of the descriptor and payload at
 the same retained read origin. A later verification at another base appends
 a `GRDNURL1` value with the same ID and base layout. Replay updates that
 ID to the latest verified base. Its original ordinal survives retirement,
 origin changes and reboot.
 [Blob constants in G](file_system.md#blob-constants-in-g)
+
+### Public range descriptor v2
+
+The range ID is SHA-256 of a 64-byte descriptor. Bytes 0–7 are ASCII
+`GRDNBLB2`, bytes 8–15 are the unsigned little-endian payload length,
+bytes 16–31 are zero and bytes 32–63 are SHA-256 of the manifest.
+The manifest concatenates the 32-byte SHA-256 digests of successive
+2 MiB chunks, in payload order. The final chunk has exactly the remaining
+bytes. An empty payload has an empty manifest. The current filesystem
+accepts up to 65,536 chunks (128 GiB), bounding its manifest at 2 MiB.
+
+The reader stores each verified object as its exact bytes in a flat
+private record keyed by SHA-256 of ASCII `GRDNRNG2` followed by its
+32-byte object digest. It needs no empty record. One synchronous record
+commit follows the exact-length and digest checks. These records share
+immutable chunks across range IDs. They confer no whole-blob presence,
+public mark, install pin or provider retention receipt.
 
 ### Encrypted retained files (GRDNEBL1)
 

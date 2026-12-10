@@ -1,6 +1,6 @@
 # 2026-12-07, menus: what surfaces cost a frame that shows none, and what a shadow costs
 
-The third part of step 5 of [the UI system](../ui_plan.md): the scene
+The third part of step 5 of [the UI system](../scene.md): the scene
 has surfaces, drawn after every tile and ended by the compositor, and a
 box may carry a blur, its shadow
 ([the protocol](../m4.md), "Surfaces"). Before is Garden `a738c2fb`,

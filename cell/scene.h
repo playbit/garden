@@ -74,6 +74,15 @@
  * which the compositor blurs from a sixteenth of the pixels each way
  * with 113 taps a pass. */
 #define SCENE_BACKDROP_BLUR_MAX 64.0f
+/* A client's canvases that show a texture at once
+ * (SCENE_RECORD_NODE_TEXTURE): the textures a stream draws for another
+ * at once (cell/gpu.h, GPU_SHARES_MAX). And their pixels' bytes in all
+ * at 8 a pixel, 64 MiB, as a client's resources': a picture of 3840 by
+ * 2160, or four of 1920 by 1080. The compositor has a texture of its
+ * own device for each, so seven clients' are 448 MiB there, and for a
+ * frame after a record names a texture anew the one before as well. */
+#define SCENE_TEXTURES_MAX     4
+#define SCENE_TEXTURE_SIZE_MAX SYS_U64(0x4000000)
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -155,7 +164,12 @@
  * no motion and takes no input: the canvas takes the pointer by its
  * rectangle, as a box does, where it says INPUT. A canvas with more
  * than one draw is taken to draw over itself, so one inside a group
- * with an opacity is in that group's picture ("Scopes"). */
+ * with an opacity is in that group's picture ("Scopes").
+ *
+ * Under its list's draws a canvas shows the picture of a texture its
+ * program draws with a GPU device of its own, when a record gave it one
+ * (SCENE_RECORD_NODE_TEXTURE): the whole picture over the whole
+ * rectangle, as the program last presented it, and one draw more. */
 #define SCENE_NODE_CANVAS 8
 struct scene_placement {
     uint32_t id;
@@ -204,7 +218,7 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * dimmed where it was drawn. */
 #define SCENE_PAINT_BACKDROP 3
 
-/* The catalog of effects (docs/ui_plan.md 3.7).
+/* The catalog of effects (docs/scene.md 3.7).
  *
  * Bands of light that go from left to right over the display, a wave,
  * of which a shape shows what falls on it. The shape is filled with
@@ -528,11 +542,12 @@ struct scene_ring {
     uint8_t  pad[48];
 };
 
-#define SCENE_RECORD_NODE_PUT    1 /* a struct scene_node and its text */
-#define SCENE_RECORD_NODE_DELETE 2 /* a uint32_t id: the node and its subtree go */
-#define SCENE_RECORD_PAD         3 /* nothing: fills the ring to its end */
-#define SCENE_RECORD_NODE_STATE  4 /* a struct scene_state: how a node looks in a state */
-#define SCENE_RECORD_NODE_LIST   5 /* a struct scene_list and its draws: what a canvas shows */
+#define SCENE_RECORD_NODE_PUT     1 /* a struct scene_node and its text */
+#define SCENE_RECORD_NODE_DELETE  2 /* a uint32_t id: the node and its subtree go */
+#define SCENE_RECORD_PAD          3 /* nothing: fills the ring to its end */
+#define SCENE_RECORD_NODE_STATE   4 /* a struct scene_state: how a node looks in a state */
+#define SCENE_RECORD_NODE_LIST    5 /* a struct scene_list and its draws: what a canvas shows */
+#define SCENE_RECORD_NODE_TEXTURE 6 /* a struct scene_texture: the texture a canvas shows */
 
 /* States. A node that takes input is hovered while the pointer is on it,
  * and pressed while a button that went down on it is held; while one is
@@ -579,7 +594,7 @@ struct scene_state {    /* 40 bytes */
 };
 
 /* Display lists. A list is draws alone, in order: what a node is without
- * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
+ * an id, a parent, an order and a motion (docs/scene.md 3.2). Each is
  * a struct scene_node and the text_size bytes after it, the two padded
  * to 16, so a draw is at a multiple of 16 from the list's start. A draw
  * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a
@@ -604,6 +619,39 @@ struct scene_state {    /* 40 bytes */
 struct scene_list { /* 8 bytes, then size bytes of draws */
     uint32_t id;    /* the node, which is there and a CANVAS */
     uint32_t size;  /* the draws' bytes: 0..SCENE_LIST_MAX, a whole number of draws */
+};
+
+/* A canvas's texture. The client has a GPU stream of its own
+ * (SCENE_MSG_GPU) and with it a texture that it shares (cell/gpu.h,
+ * GPU_SHARE, from 0) and presents when its picture is drawn
+ * (GPU_PRESENT). The record names that texture by the handle the client
+ * reserved for it and says its size, and the compositor makes a texture
+ * of its own device that shows it, which the host passes each presented
+ * picture to. A picture's colors are as the compositor's own: linear
+ * extended Display P3, multiplied by their alpha. The canvas shows no
+ * picture until one is presented after the record, or was before it.
+ * The node keeps its texture as it keeps its list, through a put that
+ * moves or sizes it, and loses it at its delete, at a put as another
+ * kind, and at the next such record, which may name the same texture
+ * again. A frame is drawn for each picture that comes, whether or not
+ * the client presents its scene, and tells a client that asked
+ * (SCENE_MSG_NEXT).
+ *
+ * The compositor takes the client's word for the handle and the size:
+ * a handle that is no shared texture of the client's stream, or of
+ * another size, shows nothing and is not refused, since only the host
+ * knows. A record is refused with ID for no node; KIND for a node that
+ * is no canvas; RESOURCE for a client the compositor vouched for no
+ * stream of (a client that was vouched for and given none is not
+ * refused, and shows nothing); NUMBER for a side of 0 or past
+ * SCENE_IMAGE_SIDE_MAX; and FULL for a canvas more than
+ * SCENE_TEXTURES_MAX with a texture, or pixels that take the client's
+ * past SCENE_TEXTURE_SIZE_MAX, the canvas keeping what it had. */
+struct scene_texture {   /* 20 bytes */
+    uint32_t id;         /* the node, which is there and a CANVAS */
+    uint32_t texture_id; /* the handle of the client's shared texture */
+    uint32_t texture_generation;
+    uint32_t w, h; /* its size in pixels, neither 0 */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -820,13 +868,14 @@ struct scene_msg_refused {
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send or has let go, or of the */
-                                /* wrong kind                                              */
+                                /* wrong kind; a texture of a client with no GPU stream    */
 #define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
                               /* or, for a list, SCENE_LIST_MAX and a whole number of draws    */
 #define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
                               /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
-                              /* client's past SCENE_LISTS_SIZE */
+                              /* client's past SCENE_LISTS_SIZE; a texture more than         */
+                              /* SCENE_TEXTURES_MAX or past SCENE_TEXTURE_SIZE_MAX           */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
                               /* run's em, weight or a glyph of it is not the font's; an    */
                               /* EFFECT paint's effect is not of the catalog, its source is */
@@ -835,7 +884,8 @@ struct scene_msg_refused {
                               /* cell, or of a cell another node of the home's shows   */
 #define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
 #define SCENE_REASON_NUMBER 11 /* a position or size that is not finite or is past       */
-                               /* SCENE_UNIT_MAX; a size, radius or width below zero     */
+                               /* SCENE_UNIT_MAX; a size, radius or width below zero; a  */
+                               /* texture's side of 0 or past SCENE_IMAGE_SIDE_MAX       */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 
@@ -891,6 +941,7 @@ _Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is a
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");
+_Static_assert(sizeof(struct scene_texture) == 20, "a canvas's texture is 20 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(

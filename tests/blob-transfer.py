@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager, ExitStack
 import hashlib
 import json
+import mmap
 import os
 import re
 import shutil
@@ -94,7 +95,7 @@ def profiles(private, dual=False, pq_server=False):
         else:
             for suffix in ("id", "seed"):
                 (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
-    for guest in ("reader", "signed-out"):
+    for guest in ("reader", "signed-out", "wrong-length"):
         (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
     openssl = os.environ.get("OPENSSL", "openssl")
     key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
@@ -229,6 +230,166 @@ def cache_fixture(seed):
     return hashlib.sha256(descriptor).digest(), digest
 
 
+def range_acceptance(private, host, publication, garden):
+    export, fetch, local_map, grant, read, export_range = 35, 36, 37, 39, 42, 43
+    chunk = 2 << 20
+    parts = []
+    for i, n in enumerate([chunk, chunk, chunk, chunk, 97]):
+        cycle = bytes((j + 17 * i) % 251 for j in range(251))
+        part = bytearray((cycle * ((n + 250) // 251))[:n])
+        part[:64] = bytes([224 + i]) * 64
+        parts.append(bytes(part))
+    payload = b"".join(parts)
+
+    def digest(data):
+        return hashlib.sha256(data).digest()
+
+    manifest = b"".join(map(digest, parts))
+    descriptor = b"GRDNBLB2" + struct.pack("<Q", len(payload)) + bytes(16) + digest(manifest)
+    range_id = digest(descriptor)
+    empty_descriptor = b"GRDNBLB2" + bytes(24) + digest(b"")
+    empty_id = digest(empty_descriptor)
+
+    def v1(body):
+        return digest(b"GRDNBLB1" + struct.pack("<Q", len(body)) + bytes(16) + digest(body))
+
+    public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+    observed = private / "read-log"
+    sequence = 0
+
+    def request(vm, op, offset=0, length=0, *, identity=range_id, status=0, result=None,
+                online=True, reply_id=None):
+        nonlocal sequence
+        sequence += 1
+        command, expect = vm
+        command(14, bytes([op, sequence, int(online)]) + struct.pack("<qq", offset, length) + identity)
+        count = len(result) if result is not None else 0
+        expected = digest(result) if count else bytes(32) if status else identity
+        if reply_id is not None:
+            expected = reply_id
+        expect(f"range reply {sequence} {status} {count} {expected.hex()}")
+
+    # Every GET of any object is accounted for, including an unexpected
+    # descriptor, whole payload, duplicate chunk or HTTP error body.
+    def traffic(label, want):
+        lines = observed.read_text().splitlines()
+        expected = [f"GET /objects/{blob_key(digest(body))} {len(body)}" for body in want]
+        assert lines == expected, (label, lines, expected)
+        observed.write_text("")
+        indices = [i for body in want for i, part in enumerate(parts) if body == part]
+        total = sum(len(parts[i]) for i in indices)
+        print(f"{label}: payload chunks {indices}, {total} payload bytes, {len(lines)} GETs", flush=True)
+
+    with provider(private, host, "0", publication, []) as (port, _):
+        with garden("switch", port, enroll=True, replace_account=True) as vm:
+            request(vm, export_range, length=len(payload), identity=v1(payload), status=10)
+            vm[1]("range publisher switched accounts after the first PUT")
+            assert {p.name for p in public.iterdir()} == {blob_key(digest(parts[0])), blob_key(v1(parts[0]))}
+            print("retired export refused, only the first chunk and its carrier were published", flush=True)
+        with garden("alice", port, enroll=True) as vm:
+            request(vm, export_range, length=len(payload), identity=v1(payload), reply_id=range_id)
+            request(vm, export_range, identity=v1(b""), reply_id=empty_id)
+        for obj in [*parts, manifest, descriptor, b"", empty_descriptor]:
+            assert (public / blob_key(digest(obj))).read_bytes() == obj
+    observed.touch()
+    # All digests are valid. The descriptor's length implies a 96-byte
+    # final chunk, but the manifest names the publisher's 97-byte tail.
+    short_desc = descriptor[:8] + struct.pack("<Q", len(payload) - 1) + descriptor[16:]
+    short_id = digest(short_desc)
+    (public / blob_key(short_id)).write_bytes(short_desc)
+    with garden("wrong-length", port) as vm:
+        request(vm, read, len(payload)-10, 1, identity=short_id, status=7)
+        traffic("wrong-length final chunk", [short_desc, manifest, parts[-1]])
+    with garden("wrong-length", port) as vm:
+        request(vm, read, len(payload)-10, 1, identity=short_id, status=10, online=False)
+        traffic("wrong-length chunk absent after reboot", [])
+    with garden("reader", port) as vm:
+        # The descriptor must match the supplied ID, then the manifest must
+        # match the digest in that descriptor, before requesting payload.
+        meta = public / blob_key(range_id)
+        meta.write_bytes(descriptor[:32] + bytes(32))
+        request(vm, read, 3, 23, status=7)
+        meta.write_bytes(descriptor)
+        listing = public / blob_key(digest(manifest))
+        listing.write_bytes(manifest[32:] + manifest[:32])
+        request(vm, read, 3, 23, status=7)
+        descriptor_get = f"GET /objects/{blob_key(range_id)} 64"
+        manifest_get = f"GET /objects/{blob_key(digest(manifest))} {len(manifest)}"
+        assert observed.read_text().splitlines() == [descriptor_get, descriptor_get, manifest_get]
+        observed.write_text("")
+        listing.write_bytes(manifest)
+        request(vm, read, len(payload)-19, 19, result=payload[-19:])
+        traffic("repaired metadata on the same disk", [manifest, parts[-1]])
+    # A separate empty disk establishes cold GET counts independently of
+    # the metadata negative tests.
+    observed.write_text("")
+    with garden("signed-out", port) as vm:
+        request(vm, read, 3, 23, result=payload[3:26])
+        request(vm, read, len(payload)-19, 40, result=payload[-19:])
+        traffic("cold start and end", [descriptor, manifest, parts[0], parts[-1]])
+        request(vm, read, chunk-7, 32, result=payload[chunk-7:chunk+25])
+        traffic("cross boundary", [parts[1]])
+        request(vm, read, chunk-3, 11, result=payload[chunk-3:chunk+8])
+        request(vm, read, len(payload), 0)
+        request(vm, read, (1 << 63)-1, chunk)
+        request(vm, read, -1, 1, status=2)
+        request(vm, read, 0, -1, status=2)
+        request(vm, read, 0, chunk+1, status=2)
+        for identity in (range_id, v1(payload)):
+            request(vm, grant, identity=identity, status=1)
+            request(vm, local_map, identity=identity, status=1)
+            request(vm, export, identity=identity, status=1)
+        traffic("overlap, bounds and whole-blob checks", [])
+        request(vm, read, 0, 17, identity=empty_id)
+        traffic("empty blob", [empty_descriptor])
+
+    with (private / "signed-out.img").open("rb") as disk, mmap.mmap(disk.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        present = [i for i, part in enumerate(parts) if image.find(part[:64]) >= 0]
+        assert present == [0, 1, 4], present
+        print(f"stopped reader disk contains payload markers {present}", flush=True)
+
+    with garden("signed-out", port) as vm:
+        # Mount the rebooted filesystem with its provider channel disconnected.
+        request(vm, read, 3, 23, result=payload[3:26], online=False)
+        request(vm, read, len(payload)-19, 40, result=payload[-19:], online=False)
+        request(vm, read, chunk-7, 32, result=payload[chunk-7:chunk+25], online=False)
+        request(vm, read, 2*chunk+7, 10, status=10, online=False)
+        traffic("offline reboot", [])
+
+    with garden("signed-out", port) as vm:
+        obj = public / blob_key(digest(parts[2]))
+        for bad in (bytes(chunk), parts[1]):
+            obj.write_bytes(bad)
+            request(vm, read, 2*chunk-3, 12, status=7)
+        obj.write_bytes(parts[2])
+        key = blob_key(digest(parts[2]))
+        assert observed.read_text().splitlines() == [f"GET /objects/{key} {chunk}"] * 2
+        observed.write_text("")
+        (private / "cut-body").write_text(key)
+        request(vm, read, 2*chunk, 23, status=7)
+    assert observed.read_text().splitlines() == [f"GET /objects/{key} 16384"]
+    (private / "cut-body").unlink()
+    observed.write_text("")
+    with garden("signed-out", port) as vm:
+        request(vm, read, 2*chunk, 23, status=10, online=False)
+    with garden("signed-out", port) as vm:
+        request(vm, read, 2*chunk, 23, result=parts[2][:23])
+        traffic("intact retry after interrupted transfer", [parts[2]])
+        invalid = b"GRDNBLB1" + bytes(56)
+        (public / blob_key(digest(invalid))).write_bytes(invalid)
+        request(vm, read, 0, 1, identity=digest(invalid), status=7)
+        traffic("malformed empty v1", [invalid])
+        # The last carrier is a provider-published v1 whole blob.
+        old = v1(parts[-1])
+        request(vm, read, 2, 15, identity=old, status=2)
+        olddesc = (public / blob_key(old)).read_bytes()
+        traffic("v1 range-only miss", [olddesc])
+        request(vm, fetch, identity=old)
+        request(vm, read, 2, 15, identity=old, result=parts[-1][2:17])
+        traffic("v1 whole fetch and local range", [olddesc, parts[-1]])
+    print(f"verified range ID {range_id.hex()}, {len(payload)} payload bytes", flush=True)
+
+
 def acceptance(private, host, publication, args, stage, ssh, size=0):
     fixture = json.loads((ROOT / "tests/blob-v1.json").read_text())["large"]
     blob_id = bytes.fromhex(fixture["id"])
@@ -248,7 +409,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
     anchor = private / ("tls.pub" if args.pq_server else "tls.crt")
 
     @contextmanager
-    def garden(actor, port, enroll=False):
+    def garden(actor, port, enroll=False, replace_account=False, read_base=None):
         disk = private / (actor + ".img")
         if not disk.exists():
             with disk.open("xb") as f:
@@ -265,6 +426,8 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                  "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blobworker.g.bin prog1=/tests/blobcache.g.bin "
                  "-- /apps/gateway.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blobtransfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
+        if args.ranges:
+            words = words.replace(" -- ", " prog2=/tests/rangeworker.g.bin -- ")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
             for attempt in range(12):
@@ -283,15 +446,16 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                     time.sleep(0.5)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     anchor, private / (actor + ".unlock")]
-            if enroll:
-                # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
-                provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
-            env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
+            def account_args(account):
+                return [(private / (account + ".id")).read_text(), private / (account + ".seed"), account + "@example.invalid"]
+            env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"] if read_base is None else read_base}
             if args.read_ca:
                 env["GARDEN_BLOB_CA"] = str(args.read_ca)
-            subprocess.run(provision, check=True, timeout=25, env=env)
+            subprocess.run(provision + (account_args("alice") if enroll else []), check=True, timeout=25, env=env)
             wait_for("quicprovider.g.bin", log, vm)
-            wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
+            wait_for("blob profile enrolled=" + ("1" if enroll or actor == "alice" else "0"), log, vm)
+            if replace_account:
+                subprocess.run(provision + account_args("bob"), check=True, timeout=25, env=env)
 
             def command(op, identifier=None):
                 body = bytes([0xff, op]) + (blob_id if identifier is None else identifier)
@@ -308,6 +472,18 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 
     public_cache = not size and "GARDEN_TEST_PUBLIC_DIR" in publication
     selected, selected_payload = cache_fixture(0)
+    if args.ranges:
+        return range_acceptance(private, host, publication, garden)
+
+    # RETAINED identifies the uploaded blob even on an upload-only profile
+    # and when the guest still has an obsolete read path.
+    if public_cache:
+        with provider(stage, bind, port, publication, ssh) as (bound, _):
+            for base in ("", publication["GARDEN_TEST_READ_BASE"] + "/obsolete"):
+                with garden("alice", bound, enroll=True, read_base=base) as (command, wait):
+                    command(14, bytes(32))
+                    wait("cache: exported " + selected.hex())
+        print("upload-only and obsolete-base exports kept their local copies", flush=True)
     private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
@@ -491,6 +667,7 @@ def main():
     parser.add_argument("--ap-volume", type=Path, help="absolute remote AP staging mount")
     parser.add_argument("--ap-listen", help="remote AP private bind IPv4:UDP-port")
     model = parser.add_mutually_exclusive_group()
+    model.add_argument("--ranges", action="store_true", help="exercise verified public ranges on the disposable HTTP/3 origin")
     model.add_argument("--size-mib", type=int, default=0, help="ordinary safetensors file size in MiB")
     model.add_argument("--size-bytes", type=int, help="exact ordinary safetensors file size in bytes")
     model.add_argument("--large-offset", action="store_true",
@@ -506,6 +683,8 @@ def main():
                         help="authenticate the Go AP with a pinned ML-DSA-65 key")
     args = parser.parse_args()
     s3 = (args.s3_bucket, args.s3_region, args.read_base)
+    if args.ranges and (any(s3) or args.ap_ssh):
+        parser.error("--ranges uses a disposable local origin")
     if any(s3) and not (all(s3) and args.ap_ssh):
         parser.error("S3 runs require a remote instance role, S3 bucket, region, and read base")
     if not os.environ.get("GARDEN_AP_FIXTURE"):
@@ -536,7 +715,14 @@ def main():
             subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror",
                             ROOT / "tests/blob/footprint.c", "-o", private / "vm-footprint"], check=True)
         profiles(private, args.dual, args.pq_server)
-        with origin(private, args.host, args) as publication, ap_stage(private, args, size) as (stage, ssh):
+        peer = None
+        if args.ranges:
+            binary = private / "resource-origin"
+            # ML-DSA TLS uses the same Go toolchain as the PQ AP fixture.
+            env = {**os.environ, "GOTOOLCHAIN": "go1.27.4+auto"} if args.pq_server else None
+            subprocess.run(["go", "test", "-c", "-o", binary, "."], cwd=ROOT / "tests/quic/peer", check=True, env=env)
+            peer = [binary, "-test.run=^TestResourceOrigin$"]
+        with origin(private, args.host, args, peer) as publication, ap_stage(private, args, size) as (stage, ssh):
             acceptance(private, args.host, publication, args, stage, ssh, size)
     except BaseException:
         if size >= 4 << 30:

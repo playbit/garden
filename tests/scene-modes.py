@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One scene run three ways gives the same frame (docs/ui_plan.md 3.1).
+"""One scene run three ways gives the same frame (docs/scene.md 3.1).
 
 From the repository root after gmake:
     python3 tests/scene-modes.py

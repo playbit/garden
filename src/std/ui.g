@@ -38,6 +38,10 @@
 --                                    a rectangle the block draws in freely
 --                                    (std.ui.draw): run when version is not what
 --                                    the canvas was last drawn with
+--     std.ui.image.show s std.wgpu.shared.Shared, w int, h int
+--                                    a rectangle that shows a texture the program
+--                                    draws with a GPU device of its own, as it
+--                                    last presented it
 --     std.ui.shimmer { ... }             what the block describes waits: its text and
 --                                    its boxes' fills shimmer, drawn by the scene
 --                                    while the program sleeps
@@ -403,7 +407,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5 | ImageElement#6
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5 | ImageElement#6 | TextureElement#7
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -433,6 +437,8 @@ type El = rec
   resource arr 32 byte,
   srcw int,
   srch int,
+  texture u32,
+  texturegen u32,
   hw int,
   hh int,
   w int,
@@ -1830,7 +1836,9 @@ type Sent = rec
   rowpad int,
   drags bool,
   listed bool,
-  version u64
+  version u64,
+  texture u32,
+  texturegen u32
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
@@ -1935,7 +1943,11 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   if sent[i].shown && same sent[i].n m && sametext i bytes then return false
   sent[i].n = m
   sent[i].shown = true
-  if m.kind != scene.Canvas then sent[i].listed = false
+  if m.kind != scene.Canvas then {
+    sent[i].listed = false
+    sent[i].texture = 0
+    sent[i].texturegen = 0
+  }
   for k in 0..len { senttext[(i - 1) * 256 + k] = bytes[k] }
   puts = puts + 1
   true
@@ -1980,6 +1992,21 @@ type Out = rec
 
 global outs buffer 4096 Out = buffer 4096 Out
 global nout int = 0
+
+-- The canvases of this description that show a texture
+-- (std.ui.image.show) whose node the scene has not been told that
+-- texture for: a record each, which the caller of changes writes after
+-- the nodes (frame), the node having that texture as sent from changes
+-- on.
+-- textured counts the description's such canvases, of which a scene
+-- shows TEXTURES; losttextures those past that, which are not shown,
+-- and saidtextures is the count the log last said.
+global textureouts arr 4 scene.CanvasTexture = arr 4 scene.CanvasTexture
+
+global ntextureouts int = 0
+global textured int = 0
+global losttextures int = 0
+global saidtextures int = 0
 
 -- The look last sent for a node in a state, at twice its id for hovered
 -- and one more for pressed: the fields of cell/scene.h's struct
@@ -2161,6 +2188,23 @@ fn emit i int = {
     if first != 0 && sent[first].stamp == stamp then panic "ui: FAILED: a canvas with the key of an element before it in its box\n"
     let id = claim (mix me 1) me
     if queue id n 0 0 then listfor i id
+    return
+  }
+  if kind == TextureElement then {
+    if textured == scene.TEXTURES then {
+      losttextures = losttextures + 1
+      return
+    }
+    textured = textured + 1
+    let n = scene.Node { kind = scene.Canvas, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h }
+    let id = claim (mix me 7) me
+    if queue id n 0 0 then {
+      let had = ref sent[int id]
+      if !had.shown || had.n.kind != scene.Canvas || had.texture != els[i].texture || had.texturegen != els[i].texturegen then {
+        textureouts[ntextureouts] = scene.CanvasTexture { id, els[i].texture, els[i].texturegen, u32 els[i].srcw, u32 els[i].srch }
+        ntextureouts = ntextureouts + 1
+      }
+    }
     return
   }
   if kind == OutlineElement then {
@@ -2493,9 +2537,11 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- a cell has one picture, and the box may be shown again before it has
 -- gone. So does a menu's surface under it: the scene counts a surface
 -- until it is deleted, and the kit knows of none it has no node for
--- (heldmenus). What is under such a surface goes with it, a menu's menu
--- and a cell's picture in a menu too, and has no delete of its own,
--- which the scene would refuse. No node that stays is under one that
+-- (heldmenus). What is under such a surface goes with it, a menu's
+-- menu and a cell's picture in a menu too, and has no delete of its
+-- own, which the scene would refuse. A canvas that shows a texture
+-- goes at once as well, one of the scene's four until it is deleted
+-- (deleting). No node that stays is under one that
 -- goes when a node goes here: the puts moved it, and a sweep that
 -- comes before them (lifts) first puts each such node under the root,
 -- as it was last sent but for that, or bare if it showed an image
@@ -2519,9 +2565,10 @@ type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
 
 -- What pass of a sweep writes for node id, whose record is made ready
 -- for it here: pass -1 the put under the root of a node that stays
--- under one that goes (lifted); pass 0 the delete of a cell's picture
--- or a surface under a node that goes out by a motion; pass 1 the
--- delete of a node that goes, or its put where it goes out to.
+-- under one that goes (lifted); pass 0 the delete of a cell's picture,
+-- a surface or a canvas that shows a texture under a node that goes out
+-- by a motion; pass 1 the delete of a node that goes, or its put where
+-- it goes out to.
 -- A lifted node is put as it was last sent, and an image's box
 -- (std.ui.image) named the image it showed then, which the
 -- program may have let go since: a record that names one let go is
@@ -2606,13 +2653,17 @@ fn insurface id int, top int -> bool = {
 
 -- Whether this sweep writes a delete for node id: it goes, and is the
 -- highest of the nodes that go with it, unless that one goes out by a
--- motion; or it is a cell's picture or a surface under one that does.
+-- motion; or it is, under one that does, a cell's picture, a surface,
+-- or a canvas that shows a texture, which is one of the scene's four
+-- (cell/scene.h, SCENE_TEXTURES_MAX) for as long as the scene has it:
+-- the description that no longer has it may show four others.
 fn deleting id int -> bool = {
   if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
   let top = topgone id
   let exits = sent[top].outx != 0 || sent[top].outy != 0
   if top == id then return !exits
-  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
+  let textured = sent[id].n.kind == scene.Canvas && sent[id].texture != 0
+  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface || textured) && !insurface id top
 }
 
 -- Whether the scene has node id, which this description named, under
@@ -2698,6 +2749,7 @@ fn frame w ref Window, body (fn) = {
       while !scene.trylist r.bytes drawns[i].id (drawnbytes i) { flush w }
       listwritten ()
     }
+    for i in 0..ntextureouts { while !scene.trytexture r.bytes textureouts[i] { flush w } }
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2766,11 +2818,18 @@ fn describe body (fn) = {
 -- One write of the caller's block serves all four, since a block is
 -- inlined where it is called. The nodes' looks in their states are not
 -- written here: the caller writes stateouts after the nodes, which a
--- state's record needs there (frame).
+-- state's record needs there (frame). So with the canvases' lists and
+-- textures (drawns, textureouts): the caller writes them after the
+-- nodes, and each is the node's as sent from here on. A caller that
+-- writes no texture's record, as the compositor's own description does
+-- not (sys.desktop.localcommand), shows none: such a canvas is empty.
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
   nout = 0
+  ntextureouts = 0
+  textured = 0
+  losttextures = 0
   nstates = 0
   puts = 0
   deletes = 0
@@ -2788,6 +2847,9 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     sweep true { remove id n bytes => write remove id n bytes }
     stamp = stamp + 1
     nout = 0
+    ntextureouts = 0
+    textured = 0
+    losttextures = 0
     dropped = 0
     latin.placed = 0
     nmenus = nmenus - newmenus
@@ -2810,9 +2872,15 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     listing = listing + 1
   }
   ndrawn = listing
+  for i in 0..ntextureouts {
+    sent[int textureouts[i].id].texture = textureouts[i].texture
+    sent[int textureouts[i].id].texturegen = textureouts[i].gen
+  }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
   if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"
+  if losttextures > 0 && losttextures != saidtextures then print "ui: more than 4 canvases that show a texture in a description: the last " losttextures " are not shown\n"
+  saidtextures = losttextures
   saidmenus = lostmenus
   revealkey = 0
   revealing = -1

@@ -1,11 +1,11 @@
 # Text in Garden's UI: a plan in ten steps
 
 The kit's text fields are built. This is the plan of the text work that
-[the UI system's design](ui_plan.md) leaves out by name. A step that
+[the UI system's design](scene.md) leaves out by name. A step that
 lands takes its section out of this plan and says what it built in the
 docs of what it changed. The last one removes the file (AGENTS.md 3.12).
 
-[The UI system](ui_plan.md) · [Home and the kit](home.md#5-the-kit-stdui) ·
+[The UI system](scene.md) · [Home and the kit](home.md#5-the-kit-stdui) ·
 [Scalable text and icons](text_plan.md) · [Scene protocol](../cell/scene.h) ·
 [Field timings](measurements/ui-fields.md)
 
@@ -16,8 +16,8 @@ Nine need no choice, and one is built only if a measurement asks for it.
 None of the ten is built on `main` at `d4a97552` of 2026-12-09, the
 commit this plan was last checked against.
 
-The plan starts where `docs/ui_plan.md` stops. Its section 3.10 has text
-fields in the kit, which its step 5 built in
+The plan starts where `docs/scene.md` stops. Its section 3.10 has text
+fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
 section 5 lists as left out what is planned here: a key's own text,
 composed text, selecting shown text, text on device pixels and a large
@@ -599,7 +599,7 @@ list that has it.
 ## Left out, by name
 
 - **Undo among several people.** It waits for how several people edit
-  one text. `docs/ui_plan.md` lists it.
+  one text. `docs/scene.md` lists it.
 - **A layout worker cell.** T2's unit of work is the one it would take.
   Memory for an idle worker cell is not measured (`docs/cells_plan.md`).
 - **Garden's own input method and text replacement, and the web host's
@@ -619,7 +619,7 @@ list that has it.
   size, its axes or its features change.
 - **A faster shaper.** T1's profile comes first, and whether a step
   follows is its result.
-- **A set that tells the range it changed.** `docs/ui_plan.md` 3.10 has
+- **A set that tells the range it changed.** `docs/scene.md` 3.10 has
   it for when a caller wants it.
 - **A blinking caret.** It needs a motion the scene repeats, so that a
   blink costs the program no turn.
@@ -646,7 +646,7 @@ was read, and the last what was counted.
   read egui 0.38.0 at `92ccb0e5`. Its K1 and K2 are T4 here, S1 is T3,
   S3 is T10, P1 is T9 and P2 is T5.
 - **The decisions** are Rasmus's of 2026-12-08: in comments on that
-  study, in `docs/ui_plan.md` section 6, and choices 1 to 16 here.
+  study, in `docs/scene.md` section 6, and choices 1 to 16 here.
 - **The key event's model** is Playbit Engine's `PBSysKeyboardEvent`.
 - **UAX #14** is what CSS Text 3 builds on and what ICU4X's line
   segmenter follows, both looked up for the study. The annex's rules

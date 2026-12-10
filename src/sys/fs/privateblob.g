@@ -29,11 +29,6 @@ fn chunks size int -> int = if size == 0 then 1 else (size + CHUNK - 1) / CHUNK
 
 fn storedsize size int -> int = size + 16 * chunks size
 
-fn carrier digest std.fs.Digest, size int -> blobs.Pin = {
-  let descriptor = std.fs.blobinfo size 0 0 digest
-  blobs.Pin { sha256 descriptor, descriptor, false }
-}
-
 type Cipher = rec aad arr 145 byte, rounds arr 240 byte
 
 -- HMAC-SHA256 selects a per-object AES-256 key from the vault's
@@ -165,7 +160,7 @@ fn install file int, staged ref Staged, sync bool -> blobs.Status = {
     let kept = blobs.install staged.payload sync
     if kept.status != blobs.Ok then return kept.status
   }
-  var desc = carrier (sha256 staged.descriptor) DESCRIPTOR
+  var desc = transfer.carrier (sha256 staged.descriptor) DESCRIPTOR
   transfer.retain staged.descriptor desc sync
 }
 
@@ -214,7 +209,7 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
   var revision = Revision { plain.descriptor, digest }
   let bytes = encode domain salt revision
   let id = sha256 bytes
-  var target = carrier id DESCRIPTOR
+  var target = transfer.carrier id DESCRIPTOR
   let saved = transfer.retain bytes target true
   if saved != blobs.Ok then return saved, arr 32 byte
   blobs.Ok, id
@@ -237,7 +232,7 @@ fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> b
 }
 
 fn uploadchecked domain ref Domain, id std.fs.Digest, provider ref shared.Provider, account arr 16 byte, live (fn -> bool) -> blobs.Status = {
-  var desc = carrier id DESCRIPTOR
+  var desc = transfer.carrier id DESCRIPTOR
   let found = local desc
   if found.status != blobs.Ok then return found.status
   var bytes = arr DESCRIPTOR byte
@@ -245,14 +240,14 @@ fn uploadchecked domain ref Domain, id std.fs.Digest, provider ref shared.Provid
   if read != blobs.Ok then return read
   let status, revision = parse domain bytes
   if status != blobs.Ok then return status
-  var payload = carrier revision.payload (storedsize (load int revision.inner 8))
+  var payload = transfer.carrier revision.payload (storedsize (load int revision.inner 8))
   let got = local payload
   if got.status != blobs.Ok then return got.status
   if !live () then return blobs.Unavailable
-  let sent = shared.put payload provider account false
+  let sent = shared.put payload provider account
   if sent != blobs.Ok then return sent
   if !live () then return blobs.Unavailable
-  shared.put desc provider account false
+  shared.put desc provider account
 }
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry
@@ -263,7 +258,7 @@ fn open domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider 
 }
 
 fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider, live (fn -> bool) -> blobs.Result = {
-  var desc = carrier id DESCRIPTOR
+  var desc = transfer.carrier id DESCRIPTOR
   let found = locallive desc { live () }
   var bytes = arr DESCRIPTOR byte
   var base = buffer 1024 byte
@@ -291,7 +286,7 @@ fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, pr
   let status, revision = parse domain bytes
   if status != blobs.Ok then return blobs.Result { status = status }
   if !blobs.same revision.inner expected then return blobs.Result { status = blobs.Integrity }
-  var payload = carrier revision.payload (storedsize (load int revision.inner 8))
+  var payload = transfer.carrier revision.payload (storedsize (load int revision.inner 8))
   let got = locallive payload { live () }
   if got.status == blobs.Unavailable then {
     if let port = provider.out then {

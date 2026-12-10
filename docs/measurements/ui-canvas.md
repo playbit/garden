@@ -1,8 +1,8 @@
 # 2026-12-08, a canvas with a display list: what a chart costs
 
-Step 7 of [the UI system](../ui_plan.md): a canvas is one node that
+Step 7 of [the UI system](../scene.md): a canvas is one node that
 keeps a display list, draws in order, which the compositor paints in
-the node's box ([the plan](../ui_plan.md), 3.6). Before is Garden
+the node's box ([the design](../scene.md), 3.6). Before is Garden
 `f44a3a27`, [the kit's fields](ui-fields.md). After is this change.
 The same compiler built both.
 

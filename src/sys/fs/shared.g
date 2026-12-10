@@ -32,6 +32,12 @@ type Client = rec out opt wchan Operation
 -- a seal keeps the worker for as long as its hash takes.
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
+  if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
+    var local = read q
+    if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
+  }
+  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
   if let port = client.out then {
     client.out = Some (clone port)
@@ -79,18 +85,27 @@ fn hex digest std.fs.Digest -> buffer 64 byte = {
   digits
 }
 
-fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte, public bool -> blobs.Status = {
+fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = {
+  var epoch = 0
+  putobject pin provider account epoch { pos dst => blobs.read pin pos dst }
+}
+
+-- A buffered object gets its own RETAINED response. Only the complete
+-- range export can answer the caller with the v2 ID.
+fn putobject pin ref blobs.Pin, provider ref Provider, account arr 16 byte, epoch ref int, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   if let port = provider.out then {
     provider.out = Some (clone port)
     let output, replies = channel transfer.Offer 1
     let done, wait = channel bool 1
-    if send port transfer.Open { upload = true, account = account, reply = output, done = wait } then if let received = recv replies then {
+    let expected = copy epoch
+    if send port transfer.Open { upload = true, account = account, epoch = expected, reply = output, done = wait } then if let received = recv replies then {
       var answer = received
       if let tx = answer.tx then if let rx = answer.rx then {
+        if answer.epoch <= 0 || expected != 0 && answer.epoch != expected then return blobs.Integrity
+        epoch = answer.epoch
         var stream = std.quic.Stream { tx, rx }
-        let result = transfer.upload stream pin
+        let result = transfer.upload stream pin { pos dst => read pos dst }
         let _ = send done true
-        if result == blobs.Ok && public then return cache.remember pin.id answer.base
         return result
       }
     }
@@ -128,8 +143,9 @@ fn receiptof id std.fs.Digest -> std.fs.Digest = {
 fn receipted receipt std.fs.Digest -> std.fs.Status = {
   var value = arr 8 byte
   let found = recordread receipt 0 value
-  if found == 8 && blobs.same value "GRDNSHR1" then return std.fs.Ok
-  if found == -66 then std.fs.Missing else std.fs.Damaged
+  if found == -66 then return std.fs.Missing
+  if found < 0 then return status (blobs.failure found)
+  if found == 8 && blobs.same value "GRDNSHR1" then std.fs.Ok else std.fs.Damaged
 }
 
 -- The descriptor of a blob the store has, which must be a public blob's:
@@ -222,10 +238,11 @@ fn piece q ref Operation -> std.fs.Reply = {
 -- is, and its record named by the Blob ID that makes, which the reply
 -- carries. SHARE_FETCH gets the blob q.digest names from the provider when
 -- this instance lacks it, and SHARE_EXPORT uploads one it has. The retained origin is recorded after a
--- complete verified GET or a matching RETAINED reply.
+-- complete verified GET. A RETAINED reply identifies the uploaded blob alone.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
+  if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider
   var id = q.digest
   var kept = fs.Missing
   var sealing = -1
@@ -236,7 +253,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   } else {
     let local, _, _ = described id
     kept = local
-    if kept == fs.Damaged || kept == fs.Missing && q.op != fs.SHARE_FETCH then return fs.Reply { status = kept }
+    if kept != fs.Ok && !(kept == fs.Missing && q.op == fs.SHARE_FETCH) then return fs.Reply { status = kept }
     if kept == fs.Missing then print "fs: public blob cache miss " (hex id) "\n"
   }
   if kept == fs.Missing then {
@@ -247,10 +264,15 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   }
   let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_EXPORT then {
+  if q.op == fs.SHARE_EXPORT || q.op == fs.SHARE_EXPORT_RANGE then {
     var pin = blobs.Pin { id, info.descriptor, cached }
     cache.upload = Some id
-    let sent = put pin provider (arr 16 byte) true
+    if q.op == fs.SHARE_EXPORT_RANGE then {
+      let result = ranges.publish pin provider
+      cache.upload = None
+      return result
+    }
+    let sent = put pin provider (arr 16 byte)
     cache.upload = None
     if sent != blobs.Ok then return fs.Reply { status = status sent }
   }

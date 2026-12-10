@@ -441,7 +441,7 @@ Local edits can be staged and committed offline. Upload resumes under an
 authorized account. A local close and a local durability barrier do not
 promise that a remote reader can already fetch a blob.
 
-A blob descriptor binds its format, logical payload length, a verifiable
+A file revision descriptor binds its format, logical payload length, a verifiable
 payload reference, creation time and modification time. A revision can
 reference shared immutable payload bytes. Equal payloads with different
 times have distinct descriptor IDs. A new file's first ordinary write sets
@@ -662,8 +662,10 @@ caller that needs them.
 
 The AP stages authenticated uploads on private disk or streams
 multipart parts to a private bucket. It publishes the verified payload and then its
-descriptor. Its receipt confirms that both are readable at the configured read
-base. The filesystem records the receipt after a successful export. If an
+descriptor. Its RETAINED reply confirms the Blob ID at the AP's publication base.
+A successful export works with an upload-only profile. The guest records
+an origin for eviction only after a complete HTTP/3 fetch verifies the
+descriptor and payload at its own configured read base. If an
 export is interrupted, the caller must request it again after restart. The
 provider reports how many bytes it retained so the upload can continue.
 The reboot fixture persists a pending job and retries it on unlock.
@@ -671,6 +673,46 @@ Local namespace, reader and offline-use pins have their own lifetimes.
 A signed-out Garden with the read base can fetch and verify both objects
 after the publisher and AP stop.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs)
+
+### Verified public range reads
+
+On a public-blob session, `SHARE_EXPORT_RANGE` (43) accepts a complete,
+locally public v1 Blob ID in the first 32 bytes of `Request.data`. The
+publisher reads its verified store blocks and uploads 2 MiB chunks, followed
+by the ordered manifest and its v2 descriptor. The first PUT binds the export
+to the AP's account epoch. A change of account retires that epoch and the
+next PUT returns `Unavailable`. A successful reply carries
+the new **range ID** in `info.blob`. The publisher gives that ID to readers
+through the same trusted channel it uses to distribute other content IDs.
+
+`SHARE_RANGE` (42) takes that 32-byte ID in `data`, a nonnegative byte
+offset and a count from zero through 2 MiB. The reply carries the descriptor,
+actual count and, for a positive count, a Memory containing the bytes. Reads
+stop at EOF. A zero count or an offset at or beyond EOF needs only the
+descriptor. Invalid arguments return `Invalid`. An object the reader cannot
+obtain returns `Unavailable`. A wrong digest, malformed descriptor or
+wrong-length completed object returns `Damaged`. A failed read returns no
+Memory, including when verification of its second chunk fails.
+
+A locally complete, marked v1 blob also supports this operation. On a v1
+cache miss the reader can recognize a v1 descriptor and return `Invalid`
+after fetching metadata alone. `SHARE_FETCH` remains the explicit whole
+fetch. Installation, launch and `SHARE_GRANT` require complete v1 blobs.
+[Format and cache records](store.md#public-range-descriptor-v2)
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant F as sys.fs
+    participant D as HTTP/3 origin
+    C->>F: SHARE_RANGE(trusted ID, offset, count)
+    loop For each missing object needed by this interval
+        F->>D: GET descriptor, ordered manifest or selected chunk by digest
+        D-->>F: Complete object
+        F->>F: Check exact length and SHA-256, then commit private record
+    end
+    F-->>C: Requested bytes in one Memory
+```
 
 ### Blob constants in G
 
@@ -849,7 +891,8 @@ alone supplies no read origin.
 ```mermaid
 flowchart LR
   P[Local put] --> C[Verified public cache record]
-  C -->|RETAINED on authenticated PUT| R[Durable read origin and Blob ID]
+  C -->|Authenticated PUT| U[Provider acknowledges Blob ID]
+  F[HTTP/3 fetch] -->|Verify descriptor and payload at the same base| R[Durable read origin and Blob ID]
   R -->|Last local hold released| E[Retire cache Space and its extent tree]
   E -->|Local grant| M[Missing]
   E -->|SHARE_FETCH at verified origin| V[Verify descriptor and full payload]
@@ -1455,8 +1498,8 @@ when an instance has been offline.
 The local formats already specify descriptor bytes, timestamps, edit
 groups, disjoint File ID ranges and request limits. The retained-blob
 protocol defines admission and the receipt for a verified upload.
-Independently verifiable remote ranges and production retention and
-quota policy remain open. [Local records](store.md#private-records-and-local-blobs) ·
+Production retention and quota policy remain open.
+[Verified public range reads](#verified-public-range-reads) · [Local records](store.md#private-records-and-local-blobs) ·
 [Retained uploads](../ap/protocol.md#retained-blobs)
 
 The step 7 policy fixes who can sign a change, which old groups survive

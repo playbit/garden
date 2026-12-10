@@ -1,8 +1,8 @@
 # 2026-12-09, backdrop: what glass costs
 
-Step 10 of [the UI system](../ui_plan.md): a box can be filled with what
+Step 10 of [the UI system](../scene.md): a box can be filled with what
 the frame has under it, blurred, with its colour over the blur
-([the plan](../ui_plan.md), 3.8). In the series, before is Garden
+([the design](../scene.md), 3.8). In the series, before is Garden
 `4345f47c`, [the GPU stream](ui-gpu-stream.md), and after is this
 change on that commit, as it was before three things. One is how glass
 in a dimmed scene is dimmed: two conditions a box of glass, of which

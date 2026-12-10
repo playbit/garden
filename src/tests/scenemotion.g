@@ -1,5 +1,5 @@
 -- tests.scenemotion: std.scene.store's motion (cell/scene.h, "Motion";
--- docs/ui_plan.md 4, step 3) with no host and no GPU: records put into
+-- docs/scene.md 3.4) with no host and no GPU: records put into
 -- scene 0 and the scene advanced a tick at a time.
 --   ./run.sh incognito=1 _build/tests/scenemotion.g.bin
 -- A spring's presented value is compared at every tick with the spring's
@@ -260,7 +260,7 @@ fn late = {
 }
 
 -- A node put at a start and then at its target with a curve, before a
--- frame: it moves from the start (docs/ui_plan.md 3.4, "Enter").
+-- frame: it moves from the start (docs/scene.md 3.4, "Enter").
 fn enters = {
   use std.scene.store
   var tick = u64 9000
