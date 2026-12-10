@@ -7,8 +7,9 @@
  * CELL_FORK and charged to the tree's share of memory, which holds the 64 MiB
  * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with one of
  * this binary on a line, or two, it is the share that refuses first, at
- * 73 cells a tree. With three it is the machine's room, on 2,048 MiB:
- * sv's "memory" line then says "no room for a cell's start", where a
+ * 73 to 76 cells a tree, by what the share is at the boot. With three it
+ * is the machine's room, on 2,048 MiB: sv's "memory" line then says "no
+ * room for a cell's start", where a
  * share's refusal is on its "RAM refused" line. The root hears
  * SYS_E_FULL for either. Then the
  * root maps every object and writes and reads back every page of it,

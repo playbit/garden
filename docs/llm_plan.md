@@ -118,8 +118,8 @@ cell's engine has not run them yet:
   data grown by 200 KB ended it at its first clicks ("sv has no RAM" for
   a stack page), so the slot sends a put from the answer where it is, and
   copies nothing to a stack. A share is a half of the machine now, about
-  880 MiB, and one conversation at a time has not been weighed again. Why Home holds so
-  much is a question of its own.
+  880 MiB, and one conversation at a time has not been weighed again. Why
+  Home holds so much is a question of its own.
 - **A thread's message past 3,944 bytes cannot be read by the outside
   agent** (THREAD_READ holds one message), so a long answer of the G
   model's is Home's alone.
