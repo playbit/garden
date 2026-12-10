@@ -46,7 +46,7 @@ var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let BINARY_MAX = 1_048_576 - 16 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
+let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
 let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
@@ -1596,7 +1596,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
-    case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 1,048,560 bytes a build gives init")
+    case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")

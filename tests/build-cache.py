@@ -84,6 +84,12 @@ def main(measure):
             (tree / "g2font.g").write_text(
                 'fn main = {\n  assert std.text.inter.FONT.len == 78776\n'
                 '  print "verified G2 font\\n"\n}\n')
+            # Two file system tests linked in and never run: a binary of
+            # 1.8 MiB, more than the megabyte object init takes a build through.
+            (tree / "g2big.g").write_text(
+                'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
+                '    tests.fscross.main ()\n    tests.fscopy.main ()\n  }\n'
+                '  print "G2 over a megabyte\\n"\n}\n')
             boot()
             garden("src", "import", tree)
             assert (profile / "build-cache.key").stat().st_mode & 0o777 == 0o600
@@ -96,6 +102,16 @@ def main(measure):
             start(hello, "warm")
             start(code("g2font.main"), "resource-start")
             assert "verified G2 font" in console.read_text(errors="replace")
+            big = code("g2big.main")
+            start(big, "over-a-megabyte")
+            assert "G2 over a megabyte" in console.read_text(errors="replace")
+            sizes = [int(n) for n in re.findall(r"binary " + HEX + r": (\d+) bytes", garden("binaries"))]
+            assert max(sizes) > 1 << 20, sizes
+            flat = Path(garden("src", "build", "g2big.main").splitlines()[-1])
+            assert flat.stat().st_size > 1 << 20, flat.stat().st_size
+            garden("push", flat)
+            start(hashlib.sha256(flat.read_bytes()).hexdigest(), "built-over-a-megabyte")
+            assert console.read_text(errors="replace").count("G2 over a megabyte") == 2
             start(edited, "revision-one")
             probe.write_text('fn main = print "G2 revision two\\n"\n')
             garden("src", "import", tree)
