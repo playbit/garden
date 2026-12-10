@@ -46,7 +46,7 @@ static void cap_table_release(struct cell* c) {
     if (share->cap_bytes < bytes) {
         sv_die("bug: a table's steps given back to a share that does not hold them");
     }
-    share->cap_bytes -= bytes;
+    share_sub(share, SHARE_CAP_BYTES, bytes);
     cap_table_end(&c->caps);
 }
 
