@@ -356,10 +356,9 @@ uint64_t sv_root_charge(const struct cell_spawn* d) {
 /* A root (sv/main.c, root_admit and root_install): its slot, room in the
  * slot's share for the objects that come with it, its Cell object and the
  * heap and store its starter paid for (start_objects; the model has no
- * blob table), its RAM, its thread and its image, in the slot's share and
- * up the chain of its spawner's, which the share then hangs from; then
- * its spaces and endpoints, and the Cell object charged to its own slot's
- * share. */
+ * blob table), its RAM, its thread and its image, in the slot's share, a
+ * top (sv/main.c, root_admit); then its spaces and endpoints, and the
+ * Cell object charged to its own slot's share. */
 static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     flags = 0;

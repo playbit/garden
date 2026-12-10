@@ -12,7 +12,7 @@ the plan names, and why roots don't hang from init's share.
 
 The functions compiled from `sv/cap.c` with `xcrun clang -O2` and
 captest's host stubs (a scratch program, in no commit), on the M5 Max,
-20 million of each, three passes. A charge of a block of RAM and its
+20 million of each, the first pass of three runs. A charge of a block of RAM and its
 return at the foot of a chain, and `share_chain_fits` of 4 KiB from the
 foot:
 
@@ -23,10 +23,11 @@ foot:
 | After | 2 | 6.39–6.62 ns | 3.36–3.42 ns |
 | After | 8, `SYS_SHARE_DEPTH_MAX` | 11.78–12.39 ns | 10.11–10.48 ns |
 
-At depth 1 the pair costs 3 ns more than before: the weight of the
-count and, at each return, `share_held` to see whether the share still
-holds anything. Each share up the chain adds about 1 ns to the pair,
-its `share_held` at the return, and 1.3 ns to the check.
+At depth 1 the pair costs 3 ns more than before, which this entry does
+not attribute: guarding the return's `share_held` (whether the share
+still holds anything) with the parent saved a review's run 0.4 ns of
+it. Each share up the chain adds about 1 ns to the pair and 1.3 ns to
+the check.
 
 ## In the guest
 
@@ -36,7 +37,9 @@ with EL0 cells, four vCPUs, 2,048 MiB, 16 KiB host pages, no nesting,
 minute 3 to 5.5.
 
 - **Before**: step 3a at `e53e278e` (PR 159).
-- **After**: this change on it, roots' shares as tops.
+- **After**: this change on it at `d807e34f`, roots' shares as tops.
+  The commit after it drops a term of the start's chain check that was
+  0 on every path measured here.
 
 One kernel and one `init.bin`, which this change doesn't touch. Each
 build's initramfs was kept and booted from a copy. Four rounds, before
@@ -63,21 +66,21 @@ to be seen in operations of a microsecond and more.
 
 The plan hung a root's share from its starter's, init's, whose limit is
 the machine's room measured at `sv`'s start. Built that way (this PR at
-`df0b0264` with `root_install` hanging the share), three `tests/swell`
+`cbb5098f`, with `root_install` hanging the share), three `tests/swell`
 under init (`first=3`) were stopped by init's share, where step 3a's
 were stopped by the room:
 
 | Build | Cells at once, at the most | What refused |
 |---|---|---|
-| Step 3a, two boots | 163, 163 | "no room for a cell's start", 1,833 MiB available, 1,800 promised |
+| Step 3a, two boots | 163, 163 | "no room for a cell's start", 1,790 MiB available, 1,758 of them promised |
 | Roots under init's share, two boots | 152, 152 | "RAM refused: 3 starts and 2 units past their slot's share" |
 | Roots as tops (this PR), two boots, and 3a beside each | 163, 163 (3a: 167, 163) | "no room for a cell's start" |
 
-Init's limit, 1,770 MiB, is the room before the cells start, and the
-room later grows to about 1,833 MiB. A share also counts more than the
-room keeps: a RAM unit whole, where the room's recount gives absent
-pages back, and a pool Memory object's whole size, where the room is
-asked for its fresh pages. And init's own charges, such as a role
+When the room refused, the roots had been promised 1,758 MiB, less than
+init's limit of 1,770 MiB: init's share refused first because a share
+counts more than the room keeps, a RAM unit whole, where the room's
+recount gives absent pages back, and a pool Memory object's whole size,
+where the room is asked for its fresh pages. And init's own charges, such as a role
 restart's Channel pair, would compete with every root's memory. So a
 root's share is a top here, and the room bounds what the roots hold
 together. Every other share-filling test under init gave the same lines

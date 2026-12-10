@@ -2731,20 +2731,9 @@ int64_t cell_ram_start_room(
      * share_held), counted there once it is live (sv_cell_state_set). No
      * overflow: the caller's charges are objects' and a blob table's. */
     startup_charge += SV_CELL_RAM;
-    /* What a slot holds still, an object at the most (sv/main.c,
-     * slot_share_held), comes onto above's chain with it (share_parent_set)
-     * unless the slot hangs from above already. The chain is asked for
-     * all of startup_charge as well, of which what the spawner paid for
-     * and hands down only moves down the chain: the heap and the store,
-     * and a blob table and the objects bound to it that its slot holds
-     * (sv/main.c, sv_root_charge); so does the slot's object where it
-     * hangs from another share on the chain or below it. Each is counted
-     * twice there, so that a spawner near its limit needs room for it
-     * twice: a start refused early, never one let past. */
-    uint64_t moving = share != NULL && share->parent != above ? share_held(share) : 0;
     if (want > most || startup_charge > most - want
         || (share != NULL && !share_own_fits(share, most, want + startup_charge))
-        || !share_chain_fits(above, want + startup_charge + moving))
+        || !share_chain_fits(above, want + startup_charge))
     {
         ram_refusals.starts++;
         return SYS_E_FULL;

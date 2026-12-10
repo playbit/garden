@@ -158,8 +158,7 @@ enum share_count {
  * (share_chain_fits), so that a refusal is theirs and not one of these.
  * A share that holds nothing after share_sub hangs from nothing, and so
  * does each share up its chain that it leaves holding nothing: no chain
- * is kept for a slot no cell is charged to, which a root's start may
- * hang elsewhere (share_parent_set). */
+ * is kept for a slot no cell is charged to. */
 void share_add(struct share* share, enum share_count what, uint64_t n);
 void share_sub(struct share* share, enum share_count what, uint64_t n);
 /* n of what off from's count and onto to's: share_sub, then share_add. */
