@@ -1481,8 +1481,8 @@ when an instance has been offline.
 The local formats already specify descriptor bytes, timestamps, edit
 groups, disjoint File ID ranges and request limits. The retained-blob
 protocol defines admission and the receipt for a verified upload.
-Independently verifiable remote ranges and production retention and
-quota policy remain open. [Local records](store.md#private-records-and-local-blobs) ·
+Production retention and quota policy remain open.
+[Verified public range reads](#verified-public-range-reads) · [Local records](store.md#private-records-and-local-blobs) ·
 [Retained uploads](../ap/protocol.md#retained-blobs)
 
 The step 7 policy fixes who can sign a change, which old groups survive

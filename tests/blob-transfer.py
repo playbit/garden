@@ -95,7 +95,7 @@ def profiles(private, dual=False, pq_server=False):
         else:
             for suffix in ("id", "seed"):
                 (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
-    for guest in ("reader", "signed-out"):
+    for guest in ("reader", "signed-out", "wrong-length"):
         (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
     openssl = os.environ.get("OPENSSL", "openssl")
     key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
@@ -274,6 +274,17 @@ def range_acceptance(private, host, publication, garden):
         for obj in [*parts, manifest, descriptor, b"", empty_descriptor]:
             assert (public / blob_key(digest(obj))).read_bytes() == obj
     observed.touch()
+    # All digests are valid. The descriptor's length implies a 96-byte
+    # final chunk, but the manifest names the publisher's 97-byte tail.
+    short_desc = descriptor[:8] + struct.pack("<Q", len(payload) - 1) + descriptor[16:]
+    short_id = digest(short_desc)
+    (public / blob_key(short_id)).write_bytes(short_desc)
+    with garden("wrong-length", port) as vm:
+        request(vm, read, len(payload)-10, 1, identity=short_id, status=7)
+        traffic("wrong-length final chunk", [short_desc, manifest, parts[-1]])
+    with garden("wrong-length", port) as vm:
+        request(vm, read, len(payload)-10, 1, identity=short_id, status=10, online=False)
+        traffic("wrong-length chunk absent after reboot", [])
     with garden("reader", port) as vm:
         # The descriptor must match the supplied ID, then the manifest must
         # match the digest in that descriptor, before requesting payload.

@@ -95,7 +95,8 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider -
   let meta = ensure id 64 provider base
   if meta != blobs.Ok then return fs.Reply { status = status meta }
   var d = arr 64 byte
-  if recordread (key id) 0 d != 64 then return fs.Reply { status = fs.Damaged }
+  let header = archive.readexact (key id) 0 d 64
+  if header != fs.Ok then return fs.Reply { status = header }
   if blobs.same d[0..8] "GRDNBLB1" then return fs.Reply { status = fs.Invalid }
   let size = load int d 8
   if !blobs.same d[0..8] "GRDNBLB2" || size < 0 || load int d 16 != 0 || load int d 24 != 0 then return fs.Reply { status = fs.Damaged }
@@ -113,7 +114,8 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider -
     while pos < offset + n {
       let i = pos / CHUNK
       var digest = arr 32 byte
-      if recordread (key manifest) (32 * i) digest != 32 * chunks then return fs.Reply { status = fs.Damaged }
+      let entry = archive.readexact (key manifest) (32 * i) digest (32 * chunks)
+      if entry != fs.Ok then return fs.Reply { status = entry }
       let left = size - i * CHUNK
       let extent = if left < CHUNK then left else CHUNK
       let verified = ensure digest extent provider base
@@ -123,7 +125,8 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider -
       let end = if offset + n < boundary then offset + n else boundary
       while pos < end {
         let step = if end - pos < blobs.CHUNK then end - pos else blobs.CHUNK
-        if recordread k (pos % CHUNK) window[0..step] != extent then return fs.Reply { status = fs.Damaged }
+        let copied = archive.readexact k (pos % CHUNK) window[0..step] extent
+        if copied != fs.Ok then return fs.Reply { status = copied }
         if !memwrite mem (pos - offset) window[0..step] then return fs.Reply { status = fs.Full }
         pos = pos + step
       }
