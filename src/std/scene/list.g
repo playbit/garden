@@ -1,4 +1,4 @@
--- std.scene.list: display lists (docs/ui_plan.md 3.2, 3.6). A list is
+-- std.scene.list: display lists (docs/scene.md 3.2, 3.6). A list is
 -- draws alone, in order: each a node's record with no id, parent, order
 -- or motion, and the placements after it when it is a glyph run, the
 -- two padded to 16 bytes (cell/scene.h, "Display lists"). A program

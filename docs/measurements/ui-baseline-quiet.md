@@ -15,7 +15,7 @@ and turn about:
   for byte.
 - **After**: Garden `43cdd8d1`, the head of
   [playbit/garden#145](https://github.com/playbit/garden/pull/145):
-  `main` at `3bf74360` with the last of [the plan's](../ui_plan.md) steps
+  `main` at `3bf74360` with the last of [the UI system's](../scene.md) parts
   merged into it. It is all of `main`, not the UI system alone: the
   [doorbell answered on the cell's CPU](sync-doorbell.md) is in it too.
 

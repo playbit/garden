@@ -1,5 +1,5 @@
 -- tests.motionrest: a compositor's client that starts a motion and then
--- only waits (docs/ui_plan.md 4, step 3). It puts a ground that takes
+-- only waits (docs/scene.md 3.4). It puts a ground that takes
 -- the pointer and a box, presents, and when it hears of that frame puts
 -- the box across its tile by a spring and presents again. From then on
 -- it reads its messages and counts the frames it hears of, until the

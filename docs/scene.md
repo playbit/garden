@@ -5,25 +5,23 @@ shadows, spring motion, group opacity, a free drawing canvas, effects,
 menus, text fields and images, with the program asleep while any of it
 moves. The scene is a library that a compositor runs for many programs
 and a program can run for itself. The client library, `std.ui`, is
-built on it. This is its design, and the plan of what is left.
+built on it. This is its design.
 
 The model for paint and motion is [Rune](https://github.com/anomalyco/rune),
 read at `e9233e3` on 2026-11-28 and at `aeba0986` on 2026-12-06. The
 model for the canvas is Playbit Engine's, and for the behaviour of text
 editing, scrolling and menus Archipelago's desktop UI.
 
-Lines marked **Guess** are not checked against code or a measurement.
-Section 6 lists what Rasmus decided and what is open. Section 4 has
-the steps that are left; what the others built is described here as it
-is.
+Section 5 names what is left out, and section 6 what Rasmus decided
+and what is open.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
 [Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md) ·
 [The text steps](ui_text_plan.md)
 
-## 1) Where Garden stands
+## 1) The parts
 
-| Part | Today | Source |
+| Part | What it is | Source |
 |---|---|---|
 | Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
@@ -38,8 +36,8 @@ is.
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
 
 A device error ends the compositor, since it sends nothing a client
-chose but numbers it has checked (`std.scene.store.put`). This plan keeps
-that property.
+chose but numbers it has checked (`std.scene.store.put`). Every part
+below keeps that property.
 
 ## 2) What Rune shows
 
@@ -63,7 +61,7 @@ the presented tree. Garden already has that split, with a cell boundary
 in it: the display owner holds every client's retained nodes and advances
 their motion.
 
-Three changes in Rune since the first read bear on this plan.
+Three things in Rune at the second read bear on this design.
 
 - **Element shaders** (`El::shader`, 2026-12-01). An element carries WGSL
   fragment source and up to 256 bytes of uniforms. The pipeline cache is
@@ -76,7 +74,7 @@ Three changes in Rune since the first read bear on this plan.
   Section 3.8 adopts the rule from the start.
 - **Partial frames for compositors.** Rune redraws only damaged
   rectangles and keeps the last frame in a texture. Garden draws whole
-  frames and rests when nothing moves. Damage stays out of this plan.
+  frames and rests when nothing moves. Damage is left out (5).
 
 ## 3) The architecture
 
@@ -115,8 +113,8 @@ flowchart TB
 The same scene runs three ways.
 
 - **Central.** `spawn prog sys.compositor`: the host serves many clients
-  on the display, as today. This is the watch-style system that gets
-  scene data from programs.
+  on the display. This is the watch-style system that gets scene data
+  from programs.
 - **A worker of one's own.** `spawn cell std.scene.worker.serve`: a host
   for the one program that spawned it, which speaks to it as a
   compositor's client does, over channels it made. A full-screen app or
@@ -147,9 +145,9 @@ presents or asks for a frame, and a motion is then where the worker's
 own clock has it. Drawing on the window of the Channel it was given,
 at that window's ticks, waits for a run with a window.
 
-The inspector reads the scene, as it reads the compositor's tree today.
-An agent then sees a field's text, an open menu and a hovered node as
-what they are.
+The inspector reads the scene (`garden tree`). An agent sees a field's
+text, an open menu and the node the pointer is over as what they are:
+a glyph run with what it says, a surface, a node's name.
 
 ### 3.2 One draw vocabulary, in floats
 
@@ -159,20 +157,17 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Floats replaced whole units throughout, in records, instances and the
-pointer's messages. Playbit Engine moved its canvas commands from
+Records, instances and the pointer's messages are in floats, and no
+whole units are left. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
-disc stepped by whole pixels. Floats also let a host scale a scene. The
-record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which two words are spare and zero. A spring's bounce took the
-seventh and what a glyph run says the sixth. A box's blur took the
-fifth, an effect's id and its seed the next two, and a group's opacity
-none: it is its color's alpha. A field a
-node's kind does not name is refused unless it is zero, so a client that
-never knew a field never set it.
+disc stepped by whole pixels. Floats also let a host scale a scene. A
+node is 192 bytes under the ring magic `RIN3`, of which two words are
+spare and zero. A group's opacity has no word of its own: it is its
+color's alpha. A field a node's kind does not name is refused unless it
+is zero, so a client that never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
-bytes holds 3,072 instances in place of 6,144.
+bytes holds 3,072 instances.
 
 ### 3.3 Shape, coverage, paint
 
@@ -192,9 +187,9 @@ shape:
 
 | Source | Made by |
 |---|---|
-| Image resource | The client's bytes, as a box's image paint today |
+| Image resource | The client's bytes, a box's image paint |
 | Layer | The scene, from a group that needs isolating (3.5) |
-| Another scene | The host, as today's CELL node. The design's cell picture has round corners, which this gives |
+| Another scene | The host, for a CELL node. The design's cell picture has round corners, which this gives |
 | Canvas | A display list, or a cell's WebGPU surface (3.6) |
 
 This is Playbit Engine's rule that a canvas is a texture usable wherever
@@ -221,7 +216,7 @@ scroll, radii and color, a group's opacity among them (3.5).
   and a spring from the velocity too.
 - **Enter.** A node put twice in one present, at its start pose and then
   at its target with motion. Records of one present apply in order, so
-  this needed nothing new.
+  this needs no record of its own.
 - **Exit.** A flag on a put: the node goes when its tracks settle. A
   later put to that id cancels the exit.
 - **Rest.** A track knows its settle tick. The scene draws nothing after
@@ -318,10 +313,8 @@ paint. No list does yet, and a draw is no image, outline or color
 font's run either: the gallery's chart asks for none.
 
 Each stream has its own wire server and its own device, and devices
-share no texture. The plan's guess was that `vzrun` would import an
-IOSurface into both devices as shared texture memory and inject its
-texture under the ids the two clients reserved, and that the browser
-would copy on the GPU. Checked: Dawn's wire passes neither the memory
+share no texture. One IOSurface imported into both devices as shared
+texture memory does not serve: Dawn's wire passes neither the memory
 nor its access, a texture of shared memory is valid only between an
 access's begin and end, and a client's commands are in no order with
 another stream's. So each client has an ordinary texture of its own
@@ -389,8 +382,8 @@ Left for the entry that needs it: the tick an effect ends at, which a
 shimmer has not; a cost per pixel, which nothing reads yet; an
 outline, an image and a canvas's draw as an effect's shape.
 
-A shader a client wrote is not in this plan. Rune's element shaders are
-the model if that changes.
+A shader a client wrote is not built. Rune's element shaders are the
+model if that changes.
 
 ### 3.8 Backdrop
 
@@ -429,7 +422,7 @@ Backdrop page is its caller: the design has none.
 
 Left for the caller that needs it: a blur that moves by a curve; the
 things of a group after its reader as one texture, where each has the
-group's opacity today; more than 8 readers a frame; and a function of
+group's opacity; more than 8 readers a frame; and a function of
 what is beneath other than a blur.
 
 ### 3.9 What the scene does without the program
@@ -446,8 +439,8 @@ and press are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
 the kit's to know (3.10), and a field's box in its focused look is a
 box the program describes so.
 
-**Scrolling.** A scroll group moves by the wheel with no round trip, as
-today. The scene also draws its scrollbars and takes their drags
+**Scrolling.** A scroll group moves by the wheel with no round trip.
+The scene also draws its scrollbars and takes their drags
 ([the protocol](m5.md), "Scrollbars"). They show from a scroll until
 the pointer leaves the group, since the scene has no clock but its
 frames to hold them a while by.
@@ -590,38 +583,47 @@ a nested function there is a compile-time entity and every call stays
 known to the compiler. HopHop's draft gives every function value a code
 and a data pointer and calls through it, which hides the callee from the
 stack sizing of docs/lang.md unless the compiler resolves it first. This
-is a language change of its own and no step waits for it.
+is a language change of its own and nothing here waits for it.
 
 `sys.ui_gallery` shows every feature of the library with its controls.
-It is each step's first caller, the place to tune details, and a test
-whose frames are hashed.
+It is each feature's first caller, the place to tune details, and a
+test whose frames are hashed (`tests/ui-gallery.py`).
 
-## 4) Steps
+## 4) What it costs
 
-Each step builds and runs and ends with a measurement entry where it
-touches the compositor's turn, against
+Each part has a measurement entry against
 [the baselines](measurements/ui-baseline.md) of `tests/scenebench` and
-Home's first frame on the Mac and the web host, as
-[the float records'](measurements/ui-floats.md) does. The gallery is every
-step's caller. Home follows its design in Figma, the file home.md names.
+of Home's first frame, on the Mac and the web host:
+[the three layers](measurements/ui-split.md) ·
+[float records](measurements/ui-floats.md) ·
+[motion](measurements/ui-motion.md) ·
+[scopes](measurements/ui-scopes.md) ·
+[the canvas](measurements/ui-canvas.md) ·
+[images](measurements/ui-images.md) ·
+[a client's GPU stream](measurements/ui-gpu-stream.md) ·
+[shown textures](measurements/ui-shared-texture.md) ·
+[effects](measurements/ui-effects.md) ·
+[the backdrop](measurements/ui-backdrop.md) ·
+[states](measurements/ui-states.md) ·
+[scrollbars](measurements/ui-scrollbars.md) ·
+[menus](measurements/ui-menus.md) ·
+[fields](measurements/ui-fields.md) ·
+[the library](measurements/ui-library.md) ·
+[Inter](measurements/ui-inter.md).
+[The current numbers](measurements/README.md#current-numbers) are in
+one table.
 
-Step 0, those baselines, was taken twice: on a shared Mac, where the
-entry gives the load beside each series, and
+The baselines were taken twice: on a shared Mac, where the entry gives
+the load beside each series, and
 [on a quiet one](measurements/ui-baseline-quiet.md), in a window too,
-with the tree after the plan beside the tree before it. A quiet Mac
-draws a frame more slowly than a busy one, so a step's figures compare
-with those of its own sitting. Home's first frame in a tab was not taken
-again on the quiet Mac.
+with the tree that has every part here beside the tree before any of
+them. A quiet Mac draws a frame more slowly than a busy one, so a
+part's figures compare with those of its own sitting. Home's first
+frame in a tab was not taken again on the quiet Mac.
 
-| Step | Change | Done when |
-|---|---|---|
-| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back, and its Live page shows a texture that device draws, as drawn, on the Mac and the web host |
-| 10 | Backdrop (3.8) | The gallery's Backdrop page shows glass over what scrolls under it, on the Mac and the web host |
-
-Step 9 is done: images, their release, the gallery's image drawn with
-its own GPU device, and a canvas that shows a texture the program
-draws. Step 10 is done, with the gallery for its caller: the design
-has none.
+Home follows its design in Figma, the file home.md names. That design
+has no canvas, no image or texture of a program's and no backdrop: the
+gallery is the one caller of each.
 
 ## 5) Left out, by name
 
@@ -658,8 +660,8 @@ large field laid out in slices.
   says otherwise.
 - **Asynchronous pipeline creation.** First use pays a cold compile on
   the frame until `std.wgpu` has the call.
-- **Accessibility.** The scene is what an assistive tool would read. No
-  step builds that.
+- **Accessibility.** The scene is what an assistive tool would read.
+  Nothing builds that.
 - **Shaders a client wrote**, and **lighting**.
 
 ## 6) Decisions and open questions
@@ -680,7 +682,6 @@ Decided by Rasmus on 2026-12-06:
   later.
 - The design is Home's in Figma. A gallery program is built, and it is
   `sys.ui_gallery`.
-- This plan is a project of its own.
 
 Decided by Rasmus on 2026-12-07:
 

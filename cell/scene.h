@@ -218,7 +218,7 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * dimmed where it was drawn. */
 #define SCENE_PAINT_BACKDROP 3
 
-/* The catalog of effects (docs/ui_plan.md 3.7).
+/* The catalog of effects (docs/scene.md 3.7).
  *
  * Bands of light that go from left to right over the display, a wave,
  * of which a shape shows what falls on it. The shape is filled with
@@ -594,7 +594,7 @@ struct scene_state {    /* 40 bytes */
 };
 
 /* Display lists. A list is draws alone, in order: what a node is without
- * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
+ * an id, a parent, an order and a motion (docs/scene.md 3.2). Each is
  * a struct scene_node and the text_size bytes after it, the two padded
  * to 16, so a draw is at a multiple of 16 from the list's start. A draw
  * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a

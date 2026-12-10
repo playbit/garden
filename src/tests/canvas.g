@@ -574,7 +574,7 @@ fn worst g ref std.wgpu.Gpu, target std.wgpu.Texture, view std.wgpu.TextureView,
   most
 }
 
--- Boxes drawn by the pipeline's own coverage (docs/ui_plan.md 4, step 1).
+-- Boxes drawn by the pipeline's own coverage (docs/scene.md 3.3).
 -- At each display scale, half a pixel to four to a unit, every pixel's
 -- alpha is within CORNER of the area of the pixel the shape covers: a
 -- square box between pixels, a disc, a box of four different radii, a
@@ -794,7 +794,7 @@ fn shadow g ref std.wgpu.Gpu, target std.wgpu.Texture, view std.wgpu.TextureView
   most, sum
 }
 
--- A box's blur (docs/ui_plan.md 3.3): the box seen through a Gaussian
+-- A box's blur (docs/scene.md 3.3): the box seen through a Gaussian
 -- whose standard deviation is the blur, with no texture. What a pixel
 -- reads is within SHADOW of the Gaussian's integral over the shape, in
 -- its mean over the pixel, for a blur of a pixel or more: square and

@@ -1,7 +1,7 @@
 # 2026-12-08, text fields in the kit: what a key costs
 
-Step 5 of [the UI system](../ui_plan.md): a field is the program's
-text, edited by the kit ([the plan](../ui_plan.md), 3.10). Before is
+Step 5 of [the UI system](../scene.md): a field is the program's
+text, edited by the kit ([the design](../scene.md), 3.10). Before is
 Garden `287a27f2`, [scopes](ui-scopes.md), for the times, and
 `47d593bf` for the sizes, which differs from it in the compositor's
 store, in the painter's shader being a file, and in no line of the
@@ -52,7 +52,7 @@ the program sets the text or the field's width changes, 19 ms for
 each width. The rows were not what bound: these texts are 1,638 and
 about 1,150 rows. So the numbers hold for prose and a field is no
 place for one long line; where a field ends is
-[the plan's](../ui_plan.md) open question 1, and laying a large field
+[the design's](../scene.md) open question 1, and laying a large field
 out in slices is among what it leaves out by name.
 
 ## A key in the kit

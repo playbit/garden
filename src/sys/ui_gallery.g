@@ -1,5 +1,5 @@
 -- sys.ui_gallery: what the scene's library draws, a page a feature, with
--- its controls (docs/ui_plan.md 3.11): each step's first caller, the
+-- its controls (docs/scene.md 3.11): each feature's first caller, the
 -- place to tune a detail, and a test whose frames are hashed. A
 -- compositor client:
 --   ./run.sh incognito=1 compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin
@@ -208,7 +208,7 @@ fn number v int -> buffer 16 byte = {
   t
 }
 
--- Boxes (docs/ui_plan.md 3.3): corners of every radius from square to a
+-- Boxes (docs/scene.md 3.3): corners of every radius from square to a
 -- disc, borders inside the edge over the fill, and the pieces of Home's
 -- design that are boxes.
 fn boxes = {
@@ -304,7 +304,7 @@ fn tool icon std.ui.icons.Icon, held bool = {
   }
 }
 
--- Motion (docs/ui_plan.md 3.4): a box in a lane for each curve, which a
+-- Motion (docs/scene.md 3.4): a box in a lane for each curve, which a
 -- click on Move sends to the lane's other end and the next one back; and
 -- a box whose size, corners and color change together by a spring. The
 -- scene moves them: this program describes where they are to be and
@@ -369,7 +369,7 @@ fn bubble said str = {
   ui.box { maxw = 200, padx = 12, pady = 8, color = BUBBLE, radius = 16 } { ui.para said INK }
 }
 
--- Sizes (docs/ui_plan.md 3.11): a box's size within its minimum and
+-- Sizes (docs/scene.md 3.11): a box's size within its minimum and
 -- maximum, whichever way it got it. Shares of a row that stop at a
 -- maximum or start from a minimum, the others taking what that leaves;
 -- a column no wider than its maximum, placed by its parent's alignment
@@ -411,7 +411,7 @@ fn sizes = {
   }
 }
 
--- Presence (docs/ui_plan.md 3.4, 3.11): what comes into a description
+-- Presence (docs/scene.md 3.4, 3.11): what comes into a description
 -- comes in from somewhere, and what leaves it goes out to somewhere, by
 -- its box's curve, and the boxes beside it move to their new places by
 -- theirs. The scene moves all of it: a chip that left is not described
@@ -462,7 +462,7 @@ fn presence = {
   }
 }
 
--- List (docs/ui_plan.md 3.11): ten thousand rows, of which the block is
+-- List (docs/scene.md 3.11): ten thousand rows, of which the block is
 -- run for those in view and a few beside them. The line under it says
 -- for how many. Its scrollbar is the scene's (3.9): the wheel shows it,
 -- and the pointer drags its thumb. Under it a row that scrolls
@@ -491,7 +491,7 @@ fn rows = {
   }
 }
 
--- Kept (docs/ui_plan.md 3.11): three blocks, each kept by a version. A
+-- Kept (docs/scene.md 3.11): three blocks, each kept by a version. A
 -- block says how many times it was described: Change raises its
 -- version, which describes it once more, and describing the window
 -- again, by its button or by the pointer coming over a button, runs
@@ -524,7 +524,7 @@ fn keeps = {
   }
 }
 
--- States (docs/ui_plan.md 3.9): a button and a row that look one way
+-- States (docs/scene.md 3.9): a button and a row that look one way
 -- while the pointer is on them and another while a button holds them.
 -- The scene shows it: the program says the looks once, and is not told
 -- of the pointer's coming and going, so the count of descriptions
@@ -558,7 +558,7 @@ fn states = {
   }
 }
 
--- Menus (docs/ui_plan.md 3.9): a box's shadow, the Gaussian of its shape,
+-- Menus (docs/scene.md 3.9): a box's shadow, the Gaussian of its shape,
 -- by its blur and how far down it lies; and menus, each a box on a
 -- surface of the scene that hangs from the button that opens it, over
 -- everything and out of every clip. A press outside one, Escape, or
@@ -713,7 +713,7 @@ fn chart seed int = {
   let _ = draw.text (f32 (77 + wide)) 200 "The mean of four" INK
 }
 
--- Canvas (docs/ui_plan.md 3.6): a rectangle its block draws in freely.
+-- Canvas (docs/scene.md 3.6): a rectangle its block draws in freely.
 -- The chart's lines, bars, dots and labels are no elements and no
 -- nodes: the canvas is one node, and they are its display list, which
 -- the scene paints. The block is run when the canvas's version is not
@@ -758,7 +758,7 @@ global effectsdescribed int = 0
 -- A line of a text not there yet: a grey bar w wide.
 fn bar w int = std.ui.rect { w = w, h = 10, radius = 5, color = GREY }
 
--- Effects (docs/ui_plan.md 3.7): what waits shimmers. The scene keeps
+-- Effects (docs/scene.md 3.7): what waits shimmers. The scene keeps
 -- the time and draws the frames, so the page is described once and the
 -- program sleeps while the wave goes over it: the count does not grow.
 -- A text of several rows and the bars beside a disc show one wave, a
@@ -1013,7 +1013,7 @@ fn show ch wchan std.scene.Msg, next Shown = {
   bygpu = next.drawn
 }
 
--- Images (docs/ui_plan.md 3.6, step 9): an image of the program's
+-- Images (docs/scene.md 3.6): an image of the program's
 -- own, drawn with its own GPU device where it has a stream and read
 -- back, its pixels in a Memory object the compositor reads. One image
 -- is drawn three times: a pixel a unit, at half that, and wider than
@@ -1055,7 +1055,7 @@ global livesmall bool = false
 global wantsmall bool = false
 global nolive bool = false
 
--- Live (docs/ui_plan.md 3.6, step 9): a canvas that shows a texture
+-- Live (docs/scene.md 3.6): a canvas that shows a texture
 -- the gallery draws with its own GPU device, as it draws it. Nothing
 -- is read back: the picture goes from the gallery's device to the
 -- compositor's on the GPU (std.wgpu.shared, std.ui.image.show). Next
@@ -1131,7 +1131,7 @@ fn glazed b std.ui.Box, said str = {
   }
 }
 
--- Backdrop (docs/ui_plan.md 3.8): a box whose fill is what the display
+-- Backdrop (docs/scene.md 3.8): a box whose fill is what the display
 -- shows under it, blurred, which the compositor makes of the frame as
 -- it stands when the box is drawn. A wider blur; a tint over it, round
 -- corners and an edge; and a bar of glass over a list that scrolls
@@ -1192,7 +1192,7 @@ fn pair red u64, blue u64, fade f32, said str = {
   }
 }
 
--- Scopes (docs/ui_plan.md 3.5): a box's fade takes of the box and of
+-- Scopes (docs/scene.md 3.5): a box's fade takes of the box and of
 -- what is in it as of one thing, so the square behind does not show
 -- through the one in front where a fade is over both, as it does where
 -- each is at half; two that are apart are each faded, which looks the

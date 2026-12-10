@@ -1,6 +1,6 @@
 # 2026-12-09, a GPU stream for a compositor's client: what the ask and the stream cost
 
-Step 9 of [the UI system](../ui_plan.md), its last part: a compositor's
+Step 9 of [the UI system](../scene.md), its last part: a compositor's
 client asks for a GPU stream of its own, the `gpu` cell makes one at
 the compositor's word ([m7.md](../m7.md), 4), and the gallery draws its
 image with it. Before is Garden `8f7eb2ff`,

@@ -159,7 +159,8 @@ flowchart TB
 - **Scene graph**: clients publish retained nodes and resources to the display
   owner. Home and the standalone compositor render these trees through
   WebGPU and expose their geometry to the inspector. A surface client can
-  also draw directly to the window. [Scene protocol](m4.md) · [WebGPU](m7.md)
+  also draw directly to the window. [Scene protocol](m4.md) · [WebGPU](m7.md) ·
+  [The scene](scene.md)
 
 - **Inspector**: a capability that lets AI tools read the capability graph,
   memory objects, and the scene tree as one uniform tree of typed records with

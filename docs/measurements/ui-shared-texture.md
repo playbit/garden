@@ -1,6 +1,6 @@
 # 2026-12-09, shared textures: what a picture a program draws costs to pass
 
-Step 9 of [the UI system](../ui_plan.md), its second half: a canvas
+Step 9 of [the UI system](../scene.md), its second half: a canvas
 shows a texture its program draws with its own GPU device, and the
 host passes each picture from the program's device to the
 compositor's on the GPU ([the mechanism](../m7.md#6-vzruns-side),

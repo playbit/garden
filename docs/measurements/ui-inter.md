@@ -1,7 +1,7 @@
 # 2026-12-07, the kit's text in Inter: what shaping costs a program, and what glyph runs cost the compositor
 
 `std.ui`'s text is Inter Variable, shaped in the program and sent as
-glyph runs ([the UI system](../ui_plan.md), section 6), where it was a
+glyph runs ([the UI system](../scene.md), section 6), where it was a
 bitmap face the scene drew from TEXT nodes, a cell a character. Before
 is Garden `97a7c244`, [scrollbars](ui-scrollbars.md). After is this
 change as it was first reviewed, `29616e20`: what the review changed
