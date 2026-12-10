@@ -598,6 +598,93 @@ static void pool_give(uint64_t first, uint64_t units) {
     memset(pool + first * SYS_MAP_ALIGN, 0, units * SYS_MAP_ALIGN);
 }
 
+/* ---- Shares ----------------------------------------------------------- */
+
+/* A count of a share's: its field, 32 bits in narrow or 64 in wide, the
+ * other NULL, and what a bug's message calls it. */
+struct share_field {
+    uint32_t*   narrow;
+    uint64_t*   wide;
+    const char* name;
+};
+
+static _Noreturn void share_bug(const char* name, const char* what) {
+    print_str(SV_STDERR, "sv: bug: a share's ");
+    print_str(SV_STDERR, name);
+    print_str(SV_STDERR, what);
+    print_str(SV_STDERR, "\n");
+    host_exit_group(2);
+}
+
+static struct share_field field32(uint32_t* count, const char* name) {
+    return (struct share_field){ count, NULL, name };
+}
+
+static struct share_field field64(uint64_t* count, const char* name) {
+    return (struct share_field){ NULL, count, name };
+}
+
+/* The field of share that counts what (sv/cap.h, struct share). */
+static struct share_field share_field(struct share* share, enum share_count what) {
+    if (share == NULL) {
+        bug("a count changed on no share");
+    }
+    switch (what) {
+        case SHARE_BYTES:       return field64(&share->bytes, "bytes");
+        case SHARE_OBJECTS:     return field32(&share->objects, "objects");
+        case SHARE_QUEUES:      return field32(&share->queues, "queues");
+        case SHARE_DIRTY_HUGE:  return field32(&share->dirty[0], "huge dirty units");
+        case SHARE_DIRTY_SMALL: return field32(&share->dirty[1], "small dirty units");
+        case SHARE_CELLS:       return field32(&share->cells, "live cells");
+        case SHARE_RAM:         return field32(&share->ram, "blocks of RAM");
+        case SHARE_CAP_BYTES:   return field64(&share->cap_bytes, "table bytes");
+        case SHARE_STACK_PAGES: return field64(&share->stack_pages, "stack aliases");
+    }
+    bug("a share's count of no kind");
+}
+
+void share_add(struct share* share, enum share_count what, uint64_t n) {
+    struct share_field f = share_field(share, what);
+    if (f.narrow != NULL) {
+        if (n > UINT32_MAX - *f.narrow) {
+            share_bug(f.name, " past its width");
+        }
+        *f.narrow = (uint32_t)(*f.narrow + n);
+        return;
+    }
+    if (n > UINT64_MAX - *f.wide) {
+        share_bug(f.name, " past its width");
+    }
+    *f.wide += n;
+}
+
+void share_sub(struct share* share, enum share_count what, uint64_t n) {
+    struct share_field f = share_field(share, what);
+    if (f.narrow != NULL) {
+        if (n > *f.narrow) {
+            share_bug(f.name, " below zero");
+        }
+        *f.narrow = (uint32_t)(*f.narrow - n);
+        return;
+    }
+    if (n > *f.wide) {
+        share_bug(f.name, " below zero");
+    }
+    *f.wide -= n;
+}
+
+void share_move(struct share* from, struct share* to, enum share_count what, uint64_t n) {
+    share_sub(from, what, n);
+    share_add(to, what, n);
+}
+
+void share_limit_set(struct share* share, uint32_t limit) {
+    if (share == NULL) {
+        bug("a limit set on no share");
+    }
+    share->limit = limit;
+}
+
 /* ---- Objects ---------------------------------------------------------- */
 
 static void share_check(uint32_t owner, const struct share* share) {
@@ -757,8 +844,9 @@ static struct object* object_new(uint32_t kind, uint32_t owner, struct share* sh
     o->kind = kind;
     o->owner = owner;
     if (share != NULL) {
-        share->objects++;
-        share->queues += kind == SYS_OBJ_CHANNEL; /* queue_open makes it, or finds it kept */
+        share_add(share, SHARE_OBJECTS, 1);
+        /* queue_open makes it, or finds it kept */
+        share_add(share, SHARE_QUEUES, kind == SYS_OBJ_CHANNEL);
     }
     object_live++;
     if (i >= object_top) {
@@ -779,8 +867,8 @@ static void entry_free(struct object* o, struct share* share) {
         if (share->objects == 0 || share->queues < queues) {
             bug("a share's objects or queues below zero");
         }
-        share->objects--;
-        share->queues -= queues;
+        share_sub(share, SHARE_OBJECTS, 1);
+        share_sub(share, SHARE_QUEUES, queues);
     }
     bool queue = o->queue_made;
     queues_kept += queue && o->kind == SYS_OBJ_CHANNEL; /* its endpoint leaves it */
@@ -932,10 +1020,8 @@ void object_adopt_memory(struct object* o, struct share* from, uint32_t owner, s
     uint64_t bytes = object_memory_charge(o);
     if (!from->objects || from->bytes < bytes)
         bug("startup Memory charged to a share that does not hold it");
-    from->objects--;
-    from->bytes -= bytes;
-    to->objects++;
-    to->bytes += bytes;
+    share_move(from, to, SHARE_OBJECTS, 1);
+    share_move(from, to, SHARE_BYTES, bytes);
     o->owner = owner;
 }
 
@@ -979,7 +1065,7 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share)
     o->owed = mapping != NULL ? taken : 0;
     o->whole = false;
     if (share != NULL) {
-        share->bytes += taken;
+        share_add(share, SHARE_BYTES, taken);
     }
     return object_index(o);
 }
@@ -1026,7 +1112,7 @@ void share_pay(struct share* share, uint32_t n) {
     if (share == NULL || n > UINT32_MAX - share->objects) {
         bug("a charge to no share, or more objects than a count holds");
     }
-    share->objects += n;
+    share_add(share, SHARE_OBJECTS, n);
 }
 
 void share_repay(struct share* share, uint32_t n) {
@@ -1034,7 +1120,7 @@ void share_repay(struct share* share, uint32_t n) {
     if (share == NULL || share->objects - share->queues < n) {
         bug("a share's objects below zero, or below its endpoints");
     }
-    share->objects -= n;
+    share_sub(share, SHARE_OBJECTS, n);
 }
 
 void cap_charge(struct share* share, struct cap* k) {
@@ -1172,7 +1258,7 @@ void object_free(uint32_t object, struct share* share) {
             if (share->bytes < taken) {
                 bug("a share's bytes below zero");
             }
-            share->bytes -= taken;
+            share_sub(share, SHARE_BYTES, taken);
         }
     }
     entry_free(o, share);

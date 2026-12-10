@@ -1179,7 +1179,7 @@ int64_t cell_cap_grow(struct cell* c, uint32_t n) {
     if (cap_table_grow(t) < 0) {
         sv_die("bug: a table below every index did not grow");
     }
-    share->cap_bytes += CAP_STEP_BYTES;
+    share_add(share, SHARE_CAP_BYTES, CAP_STEP_BYTES);
     if (t->top > cap_tables.top) {
         cap_tables.top = t->top;
     }
@@ -2766,7 +2766,7 @@ static void ram_charge_start(struct cell* c) {
     }
     c->ram_next = ram_unit_after(c->ram_start - 1);
     c->ram_blocks = c->ram_start - SYS_RAM_START_LEAST;
-    cell_share(c)->ram += c->ram_blocks;
+    share_add(cell_share(c), SHARE_RAM, c->ram_blocks);
     ram_promise(c, (uint64_t)c->ram_blocks * SYS_BLOCK_SIZE);
 }
 
@@ -2777,12 +2777,9 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     {
         sv_die("bug: a cell's RAM, stack aliases or table moved off a share that does not hold it");
     }
-    from->ram -= c->ram_blocks;
-    to->ram += c->ram_blocks;
-    from->stack_pages -= c->stack_pages;
-    to->stack_pages += c->stack_pages;
-    from->cap_bytes -= cap_bytes;
-    to->cap_bytes += cap_bytes;
+    share_move(from, to, SHARE_RAM, c->ram_blocks);
+    share_move(from, to, SHARE_STACK_PAGES, c->stack_pages);
+    share_move(from, to, SHARE_CAP_BYTES, cap_bytes);
 }
 
 /* What the units of c past its first block lack of the host's pages,
@@ -2820,7 +2817,7 @@ static void stack_release(struct cell* c, uint32_t pages) {
     }
     room_ram_release(pages * STACK_TABLE_ROOM);
     c->stack_pages -= pages;
-    share->stack_pages -= pages;
+    share_sub(share, SHARE_STACK_PAGES, pages);
 }
 
 /* linux/task-map.h, GARDEN_TASK_UNMAP: the kernel reports only the aliases
@@ -2902,7 +2899,7 @@ static void ram_release(struct cell* c) {
         if (share->ram < c->ram_blocks) {
             sv_die("bug: a cell's RAM given back to a share that does not hold it");
         }
-        share->ram -= c->ram_blocks;
+        share_sub(share, SHARE_RAM, c->ram_blocks);
         c->ram_blocks = 0;
     }
     for (uint32_t e = 1; e < CELL_RAM_EXTENTS; e++) {
@@ -3054,7 +3051,7 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
         return r == TASK_E_NOMEM ? SYS_E_FULL : SYS_E_INVALID;
     }
     c->stack_pages += (uint32_t)pages;
-    share->stack_pages += pages;
+    share_add(share, SHARE_STACK_PAGES, (uint64_t)pages);
     room_ram_promise(pages * STACK_TABLE_ROOM);
     return (int64_t)pages;
 }
@@ -3140,7 +3137,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     }
     c->ram_next = ram_unit_after(u);
     c->ram_blocks += blocks;
-    share->ram += blocks;
+    share_add(share, SHARE_RAM, blocks);
     ram_promise(c, size);
     if (ipa >= SYS_BOOT_END) {
         /* The units since the start's: those below ram_next but its

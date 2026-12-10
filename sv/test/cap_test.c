@@ -128,7 +128,7 @@ static void count_cap(struct fixture* f, struct counts* counts, uint32_t id, uin
  * all. Check the same partition for records, including the per-cell and
  * per-receiver lists of live records and slots. */
 static uint32_t check_slots(
-    struct fixture* f, uint32_t cell, struct counts* counts, uint32_t* charged) {
+    struct fixture* f, uint32_t cell, struct counts* counts, struct share* charged) {
     struct cap_table* t = &f->table[cell];
     CHECK(t->top >= CAP_STEP && t->top <= TOP_LIMIT && t->top % CAP_STEP == 0);
     CHECK(t->next_generation && t->next_generation <= SYS_HANDLE_GENERATION_MAX);
@@ -160,7 +160,7 @@ static uint32_t check_slots(
         CHECK(!cap_lookup(t, h | (UINT64_C(1) << 63), 0));
         count_cap(f, counts, k->object, k->rights);
         CHECK(k->charged == (o->kind == SYS_OBJ_SPACE)); /* every one a table's op made */
-        *charged += k->charged;
+        share_add(charged, SHARE_OBJECTS, k->charged);
         if (o->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV)) {
             CHECK(cap_receiver(t, k)->cell == cell);
             recv_slots++;
@@ -229,12 +229,12 @@ static void check(struct fixture* f) {
     struct share  charged[SHARES] = { 0 };
     for (uint32_t c = 0; c < TABLES; c++) {
         if (f->active[c]) {
-            uint32_t recv_slots = check_slots(f, c, counts, &charged[c % SHARES].objects);
+            uint32_t recv_slots = check_slots(f, c, counts, &charged[c % SHARES]);
             check_records(f, c, counts, recv_slots);
             uint64_t bytes =
                 (f->table[c].top - CAP_STEP) * (sizeof(struct cap) + sizeof(struct receiver));
             CHECK(cap_table_bytes(&f->table[c]) == bytes);
-            charged[c % SHARES].cap_bytes += bytes;
+            share_add(&charged[c % SHARES], SHARE_CAP_BYTES, bytes);
         } else {
             const struct cap_table* t = &f->table[c];
             CHECK(t->top == CAP_STEP && !t->free && !t->free_first && !t->receiver_free);
@@ -253,10 +253,10 @@ static void check(struct fixture* f) {
         if (o->owner != OBJECT_OWNER_SV) {
             CHECK(o->owner < SHARES);
             struct share* s = &charged[o->owner];
-            s->objects++;
-            s->queues += o->kind == SYS_OBJ_CHANNEL;
+            share_add(s, SHARE_OBJECTS, 1);
+            share_add(s, SHARE_QUEUES, o->kind == SYS_OBJ_CHANNEL);
             if (o->kind == SYS_OBJ_MEMORY)
-                s->bytes += memory_charge(o->size);
+                share_add(s, SHARE_BYTES, memory_charge(o->size));
         }
         if (o->kind != SYS_OBJ_CHANNEL)
             continue;
@@ -272,7 +272,7 @@ static void check(struct fixture* f) {
             bool space = object_at(m->caps[0].object)->kind == SYS_OBJ_SPACE;
             CHECK(space ? m->payer < SHARES : m->payer == OBJECT_OWNER_SV);
             if (space)
-                charged[m->payer].objects++;
+                share_add(&charged[m->payer], SHARE_OBJECTS, 1);
             caps++;
         }
         CHECK(caps == queue_caps(q));
@@ -367,7 +367,7 @@ static void end_table(struct fixture* f, uint32_t cell) {
     for (uint32_t i = 1; i < t->top; i++)
         if (t->slots[i].generation)
             drop(f, cell, &t->slots[i]);
-    f->share[cell % SHARES].cap_bytes -= cap_table_bytes(t);
+    share_sub(&f->share[cell % SHARES], SHARE_CAP_BYTES, cap_table_bytes(t));
     cap_table_end(t);
     f->active[cell] = false;
 }
@@ -572,7 +572,7 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
             return SYS_E_FULL;
         int64_t r = cap_table_grow(t);
         if (r == 0)
-            s->cap_bytes += CAP_STEP_BYTES;
+            share_add(s, SHARE_CAP_BYTES, CAP_STEP_BYTES);
         return r;
     }
     if (op <= MAKE_LAST)

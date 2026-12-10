@@ -270,7 +270,10 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
     if ((from == NULL) != (to == NULL)) {
         struct share* share = &sv_cell_slot(c->charged)->share;
         CHECK(to != NULL || share->cells != 0);
-        share->cells = to != NULL ? share->cells + 1 : share->cells - 1;
+        if (to != NULL)
+            share_add(share, SHARE_CELLS, 1);
+        else
+            share_sub(share, SHARE_CELLS, 1);
     }
     c->state = state;
 }
@@ -409,7 +412,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
         by);
     if (r < 0)
         return r;
-    c->share.limit = limit;
+    share_limit_set(&c->share, limit);
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, d->heap, c));
     cell_set_store(c, cell_cap_move(parent, d->store, c));
@@ -481,10 +484,10 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
         return r;
     /* One share for a cell and all it spawns: the spawner's. */
     CHECK(c->charged == c->index && c->state == CELL_RUNNABLE && c->share.cells != 0);
-    c->share.cells--;
+    share_sub(&c->share, SHARE_CELLS, 1);
     cell_ram_recharge(c, &c->share, share);
     c->charged = parent->charged;
-    share->cells++;
+    share_add(share, SHARE_CELLS, 1);
     c->unnamed = word == NULL;
     c->named = word != NULL;
     c->one_writer = entry.one_writer;
@@ -1922,7 +1925,7 @@ static struct cell* boot_cell(uint32_t i) {
             "model",
             "by the model")
         == 0);
-    c->share.limit = SHARE_BLOCKS; /* what a boot gives (sv/main.c, boot_share) */
+    share_limit_set(&c->share, SHARE_BLOCKS); /* what a boot gives (sv/main.c, boot_share) */
     return c;
 }
 
