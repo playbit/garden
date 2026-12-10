@@ -38,6 +38,14 @@ static void locked(void) {
 
 /* ---- State ------------------------------------------------------------ */
 
+/* The device, read and written through the kernel's page cache, which is
+ * a second cache behind the block pool (sv/space.c): a block that left
+ * the pool with its last window is read again from there in 70 us, and
+ * the kernel reads ahead of a run of blocks while sv hashes. With
+ * O_DIRECT (Linux open(2)) a read of 5 GiB took a quarter longer and a
+ * program's blob loaded again two thirds longer, for memory that is the
+ * kernel's to take back either way
+ * (docs/measurements/store-direct-reads.md). */
 static int64_t     fd = -1;
 static const char* device = ""; /* the path store_open was given */
 /* The record table and transaction buffers live here. The free-space
