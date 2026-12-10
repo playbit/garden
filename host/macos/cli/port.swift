@@ -46,7 +46,9 @@ var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let BINARY_MAX = 1_048_576 - 16 // INIT_BINARY_MAX (cell/init.h): a store's value less the entry's header
+let BINARY_MAX = 1_048_576 - 16 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
+let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
+let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
@@ -1483,14 +1485,14 @@ func parseHash(_ s: String) throws -> [UInt8] {
 }
 
 func tooBig(_ what: String, _ bytes: Int) -> Failure {
-    Failure("\(what): \(bytes) bytes, more than the binary cache's limit of \(BINARY_MAX) bytes")
+    Failure("\(what): \(bytes) bytes, more than the \(CACHE_BINARY_MAX) bytes of the largest binary the cache holds, which it stores in one commit (docs/store.md, \"The binary cache\")")
 }
 
 struct PushResult {
     let hash: String
     let bytes: Int
     let stored: Bool // false: the cache held it, and nothing was stored
-    let us: UInt64 // the record's send to its DONE
+    let us: UInt64 // the first piece's send to the last one's DONE
     var line: String { "\(hash), \(bytes) bytes, " + (stored ? "stored" : "held already: nothing stored") + ", in \(us) us" }
 }
 
@@ -1503,22 +1505,34 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
 }
 
 // The bytes of a binary, read already, as a build at a ref reads them under
-// its lock (mcp.swift, exportAndBuild); binary names them in a refusal.
+// its lock (mcp.swift, exportAndBuild); binary names them in a refusal. They
+// go in pieces, each a record of AGENT_RECORD_MAX bytes at most that says
+// the binary's size and where the piece lies in it (cell/agent.h, struct
+// agent_push), in order; the last one's answer is the binary's.
 func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult {
     if bytes.isEmpty { throw Failure("\(binary): the binary is empty") }
-    if bytes.count > BINARY_MAX { throw tooBig(binary, bytes.count) }
+    if bytes.count > CACHE_BINARY_MAX { throw tooBig(binary, bytes.count) }
+    let piece = AGENT_RECORD_MAX - 16
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_PUSH, [UInt8](bytes))
-    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
-    switch result {
-    case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
-    case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, so \(binary) has no room: garden unpin binaries, then garden collect")
-    case SYS_E_INVALID: throw Failure("the push was refused (-1): a size init does not take, or " + collectionRefused)
-    case ..<0: throw Failure("the push was refused: \(result)")
-    default: break
+    var at = 0
+    while true {
+        let end = min(at + piece, bytes.count)
+        let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
+        switch result {
+        case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
+        case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")
+        case SYS_E_INVALID: throw Failure("the push was refused (-1): a piece init does not take, as when another push began before this one ended, or " + collectionRefused)
+        case ..<0: throw Failure("the push was refused: \(result)")
+        case AGENT_PUSH_MORE where end < bytes.count:
+            at = end
+            continue
+        case 0 where end == bytes.count, 1 where end == bytes.count: break
+        default: throw Failure("the push of \(binary) was answered \(result) at byte \(end) of \(bytes.count)")
+        }
+        let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+        guard let m = records.first(where: { $0.type == AGENT_BINARY })?.payload, m.count == 48 else { throw Failure("no BINARY for the push") }
+        return PushResult(hash: hashHex(m[0..<32]), bytes: bytes.count, stored: result == 0, us: us)
     }
-    guard let m = records.first(where: { $0.type == AGENT_BINARY })?.payload, m.count == 48 else { throw Failure("no BINARY for the push") }
-    return PushResult(hash: hashHex(m[0..<32]), bytes: bytes.count, stored: result == 0, us: us)
 }
 
 struct StartResult {
@@ -1591,7 +1605,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
-    case INIT_E_TOOBIG: throw Failure("\(hash): compiled cache entry exceeds 1 MiB")
+    case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 1,048,560 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
@@ -1639,6 +1653,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
     if result == -36 { throw Failure("collection needs the trusted compiler grant to authenticate cached dependencies") }
+    if result == SYS_E_FULL { throw Failure("the collection was refused (-5), and deleted no binary: the store's device is too full to retire a binary or to write the cache's map, or the cache's compiled rows reach more than 4,096 keys. For a full device, garden collect again once the store has reclaimed what earlier collections retired; refused still, the room has to come from something else on the device") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }

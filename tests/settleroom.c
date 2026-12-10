@@ -1,5 +1,7 @@
-/* Fill a disposable 256 MiB source/cache test store. Give back two whole
- * blocks so a small edit fits while a larger settlement is refused. */
+/* Fill a disposable 256 MiB source/cache test store, and give back the
+ * block the fill ended in and the one before it: between one block and two
+ * are then free above the store's reserve, so a settlement of more than
+ * two blocks is refused. */
 #include "cell/cell.h"
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -22,8 +24,8 @@ void cell_main(const struct sys_boot_info* boot) {
         memset(data + (uint64_t)b * SYS_BLOCK_SIZE, b + 1, SYS_BLOCK_SIZE);
         int64_t r = cell_commit(&h, 1, SYS_COMMIT_SYNC);
         if (r == SYS_E_FULL) {
-            cell_assert(b >= 2);
-            struct sys_block_range tail = { b - 2, 3 };
+            cell_assert(b >= 1);
+            struct sys_block_range tail = { b - 1, 2 };
             cell_assert(cell_space_discard(h, &tail, 1) == 0);
             cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
             cell_write("settleroom: ready\n", sizeof "settleroom: ready\n" - 1);

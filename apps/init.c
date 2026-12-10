@@ -49,6 +49,7 @@
 #include "cell/llm.h"
 #include "cell/quic.h"
 #include "cell/source.h"
+#include "cell/build.h"
 #include "cell/build_cache.h"
 #include "apps/fs_wire.h"
 
@@ -2542,32 +2543,45 @@ static void wire(void) {
 
 /* Init's default store, root 0, a plain map, so that the replicator leaves
  * it alone (docs/kvr.md 3). Its keys and values are docs/store.md, "The
- * binary cache": 'i' and a binary's SHA-256 to a struct binary_entry and
- * the binary's bytes; 'p' and a name to a pinned hash. Committed at a COLLECT
- * and a HALT only (cache_commit). */
+ * binary cache": 'i' and a binary's SHA-256 to a struct binary_entry, which
+ * names the private Space of this store that holds the binary's bytes; 'p'
+ * and a name to a pinned hash. An entry and its Space are committed
+ * together where a binary is stored (draft_commit), and what else changed
+ * at a COLLECT and a HALT (cache_commit). */
 struct binary_entry {
-    uint32_t version; /* ENTRY_VERSION */
-    uint32_t flags;   /* 0 */
-    uint64_t size;    /* the binary's bytes, which follow */
+    uint32_t version;  /* ENTRY_VERSION */
+    uint32_t flags;    /* 0 */
+    uint64_t size;     /* the binary's bytes, 1 to INIT_BINARY_MAX */
+    uint64_t space[2]; /* the id of the Space they are in, from its byte 0 */
 };
-#define ENTRY_VERSION 1
+#define ENTRY_VERSION 3
 #define BINARY_KEY    (1 + SHA256_SIZE)
-_Static_assert(sizeof(struct binary_entry) == 16, "an entry's header is 16 bytes");
-_Static_assert(
-    INIT_BINARY_MAX == KV_VALUE_MAX - sizeof(struct binary_entry), "an entry fits a value");
-_Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfer object");
+_Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
 
-/* The cache's cap: 64 MiB of the store in use, about 500 binaries of today's
- * size, well under the 512 MiB a store may grow to, since a store is mapped
- * whole. It bounds the writes that add, a push and a pin (room): with this
- * many blocks in use, init collects, which compacts, when something may
- * have become garbage since the last collection, and refuses the write
- * when the store is still at the cap. A delete, an unpin or the drop of a
- * corrupt entry, is never refused by the cap: it needs a page, the store
- * may grow to 256 blocks, and it is what makes room. A write takes at most
- * one block more (docs/kv.md 3, room), and the store may grow past the cap
- * for a compaction's copy, so a compaction always has room. */
+/* The cache's two caps, which bound the writes that add, a binary stored
+ * and a pin (room). The binaries' bytes together, BINARY_CACHE_BYTES: each
+ * is in a Space of its own, so nothing of the store's bounds them sooner.
+ * And BINARY_CACHE_BLOCKS of the store itself in use, which holds the
+ * entries, the pins and the compiled rows: well under the 512 MiB a store
+ * may grow to, since a store is mapped whole and one that fills to its
+ * last block cannot be compacted again. At either cap init collects, which
+ * compacts, when something may have become garbage since the last
+ * collection, and refuses the write when the cache is still at the cap. A
+ * delete, an unpin or the drop of a corrupt entry, is never refused by a
+ * cap: it needs a page, the store may grow to 256 blocks, and it is what
+ * makes room. A write takes at most one block more (docs/kv.md 3, room),
+ * and the store may grow past the cap for a compaction's copy, so a
+ * compaction always has room. */
+#define BINARY_CACHE_BYTES  (SYS_U64(1) << 30)
 #define BINARY_CACHE_BLOCKS 32
+/* What init may hold written and not committed beside a binary being
+ * stored (cell/init.h, INIT_DIRTY_RESERVE): the store at its cap with the
+ * block a write may add, as much again for a compaction's copy, and the
+ * boot space's slots under a STAGE. A built binary's draft is one block,
+ * the first of its Space, which sv counts apart from these. */
+_Static_assert(
+    2 * (BINARY_CACHE_BLOCKS + 1) + SYS_BOOT_SLOTS <= INIT_DIRTY_RESERVE,
+    "init's own writes fit the reserve a binary leaves of the dirty share");
 /* Explicit pins and the app/<label> pin written by START share this table.
  * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
@@ -2607,32 +2621,33 @@ struct pin {
 static struct pin pins[PINS_MAX]; /* the store's, as pins_load last read them */
 static uint32_t   pin_count;
 
-static const uint8_t* transfer;      /* the gateway's object, READ, from the first PUSH */
-static uint8_t*       listing;       /* init's object for BINARIES, mapped with WRITE */
-static int64_t        listing_clone; /* its READ clone, until a reply carries it */
-static uint8_t binary_copy[INIT_TRANSFER_SIZE]; /* a PUSH's bytes, out of the gateway's reach */
+static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
+static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
+static int64_t        listing_clone;           /* its READ clone, until a reply carries it */
+static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* a binary's bytes on their way out of its Space */
 
 static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE]) {
     key[0] = 'i';
     memcpy(key + 1, hash, SHA256_SIZE);
 }
 
-/* Durability. A push, a pin and an unpin change the store in memory and
- * set dirty; nothing on the load path commits, since a start after a
- * commit meets sv's flush of the store under its one lock, which made a
- * load several times slower. The store's space is committed, without SYNC,
- * at two points only: at the end of a COLLECT (a push at the cap runs
- * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from
- * binaries that exist elsewhere, so a crash or a killed VM losing what was pushed or
- * pinned since the last halt or collection costs a push again. STAGE,
- * ACTIVATE and GOOD commit it with the boot space, with SYNC (slots_commit):
- * a root's binaries are the first thing that must not be lost. */
+/* Durability. A binary stored is committed there and then, its entry and
+ * its Space in one COMMIT without SYNC, since a Space exists from the
+ * first COMMIT that names it (draft_commit). A pin and an unpin change the
+ * store in memory and set dirty, and are committed with the next binary
+ * stored, at the end of a COLLECT (a write at a cap runs one), or at a
+ * HALT when dirty, before sv is asked to halt. The cache is derived from
+ * binaries that exist elsewhere, so a crash or a killed VM losing what was
+ * pinned since costs a pin again. STAGE, ACTIVATE and GOOD commit it with
+ * the boot space, with SYNC (slots_commit): a root's binaries are the
+ * first thing that must not be lost. */
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
  * ended, a pin or a push refused after its collection kept an entry that
  * nothing else names (request). Set at boot, since the last run's changes
- * are unknown; room collects only while it is set. */
+ * are unknown, and left set by a collection whose sweep stopped before
+ * the last entry; room collects only while it is set. */
 static int garbage = 1;
 /* The hash the request being served is about, a root for a collection it
  * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
@@ -2670,20 +2685,45 @@ static int64_t store_error(int64_t r) {
     return r == KV_E_FULL ? SYS_E_FULL : r;
 }
 
-/* An entry's value: its binary's size, or KV_E_CORRUPT when the header is
- * not this version's or the bytes are not its size. */
-static int64_t entry_size(const uint8_t* value, int64_t len) {
-    struct binary_entry h;
-    if (len < (int64_t)sizeof h) {
+/* An entry's value into *e: its binary's size, or KV_E_CORRUPT when the
+ * value is not an entry of this version. */
+static int64_t entry_read(const uint8_t* value, int64_t len, struct binary_entry* e) {
+    if (len != (int64_t)sizeof *e) {
         return KV_E_CORRUPT;
     }
-    memcpy(&h, value, sizeof h);
-    if (h.version != ENTRY_VERSION || h.flags != 0 || h.size == 0
-        || h.size != (uint64_t)len - sizeof h)
+    memcpy(e, value, sizeof *e);
+    if (e->version != ENTRY_VERSION || e->flags != 0 || e->size == 0 || e->size > INIT_BINARY_MAX
+        || (e->space[0] | e->space[1]) == 0)
     {
         return KV_E_CORRUPT;
     }
-    return (int64_t)h.size;
+    return (int64_t)e->size;
+}
+
+/* Whether *e, zero before the read that filled or refused it, names a
+ * Space: a value of this version's shape does, whatever else of it is not
+ * as it should be, a size past a bound that was larger once included. A
+ * deletion retires that Space with the entry. */
+static int entry_spaced(const struct binary_entry* e) {
+    return e->version == ENTRY_VERSION && (e->space[0] | e->space[1]) != 0;
+}
+
+/* The entry under hash into *e: 0, INIT_E_NOBINARY when the cache holds
+ * none, KV_E_CORRUPT for a value that is no entry of this version, or the
+ * store's error. */
+static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
+    struct kv* s = cell_store();
+    uint8_t    key[BINARY_KEY];
+    binary_key(key, hash);
+    int64_t t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return t;
+    }
+    const uint8_t* value;
+    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
+    int64_t        r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
+    (void)kv_end_read(s, t);
+    return r < 0 ? r : 0;
 }
 
 /* Every pin into pins[], in transaction txn: 0, or SYS_E_FULL for more
@@ -2735,24 +2775,56 @@ static int64_t pin_find(const char* name, uint32_t len) {
 
 static int64_t collect(void);
 
-/* Whether the store has the cap's blocks in use. */
-static int cache_full(const struct kv* s) {
-    struct kv_stat st;
-    kv_stat(s, &st);
-    return st.blocks - st.free_blocks >= BINARY_CACHE_BLOCKS;
+/* The bytes of the binaries the cache holds, as its entries say them, or
+ * the store's error. */
+static int64_t cache_bytes(struct kv* s) {
+    int64_t t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return t;
+    }
+    struct kv_cursor c;
+    uint8_t          i = 'i';
+    int64_t          bytes = 0;
+    int64_t          r = kv_seek(s, t, &c, &i, 1);
+    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
+        struct binary_entry e;
+        if (c.key_len == BINARY_KEY && entry_read(c.value, c.value_len, &e) > 0) {
+            bytes += (int64_t)e.size;
+        }
+        r = kv_next(s, &c);
+    }
+    (void)kv_end_read(s, t);
+    return r < 0 && r != KV_E_NOTFOUND ? r : bytes;
 }
 
-/* Room under the cap for a write that adds: 0, or SYS_E_FULL at the cap
- * when nothing became garbage since the last collection or a collection
- * leaves the store there, or the collection's error. A collection leaves
- * pins[] as the store has them. */
-static int64_t room(void) {
+/* Whether the cache is at a cap: the store's blocks in use, or with bytes
+ * not 0 its binaries' bytes and those. 1, 0, or the store's error. */
+static int64_t cache_full(struct kv* s, uint64_t bytes) {
+    struct kv_stat st;
+    kv_stat(s, &st);
+    if (st.blocks - st.free_blocks >= BINARY_CACHE_BLOCKS) {
+        return 1;
+    }
+    int64_t kept = bytes != 0 ? cache_bytes(s) : 0;
+    return kept < 0 ? kept : (uint64_t)kept + bytes > BINARY_CACHE_BYTES;
+}
+
+/* Room under the caps for a write that adds, with bytes not 0 a binary of
+ * them: 0, or SYS_E_FULL at a cap when nothing became garbage since the
+ * last collection or a collection leaves the cache there, or the
+ * collection's error. A collection leaves pins[] as the store has them. */
+static int64_t room(uint64_t bytes) {
     struct kv* s = cell_store();
-    if (!cache_full(s)) {
-        return 0;
+    int64_t    full = cache_full(s, bytes);
+    if (full <= 0) {
+        return full;
     }
     int64_t r = garbage ? collect() : SYS_E_FULL;
-    return r < 0 ? r : cache_full(s) ? SYS_E_FULL : 0;
+    if (r < 0) {
+        return r;
+    }
+    full = cache_full(s, bytes);
+    return full < 0 ? full : full ? SYS_E_FULL : 0;
 }
 
 /* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
@@ -3029,7 +3101,7 @@ static int64_t fs_boot(void) {
  * nothing, or the error with the store as it was. */
 static int64_t cache_write(
     const uint8_t* key, uint32_t key_len, const uint8_t* value, uint32_t len) {
-    int64_t r = value != NULL ? room() : 0;
+    int64_t r = value != NULL ? room(0) : 0;
     if (r < 0) {
         return r;
     }
@@ -3064,7 +3136,7 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
-    r = room();
+    r = room(0);
     if (r < 0)
         return r;
     struct kv* db = cell_store();
@@ -3125,7 +3197,7 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
     if (at < 0 && pin_count == PINS_MAX)
         return SYS_E_FULL;
     if (at < 0 || memcmp(pins[at].hash, hash, SHA256_SIZE)) {
-        r = room();
+        r = room(0);
         if (r < 0)
             return r;
     }
@@ -3214,61 +3286,230 @@ static int rooted(const uint8_t hash[SHA256_SIZE]) {
 
 #include "apps/init_build.h"
 
-/* Every 'i' entry whose hash is no root deleted, in one transaction: the
- * count, or the error with the store as it was. An entry whose key is not
- * a hash's, or that is not a valid entry of this version, is deleted
- * whatever names it (docs/store.md, "The binary cache"). */
-static int64_t sweep(struct kv* s) {
-    int64_t w = kv_begin_write(s, 0);
-    if (w < 0) {
-        return w;
+/* An entry a sweep deletes: its key, and for a binary's entry whose Space
+ * opened, the handle that retires it. */
+struct doomed {
+    uint8_t  key[KV_KEY_MAX];
+    uint32_t key_len;
+    int64_t  space; /* 0: a compiled row, a value that is no entry, or a Space gone already */
+};
+static struct doomed doomed[SYS_TX_DELETES_MAX];
+
+/* The next entries a sweep deletes, from the key at on, into doomed[],
+ * SYS_TX_DELETES_MAX at the most: an 'i' entry that is not a binary's
+ * valid entry that is rooted or marked, nor a compiled row that is marked.
+ * Their count, with at the key the next call starts from once these are
+ * deleted, or the error with no handle kept. */
+static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at_len) {
+    int64_t t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return t;
     }
-    int64_t marked_ok = mark_compiled(s, w);
-    if (marked_ok < 0) {
-        (void)kv_abort(s, w);
-        return marked_ok;
-    }
-    uint8_t          at[KV_KEY_MAX + 1] = { 'i' };
-    uint32_t         at_len = 1;
-    int64_t          deleted = 0;
-    int64_t          r = 0;
     struct kv_cursor c;
-    uint64_t         turn = 0;
-    for (; turn < ENTRIES_MAX; turn++) { /* each turn passes or deletes one entry */
-        if (kv_seek(s, w, &c, at, at_len) != 0 || c.key[0] != 'i') {
+    uint32_t         n = 0;
+    int64_t          r = kv_seek(s, t, &c, at, *at_len);
+    for (uint64_t turn = 0; r == 0 && n < SYS_TX_DELETES_MAX && c.key[0] == 'i'; turn++) {
+        if (turn == ENTRIES_MAX) {
+            fail("a sweep past ENTRIES_MAX");
+        }
+        struct binary_entry e = { 0 };
+        uint32_t            len = c.key_len;
+        int64_t             size = len == BINARY_KEY ? entry_read(c.value, c.value_len, &e) : 0;
+        int keeps = len == BINARY_KEY ? size > 0 && (rooted(c.key + 1) || marked(c.key, len))
+                                      : len == COMPILED_KEY && marked(c.key, len);
+        memcpy(at, c.key, len); /* a deleted entry's own key, or the least key after a kept one */
+        at[len] = 0;
+        *at_len = len + (keeps ? 1 : 0);
+        if (!keeps) {
+            int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
+            if (h < 0 && h != SYS_E_INVALID) {
+                r = h;
+                break;
+            }
+            memcpy(doomed[n].key, c.key, len);
+            doomed[n].key_len = len;
+            doomed[n].space = h > 0 ? h : 0;
+            n++;
+        }
+        r = kv_next(s, &c);
+    }
+    (void)kv_end_read(s, t);
+    if (r < 0 && r != KV_E_NOTFOUND) {
+        for (uint32_t i = 0; i < n; i++) {
+            if (doomed[i].space != 0) {
+                cell_assert(cell_space_close(doomed[i].space) == 0);
+            }
+        }
+        return r;
+    }
+    return n;
+}
+
+/* doomed[]'s first n keys deleted in one transaction of the store, in
+ * memory: 0, or the error with the store as it was. The meta page as it
+ * was before is kept, for entries_restore. */
+static uint8_t meta_before[KV_PAGE_SIZE];
+
+static int64_t entries_delete(struct kv* s, uint32_t n) {
+    int64_t w = kv_begin_write(s, 0);
+    int64_t r = w;
+    for (uint32_t i = 0; i < n && r >= 0; i++) {
+        r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
+    }
+    if (r < 0) {
+        if (w >= 0) {
+            (void)kv_abort(s, w);
+        }
+        return store_error(r);
+    }
+    memcpy(meta_before, s->base, sizeof meta_before);
+    cell_assert(kv_commit(s, w) >= 0);
+    return 0;
+}
+
+/* The store as it was before the entries_delete that just ran, whose
+ * COMMIT was refused: its meta page put back, as fs_archive does. */
+static void entries_restore(struct kv* s) {
+    memcpy(s->base, meta_before, sizeof meta_before);
+    int64_t w = kv_begin_write(s, 0);
+    cell_assert(w >= 0 && kv_abort(s, w) == 0);
+}
+
+/* doomed[]'s first n on a device with no room for the store's own write:
+ * the Spaces retired first, a COMMIT each, and then the entries deleted in
+ * memory, for the store's next COMMIT. A COMMIT that only retires needs
+ * the floor and a share for each Space (lib/ostore.h, OSTORE_FLOOR,
+ * OSTORE_OWED_DELETE), which the smallest device's reserve holds for
+ * fewer than a round's, hence one each. The entries before the first
+ * Space that could not be retired are deleted: their count when there
+ * are any and that refusal was for room, else the refusal. Every handle
+ * is consumed or closed. */
+static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
+    uint32_t done = 0;
+    int64_t  r = 0;
+    while (done < n) { /* Bound: SYS_TX_DELETES_MAX */
+        r = doomed[done].space != 0 ? cell_commit_delete(NULL, 0, &doomed[done].space, 1, 0) : 0;
+        if (r < 0) {
             break;
         }
-        uint32_t n = c.key_len;
-        if ((n == BINARY_KEY && entry_size(c.value, c.value_len) > 0
-             && (rooted(c.key + 1) || marked(c.key, n)))
-            || (n == COMPILED_KEY && marked(c.key, n)))
-        {
-            memcpy(at, c.key, n);
-            at[n] = 0; /* the least key after it */
-            at_len = n + 1;
-            continue;
+        done++;
+    }
+    for (uint32_t i = done; i < n; i++) {
+        if (doomed[i].space != 0) {
+            cell_assert(cell_space_close(doomed[i].space) == 0);
         }
-        memcpy(at, c.key, n);
-        at_len = n;
-        r = kv_del(s, w, at, n);
+    }
+    if (done == 0) {
+        return r;
+    }
+    int64_t d = entries_delete(s, done);
+    if (d < 0) {
+        SAY("init: entries whose Spaces a collection retired could not be deleted\n");
+        return d;
+    }
+    (void)changed();
+    return r < 0 && r != SYS_E_FULL ? r : done;
+}
+
+/* doomed[]'s first n deleted: the entries in one transaction of the
+ * store, and that with their Spaces' retirement in one COMMIT, so that
+ * neither a Space is left that no entry names nor an entry whose Space is
+ * gone, whatever stops the run. With no Space among them the entries are
+ * deleted in memory, for the store's next COMMIT.
+ *
+ * That COMMIT writes the store, which needs the device's reserve, and a
+ * collection is what makes room on a full device. So when it is refused
+ * for room the Spaces are retired alone, first (sweep_delete_full). Only
+ * there can an entry be left whose Space is gone, when the run ends
+ * before the store is written: one a start, a stage or a push of its hash
+ * drops, and the next collection deletes unless something roots it.
+ *
+ * The count deleted, n but for a full device, or the error with every
+ * handle closed or consumed; nothing is deleted then but what a full
+ * device's path retired before its error. */
+static int64_t sweep_delete(struct kv* s, uint32_t n) {
+    int64_t  retire[SYS_TX_DELETES_MAX];
+    uint32_t spaces = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (doomed[i].space != 0) {
+            retire[spaces++] = doomed[i].space;
+        }
+    }
+    int64_t r = entries_delete(s, n);
+    if (r == 0 && spaces == 0) {
+        (void)changed();
+        return n;
+    }
+    if (r == 0) {
+        int64_t store = cell_store_handle();
+        r = cell_commit_delete(&store, 1, retire, spaces, 0);
+        if (r >= 0) {
+            dirty = 0; /* the store went with it */
+            return n;
+        }
+        entries_restore(s);
+        if (r == SYS_E_FULL) {
+            return sweep_delete_full(s, n);
+        }
+    }
+    for (uint32_t i = 0; i < spaces; i++) {
+        cell_assert(cell_space_close(retire[i]) == 0);
+    }
+    return r;
+}
+
+/* Every 'i' entry that is no root's and that no kept compiled row names
+ * deleted, with the Space of each binary's entry: the count of binaries'
+ * entries deleted, which a compiled row is not, or the first error, what
+ * was deleted before it staying deleted. On a device too full to retire
+ * another Space the sweep stops, with its count when it deleted any: the
+ * next collection goes on once the store has reclaimed the pages. *whole
+ * says whether the sweep reached the last entry. An entry whose key
+ * is not a hash's, or that is not a valid entry of this version, is
+ * deleted whatever names it (docs/store.md, "The binary cache"). */
+static int64_t sweep(struct kv* s, int* whole) {
+    *whole = 0;
+    int64_t t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return t;
+    }
+    int64_t r = mark_compiled(s, t);
+    (void)kv_end_read(s, t);
+    if (r < 0) {
+        return r;
+    }
+    uint8_t  at[KV_KEY_MAX + 1] = { 'i' };
+    uint32_t at_len = 1;
+    int64_t  deleted = 0;
+    int64_t  n = SYS_TX_DELETES_MAX;
+    /* Bound: each round but the last deletes SYS_TX_DELETES_MAX entries. */
+    for (uint64_t round = 0; n == SYS_TX_DELETES_MAX; round++) {
+        if (round == ENTRIES_MAX) {
+            fail("a sweep past ENTRIES_MAX");
+        }
+        n = sweep_pick(s, at, &at_len);
+        r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
         if (r < 0) {
-            (void)kv_abort(s, w);
-            return store_error(r);
+            return r == SYS_E_FULL && deleted > 0 ? deleted : r;
         }
-        deleted++;
+        for (int64_t i = 0; i < r; i++) {
+            deleted += doomed[i].key_len == BINARY_KEY;
+        }
+        if (r < n) {
+            return deleted;
+        }
     }
-    if (turn == ENTRIES_MAX) {
-        fail("a sweep past ENTRIES_MAX");
-    }
-    r = kv_commit(s, w);
-    return r < 0 ? r : deleted;
+    *whole = 1;
+    return deleted;
 }
 
 /* COLLECT: mark (the pins, the running cells and the boot space's slots),
  * sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
- * they deleted was garbage. Nothing is deleted when the mark cannot be
- * made whole: a slot this init cannot read (slot_hashes_load). */
+ * they deleted was garbage. The count too when binaries were deleted and
+ * only the compaction or the store's last COMMIT has no room yet on a
+ * full device, where retiring their Spaces is what makes it. Nothing is deleted when the mark
+ * cannot be made whole: a slot this init cannot read (slot_hashes_load). */
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
@@ -3279,36 +3520,21 @@ static int64_t collect(void) {
     }
     if (r == 0)
         r = objects_held();
-    int64_t deleted = r < 0 ? r : sweep(s);
+    int     whole = 0; /* the sweep reached the last entry: none is left that it would delete */
+    int64_t deleted = r < 0 ? r : sweep(s, &whole);
     if (deleted < 0) {
         return deleted;
     }
     r = kv_compact(s);
     int64_t c = cache_commit();
-    if (r >= 0 && c >= 0) {
+    if (r >= 0 && c >= 0 && whole) {
         garbage = 0;
     }
     collected_held |= held != NULL;
+    if (deleted > 0 && (r >= 0 || r == KV_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
+        return deleted; /* their Spaces are retired; the store's COMMIT follows (sweep_delete) */
+    }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
-}
-
-/* Whether the store holds key as a valid entry of this version whose
- * bytes are bytes, size of them: 1, 0, or an error. */
-static int64_t cache_holds(
-    struct kv* s, const uint8_t key[BINARY_KEY], const uint8_t* bytes, uint64_t size) {
-    int64_t t = kv_begin_read(s, 0);
-    if (t < 0) {
-        return t;
-    }
-    const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
-    int64_t        r = n == KV_E_NOTFOUND ? 0 : n;
-    if (n >= 0) {
-        r = entry_size(value, n) == (int64_t)size
-         && memcmp(value + sizeof(struct binary_entry), bytes, size) == 0;
-    }
-    (void)kv_end_read(s, t);
-    return r;
 }
 
 /* Whether the store holds an entry under hash's key, whatever it holds:
@@ -3327,44 +3553,6 @@ static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
     int              found = !r && c.key_len >= sizeof key && !memcmp(c.key, key, sizeof key);
     (void)kv_end_read(s, t);
     return found || (r < 0 && r != KV_E_NOTFOUND);
-}
-
-/* PUSH: the bytes in the gateway's object copied out of its reach, hashed
- * and put in memory unless the cache holds them, byte for byte, under
- * their hash; an entry under the hash that is anything else is replaced,
- * so a push repairs. 0 stored, 1 held, or the error, the hash in hash. */
-static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
-    if (transfer == NULL || q->size == 0 || q->size > INIT_TRANSFER_SIZE) {
-        return SYS_E_INVALID;
-    }
-    if (q->size > INIT_BINARY_MAX) {
-        return INIT_E_TOOBIG;
-    }
-    memcpy(binary_copy, transfer, q->size);
-    sha256(binary_copy, q->size, hash);
-    uint8_t    key[BINARY_KEY];
-    struct kv* s = cell_store();
-    binary_key(key, hash);
-    int64_t r = cache_holds(s, key, binary_copy, q->size);
-    if (r != 0) {
-        return r;
-    }
-    held = hash; /* until the request ends: not the collection's to delete */
-    r = room();
-    int64_t w = r < 0 ? r : kv_begin_write(s, 0);
-    if (w < 0) {
-        return w;
-    }
-    struct binary_entry h = { .version = ENTRY_VERSION, .flags = 0, .size = q->size };
-    r = kv_put2(
-        s, w, key, BINARY_KEY, (const uint8_t*)&h, sizeof h, binary_copy, (uint32_t)q->size);
-    if (r < 0) {
-        (void)kv_abort(s, w);
-        return store_error(r);
-    }
-    r = kv_commit(s, w);
-    garbage |= r >= 0; /* unpinned, it is garbage once nothing runs it */
-    return r < 0 ? r : changed();
 }
 
 /* The gateway's object, the first PUSH's capability: kept when it maps
@@ -3502,83 +3690,166 @@ static int object_free(uint32_t o) {
     return object_users(o) == 0 && !object_held[o] && !root_object(o);
 }
 
-/* A slot for a new binary: a free one (object_free), preferring an empty
- * one, then the one whose last use is oldest, its object dropped. Its
- * index, or SYS_E_FULL when a cell runs from every object, or the error. */
+/* The filled object that may be dropped (object_free) whose last use is
+ * oldest, after objects_held, and that is not keep: its index, or -1 when
+ * a cell runs from every other one. */
+static int64_t object_oldest(int64_t keep) {
+    int64_t best = -1;
+    for (uint32_t i = 0; i < OBJECTS_MAX; i++) {
+        if (objects[i].mem != 0 && i != keep && object_free(i)
+            && (best < 0 || objects[i].last_use < objects[best].last_use))
+        {
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* Object o dropped and its slot empty: sv frees the object with this, its
+ * last capability. */
+static void object_drop(int64_t o) {
+    drop(objects[o].mem);
+    memset(&objects[o], 0, sizeof objects[o]);
+}
+
+/* A slot for a new binary: an empty one, else the one object_oldest
+ * names, its object dropped. Its index, or SYS_E_FULL when a cell runs
+ * from every object, or the error. */
 static int64_t object_take(void) {
     int64_t held_error = objects_held();
     if (held_error < 0) {
         return held_error;
     }
-    int64_t o = -1;
-    int64_t best = -1;
-    for (uint32_t i = 0; o < 0 && i < OBJECTS_MAX; i++) {
-        if (!object_free(i)) {
-            continue;
-        }
-        if (objects[i].mem == 0) {
-            o = i;
-        } else if (best < 0 || objects[i].last_use < objects[best].last_use) {
-            best = i;
+    for (uint32_t i = 0; i < OBJECTS_MAX; i++) {
+        if (objects[i].mem == 0 && object_free(i)) {
+            return i;
         }
     }
-    if (o < 0) {
-        o = best;
-    }
+    int64_t o = object_oldest(-1);
     if (o < 0) {
         return SYS_E_FULL; /* a cell runs from every object */
     }
-    if (objects[o].mem != 0) {
-        drop(objects[o].mem); /* sv frees it with this, its last capability */
-    }
-    memset(&objects[o], 0, sizeof objects[o]);
+    object_drop(o);
     return o;
 }
 
-/* size bytes between binary_copy and the Memory object mem, by MEM_COPY in
- * direction (SYS_RIGHT_WRITE into the object, SYS_RIGHT_READ out of it),
- * so that init spends no window on it. */
-static void copy_binary(int64_t mem, uint64_t size, uint32_t direction) {
-    if (size > sizeof binary_copy) {
-        fail("bug: a binary past init's copy of one");
-    }
-    for (uint64_t at = 0; at < size; at += SYS_MEM_COPY_MAX) { /* Bound: INIT_TRANSFER_SIZE */
-        uint64_t n = size - at < SYS_MEM_COPY_MAX ? size - at : SYS_MEM_COPY_MAX;
-        if (!cell_mem_copy(mem, (int64_t)at, binary_copy + at, (int64_t)n, direction)) {
-            fail("bug: MEM_COPY of a binary init holds refused");
+/* A Memory object for a binary of size bytes, with WRITE. The pool's
+ * objects are charged to init's slot, so when sv has no room for this one,
+ * the objects no cell runs from are dropped, the oldest first and never
+ * keep, until it has. The handle, SYS_E_FULL when none is left to drop,
+ * or the error. */
+static int64_t binary_memory(uint64_t size, int64_t keep) {
+    uint64_t bytes = (size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1);
+    for (uint32_t turn = 0; turn <= OBJECTS_MAX; turn++) { /* Bound: each turn drops an object */
+        int64_t m = cell_mem_create(bytes);
+        if (m != SYS_E_FULL) {
+            return m;
         }
+        int64_t r = objects_held();
+        int64_t o = r < 0 ? r : object_oldest(keep);
+        if (o < 0) {
+            return r < 0 ? r : SYS_E_FULL;
+        }
+        object_drop(o);
     }
+    return SYS_E_FULL;
 }
 
-/* A frozen copy of the size bytes in binary_copy: a new Memory object of
- * that size, written, and a capability with rights, which lack WRITE, kept
- * while the one that writes is dropped. The capability, or the error. */
-static int64_t frozen_copy(uint64_t size, uint32_t rights) {
-    int64_t writer = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+/* The binary that entry e names read from its Space and hashed: a block
+ * at a time through a snapshot, which answers SYS_E_IO for a block that
+ * cannot be read where a live map would end init, and 64 KiB at a time
+ * through chunk, into the Memory object mem by MEM_COPY when mem is not
+ * 0, so that init spends no window on it, and to dst when dst is not
+ * NULL. 0 when the bytes are hash's: what runs is named by its hash,
+ * whoever wrote the store. KV_E_CORRUPT when they are not, or the Space
+ * is gone, is not the entry's size or cannot be read, an entry for the
+ * caller to drop. Or the error. */
+static int64_t binary_read(
+    const struct binary_entry* e, const uint8_t hash[SHA256_SIZE], int64_t mem, uint8_t* dst) {
+    int64_t h = cell_space_open(cell_store_handle(), e->space);
+    if (h < 0) {
+        return h == SYS_E_INVALID ? KV_E_CORRUPT : h;
+    }
+    uint64_t      blocks = (e->size - 1) / SYS_BLOCK_SIZE + 1;
+    struct sha256 sum;
+    int64_t       r = 0;
+    sha256_init(&sum);
+    for (uint64_t b = 0; b < blocks && r == 0; b++) { /* Bound: INIT_BINARY_MAX */
+        struct sys_space_info info;
+        uint64_t              va = cell_space_reserve(h, 1);
+        uint64_t              from = b * SYS_BLOCK_SIZE;
+        uint64_t end = e->size - from < SYS_BLOCK_SIZE ? e->size : from + SYS_BLOCK_SIZE;
+        r = va == 0 ? SYS_E_FULL : cell_space_snapshot_at(h, b, 1, va, &info);
+        if (r == 0 && info.blocks != blocks) {
+            r = KV_E_CORRUPT;
+        }
+        for (uint64_t at = from; r == 0 && at < end; at += sizeof chunk) {
+            uint64_t n = end - at < sizeof chunk ? end - at : sizeof chunk;
+            memcpy(chunk, (const uint8_t*)(uintptr_t)va + (at - from), n);
+            sha256_update(&sum, chunk, n);
+            if (mem != 0 && !cell_mem_copy(mem, (int64_t)at, chunk, (int64_t)n, SYS_RIGHT_WRITE)) {
+                fail("bug: MEM_COPY into a binary object init made refused");
+            }
+            if (dst != NULL) {
+                memcpy(dst + at, chunk, n);
+            }
+        }
+        cell_space_unmap(h);
+    }
+    cell_assert(cell_space_close(h) == 0);
+    uint8_t got[SHA256_SIZE];
+    sha256_final(&sum, got);
+    if (r == SYS_E_IO || (r == 0 && memcmp(got, hash, SHA256_SIZE) != 0)) {
+        r = KV_E_CORRUPT;
+    }
+    return r;
+}
+
+/* A frozen copy of the binary hash that entry e names: a new Memory
+ * object of its size filled from the entry's Space, its bytes hashed on
+ * the way (binary_read), and a READ capability kept while the one that
+ * writes is dropped. The capability, or the error. */
+static int64_t frozen_copy(const uint8_t hash[SHA256_SIZE], const struct binary_entry* e) {
+    int64_t writer = binary_memory(e->size, -1);
     if (writer < 0) {
         return writer;
     }
-    copy_binary(writer, size, SYS_RIGHT_WRITE);
+    int64_t r = binary_read(e, hash, writer, NULL);
+    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ);
+    drop(writer);
+    return frozen;
+}
+
+/* A copy of pool object o's binary in a Memory object of its own, 64 KiB
+ * at a time through chunk: a capability to it with rights, which lack
+ * WRITE, or the error. */
+static int64_t object_copy(int64_t o, uint32_t rights) {
+    int64_t writer = binary_memory(objects[o].size, o);
+    if (writer < 0) {
+        return writer;
+    }
+    for (uint64_t at = 0; at < objects[o].size; at += sizeof chunk) { /* Bound: INIT_BINARY_MAX */
+        uint64_t left = objects[o].size - at;
+        int64_t  n = (int64_t)(left < sizeof chunk ? left : sizeof chunk);
+        if (!cell_mem_copy(objects[o].mem, (int64_t)at, chunk, n, SYS_RIGHT_READ)
+            || !cell_mem_copy(writer, (int64_t)at, chunk, n, SYS_RIGHT_WRITE))
+        {
+            fail("bug: MEM_COPY between binary objects init holds refused");
+        }
+    }
     int64_t frozen = cell_cap_clone(writer, rights);
     drop(writer);
     return frozen;
 }
 
-/* Slot o filled with the binary hash, whose size bytes are in binary_copy
- * and hash to it, as a frozen copy (frozen_copy). o, or the error, the
- * slot then empty. */
-static int64_t object_fill(int64_t o, const uint8_t hash[SHA256_SIZE], uint64_t size) {
-    if (o < 0 || objects[o].mem != 0 || size == 0) {
-        fail("bug: a binary object filled that is not empty");
+/* The trailer of the binary in pool object o, which has room for one. */
+static void object_trailer(int64_t o, struct sys_program* trailer) {
+    int64_t at = (int64_t)(objects[o].size - sizeof *trailer);
+    if (objects[o].size < sizeof *trailer
+        || !cell_mem_copy(objects[o].mem, at, (uint8_t*)trailer, sizeof *trailer, SYS_RIGHT_READ))
+    {
+        fail("bug: MEM_COPY out of a binary object init holds refused");
     }
-    int64_t frozen = frozen_copy(size, SYS_RIGHT_READ);
-    if (frozen < 0) {
-        return frozen;
-    }
-    objects[o].mem = frozen;
-    memcpy(objects[o].hash, hash, SHA256_SIZE);
-    objects[o].size = size;
-    return o;
 }
 
 /* The slot that holds the binary hash already, or -1. */
@@ -3591,69 +3862,238 @@ static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
     return -1;
 }
 
-/* The entry under hash deleted, after a start found it is not what its key
- * names; the pins stay, since a pin may name a hash the cache does not hold. */
-static void entry_drop(const uint8_t hash[SHA256_SIZE]) {
-    uint8_t key[BINARY_KEY];
-    binary_key(key, hash);
-    int64_t r = cache_write(key, BINARY_KEY, NULL, 0);
-    if (r < 0 && r != KV_E_NOTFOUND) {
+/* The entry under hash deleted and its Space retired, in one COMMIT
+ * (sweep_delete), after a read found it is not what its key names; the
+ * pins stay, since a pin may name a hash the cache does not hold. No
+ * sweep is under way where a read drops an entry, so doomed[] is free.
+ * 0, or the error with the entry as it was. */
+static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
+    struct binary_entry e = { 0 };
+    binary_key(doomed[0].key, hash);
+    doomed[0].key_len = BINARY_KEY;
+    (void)entry_get(hash, &e);
+    int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
+    doomed[0].space = h > 0 ? h : 0;
+    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
+    if (r < 0 && r != KV_E_NOTFOUND) { /* else 1, the entry deleted, or there was none */
         SAY("init: a corrupt binary entry could not be deleted\n");
+        return r;
     }
-    garbage |= r >= 0; /* its pages are a compaction's to free */
+    garbage = 1; /* its pages are a compaction's to free */
+    return 0;
 }
 
 /* The object holding the cached binary hash: one that holds it already, or
- * one taken and filled from the entry, whose bytes are copied out of the
- * store and hashed there: what runs is named by its hash, whoever wrote
- * the store. Its index, or INIT_E_NOBINARY when the cache does not hold
- * the hash, KV_E_CORRUPT for an entry that is not this version's, larger
- * than a binary may be or not the binary its key names (deleted),
- * SYS_E_FULL, or the error. */
+ * a frozen copy of the entry's bytes (frozen_copy) in a slot taken for it.
+ * Its index, or INIT_E_NOBINARY when the cache does not hold the hash,
+ * KV_E_CORRUPT for an entry that is not this version's or not the binary
+ * its key names (deleted), SYS_E_FULL, or the error. */
 static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
-    struct kv*     s = cell_store();
-    uint8_t        key[BINARY_KEY];
-    const uint8_t* value;
-    binary_key(key, hash);
-    int64_t t = kv_begin_read(s, 0);
-    if (t < 0) {
-        return t;
+    struct binary_entry e;
+    int64_t             r = entry_get(hash, &e);
+    if (r == KV_E_CORRUPT) {
+        (void)entry_drop(hash);
     }
-    int64_t n = kv_get(s, t, key, BINARY_KEY, &value);
-    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_size(value, n);
-    if (size > (int64_t)sizeof binary_copy) {
-        size = KV_E_CORRUPT;
+    if (r < 0) {
+        return r;
     }
-    int64_t o = size > 0 ? object_holding(hash) : -1; /* filled from bytes that hashed to it */
-    if (size > 0 && o < 0) {
-        memcpy(binary_copy, value + sizeof(struct binary_entry), (uint64_t)size);
-    }
-    (void)kv_end_read(s, t);
-    if (o >= 0) {
-        objects[o].last_use = ++starts;
-        return o;
-    }
-    uint8_t got[SHA256_SIZE];
-    if (size > 0) {
-        sha256(binary_copy, (uint64_t)size, got);
-    }
-    if (size > 0 && memcmp(got, hash, SHA256_SIZE) != 0) {
-        size = KV_E_CORRUPT;
-    }
-    if (size < 0) {
-        if (size == KV_E_CORRUPT) {
-            entry_drop(hash);
+    int64_t o = object_holding(hash); /* filled from bytes that hashed to it */
+    if (o < 0) {
+        o = object_take();
+        int64_t frozen = o < 0 ? o : frozen_copy(hash, &e);
+        if (frozen == KV_E_CORRUPT) {
+            (void)entry_drop(hash);
         }
-        return size;
+        if (frozen < 0) {
+            return frozen;
+        }
+        objects[o].mem = frozen;
+        objects[o].size = e.size;
+        memcpy(objects[o].hash, hash, SHA256_SIZE);
     }
-    o = object_take();
-    if (o >= 0) {
-        o = object_fill(o, hash, (uint64_t)size);
-    }
-    if (o >= 0) {
-        objects[o].last_use = ++starts;
-    }
+    objects[o].last_use = ++starts;
     return o;
+}
+
+/* A binary being stored: a new Space of its size, mapped whole and written
+ * from its byte 0 on, each write hashed from init's own copy of it. A Space
+ * no COMMIT has named goes with its last handle (cell/sys.h, SPACE_CREATE),
+ * so a draft dropped leaves nothing. Its blocks hold writes not yet
+ * committed until its one COMMIT, which is what bounds a binary
+ * (cell/init.h, INIT_BINARY_MAX): storing one in several commits needs a
+ * record of the draft, so that a crash leaves no Space that nothing names. */
+struct draft {
+    int64_t       space; /* its handle; 0 for no draft */
+    uint64_t      id[2];
+    uint8_t*      base;
+    uint64_t      size;     /* the binary's bytes */
+    uint64_t      at;       /* those written */
+    uint64_t      prepared; /* its blocks made ready for a write, from the first */
+    struct sha256 sum;      /* of the bytes written */
+};
+/* A push's, kept between its pieces: one, so a push that begins ends the
+ * one before it, and one that stops short keeps its blocks until the next
+ * begins or the run ends. And a build's, begun and ended inside its START. */
+static struct draft pushed, built_draft;
+
+static void draft_drop(struct draft* d) {
+    if (d->space != 0) {
+        cell_assert(cell_space_close(d->space) == 0);
+    }
+    memset(d, 0, sizeof *d);
+}
+
+/* Draft d of size bytes begun, the one before it dropped: 0, SYS_E_INVALID
+ * for no byte, INIT_E_TOOBIG past INIT_BINARY_MAX, SYS_E_FULL when init
+ * has no run of slots that long, or sv's error. The caps are met where
+ * the draft is stored (draft_store), once its hash says whether the cache
+ * holds it already. */
+static int64_t draft_begin(struct draft* d, uint64_t size) {
+    draft_drop(d);
+    if (size == 0 || size > INIT_BINARY_MAX) {
+        return size == 0 ? SYS_E_INVALID : INIT_E_TOOBIG;
+    }
+    uint64_t blocks = (size - 1) / SYS_BLOCK_SIZE + 1;
+    int64_t  h = cell_space_create(cell_store_handle(), blocks, SYS_SPACE_PRIVATE, d->id);
+    uint8_t* base = h < 0 ? NULL : cell_space_map(h, 0, blocks);
+    if (base == NULL) {
+        if (h > 0) {
+            cell_assert(cell_space_close(h) == 0);
+        }
+        memset(d, 0, sizeof *d);
+        return h < 0 ? h : SYS_E_FULL;
+    }
+    d->space = h;
+    d->base = base;
+    d->size = size;
+    sha256_init(&d->sum);
+    return 0;
+}
+
+/* n more bytes of draft d, from src. Each block is made ready before its
+ * first byte (cell/sys.h, SPACE_PREPARE), where having no room is a
+ * result: a store into a block sv has no room for would end init. 0,
+ * SYS_E_INVALID with no draft or past its size, or sv's refusal. */
+static int64_t draft_write(struct draft* d, const uint8_t* src, uint64_t n) {
+    if (d->space == 0 || n == 0 || n > d->size - d->at) {
+        return SYS_E_INVALID;
+    }
+    while (d->prepared * SYS_BLOCK_SIZE < d->at + n) { /* Bound: the draft's blocks */
+        int64_t r = cell_space_prepare(d->base + d->prepared * SYS_BLOCK_SIZE);
+        if (r < 0) {
+            return r;
+        }
+        d->prepared++;
+    }
+    memcpy(d->base + d->at, src, n);
+    sha256_update(&d->sum, d->base + d->at, n);
+    d->at += n;
+    return 0;
+}
+
+/* Draft d's entry put under hash and committed with its Space, in one
+ * COMMIT without SYNC: 0, or the error with the entry taken back. An
+ * entry that could not be taken back names a Space that goes with the
+ * draft, and is dropped where it is next read. */
+static int64_t draft_commit(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
+    struct binary_entry e = {
+        .version = ENTRY_VERSION, .size = d->size, .space = { d->id[0], d->id[1] }
+    };
+    uint8_t key[BINARY_KEY];
+    binary_key(key, hash);
+    int64_t r = cache_write(key, BINARY_KEY, (const uint8_t*)&e, sizeof e);
+    if (r < 0) {
+        return r;
+    }
+    int64_t handles[2] = { cell_store_handle(), d->space };
+    int64_t g = cell_commit(handles, 2, 0);
+    if (g < 0) {
+        if (cache_write(key, BINARY_KEY, NULL, 0) < 0) {
+            SAY("init: the entry of a binary whose commit was refused could not be deleted\n");
+        }
+        return g;
+    }
+    dirty = 0;   /* the store went with it */
+    garbage = 1; /* unpinned, the binary is garbage once nothing runs it */
+    return 0;
+}
+
+/* The whole draft d, whose bytes are hash's, stored under hash, and the
+ * draft ended. 1 when the cache holds those bytes there already: an entry
+ * of the draft's size whose object is in the pool, filled from bytes that
+ * hashed to it, or whose Space reads as the hash's. Else anything under
+ * the hash is dropped first, so that a push repairs, and the draft
+ * committed (draft_commit) when the caps have room for it (room): 0. Or
+ * the error with the cache as it was. */
+static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
+    struct binary_entry e;
+    int64_t             r = d->space != 0 && d->at == d->size ? entry_get(hash, &e) : SYS_E_INVALID;
+    if (r == 0) {
+        r = e.size != d->size ? KV_E_CORRUPT
+          : object_holding(hash) >= 0
+              ? 0
+              : binary_read(&e, hash, 0, NULL);
+        if (r == 0) {
+            draft_drop(d);
+            return 1;
+        }
+    }
+    if (r == KV_E_CORRUPT) {
+        r = entry_drop(hash);
+        r = r < 0 ? r : INIT_E_NOBINARY;
+    }
+    if (r == INIT_E_NOBINARY) {
+        r = room(d->size);
+    }
+    if (r == 0) {
+        r = draft_commit(d, hash);
+    }
+    draft_drop(d);
+    return r;
+}
+
+/* PUSH: a piece of a binary (cell/init.h). Its header is copied out of
+ * the gateway's reach before it is read, and its bytes into the draft,
+ * where what init hashes is its own copy. The piece at offset 0 begins a
+ * draft, ending the push before it that was not whole, and the last
+ * stores it under the hash of its bytes (draft_store): 0 stored, 1 held,
+ * the hash in hash. INIT_PUSH_MORE for a piece that is not the last, or
+ * the error with the draft dropped. */
+static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
+    struct init_push p;
+    if (transfer == NULL || q->size <= sizeof p || q->size > INIT_TRANSFER_SIZE) {
+        return SYS_E_INVALID;
+    }
+    memcpy(&p, transfer, sizeof p);
+    struct draft* d = &pushed;
+    int64_t       r = p.offset == 0 ? draft_begin(d, p.total) : 0;
+    if (r == 0 && (d->space == 0 || p.total != d->size || p.offset != d->at)) {
+        r = SYS_E_INVALID;
+    }
+    if (r == 0) {
+        r = draft_write(d, transfer + sizeof p, q->size - sizeof p);
+    }
+    if (r < 0) {
+        draft_drop(d);
+        return r;
+    }
+    if (d->at < d->size) {
+        return INIT_PUSH_MORE;
+    }
+    sha256_final(&d->sum, hash);
+    held = hash; /* until the request ends: not the collection's to delete */
+    return draft_store(d, hash);
+}
+
+/* Whether the binary in pool object o carries program's code identity in
+ * its trailer, or has no trailer (trailer_matches). */
+static int object_matches(int64_t o, const uint8_t program[32]) {
+    struct sys_program trailer;
+    if (objects[o].size < sizeof trailer) {
+        return 1;
+    }
+    object_trailer(o, &trailer);
+    return trailer_matches(&trailer, program);
 }
 
 static struct build_error_reply build_failure;
@@ -3730,30 +4170,55 @@ finished:
         return r;
     uint32_t n = metadata_size(&built.meta);
     if (!n)
-        return INIT_E_TOOBIG;
+        return INIT_E_BUILD;
+    if (built.meta.size > BUILD_BINARY_MAX)
+        return INIT_E_TOOBIG; /* more than a build's result carries */
     if (memcmp(&q.identity, &built.identity, sizeof q.identity)
         || memcmp(built.meta.supervisor, no_supervisor, 32))
         return INIT_E_BUILD;
     for (uint32_t i = 0; i < built.meta.count; i++)
         if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
             return INIT_E_BUILD;
-    memcpy(binary_copy + BUILD_TAG_SIZE, &built.meta, sizeof built.meta);
-    memcpy(binary_copy + BUILD_TAG_SIZE + sizeof built.meta, built.edges, n - sizeof built.meta);
-    uint8_t* image = binary_copy + BUILD_TAG_SIZE + n;
-    memcpy(image, build_bytes, built.meta.size);
-    uint8_t digest[32];
-    sha256(image, built.meta.size, digest);
-    if (memcmp(digest, built.meta.binary, 32)
-        || !program_matches(image, built.meta.size, q.identity.program))
-        return INIT_E_BUILD;
-    binding_tag(key, binary_copy + BUILD_TAG_SIZE, n, binary_copy);
-    r = cache_write(key, COMPILED_KEY, binary_copy, BUILD_TAG_SIZE + n + built.meta.size);
+    /* The executable is the cache's binary under its own hash, stored as a
+     * push stores one, and the row is what names it for P and T. */
+    struct draft* d = &built_draft;
+    uint8_t       digest[32];
+    r = draft_begin(d, built.meta.size);
+    if (r == 0)
+        r = draft_write(d, build_bytes, built.meta.size);
+    if (r == 0) {
+        sha256_final(&d->sum, digest);
+        if (memcmp(digest, built.meta.binary, 32)
+            || !program_matches(d->base, built.meta.size, q.identity.program))
+            r = INIT_E_BUILD;
+    }
+    if (r == 0)
+        r = draft_store(d, digest);
+    draft_drop(d);
+    if (r < 0)
+        return r;
+    static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];
+    memcpy(row + BUILD_TAG_SIZE, &built.meta, sizeof built.meta);
+    memcpy(row + BUILD_TAG_SIZE + sizeof built.meta, built.edges, n - sizeof built.meta);
+    binding_tag(key, row + BUILD_TAG_SIZE, n, row);
+    /* Until its row is there nothing names the binary but this: a write at
+     * the cap collects. */
+    const uint8_t* asked = held;
+    held = digest;
+    r = cache_write(key, COMPILED_KEY, row, BUILD_TAG_SIZE + n);
+    held = asked;
     garbage |= r >= 0;
     return r;
 }
 
-/* Even a pool hit requires an authenticated P,T -> B lookup. A cold
- * fill verifies the private executable before recording the pool identity. */
+/* The pool object of the compiled row key, its metadata and edges into
+ * result. Even a pool hit requires an authenticated P,T -> B lookup. The
+ * executable is the cache's binary B (object_for), which hashes it where
+ * it fills an object, and its trailer carries P's code identity.
+ * INIT_E_NOBINARY for no row, one that does not authenticate, or one
+ * whose binary the cache holds no longer, which is deleted: the caller
+ * builds. KV_E_CORRUPT for a row whose binary is not B's bytes, not the
+ * size it says or not P's, deleted too. */
 static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
     struct kv* s = cell_store();
     int64_t    t = kv_begin_read(s, 0);
@@ -3762,38 +4227,21 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     const uint8_t*         row;
     int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
     struct build_metadata* m = &result->meta;
-    int64_t                o = INIT_E_NOBINARY;
-    bool                   fill = false;
-    if (len < 0)
-        o = len == KV_E_NOTFOUND ? INIT_E_NOBINARY : len;
-    else if (authenticated(key, row, len, m) && !memcmp(m->supervisor, no_supervisor, 32)) {
+    bool                   found =
+        len >= 0 && authenticated(key, row, len, m) && !memcmp(m->supervisor, no_supervisor, 32);
+    if (found)
         memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
-        o = object_holding(m->binary);
-        if (o >= 0 && objects[o].size != m->size)
-            o = KV_E_CORRUPT;
-        else if (o < 0 && (m->size == 0 || m->size > sizeof binary_copy))
-            o = KV_E_CORRUPT;
-        else if (o < 0) {
-            memcpy(binary_copy, row + len - m->size, m->size);
-            fill = true;
-        }
-    }
     (void)kv_end_read(s, t);
-    if (fill) {
-        uint8_t digest[32];
-        sha256(binary_copy, m->size, digest);
-        if (memcmp(digest, m->binary, 32) || !program_matches(binary_copy, m->size, key + 1))
-            o = KV_E_CORRUPT;
-        else if ((o = object_take()) >= 0)
-            o = object_fill(o, digest, m->size);
-    }
-    if (o == KV_E_CORRUPT) {
+    if (!found)
+        return len < 0 && len != KV_E_NOTFOUND ? len : INIT_E_NOBINARY;
+    int64_t o = object_for(m->binary);
+    if (o >= 0 && (objects[o].size != m->size || !object_matches(o, key + 1)))
+        o = KV_E_CORRUPT;
+    if (o == KV_E_CORRUPT || o == INIT_E_NOBINARY) {
         int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
         garbage |= removed >= 0; /* compaction can reclaim the rejected row */
-        return removed < 0 ? removed : KV_E_CORRUPT;
+        return removed < 0 ? removed : o;
     }
-    if (o >= 0)
-        objects[o].last_use = ++starts;
     return o;
 }
 
@@ -3809,26 +4257,54 @@ static int64_t resolve_code(const uint8_t hash[32], struct build_result* result)
     return r < 0 ? r : compiled_object(key, result);
 }
 
+/* The binaries that the compiled rows of this toolchain name, marked: a
+ * listing has each of those under its program's hash. The store's error,
+ * or 0; past MARKS_MAX rows the rest are not marked, and are listed. */
+static int64_t mark_built(struct kv* s, int64_t t) {
+    struct kv_cursor c;
+    uint8_t          i = 'i';
+    int64_t          r = kv_seek(s, t, &c, &i, 1);
+    mark_count = 0;
+    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
+        struct build_metadata meta;
+        uint8_t               binary[BINARY_KEY];
+        if (c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
+            && authenticated(c.key, c.value, c.value_len, &meta))
+        {
+            binary_key(binary, meta.binary);
+            (void)mark_key(binary, BINARY_KEY);
+        }
+        r = kv_next(s, &c);
+    }
+    return r == KV_E_NOTFOUND ? 0 : r;
+}
+
 /* The listing into init's object, made at the first BINARIES with its READ
  * clone for the reply: the count of binaries, or SYS_E_FULL when they do not
- * fit, or the error. An entry that is not this version's is not listed. */
+ * fit, or the error. An entry that is not this version's is not listed, nor
+ * is a binary that a listed compiled row names and no pin does: it is
+ * listed as its program. */
 static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
     struct kv_cursor c;
     uint8_t          i = 'i';
     int64_t          n = 0;
-    int64_t          r = kv_seek(s, t, &c, &i, 1);
+    int64_t          r = mark_built(s, t);
+    r = r < 0 ? r : kv_seek(s, t, &c, &i, 1);
     for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX; turn++) {
         if (c.key[0] != 'i') {
             break;
         }
-        int64_t               size = entry_size(c.value, c.value_len);
+        struct binary_entry   e;
+        int64_t               size = entry_read(c.value, c.value_len, &e);
         struct build_metadata meta;
         int                   compiled =
             c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
             && authenticated(c.key, c.value, c.value_len, &meta);
         if (compiled)
             size = meta.size;
-        if ((c.key_len == BINARY_KEY || compiled) && size > 0) {
+        int built =
+            c.key_len == BINARY_KEY && marked(c.key, BINARY_KEY) && pins_naming(c.key + 1) == 0;
+        if ((c.key_len == BINARY_KEY || compiled) && size > 0 && !built) {
             struct init_binary m = { .size = (uint64_t)size };
             memcpy(m.hash, c.key + 1, SHA256_SIZE);
             m.pins = pins_naming(m.hash);
@@ -4173,73 +4649,52 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     sha256_final(&h, out);
 }
 
-/* A binary of the cache in read transaction t: its bytes at *bytes, valid
- * until t ends, checked against hash and against max; the size, or
+/* The cached binary hash read into dst, a slot's region for it of max
+ * bytes, and checked against hash (binary_read): its size, or
  * INIT_E_NOBINARY, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
- * entry to drop), or the store's error. */
+ * entry to drop), or the error. */
 static int64_t stage_binary(
-    struct kv*      s,
-    int64_t         t,
-    const uint8_t   hash[SHA256_SIZE],
-    uint64_t        max,
-    const uint8_t** bytes,
-    const uint8_t** corrupt) {
-    uint8_t        key[BINARY_KEY];
-    const uint8_t* value;
-    binary_key(key, hash);
-    int64_t n = kv_get(s, t, key, BINARY_KEY, &value);
-    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_size(value, n);
-    if (size == KV_E_CORRUPT) {
+    const uint8_t hash[SHA256_SIZE], uint64_t max, uint8_t* dst, const uint8_t** corrupt) {
+    struct binary_entry e;
+    int64_t             r = entry_get(hash, &e);
+    if (r == 0) {
+        r = e.size > max ? INIT_E_TOOBIG : binary_read(&e, hash, 0, dst);
+    }
+    if (r == KV_E_CORRUPT) {
         *corrupt = hash;
     }
-    if (size < 0) {
-        return size;
-    }
-    if ((uint64_t)size > max) {
-        return INIT_E_TOOBIG;
-    }
-    uint8_t got[SHA256_SIZE];
-    *bytes = value + sizeof(struct binary_entry);
-    sha256(*bytes, (uint64_t)size, got);
-    if (memcmp(got, hash, SHA256_SIZE) != 0) {
-        *corrupt = hash;
-        return KV_E_CORRUPT;
-    }
-    return size;
+    return r < 0 ? r : (int64_t)e.size;
 }
 
-/* STAGE's checks and the trial slot written, in read transaction t: 0 with
- * the root's hash, or the refusal with the slot untouched. */
+/* STAGE's checks and the trial slot written: 0 with the root's hash, or
+ * the refusal with the slot as it was. */
 static int64_t stage_write(
-    struct kv*                 s,
-    int64_t                    t,
     const struct init_request* q,
     const struct root_line*    r,
     uint8_t                    root[SHA256_SIZE],
     const uint8_t**            corrupt) {
     for (uint32_t k = 0; k < ROOT_ROLES; k++) {
-        uint8_t        key[BINARY_KEY];
-        const uint8_t* value;
-        binary_key(key, r->hash[k]);
-        int64_t n = r->has[k] ? kv_get(s, t, key, BINARY_KEY, &value) : 0;
-        if (n < 0) {
-            return n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n;
+        struct binary_entry e;
+        int64_t             kept = r->has[k] ? entry_get(r->hash[k], &e) : 0;
+        if (kept == KV_E_CORRUPT) {
+            *corrupt = r->hash[k];
         }
-    }
-    const uint8_t* sv;
-    const uint8_t* in;
-    int64_t        sv_size = stage_binary(s, t, q->hash, SYS_BOOT_SLOT_SV_MAX, &sv, corrupt);
-    int64_t        init_size =
-        sv_size < 0 ? sv_size
-                    : stage_binary(s, t, q->init_hash, SYS_BOOT_SLOT_INIT_MAX, &in, corrupt);
-    if (init_size < 0) {
-        return init_size;
+        if (kept < 0) {
+            return kept;
+        }
     }
     uint8_t* b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
     memset(b, 0, SYS_BLOCK_SIZE);
-    memcpy(b + SYS_BOOT_SLOT_SV, sv, (uint64_t)sv_size);
-    memcpy(b + SYS_BOOT_SLOT_INIT, in, (uint64_t)init_size);
+    int64_t sv_size = stage_binary(q->hash, SYS_BOOT_SLOT_SV_MAX, b + SYS_BOOT_SLOT_SV, corrupt);
+    int64_t init_size =
+        sv_size < 0
+            ? sv_size
+            : stage_binary(q->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, corrupt);
+    if (init_size < 0) {
+        memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        return init_size;
+    }
     struct sys_boot_slot h;
     memset(&h, 0, sizeof h);
     h.magic = SYS_BOOT_SLOT_MAGIC;
@@ -4277,16 +4732,10 @@ static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
     if (made < 0 || slots_map() == NULL) {
         return made < 0 ? made : SYS_E_FULL;
     }
-    struct kv* s = cell_store();
-    int64_t    t = kv_begin_read(s, 0);
-    if (t < 0) {
-        return t;
-    }
     const uint8_t* corrupt = NULL;
-    int64_t        res = stage_write(s, t, q, &r, root, &corrupt);
-    (void)kv_end_read(s, t);
+    int64_t        res = stage_write(q, &r, root, &corrupt);
     if (corrupt != NULL) {
-        entry_drop(corrupt);
+        (void)entry_drop(corrupt);
     }
     if (res < 0) {
         return res;
@@ -5384,12 +5833,11 @@ static int64_t publish_target(const struct sys_program_key* key) {
         return SYS_E_INVALID;
     /* A copy of its own: sv keeps what is published, and a pool object it
      * kept could never be dropped (object_free). */
-    copy_binary(obj->mem, obj->size, SYS_RIGHT_READ);
     struct sys_program trailer;
-    memcpy(&trailer, binary_copy + obj->size - sizeof trailer, sizeof trailer);
+    object_trailer(o, &trailer);
     if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(&trailer.key, key, sizeof *key))
         return SYS_E_INVALID;
-    int64_t frozen = frozen_copy(obj->size, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    int64_t frozen = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (frozen < 0)
         return frozen;
     struct sys_program_identity identity = { .key = *key };

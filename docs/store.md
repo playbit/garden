@@ -1539,13 +1539,15 @@ The size limit is 65,576 bytes. Earlier readers stop at this version.
 
 Init's default store (docs/kv.md 5) holds the binary cache of
 docs/source.md 9 in root 0, a plain map of the pages above and not a
-tree, so that the replicator leaves it alone (docs/kvr.md 3). Two kinds
-of entry, told apart by the key's first byte:
+tree, so that the replicator leaves it alone (docs/kvr.md 3). A binary's
+bytes are not in the map: each binary has a private Space of its own,
+owned by this store, which its entry names. Three kinds of entry, told
+apart by the key:
 
 | key | value |
 |---|---|
-| `0x69` (`i`) and the binary's byte hash B, 33 bytes | version 1, below |
-| `0x69` (`i`), program code hash P and toolchain T, 65 bytes | version 2, below |
+| `0x69` (`i`) and the binary's byte hash B, 33 bytes | a binary's entry, version 3, below |
+| `0x69` (`i`), program code hash P and toolchain T, 65 bytes | a compiled row, version 2, below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
@@ -1553,24 +1555,66 @@ stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN set
 `app/<label>` to the requested code or byte hash. UNPIN removes either kind.
 A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
-refuse. A pin may name a hash the cache does not hold. The entry:
+refuse. A pin may name a hash the cache does not hold. A binary's entry,
+32 bytes:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 4 | version | 1 |
+| 0 | 4 | version | 3 |
 | 4 | 4 | flags | zero |
-| 8 | 8 | size | the binary's bytes, 1 to 1,048,560: `KV_VALUE_MAX` less this header |
-| 16 | size | binary | the bytes whose hash is the key's |
+| 8 | 8 | size | the binary's bytes, 1 to 335,544,320: 160 blocks, what one `COMMIT` of init's stores (`INIT_BINARY_MAX`) |
+| 16 | 16 | space | the id of the Space that holds the bytes, not zero |
 
-The last row is checked where it matters: init hashes the bytes it
-copies out of an entry to start a cell and refuses the start, deleting
-the entry, when they are not the key's binary, and a push of the binary
-replaces an entry under its hash unless the entry holds those bytes. An
-entry whose version, flags or size is not as the table says is not one
-of this version. Init skips it when listing and refuses to start it.
-Collection deletes malformed rows and follows the roots and edges below
-for valid rows. After an app exits, its last successful start is still reachable
-through its label pin until the pin changes or is removed.
+The Space is `PRIVATE`, owned by the store's own space, and as many
+blocks as the size takes. It holds the binary from its byte 0 and nothing
+else: the store keeps a Space by the 4 KiB page, so the pages after the
+binary's last cost nothing. Init makes it where a binary is stored, a
+push or a build, writes the bytes into it as they come, and commits the
+entry and the Space in one `COMMIT`, which is the Space's birth. Until
+then the Space goes with init's handle to it, so a push that is refused,
+or that stops short, leaves nothing in the store.
+
+```mermaid
+flowchart LR
+  subgraph store["init's store, root 0"]
+    e["i ‖ B → version, size, Space id"]
+    r["i ‖ P ‖ T → tag, metadata with B, edges"]
+    p["p ‖ name → hash"]
+  end
+  s["a private Space of the store:<br/>the binary's bytes, by the page"]
+  e -- names --> s
+  r -- "B" --> e
+  p -- "B, or P" --> e
+```
+
+The bytes are checked where it matters: init hashes what it reads from
+an entry's Space, to fill a cell's binary object or a slot of the boot
+space, and refuses the start or the stage, deleting the entry and
+retiring its Space, when they are not the key's binary or the Space is
+gone, shorter than the entry says or unreadable. A push of the binary
+replaces an entry under its hash unless the entry's Space holds those
+bytes, or init holds a binary object it filled from that Space, whose
+bytes it hashed then. A value that is not as the table says is not an entry of this
+version: init skips it when listing, refuses to start it, and a
+collection deletes it. Collection follows the roots and edges below for
+valid entries. After an app exits, its last successful start is still
+reachable through its label pin until the pin changes or is removed.
+
+A binary's blocks hold writes not yet committed until that one `COMMIT`,
+and `sv` ends a cell that writes more blocks than its slot's share
+before committing (`SYS_DIRTY_SHARE`, 256). So a binary is at most 160
+blocks, the share less the 96 kept for what else init may have written
+meanwhile: its own store through a compaction and the slots of the boot
+space. A larger one is refused before its first byte is stored. A binary
+as large as the RAM a cell may start with, 511 blocks, needs a store of
+several commits, and that a record of the unfinished Space, so that a
+crash leaves none that nothing names. And a running binary's Memory
+object is charged to init's slot, so the binaries that run at once fit
+init's share of memory together, an eighth of what the machine has free
+at boot: on a guest of 2 GiB a binary of more than about 210 MiB is
+stored and cannot start. Both
+are debts of this design and no part of the format.
+
 The 65-byte compiled key selects this layout. Offsets are bytes.
 
 | Offset | Bytes | Value |
@@ -1581,15 +1625,24 @@ The 65-byte compiled key selects this layout. Offsets are bytes.
 | 40 | 4 | Edge count N, at most 64 |
 | 44 | 32 | SHA-256 of the executable bytes |
 | 76 | 32 | Required supervisor digest, zero for the current backend |
-| 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a version 1 byte hash. |
-| 108 + 33 × N | S | Flat executable |
+| 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a binary's entry by its byte hash. |
 
-The complete value fits in 1 MiB. The tag covers ASCII `garden-g2-cache-v2`
-without a terminator, the full lookup key, and bytes 32 through the last edge,
-in order. Init authenticates that binding before using either the executable
-identity or the edges. On a fill it hashes the private executable and checks
-the code identity in a program trailer. A damaged fill deletes this exact row.
-The pin survives. A tag mismatch takes the build-on-miss path.
+The row ends with its last edge. The executable is the binary whose
+entry is under the hash at offset 44, the same entry a push of those
+bytes makes, and a row keeps that entry through a collection. A listing
+has such a binary once, as its program, unless a pin names its byte
+hash, and a collection counts the binaries it deleted, not the rows. The tag
+covers ASCII `garden-g2-cache-v2` without a terminator, the full lookup
+key, and bytes 32 through the last edge, in order. Init authenticates
+that binding before using either the executable identity or the edges.
+It reads the executable as any binary, hashed on a fill, and checks its
+size against the row and the code identity in its program trailer. A row
+whose binary is damaged, another size or another program's is deleted,
+with the entry when the bytes are not the hash's. The pin survives. A
+tag mismatch, and a row whose binary the cache holds no longer, take the
+build-on-miss path. A build's result is at most 1,048,560 bytes
+(`BUILD_BINARY_MAX`), which is the build service's bound and not the
+cache's.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, running and waiting cells, and the
@@ -1599,35 +1652,57 @@ refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
 without the trusted grant also refuses the sweep when compiled rows exist,
 since it cannot authenticate their edges to other compiled or pushed binaries.
 
-The cache is capped at 32 blocks in use of the store, about 64 MiB. The
-cap refuses the writes that add, a push and a pin: at the cap init
-collects, which compacts the store, when something may have become
-garbage since the last collection (a push that stored, a pin moved or
-deleted, a cell started from the cache that ended, a pin or a push
-refused after its collection kept an entry nothing else names), and
-refuses the
-write when the store is still at the cap, or when the collection itself
-was refused, for a slot of the boot space it cannot read (below); the
-hash the request is about is kept by that collection. A delete, an unpin or the drop of a corrupt
-entry, is never refused: the store may grow to 256 blocks, a delete
-needs a page, and it is what makes room, so a cache full of pinned
-binaries is shrunk by unpinning and collecting. The cap counts blocks: a
-binary of 1,048,545 bytes or more, with its two headers, takes an
-overflow run of 257 pages, which leaves no room for a second in its
-block, where two of 256 pages share one. So about 60 binaries of up to
-1,048,544 bytes fit under the cap; of the 16 sizes above that, 32 on a
-store no collection has compacted and 31 after one. With binaries of the
-largest size one unpin and a collection may leave the store still at
-the cap; a second unpin and a collection make room.
+A collection deletes sixteen entries at a time, each sixteen in one
+`COMMIT` that publishes the map without them and retires their Spaces.
+So whatever stops the run, no Space is left that no entry names and no
+entry whose Space is gone. The drop of a corrupt entry is the same
+`COMMIT` for one. A value of this version's shape that is no valid entry,
+its size past the limit for one, has its Space retired with it.
 
-A push, a pin and an unpin change the store in memory only; init commits
-the store's space, without `SYNC`, at the end of a collection and at a
-halt or its own exit when anything changed since. The cache is derived
-from binaries that exist elsewhere, so a crash or a killed VM loses what
-was pushed or pinned since the last halt or collection, and costs a push
-again. A stage, an activation and a `GOOD` commit it with the boot space
-in one transaction, with `SYNC`: a root's binaries are the first thing in
-this store that must not be lost.
+That `COMMIT` writes the map, which needs the device's reserve, and a
+collection is what makes room on a full device. So when it is refused
+for room init retires the Spaces alone, first, a `COMMIT` each, which
+needs the floor a delete needs and 44 pages, and then deletes their
+entries in memory, for the map's next `COMMIT`. It stops at a Space the
+device has no room to retire, and the next collection goes on from
+there once the store has reclaimed the pages. A collection that deleted
+binaries answers their count, though the map may not be written yet; one
+that deleted none answers `SYS_E_FULL` while the device has no room to
+retire a Space or to write the map, which the Spaces retired may be too
+small to make. Only on that path can an entry be left whose Space is
+gone: when the run ends before the map is written, by a crash or by a
+halt on a device still full. Such an entry is listed and counted until a
+start, a stage as `sv` or init, or a push of its hash finds the Space
+gone and drops it, or a collection deletes it, which a pin on its hash
+prevents.
+
+The cache has two caps. Its binaries together are at most 1 GiB, the sum
+of the sizes in their entries. And the store itself, which holds the
+entries, the rows and the pins, is at most 32 blocks in use, about
+64 MiB. The caps refuse the writes that add, a binary stored and a pin,
+and not a push of a binary the cache holds:
+at a cap init collects, which compacts the store, when something may
+have become garbage since the last collection (a binary that was
+stored, a pin moved or deleted, a cell started from the cache that
+ended, a pin or a push refused after its collection kept an entry
+nothing else names), and refuses the write when the cache is still at
+the cap, or when the collection itself was refused, for a slot of the
+boot space it cannot read (below); the hash the request is about is kept
+by that collection. A delete, an unpin or the drop of a corrupt entry, is
+never refused: the store may grow to 256 blocks, a delete needs a page,
+and it is what makes room, so a cache full of pinned binaries is shrunk
+by unpinning and collecting.
+
+A binary stored is committed there and then, its entry and its Space in
+one `COMMIT` without `SYNC`. A pin and an unpin change the store in
+memory only; they are committed with the next binary stored, at the end
+of a collection, and at a halt or init's own exit when anything changed
+since. The cache is derived from binaries that exist elsewhere, so a
+crash or a killed VM loses what was pinned since, and what the Mac's
+cache had not written, and costs a pin or a push again. A stage, an
+activation and a `GOOD` commit the store with the boot space in one
+transaction, with `SYNC`: a root's binaries are the first thing in this
+store that must not be lost.
 
 ## A persistent root's entry
 

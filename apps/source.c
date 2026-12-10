@@ -235,7 +235,8 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
-_Static_assert(BUILD_BINARY_MAX == INIT_BINARY_MAX, "wire and init agree on maximum binary");
+_Static_assert(
+    BUILD_BINARY_MAX <= INIT_TRANSFER_SIZE, "a built binary fits the object init takes it in");
 static int64_t             compiler, build_jobs;
 static uint8_t             sdk_digest[32], frontend[32];
 static uint8_t*            job_bytes;
@@ -245,7 +246,7 @@ static uint64_t retired_compiler;
 static uint32_t build_id;
 /* The serialized build reuses the resolved tree's model for C, then its reply. */
 _Static_assert(
-    32 + INIT_BINARY_MAX <= BUILD_C_MAX && EDIT_BYTES_MAX <= BUILD_C_MAX,
+    32 + BUILD_BINARY_MAX <= BUILD_C_MAX && EDIT_BYTES_MAX <= BUILD_C_MAX,
     "the build buffer holds canonical source or one complete binary reply");
 static uint8_t*            build_buffer;
 static uint32_t            unit_size, received;
@@ -280,7 +281,7 @@ static int reply_header(void) {
     if (!awaiting_binary || build_reply.id != build_id)
         return 0;
     if (build_reply.kind == BUILD_BINARY)
-        return build_reply.size > 32 && build_reply.size <= 32 + INIT_BINARY_MAX;
+        return build_reply.size > 32 && build_reply.size <= 32 + BUILD_BINARY_MAX;
     return build_reply.kind == BUILD_ERROR && build_reply.size >= sizeof(struct build_error)
         && build_reply.size <= sizeof(struct build_error) + BUILD_DIAG_MAX;
 }
