@@ -921,7 +921,8 @@ static void tell_or_say(
  * or a writable replicator window on the heap or store. A plain program
  * missing its resources also skips launch and sets a failing exit status.
  * Notify the compositor and GPU of the skipped client so neither waits for it.
- * A refused role or any other refusal ends init. */
+ * The llm cell is left the same way, and its role is gone (start_llm). A
+ * refused role or any other refusal ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
@@ -951,7 +952,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         NULL,
         NULL,
         k == vault ? SYS_SPACE_OPEN_PRIVATE_STORE : SYS_SPACE_OPEN_DEFAULT_STORE);
-    if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
+    if ((r == SYS_E_BUSY || resource_refused) && (plain(k) || k == llm_cell)) {
         if (resource_refused && !first_code)
             first_code = 1;
         say_cell(
@@ -962,7 +963,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         drop(boot); /* left in this table, as every handle of a refused start */
         drop(o0);
         drop(o1);
-        if (to_display != 0) {
+        if (to_display != 0 && plain(k)) {
             tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
         }
         if (binaries[k].gpu_client && to_gpu != 0) {
@@ -2184,13 +2185,23 @@ static void llm_client(void) {
  * (start_gpu), the Channel on which it asks for its model, and with a home
  * Home's Channel, each a struct llm_grant on its boot Channel, before Home
  * starts. Init takes what comes on the model's Channel (llm_model); the
- * cell's end is counted with no credit while init holds it. */
+ * cell's end is counted with no credit while init holds it. A start sv
+ * refuses starts no cell, as start_binary says, and the role is gone, as
+ * after role_ended: Home starts with no Channel to it, and the outside
+ * agent answers its threads. wire forgets the role's slot once the plain
+ * binaries have started. */
 static void start_llm(void) {
     int64_t child, end;
     to_llm = boot_channel(&child);
     if (uncounted(child) < 0)
         fail("MSG_RECV with no credit on the llm cell's boot endpoint");
     start_binary(llm_cell, 0, child);
+    if (cell_of(llm_cell) == NULL) {
+        drop(to_llm);
+        drop(llm_gpu);
+        to_llm = llm_gpu = 0;
+        return;
+    }
     if (llm_grant(LLM_GRANT_GPU, llm_gpu) < 0)
         fail("the llm cell's Channel to the GPU's cell");
     llm_gpu = 0;
@@ -2543,6 +2554,10 @@ static void wire(void) {
             client_boot[k] = 0;
         }
     }
+    /* An llm cell that did not start (start_llm) holds no slot: from here
+     * a slot is the role's only while the cell runs, as after role_ended. */
+    if (llm_cell != NONE && cell_of(llm_cell) == NULL)
+        llm_cell = NONE;
     connect_home();
     /* What no role took: nobody holds the Display or reads the Input. */
     if (display_owner == NONE) {
