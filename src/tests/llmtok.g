@@ -1,7 +1,7 @@
 -- tests.llmtok: sys.llm.tok and sys.llm.chat on the model's vocabulary,
--- read from its blob in Garden's filesystem (docs/llm_plan.md, step 10),
--- against tools/qwen4/q4's tokenizer on the Mac. Init's payload grant,
--- fsclient= with fspayload=<Blob ID>, gives the session. This loads the
+-- read from its blob constant, sys.llm.MODEL (docs/llm_plan.md, step 10),
+-- against tools/qwen4/q4's tokenizer on the Mac. Init grants the blob from
+-- the store at its start: a store without it starts no test. This loads the
 -- tokenizer and prints the vocabulary's numbers, its control tokens and
 -- some pieces; then each text of CORPUS made tokens with control tokens
 -- off and on (the count, a hash and the first ids), and the pieces of the
@@ -13,7 +13,7 @@
 -- CORPUS is records, each a line "@@@@ <label>" and the text after it, up
 -- to the newline before the next record or the end. A label "chatN
 -- <role>" makes its text a message of conversation N too.
--- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<Blob ID> _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmtok.g.bin
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmtok.g.bin
 -- python3 tools/qwen4/tokcheck.py <model>.gguf src/tests/llmtok/corpus.txt
 -- run: vocab: <n> tokens, <n> merges, <n> control tokens, eog <ids>
 -- run: control <id> <text>
@@ -27,16 +27,9 @@
 const CORPUS str = blob "58HJdcy1ZnpGYGxKp9Beky16uPD6AwqF8aVmHXbsYZfn"
 
 fn main = {
-  use sys.llm std.fs
-  let _, boot = endpoint fs.Session
-  let s = try recv boot
-  if llm.blob.open s != fs.Ok then {
-    print "llmtok: the blob's first range was refused\n"
-    exit 1
-  }
-  llm.gguf.parse ()
+  sys.llm.gguf.parse ()
   let before = monotime ()
-  llm.tok.load ()
+  sys.llm.tok.load ()
   let loaded = monotime ()
   vocabulary ()
   var ids = buffer i32
@@ -49,7 +42,7 @@ fn main = {
     for special in 0..2 {
       trim ids
       let t0 = monotime ()
-      llm.tok.encode CORPUS[a..b] (special == 1) (ref ids)
+      sys.llm.tok.encode CORPUS[a..b] (special == 1) (ref ids)
       spent = spent + (monotime () - t0)
       bytes = bytes + b - a
       tokens = tokens + ids.len

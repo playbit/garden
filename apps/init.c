@@ -151,11 +151,10 @@ static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vaul
 static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
 /* The llm cell (docs/llm_plan.md, cell/llm.h): its cell, init's end of
  * its boot Channel, on which every grant goes, Home's end of its Channel
- * to the cell until Home's boot carries it (make_home_boot), its end of
- * its Channel to the GPU's cell until its grant carries it (start_gpu,
- * start_llm), and init's end of the Channel on which it asks for its model
- * (llm_model). */
-static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu, llm_asks;
+ * to the cell until Home's boot carries it (make_home_boot), and its end
+ * of its Channel to the GPU's cell until its grant carries it (start_gpu,
+ * start_llm). */
+static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -921,8 +920,9 @@ static void tell_or_say(
  * or a writable replicator window on the heap or store. A plain program
  * missing its resources also skips launch and sets a failing exit status.
  * Notify the compositor and GPU of the skipped client so neither waits for it.
- * The llm cell is left the same way, and its role is gone (start_llm). A
- * refused role or any other refusal ends init. */
+ * The llm cell is left the same way, its model a blob the store may lack,
+ * and its role is gone (start_llm). A refused role or any other refusal
+ * ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
@@ -2140,8 +2140,6 @@ static int64_t llm_grant(int64_t kind, int64_t end) {
     struct llm_grant g = { .kind = kind };
     if (kind == LLM_GRANT_GPU)
         g.gputx.tag = g.gpurx.tag = 1;
-    else if (kind == LLM_GRANT_MODEL)
-        g.asktx.tag = g.askrx.tag = 1;
     else
         g.tx.tag = g.rx.tag = 1;
     int64_t caps[2] = {
@@ -2182,16 +2180,15 @@ static void llm_client(void) {
 }
 
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
- * (start_gpu), the Channel on which it asks for its model, and with a home
- * Home's Channel, each a struct llm_grant on its boot Channel, before Home
- * starts. Init takes what comes on the model's Channel (llm_model); the
- * cell's end is counted with no credit while init holds it. A start sv
- * refuses starts no cell, as start_binary says, and the role is gone, as
- * after role_ended: Home starts with no Channel to it, and the outside
- * agent answers its threads. wire forgets the role's slot once the plain
- * binaries have started. */
+ * (start_gpu), and with a home Home's Channel, each a struct llm_grant on
+ * its boot Channel, before Home starts. Its model is a blob constant, which
+ * the start places as any program's (place_blobs): a store without the
+ * blob, or a start sv refuses as busy, starts no cell, as start_binary
+ * says, and the role is gone, as after role_ended: Home starts with no
+ * Channel to it, and the outside agent answers its threads. wire forgets
+ * the role's slot once the plain binaries have started. */
 static void start_llm(void) {
-    int64_t child, end;
+    int64_t child;
     to_llm = boot_channel(&child);
     if (uncounted(child) < 0)
         fail("MSG_RECV with no credit on the llm cell's boot endpoint");
@@ -2205,20 +2202,13 @@ static void start_llm(void) {
     if (llm_grant(LLM_GRANT_GPU, llm_gpu) < 0)
         fail("the llm cell's Channel to the GPU's cell");
     llm_gpu = 0;
-    llm_asks = cell_channel_create(
-        SYS_CHANNEL_DEPTH,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-        &end);
-    if (llm_asks < 0 || uncounted(end) < 0 || llm_grant(LLM_GRANT_MODEL, end) < 0)
-        fail("the llm cell's Channel for its model");
     if (home_cell != NONE)
         llm_client();
     say_cell(
         llm_cell,
         home_cell != NONE
-            ? "is the llm cell: the GPU, its model's Channel and Home's"
-            : "is the llm cell: the GPU and its model's Channel");
+            ? "is the llm cell: the GPU and Home's Channel"
+            : "is the llm cell: the GPU's Channel");
 }
 
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
@@ -2351,10 +2341,10 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce a std.fs.Session: one pinned to blob, as the payload's is and
- * the llm cell's model's, or with blob NULL one for public blobs, the
- * source cell's or init's own. The service receives the Attach on the
- * root. The loader receives just the two session directions. */
+/* Introduce a std.fs.Session: one pinned to blob, as the payload's is, or
+ * with blob NULL one for public blobs, the source cell's or init's own.
+ * The service receives the Attach on the root. The loader receives just
+ * the two session directions. */
 static int64_t fs_session(int64_t root, const uint8_t* blob) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
@@ -2404,49 +2394,6 @@ static int64_t fs_payload_boot(int64_t root) {
     drop(boot);
     drop(client);
     return child;
-}
-
-/* An ask of the llm cell's on the model's Channel (struct llm_model_ask):
- * the answer is a session of the blob it names alone, read-only and
- * map-only, as fspayload= gives fsclient= one (fs_payload_boot), or both
- * slots empty while the filesystem is restarting or refuses the session.
- * Attachments of the cell's are dropped. The answer is sent at once or
- * not at all: init does not wait on the cell. The first ask is the only
- * one: init then closes the Channel, so that the cell holds at most one
- * of sys.fs's sessions (src/sys/fs.g, SESSIONS) for its life. */
-static void llm_model(const struct sys_event* e) {
-    for (uint32_t i = 0; i < e->ncaps; i++)
-        drop((int64_t)e->caps[i]);
-    struct llm_model_ask ask;
-    if (e->size != sizeof ask || e->ncaps != 0)
-        return;
-    memcpy(&ask, e->payload, sizeof ask);
-    struct llm_model answer = { 0 };
-    int64_t          caps[2] = { 0, 0 };
-    uint32_t         n = 0;
-    int64_t          client = fs_restarting.deadline ? SYS_E_BUSY : fs_session(fs_root, ask.blob);
-    if (client > 0) {
-        caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-        caps[1] = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-        drop(client);
-        if (caps[0] > 0 && caps[1] > 0) {
-            answer.tx.tag = answer.rx.tag = 1;
-            n = 2;
-        }
-    }
-    int sent = cell_msg_send(llm_asks, &answer, sizeof answer, caps, n, SYS_MSG_NOW) >= 0;
-    if (!sent || n == 0) {
-        if (caps[0] > 0)
-            drop(caps[0]);
-        if (caps[1] > 0)
-            drop(caps[1]);
-    }
-    drop(llm_asks);
-    llm_asks = 0;
-    if (sent && n == 2)
-        SAY("init: the llm cell's model: a session of the blob it named\n");
-    else
-        SAY("init: the llm cell's model: no session of the blob it named\n");
 }
 
 static void wire(void) {
@@ -4977,8 +4924,7 @@ static void role_ended(int64_t k, int64_t code) {
         vault = NONE;
     } else if (k == llm_cell) {
         drop(to_llm);
-        drop(llm_asks);
-        to_llm = llm_asks = 0;
+        to_llm = 0;
         llm_cell = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
@@ -5981,8 +5927,6 @@ static void lifecycle(const struct sys_event* e) {
                 && !g.rx.tag)
                 clipboard_busy[g.slot] = 0;
         }
-    } else if (e->kind == SYS_EVENT_MESSAGE && llm_asks != 0 && e->endpoint == (uint64_t)llm_asks) {
-        llm_model(e);
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away) {
         display_away = 0;
         SAY("init: Display loan returned on handle ");

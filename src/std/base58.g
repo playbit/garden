@@ -33,29 +33,4 @@ fn encode b str -> buffer 64 byte = {
   t
 }
 
--- The 32 bytes s is the base58 of, a Blob ID's or a hash's, and true; or
--- false, when s is not, as encode writes them, the base58 of 32 bytes.
-fn decode32 s str -> bool, arr 32 byte = {
-  var b = arr 32 byte
-  if s.len == 0 || s.len > 44 then return false, b
-  for c in s {
-    var digit = -1
-    for k in 0..ALPHABET.len { if ALPHABET[k] == c then digit = k }
-    if digit < 0 then return false, b
-    var carry = digit
-    var j = 31
-    while j >= 0 {
-      carry = carry + 58 * int b[j]
-      b[j] = byte (carry % 256)
-      carry = carry / 256
-      j = j - 1
-    }
-    if carry != 0 then return false, b
-  }
-  let again = encode b
-  if again.len != s.len then return false, b
-  for i in 0..s.len { if again[i] != s[i] then return false, b }
-  return true, b
-}
-
 const ALPHABET str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"

@@ -1,5 +1,5 @@
 -- sys.llm.gguf: the header of the model's GGUF file, read where it lies
--- in sys.llm.blob (docs/llm_plan.md, steps 10 and 11; the format is the
+-- in sys.llm.MODEL (docs/llm_plan.md, steps 10 and 11; the format is the
 -- one tools/qwen4/q4.c reads in gguf_open). parse reads the version, each
 -- metadata key with the type of its value and where the value lies, and
 -- each tensor's name, dims, GGML type and the place and size of its data
@@ -90,16 +90,16 @@ global header Header
 global keys arr KEYS Key
 global tensors arr TENSORS Tensor
 
--- Reads the header of the GGUF in sys.llm.blob into header, keys and
+-- Reads the header of the GGUF in sys.llm.MODEL into header, keys and
 -- tensors. A file that is not a GGUF of version 3, runs past the blob,
 -- passes a limit or has a tensor of a type this does not read ends the
 -- cell with why.
 fn parse = {
-  if blob.u32at 0 != MAGIC then fail "not a GGUF" "" 0
-  let version = blob.u32at 4
+  if load u32 MODEL 0 != MAGIC then fail "not a GGUF" "" 0
+  let version = load u32 MODEL 4
   if version != VERSION then fail "not a GGUF of version 3" "" 4
-  let ntensors = blob.u64at 8
-  let nkeys = blob.u64at 16
+  let ntensors = load u64 MODEL 8
+  let nkeys = load u64 MODEL 16
   if nkeys > u64 KEYS then fail "more keys than KEYS" "" 16
   if ntensors > u64 TENSORS then fail "more tensors than TENSORS" "" 8
   header = Header { version = version, keys = int nkeys, tensors = int ntensors, alignment = ALIGNMENT }
@@ -115,34 +115,34 @@ fn parse = {
 fn parsekey i int, p int -> int = {
   var k = Key { }
   var q = readname (ref k.name) p
-  k.kind = blob.u32at q
+  k.kind = load u32 MODEL q
   q = q + 4
   if k.kind == ARRAY then {
-    k.elemkind = blob.u32at q
-    k.count = counted (blob.u64at (q + 4)) k.name q
+    k.elemkind = load u32 MODEL q
+    k.count = counted (load u64 MODEL (q + 4)) k.name q
     q = q + 12
     k.offset = q
     if k.elemkind == STRING then {
-      for _ in 0..k.count { q = q + 8 + counted (blob.u64at q) k.name q }
+      for _ in 0..k.count { q = q + 8 + counted (load u64 MODEL q) k.name q }
     } else {
       let size = scalarsize k.elemkind
       if size == 0 then fail "an array of a type that is no scalar" k.name q
-      if k.count > (blob.size () - q) / size then fail "a value past the blob's end" k.name q
+      if k.count > (MODEL.len - q) / size then fail "a value past the blob's end" k.name q
       q = q + k.count * size
     }
   } else if k.kind == STRING then {
-    k.count = counted (blob.u64at q) k.name q
+    k.count = counted (load u64 MODEL q) k.name q
     k.offset = q + 8
     q = k.offset + k.count
   } else {
     let size = scalarsize k.kind
     if size == 0 then fail "a value of no type GGUF has" k.name q
     k.offset = q
-    let b = blob.read q size
+    let b = MODEL[q..q + size]
     for j in 0..size { k.value = k.value | u64 b[j] << u64 (8 * j) }
     q = q + size
   }
-  if q > blob.size () then fail "a value past the blob's end" k.name q
+  if q > MODEL.len then fail "a value past the blob's end" k.name q
   if same k.name "general.alignment" then {
     if k.kind != UINT32 || k.value == 0 || k.value & k.value - 1 != 0 then fail "an alignment that is no power of two" k.name q
     header.alignment = int k.value
@@ -156,17 +156,17 @@ fn parsekey i int, p int -> int = {
 fn parsetensor i int, p int -> int = {
   var t = Tensor { }
   var q = readname (ref t.name) p
-  let nd = blob.u32at q
+  let nd = load u32 MODEL q
   if nd > u32 DIMS then fail "more dims than DIMS" t.name q
   t.ndims = int nd
   q = q + 4
   for d in 0..DIMS { t.dims[d] = 1 }
   for d in 0..t.ndims {
-    t.dims[d] = int (blob.u64at q)
+    t.dims[d] = int (load u64 MODEL q)
     q = q + 8
   }
-  t.kind = blob.u32at q
-  t.offset = counted (blob.u64at (q + 4)) t.name q
+  t.kind = load u32 MODEL q
+  t.offset = counted (load u64 MODEL (q + 4)) t.name q
   tensors[i] = t
   q + 12
 }
@@ -184,7 +184,7 @@ fn place i int = {
   for d in 0..DIMS { n = n * t.dims[d] }
   t.size = n / elements * bytes
   t.offset = header.data + t.offset
-  if t.offset > blob.size () - t.size then fail "data past the blob's end" t.name t.offset
+  if t.offset > MODEL.len - t.size then fail "data past the blob's end" t.name t.offset
 }
 
 -- The elements of a block of a GGML type and its bytes, as ggml's type
@@ -214,15 +214,23 @@ fn scalarsize kind u32 -> int = {
 -- Reads the name at p, a string of at most NAME_MAX bytes, into dst and
 -- gives the offset after it.
 fn readname dst ref buffer NAME_MAX byte, p int -> int = {
-  let n = blob.u64at p
+  let n = load u64 MODEL p
   if n > u64 NAME_MAX then fail "a name longer than NAME_MAX" "" p
-  for b in blob.read (p + 8) (int n) { push dst b }
+  for b in MODEL[p + 8..p + 8 + int n] { push dst b }
   p + 8 + int n
 }
 
+-- An array's elements where they lie, for a reader in whose namespace
+-- load names its own function (sys.llm.tok): the i32 at offset, and the
+-- string at p, after its u64 length, which parse has checked lies in the
+-- blob.
+fn i32at offset int -> i32 = load i32 MODEL offset
+
+fn stringat p int -> str = MODEL[p + 8..p + 8 + int (load u64 MODEL p)]
+
 -- A length or count read at p, which the rest of the blob can hold.
 fn counted n u64, what str, p int -> int = {
-  if n > u64 (blob.size () - p) then fail "a length past the blob's end" what p
+  if n > u64 (MODEL.len - p) then fail "a length past the blob's end" what p
   int n
 }
 
