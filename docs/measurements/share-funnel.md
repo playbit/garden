@@ -34,8 +34,9 @@ within the spread of one build in [a share of a half](share-a-half.md#testshello
 
 ## tests/captable
 
-The fill of the table from its first step to 65,530 slots grows it a
-step at a time, each step one `share_add` of its bytes, 511 in all. The
+The fill of the table with 65,530 clones grows it from 128 slots to
+65,536 a step at a time, each step one `share_add` of its bytes, 511 in
+all. The
 second fill reuses the free slots and charges nothing.
 
 | Build | Clones as the table grew | Again from its free slots |
@@ -49,15 +50,28 @@ overlapping; 511 calls of a few nanoseconds each are some 2 µs of it.
 The 87 spawned cells of every boot filled their tables and the next was
 refused at the same clone, 17,275, in both builds.
 
-The test's other lines reach no share function: the timed clone and
-drop are of a Memory capability, which no share pays for (only a Space
-capability's is, `sv/cell.c`, `cell_cap_clone`), and the message to
-itself carries no capability. Their best-of-three and mean times, 32 to
-35 ns and 1.19 to 1.28 µs, moved in both directions between boots of
-one build.
+The timed clone and drop are of a Memory capability, which no share pays
+for (only a Space capability's is, `sv/cell.c`, `cell_cap_clone`), so
+they reach no share function; best of three, 32 to 35 ns, they moved in
+both directions between boots of one build. A message to itself carries
+no capability, but its send pays its cost through `share_pay` all the
+same (`sv/mailbox.c`, `offer_paid`), one `share_add` of 0 a message, a
+call where the base had an inline `+=`. Means of its passes, with a few
+handles held / with every slot held:
+
+| Build | A message to itself and its event |
+|---|---|
+| Before | 1,276 / 1,232, 1,257 / 1,255, 1,225 / 1,247 ns |
+| After | 1,232 / 1,252, 1,229 / 1,188, 1,262 / 1,274 ns |
+
+The medians are 1,257 and 1,232 ns with a few handles held, 1,247 and
+1,252 with every slot held.
 
 ## What it says
 
-On the paths that call them, a first touch of RAM in `tests/hello`'s start and a table's growth in `tests/captable`, neither test shows a cost beyond its spread. Step 3b walks a share's
-parents in these same functions, and its entry measures a charge at
-depth one and at the bound.
+On the two paths timed here that call the functions, a message's
+`share_pay` once per message and a table's growth once per step,
+neither test shows a cost beyond its spread. `tests/hello`'s NOP path
+calls none, and its numbers say only that the build moved nothing
+else. Step 3b walks a share's parents in these same functions, and its
+entry measures a charge at depth one and at the bound.
