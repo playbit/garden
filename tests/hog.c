@@ -234,13 +234,21 @@ static int spawned_share(void) {
         put_str("hog: the cell between cost the share less than its megabyte\n");
         return 0;
     }
-    /* All of it but one object of 64 KiB: the hog's table of handles may
-     * have grown a step for the three handles of a spawn, where its taking
-     * left the table full, and a step stays its share's. */
+    /* All of it but 64 KiB: the hog's table of handles may have grown a
+     * step for the three handles of a spawn, where its taking left the
+     * table full, and a step stays its share's. The last object is under
+     * a block, so that it is charged its size and not 2 MiB. Then two
+     * objects of 64 KiB are more than the share has, with the step or
+     * without. */
     held[0] = cell_mem_create(PIECE);
-    held[1] = cell_mem_create(PIECE - CRUMB);
-    if (held[0] <= 0 || held[1] <= 0) {
+    held[1] = cell_mem_create(PIECE / 2);
+    int64_t last = cell_mem_create(PIECE / 2 - CRUMB);
+    if (held[0] <= 0 || held[1] <= 0 || last <= 0) {
         put_str("hog: what its spawned cells held did not come back to the hog\n");
+        return 0;
+    }
+    if (cell_mem_create(CRUMB) > 0 && cell_mem_create(CRUMB) > 0) {
+        put_str("hog: the hog took more again than it dropped\n");
         return 0;
     }
     put_str("hog: the spawned cells ended, and the hog took 8 MiB less 64 KiB again\n");

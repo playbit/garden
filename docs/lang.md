@@ -458,7 +458,7 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 60 distinct blobs in one program, so that the objects of its store blobs fit the slot it starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell with no object left for one more piece, or for a large blob's list of its pieces, closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
+| Slots | 60 distinct blobs in one program, whose ids fit one message. A store blob is two objects of the share of memory of the slot the program starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell whose slot's share has no room for one more piece, or for a large blob's list of its pieces, closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
 | Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and maps no store blob: a cell maps one at its first use, a run of addresses as long as it is in a TiB all of a program's mapped blobs share, and opens 16 MiB of it at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
 
 ### Zero values
@@ -1499,7 +1499,7 @@ transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
 channel is two supervisor objects and their queues, 137 KiB of the program
-group’s share of memory. The boot
+group’s share of memory on a host of 4 KiB pages. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 

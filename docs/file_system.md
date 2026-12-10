@@ -651,10 +651,10 @@ over and over, a body past 1 GiB read whole each time, loads every block
 from the store each time, about a millisecond a block, whatever the pool
 could have held. What a cell closes is the extent it opened first, not
 the one it used least: the runtime sees an extent's faults, not its
-reads. A cell's open extents are objects of its slot beside whatever
-else it and the cells spawned under it hold: with fewer than 64 objects
-free it keeps fewer extents open, and with room for fewer than two it
-ends at a touch. [Measured](measurements/blob-lazy-extents.md) And the
+reads. A cell's open extents are objects of its slot, 430 bytes each of its
+share of memory beside whatever else it and the cells spawned under it
+hold: with room for fewer than 64 it keeps fewer extents open, and with
+room for fewer than two it ends at a touch. [Measured](measurements/blob-lazy-extents.md) And the
 charge is a capability's, not a holder's for a space: two handles to one
 space cost two objects, and a cell pays for each Space capability another
 cell sends it until it drops it. Mapping by page and an unmap wait for a
@@ -802,7 +802,7 @@ store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
 blobs can leave init's share without the memory a role restart's Channel
-pair needs, 137 KiB, and init then ends the run. This is a debt. The handle a
+pair needs, 137 KiB on a host of 4 KiB pages, and init then ends the run. This is a debt. The handle a
 cell opens to a bound Space is no slot's, as its heap's is not. And the
 supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
