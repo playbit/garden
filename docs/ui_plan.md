@@ -605,10 +605,13 @@ Home's first frame on the Mac and the web host, as
 [the float records'](measurements/ui-floats.md) does. The gallery is every
 step's caller. Home follows its design in Figma, the file home.md names.
 
-Step 0, those baselines, is open. It asked for entries from a quiet
-machine, and the Mac was shared when they were taken: a quiet series
-and a window's are owed. The entry gives the load beside each series
-and says which figures move with it.
+Step 0, those baselines, was taken twice: on a shared Mac, where the
+entry gives the load beside each series, and
+[on a quiet one](measurements/ui-baseline-quiet.md), in a window too,
+with the tree after the plan beside the tree before it. A quiet Mac
+draws a frame more slowly than a busy one, so a step's figures compare
+with those of its own sitting. Home's first frame in a tab was not taken
+again on the quiet Mac.
 
 | Step | Change | Done when |
 |---|---|---|

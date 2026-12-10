@@ -162,11 +162,13 @@ is 2.6 MiB of them.
   screen is told the display sleeps. It needs a minute with the screen
   unlocked and nobody at the keyboard. The draw-alone column is the
   nearest thing taken: the same code as a window's turn, less the
-  surface's two calls.
+  surface's two calls. Taken on December 10:
+  [in a window](ui-baseline-quiet.md#testsscenebench-in-a-window).
 - **A quiet machine.** The plan asks for one. The load is beside each
   series. The draw-alone figures and the tab's instruction counts move
   little with it. The stock offscreen figures and every wall-clock
-  figure of the tab do.
+  figure of the tab do. Taken on December 10, with the tree after the
+  plan beside this one: [the quiet sitting](ui-baseline-quiet.md).
 - Glass time, input latency, the Raspberry Pi, a visible browser.
 
 Seen in passing: with Home on its line the page measured the screen's
