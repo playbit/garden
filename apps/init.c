@@ -5950,15 +5950,16 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         case INIT_STAGE:        result = stage(&q, hash); break;
         case INIT_ACTIVATE:
             result = activate(q.hash);
-            activated = result == 0;
-            if (activated && !q.flags) {
+            if (result == 0)
+                activated = true; /* this init no longer runs the build in current */
+            if (result == 0 && !q.flags) {
                 reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
                 hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
                 fail("INSTANCE_HALT returned");
             }
             break;
-        case INIT_GOOD:  result = good(); break;
+        case INIT_GOOD:  result = activated ? SYS_E_BUSY : good(); break;
         case INIT_ROOTS: result = roots_request(); break;
         default:         break;
     }

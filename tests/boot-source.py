@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -227,28 +229,49 @@ fn app = {
         # The ordinary build cache can hold this child, but PROGRAM_PUBLISH
         # cannot. Keep the prior trial when any reached executable is too big.
         slots = garden("roots")
-        shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".base"))
-        child.write_text("""fn main = {
-  let begin = monotime ()
-  if monotime () < begin then {
-    tests.fscross.main ()
-    tests.fscopy.main ()
-  }
-}
-""")
-        root.write_text("""fn main = {
-  supervisor platform.SV
-  let ready, _ = endpoint int
-  let service, _ = channel std.fs.Attach
-  let _ = try spawn prog child.main service
-  try send ready 1
-}
-""")
+        root.write_text(root_text)
+        calls = []
+        for i in range(18):
+            # Distinct literals survive suffix merging. Each definition fits
+            # one graph object; together the bytes alone exceed 1 MiB.
+            data = chr(ord("a") + i) * (60 << 10)
+            (tree / f"part{i}.g").write_text(f'fn emit = write "{data}"\n')
+            calls.append(f"  part{i}.emit ()\n")
+        child.write_text(child_text.replace("  try send report", "".join(calls) + "  try send report"))
         garden("src", "import", tree)
         large = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
-        assert "1 MiB" in garden("stage", large, ok=False)
+        refused = garden("stage", large, ok=False)
+        assert "1 MiB" in refused, refused
         assert garden("roots") == slots
-        garden("halt")
+
+        # An old packaged current cannot promote a replacement it hasn't booted.
+        packaged_slot = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
+                               "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin")
+        packaged_hash = re.search(r"trial: root (" + HEX + ")", packaged_slot)[1]
+        garden("activate", packaged_hash)
+        assert first in garden("stage", first)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(35)
+            client.connect(str(BUILD / (name + ".sock")))
+            client.sendall(struct.pack("<II32sI", 17, 36, bytes.fromhex(first), 1))
+            with client.makefile("rb") as stream:
+                kind, length = struct.unpack("<II", stream.read(8))
+                assert kind == 107 and length == 16
+                assert struct.unpack("<IIq", stream.read(16)) == (17, 0, 0)
+            with socket.socket(socket.AF_UNIX) as other_client:
+                other_client.settimeout(5)
+                other_client.connect(str(BUILD / (name + ".sock")))
+                other_client.sendall(struct.pack("<II", 17, 0))
+                with other_client.makefile("rb") as stream:
+                    assert struct.unpack("<IIIIq", stream.read(24)) == (107, 16, 17, 0, -1)
+            # Disconnect after reading the durable commit, before sending the receipt.
+        garden("activate", "ff" * 32, ok=False)
+        assert "-7" in garden("good", ok=False)
+        pending = garden("roots")
+        assert f"current: root {first}, attempts 0" in pending, pending
+        assert f"good: root {packaged_hash}, attempts 0" in pending, pending
+        assert first in garden("activate", first)
+        assert "current copied to good" in wait_off()
     finally:
         for n in (name, name + "-try"):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,

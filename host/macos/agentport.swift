@@ -186,6 +186,7 @@ struct AgentTurn {
     var marker: UInt64 = 0 // a resync PING's eight bytes
     var ping: [UInt8] = [] // a client's PING's eight bytes, which its PONG carries back
     var acknowledgeActivation = false
+    var awaitingReceipt = false
     var building = false
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
@@ -372,7 +373,15 @@ final class AgentPort {
                     client.inbox.contains { $0.buildRefusal == 0 && isSourceBuild($0.bytes) }
                 }) { refusal = SYS_E_BUSY }
             }
-            if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
+            if type == AGENT_ACTIVATE && size == 0 {
+                // This socket has read its commit reply. The scheduler forwards
+                // the receipt even if the CLI closes the socket immediately.
+                if turn?.awaitingReceipt == true && turn?.client === c {
+                    resync(acknowledgeActivation: true)
+                } else if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64.max))) {
+                    cutOff(c)
+                }
+            } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
                 refuseSource(c, refusal)
             } else {
                 c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
@@ -381,6 +390,7 @@ final class AgentPort {
             lock.unlock()
         }
         lock.lock()
+        if turn?.awaitingReceipt == true && turn?.client === c { resync() }
         c.gone = true
         c.inbox = []
         clients.removeAll { $0 === c }
@@ -524,7 +534,7 @@ final class AgentPort {
                 let marker = pendingMarker
                 pendingMarker = 0
                 let current = stream
-                // Only the bridge that received the durable commit reply requests restart.
+                // Forward the client's receipt before the new guest stream answers the marker.
                 let receipt = turn?.acknowledgeActivation == true ? record(AGENT_ACTIVATE, []) : []
                 lock.unlock()
                 send(receipt + record(AGENT_PING, le64(marker)), current)
@@ -599,6 +609,13 @@ final class AgentPort {
     // never comes; its turn simply ends, and a PONG that comes late is
     // dropped as one no turn asked for (route).
     func expire(_ t: inout AgentTurn) {
+        if t.awaitingReceipt, let c = t.client {
+            // A client which has not acknowledged in time must reconnect and
+            // activate again. Its old socket cannot authorize a later restart.
+            shutdown(c.fd, SHUT_RDWR)
+            resync()
+            return
+        }
         if t.type == AGENT_PING && t.client != nil {
             turn = nil
             lock.broadcast()
@@ -752,7 +769,13 @@ final class AgentPort {
             }
         }
         if t.type == AGENT_ACTIVATE && type == AGENT_DONE {
-            resync(acknowledgeActivation: t.acknowledgeActivation && result == 0 && word(bytes, 8) == AGENT_ACTIVATE)
+            if t.acknowledgeActivation && !c.gone && result == 0 && word(bytes, 8) == AGENT_ACTIVATE {
+                t.awaitingReceipt = true
+                t.deadline = now() + AgentPort.otherSeconds * 1_000_000_000
+                turn = t
+            } else {
+                resync()
+            }
         }
         lock.broadcast()
     }

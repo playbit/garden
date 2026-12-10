@@ -6,7 +6,7 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
 A start by code hash uses init's verified build cache and builds on a miss.
-A start replaces the cell at its label. Booting a G root function remains open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start replaces the cell at its label. A local G root boots by its source hash and chooses its children and their grants. The packaged desktop still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 

@@ -1424,6 +1424,8 @@ func activate(_ c: Connection, root: String) throws -> Activation {
                 throw Failure("no acknowledgement of activation for \(digest)", lost: true)
             }
             if result != 0 { throw Failure("source root activation refused (\(result))") }
+            do { try sendRecord(c, AGENT_ACTIVATE, []) }
+            catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
             close(c.fd)
             return .committed(digest)
         }
