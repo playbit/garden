@@ -459,14 +459,25 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=",     "replicator=",  "gpu=",
-    "source=",     "home=",    "quic=",     "quic_client=", "gardenap=",
-    "clipboard=",  "fs=",      "fsclient=", "vault=",       "storeowner="
+    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=",       "source=",
+    "home=",       "quic=",    "quic_client=", "gardenap=",   "clipboard=", "fs=",
+    "fsclient=",   "vault=",   "storeowner=",  "llm="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 /* A role's number is a binary's place on the line, of two digits at most. */
 _Static_assert(SYS_BOOT_BINARIES_MAX <= 100, "a role's number has two digits");
-_Static_assert(ROLE_WORDS * (12 + 2 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
+/* WORDS's path holds every role word, each with a number of two digits
+ * and a space, and the NUL (give_words): the words' bytes, each counted
+ * once here; a word added to the table changes ROLE_WORDS and stops the
+ * build until it is counted. */
+#define ROLE_WORDS_BYTES                                                                          \
+    (sizeof "compositor=" + sizeof "gateway=" + sizeof "peer=" + sizeof "replicator="             \
+     + sizeof "gpu=" + sizeof "source=" + sizeof "home=" + sizeof "quic=" + sizeof "quic_client=" \
+     + sizeof "gardenap=" + sizeof "clipboard=" + sizeof "fs=" + sizeof "fsclient="               \
+     + sizeof "vault=" + sizeof "storeowner=" + sizeof "llm=" - ROLE_WORDS)
+_Static_assert(ROLE_WORDS == 16, "ROLE_WORDS_BYTES counts every role word");
+_Static_assert(
+    ROLE_WORDS_BYTES + ROLE_WORDS * (2 + 1) + 1 <= SYS_BOOT_PATH_MAX, "all role words fit WORDS");
 
 /* The boot space's object (docs/store.md, "The boot space"), which WORDS
  * carries to init with READ and WRITE. */
@@ -474,7 +485,7 @@ static uint32_t boot_space_object(void) {
     uint32_t space = boot_space_index();
     int64_t  object = object_find_space(space);
     if (object < 0) {
-        object = object_create_space(space, OBJECT_OWNER_SV, NULL);
+        object = object_create_space(space);
     }
     if (object < 0) {
         sv_die("no room for the boot space's object");
@@ -483,9 +494,10 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: ROLE_WORDS words of at
- * most 12 + 2 + 1 bytes fit SYS_BOOT_PATH_MAX, a number that names no
- * binary of a line ending the boot here. */
+ * binaries, the BINARY messages after it. Bound: ROLE_WORDS words, each
+ * with a number of two digits at most, fit SYS_BOOT_PATH_MAX
+ * (ROLE_WORDS_BYTES), a number that names no binary of a line ending the
+ * boot here. */
 static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -1245,9 +1257,45 @@ static bool slot_share_held(uint32_t i) {
     return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
 }
 
+/* The objects that come to a start's slot with the cell: a blob table
+ * charged to a slot, the starter's or that of a cell started with it that
+ * has ended, and the objects bound to it (sv/cap.h, object_bind), on no
+ * share yet or on that ended cell's slot, and the heap and store where
+ * the starter paid for them,
+ * whose charge follows them (sv/mailbox.c, cell_cap_move). None of them
+ * is on the slot the start takes already: a slot whose share holds the
+ * table's bytes is passed over (slot_share_held). */
+static uint32_t start_objects(uint32_t assets, const struct cap* heap, const struct cap* store) {
+    _Static_assert(
+        SYS_ASSET_OBJECTS_MAX + 3 <= SYS_OBJECTS_SHARE, "a start's objects fit a fresh share");
+    uint32_t objects = (uint32_t)heap->charged + (uint32_t)store->charged;
+    if (cell_asset_charged(assets) != NULL) {
+        uint32_t payer;
+        objects += 1 + object_bound_count(assets - 1, &payer);
+    }
+    return objects;
+}
+
+/* A started cell's blob table and the objects bound to it, those of
+ * start_objects: its slot's from here on. */
+static void start_adopt_assets(struct cell* c, uint32_t assets) {
+    struct object* bundle = cell_asset_charged(assets);
+    if (bundle == NULL) {
+        return;
+    }
+    object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
+    uint32_t payer;
+    if (object_bound_count(assets - 1, &payer) != 0) {
+        struct share* from = payer == OBJECT_OWNER_SV ? NULL : &sv_cell(payer)->share;
+        object_bound_adopt(assets - 1, from, c->index, &c->share);
+    }
+}
+
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a start, not one whose share holds dirty
- * units, live cells or Memory objects (slot_share_held); SYS_E_FULL when
+ * units, live cells or Memory objects (slot_share_held), nor one without
+ * room for objects more, those that come with the cell (start_objects),
+ * as a fresh slot has; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
  * queue has no room for yet ("The exits owed to init" below), which is
  * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and
@@ -1260,9 +1308,12 @@ static bool slot_share_held(uint32_t i) {
  * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
  * (docs/measurements/cells-table.md): no list of the free slots before a
  * start is that much cheaper. */
-static int64_t free_slot(bool start) {
+static int64_t free_slot(bool start, uint32_t objects) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
-        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i) && !(start && slot_share_held(i))) {
+        const struct share* share = &sv_cell(i)->share;
+        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i)
+            && !(start && (slot_share_held(i) || objects > SYS_OBJECTS_SHARE - share->objects)))
+        {
             return (int64_t)i;
         }
     }
@@ -1432,7 +1483,8 @@ int64_t sv_cell_start(
     if ((flags & SYS_BINARY_ONE_WRITER)
         && store_writer_refuses(store->object, parent, store, -1, a->name))
         return SYS_E_BUSY;
-    int64_t index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
+    uint32_t moved = start_objects(assets, heap, store);
+    int64_t  index = a->slot == SYS_CELL_ANY ? free_slot(true, moved) : named_slot(a->slot);
     if (index < 0) {
         return index;
     }
@@ -1444,7 +1496,7 @@ int64_t sv_cell_start(
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
     struct object* bundle = cell_asset_charged(assets);
-    if (bundle && held && held->objects >= SYS_OBJECTS_SHARE)
+    if (held && moved > SYS_OBJECTS_SHARE - held->objects)
         return SYS_E_FULL;
     r = start_memory(
         object_at(heap->object)->space,
@@ -1488,8 +1540,7 @@ int64_t sv_cell_start(
      * between start_memory, which was given this start's, and the cell's
      * first touch (cell_ram_limit). */
     c->share.ram_named = named;
-    if (bundle)
-        object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
+    start_adopt_assets(c, assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, heap, store);
@@ -1676,7 +1727,7 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    int64_t index = free_slot(false);
+    int64_t index = free_slot(false, 0);
     if (index < 0) {
         return index;
     }

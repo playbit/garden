@@ -450,6 +450,15 @@ and drop eventually exhaust that address range, including alignment.
 A receiving cell with too few capability slots ends. The queued message
 remains available to another taker or is discarded on close.
 
+A Space capability is one object of its holder's share of the table
+(`SYS_OBJECTS_SHARE`), the sender's while a message carries it. A clone of
+one, and an attachment that is lent or that `sv` gave the sender at no
+charge, its heap's or its store's, are `SYS_E_FULL` past the share; a moved
+one takes its charge along. A receiving cell whose share has no room takes
+the message with `SYS_E_FULL` in that capability's place in `caps`, and
+the capability is released as a drop would release it, so that neither
+the sender's share pays for it nor the receiver ends.
+
 - **The scene ring's tail.** The client writes the ring of cell/scene.h,
   `head` and the records. The compositor holds a READ clone of the ring
   and keeps the tail itself, and the client learns it from the

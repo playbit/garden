@@ -147,6 +147,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
+| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client and a Channel on which it asks init for a read-only session of its model's blob. With `home=` it gives Home a Channel to it. |
 | Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
@@ -267,7 +268,7 @@ executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
-120 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
+60 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
 boots cold, starts a named child and a filesystem client on a stored-root
 boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.
@@ -438,6 +439,11 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
+| The llm cell's wiring | Boot `llmprobe` as `llm=` beside Home. It prints init's grants and holds their ends, with no model in the store. [Run recipe](../src/tests/llmprobe.g) |
+| The llm cell's device | `./run.sh gpu=0 _build/apps/gpu.bin _build/tests/wgpulimits.g.bin` asks for the adapter's limits and `subgroups`, writes a 1 GiB storage buffer with `writebuffer`, timed, and sums each MiB with `subgroupAdd` over one binding of the whole buffer. Add `wgpu=null` to check the encodings without a GPU, at the 128 MiB the default limits allow. [Run recipe and expected output](../src/tests/wgpulimits.g) |
+| The llm cell's model | Boot `llmgguf` as the payload-granted client of a store that holds the model's blob. It parses the GGUF's header from the blob and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
+| The llm cell's tokenizer | Boot `llmtok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
+| The llm cell's engine | Boot `llmengine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llmask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
@@ -781,10 +787,11 @@ returns its saved receipt uses the original publication. A writer spills its 512
 extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
 An empty writer also accepts a whole-body Memory gift at close, of at
-most 536,870,848 bytes. A whole-body map answers `Full` for a body longer
-than the cell's free windows, where the reader can request ranges on the
-same pin, and when the cell or the filesystem has
-[no object left for it](file_system.md#mapping-a-whole-body). A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+most 536,870,848 bytes. A whole-body map answers `Full` when the
+cell or the filesystem has no object left for the body, or the cell none
+for its extents' ids, and a cell that cannot open a part of a mapped body ends
+where it reads it ([the map's bounds](file_system.md#mapping-a-whole-body)).
+The reader can request ranges on the same pin instead. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
@@ -831,6 +838,93 @@ guests seed the original revision and verify the recovered receipts and bytes.
 A two-boot record test checks the adoption length and retries recovery after
 mapping windows become available. The quota guest checks that repeated discards
 leave the archive KV frontier and transaction number unchanged.
+
+### A model's GGUF in a store
+
+`garden blob put` puts a file of the Mac's into a named instance's store
+as a public blob, a piece at a time through the source cell, and prints
+its Blob ID in base58, which follows from the bytes alone
+([Storing and reading](file_system.md#blob-constants-in-g)). Give the
+instance a store large enough at its first boot: the 33.5 GB model took
+285 s on an M5 Max. An incognito instance throws the blob away.
+
+```sh
+_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
+_build/garden blob put -n llmstore <file>
+_build/garden halt -n llmstore
+```
+
+`fspayload=` below takes the Blob ID in 64 hexadecimal digits;
+[the llm plan](llm_plan.md) gives the model's in both spellings.
+
+For a model's GGUF, `tests.llmgguf` in the same place reads the file's
+header from the blob as the llm cell will, with `sys.llm.blob` and
+`sys.llm.gguf`, and prints every metadata key and tensor and a few
+lookups. `tools/qwen4/gguf-dump.py` prints the same lines from the file;
+only the `time:` line differs. After the cell's exit, about 28 s, diff
+them:
+
+```sh
+_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<the Blob ID in hex> \
+  _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmgguf.g.bin
+_build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
+  | grep -E '^(gguf: |key |tensor |lookup )' | diff - <(python3 tools/qwen4/gguf-dump.py <file>)
+_build/garden halt -n llmstore
+```
+
+`tests.llmtok` loads the tokenizer from the same blob with
+`sys.llm.tok` and prints the vocabulary's numbers and control tokens,
+each text of [its corpus](../src/tests/llmtok/corpus.txt) made tokens with
+control tokens off and on, whether the pieces put back together are the
+text, and each of the corpus's conversations rendered by `sys.llm.chat`.
+`tools/qwen4/tokcheck.py` prints the same lines from `q4 tok` (build `q4`
+with `tools/qwen4/build.sh`) and checks the conversations against
+`serve.py`'s rendering; only the `time:` lines differ. After the cell's
+exit, about 30 s, diff them:
+
+```sh
+_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<the Blob ID in hex> \
+  _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmtok.g.bin
+_build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
+  | grep -E '^(vocab: |control |special |piece |encode |back |chat )' \
+  | diff - <(python3 tools/qwen4/tokcheck.py <file> src/tests/llmtok/corpus.txt)
+_build/garden halt -n llmstore
+```
+
+`tests.llmengine` runs the model in the cell, in the llm role's place:
+init grants it the gpu cell and a session of the blob it names. It loads
+the model with `sys.llm.engine`, about 34 s on an M5 Max, prints the
+SHA-256 of its op list, which
+`Q4_OPS=<file>` makes q4 write for `shasum -a 256`, and runs the three
+prompts of `src/tests/llmengine.ids`, each a line of ids and a line of the
+64 ids q4 made from them, which it compares. It exits 0 when all are q4's.
+Run nothing else on the GPU meanwhile: q4 and the cell each hold 33.5 GB.
+
+```sh
+_build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 gpu=2 llm=3 \
+  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/tests/llmengine.g.bin
+_build/garden console -n llmstore -l 100 | grep llmengine
+_build/garden halt -n llmstore
+```
+
+A prompt's line is `tools/qwen4/q4 tok <file> < <text>`, and q4's answer
+`Q4_CHUNK=1024 Q4_TOKFILE=<ids> Q4_IDS=1 tools/qwen4/q4 gen <file> 64`.
+
+`tests.llmask` asks the llm cell itself, in Home's place: init gives it
+Home's grants, the cell's Channel among them. It sends three asks at once,
+which the cell answers in turn: a short one of Home's kind, one of 2,724
+tokens whose message spans three Text records, and the short one with
+max_tokens 8. It prints each answer's text and its Done. `serve.py` (`tools/qwen4`)
+gives the same text and counts for the same conversations.
+
+```sh
+_build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
+  _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/apps/fs.g.bin \
+  _build/apps/llm.g.bin
+_build/garden console -n llmstore -l 100 | grep llmask
+_build/garden halt -n llmstore
+```
 
 ### Paired filesystem sync
 

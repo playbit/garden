@@ -327,6 +327,9 @@ void cap_drop(struct cap_table* t, struct cap* c) {
     if (c->receiver != 0) {
         bug("cap_drop of a slot whose record was not left"); /* endpoint_leave first */
     }
+    if (c->charged) {
+        bug("cap_drop of a slot whose charge was not given back"); /* cap_uncharge first */
+    }
     /* The next allocation of this slot gets the table's next generation.
      * The builtin, which the compiler writes inline, since sv is built
      * with -fno-builtin and a call costs a drop a few percent. */
@@ -971,13 +974,51 @@ int64_t object_next_space(uint32_t from) {
     return -1;
 }
 
-int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share) {
-    if (objects_room(share) == 0) {
+int64_t object_create_space(uint32_t space) {
+    if (objects_room(NULL) == 0) {
         return SYS_E_FULL;
     }
-    struct object* o = object_new(SYS_OBJ_SPACE, owner, share);
+    struct object* o = object_new(SYS_OBJ_SPACE, OBJECT_OWNER_SV, NULL);
     o->space = space;
     return object_index(o);
+}
+
+int64_t share_pay(struct share* share, uint32_t n) {
+    locked();
+    if (share == NULL || share->objects > SYS_OBJECTS_SHARE) {
+        bug("a charge to no share, or to one past it");
+    }
+    if (n > SYS_OBJECTS_SHARE - share->objects) {
+        return SYS_E_FULL;
+    }
+    share->objects += n;
+    return 0;
+}
+
+void share_repay(struct share* share, uint32_t n) {
+    locked();
+    if (share == NULL || share->objects < n) {
+        bug("a share's objects below zero");
+    }
+    share->objects -= n;
+}
+
+int64_t cap_charge(struct share* share, struct cap* k) {
+    if (k->generation == 0 || k->charged || objects[k->object].kind != SYS_OBJ_SPACE) {
+        bug("a charge for a free slot, one charged already, or one that is not a Space");
+    }
+    int64_t r = share_pay(share, 1);
+    if (r == 0) {
+        k->charged = true;
+    }
+    return r;
+}
+
+void cap_uncharge(struct share* share, struct cap* k) {
+    if (k->charged) {
+        share_repay(share, 1);
+        k->charged = false;
+    }
 }
 
 /* One of sv's own singletons: the Display, the Input, the System. */
@@ -1145,31 +1186,63 @@ int endpoint_pair_free(uint32_t endpoint, struct share* share) {
 
 /* The objects bound to each blob table: a list for a Memory, named by the
  * Memory's bound field, for as long as the Memory lives. A list with no
- * object is free. */
+ * object is free. Its objects are one each of the payer's share once a
+ * share takes the table (object_bound_adopt), and of none while its
+ * binder writes it, when sv lends the room for them (object_bind). */
 static struct {
     uint32_t count;
+    uint32_t payer; /* the slot that pays for the objects, OBJECT_OWNER_SV for none yet */
     uint32_t object[SYS_ASSET_OBJECTS_MAX];
 } bound_lists[SYS_ASSET_TABLES_MAX];
+
+/* The objects bound to tables no share pays for yet. Bound:
+ * SYS_ASSET_TABLES_MAX lists. */
+static uint32_t bound_lent(void) {
+    uint32_t lent = 0;
+    for (uint32_t i = 0; i < SYS_ASSET_TABLES_MAX; i++) {
+        if (bound_lists[i].count != 0 && bound_lists[i].payer == OBJECT_OWNER_SV) {
+            lent += bound_lists[i].count;
+        }
+    }
+    return lent;
+}
 
 int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
     locked();
     struct object* o = object_at(memory);
-    if (o->kind != SYS_OBJ_MEMORY || o->bound != 0 || count == 0 || count > SYS_ASSET_OBJECTS_MAX) {
-        bug("object_bind of no Memory, of one bound already, or of no list");
+    if (o->kind != SYS_OBJ_MEMORY || count == 0 || count > SYS_ASSET_OBJECTS_MAX) {
+        bug("object_bind of no Memory or of no list");
     }
-    for (uint32_t i = 0; i < SYS_ASSET_TABLES_MAX; i++) {
-        if (bound_lists[i].count != 0) {
-            continue;
-        }
-        bound_lists[i].count = count;
-        for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
-            bound_lists[i].object[j] = objects[j];
-            object_hold(objects[j], SYS_RIGHT_READ);
-        }
-        o->bound = i + 1;
-        return 0;
+    uint32_t list = o->bound;
+    if (list != 0
+        && (list > SYS_ASSET_TABLES_MAX || bound_lists[list - 1].count == 0
+            || bound_lists[list - 1].payer != OBJECT_OWNER_SV))
+    {
+        bug("object_bind to a Memory whose list is not live, or is paid for");
     }
-    return SYS_E_FULL;
+    for (uint32_t i = 0; list == 0 && i < SYS_ASSET_TABLES_MAX; i++) {
+        if (bound_lists[i].count == 0) {
+            list = i + 1;
+        }
+    }
+    if (list == 0) {
+        return SYS_E_FULL;
+    }
+    uint32_t had = bound_lists[list - 1].count; /* 0 for a free list */
+    if (count > SYS_ASSET_OBJECTS_MAX - had) {
+        return SYS_E_INVALID;
+    }
+    if (count > SYS_ASSET_OBJECTS_MAX - bound_lent()) {
+        return SYS_E_FULL; /* sv lends room for one table's objects at a time */
+    }
+    bound_lists[list - 1].payer = OBJECT_OWNER_SV;
+    for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
+        bound_lists[list - 1].object[had + j] = objects[j];
+        object_hold(objects[j], SYS_RIGHT_READ);
+    }
+    bound_lists[list - 1].count = had + count;
+    o->bound = list;
+    return 0;
 }
 
 int64_t object_bound(uint32_t memory, uint64_t index) {
@@ -1181,14 +1254,50 @@ int64_t object_bound(uint32_t memory, uint64_t index) {
     return bound_lists[o->bound - 1].object[index];
 }
 
-uint32_t object_unbind(uint32_t bound, uint32_t* objects) {
+uint32_t object_bound_count(uint32_t memory, uint32_t* payer) {
+    locked();
+    const struct object* o = object_at(memory);
+    *payer = OBJECT_OWNER_SV;
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0) {
+        return 0;
+    }
+    *payer = bound_lists[o->bound - 1].payer;
+    return bound_lists[o->bound - 1].count;
+}
+
+void object_bound_adopt(uint32_t memory, struct share* from, uint32_t owner, struct share* to) {
+    locked();
+    share_check(owner, to);
+    const struct object* o = object_at(memory);
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0 || o->writers || to == NULL) {
+        bug("object_bound_adopt of no frozen table's list");
+    }
+    uint32_t list = o->bound - 1;
+    share_check(bound_lists[list].payer, from);
+    if (from == to) {
+        return;
+    }
+    uint32_t count = bound_lists[list].count;
+    if (from != NULL) {
+        share_repay(from, count);
+    }
+    if (count > SYS_OBJECTS_SHARE - to->objects) {
+        bug("object_bound_adopt of a list the share was not checked for");
+    }
+    to->objects += count;
+    bound_lists[list].payer = owner;
+}
+
+uint32_t object_unbind(uint32_t bound, uint32_t* objects, uint32_t* payer) {
     locked();
     if (bound == 0 || bound > SYS_ASSET_TABLES_MAX || bound_lists[bound - 1].count == 0) {
         bug("object_unbind of no list");
     }
     uint32_t count = bound_lists[bound - 1].count;
     memcpy(objects, bound_lists[bound - 1].object, count * sizeof objects[0]);
+    *payer = bound_lists[bound - 1].payer;
     bound_lists[bound - 1].count = 0;
+    bound_lists[bound - 1].payer = OBJECT_OWNER_SV;
     return count;
 }
 
@@ -1679,7 +1788,8 @@ struct message* queue_push(
     }
     struct message* m = &q->msgs[(q->head + q->count) % SYS_CHANNEL_DEPTH];
     m->seq = message_seq_next();
-    m->size = size;
+    m->size = (uint32_t)size;   /* at most SYS_MSG_MAX, checked above */
+    m->payer = OBJECT_OWNER_SV; /* a cell's send names its own (op_msg_send) */
     m->ncaps = ncaps;
     m->pending = 0;
     for (uint32_t i = 0; i < ncaps; i++) { /* Bound: SYS_MSG_CAPS */

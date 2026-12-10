@@ -1201,7 +1201,17 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    return cell_cap_give(c, k->object, (uint32_t)s->b);
+    /* A Space capability is one object of the cell's share (sv/cap.h, struct cap). */
+    if (kind == SYS_OBJ_SPACE && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+        return SYS_E_FULL;
+    }
+    int64_t h = cell_cap_give(c, k->object, (uint32_t)s->b);
+    if (h > 0 && kind == SYS_OBJ_SPACE
+        && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0)
+    {
+        sv_die("bug: a share with room for a capability had none");
+    }
+    return h;
 }
 
 /* A spawn's word (cell/sys.h, SYS_SPAWN_WORD_MAX), copied from the cell,
@@ -1397,6 +1407,12 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    /* Paid for before the spawn's own objects are counted (spawn_room): the
+     * new cell holds the Space ones on this cell's share. */
+    uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
+    if (share_pay(cell_share(c), cost) < 0) {
+        sv_die("bug: a spawn's room in its share, counted by read_handles, was not");
+    }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
         c,
@@ -1408,6 +1424,7 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
         caps,
         (uint32_t)n);
     if (object < 0) {
+        share_repay(cell_share(c), cost);
         return object;
     }
     int64_t handle = spawn_handle(c, (uint32_t)object);
@@ -1666,15 +1683,24 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     if (o->size < p->asset_table)
         return SYS_E_BOUNDS;
     if (cell_asset_charged((uint32_t)asset)) {
+        /* The table and the objects bound to it are the catalog owner's for
+         * the boot: from no share, as while it was written, or from the
+         * slot of a cell started with it that has ended. */
         struct share* target = cell_share(c);
-        if (o->owner != c->charged
-            && (target->objects >= SYS_OBJECTS_SHARE
-                || !cell_share_fits(
+        bool          moves = o->owner != c->charged;
+        uint32_t      payer;
+        uint32_t      bound = object_bound_count((uint32_t)asset - 1, &payer);
+        uint32_t      paid = payer != c->charged ? bound : 0;
+        if ((uint32_t)moves + paid > SYS_OBJECTS_SHARE - target->objects
+            || (moves
+                && !cell_share_fits(
                     target,
                     (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
                     object_memory_charge(o))))
             return SYS_E_FULL;
         object_adopt_memory(o, share_of(o->owner), c->charged, target);
+        if (bound != 0)
+            object_bound_adopt((uint32_t)asset - 1, share_of(payer), c->charged, target);
     }
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
@@ -1693,6 +1719,18 @@ static int64_t bindable(struct cell* c, uint64_t handle) {
     return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object : SYS_E_RIGHTS;
 }
 
+/* One plus the blob table a binder is writing: a Memory of its, with WRITE
+ * and no other capability, which only a frozen copy of starts a cell. */
+static int64_t written_asset(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (!k)
+        return SYS_E_INVALID;
+    const struct object* o = object_at(k->object);
+    if (!(k->rights & SYS_RIGHT_WRITE) || o->holds != 1 || o->owner == OBJECT_OWNER_SV)
+        return SYS_E_RIGHTS;
+    return (int64_t)k->object + 1;
+}
+
 static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
     struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
     if (!system || !s->d || s->d > SYS_ASSET_OBJECTS_MAX || s->e || s->f
@@ -1700,11 +1738,9 @@ static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     if (!(system->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
-    int64_t table = frozen_asset(c, s->b);
+    int64_t table = written_asset(c, s->b);
     if (table < 0)
         return table;
-    if (object_at((uint32_t)table - 1)->bound)
-        return SYS_E_INVALID;
     static uint32_t objects[SYS_ASSET_OBJECTS_MAX]; /* under the lock, as every op is */
     for (uint32_t i = 0; i < s->d; i++) {           /* Bound: SYS_ASSET_OBJECTS_MAX */
         uint64_t handle;
@@ -3047,14 +3083,33 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     vm_deny_fault(&c->vm);
 }
 
+/* Whether the fault slot may carry s. A SPACE_OPEN there is by id under
+ * an owner, an extent the runtime opens at its first touch
+ * (cell/space.c, cell_extent_fault), and no other form: init's by label
+ * can wait for a flush outside the lock. A CAP_DROP there is of a Space
+ * capability alone, the extent closed to open another: a Memory
+ * object's revoke walks the task's page tables outside the lock
+ * (op_leaving), which a doorbell serves and a fault's call does not. */
+static bool fault_op(struct cell* c, const struct sys_slot* s) {
+    switch (s->op) {
+        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_MAP:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_WRITE:
+        case SYS_OP_PANIC:
+        case SYS_OP_STACK_MAP:
+        case SYS_OP_STACK_UNMAP: return true;
+        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                 return false;
+    }
+}
+
 /* A fault or reuse of a stack can occur with a batch pending. Service only
  * the runtime's request in the fault slot, with the ordinary checks. */
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
-    if (s.op != SYS_OP_SPACE_MAP && s.op != SYS_OP_SPACE_GROW && s.op != SYS_OP_WRITE
-        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP && s.op != SYS_OP_STACK_UNMAP)
-    {
+    if (!fault_op(c, &s)) {
         slot->result = SYS_E_INVALID;
         return;
     }

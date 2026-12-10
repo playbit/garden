@@ -324,7 +324,7 @@ Both build paths use the order printed by `lang assets`. Each distinct Blob
 ID the program reaches contributes a 32-byte slot, `struct sys_asset_slot`,
 in bytewise order of the ids. Init, the supervisor and the Mac CLI read
 ids out of that order as no manifest. The 16-byte footer contains the eight-byte
-magic `GRNAS02\0`, the 32-bit slot count (1–120) and a zero reserved word.
+magic `GRNAS02\0`, the 32-bit slot count (1–60) and a zero reserved word.
 The executable records no length and no path. The section immediately
 precedes the optional named-program trailer. Bit 1 in the binary flags,
 `SYS_BINARY_ASSETS`, requires the section.
@@ -355,9 +355,11 @@ size is a blob in the filesystem's store: the size is its record's, as the
 filesystem's `SHARE_GRANT` answered it, and the index names the Space the
 record is in. A slot with record size zero is in the image's catalog, which
 the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
-the Spaces and the catalog to the table with `SYS_OP_ASSETS_BIND`, at most
-120 objects, and the supervisor holds them while the table lives. Init
-reads no byte of a store blob.
+each Space and the catalog to the table with `SYS_OP_ASSETS_BIND` as it has
+it, while it writes the table, and drops its own handle, so that it holds
+one grant at a time. A table has at most 60 objects. Init then freezes
+the table, and the supervisor holds the objects while the table lives.
+Init reads no byte of a store blob.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
 The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as

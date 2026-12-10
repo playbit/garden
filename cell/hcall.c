@@ -269,6 +269,9 @@ int64_t cell_cap_clone(int64_t handle, uint32_t rights) {
 }
 
 int64_t cell_cap_drop(int64_t handle) {
+    if (handle < 0) {
+        return 0; /* a refused capability's place in an event (cell/sys.h, SYS_EVENT_MESSAGE) */
+    }
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 
@@ -487,6 +490,8 @@ static int resolve_fault(const struct sys_fault* fault) {
             return cell_stack_fault(at) == 0;
         } else if (at - SYS_SPACE_VA < SYS_SPACE_SLOTS * SYS_BLOCK_SIZE) {
             return cell_space_fault(at, write) == 0;
+        } else if (at - SYS_EXTENT_VA < SYS_EXTENT_BLOCKS * SYS_BLOCK_SIZE) {
+            return cell_extent_fault(at, write) == 0;
         } else if (
             (at - SYS_CELL_RAM_IPA < SYS_CELL_RAM_SIZE
              || at - SYS_HEAP_VA < SYS_HEAP_BLOCKS_MAX * SYS_BLOCK_SIZE)

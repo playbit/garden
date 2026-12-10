@@ -83,6 +83,10 @@
 -- said, and the tick says nothing of a drawable for the frame after it
 -- (cell/gpu.h, struct gpu_vsync). askedafter is presents as the tick was
 -- asked for (early).
+--
+-- backend, adapterfeatures and adapterlimits are what the last adapter's
+-- answer said, which requestadapter gives in its Adapter; devicefeatures
+-- and devicelimits what the device's did (std.wgpu.device.limits).
 type Gpu = rec
   tx wchan Note,
   rx rchan Note,
@@ -104,6 +108,10 @@ type Gpu = rec
   answered u64,
   status u32,
   backend u32,
+  adapterfeatures u64,
+  adapterlimits Limits,
+  devicefeatures u64,
+  devicelimits Limits,
   lostfuture u64,
   lostdevice u32,
   lostcame bool,
@@ -143,6 +151,13 @@ fn runsurface body (fn ref Gpu, opt Surface) = {
     body g (if g.window.width == 0 then None else Some Surface { SURFACE })
   }
 }
+
+-- run, for a program whose Channel to the gpu cell is not its boot
+-- channel: one it was given in a message, as the llm cell is by init
+-- (cell/llm.h, LLM_GRANT_GPU), its two handles tx and rx. The stream
+-- does not ask for the window's surface, which stays the display
+-- owner's.
+fn runon tx wchan Note, rx rchan Note, body (fn ref Gpu) = connect tx rx false { g => body g }
 
 -- runsurface, for a program whose Channel to the gpu cell is not its
 -- boot channel: one it was given in a message, as the compositor is by
@@ -385,15 +400,22 @@ fn requestadapter g ref Gpu -> opt Adapter = {
   put AdapterOptions { backend = BACKEND_METAL } 24
   done start
   if wait g future (nowhere ()) != STATUS_SUCCESS then return None
-  Some Adapter { h.id, g.backend }
+  Some Adapter { h.id, g.backend, g.adapterfeatures, g.adapterlimits }
 }
 
 -- The objects, each named by the id this side gave it.
 
--- An adapter, and the backend it is of, Dawn's WGPUAdapterInfo.backendType,
+-- An adapter: the backend it is of, Dawn's WGPUAdapterInfo.backendType,
 -- which WebGPU's GPUAdapterInfo does not have: BACKEND_METAL, or
--- BACKEND_NULL, which runs nothing and keeps no contents.
-type Adapter = rec id u32, backend u32
+-- BACKEND_NULL, which runs nothing and keeps no contents; and
+-- GPUAdapter.features and GPUAdapter.limits, what a device of it can be
+-- asked for (std.wgpu.adapter.requestdevicewith): the features of FEATURE_
+-- it has, added together, and its limits.
+type Adapter = rec
+  id u32,
+  backend u32,
+  features u64,
+  limits Limits
 
 type Device = rec id u32
 type Queue = rec id u32
@@ -416,6 +438,58 @@ type CommandBuffer = rec id u32
 type Surface = rec id u32
 
 -- What the calls take: WebGPU's descriptors, as far as this library goes.
+
+-- GPUDeviceDescriptor: the features of FEATURE_ the device has to have,
+-- added together, and the limits it has to have, None for WebGPU's
+-- defaults, which bind at most 128 MiB of a storage buffer. A program
+-- whose buffers are larger asks for the adapter's limits as they are,
+-- and one whose shaders enable subgroups for FEATURE_SUBGROUPS.
+type DeviceDescriptor = rec requiredfeatures u64, requiredlimits opt Limits
+
+-- GPUFeatureName, the features this library knows: subgroups, which a
+-- WGSL shader enables with "enable subgroups;" for subgroupAdd and the
+-- other subgroup builtins.
+const FEATURE_SUBGROUPS u64 = 1
+
+-- GPUSupportedLimits, WebGPU's limits lowercased, laid out as the wire's
+-- WGPULimitsTransfer: next, the transfer's hasNextInChain, and pad and
+-- pad2, C's padding before a u64, are fields here and 0.
+type Limits = rec
+  next u32,
+  maxtexturedimension1d u32,
+  maxtexturedimension2d u32,
+  maxtexturedimension3d u32,
+  maxtexturearraylayers u32,
+  maxbindgroups u32,
+  maxbindgroupsplusvertexbuffers u32,
+  maxbindingsperbindgroup u32,
+  maxdynamicuniformbuffersperpipelinelayout u32,
+  maxdynamicstoragebuffersperpipelinelayout u32,
+  maxsampledtexturespershaderstage u32,
+  maxsamplerspershaderstage u32,
+  maxstoragebufferspershaderstage u32,
+  maxstoragetexturespershaderstage u32,
+  maxuniformbufferspershaderstage u32,
+  pad u32,
+  maxuniformbufferbindingsize u64,
+  maxstoragebufferbindingsize u64,
+  minuniformbufferoffsetalignment u32,
+  minstoragebufferoffsetalignment u32,
+  maxvertexbuffers u32,
+  pad2 u32,
+  maxbuffersize u64,
+  maxvertexattributes u32,
+  maxvertexbufferarraystride u32,
+  maxinterstageshadervariables u32,
+  maxcolorattachments u32,
+  maxcolorattachmentbytespersample u32,
+  maxcomputeworkgroupstoragesize u32,
+  maxcomputeinvocationsperworkgroup u32,
+  maxcomputeworkgroupsizex u32,
+  maxcomputeworkgroupsizey u32,
+  maxcomputeworkgroupsizez u32,
+  maxcomputeworkgroupsperdimension u32,
+  maximmediatesize u32
 
 -- GPUBufferDescriptor: size bytes, for what usage says, the BUFFER_ flags
 -- added together. Not mapped at creation.
@@ -479,11 +553,15 @@ const FORMAT_BGRA8UNORM u32 = 27
 -- GPUTextureBindingLayout: binding holds a buffer of the
 -- GPUBufferBindingType buffer says, BINDING_, or, buffer 0, a 2D
 -- texture of the GPUTextureSampleType texture says, SAMPLE_, seen by
--- the stages visibility says, the STAGE_ flags added together.
+-- the stages visibility says, the STAGE_ flags added together. A buffer
+-- is at an offset each setbindgroupwith gives when dynamicoffset, and of
+-- minbindingsize bytes at least, 0 for any.
 type BindGroupLayoutEntry = rec
   binding u32,
   visibility u64,
   buffer u32,
+  dynamicoffset bool,
+  minbindingsize u64,
   texture u32
 
 -- GPUBufferBindingType.
@@ -1064,8 +1142,11 @@ fn answers g ref Gpu, p str, into view byte = {
 --   which has the mapped range's length at 56 and its bytes after the
 --   message's; at 72 for ReturnInstanceRequestAdapterCallback, whose
 --   has_info at 56 says that a WGPUAdapterInfoTransfer follows the
---   message's bytes, with the backend type at its 72. The adapter's and
---   the device's limits and features after them are not read.
+--   message's bytes, with the backend type at its 72, then the info's
+--   chain and its four strings' bytes.
+-- - After a device's or an adapter's, when it is a success, its limits
+--   and features (supported): has_limits at 56 for a device and at 60 for
+--   an adapter, and the count of features after it.
 -- - ReturnDeviceUncapturedErrorCallback and ReturnDeviceLoggingCallback:
 --   the device at 12, the type at 20, the message at 24, its bytes at 40.
 --
@@ -1083,14 +1164,25 @@ fn dispatch g ref Gpu, cmd ReplyCommand, c str, into view byte = {
   if cmd == ReplyInstanceRequestAdapter then {
     answered g c 72 "requestadapter"
     g.backend = 0
-    if load u32 c 56 == 0 then return
+    if g.status != STATUS_SUCCESS then return
+    if load u32 c 56 == 0 || load u32 c 60 == 0 then fail "an adapter's answer without its info or its limits"
     let info = 72 + pad8 (message c 40 72).len
     if info + 96 > c.len then fail "an adapter's answer shorter than its info"
     g.backend = load u32 c (info + 72)
+    var pos = chain c info (info + 96)
+    for k in 0..4 { pos = pos + pad8 (message c (info + 8 + 16 * k) pos).len }
+    let limits, features = supported c pos (int (load u32 c 64))
+    g.adapterlimits = limits
+    g.adapterfeatures = features
     return
   }
   if cmd == ReplyAdapterRequestDevice then {
     answered g c 64 "requestdevice"
+    if g.status != STATUS_SUCCESS then return
+    if load u32 c 56 == 0 then fail "a device's answer without its limits"
+    let limits, features = supported c (64 + pad8 (message c 40 64).len) (int (load u32 c 60))
+    g.devicelimits = limits
+    g.devicefeatures = features
     return
   }
   if cmd == ReplyQueueWorkDone then {
@@ -1132,6 +1224,58 @@ fn answered g ref Gpu, c str, fixed int, what str = {
   g.answered = load u64 c 24
   g.status = load u32 c 32
   if g.status != STATUS_SUCCESS then print "wgpu: " what ": status " g.status ": " (message c 40 fixed) "\n"
+}
+
+-- The limits at pos of a device's or an adapter's answer, a
+-- WGPULimitsTransfer and its chain, then count WGPUFeatureNames, which
+-- end the answer: the limits with next 0, as a device's request sends
+-- them, and the features as the FEATURE_ bits of those this library
+-- knows.
+fn supported c str, pos int, count int -> Limits, u64 = {
+  if pos + 152 > c.len then fail "an answer shorter than its limits"
+  var limits = try decode Limits c[pos..pos + 152]
+  let end = chain c pos (pos + 152)
+  if c.len - end != pad8 (4 * count) then fail "an answer that its features do not end"
+  var features = u64 0
+  for i in 0..count {
+    if load u32 c (end + 4 * i) == FEATURE_NAME_SUBGROUPS then features = features | FEATURE_SUBGROUPS
+  }
+  limits.next = 0
+  limits.pad = 0
+  limits.pad2 = 0
+  return limits, features
+}
+
+-- Where the chained structs at pos end, which follow the extensible
+-- struct at flag when its hasNextInChain, its first field, says so:
+-- each a WGPUChainedStructTransfer, its sType and whether another
+-- follows, then the rest of it (chained).
+fn chain c str, flag int, pos int -> int = {
+  var end = pos
+  var more = load u32 c flag != 0
+  while more {
+    let n = chained c end
+    more = c[end + 4] != 0
+    end = end + n
+  }
+  end
+}
+
+-- The size of the chained struct at pos, by its sType, as Dawn's
+-- serializer writes an adapter's info's and limits': 16 bytes, a
+-- WGPUChainedStructTransfer and a u32, which all but three are, the
+-- WGPUDawnInjectedInvalidSTypeTransfer of one it does not know among
+-- them; 24, a WGPUCompatibilityModeLimitsTransfer; and the two with an
+-- array, its count at 8: WGPUMemoryHeapInfoTransfers of 16 bytes or
+-- WGPUSubgroupMatrixConfigTransfers of 20.
+fn chained c str, pos int -> int = {
+  if pos + 16 > c.len then fail "a chained struct that does not fit its answer"
+  let stype = load u32 c pos
+  if stype == STYPE_COMPATIBILITY_MODE_LIMITS then return 24
+  if stype != STYPE_MEMORY_HEAPS && stype != STYPE_SUBGROUP_MATRIX_CONFIGS then return 16
+  let count = load u64 c (pos + 8)
+  if count > u64 c.len then fail "a chained struct that does not fit its answer"
+  if stype == STYPE_MEMORY_HEAPS then 16 + 16 * int count else 16 + pad8 (20 * int count)
 }
 
 -- The message of a command whose WGPUStringViewTransfer is at view and
@@ -1283,8 +1427,10 @@ type RequestDevice = rec
   device Handle,
   lost u64
 
--- WGPUDeviceDescriptorTransfer: no feature, the default limits.
-type DeviceDescriptor = rec
+-- WGPUDeviceDescriptorTransfer: features is the count of the required
+-- features' WGPUFeatureNames that follow it, and haslimits says whether
+-- a WGPULimitsTransfer, a Limits, follows them.
+type DeviceDesc = rec
   next u32,
   pad u32,
   label Str,
@@ -1396,6 +1542,16 @@ type Dispatch = rec
   y u32,
   z u32,
   pad u32
+
+-- CommandEncoderClearBufferTransfer.
+type ClearBuffer = rec
+  size u64,
+  cmd Command,
+  self u32,
+  buffer u32,
+  pad u32,
+  offset u64,
+  clearsize u64
 
 -- CommandEncoderCopyBufferToBufferTransfer.
 type CopyBufferToBuffer = rec
@@ -1672,7 +1828,7 @@ type GetCurrentTexture = rec
   texture Handle
 
 -- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
-type Command = enum#u32 CmdChunked#0 | CmdAdapterRequestDevice#1 | CmdBufferMapAsync#6 | CmdBufferUnmap#8 | CmdCommandEncoderBeginComputePass#11 | CmdCommandEncoderBeginRenderPass#12 | CmdCommandEncoderCopyBufferToBuffer#14 | CmdCommandEncoderCopyTextureToBuffer#16 | CmdCommandEncoderFinish#18 | CmdComputePassEncoderDispatchWorkgroups#27 | CmdComputePassEncoderEnd#29 | CmdComputePassEncoderSetBindGroup#33 | CmdComputePassEncoderSetPipeline#36 | CmdComputePipelineGetBindGroupLayout#39 | CmdDeviceCreateBindGroup#41 | CmdDeviceCreateBindGroupLayout#42 | CmdDeviceCreateBuffer#43 | CmdDeviceCreateCommandEncoder#44 | CmdDeviceCreateComputePipeline#45 | CmdDeviceCreatePipelineLayout#52 | CmdDeviceCreateRenderPipeline#55 | CmdDeviceCreateShaderModule#59 | CmdDeviceCreateTexture#60 | CmdDeviceDestroy#61 | CmdDeviceGetQueue#63 | CmdInstanceRequestAdapter#75 | CmdQueueOnSubmittedWorkDone#81 | CmdQueueSubmit#83 | CmdQueueWriteBuffer#84 | CmdQueueWriteTexture#86 | CmdRenderPassEncoderDraw#105 | CmdRenderPassEncoderEnd#109 | CmdRenderPassEncoderSetBindGroup#118 | CmdRenderPassEncoderSetPipeline#123 | CmdRenderPassEncoderSetVertexBuffer#127 | CmdRenderPipelineGetBindGroupLayout#130 | CmdSurfaceConfigure#139 | CmdSurfaceGetCurrentTexture#140 | CmdSurfacePresent#141 | CmdTextureCreateView#146 | CmdUnregisterObject#152
+type Command = enum#u32 CmdChunked#0 | CmdAdapterRequestDevice#1 | CmdBufferMapAsync#6 | CmdBufferUnmap#8 | CmdCommandEncoderBeginComputePass#11 | CmdCommandEncoderBeginRenderPass#12 | CmdCommandEncoderClearBuffer#13 | CmdCommandEncoderCopyBufferToBuffer#14 | CmdCommandEncoderCopyTextureToBuffer#16 | CmdCommandEncoderFinish#18 | CmdComputePassEncoderDispatchWorkgroups#27 | CmdComputePassEncoderEnd#29 | CmdComputePassEncoderSetBindGroup#33 | CmdComputePassEncoderSetPipeline#36 | CmdComputePipelineGetBindGroupLayout#39 | CmdDeviceCreateBindGroup#41 | CmdDeviceCreateBindGroupLayout#42 | CmdDeviceCreateBuffer#43 | CmdDeviceCreateCommandEncoder#44 | CmdDeviceCreateComputePipeline#45 | CmdDeviceCreatePipelineLayout#52 | CmdDeviceCreateRenderPipeline#55 | CmdDeviceCreateShaderModule#59 | CmdDeviceCreateTexture#60 | CmdDeviceDestroy#61 | CmdDeviceGetQueue#63 | CmdInstanceRequestAdapter#75 | CmdQueueOnSubmittedWorkDone#81 | CmdQueueSubmit#83 | CmdQueueWriteBuffer#84 | CmdQueueWriteTexture#86 | CmdRenderPassEncoderDraw#105 | CmdRenderPassEncoderEnd#109 | CmdRenderPassEncoderSetBindGroup#118 | CmdRenderPassEncoderSetPipeline#123 | CmdRenderPassEncoderSetVertexBuffer#127 | CmdRenderPipelineGetBindGroupLayout#130 | CmdSurfaceConfigure#139 | CmdSurfaceGetCurrentTexture#140 | CmdSurfacePresent#141 | CmdTextureCreateView#146 | CmdUnregisterObject#152
 
 -- The return commands' numbers, the same count.
 type ReplyCommand = enum#u32 ReplyChunked#0 | ReplyAdapterRequestDevice#153 | ReplyBufferMapAsync#154 | ReplyDeviceLogging#157 | ReplyDeviceLost#158 | ReplyDeviceUncapturedError#160 | ReplyInstanceRequestAdapter#161 | ReplyQueueWorkDone#162
@@ -1689,6 +1845,14 @@ const VIEW_2D u32 = 2
 const ASPECT_ALL u32 = 1
 const UNDEFINED u32 = 0xFFFFFFFF
 const STATUS_SUCCESS u32 = 1
+
+-- webgpu.h's WGPUFeatureName of FEATURE_SUBGROUPS, and the sTypes of the
+-- chained structs that are not 16 bytes (chained).
+const FEATURE_NAME_SUBGROUPS u32 = 0x12
+
+const STYPE_COMPATIBILITY_MODE_LIMITS u32 = 0xF
+const STYPE_MEMORY_HEAPS u32 = 0x50013
+const STYPE_SUBGROUP_MATRIX_CONFIGS u32 = 0x5003B
 
 -- The depth fields used by a render pass. Undefined stencil operations
 -- select the defaults for a depth-only format.
