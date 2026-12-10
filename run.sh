@@ -34,11 +34,11 @@ fi
 # fullscreen=1, vzrun's: the window fullscreen before the VM starts, and
 # background=1, vzrun's: the window shown behind the application that has
 # the keyboard (docs/vzrun.md 2); and mem=<MiB>, the VM's memory, 2048
-# without it: what a cell may hold of RAM is the machine's to say and an
-# eighth of it a slot's share, so a test that grows a cell past a GiB
+# without it: what a cell may hold of RAM is the machine's to say and a
+# half of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). A line without init gets
-# cellshare=8, unless it names its own: sv boots those cells itself and holds
-# no fraction, so the line gives each the eighth init gives a start that
+# cellshare=2, unless it names its own: sv boots those cells itself and holds
+# no fraction, so the line gives each the half init gives a start that
 # names none (apps/init.c, START_SHARE_PART). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=, gardenap=, vault=, storeowner=, llm=) gets init last, _build/apps/init.bin, and
@@ -127,7 +127,7 @@ if [ -n "$roles" ]; then
 fi
 case " $options " in
   *" first="* | *" cellshare="*) ;;
-  *) options="$options cellshare=8" ;;
+  *) options="$options cellshare=2" ;;
 esac
 # driver_async_probe=virtio-pci: the kernel probes the virtio devices side
 # by side, where one after another they are most of the boot

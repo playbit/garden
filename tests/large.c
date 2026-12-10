@@ -28,7 +28,7 @@
  * the test. The longest turn includes work between NOPs.
  *
  *   ./run.sh incognito=1 _build/tests/large.bin
- * makes an object of 128 MiB on the usual 2,048 MiB machine. For one of
+ * makes an object of 512 MiB on the usual 2,048 MiB machine. For one of
  * 16 GiB, a machine and a share that hold it:
  *   ./run.sh incognito=1 agent=1 gateway=0 mem=40000 _build/apps/gateway.bin
  *   _build/garden load -w 200 _build/tests/large.bin ram=20000

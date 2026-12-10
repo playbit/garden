@@ -1162,7 +1162,7 @@ static uint32_t line_limit;  /* a cell's on a line without init */
  * "sv: cells: the machine's memory holds about 1770 more at 1 MiB a cell;
  * at most 131072 at once, every index there is; init's share of memory
  * 1770 MiB, for its cells, their RAM past the first 2 MiB and their
- * objects", or "a cell's share of memory 220 MiB" on a line without init.
+ * objects", or "a cell's share of memory 884 MiB" on a line without init.
  * About: the number is the room there is now over SV_CELL_RAM, what a
  * start asks for, and each start asks again. */
 static void boot_limits_set(const char** envp, bool with_init) {

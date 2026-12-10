@@ -2,9 +2,8 @@
 -- as tools/qwen4/q4.c runs it on Dawn, through std.wgpu and the gpu cell.
 -- loadmodel asks for a device with the adapter's limits and subgroups, makes a
 -- buffer for each weight selection of sys.llm.ops and uploads its tensors
--- from the model's blob (sys.llm.blob) in runs of the blob's window, Q6_K
--- repacked as qwen4.wgsl reads it, and the n-gram table in four groups of
--- heads; then the activation, token, state, KV and parameter buffers, the
+-- from the model's mapped bytes (sys.llm.MODEL), Q6_K repacked as
+-- qwen4.wgsl reads it, and the n-gram table in four groups of heads; then the activation, token, state, KV and parameter buffers, the
 -- pipelines of qwen4.wgsl's entry points on one layout of 8 bindings, and
 -- a bind group per selection. prefill runs a chunk of the token history
 -- (seq) and step a decode step, each on one command buffer whose last
@@ -35,19 +34,17 @@ global pipelines arr 42 std.wgpu.ComputePipeline
 -- prefill reads; the caller writes it (settoken).
 global seq arr 32768 byte
 
--- Where a run of the blob is repacked before its write, and a Q6_K run's
+-- Where a run of Q6_K blocks is repacked before its write, and the run's
 -- d values.
 const STAGE int = 2097152
 
 global stage arr STAGE byte
 global dstage arr 20480 byte
 
--- What the load took: the first range of the blob; the weights' and the
--- table's upload; the pipelines and the rest. In ns, and the bytes
--- uploaded.
-global firstns int
-
+-- What the load took: the weights' and the table's upload; the pipelines
+-- and the rest. In ns, and the bytes uploaded.
 global uploadns int
+
 global buildns int
 global uploaded int
 
@@ -116,25 +113,17 @@ fn upload g ref std.wgpu.Gpu = {
   }
 }
 
--- n bytes of the blob from src into buffer at dst, in runs of what the
--- window holds; a last run that is no multiple of 4 is written padded
--- with zeros, which the buffer's rounding leaves room for.
+-- n bytes of the model from src into buffer at dst, written from where
+-- they are mapped; a last word that is not whole is written padded with
+-- zeros, which the buffer's rounding leaves room for.
 fn stream g ref std.wgpu.Gpu, buffer std.wgpu.Buffer, dst int, src int, n int = {
-  var k = 0
-  while k < n {
-    let h = blob.held (src + k)
-    var m = if h > 0 then h else std.fs.WINDOW
-    if m > n - k then m = n - k
-    let data = blob.read (src + k) m
-    if m % 4 == 0 then std.wgpu.queue.writebuffer g queue buffer (u64 (dst + k)) data else {
-      for i in 0..m { stage[i] = data[i] }
-      let m4 = (m + 3) / 4 * 4
-      for i in m..m4 { stage[i] = 0 }
-      std.wgpu.queue.writebuffer g queue buffer (u64 (dst + k)) stage[0..m4]
-    }
-    k = k + m
-    uploaded = uploaded + m
+  let whole = n / 4 * 4
+  std.wgpu.queue.writebuffer g queue buffer (u64 dst) MODEL[src..src + whole]
+  if whole < n then {
+    for i in 0..4 { stage[i] = if whole + i < n then MODEL[src + whole + i] else 0 }
+    std.wgpu.queue.writebuffer g queue buffer (u64 (dst + whole)) stage[0..4]
   }
+  uploaded = uploaded + n
 }
 
 -- A Q6_K tensor of nb blocks at src into buffer: each 210-byte block's
@@ -145,7 +134,7 @@ fn repack g ref std.wgpu.Gpu, buffer std.wgpu.Buffer, dst int, ddst int, src int
   var b = 0
   while b < nb {
     let n = if nb - b < 9984 then nb - b else 9984
-    let data = blob.read (src + b * 210) (n * 210)
+    let data = MODEL[src + b * 210..src + (b + n) * 210]
     for j in 0..n {
       let q = j * 210
       store stage[0..STAGE] (j * 208) (try decode Body data[q..q + 208])

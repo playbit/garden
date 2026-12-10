@@ -55,32 +55,17 @@ struct llm_done {
  * each end of a Channel as a clone with SEND and one with RECV, in the
  * slots of the grant's kind, the others empty: its Channel to the gpu cell
  * as a GPU client, of depth 0, as a compositor's (docs/m7.md 4; gputx,
- * gpurx); the Channel on which it asks init for its model (asktx, askrx);
- * then, with home=, a client's Channel (tx, rx). A later CLIENT replaces
- * the client, as after Home's restart. */
+ * gpurx); then, with home=, a client's Channel (tx, rx). A later CLIENT
+ * replaces the client, as after Home's restart. The model is a blob
+ * constant of the cell's (sys.llm.MODEL), which init grants at its start
+ * as any program's and the cell maps at its first read. */
 struct llm_grant {
     int64_t             kind;
     struct sys_cap_slot tx, rx;
     struct sys_cap_slot gputx, gpurx;
-    struct sys_cap_slot asktx, askrx;
 };
 #define LLM_GRANT_CLIENT 1
 #define LLM_GRANT_GPU    2
-#define LLM_GRANT_MODEL  3
-
-/* On the MODEL Channel the cell asks with the Blob ID of its model, which
- * its source names; init answers the first ask with a session of that
- * blob alone, read-only and map-only, as fspayload= gives fsclient= one:
- * a std.fs.Session (src/std/fs.g), both slots empty when there is none
- * to give. Init then closes the Channel. A cell that gets no session, or
- * cannot load the model, ends. */
-struct llm_model_ask {
-    uint8_t blob[32];
-};
-struct llm_model {
-    struct sys_cap_slot tx, rx;
-    uint64_t            busy;
-};
 
 #define LLM_RECORD_MAX 4000u /* SYS_MSG_MAX: a record is one message on a client's Channel */
 /* A conversation's text in all: q4's context of 8,192 tokens at 32 bytes a token. */
@@ -95,6 +80,5 @@ _Static_assert(sizeof(struct llm_header) == 16, "GLM1 header");
 _Static_assert(sizeof(struct llm_ask) == 8, "GLM1 ask");
 _Static_assert(sizeof(struct llm_text) == 8, "GLM1 text");
 _Static_assert(sizeof(struct llm_done) == 32, "GLM1 done");
-_Static_assert(sizeof(struct llm_grant) == 104, "sys.llm.Grant");
-_Static_assert(sizeof(struct llm_model) == 40, "std.fs.Session");
+_Static_assert(sizeof(struct llm_grant) == 72, "sys.llm.Grant");
 #endif
