@@ -666,7 +666,8 @@ static uint64_t wake_by(const struct cell* c);
 /* until is the deadline of the WAIT of the cell that lent its thread to
  * the task's, and of no other (sv/cell.c, cell_run): the task leaves at it,
  * stopped by the thread, as a kick stops it, when a byte says it ran so
- * long. The clock is then at it. */
+ * long. The clock is then at it. One already reached is not resumed past:
+ * the task stays held, as for a kick (sv/task.c). */
 void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
     CHECK(!sv_locked());
     const struct cell* lender = cell_of(vm)->borrower;
@@ -676,6 +677,10 @@ void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
         return;
     CHECK(vm->stopped);
     if (vm->kicked) {
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    if (until != 0 && sv_now_ns() >= until) {
         e->kind = VM_EXIT_INTR;
         return;
     }
@@ -2782,8 +2787,11 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
  * entered on A's thread, runs past it: the thread stops the task there
  * (vm_run), the lend ends at its next turn and moves B's wake word, so
  * that B runs on its own thread, and the turn after completes A's WAIT
- * with 0. A waits again, for B's answer. */
-static uint32_t lends[2]; /* the hand-offs taken, without and with a deadline on A's WAIT */
+ * with 0. The same with A paused by B on that thread, and the clock past
+ * A's deadline before B resumes it: the thread runs B with no deadline
+ * meanwhile, and the lend ends at the turn after the resume. A waits
+ * again, for B's answer. */
+static uint32_t lends[3]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a pause */
 
 static void wait_deadline_handoff(void) {
     struct cell* a = sv_cell(0);
@@ -2793,7 +2801,13 @@ static void wait_deadline_handoff(void) {
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
     struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
-    for (uint32_t timed = 0; timed < 2; timed++) {
+    uint64_t        instance = handle(b, SYS_OBJ_INSTANCE);
+    if (cap_lookup(&b->caps, instance, SYS_OBJ_INSTANCE) == NULL) /* dropped by the stream */
+        instance = (uint64_t)give(b, made(object_create_instance()), SYS_RIGHT_WRITE);
+    struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance, .c = SYS_PAUSE };
+    struct sys_slot resume = { .op = SYS_OP_CELL_PAUSE, .a = instance, .c = SYS_RESUME };
+    for (uint32_t how = 0; how < 3; how++) {
+        uint32_t timed = how != 0;
         mail_ring(1, 1, &wait, 1);
         CHECK(b->state == CELL_WAITING && mail_step(1));
         uint64_t until = timed ? m.clock + 20000 : 0;
@@ -2809,11 +2823,19 @@ static void wait_deadline_handoff(void) {
             CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
         } else if (timed) {
             CHECK(a->lent == b && b->borrower == a);
-            lends[timed]++;
+            lends[how]++;
             CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread: B's WAIT */
             uint32_t word = b->wake;
-            m.at_until = true;
-            CHECK(!mail_step(0) && !m.at_until && m.clock >= until); /* B's task, to A's deadline */
+            if (how == 2) {
+                mail_ring(1, 0, &pause, 1);
+                CHECK(a->paused && a->lent == b && cell_wake_by(a) == 0);
+                m.clock = until; /* B's task ran past it, with no deadline */
+                mail_ring(1, 0, &resume, 1);
+                CHECK(!a->paused && a->lent == b && cell_wake_by(a) == until);
+            } else {
+                m.at_until = true;
+                CHECK(!mail_step(0) && !m.at_until && m.clock >= until); /* to A's deadline */
+            }
             CHECK(a->lent == b && b->state == CELL_RUNNABLE);
             CHECK(!mail_step(0)); /* the lend's end */
             CHECK(a->lent == NULL && b->borrower == NULL && b->wake != word);
@@ -2825,7 +2847,7 @@ static void wait_deadline_handoff(void) {
             CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
         } else {
             CHECK(a->lent == b && b->borrower == a);
-            lends[timed]++;
+            lends[how]++;
             CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread */
             until = m.clock + 20000;
             mail_ring(1, 0, &(struct sys_slot){ .op = SYS_OP_WAIT, .a = until }, 1);
@@ -3568,8 +3590,10 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
-    CHECK(lends[0] != 0 && lends[1] != 0); /* wait_deadline_handoff lent: where slot 0 is not */
-                                           /* the Display's holder, as in a seed's second run */
+    CHECK(
+        lends[0] != 0 && lends[1] != 0
+        && lends[2] != 0); /* wait_deadline_handoff lent: where slot 0 is not */
+                           /* the Display's holder, as in a seed's second run */
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }

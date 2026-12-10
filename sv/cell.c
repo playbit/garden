@@ -1044,8 +1044,7 @@ static struct cell* handoff_to;
  * named, not where the reason arose. */
 static struct {
     uint64_t lent;             /* hand-offs taken */
-    uint64_t recalled;         /* kicks for an event of the lender's from another thread, */
-                               /* or for its deadline at its resume (cell_pause) */
+    uint64_t recalled;         /* kicks for an event of the lender's from another thread */
     uint64_t lender_stopped;   /* lends ended by a stop of the lender */
     uint64_t borrowed_stopped; /* and of the cell lent to */
     uint64_t holder_ended;     /* and by one of the two becoming the Display's holder */
@@ -1063,6 +1062,20 @@ static int lend_allowed(const struct cell* c, const struct cell* k) {
 
 static int lend_large(const struct cell* k) {
     return maps_large(k);
+}
+
+/* c lends its thread: that thread out of the task of the cell it lent
+ * itself to, unless this is that thread, which sees c's state at its next
+ * turn (lend_turn). Whether it was kicked. Under the lock. */
+static bool lend_kick(struct cell* c) {
+    if (c->lent == NULL) {
+        sv_die("bug: a lend's kick for a cell that does not lend");
+    }
+    if (sv_thread() == 1 + c->index) {
+        return false;
+    }
+    cell_kick(c->lent);
+    return true;
 }
 
 /* Asleep in WAIT with an event to show: the cell is runnable, and its
@@ -2097,9 +2110,14 @@ static int64_t cell_pause(struct cell* k, bool pause) {
         if (k->state == CELL_WAITING && k->wait_until != 0) {
             /* Its thread sleeps, or runs the cell it lent itself to, with no
              * deadline while the cell is paused (cell_wake_by, cell_run):
-             * until this one from here, out of that task for it (cell_wake),
-             * or it finds it reached. */
-            cell_wake(k);
+             * until this one from here, or it finds it reached. Out of that
+             * task for it, which recalls nothing: the lend ends at the
+             * deadline (lend_turn). */
+            if (k->lent != NULL) {
+                (void)lend_kick(k);
+            } else {
+                cell_wake(k);
+            }
         }
     }
     if (k->paused || k->pause_parked) {
@@ -3490,14 +3508,9 @@ void cell_wake(struct cell* c) {
     }
     if (c->lent != NULL) {
         /* Not asleep: in the task of the cell it lent itself to, about to
-         * enter it, or back from it and after the lock. Out of it, unless
-         * this is that thread, which sees its cell's state at its next
-         * turn (lend_turn). */
-        if (sv_thread() != 1 + c->index) {
-            if (!c->stopping) {
-                handoffs.recalled++;
-            }
-            cell_kick(c->lent);
+         * enter it, or back from it and after the lock. Out of it. */
+        if (lend_kick(c) && !c->stopping) {
+            handoffs.recalled++;
         }
         return;
     }
