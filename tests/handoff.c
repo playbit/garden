@@ -8,19 +8,22 @@
  * was asked: an exit, a round trip of a MSG_SEND and a WAIT in two
  * doorbells a side, and one with both in one doorbell a side, which is
  * handed off. Then a doorbell that sends to two cells and waits, which is
- * not. Then a lender and a cell it lends to, seven times, the borrowed cell
+ * not. Then a lender and a cell it lends to, eight times, the borrowed cell
  * saying when it has the lender's message and so its thread:
  *   - it computes for 100 ms, and a third cell's message reaches the
  *     lender meanwhile, whose thread has to come out of it;
  *   - the same with an event from sv's flush thread, the COMMITTED of a
  *     commit the lender made without SYNC;
+ *   - the same with the deadline of the lender's WAIT, 10 ms on, at which
+ *     its thread comes out by itself and the WAIT ends with 0;
  *   - it waits without answering, and answers when told to;
  *   - it faults; the lender runs on;
  *   - the lender is stopped; it runs on and finds the Channel closed;
  *   - it is stopped; the lender runs on;
  *   - it stops itself in the doorbell whose WAIT parks it, and is ended.
- * sv's line: 3007 taken, 2 recalled for an event, 1 ended by the lender's
- * stop, 2 by the borrowed cell's, none for the holder.
+ * sv's line: 3008 taken, 2 recalled for an event, 1 ended by the lender's
+ * stop, 2 by the borrowed cell's, none for the holder, 1 at the deadline
+ * of the lender's WAIT.
  *
  *   ./run.sh incognito=1 compositor=0 _build/tests/handoff.bin
  * As the Display's holder, whose thread is on SCHED_FIFO and is neither
@@ -35,6 +38,7 @@
 #define ROUND_TRIPS 1000
 #define PASSES      3
 #define SPIN_MS     100
+#define DEADLINE_MS 10
 #define BOTH        (SYS_RIGHT_SEND | SYS_RIGHT_RECV)
 
 static void put_u64(uint64_t v) {
@@ -166,7 +170,9 @@ static void commit_later(int64_t heap) {
 
 /* Sends to the borrowed cell and waits in one doorbell, and from there
  * says what reaches it, and when: the borrowed cell's answer 'A', its own
- * COMMITTED 'C', an 'e' from the parent 'E'. 'q' ends it. */
+ * COMMITTED 'C', an 'e' from the parent 'E'. 'q' ends it. In mode 'd' the
+ * WAIT has a deadline DEADLINE_MS on, and the lender says 'T' when the
+ * WAIT ends with 0 at it, which it may not before. */
 static void lender(const struct sys_boot_info* boot) {
     int64_t caps[3];
     char    mode = first_message(caps, 3);
@@ -176,7 +182,18 @@ static void lender(const struct sys_boot_info* boot) {
         commit_later((int64_t)boot->heap);
     }
     uint64_t t0 = cell_ticks();
-    send_wait(lk, "x", 1);
+    if (mode == 'd') {
+        uint64_t until = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0) + DEADLINE_MS * 1000000u;
+        hcall_push(SYS_OP_MSG_SEND, (uint64_t)lk, (uint64_t)(uintptr_t)"x", 1, 0, 0, 0);
+        if (hcall(SYS_OP_WAIT, until, 0, 0, 0, 0, 0) != 0
+            || (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0) < until)
+        {
+            fail("lender: its WAIT did not end at its deadline");
+        }
+        tell(out, 'T', since_ns(t0));
+    } else {
+        send_wait(lk, "x", 1);
+    }
     for (;;) { /* Bound: the parent's 'q' */
         const struct sys_event* e = cell_event_next();
         if (e == NULL) {
@@ -369,7 +386,8 @@ struct pair {
 /* A lender and a cell for it to lend to, with a Channel between them and
  * one from the parent to each. The borrowed cell first, the lender when
  * it waits, since a cell that is not waiting is not handed to; back when
- * it has the lender's message. */
+ * it has the lender's message, and in the lender's mode 'd' when the
+ * lender's WAIT has ended too, in whichever order the two notes come. */
 static struct pair start(char lender_mode, char borrowed_mode) {
     struct pair p;
     int64_t     lk1, cl_r, ck_r;
@@ -407,7 +425,7 @@ static struct pair start(char lender_mode, char borrowed_mode) {
     if (p.lender <= 0) {
         fail("CELL_FORK of the lender");
     }
-    expect("G");
+    expect(lender_mode == 'd' ? "GT" : "G");
     return p;
 }
 
@@ -451,6 +469,20 @@ static void by_main_thread(void) {
     quit(p.to_lender);
     quit(p.to_borrowed);
     SAY("handoff: the lender's COMMITTED came ");
+    put_u64(ms);
+    SAY(" ms into the borrowed cell's 100 ms\n");
+}
+
+static void by_deadline(void) {
+    struct pair p = start('d', 's');
+    uint64_t    ms = got['T'] / 1000000u;
+    if (ms >= SPIN_MS / 2) {
+        fail("the lender's deadline came only after the borrowed cell's work");
+    }
+    expect("AD");
+    quit(p.to_lender);
+    quit(p.to_borrowed);
+    SAY("handoff: the lender's WAIT ended at its deadline, ");
     put_u64(ms);
     SAY(" ms into the borrowed cell's 100 ms\n");
 }
@@ -686,6 +718,7 @@ static void parent(const struct sys_boot_info* boot) {
         fan_out();
         by_third_cell();
         by_main_thread();
+        by_deadline();
         parked();
         faulted();
         lender_stopped();
