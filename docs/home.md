@@ -577,6 +577,22 @@ in the mean on the memory Display at 60 frames a second
 A motion costs the same while it runs.
 [The gallery's Effects page](../src/sys/ui_gallery.g)
 
+**Glass.** A box with a `backdrop` is filled with what the display
+shows under it, blurred by that many units, 64 at most (docs/m4.md 4).
+The box's `color` is over the blur as a tint and its border over that.
+Its corners, its clip and its `fade` are what they are for any box.
+The compositor makes the picture at every frame it draws, so what
+scrolls or moves under the box is blurred as it goes, and the program
+describes the box once. Home has no such box: the gallery's page is
+the field's caller.
+**Debt:** the blur is the description's at once and moves by no curve.
+A box that fades with glass in it shows each thing in it less by the
+fade, so things in it that overlap show through each other meanwhile.
+A display draws 8 such boxes, of all the programs it shows, the first
+drawn first. A frame with one costs the GPU more
+([measured](measurements/ui-backdrop.md)).
+[The gallery's Backdrop page](../src/sys/ui_gallery.g)
+
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
 description gives it by that curve (cell/scene.h, "Motion"), and takes
@@ -659,7 +675,7 @@ hint, and a window taken from a Channel the program was handed
 (`std.ui.givekeys`, `std.ui.takekeys`), as when it starts an app, so that a game
 has the keys without a click.
 
-**Scene nodes.** A box with a colour or a border is a BOX, its corners
+**Scene nodes.** A box with a colour, a border or a `backdrop` is a BOX, its corners
 `radius` round; a box that clips or scrolls is a GROUP holding its
 content, which it clips at those corners, an emoji at its edge alone;
 a box with a `fade` is a

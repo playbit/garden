@@ -45,9 +45,11 @@ token and a DONE with a status, the token counts and the times.
   GGUF put as a public blob with `garden blob put`, so that its ID depends
   only on the bytes: `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`, in
   hex `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
-  It is not a blob constant: one maps its whole blob at the cell's start,
-  and a cell has 4 GiB of mappings, so the cell reads the 33.5 GB 2 MiB
-  at a time through a session init pins to the blob.
+  It is not a blob constant: the cell reads the 33.5 GB once and in
+  order, 2 MiB at a time through a session init pins to the blob. A blob
+  constant of that size maps too
+  ([the map's bounds](file_system.md#mapping-a-whole-body)), and reading
+  the model that way is not measured.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.

@@ -68,6 +68,18 @@ shows an image the gallery drew with its own GPU device, on a stream
 the compositor vouched for, in three boxes, and after Next the
 next one in its place: the tree has the three boxes of an image at
 their sizes, and the display the pixels of the image the page says.
+The Backdrop page's eight boxes the tree has as boxes of a backdrop,
+each with its blur: a row of the display's pixels under the pane
+blurred the least has the white and the black of the stripes it is
+over, under each pane blurred by more its lightest and darkest pixels
+are nearer, and under the one blurred the most they are one grey
+nearly, where a row of the stripes above it is their four colors; a
+click on Fade fades the bar of glass to three tenths by its curve, as a
+group with that opacity, and a click on Show brings it back, after
+which the frame must be the one before it faded. The bar shows the red
+dot of the list's first row, which is under it; a turn of the wheel
+over the list brings the second row there, and the bar, where it was,
+shows that row's blue dot.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -218,13 +230,13 @@ def point(name, label, click):
     garden("input", "-n", name, f"move {round(float(at[1])) + 4} {round(float(at[2])) + 6}", *(["down left", "up left"] if click else []))
 
 
-def wheel(name, label, dy):
-    """Move the pointer onto the first text `label` that is whole in view, and turn the wheel by dy pixels, or not for 0."""
+def wheel(name, label, dy, nth=0):
+    """Move the pointer onto the first text `label` that is whole in view, or the nth after it, and turn the wheel by dy pixels, or not for 0."""
     tree = garden("tree", "-n", name).stdout
-    at = re.search(r"glyph-run at \S+ \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
-    if at is None:
-        sys.exit(f"ui-gallery: FAILED: no text {label!r} in view in the tree:\n{tree[-1500:]}")
-    garden("input", "-n", name, f"move {int(at[1]) + 4} {int(at[2]) + 6}", *([f"wheel 0 {dy}"] if dy else []))
+    at = re.findall(r"glyph-run at \S+ \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
+    if len(at) <= nth:
+        sys.exit(f"ui-gallery: FAILED: no text {label!r} in view in the tree, or not {nth + 1} of it:\n{tree[-1500:]}")
+    garden("input", "-n", name, f"move {int(at[nth][0]) + 4} {int(at[nth][1]) + 6}", *([f"wheel 0 {dy}"] if dy else []))
 
 
 # What each kept block and the window say of how often they were described, at the two frames of the Kept page.
@@ -285,6 +297,8 @@ PAGES = [
     ("click", "Move back", None), ("point", "Move", "canvas back"),
     ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
     ("click", "Images", "images"), ("click", "Next", "images next"),
+    ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
+    ("roll", -24, "backdrop scrolled"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -360,6 +374,64 @@ def images(name, said):
     light = [sum(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
     if len(light) != 2 or (light[0] < light[1] - 60) != (made == "1") or (light[1] < light[0] - 60) != (made == "2"):
         sys.exit(f"ui-gallery: FAILED: at {said} the pixels across the last two squares of the image are {lines[3][6:]!r} of {lines[-1]!r}: not image {made}'s")
+
+
+# The Backdrop page: the blur of each of the tree's boxes of a backdrop, in its order, and at each of its frames the
+# opacities of the tree's groups that have one: the bar of glass, faded.
+BLURS = ["2", "8", "24", "64", "8", "8", "8", "6"]
+MISTED = {"backdrop": [], "backdrop faded": ["0.3"], "backdrop shown": [], "backdrop scrolled": []}
+GLASS = re.compile(r" box at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) visible [^\n]*? backdrop ([\d.]+)")
+LIST = re.compile(r" group at (-?[\d.]+),(-?[\d.]+) [^\n]*\[scroll\]")
+
+
+def row(name, x, y, w):
+    """w pixels of the display from x, y: each one's red, green and blue bytes. At most 62, which is as many colors as garden pixels says."""
+    lines = garden("pixels", "-n", name, str(x), str(y), str(w), "1").stdout.splitlines()
+    colors = dict(part.split("=") for part in lines[-1].split())
+    found = [tuple(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
+    if len(found) != w:
+        sys.exit(f"ui-gallery: FAILED: {w} pixels at {x},{y} were read as {lines}")
+    return found
+
+
+def spread(name, x, y, w):
+    """The lightest and the darkest of w pixels of the display from x, y, a pixel's light the sum of its three bytes, and how far apart they are."""
+    light = [sum(pixel) for pixel in row(name, x, y, w)]
+    return min(light), max(light), max(light) - min(light)
+
+
+def glass(name, said):
+    """What the tree and the display must say at the frame `said` of the Backdrop page."""
+    tree = garden("tree", "-n", name).stdout
+    found = GLASS.findall(tree)
+    opacities = [m[1] for g in GROUP.findall(tree) for m in [re.search(r" opacity ([\d.]+)", g)] if m]
+    if [f[4] for f in found] != BLURS or opacities != MISTED[said]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's boxes of a backdrop have the blurs {[f[4] for f in found]} and its groups the opacities {opacities}, not {BLURS} and {MISTED[said]}:\n{tree[-2500:]}")
+    # The first four panes are each over stripes 16 wide, red, white, blue and black (src/sys/ui_gallery.g, stripes),
+    # which begin 16 above the pane and 16 left of it. 49 pixels of a pane's middle row from 40 in go from the middle of
+    # a black stripe to the middle of a blue one, over a red and a white. Blurred by 2 units they have the stripes' own
+    # white and black, 765 apart; by 8, 24 and 64 they are nearer and nearer, 402, 25 and 10 as built; and by 64 they
+    # are a light grey, 651 to 661, which no stripe is and nothing drawn in place of the picture would be. The 64
+    # pixels above that pane are the stripes: a white and a black.
+    under = [spread(name, round(float(f[0])) + 40, round(float(f[1])) + 32, 49) for f in found[:4]]
+    apart = [u[2] for u in under]
+    above = spread(name, round(float(found[3][0])) + 32, round(float(found[3][1])) - 10, 64)[2]
+    if apart[0] < 700 or not 200 <= apart[1] <= 600 or not 12 <= apart[2] <= 80 or apart[3] > 20 or apart[3] >= apart[2] or under[3][0] < 560 or under[3][1] > 720 or above < 700:
+        sys.exit(f"ui-gallery: FAILED: at {said} the darkest and the lightest pixels under the four panes, and how far apart, are {under}, and those of the stripes above the last {above} apart: not 765 apart, then 200 to 600, 12 to 80 and at most 20 between 560 and 720, under stripes 765 apart")
+    # The bar of glass is over the top of a list, where the list is, and stays there. The list's first row has a red
+    # dot 12 across, its middle 14 in and 12 down, and its second row a blue one. The bar says its text over the dot's
+    # middle; the pixel 13 in and 6 down is over the dot's edge and above the text, and through the glass, which blurs
+    # by 6, it is redder than blue by 21 of 255 over the first row and bluer than red by 24 over the second. A wheel's
+    # turn by a row's 24 units has the second row under the bar.
+    bx, by = round(float(found[7][0])), round(float(found[7][1]))
+    lists = [(round(float(x)), round(float(y))) for x, y in LIST.findall(tree)]
+    turned = 24.0 if said == "backdrop scrolled" else 0.0
+    if lists != [(bx, by)] or scrolled(name) != turned:
+        sys.exit(f"ui-gallery: FAILED: at {said} the bar of glass is at {bx},{by} and the lists that scroll at {lists}, scrolled {scrolled(name)}, not one where the bar is and scrolled {turned}")
+    if said != "backdrop faded":
+        red, green, blue = row(name, bx + 13, by + 6, 1)[0]
+        if (blue - red if turned else red - blue) < 12:
+            sys.exit(f"ui-gallery: FAILED: at {said} the bar of glass shows red {red} and blue {blue} of 255 over the dot of the row under it, which is {'blue' if turned else 'red'}")
 
 
 def canvas(name, said, first):
@@ -517,6 +589,9 @@ def boot(out):
         for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
             if what == "wheel":
                 wheel(name, "A row of the list", label)
+            elif what == "roll":
+                # The third row: the first is under the bar of glass, which takes the pointer where it is.
+                wheel(name, "A row under the bar", label, 2)
             elif what == "sideways":
                 point(name, "Sideways", False)
                 garden("input", "-n", name, f"wheel {label} 0")
@@ -606,6 +681,8 @@ def boot(out):
                 scopes(name, said)
             if said in IMAGED:
                 images(name, said)
+            if said in MISTED:
+                glass(name, said)
             if said in FIELDS:
                 fields(name, said)
             if said in DRAWN:
@@ -667,6 +744,8 @@ def main():
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
     if frame["scopes"] != frame["scopes shown"] or frame["scopes"] == frame["scopes faded"]:
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
+    if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] in (frame["backdrop faded"], frame["backdrop scrolled"]):
+        sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade or the wheel under it drew nothing")
     if len({frame[said] for said in FIELDS}) != len(FIELDS):
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):

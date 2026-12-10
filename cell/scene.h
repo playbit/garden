@@ -68,6 +68,12 @@
  * beside its nodes. */
 #define SCENE_LIST_MAX   SYS_U64(0x40000)
 #define SCENE_LISTS_SIZE SYS_U64(0x100000)
+/* The widest Gaussian a BACKDROP paint may ask for, its standard
+ * deviation in units: past it a pane shows no more than the mean color
+ * of what is under it, and at the largest scale, 4, it is 256 pixels,
+ * which the compositor blurs from a sixteenth of the pixels each way
+ * with 113 taps a pass. */
+#define SCENE_BACKDROP_BLUR_MAX 64.0f
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -179,6 +185,24 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * and tells the client nothing of that. An effect not of the catalog,
  * and numbers its entry does not take, are refused. */
 #define SCENE_PAINT_EFFECT 2
+/* A box's with no blur of its own: glass. What the frame has under the
+ * box when it is drawn, everything drawn before it, whoever's it is,
+ * seen through a Gaussian of source[0] units' standard deviation, 0 to
+ * SCENE_BACKDROP_BLUR_MAX, with color over it and the box's border over
+ * that, inside the box's shape and clips as any paint is. Past the
+ * display's edge its last pixels stand for what is not there, and where
+ * the frame has nothing under the box the picture is black, as a
+ * display shows it: but for its fade the box is opaque. The
+ * compositor makes the picture and no client is given a pixel of it:
+ * what is under the box may be another program's. The numbers of source
+ * after the first are zero, and with the first zero it is a box of its
+ * color. The blur does not move with a put's curve: it is the put's at
+ * once. Such a box under a group that has an opacity, or a rounded clip
+ * inside two others, changes how that group is drawn ("Scopes"). In a
+ * scene that is dimmed (SCENE_NODE_DIM) its color and border are dimmed
+ * and its picture is not again: what of the picture is the scene's was
+ * dimmed where it was drawn. */
+#define SCENE_PAINT_BACKDROP 3
 
 /* The catalog of effects (docs/ui_plan.md 3.7).
  *
@@ -301,7 +325,27 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * and so is the texture of a group in its scene, by each once, over
  * what cut that group's things as they were drawn onto it. The
  * glyphs of a COLOR_FONT are cut by a rounded clip's rectangle and not
- * by its corners. */
+ * by its corners.
+ *
+ * A box that reads. A box of a BACKDROP paint with a blur reads what the
+ * frame has under it, so it is on no group's texture, where it would
+ * read that texture and not the frame: a group under which such a box
+ * shows has none. Its opacity is multiplied into each thing under it,
+ * that box among them, so things under it that overlap show through
+ * each other while it is under 1; and where its rounded clip is inside
+ * two others it is cut by those two and its own rectangle, as a group
+ * past the textures is, which the log says once. The compositor draws
+ * a frame with such a box onto a texture of its own and that onto the
+ * display, and makes each box's picture in three passes, four from a
+ * deviation of 12 pixels: 8 boxes of a frame at most, of all the scenes
+ * it shows and in the order they are drawn, a box past them being one
+ * of its color, which the log says once: a scene drawn before another
+ * can have all 8. A picture is a texel for 1 to 16 pixels a side, more
+ * for a wider blur, on two textures of 32 MiB each at most, as wide as
+ * the widest picture since a frame with no such box and as tall as the
+ * tallest; one that would have them be more is made coarser, and is
+ * then blurred no less than its texels are wide. A frame with no such
+ * box has none of this and no pass for it. */
 
 /* Motion. A put of a node that is already there moves each thing of it the
  * put changes, by the put's curve: its position, its size, its scroll, its
@@ -366,7 +410,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
     float    border;       /* box: the border's width; 0 for none */
     uint32_t paint;        /* box, glyph run: SCENE_PAINT_* */
     float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                           /* in its pixels; EFFECT paint: the effect's numbers */
+                           /* in its pixels; EFFECT paint: the effect's numbers; */
+                           /* BACKDROP paint: the blur's deviation, then zeros */
     float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */

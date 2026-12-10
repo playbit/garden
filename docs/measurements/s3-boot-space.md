@@ -1,10 +1,10 @@
 # 2026-11-10, S3, the boot space, restart and the way back
 
 docs/source_plan.md S3: an instance with no image on its line boots a
-root out of the boot space, `HALT` with `SYS_HALT_RESTART` has `sv`
+root out of the boot space, `INSTANCE_HALT` with `SYS_HALT_RESTART` has `sv`
 execute itself instead of powering off, and a root that does not come up
 is left for good (docs/source.md 9, docs/store.md "The boot space").
-Nothing on the ring, the doorbell or the exit path changed; `HALT` reads
+Nothing on the ring, the doorbell or the exit path changed; `INSTANCE_HALT` reads
 one more register, and a boot gains the choice of a slot.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
 

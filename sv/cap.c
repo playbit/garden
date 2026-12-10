@@ -1031,7 +1031,7 @@ void cap_uncharge(struct share* share, struct cap* k) {
     }
 }
 
-/* One of sv's own singletons: the Display, the Input, the System. */
+/* One of sv's own singletons: the Display, the Input, the Instance. */
 static int64_t object_create_own(uint32_t kind) {
     if (objects_room(NULL) == 0) {
         return SYS_E_FULL;
@@ -1047,8 +1047,8 @@ int64_t object_create_clipboard(void) {
     return object_create_own(SYS_OBJ_CLIPBOARD);
 }
 
-int64_t object_create_system(void) {
-    return object_create_own(SYS_OBJ_SYSTEM);
+int64_t object_create_instance(void) {
+    return object_create_own(SYS_OBJ_INSTANCE);
 }
 
 int64_t object_create_input(void) {

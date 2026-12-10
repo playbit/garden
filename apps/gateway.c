@@ -1,5 +1,5 @@
 /* apps/gateway: the agent's body in Garden (docs/m6.md 3). It holds a
- * Channel whose peer is the agent port, the System with READ, the Input
+ * Channel whose peer is the agent port, the Instance with READ, the Input
  * with WRITE and a Channel to init, all from messages init sends on its
  * boot endpoint, and serves the records that come over the port: a PING
  * is answered with a PONG, INPUT records go to the Input, the binary
@@ -40,18 +40,18 @@
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-static int64_t                         port;    /* the Channel whose peer is the port, from AGENT */
-static int64_t                         system_; /* the System, READ, from SYSTEM */
-static int64_t                         init;    /* the Channel to init, from INIT */
+static int64_t                         port; /* the Channel whose peer is the port, from AGENT */
+static int64_t                         instance_; /* the Instance, READ, from INSTANCE */
+static int64_t                         init;      /* the Channel to init, from INIT */
 static int64_t                         boot_cap;
 static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-/* INSPECT's buffer: a page of 64 cells, of 256 spaces or of 341
+/* INSTANCE_INSPECT's buffer: a page of 64 cells, of 256 spaces or of 341
  * capabilities. */
 static uint8_t inspect_buf[16384];
 static uint8_t tree_copy[SCENE_PICTURE] __attribute__((aligned(8))); /* the tree, not the picture */
-/* The shot kept: INSPECT's header and the rows, and the rectangle they
+/* The shot kept: INSTANCE_INSPECT's header and the rows, and the rectangle they
  * are. 32 MiB that most runs never use, and that the host backs only
  * where a SHOT wrote it: nothing touches .bss at the start
  * (cell/cell.ld). */
@@ -89,7 +89,7 @@ static uint64_t have;            /* bytes of the record being assembled */
 static uint64_t skip;            /* bytes of a refused payload still to drop */
 static uint64_t records_taken;
 static uint64_t errors;
-/* INSPECT's cost as the gateway pays it, the exit and the return included,
+/* INSTANCE_INSPECT's cost as the gateway pays it, the exit and the return included,
  * for the halt line (docs/m6.md 8, acceptance 6). */
 static uint64_t inspect_calls, inspect_min, inspect_max, inspect_sum;
 
@@ -270,14 +270,14 @@ static void owe_ran(const uint8_t* payload, uint32_t size) {
     home_owes_ran = 1;
 }
 
-/* INSPECT of what into the buffer, timed: the records' count, or sv's
+/* INSTANCE_INSPECT of what into the buffer, timed: the records' count, or sv's
  * error. which is the cell for CAPS, the index to start from for CELLS
  * and SPACES; from the slot to start from for CAPS, 0 for the rest. */
 static int64_t inspect_call(uint64_t what, uint64_t which, uint64_t from) {
     uint64_t t0 = cell_ticks();
     int64_t  n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)inspect_buf,
         sizeof inspect_buf,
         what,
@@ -296,7 +296,7 @@ static int64_t inspect_call(uint64_t what, uint64_t which, uint64_t from) {
 }
 
 /* The cells, the spaces or a cell's capabilities to the port, every one:
- * a page of INSPECT at a time until a page is empty (docs/m6.md 6), a
+ * a page of INSTANCE_INSPECT at a time until a page is empty (docs/m6.md 6), a
  * record of size bytes each, then DONE with the count of all, or with
  * sv's error. The next page starts past the last record's index, or its
  * slot for the capabilities: a slot not in use, or a record of the store
@@ -507,13 +507,13 @@ static void done(uint32_t type, int64_t result) {
 }
 
 /* The frame presented last on the Display, the rectangle of it r names
- * or all of it, into the shot in one INSPECT, so that every row is of one
- * frame: the rows, or what INSPECT returned. */
+ * or all of it, into the shot in one INSTANCE_INSPECT, so that every row is of one
+ * frame: the rows, or what INSTANCE_INSPECT returned. */
 static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
     t->format = AGENT_SHOT_XRGB8888;
     int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
+        SYS_OP_INSTANCE_INSPECT,
+        (uint64_t)instance_,
         (uint64_t)shot,
         sizeof t->display,
         SYS_INSPECT_DISPLAY,
@@ -532,8 +532,8 @@ static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
     }
     if (n == 0) {
         n = hcall(
-            SYS_OP_INSPECT,
-            (uint64_t)system_,
+            SYS_OP_INSTANCE_INSPECT,
+            (uint64_t)instance_,
             (uint64_t)shot,
             sizeof t->display + (uint64_t)r->w * r->h * 4,
             SYS_INSPECT_DISPLAY,
@@ -621,7 +621,7 @@ static void shot_take(struct agent_rect r) {
         n = shot_picture(&r, &t);
     } else {
         n = shot_display(&r, &t);
-        /* The first compositor picture may have started during INSPECT. */
+        /* The first compositor picture may have started during INSTANCE_INSPECT. */
         __asm__ volatile("dmb ish" ::: "memory");
         if (p != NULL && p->w != 0) {
             n = SYS_E_BUSY;
@@ -1388,7 +1388,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             SAY(" refused");
             if (inspect_calls != 0) {
                 uint64_t per_us = cell_ticks_per_second() / 1000000;
-                SAY("; INSPECT min ");
+                SAY("; INSTANCE_INSPECT min ");
                 put_u64(inspect_min / per_us);
                 SAY(", mean ");
                 put_u64(inspect_sum / inspect_calls / per_us);
@@ -2189,9 +2189,9 @@ static void boot_message(const struct sys_event* e) {
                 fail("invalid AP setup grant");
             ap_setup = (int64_t)e->caps[0];
             return;
-        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
-        case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
-        case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;
+        case SYS_BOOT_INSTANCE: instance_ = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INPUT:    input = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INIT:     init = (int64_t)e->caps[0]; return;
         case SYS_BOOT_SOURCE:
             source = (int64_t)e->caps[0];
             source_index = m.cell;
@@ -2259,8 +2259,8 @@ static void boot_message(const struct sys_event* e) {
         }
         default: fail("a boot message the gateway does not expect");
     }
-    if (port != 0 && system_ != 0 && input != 0) {
-        SAY("gateway: the agent port, the System and the Input are held\n");
+    if (port != 0 && instance_ != 0 && input != 0) {
+        SAY("gateway: the agent port, the Instance and the Input are held\n");
     }
 }
 

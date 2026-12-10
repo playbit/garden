@@ -8,7 +8,7 @@
  *   4 make Space                        12 clone to the destination
  *   5 make Display                      13 move to the destination
  *   6 make Input                        14 move into the mailbox
- *   7 make System                       15 take its oldest cap into the table
+ *   7 make Instance                     15 take its oldest cap into the table
  *
  * Three tables start live, table 2 one allocation from generation wrap.
  * Each may grow to three steps. Tables 0 and 2 share a two-block quota,
@@ -443,8 +443,8 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
             id = object_create_input();
             owner = OBJECT_OWNER_SV;
             break;
-        case SYS_OBJ_SYSTEM:
-            id = object_create_system();
+        case SYS_OBJ_INSTANCE:
+            id = object_create_instance();
             owner = OBJECT_OWNER_SV;
             break;
         case SYS_OBJ_CLIPBOARD:

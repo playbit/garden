@@ -6,11 +6,17 @@
 
 static int64_t root(const char* label, uint32_t kind) {
     return hcall(
-        SYS_OP_SPACE_OPEN, system_, (uintptr_t)label, length(label, SYS_BOOT_PATH_MAX), kind, 0, 0);
+        SYS_OP_SPACE_OPEN,
+        instance_,
+        (uintptr_t)label,
+        length(label, SYS_BOOT_PATH_MAX),
+        kind,
+        0,
+        0);
 }
 
 static int64_t start(struct sys_cell_start* a) {
-    return hcall(SYS_OP_CELL_START, system_, (uintptr_t)a, sizeof *a, 0, 0, 0);
+    return hcall(SYS_OP_CELL_START, instance_, (uintptr_t)a, sizeof *a, 0, 0, 0);
 }
 
 static struct sys_cell_start args(uint32_t bin, int64_t heap, int64_t store) {
@@ -47,12 +53,13 @@ static void wait_exit(uint32_t slot, uint32_t incarnation) {
 static void open_arguments(void) {
     static const char label[] = "a\0b";
     uint64_t          at = (uintptr_t)label;
-    cell_assert(hcall(SYS_OP_SPACE_OPEN, system_, at, 1, 3, 0, 0) == SYS_E_INVALID);
-    cell_assert(hcall(SYS_OP_SPACE_OPEN, system_, at, 0, 1, 0, 0) == SYS_E_INVALID);
-    cell_assert(hcall(SYS_OP_SPACE_OPEN, system_, at, SYS_BOOT_PATH_MAX, 1, 0, 0) == SYS_E_INVALID);
-    cell_assert(hcall(SYS_OP_SPACE_OPEN, system_, at, 3, 1, 0, 0) == SYS_E_INVALID);
-    cell_assert(hcall(SYS_OP_SPACE_OPEN, system_, UINT64_MAX, 1, 1, 0, 0) == SYS_E_BOUNDS);
-    cell_assert(hcall_flags(SYS_OP_SPACE_OPEN, 1, system_, at, 1, 1, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_SPACE_OPEN, instance_, at, 1, 3, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_SPACE_OPEN, instance_, at, 0, 1, 0, 0) == SYS_E_INVALID);
+    cell_assert(
+        hcall(SYS_OP_SPACE_OPEN, instance_, at, SYS_BOOT_PATH_MAX, 1, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_SPACE_OPEN, instance_, at, 3, 1, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_SPACE_OPEN, instance_, UINT64_MAX, 1, 1, 0, 0) == SYS_E_BOUNDS);
+    cell_assert(hcall_flags(SYS_OP_SPACE_OPEN, 1, instance_, at, 1, 1, 0, 0) == SYS_E_INVALID);
 }
 
 static void move_and_retry(void) {
@@ -68,30 +75,30 @@ static void move_and_retry(void) {
     struct sys_cell_start a = args(0, heap, store);
     a.boot = (uint64_t)boot;
     a.sync = (uint64_t)sync;
-    cell_assert(hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, 0, 0, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, 0, 0, 0, 0) == SYS_E_INVALID);
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, a.boot, 0, 0) == SYS_E_INVALID
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, a.boot, 0, 0) == SYS_E_INVALID
         && !a.incarnation);
     int64_t writable = cell_mem_create(SYS_PAGE_SIZE);
     int64_t frozen = cell_cap_clone(writable, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     cell_assert(writable > 0 && frozen > 0);
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
         && !a.incarnation);
     drop(writable);
     /* The pre-B1 handle in word c is never a valid struct size. */
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, frozen, 0, 0, 0) == SYS_E_INVALID
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, frozen, 0, 0, 0) == SYS_E_INVALID
         && !a.incarnation);
     int64_t reader = cell_cap_clone(frozen, SYS_RIGHT_READ);
     cell_assert(reader > 0);
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
         && !a.incarnation);
     drop(reader);
     /* The private copy declares no resources, so even a frozen payload is refused. */
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_INVALID
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_INVALID
         && !a.incarnation);
     drop(frozen);
     a.store = a.heap;
@@ -107,16 +114,17 @@ static void move_and_retry(void) {
     cell_assert(start(&a) == SYS_E_INVALID && !a.incarnation);
     a.store = (uint64_t)store;
     cell_assert(
-        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, 0, SYS_START_CHECK_IMAGE, 0) == 0
+        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, 0, SYS_START_CHECK_IMAGE, 0)
+            == 0
         && !a.incarnation);
     cell_msg_recv(sending, 1);
     cell_assert(start(&a) == 0 && a.incarnation);
     cell_assert(cell_cap_drop(heap) == SYS_E_INVALID && cell_cap_drop(store) == SYS_E_INVALID);
     cell_assert(cell_cap_drop(boot) == SYS_E_INVALID && cell_cap_drop(sync) == SYS_E_INVALID);
-    cell_assert(cell_msg_send(sending, NULL, 0, &system_, 1, 0) == 0);
+    cell_assert(cell_msg_send(sending, NULL, 0, &instance_, 1, 0) == 0);
     const struct sys_event* e = cell_event_wait();
     cell_assert(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)sending && e->ncaps == 1);
-    system_ = (int64_t)e->caps[0];
+    instance_ = (int64_t)e->caps[0];
     cell_event_done();
     wait_exit(0, (uint32_t)a.incarnation);
     store = root("store A", SYS_SPACE_OPEN_DEFAULT_STORE);
@@ -343,7 +351,7 @@ static void old_owner(void) {
         ((uint8_t*)id)[i] =
             (uint8_t)(16 * hex_digit(snapshot[2 * i]) + hex_digit(snapshot[2 * i + 1]));
     cell_assert(
-        cell_space_open(system_, id) == SYS_E_INVALID && cell_space_open(0, id) == SYS_E_INVALID);
+        cell_space_open(instance_, id) == SYS_E_INVALID && cell_space_open(0, id) == SYS_E_INVALID);
     int64_t               h = root(snapshot, SYS_SPACE_OPEN_HEAP);
     uint64_t              va = cell_space_reserve(h, 1);
     struct sys_space_info info;

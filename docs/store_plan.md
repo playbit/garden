@@ -193,7 +193,7 @@ stateDiagram-v2
 An object's ID identifies it within the store. A cell opens a child
 through its owner, with rights derived from the owner handle. The
 registered replicator can open eligible objects by ID. Private objects
-are excluded. Init can use its System capability to acquire a heap or
+are excluded. Init can use its Instance capability to acquire a heap or
 default store by label. [Opening spaces](m2.md#5-operations)
 
 A commit may both publish and retire objects. Admission verifies that
@@ -250,7 +250,7 @@ the walk catches up. [Owner tests](../tests/owner.c)
   store owner. One commit publishes the field changes. [Owned fields](lang.md#owned-object-fields)
 - Decision 30. A v3 record can lack the owner or retirement marker
   written by newer code. A first rewrite retains an unmarked allocation.
-  Special lookup rules preserve old named tables. [Store compatibility](store.md) · [Named spawns](mailbox.md#6-spawn-and-the-cell-object)
+  Special lookup rules preserve old named tables. [Store compatibility](store.md) · [Named spawns](mailbox.md#6-cell_fork-and-the-cell-object)
 
 ### What waits, each for its caller
 

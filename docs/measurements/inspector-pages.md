@@ -1,11 +1,11 @@
-# 2026-11-11, the inspector in pages, `INSPECT`'s cost and `apps/hello`
+# 2026-11-11, the inspector in pages, `INSTANCE_INSPECT`'s cost and `apps/hello`
 
-`INSPECT` lists the cells and the spaces in pages from an index, and no
+`INSTANCE_INSPECT` lists the cells and the spaces in pages from an index, and no
 record makes `sv` walk the cells: a space's record carries its object and
 the count of capabilities naming it in place of a bit per cell, and a
 Channel capability's `peer` is the other endpoint's object in place of
 the cell holding it (docs/m6.md 6). Nothing on the ring changed;
-`op_inspect` is on the doorbell's switch.
+`op_instance_inspect` is on the doorbell's switch.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
 `incognito=1`. Alternated main (737b874) and the change in one sitting on the
 shared Mac.
@@ -18,7 +18,7 @@ three boots each, lowest to highest:
 | a synchronous round trip | 28,627 to 28,876 ns | 28,614 to 28,914 ns |
 | a batched op | 31 ns | 31 ns |
 
-`INSPECT` as the gateway pays it, the exit and the return included, from
+`INSTANCE_INSPECT` as the gateway pays it, the exit and the return included, from
 its halt line: `garden boot gateway=0`, then `apps/spawn`, `apps/wait`
 and `apps/memory` loaded, which leaves five cells (the gateway, spawn,
 its waiting child, wait and init) in eight slots, about 24 objects and

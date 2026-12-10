@@ -181,15 +181,15 @@ struct object {
     uint32_t cell;
     uint64_t incarnation;
     /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
+     * SYS_EVENT_READY and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
      * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
      * while it is in transit, and its handle there, which the events name;
-     * whether the cell rang STARTED, whether it has ended, and its code;
+     * whether the cell rang CELL_READY, whether it has ended, and its code;
      * and whether an event waits for the holder, which goes with the
      * capability to its next table. */
     uint32_t holder;
     uint64_t holder_handle;
-    bool     started;
+    bool     ready;
     bool     ended;
     bool     tell;
     /* Whatever the kind, and of a free entry too: the queue at this index
@@ -396,7 +396,7 @@ void* objects_side_table(uint64_t row);
  * entry, the share no room for what the object takes, the machine no
  * memory for it (sv/room.h), the pool no run of units for a small one, or
  * the host no mapping for a large one. */
-/* Private, frozen startup Memory changes owner only on System admission.
+/* Private, frozen startup Memory changes owner only on Instance admission.
  * Ordinary capability moves and same-image spawns retain the owner's charge. */
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
@@ -471,10 +471,10 @@ void    cap_uncharge(struct share* share, struct cap* k);
 int64_t share_pay(struct share* share, uint32_t n);
 void    share_repay(struct share* share, uint32_t n);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
- * the System (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
+ * the Instance (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);
 int64_t object_create_input(void);
-int64_t object_create_system(void);
+int64_t object_create_instance(void);
 int64_t object_create_clipboard(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
 int64_t object_create_cell(

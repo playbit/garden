@@ -3,11 +3,11 @@
  * binary: entry 0, the root, spawns branches, entry 1, one after another; a
  * branch spawns up to FANOUT leaves, entry 2, each of which says a byte to
  * its branch and waits, and then tells the root how many it has, what a
- * SPAWN that was refused returned and how long its spawns took, and waits
- * too. The root goes on until the tree has TARGET cells or a SPAWN is
+ * CELL_FORK that was refused returned and how long its spawns took, and waits
+ * too. The root goes on until the tree has TARGET cells or a CELL_FORK is
  * refused, a branch's or its own; says how many cells live beside it, what
  * stopped the tree, and what a leaf's spawn took at the tree's 10th cell,
- * its 100th and its last, from the SPAWN to the leaf's byte. Then it drops
+ * its 100th and its last, from the CELL_FORK to the leaf's byte. Then it drops
  * its Cell handles, which ends the branches, and their ends drop theirs,
  * which ends the leaves: every cell of the tree in one burst. Every one of
  * them holds a SEND end of the root's Channel, so the Channel closes when
@@ -71,7 +71,7 @@ struct order {
     uint64_t leaves;
 };
 
-/* What a branch tells the root: the leaves it has, 0 or what the SPAWN
+/* What a branch tells the root: the leaves it has, 0 or what the CELL_FORK
  * after them returned, and the microseconds of the spawns that made the
  * tree's 10th cell and its 100th, 0 when neither was this branch's, and of
  * its last. */
@@ -96,11 +96,11 @@ static void stay(void) {
     }
 }
 
-/* The next event that is not the STARTED or ENDED of a cell this one
+/* The next event that is not the READY or ENDED of a cell this one
  * spawned, which come on its Cell handles and are let go. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -153,7 +153,7 @@ static void branch(void) {
             fail("the SEND clones for a leaf");
         }
         uint64_t t0 = cell_ticks();
-        int64_t  cell = cell_spawn(2, NULL, 0, ends, 2);
+        int64_t  cell = cell_fork(2, NULL, 0, ends, 2);
         if (cell < 0) {
             rep.refused = cell; /* the clones stay here, and go with this cell */
             break;
@@ -220,11 +220,11 @@ static void root(void) {
         }
         uint64_t     want = TARGET - cells - 1;
         struct order o = { cells + 1, want < FANOUT ? want : FANOUT };
-        int64_t      cell = cell_spawn(1, &o, sizeof o, &clone, 1);
+        int64_t      cell = cell_fork(1, &o, sizeof o, &clone, 1);
         if (cell < 0) {
             refused = cell;
             if (cell_cap_drop(clone) != 0) { /* it did not move: no SEND end stays here */
-                fail("the clone of a refused SPAWN");
+                fail("the clone of a refused CELL_FORK");
             }
             break;
         }
@@ -258,7 +258,7 @@ static void root(void) {
     if (refused == 0) {
         SAY("cells: the tree is whole\n");
     } else {
-        SAY("cells: the next SPAWN was refused: ");
+        SAY("cells: the next CELL_FORK was refused: ");
         say_result(refused);
         SAY("\n");
     }

@@ -95,7 +95,7 @@ word; every other row is ten boots a side.
 | `apps/handoff`, in one doorbell a side, ns | 61,070 (57,833 to 73,370) | 60,190 (57,575 to 80,181) | 60,205 (57,920 to 70,611) | 61,984 (57,912 to 71,828) |
 | `apps/handoff`, a third cell's message to the lender, µs | 135 (128 to 145) | 135 (127 to 160) | 136 (130 to 159) | 139 (130 to 152) |
 | `apps/handoff`, the lender's `COMMITTED`, ms | 23 (19 to 25) | 20 (19 to 21) | 22.5 (20 to 28) | 20 (19 to 26) |
-| `apps/spawn`, the first child, its SPAWN to its first line, µs | 3,393 (3,240 to 3,701) | 3,324 (3,261 to 3,778) | 3,478 (3,381 to 3,998) | 3,626 (3,353 to 4,346) |
+| `apps/spawn`, the first child, its CELL_FORK to its first line, µs | 3,393 (3,240 to 3,701) | 3,324 (3,261 to 3,778) | 3,478 (3,381 to 3,998) | 3,626 (3,353 to 4,346) |
 | `apps/spawn`, the second, µs | 2,392 (2,029 to 2,601) | 2,390 (2,216 to 2,509) | 2,463 (2,134 to 3,005) | 2,304 (2,068 to 2,654) |
 | `apps/churn`, a Memory object of 1 MiB made and dropped, ns | 71,573 (66,041 to 81,735) | 71,392 (66,259 to 73,775) | 69,583 (66,002 to 73,584) | 67,045 (66,100 to 73,957) |
 | `apps/churn`, a Channel made and dropped, ns | 94,796 (88,274 to 110,404) | 94,832 (88,280 to 98,830) | 93,232 (88,072 to 100,375) | 89,940 (88,175 to 99,956) |

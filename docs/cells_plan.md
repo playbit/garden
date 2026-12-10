@@ -22,7 +22,7 @@ Q1 to Q3 are answered: Q1 and Q3 by C0, which is done, and Q2 in 2.1.
 | Two cells through the supervisor, one round trip | 91 to 104 µs | `tests.ping` |
 | Two running cells through a shared-memory ring, one round trip | 271 to 434 ns | prototype, not in the tree |
 | The same ring when the peer sleeps | 85 to 158 µs | prototype |
-| `spawn f` to the child's `STARTED`, median of 28 | 753 µs | timers in `sv`, not in the tree |
+| `spawn f` to the child's `CELL_READY`, median of 28 | 753 µs | timers in `sv`, not in the tree |
 
 All five were taken on 2026-12-04 on a Mac17,7 under heavy load from other
 work (guest with 4 vCPUs, kernel 7.3.3). They are good for orders of

@@ -212,9 +212,9 @@ void cell_main(const struct sys_boot_info* boot) {
     uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
     int64_t  ep = cell_channel_create(
         SYS_CHANNEL_DEPTH, both | SYS_RIGHT_DELEGATE, both | SYS_RIGHT_DELEGATE, &far);
-    check(ep > 0 && cell_spawn(1, NULL, 0, &far, 1) > 0);
+    check(ep > 0 && cell_fork(1, NULL, 0, &far, 1) > 0);
     const struct sys_event* started = cell_event_wait();
-    check(started->kind == SYS_EVENT_STARTED);
+    check(started->kind == SYS_EVENT_READY);
     cell_event_done();
     uint64_t seq = 0;
     check(cell_msg_send_wait(ep, &seq, sizeof seq, NULL, 0, 0) == 0);

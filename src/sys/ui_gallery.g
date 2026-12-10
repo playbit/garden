@@ -68,12 +68,12 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 13
+const PAGES int = 14
 
 -- The Images page's place among them.
 const IMAGES int = 12
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else if i == 11 then "Effects" else "Images"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else if i == 11 then "Effects" else if i == 12 then "Images" else "Backdrop"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -128,7 +128,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else if page == 11 then effects () else images ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else if page == 11 then effects () else if page == 12 then images () else backdrops ()
     }
   }
 }
@@ -904,6 +904,93 @@ fn images = {
   }
   ui.box ui.Box { w = 440 } {
     ui.para "The gallery draws the pixels with a GPU device of its own, on a stream the compositor vouched for, reads them back and sends them once. With no such stream it fills them itself, to the same bytes. The compositor draws them in each box that names the image, at the box's size, until the program lets the image go." GREY
+  }
+}
+
+-- ---- Backdrop ----
+
+-- The Backdrop page: whether its bar of glass is faded.
+global misted bool = false
+
+-- A white and a black at a third, for a pane's tint, and a white at a
+-- half for its edge.
+const FROST u64 = 0x35553C003C003C00
+
+const SMOKE u64 = 0x3555000000000000
+const EDGE u64 = 0x38003C003C003C00
+
+-- What the page's glass is over, w by h: stripes 16 wide, red, white,
+-- blue and black in turn, and a line of text under them.
+fn stripes w int, h int = {
+  use std.ui
+  ui.box ui.Box { w = w, h = h, radius = 6, clip = true, color = BUBBLE } {
+    ui.box ui.Box { row = true, w = ui.FILL, h = h - 32 } {
+      for i in 0..w / 16 {
+        ui.rect ui.Box { w = 16, h = ui.FILL, color = (if i % 4 == 0 then RED else if i % 4 == 1 then CARD else if i % 4 == 2 then BLUE else INK) }
+      }
+    }
+    ui.box ui.Box { row = true, w = ui.FILL, h = 32, padx = 8, across = ui.Center } {
+      ui.text "Sharp under glass" INK
+    }
+  }
+}
+
+-- The stripes with a pane of glass, b at 128 by 64, over their middle,
+-- and said under them.
+fn glazed b std.ui.Box, said str = {
+  use std.ui
+  ui.box ui.Box { gap = 6, across = ui.Center } {
+    ui.box ui.Box { h = 96, gap = -80, across = ui.Center } {
+      stripes 160 96
+      var pane = b
+      pane.w = 128
+      pane.h = 64
+      ui.rect pane
+    }
+    ui.text said GREY
+  }
+}
+
+-- Backdrop (docs/ui_plan.md 3.8): a box whose fill is what the display
+-- shows under it, blurred, which the compositor makes of the frame as
+-- it stands when the box is drawn. A wider blur; a tint over it, round
+-- corners and an edge; and a bar of glass over a list that scrolls
+-- under it, which fades by a curve with what it says: the bar's fade
+-- is on the glass and on its text, each.
+fn backdrops = {
+  use std.ui
+  heading "Glass: what is under a box, blurred"
+  swatches {
+    glazed ui.Box { backdrop = 2 } "By 2 units"
+    glazed ui.Box { backdrop = 8 } "By 8"
+    glazed ui.Box { backdrop = 24 } "By 24"
+    glazed ui.Box { backdrop = 64 } "By 64, the most"
+  }
+  heading "A tint, round corners and an edge"
+  swatches {
+    glazed ui.Box { backdrop = 8, color = FROST, radius = 12 } "Frosted"
+    glazed ui.Box { backdrop = 8, color = SMOKE, radius = 12 } "Smoked"
+    glazed ui.Box { backdrop = 8, color = FROST, radius = 32, border = 1, bordercolor = EDGE } "With an edge"
+  }
+  heading "A bar of glass over what scrolls, which fades"
+  ui.box ui.Box { row = true, gap = 16, across = ui.Center } {
+    if button 520 (if misted then "Show" else "Fade") then {
+      misted = !misted
+      ui.again ()
+    }
+    ui.box ui.Box { w = 320, h = 128, gap = -128 } {
+      ui.box ui.Box { w = ui.FILL, h = 128, radius = 6, scroll = true, color = BUBBLE } {
+        for i in 0..24 {
+          ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then STRIPE else RULE) } {
+            ui.rect ui.Box { w = 12, h = 12, radius = 6, color = (if i % 3 == 0 then RED else BLUE) }
+            ui.text "A row under the bar" INK
+          }
+        }
+      }
+      ui.box ui.Box { row = true, w = ui.FILL, h = 32, padx = 8, across = ui.Center, backdrop = 6, color = FROST, radius = 6, square = ui.BOTTOM, fade = (if misted then 0.7 else 0), curve = std.scene.EaseOut, duration = 300 } {
+        ui.text "A bar of glass" INK
+      }
+    }
   }
 }
 

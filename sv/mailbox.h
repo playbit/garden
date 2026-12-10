@@ -16,7 +16,7 @@ static inline uint64_t memory_map_size(const struct object* o) {
 int64_t op_channel_create(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s);
-int64_t op_started(struct cell* c, const struct sys_slot* s);
+int64_t op_cell_ready(struct cell* c, const struct sys_slot* s);
 int64_t read_handles(
     struct cell*      c,
     uint64_t          d,

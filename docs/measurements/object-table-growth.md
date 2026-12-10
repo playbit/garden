@@ -59,7 +59,7 @@ once, of the 512 its table could hold at the most.
 
 ## Cells at once
 
-`tests/cells` grows a tree until a `SPAWN` is refused. A tree is 123
+`tests/cells` grows a tree until a `CELL_FORK` is refused. A tree is 123
 cells at its share of 128 objects.
 
 | Run | Before | After |
@@ -84,7 +84,7 @@ cell read every word back in both builds.
 
 ## What a spawn and a tree's end take
 
-`tests/cells` says what a leaf's spawn took, from the `SPAWN` to the
+`tests/cells` says what a leaf's spawn took, from the `CELL_FORK` to the
 leaf's first byte, and how long the tree's end took.
 
 | Series | Quantity | Before, median (range) | After, median (range) |

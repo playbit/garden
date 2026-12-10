@@ -67,7 +67,7 @@ fn main = {
     assert try recv rb == 1
     for _ in rb { }
   }
-  print "spawnbench: 20 pairs through STARTED, named " (plain / 20000) " us, bound " (bound / 20000) " us\n"
+  print "spawnbench: 20 pairs through CELL_READY, named " (plain / 20000) " us, bound " (bound / 20000) " us\n"
   exit 0
 }
 

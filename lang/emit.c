@@ -1753,7 +1753,7 @@ static void emit_prologue(struct emitter* em) {
         "    cell_stack_trim(k, off % SYS_DATA_STACK_STRIDE);\n"
         "}\n"
         "\n");
-    /* The start goes on in cell_main, which rings STARTED before the entry
+    /* The start goes on in cell_main, which rings CELL_READY before the entry
      * runs (cell/cell.h): the roots and the initializers are the start. */
     ebuf_put(&em->decls, "const uint32_t cell_starts_itself = 1;\n");
     /* The count lang/stacks.c computed, which the runtime reads at init
@@ -1811,14 +1811,14 @@ static void emit_assets(struct emitter* em) {
 }
 
 /* cell_main: the persistent roots read, the globals' initializers, then
- * STARTED, which ends the cell's start (cell/cell.h, cell_starts_itself),
+ * CELL_READY, which ends the cell's start (cell/cell.h, cell_starts_itself),
  * then main. If main returns, the runtime exits the cell with 0. In a
  * program that uses concurrency main is the first coroutine, tag 1, and
  * the scheduler runs until it returns (lang.md 4, "The scheduler"); a cell
  * spawn started runs the root its entry names instead, with its own copy of
  * the globals (lang.md 4, "Actors"), and reads every root from its own
  * table when its spawn named it (g_entry_named, lang/crtsv.c), none when
- * not, since it has no table; its g_enter rings STARTED once the first
+ * not, since it has no table; its g_enter rings CELL_READY once the first
  * message is verified (lang/crtsv.c). */
 static uint32_t emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
@@ -1876,10 +1876,10 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
         eline(em, "g_enter(boot->entry);");
         eline(em, "return;");
         eclose(em);
-        eline(em, "cell_started();");
+        eline(em, "cell_ready();");
         eline(em, "g_sched(g_co_new(%u, 0));", tag); /* main: the static stacks */
     } else {
-        eline(em, "cell_started();");
+        eline(em, "cell_ready();");
         eline(em, "%s();", inst_need(em, g, name));
     }
     em->indent--;

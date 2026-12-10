@@ -131,7 +131,7 @@ windows-512g.md), beside the 256 KiB of `.bss` of the first.
 A cell that waits, as docs/measurements/gc-sections.md counted it:
 three trees of `tests/cells` with `cells=250`, the two builds booted
 turn and turn about; code in `sv` that is in no commit printed
-`MemAvailable` of /proc/meminfo at every 25th `SPAWN`, and a cell is
+`MemAvailable` of /proc/meminfo at every 25th `CELL_FORK`, and a cell is
 what the 25th printed less the 225th, over 200.
 
 - **The two tables are 8 KiB of every cell**: pages of the image, which

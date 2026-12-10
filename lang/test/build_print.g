@@ -17,7 +17,7 @@
 -- written in two pieces; and two prints of literals alone in a row, two
 -- writes of one literal each, pushed with one doorbell. Every other print
 -- is one WRITE: sv counts 14 exits, the nine doorbells of the writes, the
--- EXIT and the four of every cell's start, STARTED the last (an empty
+-- EXIT and the four of every cell's start, CELL_READY the last (an empty
 -- main costs 5); the same program cost 80 when print wrote each argument.
 const HELLO str = "hello"
 global long arr 4200 byte

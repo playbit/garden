@@ -168,8 +168,8 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t back;
     int64_t done = cell_channel_create(
         1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &back);
-    if (done <= 0 || cell_spawn(1, id, sizeof id, &back, 1) <= 0) {
-        fail("SPAWN of the writer");
+    if (done <= 0 || cell_fork(1, id, sizeof id, &back, 1) <= 0) {
+        fail("CELL_FORK of the writer");
     }
     /* The commits, while the writer fills the space on another core, with
      * a gap of writing between them: a commit holds sv's lock through its

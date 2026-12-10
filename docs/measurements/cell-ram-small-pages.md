@@ -79,7 +79,7 @@ image in it; and 7 MiB as before in the first eight slots
 | `apps/cells`, eight trees | 967 | the same |
 | the same on a machine of 1,100 MiB, booted by hand | 971 | holds about 860 more; nothing refused |
 | `apps/promise`, three trees, two boots | 243 and 245 | 3 times no room for a cell's start; the last asked for 1,024 KiB with 303,928 KiB available, 279,436 of them promised |
-| `apps/swell`, four trees | 272 and the four roots | 67 to 69 cells a tree, the SPAWN after them refused for the memory; the roots 26 to 34 MiB into their 48, 120 MiB between them, at the kernel's panic |
+| `apps/swell`, four trees | 272 and the four roots | 67 to 69 cells a tree, the CELL_FORK after them refused for the memory; the roots 26 to 34 MiB into their 48, 120 MiB between them, at the kernel's panic |
 | `apps/swell`, one tree | 127 | ended at its share; the root touched its 48 MiB and the run ended |
 
 Temporary `room_now` instrumentation sampled eight trees every hundredth spawn
@@ -109,7 +109,7 @@ again, 29 us, where 2 MiB were one.
 | Measure | Before | Small ends in every slot |
 |---|---|---|
 | `apps/cells`, one tree: a leaf's spawn to its byte at the 10th cell, the 100th, the last, us | 2,996 / 3,037 / 3,081, 3,026 / 3,145 / 3,266, 3,050 / 3,218 / 3,124 | 1,849 / 1,800 / 1,947, 1,821 / 1,834 / 1,957, 1,819 / 1,803 / 1,891 |
-| `apps/spawn`, a SPAWN to the child's first doorbell, us, two a boot | 3,624, 3,977 / 3,603, 3,594 / 3,479, 5,914 | 2,628, 2,244 / 2,275, 2,172 / 2,273, 2,263 |
+| `apps/spawn`, a CELL_FORK to the child's first doorbell, us, two a boot | 3,624, 3,977 / 3,603, 3,594 / 3,479, 5,914 | 2,628, 2,244 / 2,275, 2,172 / 2,273, 2,263 |
 | `apps/churn`, a spawn into the slot the last cell left, to its end, ms | 2.07 / 2.12 / 2.09 | 2.54 / 2.49 / 2.49 |
 | `apps/stack`, 4,096 page-ins on RAM never touched, ns a page | 2,137 / 2,197 / 2,160; 8 or 9 pages over 10 us | 3,813 / 3,835 / 3,823; 256 or 257 over 10 us |
 | `apps.grow`, 1 MiB of pushes on RAM never touched, ms | 1.31 / 1.41 / 1.38 | 8.15 / 8.06 / 8.03 |

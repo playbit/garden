@@ -161,7 +161,9 @@
 -- program that does something of its own then; shadow, the box's shape
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
 -- deviation in units and shadowy units lower, which the box's own clip
--- does not cut.
+-- does not cut; backdrop, glass: the box is filled with what the
+-- display shows under it, blurred by a Gaussian of that standard
+-- deviation in units, with the box's color over it.
 -- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
 -- line of text, its bytes in text[0..len], its caret and where its selection
 -- starts. An element is
@@ -297,6 +299,14 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- the pointer as it did. keyed is the colour of a field's box while
 -- the field has the keys, in place of color, as hover and pressed are
 -- a pressable's looks; on a box that is no field's it is nothing.
+-- backdrop makes the box glass: it is filled with what the display
+-- shows under it, another program's picture too, blurred by a
+-- Gaussian of that standard deviation in units, 64 at most, with color
+-- over it, which is the glass's tint and may be none, and the border
+-- over that (cell/scene.h, SCENE_PAINT_BACKDROP). The compositor makes
+-- the picture, anew in every frame it draws, and the program sees
+-- none of it. A box that fades with such a box in it puts its fade on
+-- each thing in it: what overlaps there shows through while it fades.
 type Box = rec
   row bool,
   w int,
@@ -334,7 +344,8 @@ type Box = rec
   shadowy int,
   shadowcolor u64,
   square u32,
-  fade f32
+  fade f32,
+  backdrop int
 
 -- What happened to a pressable since the last description: whether the
 -- pointer is on it, which only one whose box says watch is told;
@@ -2221,7 +2232,7 @@ fn emit i int = {
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
   let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
-  let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0
+  let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.backdrop > 0
   var under = parent
   var ox = f32 x
   var oy = f32 y
@@ -2245,6 +2256,12 @@ fn emit i int = {
     let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
     if els[i].lit then n = shimmered n
+    if els[i].b.backdrop > 0 then {
+      n.paint = scene.BackdropPaint
+      n.effect = 0
+      for c in 0..4 { n.source[c] = 0 }
+      n.source[0] = if f32 els[i].b.backdrop < scene.BACKDROP_BLUR_MAX then f32 els[i].b.backdrop else scene.BACKDROP_BLUR_MAX
+    }
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
