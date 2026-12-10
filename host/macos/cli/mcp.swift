@@ -183,9 +183,7 @@ let tools: [Tool] = [
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
                       "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
-                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default"),
-                      "store": prop("integer", "the size in GiB of the store image this boot makes for the instance, sparse, 16 without it; "
-                                    + "refused when the image exists with another size, since a store keeps the size it was formatted at")],
+                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
     Tool(name: "garden_halt",
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
@@ -1110,15 +1108,11 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         spec.offscreen = try a.bool("offscreen") ?? false
         spec.background = try a.bool("background") ?? false
         spec.incognito = try a.bool("incognito") ?? false
-        if let gib = try a.int("store") {
-            if gib < 1 || gib > 65536 { throw RPCError(-32602, "store: GiB, 1 to 65536") }
-            spec.storeGiB = gib
-        }
         let r = try boot(instance, spec)
         if let old = held.removeValue(forKey: instance.name) { close(old.fd) } // to a vzrun that is gone
         held[instance.name] = r.connection
         booted.insert(instance.name)
-        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse, \(spec.storeGiB ?? 16) GiB"] } ?? [])
+        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse, 1 TiB"] } ?? [])
                               + ["\(instance.name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us", "console:"]
                               + consoleTail(instance, 20).map { "  " + $0 },
                           structured: ["instance": instance.name, "pid": Int(r.pid), "boot_ms": Int(r.ms), "pong_us": Int(r.us)])

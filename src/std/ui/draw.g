@@ -40,7 +40,7 @@ fn box x f32, y f32, w f32, h f32, radius f32, color u64 = {
   let high = if h < 0 then 0 else h
   let round = if radius < 0 then 0 else radius
   if !(wide <= scene.UNIT_MAX && high <= scene.UNIT_MAX && round <= scene.UNIT_MAX) then return
-  put scene.Node { kind = scene.Box, x = x, y = y, w = wide, h = high, radii = scene.round round, color = color } ""
+  put { kind = scene.Box, x = x, y = y, w = wide, h = high, radii = scene.round round, color = color } ""
 }
 
 -- How many glyphs a run of a canvas's text has at most: their
@@ -57,7 +57,7 @@ fn text x f32, y f32, s str, ink u64 -> int = {
     let end = min r.glyphs.len (start + RUN)
     latin.placed = 0
     let l, t, w, h = latin.bounded (ref r) 0 start end latin.LINE
-    put scene.Node { kind = scene.GlyphRun, x = x + f32 l, y = y + f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = ink, resource = std.text.fontname } latin.placements[0..latin.placed]
+    put { kind = scene.GlyphRun, x = x + f32 l, y = y + f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = ink, resource = std.text.fontname } latin.placements[0..latin.placed]
     latin.placed = 0
     start = end
   }

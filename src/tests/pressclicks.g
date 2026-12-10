@@ -64,7 +64,7 @@ const KEY_X u32 = 45
 fn main = {
   use std.ui
   var name = arr 32 byte
-  ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name
+  ui.start { kind = std.scene.MsgInfo, w = 400, h = 100 } name
   frame ()
   assert button != 0 && fielda != 0 && fieldb != 0
   for _ in 0..3 { click button }
@@ -286,15 +286,15 @@ const INK u64 = 0x3C00000000000000
 fn view = {
   use std.ui
   if scrollmode then {
-    let _ = ui.field 4 (ref rich) richtext ui.Box { w = int LWIDTH, h = 24 } INK
+    let _ = ui.field 4 (ref rich) richtext { w = int LWIDTH, h = 24 } INK
     return
   }
   if rowsmode then {
     var gone = -1
     for i in 0..rown {
       ui.key rows[i]
-      ui.box ui.Box { row = true, w = 200, h = ROWH } {
-        let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH } { }
+      ui.box { row = true, w = 200, h = ROWH } {
+        let p = ui.press 1 { w = int DELETE, h = ROWH } { }
         if p.clicked then gone = i
       }
     }
@@ -305,9 +305,9 @@ fn view = {
     return
   }
   var p = ui.Press { }
-  if !hidebutton then { p = ui.press 1 ui.Box { w = int WIDTH, h = 24 } { } }
-  let _ = ui.field 2 (ref a) atext ui.Box { w = int AWIDTH, h = 24 } INK
-  let _ = ui.field 3 (ref b) btext ui.Box { w = int BWIDTH, h = 24 } INK
+  if !hidebutton then { p = ui.press 1 { w = int WIDTH, h = 24 } { } }
+  let _ = ui.field 2 (ref a) atext { w = int AWIDTH, h = 24 } INK
+  let _ = ui.field 3 (ref b) btext { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return
   clicks = clicks + 1
   if redescribe then ui.again ()

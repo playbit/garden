@@ -4120,26 +4120,19 @@ static int object_matches(int64_t o, const uint8_t program[32]) {
 
 static struct build_error_reply build_failure;
 static uint32_t                 diagnostic_size;
-static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
-    struct build_request q;
-    memcpy(&q.identity, key + 1, sizeof q.identity);
-    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
-    int64_t mine, reply_end;
-    int64_t r = pair_of(1, &mine, &reply_end);
-    if (r < 0)
-        return r;
-    cell_msg_recv(mine, 1);
-    r = cell_msg_send(build_jobs, &q, sizeof q, &reply_end, 1, SYS_MSG_NOW);
-    if (r < 0) {
-        drop(mine);
-        drop(reply_end);
-        return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
-    }
-    struct build_result built = { 0 };
-    r = INIT_E_BUILD;
+_Static_assert(
+    sizeof(struct build_error_reply) < sizeof(struct build_result),
+    "a result's size tells it apart");
+
+/* The next message of a build's reply Channel, on which init has a credit,
+ * into msg, of at most max bytes: its size, or INIT_E_BUILD for what is no
+ * such message. What else arrives is served as between requests. Once the
+ * deadline has passed or the source cell has gone the credit is taken
+ * back: INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
+static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max) {
     for (;;) {
         int source_gone = !cell_of(source_cell) || !cell_of(source_cell)->live;
-        int expired = cell_ticks() >= q.deadline || source_gone;
+        int expired = cell_ticks() >= deadline || source_gone;
         if (expired && uncounted(mine) < 0)
             fail("cancel build reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -4160,63 +4153,108 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
                 cell_event_remove(i);
                 break;
             }
-            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps) {
-                if (e->size == sizeof built) {
-                    memcpy(&built, e->payload, sizeof built);
-                    r = 0;
-                } else if (e->size >= sizeof r && e->size <= sizeof build_failure) {
-                    memcpy(&build_failure, e->payload, e->size);
-                    diagnostic_size = e->size - sizeof r;
-                    r = build_failure.status;
-                    if (r >= 0)
-                        r = INIT_E_BUILD;
-                }
+            int64_t n = INIT_E_BUILD;
+            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size <= max) {
+                memcpy(msg, e->payload, e->size);
+                n = e->size;
             }
             cell_event_remove(i);
-            goto finished;
+            return n;
         }
         if (expired) {
             static const char timeout[] = "source: build deadline expired";
-            r = source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
             if (!source_gone) {
                 memcpy(build_failure.diagnostic, timeout, sizeof timeout - 1);
                 diagnostic_size = sizeof timeout - 1;
             }
-            break;
+            return source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
         }
         hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
     }
-finished:
-    drop(mine);
-    if (r < 0)
-        return r;
-    uint32_t n = metadata_size(&built.meta);
-    if (!n)
-        return INIT_E_BUILD;
-    if (built.meta.size > BUILD_BINARY_MAX)
-        return INIT_E_TOOBIG; /* more than a build's result carries */
-    if (memcmp(&q.identity, &built.identity, sizeof q.identity)
-        || memcmp(built.meta.supervisor, no_supervisor, 32))
-        return INIT_E_BUILD;
-    for (uint32_t i = 0; i < built.meta.count; i++)
-        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
-            return INIT_E_BUILD;
-    /* The executable is the cache's binary under its own hash, stored as a
-     * push stores one, and the row is what names it for P and T. */
+}
+
+/* A built binary of size bytes into the cache under its hash, digest: the
+ * source cell puts each piece init asks for in the object the two share
+ * (cell/build_cache.h), and the whole is stored as a push stores one. 0,
+ * or INIT_E_BUILD for bytes that are not the build's, or a refusal. */
+static int64_t built_store(
+    int64_t                      mine,
+    const struct build_request*  q,
+    const struct build_metadata* meta,
+    uint8_t                      digest[32]) {
     struct draft* d = &built_draft;
-    uint8_t       digest[32];
-    r = draft_begin(d, built.meta.size);
-    if (r == 0)
-        r = draft_write(d, build_bytes, built.meta.size);
+    int64_t       r = draft_begin(d, meta->size);
+    for (uint64_t at = 0; r == 0 && at < meta->size;) { /* Bound: the binary's pieces */
+        uint64_t got = UINT64_MAX, n = meta->size - at;
+        if (n > INIT_TRANSFER_SIZE)
+            n = INIT_TRANSFER_SIZE;
+        /* The credit follows the send: a pull on a Channel the source cell
+         * has let go of would leave a CLOSED here that nothing takes. The
+         * answer waits in the Channel's one slot until the credit. */
+        if (cell_msg_send(mine, &at, sizeof at, NULL, 0, SYS_MSG_NOW) != 0) {
+            r = INIT_E_BUILD;
+            break;
+        }
+        cell_msg_recv(mine, 1);
+        r = build_await(mine, q->deadline, &got, sizeof got);
+        if (r >= 0)
+            r = r == sizeof got && got == at ? draft_write(d, build_bytes, n) : INIT_E_BUILD;
+        at += n;
+    }
     if (r == 0) {
         sha256_final(&d->sum, digest);
-        if (memcmp(digest, built.meta.binary, 32)
-            || !program_matches(d->base, built.meta.size, q.identity.program))
+        if (memcmp(digest, meta->binary, 32)
+            || !program_matches(d->base, meta->size, q->identity.program))
             r = INIT_E_BUILD;
     }
     if (r == 0)
         r = draft_store(d, digest);
     draft_drop(d);
+    return r;
+}
+
+static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
+    struct build_request q;
+    memcpy(&q.identity, key + 1, sizeof q.identity);
+    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    int64_t mine, reply_end;
+    int64_t r = pair_of(1, &mine, &reply_end);
+    if (r < 0)
+        return r;
+    cell_msg_recv(mine, 1);
+    r = cell_msg_send(build_jobs, &q, sizeof q, &reply_end, 1, SYS_MSG_NOW);
+    if (r < 0) {
+        drop(mine);
+        drop(reply_end);
+        return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
+    }
+    struct build_result built = { 0 };
+    uint8_t             digest[32];
+    r = build_await(mine, q.deadline, &built, sizeof built);
+    if (r >= (int64_t)sizeof r && r <= (int64_t)sizeof build_failure) {
+        memcpy(&build_failure, &built, (size_t)r);
+        diagnostic_size = (uint32_t)r - sizeof r;
+        r = build_failure.status < 0 ? build_failure.status : INIT_E_BUILD;
+    } else if (r >= 0 && r != sizeof built) {
+        r = INIT_E_BUILD;
+    }
+    uint32_t n = r < 0 ? 0 : metadata_size(&built.meta);
+    if (r >= 0)
+        r = n ? 0 : INIT_E_BUILD;
+    if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
+        r = INIT_E_TOOBIG; /* more than a build's result carries */
+    if (r == 0
+        && (memcmp(&q.identity, &built.identity, sizeof q.identity)
+            || memcmp(built.meta.supervisor, no_supervisor, 32)))
+        r = INIT_E_BUILD;
+    for (uint32_t i = 0; r == 0 && i < built.meta.count; i++)
+        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
+            r = INIT_E_BUILD;
+    /* The executable is the cache's binary under its own hash, and the row
+     * is what names it for P and T. */
+    if (r == 0)
+        r = built_store(mine, &q, &built.meta, digest);
+    drop(mine);
     if (r < 0)
         return r;
     static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];

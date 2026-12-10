@@ -139,6 +139,7 @@ static uint64_t    stat_cuts;
 static uint64_t    stat_drops;
 static uint64_t    stat_breaks;
 static uint64_t    stat_reopens;
+static uint64_t    stat_grows;
 static uint64_t    stat_deletes;
 static uint64_t    stat_steps;
 static uint64_t    stat_freed;
@@ -182,9 +183,9 @@ static uint64_t below(uint64_t n) {
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     if (dev == NULL) {
         check(
-            ++oversized_reads <= 6 && pages == 1,
-            "oversized blank disk needs only candidate probes");
-        memset(buf, 0, PAGE);
+            ++oversized_reads <= 21 && pages == 2,
+            "a blank device's open reads its front and the end of each volume it holds");
+        memset(buf, 0, 2 * PAGE);
         return;
     }
     const struct device* d = dev;
@@ -263,11 +264,6 @@ int ostore_host_held(void* dev, uint64_t rec) {
 
 static const char* expected_failure;
 static jmp_buf     failure_return;
-
-void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size) {
-    (void)old_size;
-    return realloc(old, size);
-}
 
 const uint64_t ostore_host_record_size = 0;
 
@@ -564,8 +560,18 @@ static void view_clear(void) {
     over_n = 0;
 }
 
+/* A page of the superblocks of the volume whose flush the journal holds:
+ * a front copy, or one at its end. */
 static int is_super(uint64_t p) {
-    return p <= 1 || p >= dev_pages - 2;
+    return p <= 1 || (p >= st.pages - 2 && p < st.pages);
+}
+
+/* A superblock write that, kept, has a cut open at the state its flush
+ * wrote: a front copy's, and an end copy's but for a flush that grew the
+ * volume, whose new end no front names until one of them is written
+ * (lib/ostore.c, ostore_flush_write). */
+static int super_kept(uint64_t p) {
+    return p <= 1 || (!st.fl_both && is_super(p));
 }
 
 /* The device after the first k writes of the journal, with drops each
@@ -590,7 +596,7 @@ static int view_build(uint32_t k, int drops) {
     for (uint32_t j = 0; j < k; j++) {
         if (j < synced || !drops || below(2) == 0) {
             last_kept[j_page[j]] = (int32_t)j;
-            sb |= is_super(j_page[j]);
+            sb |= super_kept(j_page[j]);
         }
     }
     for (uint32_t j = 0; j < j_n; j++) {
@@ -619,12 +625,13 @@ static uint32_t synced_before(uint32_t k) {
 
 /* The data pages this window wrote that the cut's store reaches, each
  * against the model's page at its position: the pages it did not write
- * are as the last window left them, and were read then. */
+ * are as the last window left them, and were read then. A page past the
+ * cut's volume, which a flush that grew it wrote, it does not reach. */
 static void window_pages(const struct model* m) {
     for (uint32_t i = 0; i < over_n; i++) {
         uint64_t                   p = over_list[i];
         const struct ostore_reach* r = &vreach[p];
-        if (r->kind != OSTORE_AT_PAGE) {
+        if (p >= vst.pages || r->kind != OSTORE_AT_PAGE) {
             continue;
         }
         int j = m_by_rec(m, r->record);
@@ -672,7 +679,9 @@ static void crash_view(uint32_t k, int drops) {
 }
 
 /* Cuts of this window's journal: after its last write, just before the
- * superblock's first copy and just after it, and at random, with the
+ * superblock's first copy and just after it, the same for its first
+ * front copy, which a flush that grew the volume writes after its end's
+ * copies, and at random, with the
  * writes since the last sync before it lost at random half the time.
  * They stand for a cut after every single write: a store opened at a
  * state reads only the pages that state reaches, so if the device with
@@ -685,14 +694,15 @@ static void crash_tests(void (*view)(uint32_t, int)) {
         return;
     }
     uint32_t sb = j_n;
-    for (uint32_t j = 0; j < j_n; j++) {
-        if (is_super(j_page[j])) {
-            sb = j;
-            break;
-        }
+    uint32_t front = j_n;
+    for (uint32_t j = j_n; j-- > 0;) {
+        sb = is_super(j_page[j]) ? j : sb;
+        front = j_page[j] <= 1 ? j : front;
     }
-    uint32_t cut[3] = { j_n, sb, sb + 1 < j_n ? sb + 1 : j_n };
-    for (uint32_t c = 0; c < 3; c++) {
+    uint32_t cut[5] = {
+        j_n, sb, sb + 1 < j_n ? sb + 1 : j_n, front, front + 1 < j_n ? front + 1 : j_n
+    };
+    for (uint32_t c = 0; c < 5; c++) {
         view(cut[c], 0);
     }
     uint32_t k = (uint32_t)below(j_n + 1);
@@ -1402,6 +1412,31 @@ static void op_settle(void) {
     compare(&st, &live, 1);
 }
 
+/* The volume doubled where the device holds it, between flushes: the
+ * half it adds free at once but for its new end, which is in use, and
+ * the old end released, free at the end of the flush that writes the new
+ * one and both superblocks (crash_tests, super_kept). A size the device
+ * does not hold refused. */
+static void op_expand(void) {
+    phase = "expand";
+    uint64_t pages = st.pages;
+    if (2 * pages > st.largest) {
+        check(
+            ostore_expand(&st, 2 * pages) == OSTORE_E_INVALID, "a volume past the device refused");
+        return;
+    }
+    uint64_t free = st.free_pages;
+    uint64_t released = st.next_pages;
+    uint64_t end = st.area_end;
+    check(ostore_expand(&st, pages) == OSTORE_E_INVALID, "a volume no larger refused");
+    check(ostore_expand(&st, 2 * pages) == 0, "a volume grown");
+    check(
+        st.pages == 2 * pages && st.free_pages == free + st.area_end - pages
+            && st.next_pages == released + pages - end && st.both,
+        "the half it grew by free but its end, the old end released");
+    stat_grows++;
+}
+
 /* The store opened again from the device, as after a power cut once the
  * last flush ended: what came after it is gone. */
 static void op_reopen(void) {
@@ -1486,7 +1521,7 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
     uint64_t                   start = thing_start(reach, p);
     const struct ostore_reach* r = &reach[start];
     uint32_t                   len = 1;
-    while (len < OSTORE_NODE_PAGES && start + len < dev_pages
+    while (len < OSTORE_NODE_PAGES && start + len < st.pages
            && thing_start(reach, start + len) == start && reach[start + len].kind == OSTORE_AT_NODE)
     {
         len++;
@@ -1526,7 +1561,7 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
     uint64_t q = dev_pages;
     memcpy(&was, at, 8);
     for (uint32_t t = 0; t < 100000 && how == 1 && r->level == 1 && q == dev_pages; t++) {
-        uint64_t x = below(dev_pages);
+        uint64_t x = below(st.pages);
         q = reach[x].kind == 0 && x > 0 ? x : dev_pages;
     }
     if (how == 0) {
@@ -1546,7 +1581,7 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
  * a node a place it names. Its number, or dev_pages when there is none. */
 static uint64_t break_pick(uint32_t want) {
     uint64_t count = 0;
-    for (uint64_t p = 0; p < dev_pages; p++) {
+    for (uint64_t p = 0; p < st.pages; p++) {
         count += reach[p].kind == want;
     }
     if (count == 0) {
@@ -1642,7 +1677,7 @@ static void op_break_both(void) {
     phase = "break both copies";
     check(ostore_verify(&st, reach, 0) == 0, "the store verifies before a break");
     uint64_t count = 0;
-    for (uint64_t p = 0; p < dev_pages; p++) {
+    for (uint64_t p = 0; p < st.pages; p++) {
         const struct ostore_reach* r = &reach[p];
         count += r->kind == OSTORE_AT_NODE && r->record >= 2 && r->copy == 0
               && thing_start(reach, p) == p;
@@ -1660,7 +1695,7 @@ static void op_break_both(void) {
         }
     }
     const struct ostore_reach a = reach[at[0]];
-    for (uint64_t q = 0; q < dev_pages && at[1] == dev_pages; q++) {
+    for (uint64_t q = 0; q < st.pages && at[1] == dev_pages; q++) {
         const struct ostore_reach* r = &reach[q];
         if (r->kind == OSTORE_AT_NODE && r->record == a.record && r->level == a.level
             && r->pos == a.pos && r->copy == 1 && thing_start(reach, q) == q)
@@ -1694,7 +1729,7 @@ static void op_break_both(void) {
 /* One operation at random; without any, one of those that go between a
  * flush's begin and its end. */
 static void random_op(int any) {
-    uint32_t r = (uint32_t)below(any ? 100 : 82);
+    uint32_t r = (uint32_t)below(any ? 101 : 82);
     phase = "op";
     if (r < 7) {
         phase = "create";
@@ -1736,9 +1771,11 @@ static void random_op(int any) {
         op_reopen();
     } else if (r < 99) {
         op_break();
-    } else {
+    } else if (r < 100) {
         phase = "compare";
         compare(&st, &live, 1);
+    } else {
+        op_expand();
     }
 }
 
@@ -1757,8 +1794,9 @@ static void device(uint64_t pages) {
     check(dmain.mem != MAP_FAILED, "a device mapped");
 }
 
-/* A new device of pages pages, formatted; the model empty at generation 1. */
-static void fresh_on(uint64_t seed, uint64_t pages) {
+/* A new device of pages pages, formatted with a volume of volume pages;
+ * the model empty at generation 1. */
+static void fresh_on(uint64_t seed, uint64_t pages, uint64_t volume) {
     seed_now = seed;
     rng = seed * 0x9E3779B97F4A7C15ull + 1;
     op_now = 0;
@@ -1766,7 +1804,7 @@ static void fresh_on(uint64_t seed, uint64_t pages) {
     device(pages);
     journaling = 0;
     uint64_t id[2] = { rnd() | 1, rnd() };
-    check(ostore_format(&st, &dmain, dev_pages, id) == 0, "a format");
+    check(ostore_format(&st, &dmain, dev_pages, volume, id) == 0, "a format");
     journal_reset();
     journaling = 1;
     memset(&live, 0, sizeof live);
@@ -1777,7 +1815,7 @@ static void fresh_on(uint64_t seed, uint64_t pages) {
 }
 
 static void fresh(uint64_t seed) {
-    fresh_on(seed, SMALL_PAGES);
+    fresh_on(seed, SMALL_PAGES, SMALL_PAGES);
 }
 
 /* A seed's store begins with a free list whose first records lie each on
@@ -1809,10 +1847,13 @@ static void scatter(void) {
     memcpy(&durable, &live, sizeof live);
 }
 
-static void run_seed(uint64_t seed, uint64_t pages, uint32_t ops) {
-    fresh_on(seed, pages);
+static void run_seed(uint64_t seed, uint64_t pages, uint64_t volume, uint32_t ops) {
+    fresh_on(seed, pages, volume);
     scatter();
     for (op_now = 0; op_now < ops; op_now++) {
+        if (op_now == ops / 2) {
+            op_expand(); /* at least once a seed where the device holds it */
+        }
         random_op(1);
         stat_ops++;
     }
@@ -1878,35 +1919,20 @@ static void records(void) {
     for (uint64_t i = 0; i < count; i++) {
         uint64_t id[2] = { i + 1, 7 };
         if (i == 16382) {
-            check(flush_begin() != 0, "small generation captured");
             refuse_growth = 1;
             check(
-                !ostore_room(&st, id, 1, 0) && ostore_create(&st, id, 1, 0, 0) == OSTORE_E_FULL,
+                !ostore_room(&st, id, 1, 0) && ostore_create(&st, id, 1, 0, 0) == OSTORE_E_FULL
+                    && st.table.head->count == 16384,
                 "metadata admission refused before changing a record");
-            check(
-                st.table.head->count == OSTORE_V5_RECORDS && st.version < 6,
-                "refused growth preserved the small generation");
             refuse_growth = 0;
         }
         check(ostore_room(&st, id, 1, 0), "the next record fits");
         check(ostore_create(&st, id, 1 + i % 600, 0, 0) == (int64_t)(2 + i), "create record");
-        if (i == 16383) {
-            ostore_flush_write(&st);
-            (void)ostore_flush_end(&st);
-            check(
-                ostore_open(&vst, &dmain, dev_pages) == 0 && vst.table.head->count == 16384,
-                "the captured generation survived growth");
-        }
     }
     check(flush_begin() != 0, "the large table flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(ostore_open(&st, &dmain, dev_pages) == 0, "the large table opens");
-    check(st.version == 6, "the reopened store requires a large-table reader");
-    for (uint32_t i = 0; i < 4; i++) {
-        uint64_t page = i < 2 ? i : dev_pages - 4 + i;
-        check(dmain.mem[page * PAGE + 8] == 6, "every superblock fences the large table");
-    }
     check(ostore_verify(&st, reach, 1) == 0, "the large table verifies");
     for (uint64_t i = 0; i < count; i++) {
         uint64_t id[2] = { i + 1, 7 };
@@ -2236,21 +2262,19 @@ static void room(void) {
         "the full device opens and verifies");
 }
 
-/* A store's memory used again for a smaller device, as an embedder may:
- * on a device of 512 MiB blocks are written whole again and again with no
- * flush, until pages released and not yet free lie past where the next
- * device ends; then the same memory is formatted on a device of 258 MiB,
- * whose last page of the bitmap is mostly past its end. A node's second
- * copy goes to the last extent, a partly used one, so a block written
- * twice releases a page there, and the flush moves and frees that page of
- * the bitmap whole: with nothing left in it from the device before, the
- * store verifies and opens again. */
+/* Tables backed for a larger volume than the one open: on a device of
+ * four times the seeds' volume, the volume grown and a block written
+ * again and again with no flush until pages released lie in the half it
+ * grew by; then a power cut, which opens the volume the last flush left,
+ * and the volume grown again, whose new half's tables then hold nothing
+ * from before: written, flushed, verified and opened again. */
 static void smaller(void) {
-    uint64_t pages = SMALL_PAGES + BLOCK;
-    fresh_on(114, 2 * SMALL_PAGES);
+    fresh_on(114, 4 * SMALL_PAGES, SMALL_PAGES);
     phase = "smaller";
     journaling = 0;
-    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the larger device");
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the volume");
+    op_flush(0);
+    op_expand();
     int left = 0;
     for (uint32_t round = 0; round < 240 && !left; round++) {
         picks[0].obj = 0;
@@ -2259,44 +2283,117 @@ static void smaller(void) {
             picks[0].seed[i] = rnd() | 1;
         }
         m_commit(1);
-        /* In the page of the bitmap that holds the smaller device's end. */
-        for (uint64_t w = pages / 64; w < (SMALL_PAGES + OSTORE_BITMAP_BITS) / 64; w++) {
+        for (uint64_t w = SMALL_PAGES / 64; w < 2 * SMALL_PAGES / 64; w++) {
             left |= st.next[w] != 0;
         }
     }
-    check(left, "pages released past where the smaller device ends");
-    fresh_on(115, pages);
-    phase = "smaller";
-    journaling = 0;
-    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the smaller device");
-    int last = 0;
+    check(left, "pages released in the half the volume grew by");
+    op_reopen();
+    check(
+        st.pages == SMALL_PAGES && st.work_pages == 2 * SMALL_PAGES,
+        "the volume of the last flush");
+    op_expand();
+    for (uint64_t w = SMALL_PAGES / 64; w < 2 * SMALL_PAGES / 64; w++) {
+        check(st.next[w] == 0 && st.prior[w] == 0, "nothing released in the half grown again");
+    }
     for (uint32_t round = 0; round < 8; round++) {
         picks[0].obj = 0;
-        picks[0].slot = slot_at(&live.o[0], 0);
-        memset(picks[0].seed, 0, sizeof picks[0].seed);
-        picks[0].seed[round] = rnd() | 1; /* a page and a sparse node */
+        picks[0].slot = slot_at(&live.o[0], round % MODEL_BLOCKS);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            picks[0].seed[i] = rnd() | 1;
+        }
         m_commit(1);
     }
-    for (uint64_t w = SMALL_PAGES / 64; w < pages / 64; w++) {
-        last |= st.next[w] != 0;
-    }
-    check(last, "a page released in the bitmap's last page");
     op_flush(0);
+    op_flush(0);
+    check(ostore_verify(&st, reach, 1) == 0, "the store grown again verifies");
     op_reopen();
 }
 
-/* A 200 GiB device, of which the host gives the pages
- * written: formatted, an object written at three blocks, flushed, opened
- * again and read back. A node's second copy lies half the device away,
- * past every page number a device of 16 GiB has. Not verified: that takes
- * an entry a page of the device, and the buffers are a 32 GiB device's. */
+/* A cut between the two front copies of a growth's flush, then a cut of
+ * the next flush with its front written torn and its end not at all, for
+ * each letter the growth's flush may write first: the store opens at the
+ * grown volume and the growth's generation each time. The flush after the
+ * first cut is to write the front that names the volume before, never
+ * the one front that names this one. */
+static void growth_cut_twice(void) {
+    for (uint32_t first = 0; first < 2; first++) {
+        fresh_on(115 + first, 2 * SMALL_PAGES, SMALL_PAGES);
+        phase = "growth cut twice";
+        uint64_t id[2] = { 115, 1 };
+        for (uint32_t n = 0; n < 3 && 1 - st.letter != first; n++) {
+            id[1]++;
+            check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record before the growth");
+            check(ostore_flush_begin(&st) > 0, "a flush before the growth");
+            ostore_flush_write(&st);
+            (void)ostore_flush_end(&st);
+        }
+        check(1 - st.letter == first, "the letter the growth's flush writes first");
+        op_expand();
+        phase = "growth cut twice";
+        journal_reset();
+        uint64_t g = ostore_flush_begin(&st);
+        ostore_flush_write(&st);
+        check(j_n > 0 && j_page[j_n - 1] == 1 - first, "a growth's flush ends at the second front");
+        memcpy(dmain.mem + (1 - first) * PAGE, j_old + (uint64_t)(j_n - 1) * PAGE, PAGE);
+        journal_reset();
+        reports_allowed = 0;
+        check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens cut between its fronts");
+        check(
+            st.pages == 2 * SMALL_PAGES && st.flushed == g && st.letter == first,
+            "the grown volume, its letter the front's that verifies");
+        id[1]++;
+        check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record after the growth");
+        uint64_t g2 = ostore_flush_begin(&st);
+        ostore_flush_write(&st);
+        check(
+            g2 > g && j_n >= 2 && j_page[j_n - 2] == 1 - first
+                && j_page[j_n - 1] == st.pages - 1 - first,
+            "the next flush writes the stale front, then its end");
+        memset(dmain.mem + (1 - first) * PAGE, 0xa5, PAGE / 2); /* torn */
+        memcpy(dmain.mem + (st.pages - 1 - first) * PAGE, j_old + (uint64_t)(j_n - 1) * PAGE, PAGE);
+        journal_reset();
+        reports_allowed = 1;
+        reports_n = 0;
+        check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens with a torn front");
+        check(
+            reports_n == 1 && report_place[0] == 1 - first,
+            "the torn front reported, and nothing else");
+        check(
+            st.pages == 2 * SMALL_PAGES && st.flushed == g,
+            "the grown volume at the growth's generation");
+        reports_allowed = 0;
+        id[1]++;
+        check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record after the torn front");
+        check(ostore_flush_begin(&st) > g, "a flush after the torn front");
+        ostore_flush_write(&st);
+        (void)ostore_flush_end(&st);
+        check(
+            ostore_verify(&st, reach, 1) == 0, "the torn front written again, the store verifies");
+    }
+}
+
+/* A 200 GiB device, of which the host gives the pages written, with a
+ * volume of 128 GiB, the largest it holds: formatted, an object written
+ * at three blocks, flushed, opened again and read back. A node's second
+ * copy lies far into the volume, past every page number a device of
+ * 16 GiB has. Not verified: that takes an entry a page of the device, and
+ * the buffers are a 32 GiB device's. Then what an open finds: a volume
+ * smaller than its device, its size from the front superblocks or, when
+ * they are lost, from the end of each size it may have; an older
+ * version's superblocks, which are none; a blank device larger than the
+ * largest volume, read at its front and at each volume's end. */
 static void large_geometry(void) {
     const uint64_t pages = 200ull << 18; /* 200 GiB */
-    fresh_on(112, pages);
+    const uint64_t volume = 128ull << 18;
+    fresh_on(112, pages, volume);
     phase = "large geometry";
-    check(st.version == 6, "large volume requires a geometry-aware boot root");
     journaling = 0;
-    check(st.pages == pages && st.bitmap_pages == pages / OSTORE_BITMAP_BITS, "its free space");
+    check(
+        st.pages == volume && st.largest == volume
+            && st.bitmap_pages == volume / OSTORE_BITMAP_BITS,
+        "its free space");
+    check(ostore_expand(&st, 2 * volume) == OSTORE_E_INVALID, "no volume past the device");
     check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the 200 GiB device");
     for (uint32_t p = 0; p < MODEL_BLOCKS; p++) {
         picks[p].obj = 0;
@@ -2312,57 +2409,52 @@ static void large_geometry(void) {
     check(ostore_open(&st, &dmain, dev_pages) == 0, "the 200 GiB device opens");
     compare(&st, &live, 1);
     const struct ostore_record* r = ostore_record(&st, 2);
-    check((r->top.place[1] & OSTORE_PLACE_PAGE) > pages / 4, "a second copy far into the device");
-    uint64_t copies[] = { 0, 1, pages - 2, pages - 1 };
-    for (uint64_t version = 3; version < 6; version++) {
-        for (uint32_t i = 0; i < 4; i++) {
-            uint8_t* sb = dmain.mem + copies[i] * PAGE;
-            memcpy(sb + 8, &version, sizeof version);
-            memset(sb + SB_HASH, 0, HASH);
-            sha256(sb, PAGE, sb + SB_HASH);
-        }
-        check(
-            ostore_open(&st, &dmain, pages) == OSTORE_E_CORRUPT,
-            "large recorded geometry cannot select a legacy boot root");
+    check((r->top.place[1] & OSTORE_PLACE_PAGE) > volume / 4, "a second copy far into the volume");
+    uint64_t copies[] = { 0, 1, volume - 2, volume - 1 };
+    uint64_t version = 6;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint8_t* sb = dmain.mem + copies[i] * PAGE;
+        memcpy(sb + 8, &version, sizeof version);
+        memset(sb + SB_HASH, 0, HASH);
+        sha256(sb, PAGE, sb + SB_HASH);
     }
+    check(ostore_open(&st, &dmain, pages) == OSTORE_E_CORRUPT, "a version 6 store is none");
     check(
-        ostore_open(&st, NULL, OSTORE_DEVICE_MAX + BLOCK) == OSTORE_E_INVALID
-            && oversized_reads == 6,
-        "oversized blank disk refused before the scan");
-    device(pages);
+        ostore_open(&st, NULL, OSTORE_DEVICE_MAX + BLOCK) == OSTORE_E_EMPTY
+            && oversized_reads == 21,
+        "a blank device past the largest volume read at its front and each volume's end");
     const uint64_t id[2] = { 112, 17 };
+    device(4 * SMALL_PAGES);
     check(
-        ostore_format(&st, &dmain, OSTORE_LEGACY_PAGES, id) == 0, "legacy format on a larger disk");
+        ostore_format(&st, &dmain, dev_pages, SMALL_PAGES + BLOCK, id) == OSTORE_E_INVALID
+            && ostore_format(&st, &dmain, dev_pages, 8 * SMALL_PAGES, id) == OSTORE_E_INVALID,
+        "a volume of a size the format does not take, or past its device, refused");
     check(
-        ostore_open(&st, &dmain, pages) == 0 && st.pages == OSTORE_LEGACY_PAGES,
-        "reopen at recorded geometry");
+        ostore_format(&st, &dmain, dev_pages, SMALL_PAGES, id) == 0 && st.largest == dev_pages,
+        "a volume a fourth of its device");
+    check(ostore_open(&st, &dmain, dev_pages) == 0 && st.pages == SMALL_PAGES, "opens at its size");
     memset(dmain.mem, 0, 2 * PAGE);
     reports_allowed = 1;
     check(
-        ostore_open(&st, &dmain, pages) == 0 && st.pages == OSTORE_LEGACY_PAGES,
-        "old trailing pair recovers geometry");
-    for (uint32_t i = 1; i <= 2; i++)
-        dmain.mem[(uint64_t)(OSTORE_LEGACY_PAGES - i) * PAGE] ^= 1;
-    check(ostore_open(&st, &dmain, pages) == OSTORE_E_CORRUPT, "damaged old mirrors are not blank");
-    reports_allowed = 0;
-    device(SMALL_PAGES + SMALL_PAGES / 2);
-    check(ostore_format(&st, &dmain, SMALL_PAGES, id) == 0, "format original prefix");
+        ostore_open(&st, &dmain, dev_pages) == 0 && st.pages == SMALL_PAGES,
+        "the end's copies find the volume when the front's are lost");
+    check(ostore_expand(&st, 2 * SMALL_PAGES) == 0, "the volume grown");
+    flush_now();
+    check(
+        ostore_open(&st, &dmain, dev_pages) == 0 && st.pages == 2 * SMALL_PAGES,
+        "the volume a grown store's front names");
+    check(ostore_verify(&st, reach, 1) == 0, "a grown store verifies");
     memset(dmain.mem, 0, 2 * PAGE);
     check(
-        ostore_open(&st, &dmain, dev_pages) == OSTORE_E_CORRUPT,
-        "expanded disk with lost front copies is never formatted as empty");
-    reports_allowed = 1;
-    check(
-        ostore_open(&st, &dmain, SMALL_PAGES) == 0,
-        "original trailing copies still open at the recorded size");
+        ostore_open(&st, &dmain, dev_pages) == 0 && st.pages == 2 * SMALL_PAGES,
+        "the newest end's copies, the grown volume's, when the front's are lost");
     reports_allowed = 0;
-    memset(dmain.mem, 0, 4 * PAGE);
-    check(
-        ostore_open(&st, &dmain, dev_pages) == OSTORE_E_CORRUPT,
-        "old trailing superblocks protect an expanded disk even after loss of the front bitmap");
+    memset(dmain.mem + (2 * SMALL_PAGES - 2) * PAGE, 0, 2 * PAGE);
+    memset(dmain.mem + (SMALL_PAGES - 2) * PAGE, 0, 2 * PAGE);
+    check(ostore_open(&st, &dmain, dev_pages) == OSTORE_E_EMPTY, "no superblock left is blank");
     refuse_growth = 1;
     check(
-        ostore_open(&st, &dmain, SMALL_PAGES) == OSTORE_E_FULL,
+        ostore_format(&st, &dmain, dev_pages, SMALL_PAGES, id) == OSTORE_E_FULL,
         "initial record workspace refusal is a memory limit");
     refuse_growth = 0;
     device(SMALL_PAGES);
@@ -2888,9 +2980,10 @@ static void forge_layout(void) {
     forge_items = first;
 }
 
-/* Home h of item i, at the area's first copy or its second. */
+/* Home h of item i, at the area's first copy or its second, one after
+ * the other before the superblocks' second copies. */
 static uint64_t forge_item(uint32_t i, uint32_t h, uint32_t copy) {
-    uint64_t base = copy == 0 ? 2 : dev_pages - 2 - 2 * (uint64_t)forge_items;
+    uint64_t base = dev_pages - 2 - 4 * (uint64_t)forge_items + 2 * (uint64_t)forge_items * copy;
     return base + 2 * (uint64_t)i + h;
 }
 
@@ -2956,8 +3049,8 @@ static void forge_mark(uint64_t p, int used) {
  * nothing at and the view's bitmap has free: marked in use, its first
  * page. */
 static uint64_t forge_take(uint32_t n, uint64_t other, int same) {
-    uint64_t end = dev_pages - 2 - 2 * (uint64_t)forge_items;
-    for (uint64_t p = 2 + 2 * (uint64_t)forge_items; p + n <= end; p++) {
+    uint64_t end = dev_pages - 2 - 4 * (uint64_t)forge_items;
+    for (uint64_t p = 2; p + n <= end; p++) {
         if ((p / BLOCK == other / BLOCK) != same || p % BLOCK + n > BLOCK) {
             continue;
         }
@@ -4268,82 +4361,6 @@ static void forge_records(void) {
     free(forge_buf);
 }
 
-/* An acknowledged format upgrade fences old readers. A cut after the
- * first upgraded pair needs a flush even on an otherwise clean restart. */
-static void upgrade_superblocks(uint64_t version) {
-    fresh(251);
-    uint64_t existing[2] = { 7, 23 };
-    check(ostore_create(&st, existing, 1, 0, 0) == 2, "existing ordinary object");
-    check(ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0, "existing block");
-    srcbuf[0] = 47;
-    check(ostore_tx_begin(&st, ostore_tx_full(1)) == 0, "existing write begins");
-    check(ostore_tx_write(&st, 2, 0, srcbuf, NULL, &nodes[0]) >= 0, "existing payload");
-    check(ostore_tx_end(&st) > 0, "existing write commits");
-    flush_now();
-    uint64_t at[4] = { 0, dev_pages - 2, 1, dev_pages - 1 };
-    uint8_t  old[PAGE], hash[HASH];
-    memcpy(old, dmain.mem + st.letter * PAGE, PAGE);
-    memcpy(old + 8, &version, sizeof version);
-    memset(old + SB_HASH, 0, HASH);
-    sha256(old, PAGE, hash);
-    memcpy(old + SB_HASH, hash, HASH);
-    for (uint32_t i = 0; i < 4; i++)
-        memcpy(dmain.mem + at[i] * PAGE, old, PAGE);
-
-    check(ostore_open(&st, &dmain, dev_pages) == 0, "older format opens");
-    uint64_t next = 3;
-    if (version == 3) {
-        uint64_t cell[2] = { 20, 51 };
-        check(ostore_create(&st, cell, 1, OSTORE_REC_CELL, 2) == 3, "an ordinary v4 child");
-        flush_now();
-        uint32_t other = 1 - st.letter;
-        memcpy(dmain.mem + at[2 * other] * PAGE, old, PAGE);
-        memcpy(dmain.mem + at[2 * other + 1] * PAGE, old, PAGE);
-        check(
-            ostore_open(&st, &dmain, dev_pages) == 0 && st.version == 4 && st.fence,
-            "a v5 reader sees the interrupted v3 to v4 transition");
-        flush_now();
-        for (uint32_t i = 0; i < 4; i++)
-            check(
-                dmain.mem[at[i] * PAGE + 8] == 4, "a clean sync completes the earlier fence as v4");
-        check(ostore_find(&st, cell) == 3, "the repaired v4 generation retains its child");
-        next++;
-    }
-    uint64_t id[2] = { 21, 55 };
-    check(
-        ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0 && srcbuf[0] == 47,
-        "existing bytes survive the older-format open");
-    check(
-        ostore_create(&st, id, 1, OSTORE_REC_PRIVATE | OSTORE_REC_CELL, 2) == (int64_t)next,
-        "a private child of an existing object");
-    flush_now();
-    for (uint32_t i = 0; i < 4; i++)
-        check(dmain.mem[at[i] * PAGE + 8] == 5, "every copy fences the older format");
-
-    uint32_t other = 1 - st.letter;
-    memcpy(dmain.mem + at[2 * other] * PAGE, old, PAGE);
-    memcpy(dmain.mem + at[2 * other + 1] * PAGE, old, PAGE);
-    check(ostore_open(&st, &dmain, dev_pages) == 0, "the interrupted transition opens");
-    struct ostore_stats stats;
-    ostore_stats(&st, &stats);
-    check(stats.target > st.flushed, "a clean sync waits for the remaining copies");
-    flush_now();
-    for (uint32_t i = 0; i < 4; i++)
-        check(dmain.mem[at[i] * PAGE + 8] == 5, "the last older pair retired");
-    check(
-        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_record(&st, 2) != NULL,
-        "the acknowledged object opens after the format transition");
-    check(
-        ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0 && srcbuf[0] == 47,
-        "existing bytes survive the format transition");
-    check(ostore_record(&st, next)->flags & OSTORE_REC_PRIVATE, "private status survives reopen");
-    uint64_t clone[2] = { 19, 83 };
-    check(
-        ostore_clone(&st, next, clone, 0) == (int64_t)(next + 1)
-            && (ostore_record(&st, next + 1)->flags & OSTORE_REC_PRIVATE),
-        "a private space clone remains private");
-}
-
 int main(int argc, char** argv) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
@@ -4370,13 +4387,12 @@ int main(int argc, char** argv) {
         debug_page = strtoull(getenv("OSTORE_DEBUG_PAGE"), NULL, 10);
     }
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
-        run_seed(seed, SMALL_PAGES, OPS);
+        run_seed(seed, 4 * SMALL_PAGES, SMALL_PAGES, OPS);
     }
-    run_seed(SEEDS + 1, BIG_PAGES, 40);
-    upgrade_superblocks(3);
-    upgrade_superblocks(4);
+    run_seed(SEEDS + 1, BIG_PAGES, BIG_PAGES, 40);
     large_geometry();
     smaller();
+    growth_cut_twice();
     fill();
     room();
     records();
@@ -4412,7 +4428,7 @@ int main(int argc, char** argv) {
         " commits (%" PRIu64 " refused for room), %" PRIu64 " deletes, %" PRIu64
         " steps of the walk, %" PRIu64 " objects it freed, %" PRIu64 " flushes, %" PRIu64
         " cuts (%" PRIu64 " losing writes since a sync), %" PRIu64 " pages broken, %" PRIu64
-        " opens again: ok\n",
+        " volumes grown, %" PRIu64 " opens again: ok\n",
         SEEDS,
         stat_ops,
         stat_commits,
@@ -4424,6 +4440,7 @@ int main(int argc, char** argv) {
         stat_cuts,
         stat_drops,
         stat_breaks,
+        stat_grows,
         stat_reopens);
     free(j_old);
     free(srcbuf);

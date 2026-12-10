@@ -68,7 +68,7 @@ fn loadmodel g ref std.wgpu.Gpu -> bool = {
   use std.wgpu
   let adapter = if let a = wgpu.requestadapter g then a else return no "no adapter"
   if adapter.features & wgpu.FEATURE_SUBGROUPS == 0 then return no "the adapter has no subgroups"
-  dev = if let d = wgpu.adapter.requestdevicewith g adapter wgpu.DeviceDescriptor { requiredfeatures = wgpu.FEATURE_SUBGROUPS, requiredlimits = Some adapter.limits } then d else return no "no device with the adapter's limits and subgroups"
+  dev = if let d = wgpu.adapter.requestdevicewith g adapter { requiredfeatures = wgpu.FEATURE_SUBGROUPS, requiredlimits = Some adapter.limits } then d else return no "no device with the adapter's limits and subgroups"
   wgpu.adapter.release g adapter
   queue = wgpu.device.getqueue g dev
   ops.place ()

@@ -160,7 +160,7 @@ fn races s ref std.fs.Session = {
   let empty = closeok s second fs.SYNC 3
   let replay = fs.close s second fs.SYNC (id 3)
   assert replay.status == fs.Ok && fs.same replay.info.revision empty.revision
-  assert (fs.close s fs.Token { } fs.SYNC (id 3)).status == fs.Stale
+  assert (fs.close s { } fs.SYNC (id 3)).status == fs.Stale
   assert (fs.close s first 0 (id 4)).status == fs.Occupied
   assert (fs.open s "empty" exclusive (fs.any ())).status == fs.Occupied
   assert load int empty.descriptor 8 == 0 && sys.fs.blobs.same empty.descriptor[32..64] (sha256 "")

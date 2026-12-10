@@ -70,7 +70,9 @@ enum node_kind {
     N_INDEX,  /* a = base, b = index, an N_RANGE for a slice */
     N_RANGE,  /* a = low, b = high */
     N_CALL,   /* a = head, b = arguments; no arguments is the call "f ()" */
-    N_CONS,   /* tok = type name, a = fields: expressions or N_NAMED, b = its qualifier */
+    N_CONS,   /* tok = type name, or its "{" (NF_CONS_BARE), a = fields: expressions or
+                 N_NAMED, b = its qualifier; d = with NF_CONS_BARE, once resolved,
+                 the type's name token in its definition, which the full form writes */
     N_NAMED,  /* tok = field name, a = value */
     N_BLOCK,  /* a = parameters (N_NAME), b = statements, c = use declarations */
     N_UNARY,  /* tok = - or !, a = operand */
@@ -87,8 +89,9 @@ enum node_kind {
                  b = body, c = the heads joined by |, each an N_NAME (a constructor
                  or a constant) or an N_INT, or 0 for _ */
     N_SELECT, /* a = cases */
-    N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
-                 (recv) or the value sent (send), c = body */
+    N_CASE,   /* tok = recv, send, until or default; a = channel, or the deadline
+                 (until), b = the name bound (recv) or the value sent (send),
+                 c = body */
     N_LOOP,   /* a = block */
     N_WHILE,  /* a = condition, b = block */
     N_FOR,    /* tok = name, a = iterated, b = block */
@@ -111,6 +114,9 @@ enum node_kind {
 };
 
 #define NF_FOR_VAR    1u /* N_FOR: receive into a mutable binding */
+#define NF_CONS_BARE  1u /* N_CONS: no type name; tok is its "{" (lang/resolve.c bare_cons) */
+#define NF_CONS_SHORT 2u /* N_CONS: at a parameter of its type: the short form writes no name */
+#define NF_CONS_SAID  4u /* N_CONS: no type, at a parameter whose declared type is its error */
 #define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */

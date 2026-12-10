@@ -20,7 +20,7 @@ fn main = {
     assert clipboard.format (ref client.clipboard) q name (n != 0)
     if n == 0 then assert clipboard.payload (ref client.clipboard) q bytes
   }
-  assert clipboard.emit (ref client.clipboard) clipboard.Head { op = clipboard.PUBLISH, request = four, offer = 66 } ""
+  assert clipboard.emit (ref client.clipboard) { op = clipboard.PUBLISH, request = four, offer = 66 } ""
   for i in 0..SIZE { bytes[i] = value i 31 }
   for packet in client.clipboard.inbox {
     let h = clipboard.header packet

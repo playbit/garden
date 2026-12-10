@@ -48,7 +48,7 @@ fn shows bytes view byte, p std.ui.image.Image = {
 }
 
 -- The one box put with a color, so that it names no image.
-fn colors bytes view byte = std.scene.put bytes std.scene.Node { id = 1, kind = std.scene.Box, w = f32 W, h = f32 H, color = 0x3C003C003C003C00 } ""
+fn colors bytes view byte = std.scene.put bytes { id = 1, kind = std.scene.Box, w = f32 W, h = f32 H, color = 0x3C003C003C003C00 } ""
 
 -- Round i, a present and its frame: the compositor has read the ring
 -- and every message sent before the present by then, and each refusal

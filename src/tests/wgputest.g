@@ -282,7 +282,7 @@ fn quads g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing 
   texels[3] = 255
   texels[6] = 128
   texels[7] = 128
-  wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = image } texels[0..8] wgpu.TexelCopyBufferLayout { 0, 8 } wgpu.Extent3D { 2, 1, 1 }
+  wgpu.queue.writetexture g queue { texture = image } texels[0..8] wgpu.TexelCopyBufferLayout { 0, 8 } wgpu.Extent3D { 2, 1, 1 }
   let imageview = wgpu.texture.createview g image
   var entries = arr 1 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = imageview }

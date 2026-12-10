@@ -9,7 +9,7 @@ fn suspendreader bus ref clipboardsnapshots.Bus, reader ref std.clipboard.Link, 
   clipboardsnapshots.input bus 3 (clipboard.packet q "")
   let pending = try recv owner.inbox
   assert pending[0] == clipboard.READ
-  for _ in 0..8 { assert clipboard.emit reader clipboard.Head { } "earlier reply" }
+  for _ in 0..8 { assert clipboard.emit reader { } "earlier reply" }
 }
 
 fn resumereader reader ref std.clipboard.Link = {
@@ -98,7 +98,7 @@ fn main = {
   clipboardcommit.read (ref bus) (ref host) (ref one) 1 staged.offer 33
   resumereader (ref reader)
   clipboardsnapshots.input (ref bus) 0 ""
-  for _ in 0..8 { assert clipboard.emit (ref one) clipboard.Head { } "held" }
+  for _ in 0..8 { assert clipboard.emit (ref one) { } "held" }
   for i in 0..9 { clipboardcommit.publish (ref bus) 1 (u32 (50 + i)) (u64 (60 + i)) }
   assert sys.clipboard.outboxes[1].count == sys.clipboard.CONTROLS
   clipboardcommit.publish (ref bus) 2 70 71

@@ -1,9 +1,7 @@
 # Object store design and scaling limits
 
-The [stored-data contract](store.md) defines every disk field, supported
-version and upgrade rule. The current supervisor reads v3 through v6.
-A fresh store starts at v4 through 64 GiB and v6 on larger volumes.
-Private children require v5 or later.
+The [stored-data contract](store.md) defines every disk field and the
+supported version, 7, whose volume grows as it fills.
 This note covers implementation choices, recovery and the remaining
 work to page the in-memory metadata.
 
@@ -149,11 +147,12 @@ releases their backing while existing snapshots stay valid.
 
 ## 12) Debt: memory paid for the limits, not for the store
 
-Device bitmap, release, extent and flush metadata are sized from the
-recorded volume geometry. The supervisor charges those tables to RAM at
-startup. The live record table, ID index, flush snapshot and supervisor
-state grow as records are used, with stable virtual addresses. Growing an
-existing volume remains open. [Geometry costs](measurements/store-limits.md) ·
+Device bitmap, release, extent and flush metadata are reserved for the
+device's largest volume and backed for the volume's, which doubles as it
+fills (store.md, "The device"): the supervisor charges them to RAM as the
+volume grows. The live record table, ID index, flush snapshot and
+supervisor state grow as records are used, with stable virtual addresses.
+[Geometry costs](measurements/store-limits.md) ·
 [Record-table growth](measurements/store-record-growth.md)
 
 Remaining work:

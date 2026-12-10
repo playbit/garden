@@ -74,11 +74,10 @@ fn cleared = {
 -- boxes that overlap: the eight pictures a frame has.
 fn eight k int, first int = {
   for q in 0..8 {
-    use std.scene
     let g = u32 (first + q * 3)
-    assert putin k scene.Node { id = g, kind = scene.Group, order = u32 q, x = f32 (10 + q * 8), y = 60, flags = scene.NODE_OPACITY, color = HALF }
-    assert putin k scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
-    assert putin k scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
+    assert putin k { id = g, kind = std.scene.Group, order = u32 q, x = f32 (10 + q * 8), y = 60, flags = std.scene.NODE_OPACITY, color = HALF }
+    assert putin k { id = g + 1, parent = g, kind = std.scene.Box, w = 4, h = 4, color = WHITE }
+    assert putin k { id = g + 2, parent = g, kind = std.scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
   }
 }
 
@@ -98,64 +97,64 @@ fn eight k int, first int = {
 -- the group's, at no fade.
 fn slivers = {
   use std.scene
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 3.3333333, y = 4, w = 0.00000024, h = 10, color = WHITE }
-  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 3.3333333, y = 6, w = 0.00000024, h = 10, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, x = 3.3333333, y = 4, w = 0.00000024, h = 10, color = WHITE }
+  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 3.3333333, y = 6, w = 0.00000024, h = 10, color = WHITE }
   placedat 1 40 2
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].pw == 1
   placedat 1 41 1.5
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[1].fade == 0.5 && frame.rows[2].fade == 0.5
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 1.6666666, y = 4, w = 0.00000012, h = 10, color = WHITE }
-  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 1.6666666, y = 6, w = 0.00000012, h = 10, color = WHITE }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, x = 1.6666666, y = 4, w = 0.00000012, h = 10, color = WHITE }
+  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 1.6666666, y = 6, w = 0.00000012, h = 10, color = WHITE }
   placedat 1 42 3
   assert frame.scopen == 0 && frame.targetbytes == 0
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 300, h = 300, color = WHITE }
-  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 300, h = 300, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, w = 300, h = 300, color = WHITE }
+  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 300, h = 300, color = WHITE }
   placed 1 43
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[1].fade == 1 && frame.rows[2].fade == 1
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 4, parent = 2, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 4, parent = 2, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
   placed 1 46
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[2].fade == 1 && frame.rows[3].fade == 1
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   placed 1 47
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].fade == 0.75
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 4, parent = 3, kind = scene.Box, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 5, parent = 3, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 6, parent = 1, kind = scene.Box, order = 1, x = 100, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 4, parent = 3, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 5, parent = 3, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 6, parent = 1, kind = scene.Box, order = 1, x = 100, w = 30, h = 30, color = WHITE }
   placed 1 48
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[3].fade == 1 && frame.rows[4].fade == 1 && frame.rows[5].fade == 0.5
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   placed 1 49
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[3].fade == 1 && frame.rows[5].fade == 1
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, x = 200, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 4, parent = 1, kind = scene.Box, order = 1, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 5, parent = 1, kind = scene.Box, order = 2, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Box, x = 200, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 4, parent = 1, kind = scene.Box, order = 1, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 5, parent = 1, kind = scene.Box, order = 2, x = 10, w = 30, h = 30, color = WHITE }
   placed 1 50
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].px == 0 && frame.scopes[0].pw == 40 && frame.scopes[0].ph == 30
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 3.3, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, x = 3.3, flags = scene.NODE_OPACITY, color = HALF }
   placedat 1 45 1.5
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].px == 4 && frame.scopes[0].pw == 61 && frame.scopes[0].py == 0 && frame.scopes[0].ph == 45
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 4, parent = 1, kind = scene.Surface, order = 2, x = 5, y = 5, w = 40, h = 40 }
-  assert putin 1 scene.Node { id = 5, parent = 4, kind = scene.Box, w = 40, h = 40, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 4, parent = 1, kind = scene.Surface, order = 2, x = 5, y = 5, w = 40, h = 40 }
+  assert putin 1 { id = 5, parent = 4, kind = scene.Box, w = 40, h = 40, color = WHITE }
   placed 1 44
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].end <= frame.above && frame.rows.len > frame.above
   for j in frame.above..frame.rows.len { assert frame.rows[j].fade == 0 }
@@ -168,33 +167,33 @@ fn slivers = {
 fn edges = {
   use std.scene std.scene.store
   for k in 1..5 { store.make k }
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_INPUT }
-  assert putin 1 scene.Node { id = 2, kind = scene.Group, x = 40, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_SCROLL, contenth = 300 }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 20, h = 300, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 2, kind = scene.Group, x = 40, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_SCROLL, contenth = 300 }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Box, w = 20, h = 300, color = WHITE }
   placed 1 1
   assert store.pick frame 0.5 0.5 (-1) < 0 && store.pick frame 10.5 10.5 (-1) == 0 && store.pick frame 40.5 0.5 0 < 0 && store.pick frame 50.5 10.5 0 == 1
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   for i in 0..64 {
-    assert putin 1 scene.Node { id = u32 (i + 2), parent = 1, kind = scene.Box, order = u32 i, x = f32 (i % 16 * 4), y = f32 (i / 16 * 4), w = 3, h = 3, color = WHITE }
+    assert putin 1 { id = u32 (i + 2), parent = 1, kind = scene.Box, order = u32 i, x = f32 (i % 16 * 4), y = f32 (i / 16 * 4), w = 3, h = 3, color = WHITE }
   }
   placed 1 2
   assert frame.scopen == 0 && frame.rows[1].fade == 0.5 && frame.rows[64].fade == 0.5
-  assert putin 1 scene.Node { id = 66, parent = 1, kind = scene.Box, order = 64, y = 40, w = 3, h = 3, color = WHITE }
+  assert putin 1 { id = 66, parent = 1, kind = scene.Box, order = 64, y = 40, w = 3, h = 3, color = WHITE }
   placed 1 3
   assert frame.scopen == 1 && frame.scopes[0].used && frame.rows[1].fade == 0
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 8, h = 8, color = WHITE }
-  assert putin 1 scene.Node { id = 4, kind = scene.Group, order = 1, x = 40, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 5, parent = 4, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 6, parent = 5, kind = scene.Box, w = 8, h = 8, color = WHITE }
-  assert putin 1 scene.Node { id = 7, parent = 5, kind = scene.Box, order = 1, x = 4, w = 8, h = 8, color = WHITE }
-  assert putin 1 scene.Node { id = 8, kind = scene.Group, order = 2, y = 100, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 9, parent = 8, kind = scene.Box, x = 60, w = 10, h = 10, color = WHITE, blur = 4 }
-  assert putin 1 scene.Node { id = 10, parent = 8, kind = scene.Box, order = 1, x = 60, w = 10, h = 10, color = WHITE }
-  assert putin 1 scene.Node { id = 11, kind = scene.Group, order = 3, x = 5000, w = 20, h = 20, radii = scene.round 4 }
+  assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Box, w = 8, h = 8, color = WHITE }
+  assert putin 1 { id = 4, kind = scene.Group, order = 1, x = 40, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 5, parent = 4, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 6, parent = 5, kind = scene.Box, w = 8, h = 8, color = WHITE }
+  assert putin 1 { id = 7, parent = 5, kind = scene.Box, order = 1, x = 4, w = 8, h = 8, color = WHITE }
+  assert putin 1 { id = 8, kind = scene.Group, order = 2, y = 100, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 9, parent = 8, kind = scene.Box, x = 60, w = 10, h = 10, color = WHITE, blur = 4 }
+  assert putin 1 { id = 10, parent = 8, kind = scene.Box, order = 1, x = 60, w = 10, h = 10, color = WHITE }
+  assert putin 1 { id = 11, kind = scene.Group, order = 3, x = 5000, w = 20, h = 20, radii = scene.round 4 }
   placed 1 4
   assert frame.rows[2].fade == 0.75 && frame.scopen == 2 && frame.scopes[0].used && frame.scopes[0].fade == 0.75 && frame.scopes[0].px == 40 && frame.scopes[0].pw == 12
   assert frame.scopes[1].used && frame.scopes[1].px == store.under (float (60 - std.paint.REACH * 4 - 1)) && frame.scopes[1].px < 56 && frame.grouprounds == 0
@@ -202,12 +201,12 @@ fn edges = {
   cleared ()
   slivers ()
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
-  assert putin 1 scene.Node { id = 2, kind = scene.Cell, order = 1, x = 100, w = 100, h = 100, radii = scene.round 20, cell = 13 }
+  assert putin 1 { id = 1, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
+  assert putin 1 { id = 2, kind = scene.Cell, order = 1, x = 100, w = 100, h = 100, radii = scene.round 20, cell = 13 }
   for i in 0..17 {
-    assert putin 2 scene.Node { id = u32 (i + 1), kind = scene.Group, order = u32 i, w = 10, h = 10, radii = scene.round 2 }
+    assert putin 2 { id = u32 (i + 1), kind = scene.Group, order = u32 i, w = 10, h = 10, radii = scene.round 2 }
   }
-  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 3 { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   store.mounts[2] = store.Mount { 1, 1 }
   store.mounts[3] = store.Mount { 1, 2 }
   placed 1 5
@@ -215,27 +214,27 @@ fn edges = {
   for i in 0..17 { let _ = store.delete 2 (u32 (i + 1)) }
   store.mounts[3] = store.Mount { }
   let _ = store.delete 1 2
-  assert putin 2 scene.Node { id = 100, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 1 }
-  assert putin 2 scene.Node { id = 101, parent = 100, kind = scene.Group, w = 100, h = 100, radii = scene.round 1, flags = scene.NODE_INPUT }
-  assert putin 2 scene.Node { id = 102, parent = 101, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 2 { id = 100, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 1 }
+  assert putin 2 { id = 101, parent = 100, kind = scene.Group, w = 100, h = 100, radii = scene.round 1, flags = scene.NODE_INPUT }
+  assert putin 2 { id = 102, parent = 101, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 6
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   eight 2 1
   placed 1 7
   assert frame.scopen == 8 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round / 256 == 1
   for id in 22..25 { let _ = store.delete 2 (u32 id) }
-  assert putin 2 scene.Node { id = 103, parent = 101, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 2 scene.Node { id = 104, parent = 103, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
-  assert putin 2 scene.Node { id = 105, parent = 103, kind = scene.Box, order = 1, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 2 { id = 103, parent = 101, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 2 { id = 104, parent = 103, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 2 { id = 105, parent = 103, kind = scene.Box, order = 1, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 70
   assert frame.scopen == 8 && frame.scopes[7].used && frame.scopes[7].outer.round / 256 == 1 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   assert frame.rows[frame.rows.len - 1].clip.round == store.SCENES + 2 && frame.rows[frame.rows.len - 4].clip.round == frame.scopes[7].outer.round
   let _ = store.delete 2 105
   let _ = store.delete 2 104
   let _ = store.delete 2 103
-  assert putin 2 scene.Node { id = 103, parent = 101, kind = scene.Group, order = 1, w = 100, h = 100, radii = scene.round 30 }
-  assert putin 2 scene.Node { id = 104, parent = 103, kind = scene.Group, w = 100, h = 100, radii = scene.round 1 }
-  assert putin 2 scene.Node { id = 105, parent = 104, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 2 { id = 103, parent = 101, kind = scene.Group, order = 1, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 2 { id = 104, parent = 103, kind = scene.Group, w = 100, h = 100, radii = scene.round 1 }
+  assert putin 2 { id = 105, parent = 104, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 71
   let inner = frame.rows.len - 1
   assert frame.scopen == 8 && frame.scopes[7].used && frame.scopes[7].forced && frame.rows[inner].clip.round == store.SCENES + 4 && frame.scopes[7].outer.round == store.SCENES + 1 + 256 && store.pick frame 7.5 7.5 (-1) == inner
@@ -243,62 +242,62 @@ fn edges = {
   placed 1 72
   assert frame.scopen == 2 && frame.scopes[1].used && frame.scopes[1].forced && frame.scopes[0].outer.round == store.SCENES + 1 + 256 && frame.scopes[1].outer.round == store.SCENES + 3 + (store.SCENES + 2) * 256 && store.pick frame 7.5 7.5 (-1) == 3 && store.pick frame 50.5 50.5 (-1) == frame.rows.len - 1
   cleared ()
-  assert putin 4 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
-  assert putin 4 scene.Node { id = 4, parent = 3, kind = scene.Box, w = 80, h = 80, flags = scene.NODE_INPUT }
+  assert putin 4 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
+  assert putin 4 { id = 4, parent = 3, kind = scene.Box, w = 80, h = 80, flags = scene.NODE_INPUT }
   placed 4 8
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.targetbytes == 0
   assert store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   cleared ()
-  assert putin 4 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
-  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 1, cell = 12 }
-  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 4 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 1, cell = 12 }
+  assert putin 3 { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   store.mounts[3] = store.Mount { 4, 3 }
   placed 4 9
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   cleared ()
   eight 4 50
-  assert putin 4 scene.Node { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
-  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 4 { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
+  assert putin 3 { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   store.mounts[3] = store.Mount { 4, 3 }
   placed 4 90
   assert frame.scopen == 8 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round % 256 == 1 && frame.rows[frame.rows.len - 1].clip.round / 256 > 7
   cleared ()
   eight 4 50
-  assert putin 4 scene.Node { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 4 scene.Node { id = 4, parent = 3, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
-  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 4 { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 3, parent = 2, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 { id = 4, parent = 3, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
+  assert putin 3 { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
   store.mounts[3] = store.Mount { 4, 4 }
   placed 4 10
   assert frame.scopen == 8 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round % 256 == 1
   print "scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, a picture whose group is itself inside two clips in it losing those two's corners, one that draws nothing had no picture and kept its own corners and those two's for the pointer, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's\n"
   cleared ()
   for i in 0..20 {
-    assert putin 1 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
+    assert putin 1 { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
   }
-  assert putin 1 scene.Node { id = 21, parent = 20, kind = scene.Cell, w = 100, h = 100, cell = 12 }
+  assert putin 1 { id = 21, parent = 20, kind = scene.Cell, w = 100, h = 100, cell = 12 }
   for i in 0..31 {
-    assert putin 2 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
+    assert putin 2 { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
   }
-  assert putin 2 scene.Node { id = 32, parent = 31, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  assert putin 2 { id = 32, parent = 31, kind = scene.Box, w = 10, h = 10, color = WHITE }
   store.mounts[2] = store.Mount { 1, 21 }
   placed 1 11
   let left = int ((1.0 - float frame.rows[frame.rows.len - 1].fade) * 1000000.0)
   assert frame.scopen == 0 && left > 37100 && left < 37300
   cleared ()
-  assert putin 4 scene.Node { id = 1, kind = scene.Group, x = 50, y = 50 }
-  assert putin 4 scene.Node { id = 2, kind = scene.Box, order = 1, x = 80, y = 80, w = 10, h = 10, color = WHITE }
+  assert putin 4 { id = 1, kind = scene.Group, x = 50, y = 50 }
+  assert putin 4 { id = 2, kind = scene.Box, order = 1, x = 80, y = 80, w = 10, h = 10, color = WHITE }
   placed 4 12
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
   placed 4 13
   assert frame.rows[1].x == 80 && frame.rows[1].y == 80
-  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 40, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
+  assert putin 4 { id = 2, parent = 1, kind = scene.Box, x = 40, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
   placed 4 14
   placed 4 44
   assert frame.rows[1].x > 84 && frame.rows[1].x < 86
@@ -315,11 +314,11 @@ fn edges = {
 -- to nothing while a spring has a size of it under zero.
 fn unclipped = {
   use std.scene std.scene.store
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 50 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 1, kind = scene.Group, x = 10, y = 10, w = 50 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 300
   assert frame.grouprounds == 0 && store.pick frame 15.5 15.5 (-1) == 1
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, curve = scene.Spring, duration = 300, bounce = 0.8 }
+  assert putin 1 { id = 1, kind = scene.Group, x = 10, y = 10, curve = scene.Spring, duration = 300, bounce = 0.8 }
   var under = 0
   for t in 301..380 {
     placed 1 t
@@ -328,16 +327,16 @@ fn unclipped = {
   }
   assert under > 10
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, h = 50 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 1, kind = scene.Group, x = 10, y = 10, h = 50 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 381
   assert frame.grouprounds == 0 && store.pick frame 15.5 15.5 (-1) == 1
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 50, h = 40, radii = scene.round 8 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 1, kind = scene.Group, x = 10, y = 10, w = 50, h = 40, radii = scene.round 8 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 382
   assert frame.grouprounds == 1 && store.pick frame 15.5 15.5 (-1) == 1
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 1, h = 40, radii = scene.round 8, curve = scene.Spring, duration = 300, bounce = 0.8 }
+  assert putin 1 { id = 1, kind = scene.Group, x = 10, y = 10, w = 1, h = 40, radii = scene.round 8, curve = scene.Spring, duration = 300, bounce = 0.8 }
   var cut = 0
   for t in 383..462 {
     placed 1 t
@@ -368,13 +367,13 @@ fn unclipped = {
 -- with a picture in it, and the one after that.
 fn spared = {
   use std.scene std.scene.store
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
-  assert putin 1 scene.Node { id = 4, parent = 3, kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
-  assert putin 1 scene.Node { id = 7, parent = 2, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 8, parent = 7, kind = scene.Box, w = 30, h = 30, color = WHITE }
-  assert putin 1 scene.Node { id = 9, parent = 7, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
+  assert putin 1 { id = 4, parent = 3, kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 7, parent = 2, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 8, parent = 7, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 9, parent = 7, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
   placed 1 470
   assert frame.scopen == 2 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.scopes[1].used && frame.scopes[1].fade == 0.5 && frame.targetbytes == 32768
   assert store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
@@ -383,8 +382,8 @@ fn spared = {
   placed 1 471
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.targetbytes == 0
   assert store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 6, parent = 2, kind = scene.Box, order = 1, x = 20, y = 20, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 6, parent = 2, kind = scene.Box, order = 1, x = 20, y = 20, w = 30, h = 30, color = WHITE }
   placed 1 472
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.rows[frame.rows.len - 1].fade == 0.5
   cleared ()
@@ -392,33 +391,33 @@ fn spared = {
   placed 1 473
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.rows[4].fade == 1
   assert store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 6, parent = 2, kind = scene.Box, order = 1, x = 20, y = 20, w = 30, h = 30, color = WHITE }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 6, parent = 2, kind = scene.Box, order = 1, x = 20, y = 20, w = 30, h = 30, color = WHITE }
   placed 1 475
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.rows[frame.rows.len - 1].fade == 0.5
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
-  assert putin 1 scene.Node { id = 5, parent = 3, kind = scene.Group, w = 80, h = 80, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 6, parent = 5, kind = scene.Group, w = 80, h = 80, radii = scene.round 2, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
-  assert putin 1 scene.Node { id = 4, parent = 6, kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 5, parent = 3, kind = scene.Group, w = 80, h = 80, radii = scene.round 2 }
+  assert putin 1 { id = 6, parent = 5, kind = scene.Group, w = 80, h = 80, radii = scene.round 2, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
+  assert putin 1 { id = 4, parent = 6, kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
   placed 1 476
   assert frame.scopen == 2 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && !frame.scopes[1].used && frame.scopes[1].forced && frame.targetbytes == 0
   assert store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   cleared ()
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 7, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 3, parent = 7, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 scene.Node { id = 5, parent = 3, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 4, parent = 5, kind = scene.Box, x = 50, y = 30, w = 20, h = 20, color = WHITE }
-  assert putin 1 scene.Node { id = 8, parent = 7, kind = scene.Box, order = 1, x = 65, y = 40, w = 30, h = 20, color = WHITE }
+  assert putin 1 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 7, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 3, parent = 7, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 { id = 5, parent = 3, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 4, parent = 5, kind = scene.Box, x = 50, y = 30, w = 20, h = 20, color = WHITE }
+  assert putin 1 { id = 8, parent = 7, kind = scene.Box, order = 1, x = 65, y = 40, w = 30, h = 20, color = WHITE }
   placed 1 477
   assert frame.scopen == 1 && !frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.rows[frame.rows.len - 1].fade == 0.5 && frame.targetbytes == 0
-  assert putin 1 scene.Node { id = 6, parent = 3, kind = scene.Box, order = 1, y = 30, w = 20, h = 20, color = WHITE }
-  assert putin 1 scene.Node { id = 9, parent = 3, kind = scene.Group, order = 2, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 10, parent = 9, kind = scene.Box, x = 30, y = 30, w = 20, h = 20, color = WHITE }
+  assert putin 1 { id = 6, parent = 3, kind = scene.Box, order = 1, y = 30, w = 20, h = 20, color = WHITE }
+  assert putin 1 { id = 9, parent = 3, kind = scene.Group, order = 2, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 10, parent = 9, kind = scene.Box, x = 30, y = 30, w = 20, h = 20, color = WHITE }
   placed 1 478
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 0.75 && frame.scopes[0].px == 10 && frame.scopes[0].pw == 20 && frame.targetbytes == 32768
   cleared ()
@@ -449,21 +448,21 @@ fn spared = {
 -- box is not drawn. The deep CELL node's scope, in which nothing
 -- shows then, stays as well.
 fn crowded = {
-  use std.scene std.scene.store
+  use std.scene.store std.scene
   let nearly = u64 0x3B80000000000000
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
+  assert putin 1 { id = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
   for q in 0..8 {
     let g = u32 (90 + q * 3)
-    assert putin 1 scene.Node { id = g, parent = 2, kind = scene.Group, order = u32 q, x = f32 (10 + q * 8), y = 60, flags = scene.NODE_OPACITY, color = HALF }
-    assert putin 1 scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
-    assert putin 1 scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
+    assert putin 1 { id = g, parent = 2, kind = scene.Group, order = u32 q, x = f32 (10 + q * 8), y = 60, flags = scene.NODE_OPACITY, color = HALF }
+    assert putin 1 { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
+    assert putin 1 { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
   }
   for q in 0..14 {
-    assert putin 1 scene.Node { id = u32 (60 + q), parent = 2, kind = scene.Group, order = u32 (10 + q), x = f32 (q * 12), y = 200, w = 10, h = 10, radii = scene.round 3 }
+    assert putin 1 { id = u32 (60 + q), parent = 2, kind = scene.Group, order = u32 (10 + q), x = f32 (q * 12), y = 200, w = 10, h = 10, radii = scene.round 3 }
   }
   for c in 0..5 {
-    assert putin 1 scene.Node { id = u32 (80 + c), parent = 2, kind = scene.Cell, order = u32 (30 + c), x = f32 (c * 25), y = 250, w = 20, h = 20, radii = scene.round 5, cell = u32 (20 + c) }
+    assert putin 1 { id = u32 (80 + c), parent = 2, kind = scene.Cell, order = u32 (30 + c), x = f32 (c * 25), y = 250, w = 20, h = 20, radii = scene.round 5, cell = u32 (20 + c) }
   }
   store.mounts[0] = store.Mount { 1, 80 }
   store.mounts[3] = store.Mount { 1, 81 }
@@ -471,15 +470,15 @@ fn crowded = {
   store.mounts[5] = store.Mount { 1, 83 }
   store.mounts[6] = store.Mount { 1, 84 }
   for i in 2..31 {
-    assert putin 1 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, order = 40, flags = scene.NODE_OPACITY, color = nearly }
+    assert putin 1 { id = u32 (i + 1), parent = u32 i, kind = scene.Group, order = 40, flags = scene.NODE_OPACITY, color = nearly }
   }
-  assert putin 1 scene.Node { id = 32, parent = 31, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
+  assert putin 1 { id = 32, parent = 31, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
   for i in 0..30 {
-    assert putin 2 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = nearly }
+    assert putin 2 { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = nearly }
   }
-  assert putin 2 scene.Node { id = 31, parent = 30, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 2 scene.Node { id = 33, parent = 31, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE }
-  assert putin 2 scene.Node { id = 32, parent = 31, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = nearly }
+  assert putin 2 { id = 31, parent = 30, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 2 { id = 33, parent = 31, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE }
+  assert putin 2 { id = 32, parent = 31, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = nearly }
   store.mounts[2] = store.Mount { 1, 32 }
   placed 1 600
   var stay = 0
@@ -506,12 +505,12 @@ fn crowded = {
 -- other when outside, else in it. Under both a box that takes input.
 fn rounded outside bool = {
   use std.scene
-  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
-  if outside then assert putin 1 scene.Node { id = 5, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 3, parent = (if outside then 5 else 2), kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
-  if !outside then assert putin 1 scene.Node { id = 5, parent = 3, kind = scene.Group, flags = scene.NODE_OPACITY }
-  assert putin 1 scene.Node { id = 4, parent = (if outside then 3 else 5), kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 1 { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  if outside then assert putin 1 { id = 5, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 3, parent = (if outside then 5 else 2), kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_INPUT }
+  if !outside then assert putin 1 { id = 5, parent = 3, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 { id = 4, parent = (if outside then 3 else 5), kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
 }
 
 -- In scene k a group at a half over two groups at a half that do not
@@ -520,15 +519,15 @@ fn rounded outside bool = {
 -- that overlap, the picture after it.
 fn nested k int = {
   use std.scene
-  assert putin k scene.Node { id = 1, kind = scene.Group, x = 4, y = 4, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin k scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin k scene.Node { id = 3, parent = 2, kind = scene.Box, w = 20, h = 20, color = WHITE }
-  assert putin k scene.Node { id = 4, parent = 2, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin k scene.Node { id = 5, parent = 4, kind = scene.Box, w = 10, h = 10, color = WHITE }
-  assert putin k scene.Node { id = 6, parent = 4, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
-  assert putin k scene.Node { id = 7, parent = 1, kind = scene.Group, order = 1, x = 50, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin k scene.Node { id = 8, parent = 7, kind = scene.Box, w = 10, h = 10, color = WHITE }
-  assert putin k scene.Node { id = 9, parent = 7, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
+  assert putin k { id = 1, kind = scene.Group, x = 4, y = 4, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k { id = 3, parent = 2, kind = scene.Box, w = 20, h = 20, color = WHITE }
+  assert putin k { id = 4, parent = 2, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k { id = 5, parent = 4, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  assert putin k { id = 6, parent = 4, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
+  assert putin k { id = 7, parent = 1, kind = scene.Group, order = 1, x = 50, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k { id = 8, parent = 7, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  assert putin k { id = 9, parent = 7, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
 }
 
 -- The scene placed and drawn as frame id at the display's tick and at
@@ -570,19 +569,19 @@ fn tiled pictures int, deep bool, own bool = {
   use std.scene std.scene.store
   cleared ()
   for id in 1..30 { let _ = store.delete 0 (u32 id) }
-  assert put scene.Node { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-  assert put scene.Node { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-  if deep then assert put scene.Node { id = 3, parent = 2, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-  assert put scene.Node { id = 4, parent = (if deep then 3 else 2), kind = scene.Cell, x = 10, y = 4, w = 100, h = 56, radii = scene.round 20, cell = 12 }
+  assert put { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+  assert put { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+  if deep then assert put { id = 3, parent = 2, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+  assert put { id = 4, parent = (if deep then 3 else 2), kind = scene.Cell, x = 10, y = 4, w = 100, h = 56, radii = scene.round 20, cell = 12 }
   store.mounts[2] = store.Mount { 0, 4 }
-  if own then assert putin 2 scene.Node { id = 1, kind = scene.Group, w = 50, h = 40, radii = scene.round 12, flags = scene.NODE_OPACITY, color = HALF } else assert putin 2 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 2 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 40, h = 40, color = WHITE }
-  assert putin 2 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 40, h = 40, color = WHITE }
+  if own then assert putin 2 { id = 1, kind = scene.Group, w = 50, h = 40, radii = scene.round 12, flags = scene.NODE_OPACITY, color = HALF } else assert putin 2 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 2 { id = 2, parent = 1, kind = scene.Box, w = 40, h = 40, color = WHITE }
+  assert putin 2 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 40, h = 40, color = WHITE }
   for q in 0..pictures - 1 {
     let g = u32 (10 + q * 3)
-    assert putin 2 scene.Node { id = g, kind = scene.Group, order = u32 (q + 1), x = f32 (40 + q * 8), y = 48, flags = scene.NODE_OPACITY, color = HALF }
-    assert putin 2 scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
-    assert putin 2 scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
+    assert putin 2 { id = g, kind = scene.Group, order = u32 (q + 1), x = f32 (40 + q * 8), y = 48, flags = scene.NODE_OPACITY, color = HALF }
+    assert putin 2 { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
+    assert putin 2 { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
   }
 }
 
@@ -617,82 +616,80 @@ fn before step int = {
   use std.scene std.scene.store
   match step {
     0 => {
-      assert put scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = HALF | RED }
-      assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 16, y = 16, w = 24, h = 24, color = HALF | BLUE }
-      assert put scene.Node { id = 4, kind = scene.Group, x = 64, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 5, parent = 4, kind = scene.Box, x = 4, y = 4, w = 10, h = 10, color = OPAQUE | RED }
-      assert put scene.Node { id = 6, parent = 4, kind = scene.Box, x = 20, y = 4, w = 10, h = 10, color = OPAQUE | BLUE }
+      assert put { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = HALF | RED }
+      assert put { id = 3, parent = 1, kind = scene.Box, order = 1, x = 16, y = 16, w = 24, h = 24, color = HALF | BLUE }
+      assert put { id = 4, kind = scene.Group, x = 64, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 5, parent = 4, kind = scene.Box, x = 4, y = 4, w = 10, h = 10, color = OPAQUE | RED }
+      assert put { id = 6, parent = 4, kind = scene.Box, x = 20, y = 4, w = 10, h = 10, color = OPAQUE | BLUE }
     }
     1 => {
-      assert put scene.Node { id = 7, kind = scene.Group, y = 40, w = 20, h = 20, radii = scene.round 1000 }
-      assert put scene.Node { id = 8, parent = 7, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
-      assert put scene.Node { id = 9, kind = scene.Group, x = 32, y = 40, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 10, parent = 9, kind = scene.Group, y = 4, w = 12, h = 12, radii = scene.round 3 }
-      assert put scene.Node { id = 11, parent = 10, kind = scene.Box, w = 12, h = 12, color = WHITE, flags = scene.NODE_INPUT }
-      assert put scene.Node { id = 12, kind = scene.Group, x = 64, y = 40, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 13, parent = 12, kind = scene.Group, w = 20, h = 20, radii = scene.round 9 }
-      assert put scene.Node { id = 14, parent = 13, kind = scene.Group, y = 4, w = 12, h = 12, radii = scene.round 3 }
-      assert put scene.Node { id = 15, parent = 14, kind = scene.Box, w = 12, h = 12, color = WHITE, flags = scene.NODE_INPUT }
+      assert put { id = 7, kind = scene.Group, y = 40, w = 20, h = 20, radii = scene.round 1000 }
+      assert put { id = 8, parent = 7, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+      assert put { id = 9, kind = scene.Group, x = 32, y = 40, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 10, parent = 9, kind = scene.Group, y = 4, w = 12, h = 12, radii = scene.round 3 }
+      assert put { id = 11, parent = 10, kind = scene.Box, w = 12, h = 12, color = WHITE, flags = scene.NODE_INPUT }
+      assert put { id = 12, kind = scene.Group, x = 64, y = 40, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 13, parent = 12, kind = scene.Group, w = 20, h = 20, radii = scene.round 9 }
+      assert put { id = 14, parent = 13, kind = scene.Group, y = 4, w = 12, h = 12, radii = scene.round 3 }
+      assert put { id = 15, parent = 14, kind = scene.Box, w = 12, h = 12, color = WHITE, flags = scene.NODE_INPUT }
     }
     2 => {
       for id in 1..16 { let _ = store.delete 0 (u32 id) }
-      assert put scene.Node { id = 2, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = HALF | RED }
+      assert put { id = 2, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = HALF | RED }
     }
     3 => {
       let _ = store.delete 0 2
-      assert put scene.Node { id = 1, kind = scene.Group, x = 10, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 12, h = 12, color = HALF | RED }
-      assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, y = 10, w = 12, h = 12, color = HALF | BLUE }
+      assert put { id = 1, kind = scene.Group, x = 10, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 12, h = 12, color = HALF | RED }
+      assert put { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, y = 10, w = 12, h = 12, color = HALF | BLUE }
     }
     4 => {
       for id in 1..4 { let _ = store.delete 0 (u32 id) }
-      assert put scene.Node { id = 1, kind = scene.Group, x = 8.5, y = 8.5, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 3, parent = 2, kind = scene.Box, w = 20, h = 20, color = WHITE }
-      assert put scene.Node { id = 4, parent = 2, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
-      assert put scene.Node { id = 5, kind = scene.Group, x = 48.5, y = 8.5, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 6, parent = 5, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
-      assert put scene.Node { id = 7, kind = scene.Group, x = 8.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 8, parent = 7, kind = scene.Group, w = 20, h = 20, radii = scene.round 6, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 9, parent = 8, kind = scene.Box, w = 20, h = 20, color = WHITE }
-      assert put scene.Node { id = 10, parent = 8, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
-      assert put scene.Node { id = 11, kind = scene.Group, x = 48.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
-      assert put scene.Node { id = 12, parent = 11, kind = scene.Group, w = 20, h = 20, radii = scene.round 6 }
-      assert put scene.Node { id = 13, parent = 12, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
+      assert put { id = 1, kind = scene.Group, x = 8.5, y = 8.5, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 3, parent = 2, kind = scene.Box, w = 20, h = 20, color = WHITE }
+      assert put { id = 4, parent = 2, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
+      assert put { id = 5, kind = scene.Group, x = 48.5, y = 8.5, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 6, parent = 5, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
+      assert put { id = 7, kind = scene.Group, x = 8.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 8, parent = 7, kind = scene.Group, w = 20, h = 20, radii = scene.round 6, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 9, parent = 8, kind = scene.Box, w = 20, h = 20, color = WHITE }
+      assert put { id = 10, parent = 8, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
+      assert put { id = 11, kind = scene.Group, x = 48.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
+      assert put { id = 12, parent = 11, kind = scene.Group, w = 20, h = 20, radii = scene.round 6 }
+      assert put { id = 13, parent = 12, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
     }
     5 => {
       for id in 1..14 { let _ = store.delete 0 (u32 id) }
-      assert put scene.Node { id = 1, kind = scene.Group }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = OPAQUE | RED }
-      assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 16, y = 16, w = 24, h = 24, color = OPAQUE | BLUE }
+      assert put { id = 1, kind = scene.Group }
+      assert put { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = OPAQUE | RED }
+      assert put { id = 3, parent = 1, kind = scene.Box, order = 1, x = 16, y = 16, w = 24, h = 24, color = OPAQUE | BLUE }
     }
     6 => {
-      assert put scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF, curve = scene.Linear, duration = 1000 }
+      assert put { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF, curve = scene.Linear, duration = 1000 }
       store.advance 0 101
     }
     8 => {
-      assert put scene.Node { id = 1, kind = scene.Group, curve = scene.Linear, duration = 1000 }
+      assert put { id = 1, kind = scene.Group, curve = scene.Linear, duration = 1000 }
       store.advance 0 163
     }
-    10 => {
-      assert put scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-    }
+    10 => { assert put { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF } }
     11 => {
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 90, h = 24, color = OPAQUE | RED }
+      assert put { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 90, h = 24, color = OPAQUE | RED }
     }
     12 => {
-      assert put scene.Node { id = 4, parent = 1, kind = scene.Group, order = 2, x = 50, y = 30, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 5, parent = 4, kind = scene.Box, w = 12, h = 12, color = WHITE }
-      assert put scene.Node { id = 6, parent = 4, kind = scene.Box, order = 1, x = 8, y = 8, w = 12, h = 12, color = WHITE }
+      assert put { id = 4, parent = 1, kind = scene.Group, order = 2, x = 50, y = 30, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 5, parent = 4, kind = scene.Box, w = 12, h = 12, color = WHITE }
+      assert put { id = 6, parent = 4, kind = scene.Box, order = 1, x = 8, y = 8, w = 12, h = 12, color = WHITE }
     }
     13 => {
       for id in 1..7 { let _ = store.delete 0 (u32 id) }
       for q in 0..9 {
         let g = u32 (q * 3 + 1)
-        assert put scene.Node { id = g, kind = scene.Group, order = u32 q, x = f32 (2 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
-        assert put scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = OPAQUE | RED }
-        assert put scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, y = 2, w = 6, h = 6, color = OPAQUE | RED }
+        assert put { id = g, kind = scene.Group, order = u32 q, x = f32 (2 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
+        assert put { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = OPAQUE | RED }
+        assert put { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, y = 2, w = 6, h = 6, color = OPAQUE | RED }
       }
     }
     14 => {
@@ -705,11 +702,11 @@ fn before step int = {
         let one = encode scene.Placement { u32 glyph, i32 (i * 2 * 64), i32 (32 * 64) }
         for b in one { push places b }
       }
-      assert put scene.Node { id = 1, kind = scene.Group, x = 40, y = 20, flags = scene.NODE_OPACITY, color = HALF }
-      assert store.put 0 scene.Node { id = 2, parent = 1, kind = scene.GlyphRun, w = 60, h = 40, color = WHITE, em = 32, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname, textsize = u32 places.len } places[0..places.len] 0 scene.NoReason == scene.NoReason
+      assert put { id = 1, kind = scene.Group, x = 40, y = 20, flags = scene.NODE_OPACITY, color = HALF }
+      assert store.put 0 { id = 2, parent = 1, kind = scene.GlyphRun, w = 60, h = 40, color = WHITE, em = 32, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname, textsize = u32 places.len } places[0..places.len] 0 scene.NoReason == scene.NoReason
     }
     15 => {
-      assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 56, y = 36, w = 4, h = 4, color = WHITE }
+      assert put { id = 3, parent = 1, kind = scene.Box, order = 1, x = 56, y = 36, w = 4, h = 4, color = WHITE }
     }
     16 => {
       for id in 1..4 { let _ = store.delete 0 (u32 id) }
@@ -718,31 +715,31 @@ fn before step int = {
     _ => if step >= 17 && step < 23 then tiled (7 + (step - 17) % 2) (step == 19 || step == 20) (step >= 21) else if step == 23 then {
       cleared ()
       for id in 1..30 { let _ = store.delete 0 (u32 id) }
-      assert put scene.Node { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-      assert put scene.Node { id = 3, parent = 2, kind = scene.Group, x = 4, y = 4, w = 30, h = 30, radii = scene.round 10, flags = scene.NODE_OPACITY }
-      assert put scene.Node { id = 4, parent = 3, kind = scene.Box, w = 30, h = 30, color = WHITE }
-      assert put scene.Node { id = 5, parent = 2, kind = scene.Group, order = 1, x = 40, y = 4, flags = scene.NODE_OPACITY, color = HALF }
-      assert put scene.Node { id = 6, parent = 5, kind = scene.Box, w = 20, h = 20, color = WHITE }
-      assert put scene.Node { id = 7, parent = 5, kind = scene.Box, order = 1, x = 10, w = 20, h = 20, color = WHITE }
-      assert put scene.Node { id = 8, parent = 2, kind = scene.Group, order = 2, x = 80, y = 4, w = 30, h = 30, radii = scene.round 10 }
-      assert put scene.Node { id = 9, parent = 8, kind = scene.Box, w = 30, h = 30, color = OPAQUE | RED }
-      assert put scene.Node { id = 12, parent = 8, kind = scene.Group, order = 1, w = 30, h = 30, radii = scene.round 2 }
-      assert put scene.Node { id = 10, parent = 12, kind = scene.Group, w = 30, h = 30, radii = scene.round 4, flags = scene.NODE_OPACITY }
-      assert put scene.Node { id = 11, parent = 10, kind = scene.Box, w = 30, h = 30, color = OPAQUE | BLUE }
+      assert put { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+      assert put { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+      assert put { id = 3, parent = 2, kind = scene.Group, x = 4, y = 4, w = 30, h = 30, radii = scene.round 10, flags = scene.NODE_OPACITY }
+      assert put { id = 4, parent = 3, kind = scene.Box, w = 30, h = 30, color = WHITE }
+      assert put { id = 5, parent = 2, kind = scene.Group, order = 1, x = 40, y = 4, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 6, parent = 5, kind = scene.Box, w = 20, h = 20, color = WHITE }
+      assert put { id = 7, parent = 5, kind = scene.Box, order = 1, x = 10, w = 20, h = 20, color = WHITE }
+      assert put { id = 8, parent = 2, kind = scene.Group, order = 2, x = 80, y = 4, w = 30, h = 30, radii = scene.round 10 }
+      assert put { id = 9, parent = 8, kind = scene.Box, w = 30, h = 30, color = OPAQUE | RED }
+      assert put { id = 12, parent = 8, kind = scene.Group, order = 1, w = 30, h = 30, radii = scene.round 2 }
+      assert put { id = 10, parent = 12, kind = scene.Group, w = 30, h = 30, radii = scene.round 4, flags = scene.NODE_OPACITY }
+      assert put { id = 11, parent = 10, kind = scene.Box, w = 30, h = 30, color = OPAQUE | BLUE }
     } else if step == 24 then {
       cleared ()
       for id in 1..30 { let _ = store.delete 0 (u32 id) }
-      assert put scene.Node { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
-      assert put scene.Node { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+      assert put { id = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
+      assert put { id = 2, parent = 1, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
       for q in 0..8 {
         let g = u32 (3 + q * 3)
-        assert put scene.Node { id = g, parent = 2, kind = scene.Group, order = u32 q, x = f32 (4 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
-        assert put scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = WHITE }
-        assert put scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 3, w = 6, h = 6, color = WHITE }
+        assert put { id = g, parent = 2, kind = scene.Group, order = u32 q, x = f32 (4 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
+        assert put { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = WHITE }
+        assert put { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 3, w = 6, h = 6, color = WHITE }
       }
-      assert put scene.Node { id = 27, parent = 2, kind = scene.Group, order = 8, x = 4, y = 30, w = 30, h = 30, radii = scene.round 10, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
-      assert put scene.Node { id = 28, parent = 27, kind = scene.Box, w = 30, h = 30, color = WHITE, flags = scene.NODE_INPUT }
+      assert put { id = 27, parent = 2, kind = scene.Group, order = 8, x = 4, y = 30, w = 30, h = 30, radii = scene.round 10, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
+      assert put { id = 28, parent = 27, kind = scene.Box, w = 30, h = 30, color = WHITE, flags = scene.NODE_INPUT }
     }
   }
 }
@@ -769,11 +766,11 @@ fn after step int = {
     }
     2 => {
       assert frame.scopen == 0 && store.targets[0].w == 0 && store.targets[1].w == 0 && pixel 8 8 == 0x3800000000003800
-      assert !put scene.Node { id = 3, kind = scene.Box, w = 4, h = 4, flags = scene.NODE_OPACITY, color = HALF }
-      assert !put scene.Node { id = 3, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF | RED }
-      assert !put scene.Node { id = 3, kind = scene.Group, color = HALF }
-      assert !put scene.Node { id = 3, kind = scene.Text, radii = scene.round 2 }
-      assert !put scene.Node { id = 3, kind = scene.Group, w = 20, radii = scene.round 2 } && !put scene.Node { id = 3, kind = scene.Group, radii = scene.round 2 }
+      assert !put { id = 3, kind = scene.Box, w = 4, h = 4, flags = scene.NODE_OPACITY, color = HALF }
+      assert !put { id = 3, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF | RED }
+      assert !put { id = 3, kind = scene.Group, color = HALF }
+      assert !put { id = 3, kind = scene.Text, radii = scene.round 2 }
+      assert !put { id = 3, kind = scene.Group, w = 20, radii = scene.round 2 } && !put { id = 3, kind = scene.Group, radii = scene.round 2 }
       print "scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused\n"
     }
     3 => {

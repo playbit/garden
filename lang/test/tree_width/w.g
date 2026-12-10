@@ -29,4 +29,4 @@ type Wide = enum Small | Big alpha int, beta int, gamma int, delta int
 fn pick item Item, limit int -> int = if item.weight > limit then item.id else 0
 
 -- A construction among a call's arguments, not the last.
-fn first -> int = pick Item { id = 1, weight = 2000 } 100
+fn first -> int = pick { id = 12345, weight = 2000000 } 100

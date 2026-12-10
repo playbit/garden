@@ -12,7 +12,7 @@ fn view w int = {
   use std.ui
   coord = std.text.variation.coord weight
   data.wantthreads ()
-  ui.box ui.Box { w = w, h = ui.FILL, color = look.CHROME } {
+  ui.box { w = w, h = ui.FILL, color = look.CHROME } {
     ui.key 2
     conversation (w - 32)
     ui.key 3
@@ -38,7 +38,7 @@ fn conversation room int = {
   use std.ui
   let t = current
   if data.threads[t].state == data.Branch then {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 } {
+    ui.box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 } {
       var line = buffer 64 byte
       data.add (ref line) data.threads[t].name
       data.add (ref line) " has no conversation of its own."
@@ -48,7 +48,7 @@ fn conversation room int = {
     return
   }
   let wide = room * 8 / 9
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
+  ui.box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
     var answered = -1
     for m in 0..data.messages.len {
       let who = data.messages[m].who
@@ -369,7 +369,7 @@ fn lit s str, room int = std.ui.shimmer { noted s look.ONCHROME room }
 
 fn noted s str, color u64, room int = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, across = ui.Center } {
+  ui.box { w = ui.FILL, across = ui.Center } {
     ui.latin.paragraph s color room (ui.latin.medium ())
   }
 }
@@ -378,9 +378,9 @@ fn noted s str, color u64, room int = {
 -- now.
 fn card m int, wide int = {
   use std.ui
-  ui.box ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND } {
+  ui.box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND } {
     ui.para (data.text m) look.ONCHROME
-    ui.box ui.Box { row = true, gap = look.GAP } {
+    ui.box { row = true, gap = look.GAP } {
       if look.darkbutton 1 "Reload" true then {
         data.answer m true
         ui.again ()
@@ -396,8 +396,7 @@ fn card m int, wide int = {
 -- Over the composer, why the last message was not kept, when it was
 -- not: the store is full. The draft stays in the field.
 fn refused = if data.refusal.len > 0 then {
-  use std.ui
-  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.refusal look.ONCHROME }
+  std.ui.box { w = std.ui.FILL, padx = 16, pady = 8 } { std.ui.para data.refusal look.ONCHROME }
 }
 
 -- ---- The composer ----
@@ -422,15 +421,15 @@ fn composer = {
   use std.ui
   if data.concluded current then {
     if ui.focus != 0 && !signin.dialog && sharing.phase == sharing.Closed then ui.letgo ()
-    ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } {
+    ui.box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }
-    ui.rect ui.Box { h = 12 }
+    ui.rect { h = 12 }
     return
   }
-  ui.box ui.Box { w = ui.FILL, padx = 16 } {
-    ui.box ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND } {
-      ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center } {
+  ui.box { w = ui.FILL, padx = 16 } {
+    ui.box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND } {
+      ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center } {
         ui.text (look.num "Weight " weight) look.BLACK
         if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
           weight = weight - 100
@@ -442,7 +441,7 @@ fn composer = {
         }
       }
       if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-      let submit = ui.latin.field 1 (ref draft) drafttext ui.Box { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { what gesture text =>
+      let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { what gesture text =>
         if what == ui.edit.PASTE then clip.draftpaste gesture
         what != ui.edit.PASTE && clip.publish text
       }
@@ -473,7 +472,7 @@ fn composer = {
       }
     }
   }
-  ui.rect ui.Box { h = 12 }
+  ui.rect { h = 12 }
 }
 
 -- What is selected, on dark grey: the node's icon and path, or the
@@ -481,7 +480,7 @@ fn composer = {
 -- right end takes it off the composer.
 fn chip = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
+  ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
     var name = buffer 64 byte
     if selected == PageNode then {
       let e = path[depth - 1]
@@ -497,7 +496,7 @@ fn chip = {
       }
     }
     ui.cut name look.ONCHROME ui.Start
-    ui.press 1 ui.Box { w = look.ICON, h = look.ICON } { p =>
+    ui.press 1 { w = look.ICON, h = look.ICON } { p =>
       if p.clicked then {
         nochip = true
         ui.again ()

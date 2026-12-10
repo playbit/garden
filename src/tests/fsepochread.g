@@ -35,7 +35,7 @@ fn main = {
   assert report.status == fs.Ok && report.info.file == 2
   let original = fs.lookup s 2
   assert original.status == fs.Ok && fs.same report.info.revision original.info.revision
-  let got = fs.call s fs.Request { op = fs.GET, file = original.file, count = 32 }
+  let got = fs.call s { op = fs.GET, file = original.file, count = 32 }
   assert got.status == fs.Ok
   let text = got.data[0..got.count]
   for i in 0..4 {

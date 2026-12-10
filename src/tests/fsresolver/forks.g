@@ -29,7 +29,7 @@ fn branch samepublication bool, second bool -> Branch = {
   let mask = u64 1 << u64 slot
   let child = edit mask (if second then u64 21 else u64 20) "Editor"
   let fields = resolver.Fields { body = resolver.Value { child.stamp, epochs.descriptor body } }
-  b.inputs[1] = record child resolver.Fact { op = resolver.Change, id = b.file, fields = fields } body b.keys
+  b.inputs[1] = record child { op = resolver.Change, id = b.file, fields = fields } body b.keys
   push b.keys (epochs.key (slot + 1) body)
   let grand = edit (mask | mask << 1) (if second then u64 31 else u64 30) "Linker"
   var alias = birth grand b.alias 1 link ""

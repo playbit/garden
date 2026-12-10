@@ -177,8 +177,8 @@ fn rules s ref std.fs.Session, root std.fs.Result = {
     missing s "a/child/below"
   }
   fsnamespace.release s iterator.file
-  assert (fs.close s newfile.file fs.DISCARD fs.RequestId { }).status == fs.Ok
-  assert (fs.close s writer.file fs.DISCARD fs.RequestId { }).status == fs.Ok
+  assert (fs.close s newfile.file fs.DISCARD ({ })).status == fs.Ok
+  assert (fs.close s writer.file fs.DISCARD ({ })).status == fs.Ok
   let won = fs.move s source root "b" 0 (fsclient.id 16)
   assert won.status == fs.Ok && samebody won.info a
   check s "b" won.info "source"
