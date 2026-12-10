@@ -439,7 +439,11 @@ static int resume(struct vm* vm) {
     return 1;
 }
 
-void vm_run(struct vm* vm, struct vm_exit* exit) {
+/* until is a reading of sv_now_ns, 0 for none: the task is then stopped
+ * there as a kick stops it, by this thread, and not resumed at all past
+ * it. ppoll's timeout is relative, and the kernel writes what is left of
+ * it back for the retry after a signal (ppoll(2), NOTES). */
+void vm_run(struct vm* vm, struct vm_exit* exit, uint64_t until) {
     *exit = (struct vm_exit){ .kind = VM_EXIT_FAILED };
     if (vm->reaped) {
         return;
@@ -450,6 +454,18 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     if (__atomic_load_n(&vm->kicked, __ATOMIC_ACQUIRE)) {
         exit->kind = VM_EXIT_INTR;
         return;
+    }
+    struct linux_timespec  left;
+    struct linux_timespec* timeout = NULL;
+    if (until != 0) {
+        uint64_t now = sv_now_ns();
+        if (now >= until) {
+            exit->kind = VM_EXIT_INTR;
+            return;
+        }
+        uint64_t ns = until - now;
+        left = (struct linux_timespec){ (int64_t)(ns / 1000000000u), (int64_t)(ns % 1000000000u) };
+        timeout = &left;
     }
     if (!resume(vm)) {
         return;
@@ -464,7 +480,7 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     };
     int64_t r;
     do {
-        r = linux_ppoll(fds, 3, NULL);
+        r = linux_ppoll(fds, 3, timeout);
     } while (r == -LINUX_EINTR);
     if (r < 0) {
         sv_die("could not wait for a cell event");
@@ -472,7 +488,7 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     uint64_t args[3];
     if ((fds[0].revents & LINUX_POLLIN) && receive(vm, args)) {
         classify(vm, args, exit);
-    } else if (stop_child(vm) && (fds[1].revents & LINUX_POLLIN)) {
-        exit->kind = VM_EXIT_INTR;
+    } else if (stop_child(vm) && (r == 0 || (fds[1].revents & LINUX_POLLIN))) {
+        exit->kind = VM_EXIT_INTR; /* kicked, or at until */
     }
 }

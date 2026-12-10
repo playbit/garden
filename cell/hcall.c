@@ -202,7 +202,8 @@ int64_t cell_msg_send_pull_wait(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags,
-    int64_t                      pull) {
+    int64_t                      pull,
+    uint64_t                     until) {
     cell_assert(count <= SYS_MSG_CAPS && (caps != NULL || count == 0));
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
@@ -227,12 +228,13 @@ int64_t cell_msg_send_pull_wait(
         ring->slots[pos].flags = SYS_RECV_IF_SENT;
         pull_slots[pull_count++] = pos;
     }
-    uint32_t wait = ring_enqueue(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
+    uint32_t wait = ring_enqueue(SYS_OP_WAIT, until, 0, 0, 0, 0, 0);
     cell_ring_doorbell();
     cell_assert(ring->tail == ring->head); /* sv drained everything */
     int64_t sent = ring->slots[send].result;
     int64_t unread = ring->slots[wait].result;
-    cell_assert(sent < 0 ? unread >= 0 : unread > 0); /* it waited unless this send was refused */
+    /* It waited for an event unless this send was refused or the deadline came first. */
+    cell_assert(sent < 0 || until != 0 ? unread >= 0 : unread > 0);
     /* The caller counts the credit by the send's result alone: out now
      * behind 0, and out once the send's TAKEN or CLOSED is read behind a
      * seq. The pull's own, checked as any pushed pull's
@@ -255,7 +257,7 @@ int64_t cell_msg_send_wait(
     }
     struct sys_attachment caps[SYS_MSG_CAPS];
     move_handles(caps, handles, count);
-    return cell_msg_send_pull_wait(endpoint, payload, size, caps, count, flags, 0);
+    return cell_msg_send_pull_wait(endpoint, payload, size, caps, count, flags, 0, 0);
 }
 
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {

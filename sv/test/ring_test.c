@@ -32,7 +32,10 @@
  *            (device_event)
  *   then     nothing more for a thread that was not inside a task (one
  *            woken, which goes on to a task's door or back to sleep);
- *            else what the task did before it left (task_runs): the low
+ *            for a task on a thread lent by a cell whose WAIT has a
+ *            deadline, a byte first: one time in four the task ran past
+ *            that deadline, where the thread stopped it (vm_run), having
+ *            done nothing; else what the task did before it left (task_runs): the low
  *            nibble of a byte selects a
  *            doorbell (0..9, 12..15; 9 a longer batch, 15 one that ends
  *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from the
@@ -154,6 +157,7 @@ static struct {
     bool           entering;       /* a thread goes on from a step to its task's door */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           mailbox;        /* a single prepared mailbox op in vm_run */
+    bool           at_until;       /* a trace's task in vm_run runs to the deadline it is given */
     uint32_t       port_eof;       /* 1 + the endpoint owed a build-port EOF, 0 for none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
@@ -672,15 +676,27 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     return (int64_t)pages;
 }
 
-static void task_runs(struct cell* c, struct vm_exit* e);
+static void     task_runs(struct cell* c, struct vm_exit* e);
+static uint64_t wake_by(const struct cell* c);
 
-void vm_run(struct vm* vm, struct vm_exit* e) {
+/* until is the deadline of the WAIT of the cell that lent its thread to
+ * the task's, and of no other (sv/cell.c, cell_run): the task leaves at it,
+ * stopped by the thread, as a kick stops it, when a byte says it ran so
+ * long. The clock is then at it. One already reached is not resumed past:
+ * the task stays held, as for a kick (sv/task.c). */
+void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
     CHECK(!sv_locked());
+    const struct cell* lender = cell_of(vm)->borrower;
+    CHECK(until == (lender != NULL ? wake_by(lender) : 0));
     *e = (struct vm_exit){ .kind = VM_EXIT_FAILED };
     if (vm->reaped)
         return;
     CHECK(vm->stopped);
     if (vm->kicked) {
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    if (until != 0 && sv_now_ns() >= until) {
         e->kind = VM_EXIT_INTR;
         return;
     }
@@ -696,6 +712,14 @@ void vm_run(struct vm* vm, struct vm_exit* e) {
     }
     vm->reply = 0;
     vm->stopped = 0;
+    if (until != 0 && (m.at_until || (!m.mailbox && next() % 4 == 0))) {
+        m.at_until = false;
+        m.clock = m.clock > until ? m.clock : until;
+        vm->stopped = 1; /* by SIGSTOP: not held in a call */
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    CHECK(!m.at_until);
     if (m.mailbox)
         e->kind = VM_EXIT_DOORBELL;
     else
@@ -1684,7 +1708,7 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
                 .b = 1,
                 .flags = SYS_RECV_IF_SENT
             };
-        if (how == 15 && i == n - 1) /* with a deadline one time in four, and then not handed off */
+        if (how == 15 && i == n - 1) /* with a deadline one time in four, handed off all the same */
             batch[i] = (struct sys_slot){
                 .op = SYS_OP_WAIT, .a = (next() & 3) == 0 ? m.clock + 16000 : 0
             };
@@ -2072,7 +2096,6 @@ static void threads_check(void) {
             continue;
         CHECK(c->has_thread);
         CHECK(c->lent == NULL || c->borrower == NULL);
-        CHECK(c->lent == NULL || wake_by(c) == 0); /* a thread lent sleeps until no deadline */
         if (c->borrower != NULL)
             continue;
         /* Parked at a WAIT with a deadline on a thread it borrowed, its own
@@ -2779,13 +2802,33 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
 }
 
 /* The hand-off and a WAIT with a deadline (sv/cell.c, "The hand-off"). A
- * sends to B, which waits, and waits itself in the same doorbell. With no
- * deadline, the control, A's thread is lent to B; B then parks on it at a
- * WAIT with a deadline, and the lend's end moves B's wake word, so that
- * B's own thread, asleep since before, sleeps until the deadline and
- * completes the WAIT. With a deadline on A's WAIT, B is woken on its own
- * thread and A lends nothing. */
-static uint32_t lends_untimed; /* the control took its hand-off */
+ * sends to B, which waits, and waits itself in the same doorbell, and A's
+ * thread is lent to B. With no deadline on A's WAIT, B then parks on that
+ * thread at a WAIT with a deadline, and the lend's end moves B's wake
+ * word, so that B's own thread, asleep since before, sleeps until the
+ * deadline and completes the WAIT. With a deadline on A's WAIT, B's task,
+ * entered on A's thread, runs past it: the thread stops the task there
+ * (vm_run), the lend ends at its next turn and moves B's wake word, so
+ * that B runs on its own thread, and the turn after completes A's WAIT
+ * with 0. The same with A paused by B on that thread, and the clock past
+ * A's deadline before B resumes it: the thread runs B with no deadline
+ * meanwhile, and the lend ends at the turn after the resume. The same
+ * with A resumed by a third cell, C, on its own thread: the resume kicks
+ * A's thread out of B's task for the deadline (cell_pause, lend_kick). A
+ * waits again, for B's answer. */
+static uint32_t lends[4]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a
+                           * pause that B resumes, one and a pause that C resumes */
+
+/* A capability to the Instance with WRITE, for CELL_PAUSE: one c holds,
+ * or a new one where c holds none that handle finds (cell 1's, the stream
+ * may have dropped; a cell the mailbox trace booted is given none). */
+static uint64_t instance_of(struct cell* c) {
+    uint64_t          h = handle(c, SYS_OBJ_INSTANCE);
+    const struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_INSTANCE);
+    if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0)
+        return h;
+    return (uint64_t)give(c, made(object_create_instance()), SYS_RIGHT_WRITE);
+}
 
 static void wait_deadline_handoff(void) {
     struct cell* a = sv_cell(0);
@@ -2795,24 +2838,68 @@ static void wait_deadline_handoff(void) {
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
     struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
-    for (uint32_t timed = 0; timed < 2; timed++) {
+    struct cell*    c = sv_cell(2);
+    struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
+    struct sys_slot resume = pause;
+    resume.c = SYS_RESUME;
+    for (uint32_t how = 0; how < 4; how++) {
+        uint32_t timed = how != 0;
+        if (how == 3) /* booted by the mailbox trace, its doorbells mail_op's alone */
+            CHECK(
+                live(c) && c->state == CELL_RUNNABLE && !c->stopping && !c->paused
+                && c->ring_tail == c->ring->head);
         mail_ring(1, 1, &wait, 1);
         CHECK(b->state == CELL_WAITING && mail_step(1));
-        send_wait[1].a = timed ? UINT64_MAX : 0;
+        uint64_t until = timed ? m.clock + 20000 : 0;
+        send_wait[1].a = until;
         mail_ring(0, 0, send_wait, 2);
         CHECK(a->state == CELL_WAITING && b->state == CELL_RUNNABLE);
         CHECK(
             a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
             == 0);
-        CHECK(!timed || (a->lent == NULL && cell_wake_by(a) == UINT64_MAX));
-        if (a->lent == NULL) { /* the control's too, where a seed's world refuses the lend */
+        CHECK(cell_wake_by(a) == until);
+        if (a->lent == NULL) { /* where a seed's world refuses the lend */
             CHECK(b->borrower == NULL);
             CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
+        } else if (timed) {
+            CHECK(a->lent == b && b->borrower == a);
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread: B's WAIT */
+            uint32_t word = b->wake;
+            if (how >= 2) {
+                mail_ring(1, 0, &pause, 1);
+                CHECK(a->paused && a->lent == b && cell_wake_by(a) == 0);
+                m.clock = m.clock > until ? m.clock : until; /* B ran past it, with no deadline */
+                CHECK(!b->vm.kicked);
+                if (how == 2) {
+                    mail_ring(1, 0, &resume, 1); /* on A's thread: its next turn sees it */
+                    CHECK(!b->vm.kicked);
+                } else {
+                    struct sys_slot r = { .op = SYS_OP_CELL_PAUSE, .c = SYS_RESUME };
+                    r.a = instance_of(c);
+                    c->ring->cq_tail = c->cq_head;
+                    CHECK(mail_op(2, r) == 0);
+                    CHECK(b->vm.kicked); /* out of B's task, for A's deadline */
+                }
+                CHECK(!a->paused && a->lent == b && cell_wake_by(a) == until);
+            } else {
+                m.at_until = true;
+                CHECK(!mail_step(0) && !m.at_until && m.clock >= until); /* to A's deadline */
+            }
+            CHECK(a->lent == b && b->state == CELL_RUNNABLE);
+            CHECK(!mail_step(0)); /* the lend's end */
+            CHECK(a->lent == NULL && b->borrower == NULL && b->wake != word);
+            CHECK(a->state == CELL_WAITING && a->parked);
+            uint32_t pos = a->ring_tail;
+            CHECK(!mail_step(0) && a->state == CELL_RUNNABLE); /* A's WAIT, at its deadline */
+            CHECK(a->ring->slots[pos].result == 0 && a->ring_tail == a->ring->head);
+            mail_ring(0, 0, &wait, 1);
+            CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
         } else {
             CHECK(a->lent == b && b->borrower == a);
-            lends_untimed++;
+            lends[how]++;
             CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread */
-            uint64_t until = m.clock + 20000;
+            until = m.clock + 20000;
             mail_ring(1, 0, &(struct sys_slot){ .op = SYS_OP_WAIT, .a = until }, 1);
             CHECK(b->state == CELL_WAITING && b->borrower == a);
             uint32_t word = b->wake;
@@ -3581,8 +3668,9 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
-    CHECK(lends_untimed != 0); /* wait_deadline_handoff's control lent: where slot 0 is not the */
-                               /* Display's holder, which it is in a seed's second run */
+    /* wait_deadline_handoff lent, in every pass: where boot gave slot 0 no
+     * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
+    CHECK(lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0);
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }
