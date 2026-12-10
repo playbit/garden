@@ -70,6 +70,42 @@ the cell's task last ran on another vCPU, once more. A timer in a cell
 is good for timeouts, retries and blinking cursors. Motion on the
 display stays on the display's tick. The Raspberry Pi 5 is unmeasured.
 
+## G
+
+A `select`'s `until` case keeps its deadline on the coroutine, and the
+scheduler's `WAIT` carries the soonest
+([Timers](../lang.md#timers)). Before: the commit of the supervisor's
+half, f96b19bd. After: the `until` case, `sleep` and `std.timer` on it.
+Same sitting and method, six boots a build of each program, load average
+66 to 150.
+
+| Measure | Before | After |
+|---|---|---|
+| `tests.pingpong`, two coroutines, ns per round trip | 22.71 to 24.85, median 23.9 | 22.77 to 28.04, median 24.0 |
+| `tests.ping`, two cells, a `send` and the `recv` after it, ns per round trip | 2,906 to 4,322, median 3,436 | 3,255 to 3,874, median 3,410 |
+| `tests.hello`, sync, ns per round trip | 1,281 to 1,432, median 1,304 | 1,274 to 1,503, median 1,316 |
+
+A program with no deadline pays nothing that shows: the scheduler tests
+one count where it tested another.
+
+One that has a deadline pays for it between cells. `tests.ping` with a
+second coroutine of the pinging cell asleep in `sleep 10sec`, a copy made
+for the measurement and not kept: 23,720 to 24,426 ns per round trip in
+six boots, median 24,000, seven times the 3,410. Two things are given up
+while a coroutine waits until a deadline. The `send` does not share its
+doorbell with the `recv` after it, since that doorbell's `WAIT` has no
+deadline. The supervisor does not lend the thread of a cell whose `WAIT`
+has one. A round trip is then two doorbells and two wakes a side, with one
+reading of the clock after each `WAIT`. A deadline of `std.timer.NEVER` is
+kept nowhere and costs none of this.
+
+`tests.timer` checks the rest: a set's heap in order, a stopped and a
+missed timer, a loop on a channel and a set at once, a deadline on
+another cell's answer, and a sleeper woken while another coroutine's
+`send` and `recv` wait on a cell. That last case ends in the supervisor's
+deadlock report when the `send` rides a `WAIT` without the deadline, as
+it did before the scheduler's count of sleepers kept it from riding.
+
 ## The host test
 
 `sv/test/ring_test.c` draws a deadline for half of its `WAIT`s and for a
