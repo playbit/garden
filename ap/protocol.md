@@ -340,6 +340,15 @@ same base. Check its exact length and hash before sealing with the original
 timestamps. A client that already knows the payload digest can fetch it
 directly. The object namespace contains only complete, verified bytes.
 
+For a public range export the publisher divides the payload into 2 MiB
+chunks. It publishes the chunks, the ordered manifest, then the v2
+descriptor, waiting for RETAINED on each PUT. Each PUT carries an ordinary
+zero-time v1 descriptor for the object being uploaded. The raw object's
+digest addresses its bytes at the same anonymous GET endpoint. The publisher
+returns the digest of the raw v2 descriptor as the range ID. Readers obtain
+this ID from their caller and authenticate each link before reading bytes.
+[Range descriptor and manifest](../docs/store.md#public-range-descriptor-v2)
+
 **Durable publication.** Resume a matching PUT from its reported OFFSET.
 A retry may start at a smaller offset, including zero. A bucket-backed AP
 hashes the incoming bytes as it uploads each private multipart part. After

@@ -1,7 +1,7 @@
 # Immutable blobs
 
 Garden seals a local blob from staged bytes and metadata. Its ID is the
-SHA-256 of the canonical descriptor, which includes the payload digest.
+SHA-256 of the canonical v1 descriptor, which includes the whole-payload digest.
 A blob's payload digest is checked when it is sealed, imported or
 fetched, and where a public blob is read by its ID. The store checks
 each 2 MiB block where it is read. A pin checks the descriptor. It then
@@ -17,8 +17,9 @@ descriptor. After an interrupted export, the caller can request it again
 and resume from the provider's retained offset. The reboot fixture also
 persists a pending job and releases its upload pin when it records the receipt.
 
-Reader and offline-use pins have separate lifetimes. Large media also need a way
-to fetch and verify ranges without first reading the whole object. A mapped
+Reader and offline-use pins have separate lifetimes. Large public media can be exported under a
+[range ID](file_system.md#verified-public-range-reads). An explicit read
+verifies and durably caches just the chunks it needs. A mapped
 body is a read-only G `str` that lasts until its cell ends. A G blob
 constant is a `str` too, read-only for the life of the cell: a public
 blob's bytes, copied into the Memory its program starts with.

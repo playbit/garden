@@ -82,7 +82,7 @@ fn main = {
   let assigned = try historical.assigned
   assert fs.blobs.same assigned.domain.epoch head && fs.blobs.same assigned.id locator
   assert (fs.blobs.pin (sha256 (descriptor ()))).status == fs.blobs.Unavailable
-  var carrier = fs.privateblob.carrier locator fs.privateblob.DESCRIPTOR
+  var carrier = sys.fs.transfer.carrier locator fs.privateblob.DESCRIPTOR
   assert (fs.privateblob.local carrier).status == fs.blobs.Unavailable
   print "receiver: signed metadata only, encrypted file uploaded\n"
 }

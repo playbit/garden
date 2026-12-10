@@ -15,6 +15,19 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
+type countedResponse struct {
+	http.ResponseWriter
+	written int
+}
+
+func (w *countedResponse) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.written += n
+	return n, err
+}
+
+func (w *countedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // Serve the files published by the AP. A cut request keeps the object's
 // true Content-Length and ends the HTTP/3 stream after one payload prefix.
 func TestResourceOrigin(t *testing.T) {
@@ -34,6 +47,22 @@ func TestResourceOrigin(t *testing.T) {
 	defer listener.Close()
 	files := http.StripPrefix("/objects/", http.FileServer(http.Dir(public)))
 	handle := func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(filepath.Join(dir, "read-log")); err == nil {
+			counter := &countedResponse{ResponseWriter: w}
+			w = counter
+			defer func() {
+				f, err := os.OpenFile(filepath.Join(dir, "read-log"), os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer f.Close()
+				_, err = fmt.Fprintf(f, "%s %s %d\n", r.Method, r.URL.Path, counter.written)
+				if err != nil {
+					t.Error(err)
+				}
+			}()
+		}
 		hold := filepath.Join(dir, "hold-body")
 		if key, err := os.ReadFile(hold); err == nil && r.URL.Path == "/objects/"+string(key) {
 			if err := os.WriteFile(filepath.Join(dir, "held-body"), key, 0600); err != nil {

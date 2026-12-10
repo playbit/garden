@@ -6,7 +6,8 @@ type Offer = rec
   rx opt rchan arr byte,
   base buffer 1024 byte,
   body opt rchan arr byte,
-  status blobs.Status
+  status blobs.Status,
+  epoch int
 
 type Open = rec
   account arr 16 byte,
@@ -15,7 +16,8 @@ type Open = rec
   done rchan bool,
   digest std.fs.Digest,
   size int,
-  base buffer 1024 byte
+  base buffer 1024 byte,
+  epoch int
 
 const FETCH_SLOT int = 17
 const PUT byte = 49
@@ -80,7 +82,7 @@ fn pollerror r ref std.ap.Reader, stream ref std.quic.Stream, stopped bool -> bl
 }
 
 -- Check a refusal buffered with OFFSET before reading or sending object bytes.
-fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int, end int -> blobs.Status = {
+fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, start int, end int, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   if start < 0 || end < start then return blobs.Bounds
   if start < end && reader.begin != reader.end then {
     let failure = pollerror reader stream false
@@ -90,8 +92,8 @@ fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
   var pos = start
   while pos < end {
     let n = if end - pos < CHUNK then end - pos else CHUNK
-    let read = blobs.read pin pos buf[0..n]
-    if read != blobs.Ok then return read
+    let got = read pos buf[0..n]
+    if got != blobs.Ok then return got
     var used = 0
     var deadline = NO_DEADLINE
     while used < n {
@@ -139,26 +141,31 @@ fn retain bytes str, pin ref blobs.Pin, sync bool -> blobs.Status = {
   if blobs.same sealed.pin.id pin.id then blobs.Ok else blobs.Integrity
 }
 
-fn upload stream ref std.quic.Stream, pin ref blobs.Pin -> blobs.Status = {
+fn upload stream ref std.quic.Stream, pin ref blobs.Pin, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   var r = std.ap.Reader { idle = TIMEOUT }
   let answer = beginput r stream pin
   if answer.len == 0 then return readfailure r
   if retained answer pin.id then return blobs.Ok
   let start = offset answer (load int pin.descriptor 8)
   if start < 0 then return terminal answer
-  finishput r stream pin start
+  finishput r stream pin start { pos dst => read pos dst }
 }
 
-fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int -> blobs.Status = {
+fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   let size = load int pin.descriptor 8
   if start < 0 || start > size then return blobs.Bounds
-  let sent = sendrange reader stream pin start size
+  let sent = sendrange reader stream start size { pos dst => read pos dst }
   if sent != blobs.Ok then return sent
   if !std.ap.writeframeuntil stream COMMIT "" (monotime () + TIMEOUT) then return pollerror reader stream true
   reader.deadline = 0
   let answer = std.ap.readframe reader stream
   if answer.len == 0 then return readfailure reader
   if retained answer pin.id then blobs.Ok else terminal answer
+}
+
+fn carrier digest std.fs.Digest, size int -> blobs.Pin = {
+  let descriptor = std.fs.blobinfo size 0 0 digest
+  blobs.Pin { sha256 descriptor, descriptor }
 }
 
 -- The provider returns the profile's read base with the descriptor. The

@@ -12,7 +12,7 @@ the existing namespace and blob protocols. [Filesystem specification](file_syste
 | 3. Namespace | Scoped paths, aliases, reverse lookup, observed deletion and subtree copies use one physical snapshot. Edits, indexes and the receipt publish together. | [Local namespace and cross-mount copies](running.md#local-file-service) |
 | 4. Offline resolver | Local and remote edits use the same projection of complete causal groups. | [Resolver fixtures](../src/tests/fsresolver.g) · [Archive and replay contract](store.md#resolver-groups-grdnfil7) |
 | 5. Paired sync | Two explicitly paired instances validate author, scope, birth interval, digest and causal base. Replay after a power cut or lost acknowledgment preserves the namespace and indexes. | [Paired sync and crash recovery](running.md#paired-filesystem-sync) |
-| 6. Retained blobs | The local provider accepts authenticated, resumable uploads. After a durable receipt a fresh, signed-out reader can fetch the verified blob with the publisher offline. Independently verifiable remote ranges remain open. | [Two-store acceptance](../ap/guest.md#retained-blob-acceptance) · [Retention contract](../ap/protocol.md#retained-blobs) |
+| 6. Retained blobs | The local provider accepts authenticated, resumable uploads. After a durable receipt a fresh, signed-out reader can fetch the verified blob with the publisher offline. A public range ID authenticates independently readable chunks that survive reboot. | [Range acceptance](running.md#verified-public-range-reads) · [Two-store acceptance](../ap/guest.md#retained-blob-acceptance) · [Retention contract](../ap/protocol.md#retained-blobs) |
 
 ### G blob constants
 
