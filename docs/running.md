@@ -849,7 +849,7 @@ as a public blob, a piece at a time through the source cell, and prints
 its Blob ID in base58, which follows from the bytes alone
 ([Storing and reading](file_system.md#blob-constants-in-g)). Give the
 instance a store large enough at its first boot: the 33.5 GB model took
-285 s on an M5 Max. An incognito instance throws the blob away.
+210 s on an M5 Max ([measured](measurements/blob-33g.md)). An incognito instance throws the blob away.
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \

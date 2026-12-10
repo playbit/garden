@@ -36,7 +36,7 @@ struct window; /* sv/space.h */
  * that run and that wait. CELL_FREE is 0, so that a slot never used, which
  * is zeroed, is free and counted as neither. */
 enum cell_state {
-    CELL_FREE = 0, /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
+    CELL_FREE = 0, /* no cell: the slot waits for a CELL_SPAWN (docs/m6.md 5) */
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
     CELL_DONE,     /* exited; exit_code says how; the thread that ran it makes the slot free, */
@@ -116,9 +116,9 @@ struct cell {
                           /* block or more: counted as MEM_MAP maps one and as the  */
                           /* capability leaves, so that whether it has one asks no  */
                           /* walk of its table (sv/cell.c, mapping_large)           */
-    uint32_t cell_object; /* the Cell object its spawn made for it (CELL_FORK or   */
-                          /* CELL_SPAWN), CELL_NO_OBJECT for a cell CELL_START or  */
-                          /* sv started, and once it is freed                      */
+    uint32_t cell_object; /* the Cell object CELL_FORK or CELL_SPAWN made for it, */
+                          /* CELL_NO_OBJECT for a cell sv started, and once it is */
+                          /* freed                                                */
     uint32_t loans;       /* active claims plus return events waiting for CQ room */
     uint32_t returned_count;
     uint32_t returned_head;
@@ -347,8 +347,12 @@ void cell_set_entry(struct cell* c, uint64_t entry);
  * another form as its zero value and says so (docs/lang.md 3, "A type
  * that changed"). */
 void cell_set_discard(struct cell* c);
-void cell_program_endpoint(struct cell* c, const struct msg_cap* boot);
-void cell_first_message(
+/* A Channel endpoint enters a new cell's fresh table, before the cell
+ * runs: its handle there, for its boot info (cell_set_boot_cap,
+ * cell_set_sync). The caller takes it out of the table it came from
+ * (sv/mailbox.h, attachment_sent). */
+int64_t cell_endpoint_enter(struct cell* c, const struct msg_cap* endpoint);
+void    cell_first_message(
     struct cell*          c,
     const uint8_t*        payload,
     uint64_t              size,
@@ -434,7 +438,7 @@ int64_t cell_ram_start_room(
     uint64_t            startup_charge,
     uint64_t*           bytes);
 /* A slot's share of memory in blocks, the limit of all it holds (sv/cap.h,
- * share_held): what the CELL_START that began in the slot named, or the
+ * share_held): what the CELL_SPAWN that began in the slot named, or the
  * default, cell_ram_share. */
 uint32_t cell_ram_limit(const struct share* share);
 /* The unit table and the extents, checked once at sv's start. */

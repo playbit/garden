@@ -93,7 +93,7 @@ flowchart LR
 - **Exclusion.** A WRITE mapping by the replicator of a space any other
   live cell holds a capability to is refused with `SYS_E_BUSY` (-7); a
   `SPACE_OPEN` by any other cell of a space the replicator maps with
-  WRITE is refused with it too, and `sv_cell_start` refuses a cell whose
+  WRITE is refused with it too, and `sv_cell_spawn` refuses a cell whose
   heap or default store the replicator so maps, which `garden load`
   reports. The replicator cannot stage whole-block discards.
   The replicator's direct pulls are short, a few ms, and a cell
@@ -120,7 +120,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), INSTANCE (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
   cell with the cell's index, its binary path and its end of a Channel to
-  that cell (section 5), at boot and at every later `CELL_START`; EXITED
+  that cell (section 5), at boot and at every later root's `CELL_SPAWN`; EXITED
   (5) when such a cell ends. The replicator never exits on its own; the
   run ends by HALT or when `sv` has nothing else, as with the gateway.
 - **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
@@ -225,7 +225,7 @@ frame give `KVTS_E_STATE`.
 
 - **The sync Channel.** Every cell init starts but the replicator gets,
   with `replicator=`, its end of a Channel to the replicator in a new
-  boot info word, `sync` (0 without a replicator), moved by `CELL_START`;
+  boot info word, `sync` (0 without a replicator), moved by `CELL_SPAWN`;
   the replicator gets the other end in the OWNER message init sends.
   The first message on it, from the replicator, is SYNC_HELLO with a
   Memory object of 2 MiB, READ, which carries the batches from then on;

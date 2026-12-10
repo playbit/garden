@@ -180,7 +180,13 @@ fn keys = {
         ui.grab ()
         return
       }
-    } else if code == ui.KEY_UP then step false else if code == ui.KEY_DOWN then step true else if code == ui.KEY_LEFT then left () else if code == ui.KEY_RIGHT then right ()
+    } else match code {
+      ui.KEY_UP => step false
+      ui.KEY_DOWN => step true
+      ui.KEY_LEFT => left ()
+      ui.KEY_RIGHT => right ()
+      _ => { }
+    }
   }
   ui.used n
 }

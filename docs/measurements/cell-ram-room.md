@@ -2,7 +2,7 @@
 
 With this change a cell's RAM past its first two blocks is promised to
 the machine's room and charged to its slot's share of RAM: its `.bss` at
-its start, which `CELL_FORK` and `CELL_START` refuse with `SYS_E_FULL`, and
+its start, which `CELL_FORK` and `CELL_SPAWN` refuse with `SYS_E_FULL`, and
 each block of its data stacks' pool at its first touch, which is handed
 back to the cell as an external abort and ends it. A slot's share is an
 eighth of what the machine held at `sv`'s startup. The step before,

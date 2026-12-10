@@ -181,4 +181,9 @@ fn waiting messages view Message, thread u32 -> int = {
   n
 }
 
-fn who w std.gateway.Author -> str = if w == std.gateway.AuthorAgent then "agent" else if w == std.gateway.AuthorNote then "note" else if w == std.gateway.AuthorPerson then "person" else "card"
+fn who w std.gateway.Author -> str = match w {
+  std.gateway.AuthorAgent => "agent"
+  std.gateway.AuthorNote => "note"
+  std.gateway.AuthorPerson => "person"
+  _ => "card"
+}

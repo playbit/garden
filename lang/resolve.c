@@ -1233,7 +1233,7 @@ static void walk(struct resolver* rs, uint32_t n) {
             walk_list(rs, e->b);
             break;
         case N_ARM:
-            name_ref(rs, n, e->tok, e->c);
+            walk_list(rs, e->c); /* the heads: constructors, constants, numbers */
             bind_names(rs, e->a);
             walk(rs, e->b);
             rs->local_count = mark;

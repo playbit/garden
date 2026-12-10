@@ -24,6 +24,13 @@ int64_t read_handles(
     const struct cap* ep,
     struct cap**      sent,
     struct msg_cap*   caps);
+int64_t check_handles(
+    struct cell*                 c,
+    const struct sys_attachment* handles,
+    uint64_t                     e,
+    const struct cap*            ep,
+    struct cap**                 sent,
+    struct msg_cap*              caps);
 /* What sending the n attachments read_handles read costs the sender's
  * share, in objects: a message's Space capabilities are paid for by it
  * while they travel (sv/cap.h, struct message, payer), one for each

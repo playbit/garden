@@ -117,7 +117,12 @@ fn answer g ref std.gateway.Gateway -> int = {
   return 0
 }
 
-fn outcome r int, done str -> str = if r == 0 then done else if r == 1 then "so already" else if r == std.gateway.ROLE then "refused: a role of the root" else "refused"
+fn outcome r int, done str -> str = match r {
+  0 => done
+  1 => "so already"
+  std.gateway.ROLE => "refused: a role of the root"
+  _ => "refused"
+}
 
 -- A source operation's answer: its output and diagnostics printed after
 -- what, until its DONE, whose status is 0.
@@ -144,7 +149,13 @@ fn refused m str = if let e = std.gateway.fault m then {
   exit 1
 }
 
-fn state s std.gateway.CellState -> str = if s == std.gateway.Runnable then "runnable" else if s == std.gateway.Waiting then "waiting" else if s == std.gateway.Paused then "paused" else if s == std.gateway.Exited then "done" else "free"
+fn state s std.gateway.CellState -> str = match s {
+  std.gateway.Runnable => "runnable"
+  std.gateway.Waiting => "waiting"
+  std.gateway.Paused => "paused"
+  std.gateway.Exited => "done"
+  _ => "free"
+}
 
 fn fail what str = {
   print "reach: FAILED: " what "\n"

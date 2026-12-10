@@ -3455,11 +3455,14 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
  * other arms would leave of it cannot be told apart statically). */
 static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
     const struct node* a = at(st, arm);
-    uint32_t           scrut = type_through(st->ck, s->type);
-    uint32_t           d = names_lookup(st->ck, a->tok);
-    uint32_t           fields = 0;
-    uint32_t           opt_elem = 0;
-    int                handles = 0;
+    if (a->a == 0) {
+        return 0; /* binds no name: a value, a case of none, several or _ */
+    }
+    uint32_t scrut = type_through(st->ck, s->type);
+    uint32_t d = names_lookup(st->ck, a->tok);
+    uint32_t fields = 0;
+    uint32_t opt_elem = 0;
+    int      handles = 0;
     if (ty(st, scrut)->kind == TY_PACKED) {
         scrut = ty(st, scrut)->a;
     }
@@ -3501,6 +3504,58 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
         }
     }
     return handles;
+}
+
+/* The case of the match n that its _ stands for and whose fields hold a
+ * handle, by name in *name and *len, or 0: a variant of an enum, or Some
+ * of an option, that no arm heads. */
+static int blank_handle(struct stacks* st, uint32_t n, const char** name, int* len) {
+    const struct node* e = at(st, n);
+    uint32_t           s = type_through(st->ck, ntype(st, e->a));
+    int                blank = 0;
+    if (ty(st, s)->kind == TY_PACKED) {
+        s = ty(st, s)->a;
+    }
+    for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
+        blank |= at(st, arm)->c == 0;
+    }
+    if (!blank) {
+        return 0;
+    }
+    if (ty(st, s)->kind == TY_OPT) {
+        for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
+            for (uint32_t h = at(st, arm)->c; h != 0; h = at(st, h)->next) {
+                if (tok_is(st->ck, at(st, h)->tok, "Some")) {
+                    return 0;
+                }
+            }
+        }
+        *name = "Some";
+        *len = 4;
+        return has_handle(st, ty(st, s)->a);
+    }
+    if (ty(st, s)->kind != TY_ENUM) {
+        return 0;
+    }
+    /* Bound: the variants, by the arms' heads, by the fields. */
+    uint32_t variants = at(st, at(st, st->ck->defs[ty(st, s)->a].node)->a)->a;
+    for (uint32_t v = variants; v != 0; v = at(st, v)->next) {
+        int covered = 0;
+        for (uint32_t arm = e->b; arm != 0 && !covered; arm = at(st, arm)->next) {
+            for (uint32_t h = at(st, arm)->c; h != 0 && !covered; h = at(st, h)->next) {
+                uint32_t d = at(st, h)->kind == N_NAME ? names_lookup(st->ck, at(st, h)->tok) : 0;
+                covered = d != 0 && st->ck->defs[def_in_type(st->ck, s, d)].node == v;
+            }
+        }
+        for (uint32_t f = at(st, v)->a; f != 0 && !covered; f = at(st, f)->next) {
+            if (has_handle(st, read_type(st->ck, field_type(st->ck, f)))) {
+                *name = tok_text(st->ck, at(st, v)->tok);
+                *len = (int)tok_len(st->ck, at(st, v)->tok);
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
@@ -3550,6 +3605,21 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
     branches_join(st, &paths);
     choice_place(st, out);
+    const char* name = NULL;
+    int         len = 0;
+    if ((consumed || (spos & P_MOVE) != 0) && blank_handle(st, n, &name, &len)) {
+        /* Decision: _ takes no handle. A match takes the value matched on
+         * every path when an arm binds a handle (bind_arm) or the value is
+         * no place (spos), and on _'s nothing would own what the case
+         * holds. */
+        check_error(
+            st->ck,
+            13,
+            "Discarded",
+            "_ stands for %.*s, whose handle no arm takes: give it an arm",
+            len,
+            name);
+    }
 }
 
 /* The channels and the values sent are evaluated before any case runs,

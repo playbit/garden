@@ -114,50 +114,55 @@ fn tick step int -> u64 = if step < 5 then u64 (10 + step) else u64 (40 + step)
 -- What a step does before its frame.
 fn before o ref std.scene.store.Objects, step int = {
   use std.scene.store std.scene
-  if step == 0 then {
-    red = image o 1 0
-    assert last.how == store.Entered && last.i == 0
-    put (box 1 0 red)
-  } else if step == 1 then {
-    assert store.letgo 0 red == 0
-    assert why (box 1 0 red) == scene.BadResource
-    assert !store.unnamed 0 0
-    assert store.letgo 0 red == -1
-    var never = arr 32 byte
-    never[0] = 1
-    assert store.letgo 0 never == -1
-  } else if step == 2 then {
-    assert scene.samename (image o 1 0) red && last.how == store.Sent && last.i == 0
-    assert why (box 1 0 red) == scene.NoReason
-    assert store.letgo 0 red == 0
-    green = image o 2 1
-    assert last.how == store.Entered && last.i == 1
-    assert !store.unnamed 0 0
-    put (box 1 0 green)
-    assert store.unnamed 0 0
-    takeout o 0
-    assert why (box 2 16 red) == scene.BadResource
-  } else if step == 3 then {
-    blue = image o 4 2
-    assert last.how == store.Entered && last.i == 0
-    put (box 1 0 blue)
-    assert store.letgo 0 green == 1 && store.unnamed 0 1
-    takeout o 1
-    put (box 2 16 blue)
-  } else if step == 4 then {
-    var out = box 2 40 blue
-    out.flags = scene.NODE_EXIT
-    out.curve = scene.Linear
-    out.duration = 100
-    put out
-    white = image o 7 3
-    assert last.how == store.Entered && last.i == 1
-    put (box 1 0 white)
-    assert store.letgo 0 blue == 0
-    assert !store.unnamed 0 0
-    shown = white
-  } else if step > 5 then for _ in 0..50 {
-    next o
+  match step {
+    0 => {
+      red = image o 1 0
+      assert last.how == store.Entered && last.i == 0
+      put (box 1 0 red)
+    }
+    1 => {
+      assert store.letgo 0 red == 0
+      assert why (box 1 0 red) == scene.BadResource
+      assert !store.unnamed 0 0
+      assert store.letgo 0 red == -1
+      var never = arr 32 byte
+      never[0] = 1
+      assert store.letgo 0 never == -1
+    }
+    2 => {
+      assert scene.samename (image o 1 0) red && last.how == store.Sent && last.i == 0
+      assert why (box 1 0 red) == scene.NoReason
+      assert store.letgo 0 red == 0
+      green = image o 2 1
+      assert last.how == store.Entered && last.i == 1
+      assert !store.unnamed 0 0
+      put (box 1 0 green)
+      assert store.unnamed 0 0
+      takeout o 0
+      assert why (box 2 16 red) == scene.BadResource
+    }
+    3 => {
+      blue = image o 4 2
+      assert last.how == store.Entered && last.i == 0
+      put (box 1 0 blue)
+      assert store.letgo 0 green == 1 && store.unnamed 0 1
+      takeout o 1
+      put (box 2 16 blue)
+    }
+    4 => {
+      var out = box 2 40 blue
+      out.flags = scene.NODE_EXIT
+      out.curve = scene.Linear
+      out.duration = 100
+      put out
+      white = image o 7 3
+      assert last.how == store.Entered && last.i == 1
+      put (box 1 0 white)
+      assert store.letgo 0 blue == 0
+      assert !store.unnamed 0 0
+      shown = white
+    }
+    _ => if step > 5 then for _ in 0..50 { next o }
   }
 }
 
@@ -181,24 +186,32 @@ fn shared o ref std.scene.store.Objects = {
 -- What a step holds of its frame.
 fn after o ref std.scene.store.Objects, step int = {
   use std.scene.store
-  if step == 0 then assert seen 0 == 1 else if step == 1 then {
-    assert seen 0 == 1
-    print "scenerelease: an image let go was no name for a record and was kept for the box that showed it, in the frame too; let go twice or never sent it was no one's to let go, and sent again it was the scene's to name\n"
-  } else if step == 2 then assert seen 0 == 2 else if step == 3 then assert seen 0 == 4 && seen 16 == 4 else if step == 4 then {
-    assert seen 0 == 7
-    assert store.nodeof 0 2 >= 0 && !store.unnamed 0 0
-  } else if step == 5 then {
-    assert seen 0 == 7
-    assert store.nodeof 0 2 < 0 && store.unnamed 0 0
-    takeout o 0
-    assert store.resources[1].used && !store.resources[0].used
-    print "scenerelease: the box showed the next image when it named it, the place of the one taken out went to a third that showed its own pixels, and an image a box going out by a motion showed was kept until the box was gone\n"
-  } else {
-    assert seen 0 == sent % 7 + 1
-    if step == STEPS - 1 then {
-      assert sent == 403 && elsewhere == 0 && store.resourcecount == 2 && store.resourcesheld == 404
-      print "scenerelease: 400 images, each shown and let go after the next, took two places in turn, and each of 8 frames among them showed the image it then had\n"
-      shared o
+  match step {
+    0 => assert seen 0 == 1
+    1 => {
+      assert seen 0 == 1
+      print "scenerelease: an image let go was no name for a record and was kept for the box that showed it, in the frame too; let go twice or never sent it was no one's to let go, and sent again it was the scene's to name\n"
+    }
+    2 => assert seen 0 == 2
+    3 => assert seen 0 == 4 && seen 16 == 4
+    4 => {
+      assert seen 0 == 7
+      assert store.nodeof 0 2 >= 0 && !store.unnamed 0 0
+    }
+    5 => {
+      assert seen 0 == 7
+      assert store.nodeof 0 2 < 0 && store.unnamed 0 0
+      takeout o 0
+      assert store.resources[1].used && !store.resources[0].used
+      print "scenerelease: the box showed the next image when it named it, the place of the one taken out went to a third that showed its own pixels, and an image a box going out by a motion showed was kept until the box was gone\n"
+    }
+    _ => {
+      assert seen 0 == sent % 7 + 1
+      if step == STEPS - 1 then {
+        assert sent == 403 && elsewhere == 0 && store.resourcecount == 2 && store.resourcesheld == 404
+        print "scenerelease: 400 images, each shown and let go after the next, took two places in turn, and each of 8 frames among them showed the image it then had\n"
+        shared o
+      }
     }
   }
 }

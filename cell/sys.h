@@ -253,7 +253,7 @@
  * SYS_E_FULL for a share with no room for one that is lent, or that sv gave the cell and that cost
  * it nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one takes
  * its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share that
- * takes the table, with it: the new slot's at CELL_START, the catalog owner's at PROGRAM_ASSETS
+ * takes the table, with it: a root's slot's at CELL_SPAWN, the catalog owner's at PROGRAM_ASSETS
  * and PROGRAM_PUBLISH; sv lends the room while the binder writes it, for one table's. A cell
  * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
  * capability released (struct sys_event). */
@@ -392,7 +392,7 @@
  * should not have to know which. Charged to the slot, not the cell, and
  * until the object is freed, whoever holds it by then: a cell cannot shed
  * its charge by handing what it made to another and ending, and no cell
- * is started in the slot until that holder lets go (a CELL_START that
+ * is started in the slot until that holder lets go (a CELL_SPAWN that
  * names the slot is SYS_E_FULL, and SYS_CELL_ANY passes it over), so
  * that none is charged with memory it never made.
  * The slot is the cell's own, or for a spawned cell the one its spawner
@@ -830,34 +830,6 @@
                                    /* them in order. result = c; a record with a */
                                    /* bad kind, code, value, pointer or time     */
                                    /* refuses them all with SYS_E_INVALID.       */
-#define SYS_OP_CELL_START 21       /* a = Instance WRITE, b = start struct IPA,  */
-                                   /* c = sizeof(struct sys_cell_start), d =     */
-                                   /* optional blob Memory (READ on the image's  */
-                                   /* catalog, else READ and DUPLICATE on a      */
-                                   /* frozen blob table, cell/assets.h),         */
-                                   /* e = 0 or SYS_START_CHECK_IMAGE,            */
-                                   /* f = 0. The child gets READ                 */
-                                   /* and the starter keeps the handle. A cell   */
-                                   /* in its slot, or the lowest free one, runs  */
-                                   /* the binary. Heap, store, boot and sync    */
-                                   /* handles leave the starter's table         */
-                                   /* for the new cell's, with their rights, and */
-                                   /* appear in its boot info (docs/m6.md 5).     */
-                                   /* result = its index; SYS_E_FULL with no free*/
-                                   /* slot, no room for its spaces, or a host    */
-                                   /* that refuses it a thread, its RAM or a VM, */
-                                   /* with no handle moved and nothing of the    */
-                                   /* cell written; SYS_E_BUSY                   */
-                                   /* when the replicator writes its heap or     */
-                                   /* store, or for SYS_BINARY_ONE_WRITER when a */
-                                   /* store WRITE remains in a table or message  */
-                                   /* after discounting the incoming grant and  */
-                                   /* the replicator's. sv reports the reason.   */
-                                   /* SYS_E_INVALID for an occupied slot, bad    */
-                                   /* handles or name, a binary that does not fit*/
-                                   /* or declares an unknown flag, a RAM share   */
-                                   /* outside its block or size limits, or       */
-                                   /* REPLICATOR while a replicator lives.       */
 #define SYS_OP_CELL_STOP 22        /* a = Instance handle (WRITE), b = a cell's   */
                                    /* index, c = the incarnation the cell there  */
                                    /* must be, as the inspector said it, or 0    */
@@ -867,15 +839,6 @@
                                    /* init's (first=), or one whose cell is not  */
                                    /* of incarnation c: it ended, and another    */
                                    /* may have started there since. result = 0.  */
-#define SYS_CELL_CLIENT     1      /* CELL_START: a client of the compositor, for the inspector */
-#define SYS_CELL_REPLICATOR 2      /* CELL_START: the replicator, whom the exclusion rule of   */
-                                   /* docs/kvr.md 2 exempts                                   */
-#define SYS_CELL_DISCARD 4         /* CELL_START, and the boot info's flags: a development     */
-                                   /* start, whose runtime reads a persistent root whose      */
-                                   /* stored value is of another form as its zero value and   */
-                                   /* says so in the log; damage still ends the cell          */
-                                   /* (docs/lang.md 3, "A type that changed"); sv's           */
-                                   /* discard=<cell> for a cell of the line                   */
 #define SYS_OP_INSTANCE_INSPECT 23 /* a = Instance handle (READ), b = IPA of a   */
                                    /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                    /* e = for CELLS and SPACES the index to      */
@@ -1022,12 +985,39 @@
  * returning its SEND handle and writing its RECV handle at b. Each handle
  * inherits only the Clipboard's delegation rights. */
 #define SYS_OP_CLIPBOARD_OPEN 34
-/* Spawn main by code hash, checking the expected boot type. a = IPA of sys_program_key, b = IPA
- * of c zero-padded SYS_NAMESPACE_NAME-byte names (zero for none), d = boot
- * Channel to move (requires TRANSFER), e = granted rights: one of SEND or
- * RECV plus any held delegation rights, f = optional spawn word as CELL_FORK.
- * Heap and store admission follows CELL_FORK, including the named writer check.
- * No first message. Successful admission returns the ordinary Cell handle. */
+/* A new cell of another program. a = IPA of a struct sys_cell_spawn in
+ * RAM, which sv reads once and writes its two out fields to, b =
+ * sizeof(struct sys_cell_spawn), c .. f = 0. The struct's instance says
+ * what the cell is under.
+ * 0, a child, under the caller: main of the catalog's program key.code,
+ * whose trailer has the boot type key.boot, named by the caller's name,
+ * "." and a word, on a heap of its own, a table or the default store, the
+ * caller's share of memory and the lowest free slot, with boot as its
+ * boot_cap. Heap and store admission follows CELL_FORK, including the
+ * named writer check.
+ * The Instance with WRITE, a root, under the instance: the binary in a
+ * Memory handle, named whole, in its slot or the lowest free one whose
+ * share nothing holds, on a share of its own, with the heap, store, boot
+ * and sync handles moved into its table and its boot info (docs/m6.md 5).
+ * No first message. result = a Cell handle with WRITE and TRANSFER, as
+ * CELL_FORK's: its drop ends the cell, and its holder gets
+ * SYS_EVENT_READY and SYS_EVENT_ENDED. The Cell object is charged to the
+ * share the cell is: the caller's for a child, its own slot's for a root.
+ * A refusal moves no handle, takes no slot, makes nothing of the cell and
+ * writes nothing to the struct. SYS_E_RIGHTS for a root's field without
+ * the Instance, an Instance without WRITE, or a handle without the rights
+ * its field names. SYS_E_FULL with no free slot or handle slot, no room
+ * for the Cell object or the spaces, or a host that refuses the cell a
+ * thread, its RAM or a task. SYS_E_BUSY when the replicator writes the
+ * heap or store, a live named cell holds the child's table, or for
+ * SYS_BINARY_ONE_WRITER a store WRITE remains in a table or a message
+ * after discounting the incoming grant and the replicator's; sv reports
+ * the reason. SYS_E_INVALID for any other argument: a size that is not
+ * the struct's, a field of the other kind that is not 0, a program not in
+ * the catalog or of another boot type, bad handles, names or flags, an
+ * occupied slot, a binary that does not fit or declares an unknown flag,
+ * a RAM share outside its block or size limits, or REPLICATOR while a
+ * replicator lives. SYS_E_BOUNDS for a struct or names outside RAM. */
 #define SYS_OP_CELL_SPAWN 35
 #define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
 /* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
@@ -1042,7 +1032,7 @@
 
 /* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
- * blob Memory as CELL_START takes one and d = 0, bind it once for named
+ * blob Memory as CELL_SPAWN's assets takes one and d = 0, bind it once for named
  * spawns. A frozen Memory's single allocation, and one object for each
  * object bound to it (ASSETS_BIND), are charged to the catalog owner for
  * the boot.
@@ -1052,7 +1042,7 @@
 /* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
  * a private reply endpoint. Its single int64 is zero on publication.
  * PUBLISH(a=init Instance WRITE, b=frozen image, c=byte size, d=identity IPA,
- * e=blob Memory as CELL_START takes one, or zero) returns the immutable
+ * e=blob Memory as CELL_SPAWN's assets takes one, or zero) returns the immutable
  * catalog index. */
 #define SYS_OP_PROGRAM_RESOLVE 40
 #define SYS_OP_PROGRAM_PUBLISH 41
@@ -1065,7 +1055,7 @@
  * bound to it already, in that order: 0, and sv holds each for as long as
  * the Memory lives, so that a binder can drop each handle as it binds it
  * and hold one at a time. The handles stay the
- * caller's. Once the Memory is frozen, as CELL_START takes it, its objects
+ * caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects
  * are fixed, and the share that takes it pays one object for each
  * (SYS_CAP_SLOTS); until then none does, and sv lends the room for
  * SYS_ASSET_OBJECTS_MAX of them across the tables being written.
@@ -1157,7 +1147,7 @@
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
 /* The binary path in a CLIENT, EXITED, OWNER or BINARY message, a test
- * run's words in WORDS, a CELL_START's name and a spawned cell's, with
+ * run's words in WORDS, a root's name and a child's (CELL_SPAWN), with
  * its NUL: sv refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 232
 /* A spawn's word, with its NUL: 1 to 63 bytes of ASCII letters, digits,
@@ -1175,7 +1165,7 @@
 /* EXITED: a cell ended (docs/m6.md 5), the message's cell, code and path
  * saying which, how and what it ran, and its flags whether it faulted and
  * whether it ended in its start, before it rang CELL_READY (SYS_OP_CELL_READY),
- * as a CELL_START whose binary is refused at its start does; init hears
+ * as a CELL_SPAWN whose binary is refused at its start does; init hears
  * every cell's from sv and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
@@ -1218,7 +1208,7 @@
 #define SYS_BOOT_WORDS 11
 /* BINARY, to init, one per other binary of sv's line in line order: cell
  * its place on the line, code its size in bytes, path its path, and a
- * Memory object holding it, READ, for CELL_START. */
+ * Memory object holding it, READ, for CELL_SPAWN. */
 #define SYS_BOOT_BINARY 12
 /* Init takes its root grants into its CQ before sv queues the binary
  * messages. 11 slots hold the packaged AP desktop, its selected replicator
@@ -1743,48 +1733,83 @@ struct sys_boot_slot {
     char     line[SYS_BOOT_LINE_MAX]; /* role=hash words, NUL-padded (cell/init.h) */
 };
 
-    /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked
-     * before anything moves: each 0 or a Channel endpoint handle, the two not
-     * the same object. SYS_CELL_ANY as the slot is the lowest free one, which
-     * is what a load at run time asks for; init names the slot of a binary's
-     * place on the line, so that a cell's index is the one typed. A slot is
-     * free for a start when no cell runs in it and its share holds no unit
-     * with writes not yet committed and no live cell spawned under it
-     * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
-     * with. SYS_CELL_ANY also passes over a slot whose share lacks room for
-     * the objects that come with the cell, as a blob table's do, which a
-     * fresh slot has. */
+    /* What CELL_SPAWN reads at its a (docs/m6.md 5, docs/mailbox.md 6).
+     * A field marked R is a root's and one marked C a child's: each is 0
+     * for the other kind, slot SYS_CELL_ANY, and a root's field set without
+     * the Instance is SYS_E_RIGHTS. boot and sync are attachments as
+     * MSG_SEND's: moves of Channel endpoints the caller holds with TRANSFER
+     * and every right it gives, SYS_RIGHT_SAME for the handle's own, the
+     * two not the same object, checked before anything moves.
+     * SYS_CELL_ANY as the slot is the lowest free one, which is what a
+     * load at run time asks for; init names the slot of a binary's place
+     * on the line, so that a cell's index is the one typed. A slot is free
+     * for a root when no cell runs in it and its share holds nothing: no
+     * unit with writes not yet committed, no live cell spawned under it
+     * (SYS_DIRTY_SHARE) and no object its cells made that is not freed
+     * yet (SYS_MEMORY_SIZE_MAX), which the new cell would be charged
+     * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
-    /* CELL_START with e = SYS_START_CHECK_IMAGE checks the ordinary start arguments,
-     * the direct-entry image on this CPU, its resources and its requested RAM share.
-     * Success returns zero. It moves no handles, claims no slot and reserves no
-     * machine memory. Init uses this before retiring a label's current writer.
-     * The subsequent start repeats admission on the bytes that will run. */
-    #define SYS_START_CHECK_IMAGE 1
-    /* Only booted init marks a service envelope. Its actual start installs just RECV. */
-    #define SYS_CELL_GRANTS 32
-/* A nonzero CELL_START d is the image's blob catalog, which is sv's and
- * charged to no slot, or the sole capability to a frozen blob table, whose
- * allocation, and one object for each object bound to it (ASSETS_BIND),
- * are charged to the new slot after admission. */
-struct sys_cell_start {     /* 328 bytes */
-    uint64_t binary;        /* a Memory handle, READ, holding the binary */
-    uint64_t size;          /* its bytes */
-    uint64_t boot;          /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
-                            /* with its rights, or 0 */
-    uint64_t sync;          /* one that becomes its sync word, moved, or 0 */
-    uint64_t flags;         /* CLIENT, REPLICATOR, DISCARD or GRANTS bits (SYS_CELL_*) */
-    uint64_t slot;          /* the slot to run in, which must be free, or SYS_CELL_ANY */
-    uint64_t incarnation;   /* out: 0 on entry; on success sv writes the new cell's */
-                            /* incarnation, which its EXITED carries (low 32 bits) */
-    uint64_t ram_share;     /* the slot's share of memory in bytes, whole blocks, for the */
-                            /* cell and every cell spawned under it: a megabyte a cell, */
-                            /* their RAM, their Memory objects, stack aliases, capability */
-                            /* tables and objects; 0 for the default, an eighth of the */
-                            /* machine (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX) */
-    uint64_t heap, store;   /* distinct Space handles with READ, WRITE and DELEGATE, moved */
-    uint64_t spawn_root[2]; /* the parent key for descendants' table ids */
-    char     name[SYS_BOOT_PATH_MAX]; /* console, inspector and EXITED label, NUL-terminated */
+    /* A root's flags. CLIENT: a client of the compositor, for the
+     * inspector. REPLICATOR: the replicator, whom the exclusion rule of
+     * docs/kvr.md 2 exempts. DISCARD, also the boot info's flag: a
+     * development start, whose runtime reads a persistent root whose
+     * stored value is of another form as its zero value and says so in the
+     * log; damage still ends the cell (docs/lang.md 3, "A type that
+     * changed"); sv's discard=<cell> for a cell of the line; a child has
+     * its spawner's. GRANTS: boot is a service envelope, which only booted
+     * init marks, given with RECV alone. 8 and 16 are init's own
+     * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
+     * direct-entry image on this CPU, its blobs and its RAM share and
+     * returns 0. It moves no handle, claims no slot, reserves no machine
+     * memory and writes nothing. Init uses it before retiring a label's
+     * current writer; the spawn that follows repeats admission on the
+     * bytes that will run. */
+    #define SYS_CELL_CLIENT     1
+    #define SYS_CELL_REPLICATOR 2
+    #define SYS_CELL_DISCARD    4
+    #define SYS_CELL_GRANTS     32
+    #define SYS_CELL_CHECK      64
+struct sys_cell_spawn {                /* 448 bytes */
+    uint64_t instance;                 /* 0 for a child, under the caller; the Instance handle */
+                                       /* with WRITE for a root, under the instance            */
+    uint64_t               flags;      /* R: SYS_CELL_* */
+    struct sys_program_key key;        /* C: the catalog's program by its code hash, and the */
+                                       /* boot type its trailer must have                    */
+    uint64_t binary;                   /* R: a Memory handle, READ, holding the binary */
+    uint64_t size;                     /* R: its bytes */
+    uint64_t assets;                   /* R: 0, the image's blob catalog with READ, which is */
+                                       /* sv's and charged to no slot, or the sole capability */
+                                       /* to a frozen blob table, READ and DUPLICATE          */
+                                       /* (cell/assets.h), whose allocation, and one object   */
+                                       /* for each object bound to it (ASSETS_BIND), are      */
+                                       /* charged to the new slot after admission; the cell   */
+                                       /* gets READ and the caller keeps the handle           */
+    struct sys_attachment boot;        /* the endpoint that becomes the cell's boot_cap. C: */
+                                       /* required, with exactly one of SEND and RECV. R: or */
+                                       /* handle 0                                           */
+    struct sys_attachment sync;        /* R: one that becomes its sync word, or handle 0 */
+    uint64_t              heap, store; /* R: distinct Space handles with READ, WRITE and */
+                                       /* DELEGATE, moved                                */
+    uint64_t spawn_root[2];            /* R: the parent key for descendants' table ids */
+    uint64_t names;                    /* C: IPA of names_count zero-padded names of     */
+    uint64_t names_count;              /* SYS_NAMESPACE_NAME bytes, main's external reads; */
+                                       /* 0 and 0 for none                                 */
+    uint64_t slot;                     /* SYS_CELL_ANY. R: or the slot to run in, which must */
+                                       /* be free                                            */
+    uint64_t ram_share;                /* R: the slot's share of memory in bytes, whole blocks, */
+                                       /* for the cell and every cell spawned under it: a       */
+                                       /* megabyte a cell, their RAM, their Memory objects,     */
+                                       /* stack aliases, capability tables and objects; 0 for   */
+                                       /* the default, an eighth of the machine                 */
+                                       /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). A child is  */
+                                       /* on its caller's share                                 */
+    uint64_t index;                    /* out: 0 on entry; the new cell's slot */
+    uint64_t incarnation;              /* out: 0 on entry; the new cell's incarnation, which */
+                                       /* its EXITED carries (low 32 bits)                   */
+    char name[SYS_BOOT_PATH_MAX];      /* NUL-terminated. R: its whole name, not empty: the */
+                                       /* console, inspector and EXITED label. C: its word    */
+                                       /* under the caller's name (SYS_SPAWN_WORD_MAX), or    */
+                                       /* empty for the program's own word, or none           */
 };
 
 /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
@@ -1965,7 +1990,7 @@ _Static_assert(
     SYS_BOOT_SLOT_SV + SYS_BOOT_SLOT_SV_MAX == SYS_BOOT_SLOT_INIT
         && SYS_BOOT_SLOT_INIT + SYS_BOOT_SLOT_INIT_MAX == SYS_BLOCK_SIZE,
     "a slot's regions fill its block");
-_Static_assert(sizeof(struct sys_cell_start) == 328, "a CELL_START's arguments are 328 bytes");
+_Static_assert(sizeof(struct sys_cell_spawn) == 448, "a CELL_SPAWN's arguments are 448 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(
     offsetof(struct sys_inspect_cell, incarnation) == 32

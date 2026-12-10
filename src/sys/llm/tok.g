@@ -615,7 +615,12 @@ fn utf8 text str, i int -> u32, int = {
   let b = text[i]
   let k = if b < 0x80 then 1 else if b & 0x40 == 0 then 0 else if b & 0x20 == 0 then 2 else if b & 0x10 == 0 then 3 else if b & 0x08 == 0 then 4 else 0
   if k == 0 || i + k > text.len then return 0xfffd, i + 1
-  var c = if k == 1 then u32 b else if k == 2 then u32 (b & 0x1f) else if k == 3 then u32 (b & 0x0f) else u32 (b & 0x07)
+  var c = match k {
+    1 => u32 b
+    2 => u32 (b & 0x1f)
+    3 => u32 (b & 0x0f)
+    _ => u32 (b & 0x07)
+  }
   for j in 1..k {
     let t = text[i + j]
     if t & 0xc0 != 0x80 then return 0xfffd, i + 1

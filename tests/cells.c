@@ -18,7 +18,7 @@
  * what stops a tree. That is the root's share of memory (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX), which every cell of the tree is charged to, a
  * megabyte each with its Cell object and the Channels: 224 cells beside
- * the root in a share of 226 MiB; or the
+ * the root in a share of 226 MiB (cell/sys.h, CELL_SPAWN); or the
  * machine's memory, which sv asks at every start (sv/room.h; its "memory"
  * line at the end counts what it refused); or sv's limit of slots,
  * cells=<n>. More cells than one share holds are several trees, this
