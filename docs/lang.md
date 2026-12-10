@@ -415,9 +415,11 @@ refuse each program that names the file's older id.
 **Value.** A blob constant is a `str`, a read-only `slice byte`, wherever
 its name is used: index it, slice it, take its `len`, loop over it, pass
 it, or store it in a global or a record. Writing an element is `E014`, as
-for any slice. The bytes are mapped read-only from the cell's first read
-of them for the rest of its life, so the slice never dangles and global
-initializers can read it. The compiler does not hold the bytes, so a blob constant fills no `buffer n byte` field
+for any slice. A store blob's bytes are mapped read-only at the cell's
+first use of the constant, any of these, read or not, for the rest of its
+life, so the slice never dangles and global initializers can read it.
+Every cell of a program runs the global initializers, each spawned one
+too, so a blob that an initializer uses is mapped in each. The compiler does not hold the bytes, so a blob constant fills no `buffer n byte` field
 of a record constant.
 
 **Slots.** The compiler lists the distinct ids of the blob constants the
@@ -432,12 +434,12 @@ each entry, then the entries' bytes. It is copied for no program
 and charged to none, and the program can read all of it: every blob in it
 is public. Otherwise the Memory is a one-page blob table that places each
 slot in the catalog or in the file system's store, and the runtime maps
-a store blob where the store keeps it, read-only, when the cell first reads
+a store blob where the store keeps it, read-only, when the cell first uses
 it, and a block of it is loaded at its first read: no blob is copied. The runtime lends each slot as a slice before
 any global initializer runs. A writable mapping ends the cell with
 `SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A store blob that cannot be mapped ends the cell at that
-first read with the error, `SYS_E_FULL` when its slot has no room for the
+first use with the error, `SYS_E_FULL` when its slot has no room for the
 blob's objects. A named spawn uses its enrolled program's mapping and a
 same-binary spawn inherits its parent's.
 [Executable blobs](file_system.md#blob-constants-in-g)
@@ -456,8 +458,8 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 60 distinct blobs in one program, so that the objects of its store blobs fit the slot it starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first read, so each cell the program spawns pays that slot for the blobs it reads alone, and a cell with no object left for one more piece closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
-| Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and maps none: a cell maps a blob at its first read, a run of addresses as long as it is in a TiB all of a program's mapped blobs share, and opens 16 MiB of it at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
+| Slots | 60 distinct blobs in one program, so that the objects of its store blobs fit the slot it starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell with no object left for one more piece closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
+| Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and maps no store blob: a cell maps one at its first use, a run of addresses as long as it is in a TiB all of a program's mapped blobs share, and opens 16 MiB of it at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
 
 ### Zero values
 

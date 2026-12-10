@@ -358,7 +358,7 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
     uint8_t blob[32];
     if (const_blob(em->ck, d, blob)) {
         /* a blob constant: its slot's slice, a store blob's mapped at the
-         * cell's first read of it (lang/emit.c, emit_assets) */
+         * cell's first use of it (lang/emit.c, emit_assets) */
         uint32_t slot = 0;
         while (slot < em->blob_count && memcmp(em->blobs[slot], blob, 32) != 0) {
             slot++;

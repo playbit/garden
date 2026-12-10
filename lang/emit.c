@@ -1779,8 +1779,8 @@ static void emit_prologue(struct emitter* em) {
 /* The blob slots (lang.md 2, "Blobs"): the manifest the image carries, an id
  * a slot, and the slices lent before any global's initializer, each where
  * the runtime found the slot's bytes (cell/cell.h, cell_blobs). A slot in
- * the store has no bytes until a read of it, g_blob, maps them, so that a
- * cell pays for the store blobs it reads alone (cell_blob_map). */
+ * the store has no bytes until a use of it, g_blob, maps them, so that a
+ * cell pays for the store blobs it uses alone (cell_blob_map). */
 static void emit_assets(struct emitter* em) {
     uint32_t count = em->blob_count;
     if (!count)

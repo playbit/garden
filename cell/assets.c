@@ -1,7 +1,7 @@
 /* A program's blob constants (docs/lang.md, "Slots"): where the bytes of
- * each slot are, read-only, with no copy made. A store blob is mapped when
- * the cell first reads it, so that a cell pays its slot's objects for the
- * blobs it reads alone. */
+ * each slot are, read-only, with no copy made. A store blob is mapped where
+ * the cell first uses a constant of it, so that a cell pays its slot's
+ * objects for the blobs it uses alone. */
 #include "cell/assets.h"
 #include "cell/cell.h"
 
@@ -56,7 +56,7 @@ void cell_blobs(
     for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_place place;
         __builtin_memcpy(&place, places + i * sizeof place, sizeof place);
-        if (place.record) { /* a store blob: cell_blob_map, at its first read */
+        if (place.record) { /* a store blob: cell_blob_map, at its first use */
             bytes[i] = NULL;
             length[i] = 0;
             continue;

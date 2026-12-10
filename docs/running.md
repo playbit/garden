@@ -268,7 +268,9 @@ executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
-60 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
+60 blobs of 512 KiB where the store keeps them, one of 16 blobs of
+16 MiB that spawns 8 cells, alive at once, each reading one, and one that
+reads all 16 while it holds 70 Memory objects. It restarts the filesystem,
 boots cold, starts a named child and a filesystem client on a stored-root
 boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.

@@ -218,7 +218,7 @@ static uint8_t* table_make(uint64_t size, uint64_t count, const struct cell_asse
 
 /* A program's slots at its start: in the image's catalog, or where a blob
  * table places each, a bound catalog or nowhere, and a store record's
- * Space at the slot's first read. */
+ * Space at the slot's first use. */
 static void placed(void) {
     struct sys_asset_slot slots[ENTRIES];
     const uint8_t*        bytes[ENTRIES];

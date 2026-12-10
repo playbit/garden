@@ -116,12 +116,16 @@ def main():
         wait_log("heavy: 60 blobs read")
 
     def spawned_readers(temp, base):
-        # A cell maps a store blob at its first read, so a cell a program
-        # spawns pays its spawner's slot only for the blobs it reads. 16
+        # A cell maps a store blob at its first use, so a cell a program
+        # spawns pays its spawner's slot only for the blobs it uses. 16
         # blobs of 16 MiB and a byte, two extents each, whose ids a cell
         # keeps in a Memory object of the slot for each blob it maps: 8
         # cells alive at once, each reading both ends of one, fit, where
         # mapping all 16 at each cell's start took 8 times 17 objects.
+        # Then one cell holds 70 Memory objects and reads both ends of all
+        # 16: with the table's 19 they leave room for 13 blobs' ids and
+        # extents, so the 14th blob's ids need the extent opened first
+        # closed, as one more extent would.
         tree = temp / "spread"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
@@ -151,9 +155,22 @@ def main():
             + ''.join(f'  if slot == {i} then {{ return int B{i}[0] + 256 * int B{i}[{size - 1}] }}\n'
                       for i in range(16))
             + '  return -1\n}\n')
+        (tree / "late.g").write_text(
+            ''.join(f'const B{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
+            + 'fn main = {\n'
+            + ''.join(f'  let m{i} = memcreate 4096\n' for i in range(70))
+            + '  var sum = 0\n'
+            + ''.join(f'  sum = sum + int B{i}[0] + 256 * int B{i}[{size - 1}]\n' for i in range(16))
+            + f'  assert sum == {sum(i + 256 * (255 - i) for i in range(16))}\n'
+            + '  var held = 0\n'
+            + ''.join(f'  if let k = m{i} then {{ held = held + 1 + 0 * memsize k }}\n' for i in range(70))
+            + '  assert held == 70\n'
+            + '  print "late: 16 blobs read in a slot of 70 Memory objects\\n"\n}\n')
         garden("src", "import", tree)
         success("run", "spread.main", (tree / ".base").read_text().strip())
         wait_log("spread: 8 cells read a blob each of 16")
+        success("run", "late.main", (tree / ".base").read_text().strip())
+        wait_log("late: 16 blobs read in a slot of 70 Memory objects")
 
     def large_blob(temp, base):
         # A blob constant past half a GiB, more than one Memory may hold and
@@ -462,7 +479,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, 60 mapped blobs, 8 spawned readers of 16 blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
+                  "filesystem restart, 60 mapped blobs, 8 spawned readers of 16 blobs, a late reader of all 16, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

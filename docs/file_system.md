@@ -743,8 +743,8 @@ capability to a blob table in the supervisor as it has it
 (`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
 that places each slot in the image's catalog or in a Space, and freezes
 it. The supervisor holds the capabilities' objects while the page lives. A
-cell of the program opens one (`SYS_OP_ASSET_OPEN`) and maps it when it
-first reads that blob: the store's own blocks, read-only, loaded and
+cell of the program opens one (`SYS_OP_ASSET_OPEN`) and maps it where it
+first uses that blob's constant: the store's own blocks, read-only, loaded and
 checked against the store's hashes at the first read, shared by every
 cell that maps the blob and copied for none. A program that reads a few
 bytes of a large blob loads the 2 MiB blocks it touches and no more. G
@@ -762,7 +762,7 @@ flowchart LR
     F -->|the record's Space, READ, and its size| I
     I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
     I -->|CELL_START with the table| C["G cell"]
-    C -->|at a blob's first read: ASSET_OPEN its Space, map the store's blocks| V
+    C -->|at a blob's first use: ASSET_OPEN its Space, map the store's blocks| V
 ```
 
 Six debts are named here. One put or fetch runs at a time, so a small
@@ -785,13 +785,13 @@ supervisor lends the room for one table's, 60. A cell maps a blob through
 its extents, one Space for each 16 MiB, each an object of its slot while
 the cell has it open, so a store blob costs the slot a program starts in
 one object, and one more while a cell reads it. A blob past 16 MiB takes
-a small Memory object too, from a cell's first read of it. A program has
+a small Memory object too, from a cell's first use of it. A program has
 at most 60 store blobs (`SYS_ASSETS_MAX`): with its table, heap and
 store, and an extent of each open, they take 123 of the slot's 128. A
 start brings the table and what is bound to it, and passes over a free
-slot without room for them. A cell maps a store blob when it first reads
+slot without room for them. A cell maps a store blob where it first uses
 it, and a spawned cell's objects are its spawner's slot's, so each cell a
-program spawns costs that slot the objects of the blobs it reads, and
+program spawns costs that slot the objects of the blobs it uses, and
 nothing for the others. A cell whose slot has no object for one more
 extent closes the one it opened first, and one with room for fewer than
 two ends where it reads ([above](#mapping-a-whole-body)): the cells of a
