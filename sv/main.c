@@ -2567,7 +2567,7 @@ void sv_cell_stopped(void) {
         return; /* a console port, a bound UDP socket or an armed timer can deliver input */
     }
     if (cell_timed_any()) {
-        return; /* a WAIT's deadline completes it: its thread sleeps until then (sv/host.c) */
+        return; /* a WAIT's deadline completes it: its thread sleeps or lends until then */
     }
     cells_count_check();
     print_str(

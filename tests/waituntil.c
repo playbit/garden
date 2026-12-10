@@ -12,8 +12,9 @@
  *     after the deadline, it wakes at the resume;
  *   - a send and a WAIT with a deadline in one doorbell, 100 round trips
  *     with a child that answers: the answer ends the WAIT. Such a doorbell
- *     is not handed off (docs/m3.md 2), which a cell cannot see and the
- *     run's end here does not report: sv/test/ring_test.c checks it.
+ *     hands the thread off as one whose WAIT has no deadline (docs/m3.md
+ *     2), which a cell cannot see and the run's end here does not report:
+ *     sv/test/ring_test.c and tests/handoff check it.
  * Then "waituntil: ok", and the last case, which ends the run: the parent
  * pauses a child that sleeps and waits for its report, which cannot come,
  * and sv reports the deadlock with that cell "paused": a paused cell does
