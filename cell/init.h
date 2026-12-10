@@ -100,7 +100,9 @@ _Static_assert(
                         /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
                         /* when a slot holds a root this init cannot read, another */
                         /* version's or one whose line it cannot read. INIT_E_COMPILER */
-                        /* when the trusted grant for compiled rows is absent. */
+                        /* when the trusted grant for compiled rows is absent. SYS_E_FULL */
+                        /* when it deleted no binary and the store's device has no room */
+                        /* to retire a binary's Space or to write init's store. */
 #define INIT_STAGE 9    /* a root into the trial slot: hash the sv's binary, init_hash init's, */
                         /* name the line, each binary in the cache: 0 and the root's hash, the */
                         /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */

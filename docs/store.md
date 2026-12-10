@@ -1659,16 +1659,20 @@ its size past the limit for one, has its Space retired with it.
 
 That `COMMIT` writes the map, which needs the device's reserve, and a
 collection is what makes room on a full device. So when it is refused
-for room init retires the Spaces alone, in a `COMMIT` that needs only
-the floor a delete needs, and then deletes the entries in memory, for
-the map's next `COMMIT`. That `COMMIT` may still have no room when the
-collection ends, until the store has reclaimed the pages: the collection
-answers its count all the same, the Spaces being retired, and a
-collection that deleted nothing answers `SYS_E_FULL` until the map is
-written. Only
-on that path can a crash leave an entry whose Space is gone. It is
-listed and counted until a start, a stage as `sv` or init, or a push of
-its hash finds the Space gone and drops it, or a collection deletes it.
+for room init retires the Spaces alone, first, a `COMMIT` each, which
+needs the floor a delete needs and 44 pages, and then deletes their
+entries in memory, for the map's next `COMMIT`. It stops at a Space the
+device has no room to retire, and the next collection goes on from
+there once the store has reclaimed the pages. A collection that deleted
+binaries answers their count, though the map may not be written yet; one
+that deleted none answers `SYS_E_FULL` while the device has no room to
+retire a Space or to write the map, which the Spaces retired may be too
+small to make. Only on that path can an entry be left whose Space is
+gone: when the run ends before the map is written, by a crash or by a
+halt on a device still full. Such an entry is listed and counted until a
+start, a stage as `sv` or init, or a push of its hash finds the Space
+gone and drops it, or a collection deletes it, which a pin on its hash
+prevents.
 
 The cache has two caps. Its binaries together are at most 1 GiB, the sum
 of the sizes in their entries. And the store itself, which holds the

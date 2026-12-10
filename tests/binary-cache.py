@@ -80,6 +80,18 @@ def pin(port, digest, label):
             return struct.unpack_from("<q", body, 8)[0]
 
 
+def kill(pid):
+    """The VM's process killed, and gone before anything opens its disk again."""
+    os.kill(pid, signal.SIGKILL)
+    for turn in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    raise TimeoutError("the VM's process did not end within 10 s")
+
+
 def owned(store):
     """The Spaces the store owns: the cache's binaries."""
     return sum(1 for line in garden("spaces").splitlines() if line.endswith("owned by " + store))
@@ -116,6 +128,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         # largest binary the cache stores. A refused push leaves no binary and no Space.
         with socket.socket(socket.AF_UNIX) as port:
             port.connect(str(build / (name + ".sock")))
+            port.settimeout(60)  # for one answer
             other = bytes([7]) * (PIECE + 4096)
             assert piece(port, len(other), PIECE, other[PIECE:]) == SYS_E_INVALID
             assert piece(port, len(other), 0, other[:PIECE]) == MORE
@@ -133,10 +146,16 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
 
         # A push is committed where it is stored: the VM killed, the store
         # verified, and the binary starts from the store on the next boot.
-        os.kill(int((build / (name + ".pid")).read_text()), signal.SIGKILL)
-        time.sleep(1)
+        kill(int((build / (name + ".pid")).read_text()))
         subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
-        boot()
+        for turn in range(10):  # the killed VM's helper may hold the disk a moment longer
+            try:
+                boot()
+                break
+            except RuntimeError as error:
+                if "storage device attachment is invalid" not in str(error) or turn == 9:
+                    raise
+                time.sleep(1)
         assert f"binary {digest}: {len(image)} bytes" in garden("binaries")
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
@@ -163,6 +182,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         # same, since it is what makes room, and then a push stores.
         with socket.socket(socket.AF_UNIX) as port:
             port.connect(str(build / (name + ".sock")))
+            port.settimeout(60)  # for one answer
             stored = 0
             for size in (64 << 20, 8 << 20, 1 << 20, 1 << 16):
                 while push(port, size, stored) == 0:

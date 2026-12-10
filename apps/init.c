@@ -3238,22 +3238,56 @@ static void entries_restore(struct kv* s) {
     cell_assert(w >= 0 && kv_abort(s, w) == 0);
 }
 
+/* doomed[]'s first n on a device with no room for the store's own write:
+ * the Spaces retired first, a COMMIT each, and then the entries deleted in
+ * memory, for the store's next COMMIT. A COMMIT that only retires needs
+ * the floor and a share for each Space (lib/ostore.h, OSTORE_FLOOR,
+ * OSTORE_OWED_DELETE), which the smallest device's reserve holds for
+ * fewer than a round's, hence one each. The entries before the first
+ * Space that could not be retired are deleted: their count, or the
+ * refusal when that is none. Every handle is consumed or closed. */
+static int64_t sweep_delete_full(struct kv* s, uint32_t n) {
+    uint32_t done = 0;
+    int64_t  r = 0;
+    while (done < n) { /* Bound: SYS_TX_DELETES_MAX */
+        r = doomed[done].space != 0 ? cell_commit_delete(NULL, 0, &doomed[done].space, 1, 0) : 0;
+        if (r < 0) {
+            break;
+        }
+        done++;
+    }
+    for (uint32_t i = done; i < n; i++) {
+        if (doomed[i].space != 0) {
+            cell_assert(cell_space_close(doomed[i].space) == 0);
+        }
+    }
+    if (done == 0) {
+        return r;
+    }
+    r = entries_delete(s, done);
+    if (r < 0) {
+        SAY("init: entries whose Spaces a collection retired could not be deleted\n");
+        return r;
+    }
+    (void)changed();
+    return done;
+}
+
 /* doomed[]'s first n deleted: the entries in one transaction of the
  * store, and that with their Spaces' retirement in one COMMIT, so that
  * neither a Space is left that no entry names nor an entry whose Space is
  * gone, whatever stops the run. With no Space among them the entries are
  * deleted in memory, for the store's next COMMIT.
  *
- * That COMMIT writes the store, which needs the device's reserve, where
- * one that only retires needs the floor (lib/ostore.h, OSTORE_FLOOR), and
- * a collection is what makes room on a full device. So when it is
- * refused for room the Spaces are retired alone, first, and the entries
- * deleted in memory. Only there can a crash leave an entry whose Space is
- * gone: one a start, a stage or a push of its hash drops, and the next
- * collection deletes unless something roots it.
+ * That COMMIT writes the store, which needs the device's reserve, and a
+ * collection is what makes room on a full device. So when it is refused
+ * for room the Spaces are retired alone, first (sweep_delete_full). Only
+ * there can an entry be left whose Space is gone, when the run ends
+ * before the store is written: one a start, a stage or a push of its hash
+ * drops, and the next collection deletes unless something roots it.
  *
- * 0, or the error with every handle closed or consumed, and nothing
- * deleted unless the entries of retired Spaces could not be. */
+ * The count deleted, n but for a full device, or the error with nothing
+ * deleted and every handle closed. */
 static int64_t sweep_delete(struct kv* s, uint32_t n) {
     int64_t  retire[SYS_TX_DELETES_MAX];
     uint32_t spaces = 0;
@@ -3264,22 +3298,19 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
     }
     int64_t r = entries_delete(s, n);
     if (r == 0 && spaces == 0) {
-        return changed();
+        (void)changed();
+        return n;
     }
     if (r == 0) {
         int64_t store = cell_store_handle();
         r = cell_commit_delete(&store, 1, retire, spaces, 0);
         if (r >= 0) {
             dirty = 0; /* the store went with it */
-            return 0;
+            return n;
         }
         entries_restore(s);
-        if (r == SYS_E_FULL && cell_commit_delete(NULL, 0, retire, spaces, 0) >= 0) {
-            r = entries_delete(s, n);
-            if (r < 0) {
-                SAY("init: entries whose Spaces a collection retired could not be deleted\n");
-            }
-            return r < 0 ? r : changed();
+        if (r == SYS_E_FULL) {
+            return sweep_delete_full(s, n);
         }
     }
     for (uint32_t i = 0; i < spaces; i++) {
@@ -3291,7 +3322,9 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
 /* Every 'i' entry that is no root's and that no kept compiled row names
  * deleted, with the Space of each binary's entry: the count of binaries'
  * entries deleted, which a compiled row is not, or the first error, what
- * was deleted before it staying deleted. An entry whose key
+ * was deleted before it staying deleted. On a device too full to retire
+ * another Space the sweep stops, with its count when it deleted any: the
+ * next collection goes on once the store has reclaimed the pages. An entry whose key
  * is not a hash's, or that is not a valid entry of this version, is
  * deleted whatever names it (docs/store.md, "The binary cache"). */
 static int64_t sweep(struct kv* s) {
@@ -3316,10 +3349,13 @@ static int64_t sweep(struct kv* s) {
         n = sweep_pick(s, at, &at_len);
         r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
         if (r < 0) {
-            return r;
+            return r == SYS_E_FULL && deleted > 0 ? deleted : r;
         }
-        for (int64_t i = 0; i < n; i++) {
+        for (int64_t i = 0; i < r; i++) {
             deleted += doomed[i].key_len == BINARY_KEY;
+        }
+        if (r < n) {
+            break;
         }
     }
     return deleted;
@@ -3329,9 +3365,9 @@ static int64_t sweep(struct kv* s) {
  * sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
  * they deleted was garbage. The count too when binaries were deleted and
- * only the store's last COMMIT has no room yet on a full device, where
- * retiring their Spaces is what makes it. Nothing is deleted when the mark cannot be
- * made whole: a slot this init cannot read (slot_hashes_load). */
+ * only the compaction or the store's last COMMIT has no room yet on a
+ * full device, where retiring their Spaces is what makes it. Nothing is deleted when the mark
+ * cannot be made whole: a slot this init cannot read (slot_hashes_load). */
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
@@ -3352,7 +3388,7 @@ static int64_t collect(void) {
         garbage = 0;
     }
     collected_held |= held != NULL;
-    if (r >= 0 && c == SYS_E_FULL && deleted > 0) {
+    if (deleted > 0 && (r >= 0 || r == KV_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
         return deleted; /* their Spaces are retired; the store's COMMIT follows (sweep_delete) */
     }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
@@ -3696,7 +3732,7 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
     int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
-    if (r < 0 && r != KV_E_NOTFOUND) {
+    if (r < 0 && r != KV_E_NOTFOUND) { /* else 1, the entry deleted, or there was none */
         SAY("init: a corrupt binary entry could not be deleted\n");
         return r;
     }
