@@ -332,6 +332,12 @@ func stageCommand(_ instance: Instance) throws {
             let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
                 if type == AGENT_ROOT { trial = try parseRoot(p) }
             }
+            if result == INIT_E_TOOBIG {
+                throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 1 MiB each, or a bootstrap binary too large for its region)")
+            }
+            if result == -6 { // SYS_E_RIGHTS
+                throw Failure("source stage failed: the root requires external namespace bindings")
+            }
             if result == INIT_E_ASSETS {
                 throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
             }
@@ -388,20 +394,13 @@ func tryCommand(_ instance: Instance) throws {
 func activateCommand(_ instance: Instance) throws {
     guard rest.count == 1 else { throw Failure("garden activate <root>") }
     let c = try connect(instance)
-    let hash = try parseHash(rest[0])
-    let slots = try roots(c)
-    let digest = hashHex(hash[...])
-    if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
-        defer { close(c.fd) }
-        try sendRecord(c, AGENT_ACTIVATE, hash + le32(1)) // INIT_ACTIVATE_ACK
-        guard let result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 5000) else {
-            throw Failure("no acknowledgement of activation for \(digest)")
-        }
-        if result < 0 { throw Failure("source root activation refused (\(result))") }
+    let r: ActivateResult
+    switch try activate(c, root: rest[0]) {
+    case .committed(let digest):
         say("garden: committed \(digest) to current for restart; see \(instance.consolePath) for the boot")
         return
+    case .restarted(let result): r = result
     }
-    let r = try activate(c, root: rest[0])
     defer { close(r.connection.fd) }
     for line in r.roots.flatMap({ $0.lines }) { say(line) }
     if r.fellBack {

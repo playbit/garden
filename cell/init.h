@@ -115,7 +115,7 @@ _Static_assert(
     10 /* the slot holding root hash, trial, good or current, copied to current \
         */
        /* with no attempts, committed: 0, then restart; INIT_E_NOBINARY for no slot */
-/* With ACK, init returns the commit result. Gateway delivers it before asking for restart. */
+/* With ACK, init returns the commit result. Gateway requests restart on the host's receipt. */
 #define INIT_ACTIVATE_ACK 1
 #define INIT_GOOD         11 /* current copied to good, both with no attempts, committed: 0; */
                              /* SYS_E_INVALID when this run was not booted from current */

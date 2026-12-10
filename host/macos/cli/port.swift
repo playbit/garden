@@ -717,22 +717,24 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         }
         proc.standardOutput = serial
         let root = spec.options.first { $0.hasPrefix("system=") }.map { String($0.dropFirst(7)).lowercased() }
-        var selected = root == nil
+        var selected = root == nil, started = !spec.binaries.isEmpty
         var tail = ""
         try proc.run()
         while true {
             let bytes = serial.fileHandleForReading.availableData
             if bytes.isEmpty { break }
             FileHandle.standardOutput.write(bytes)
-            if !selected, let root {
+            if !started {
                 let chunk = tail + String(decoding: bytes, as: UTF8.self)
-                selected = chunk.contains("sv: boot: the root \(root) in slot ")
+                if let root { selected = selected || chunk.contains("sv: boot: the root \(root) in slot ") }
+                started = selected && chunk.contains("init: started G root")
                 tail = String(chunk.suffix(128))
             }
         }
         proc.waitUntilExit()
         if proc.terminationStatus != 0 { exit(proc.terminationStatus) }
         if !selected, let root { throw Failure("could not boot the selected root \(root)") }
+        if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
         exit(0)
     }
     if !spec.offscreen { vm.append("display=" + (spec.size ?? "1")) }
@@ -1406,6 +1408,32 @@ struct ActivateResult {
     }
 }
 
+enum Activation {
+    case committed(String) // a G root confirms itself; the old connection is closed
+    case restarted(ActivateResult)
+}
+
+func activate(_ c: Connection, root: String) throws -> Activation {
+    let hash = try parseHash(root)
+    let digest = hashHex(hash[...])
+    do {
+        let slots = try roots(c)
+        if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
+            try sendRecord(c, AGENT_ACTIVATE, hash + le32(1)) // INIT_ACTIVATE_ACK
+            guard let result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000) else {
+                throw Failure("no acknowledgement of activation for \(digest)", lost: true)
+            }
+            if result != 0 { throw Failure("source root activation refused (\(result))") }
+            close(c.fd)
+            return .committed(digest)
+        }
+    } catch let e as Failure where e.lost {
+        close(c.fd)
+        throw e
+    }
+    return .restarted(try activatePackaged(c, hash: hash, want: digest))
+}
+
 // ACTIVATE, then the restarted instance: pings until a gateway answers and
 // asks it for the roots, until it says it was booted from current with
 // this root, or from good. Bytes sent as the restart begins are lost, and
@@ -1415,12 +1443,10 @@ struct ActivateResult {
 // good holds already is not on trial: sv counts no attempt for it and
 // there is nothing to declare. A Failure that is not lost leaves c open
 // and the caller's; a lost one leaves none.
-func activate(_ c: Connection, root: String) throws -> ActivateResult {
-    let h = try parseHash(root)
-    let want = hashHex(h[0..<32])
+private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) throws -> ActivateResult {
     let start = DispatchTime.now().uptimeNanoseconds
     do {
-        try sendRecord(c, AGENT_ACTIVATE, h)
+        try sendRecord(c, AGENT_ACTIVATE, hash)
     } catch let e as Failure where e.lost {
         close(c.fd) // a lost one leaves none
         throw e
@@ -1648,6 +1674,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
+    case -2: throw Failure("\(hash): the program requires a different supervisor")
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")

@@ -2,6 +2,7 @@
 """Local G4 acceptance on a disposable Mac profile and disk, after gmake."""
 from hashlib import sha256
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -94,6 +95,8 @@ def exercise(tmp, name, packaged):
         legacy = garden("stage", *parts)
         old = re.search(r"trial: root (" + HEX + ")", legacy)[1]
         garden("halt")
+        refused = garden("boot", "console=1", "buildport=0", "system=" + old, ok=False)
+        assert "a role without its port" in refused and "could not start G root" in refused, refused
         garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + old)
         # Let that system's own init write the v2 slot which this image boots next.
         assert f"trial: root {old}" in garden("stage", *parts)
@@ -146,8 +149,13 @@ def exercise(tmp, name, packaged):
         explicit = select(failed, "trial")
         report(explicit)
         assert "fault: BRK" in explicit and "booting good" not in explicit, explicit
-        accepted = garden("activate", failed)
-        assert f"committed {failed} to current for restart" in accepted, accepted
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "garden_activate", "arguments": {"instance": name, "root": failed}}}
+        mcp = subprocess.run([BUILD / "garden", "mcp"], cwd=ROOT, env=env, text=True,
+                             input=json.dumps(call) + "\n", capture_output=True, check=True, timeout=30)
+        accepted = next(r["result"] for line in mcp.stdout.splitlines()
+                        if (r := json.loads(line)).get("id") == 1)
+        assert accepted.get("structuredContent") == {"committed": True, "root": failed}, accepted
         fallback = wait_off()
         report(fallback)
         expected = [f"the root {failed} in slot current, attempt 1", "fault: BRK",
@@ -174,8 +182,71 @@ def exercise(tmp, name, packaged):
         child.write_text(child_text)
         (tree / "platform.g").write_text('const SV str = "' + "ee" * 32 + '"\n')
         garden("src", "import", tree)
-        wrong_sv = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        wrong_sv, wrong_code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
+        for label in ("cold", "warm"):
+            assert "different supervisor" in garden("start", wrong_code, label, ok=False)
         assert "supervisor" in garden("stage", wrong_sv, ok=False)
+        assert garden("roots") == slots
+        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        root_text = (ROOT / "tests/fixtures/g4/system.g").read_text()
+        root.write_text("persist witness int in shared\n" + root_text.replace(
+            "  try send ready 1", "  try send ready witness"))
+        garden("src", "import", tree)
+        bound = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "external namespace bindings" in garden("stage", bound, ok=False)
+        assert garden("roots") == slots
+
+        # This parent owns the table and supplies the child's external binding.
+        # The ordinary app named system keeps its own value across the boot.
+        root.write_text("persist witness int\n" + root_text.replace(
+            "  let report", "  assert witness == 0\n  witness = 7\n  commit witness\n  let report"
+        ).replace("child.main report", 'child.main "reader" report in shared') + """
+fn app = {
+  supervisor platform.SV
+  if witness == 0 then {
+    witness = 41
+    commit witness
+    write "G4 app initialized\\n"
+  } else {
+    assert witness == 41
+    write "G4 app retained 41\\n"
+  }
+}
+""")
+        child.write_text("persist witness int in shared\n" + child_text.replace("send report 7", "send report witness"))
+        isolated = stage()
+        app = re.findall(HEX, garden("src", "hash", "main", "system.app"))[1]
+        assert "exited with 0" in garden("start", "-w", "100", app, "system")
+        assert "G4 app initialized" in console.read_text()
+        garden("halt")
+        report(select(isolated, "trial", "second", trial=False))
+        manage()
+        assert "exited with 0" in garden("start", "-w", "100", app, "system")
+        assert "G4 app retained 41" in console.read_text()
+
+        # The ordinary build cache can hold this child, but PROGRAM_PUBLISH
+        # cannot. Keep the prior trial when any reached executable is too big.
+        slots = garden("roots")
+        shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".base"))
+        child.write_text("""fn main = {
+  let begin = monotime ()
+  if monotime () < begin then {
+    tests.fscross.main ()
+    tests.fscopy.main ()
+  }
+}
+""")
+        root.write_text("""fn main = {
+  supervisor platform.SV
+  let ready, _ = endpoint int
+  let service, _ = channel std.fs.Attach
+  let _ = try spawn prog child.main service
+  try send ready 1
+}
+""")
+        garden("src", "import", tree)
+        large = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "1 MiB" in garden("stage", large, ok=False)
         assert garden("roots") == slots
         garden("halt")
     finally:

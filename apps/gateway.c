@@ -1007,6 +1007,13 @@ static void boot_ask(const struct agent_header* h, const uint8_t* payload) {
                ? INIT_GOOD
                : INIT_ROOTS;
     if (h->type == AGENT_ACTIVATE) {
+        /* The host received the commit reply. Init checks the pending activation. */
+        if (!h->size) {
+            q.kind = INIT_HALT;
+            q.flags = SYS_HALT_RESTART;
+            done(h->type, ask_init(&q, 0, &r)); /* only a refusal returns */
+            return;
+        }
         memcpy(q.hash, payload, sizeof q.hash);
         if (h->size > sizeof q.hash) {
             memcpy(&q.flags, payload + sizeof q.hash, sizeof q.flags);
@@ -1018,12 +1025,6 @@ static void boot_ask(const struct agent_header* h, const uint8_t* payload) {
     }
     int64_t result = ask_init(&q, 0, &r);
     done(h->type, h->type == AGENT_ROOTS ? roots_send(result, 0) : result);
-    if (q.kind == INIT_ACTIVATE && q.flags == INIT_ACTIVATE_ACK && result == 0) {
-        flush(); /* acknowledge the committed current before the restart closes the port */
-        struct init_request restart = { .kind = INIT_HALT, .flags = SYS_HALT_RESTART };
-        (void)ask_init(&restart, 0, &r);
-        fail("init answered a restart");
-    }
 }
 
 /* START, PIN and UNPIN: the payload checked and asked of init, then DONE. */
@@ -1094,7 +1095,7 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
         case AGENT_STAGE:        ok = h->size == sizeof(struct agent_stage); break;
         case AGENT_STAGE_SOURCE: ok = h->size == SHA256_SIZE; break;
         case AGENT_ACTIVATE:
-            ok = h->size == SHA256_SIZE || h->size == SHA256_SIZE + sizeof(uint32_t);
+            ok = !h->size || h->size == SHA256_SIZE || h->size == SHA256_SIZE + sizeof(uint32_t);
             break;
         default: return 0;
     }

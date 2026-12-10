@@ -56,7 +56,8 @@ struct agent_header {
                           /* DONE, 0, or INIT_E_NOBINARY, INIT_E_TOOBIG, SYS_E_INVALID */
 #define AGENT_ACTIVATE 17 /* a root's hash, 32 bytes: DONE 0, and the run restarts, which */
                           /* may end it before the DONE goes out; or INIT_E_NOBINARY */
-/* A trailing uint32_t INIT_ACTIVATE_ACK requests DONE after commit, before restart. */
+/* A trailing uint32_t INIT_ACTIVATE_ACK requests DONE on commit. After receipt, the host
+ * sends an empty ACTIVATE to restart. Only a committed activation permits that restart. */
 #define AGENT_GOOD 18  /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
                        /* booted from current */
 #define AGENT_ROOTS 19 /* no payload: a ROOT per slot, then DONE with their count */
