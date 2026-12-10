@@ -30,7 +30,7 @@
 --
 -- A timer is named by the number its start gave, which no other timer of
 -- the set is ever given. A coroutine that only waits a while needs none
--- of this: sleep d.
+-- of this: std.time.sleep d.
 
 -- The most timers a set runs at once.
 const LIMIT int = 64

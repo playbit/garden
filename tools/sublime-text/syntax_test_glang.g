@@ -223,14 +223,13 @@ fn main = {
 --                                 ^^^^ variable.other.glang
 --                                                  ^^^ storage.type.glang
 --                                                                       ^^^ storage.type.glang
-  store b 8 (walltime ()); load u32 b 8; encode 5; print true "\n"; sleep @lib.n; sha256 `use`;
+  store b 8 (walltime ()); load u32 b 8; encode 5; print true "\n"; sha256 `use`;
 --^^^^^ support.function.builtin.glang
 --           ^^^^^^^^ support.function.builtin.glang
 --                         ^^^^ support.function.builtin.glang
 --                                       ^^^^^^ support.function.builtin.glang
 --                                                 ^^^^^ support.function.builtin.glang
---                                                                  ^^^^^ support.function.builtin.glang
---                                                                                ^^^^^^ support.function.builtin.glang
+--                                                                  ^^^^^^ support.function.builtin.glang
   memread m 0 b; memwrite m 0 b; recordhashstep slot key 0 n state; yield ();
 --^^^^^^^ support.function.builtin.glang
 --               ^^^^^^^^ support.function.builtin.glang
