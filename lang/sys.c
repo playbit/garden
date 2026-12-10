@@ -123,6 +123,7 @@ static const struct builtin builtins[] = {
     { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */
     { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */
     /* programs (docs/source.md 8, 11) */
+    { "supervisor", "", SB_SUPERVISOR },
     { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
 };
 

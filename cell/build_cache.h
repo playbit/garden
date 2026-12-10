@@ -32,9 +32,12 @@ static inline void build_toolchain(
 struct build_identity {
     uint8_t program[32], toolchain[32];
 };
+/* On the same private endpoint a source hash asks for the root code hash
+ * of that exact local closure. Both hashes are 32 bytes, an error is int64_t. */
 struct build_request {
     struct build_identity identity;
-    uint64_t              deadline; /* absolute guest counter ticks from init */
+    uint8_t               source[32]; /* for staging: restrict lookup to this checked closure */
+    uint64_t              deadline;   /* absolute guest counter ticks from init */
 };
 
 /* Counted edges follow the fixed header in the cache. Only these bytes,

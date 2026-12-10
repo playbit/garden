@@ -19,6 +19,7 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
+//   garden stage [-n <name>] <source-hash>
 //   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
@@ -146,14 +147,16 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
     var spec = BootSpec()
     for a in words {
         switch a {
+        case "console=1": spec.console = true
         case "offscreen=1": spec.offscreen = true
         case "background=1": spec.background = true
         case "incognito=1": spec.incognito = true
         case "display=1": break // the default
         case "service=0": spec.service = false
         case "buildport=0": spec.buildPort = false
+        case "network=0": spec.network = false
         default:
-            for word in ["offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
+            for word in ["console=", "offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
             if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the compiler") }
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
@@ -319,6 +322,23 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
+    if rest.count == 1 && !rest[0].contains("=") {
+        let hash = try parseHash(rest[0])
+        try withConnection(instance) { c in
+            _ = try push(c, binary: "_build/sv")
+            _ = try push(c, binary: "_build/apps/init.bin")
+            try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+            var trial: RootInfo?
+            let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
+                if type == AGENT_ROOT { trial = try parseRoot(p) }
+            }
+            guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
+                throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
+            }
+            for line in t.lines { say(line) }
+        }
+        return
+    }
     let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"]
     var parts: [String: String] = [:]
     for a in rest {
@@ -365,6 +385,19 @@ func tryCommand(_ instance: Instance) throws {
 func activateCommand(_ instance: Instance) throws {
     guard rest.count == 1 else { throw Failure("garden activate <root>") }
     let c = try connect(instance)
+    let hash = try parseHash(rest[0])
+    let slots = try roots(c)
+    let digest = hashHex(hash[...])
+    if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
+        defer { close(c.fd) }
+        try sendRecord(c, AGENT_ACTIVATE, hash + le32(1)) // INIT_ACTIVATE_ACK
+        guard let result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 5000) else {
+            throw Failure("no acknowledgement of activation for \(digest)")
+        }
+        if result < 0 { throw Failure("source root activation refused (\(result))") }
+        say("garden: committed \(digest) to current for restart; see \(instance.consolePath) for the boot")
+        return
+    }
     let r = try activate(c, root: rest[0])
     defer { close(r.connection.fd) }
     for line in r.roots.flatMap({ $0.lines }) { say(line) }

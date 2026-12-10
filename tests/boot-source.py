@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Local G4 acceptance on a disposable Mac profile and disk, after gmake."""
+from hashlib import sha256
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+HEX = r"[0-9a-f]{64}"
+
+
+def exercise(tmp, name, packaged):
+    disk = BUILD / (name + ".store.img")
+    image = tmp / "disk"
+    with image.open("xb") as f:
+        f.truncate(512 << 20)
+    disk.symlink_to(image)
+    env = dict(os.environ, GARDEN_PROFILE=str(tmp))
+    console = BUILD / (name + ".console")
+
+    def garden(op, *args, ok=True):
+        cmd = ["_build/garden", op, "-n", name, *map(str, args)]
+        print(shlex.join(cmd), flush=True)
+        r = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=240)
+        assert (r.returncode == 0) == ok, r.stdout
+        return r.stdout
+
+    def manage():
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+               "_build/apps/gateway.bin", "_build/apps/source.bin")
+
+    builds = {}
+
+    def stage():
+        garden("src", "import", tree)
+        digest, code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
+        trial = garden("stage", digest)
+        assert f"trial: root {digest}, attempts 0" in trial and code in trial, trial
+        compiled = re.search(r"G root code and binary: (" + HEX + ") (" + HEX + ")", trial)
+        assert compiled and compiled[1] == code and len({digest, code, compiled[2]}) == 3, trial
+        builds[digest] = (code, compiled[2])
+        print(trial, end="", flush=True)
+        return digest
+
+    def wait_off():
+        pidfile = BUILD / (name + ".pid")
+        until = time.monotonic() + 30
+        while pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), 0)
+            except (FileNotFoundError, ProcessLookupError):
+                break
+            if time.monotonic() >= until:
+                raise RuntimeError(console.read_text()[-3000:])
+            time.sleep(.05)
+        return console.read_text(errors="replace")
+
+    def select(digest, slot, edition=None, trial=True):
+        op = "try" if trial else "boot"
+        log = garden(op, "console=1", "buildport=0", digest if trial else "system=" + digest,
+                     ok=slot is not None)
+        if slot:
+            assert f"the root {digest} in slot {slot}, chosen by system=" in log, log
+            code, binary = builds[digest]
+            assert f"G root code {code}, binary {binary}" in log, log
+        else:
+            assert f"system={digest}: no slot holds that root" in log, log
+        if edition:
+            assert f"G4 child: {edition} edition" in log and "init: G root ready" in log, log
+            assert "current copied to good" not in log, log
+        return log
+
+    def report(log):
+        print("\n".join(line for line in log.splitlines() if any(marker in line for marker in (
+            "G4 ", "G root", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
+
+    try:
+        tree = tmp / "src"
+        shutil.copytree(ROOT / "tests/fixtures/g4", tree)
+        sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
+        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        manage()
+        parts = (f"sv={packaged}/sv", f"init={packaged}/apps/init.bin",
+                 f"gateway={packaged}/apps/gateway.bin")
+        legacy = garden("stage", *parts)
+        old = re.search(r"trial: root (" + HEX + ")", legacy)[1]
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + old)
+        # Let that system's own init write the v2 slot which this image boots next.
+        assert f"trial: root {old}" in garden("stage", *parts)
+        garden("halt")
+        manage()
+        garden("try", "offscreen=1", "buildport=0", old)
+        other = name + "-try"
+        subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
+        # A stored v2 line may pair an older gateway with this build's init.
+        mixed = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", parts[2])
+        mixed_hash = re.search(r"trial: root (" + HEX + ")", mixed)[1]
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        garden("activate", mixed_hash)
+        assert f"good: root {mixed_hash}, attempts 0" in garden("roots")
+        garden("halt")
+        manage()
+        first = stage()
+        report(select(first, "trial", "first"))
+        assert f"committed {first} to current for restart" in garden("activate", first)
+        log = wait_off()
+        report(log)
+        assert "current copied to good" in log and log.count("G4 child: first edition") == 1, log
+
+        manage()
+        child = tree / "child.g"
+        child.write_text(child.read_text().replace("first edition", "second edition"))
+        second = stage()
+        assert second != first
+        assert builds[second][0] != builds[first][0]
+        garden("collect")
+        garden("halt")
+        report(select(second, "trial", "second", trial=False))
+        report(select(first, "current", "first", trial=False))
+        report(select("ff" * 32, None))
+        manage()
+        # Name now points at the second source. Stage the first closure again by S.
+        assert first in garden("stage", first)
+        # Neither executable identity is a source selector.
+        for executable in builds[first]:
+            assert "source stage failed" in garden("stage", executable, ok=False)
+        # Only the child changed between these two builds. Now fault the root
+        # itself before it signals readiness, after acquiring its startup end.
+        root = tree / "system.g"
+        root.write_text(root.read_text().replace("  try send ready 1",
+                        '  if cpuTicks () > 0 then panic "G4 root fault before good"\n  try send ready 1'))
+        failed = stage()
+        explicit = select(failed, "trial")
+        report(explicit)
+        assert "fault: BRK" in explicit and "booting good" not in explicit, explicit
+        accepted = garden("activate", failed)
+        assert f"committed {failed} to current for restart" in accepted, accepted
+        fallback = wait_off()
+        report(fallback)
+        expected = [f"the root {failed} in slot current, attempt 1", "fault: BRK",
+                    f"the root {failed} in slot current, attempt 2", "fault: BRK",
+                    "booted 2 times and not declared good: booting good",
+                    f"the root {first} in slot good", "G4 child: first edition"]
+        for marker in expected:
+            assert marker in fallback, marker + "\n" + fallback
+            fallback = fallback.split(marker, 1)[1]
+        manage()
+        slots = garden("roots")
+        print(slots, end="")
+        assert f"current: root {failed}, attempts 2" in slots
+        assert f"good: root {first}, attempts 0" in slots
+        assert f"trial: root {failed}, attempts 0" in slots
+        assert "source stage failed" in garden("stage", "ff" * 32, ok=False)
+        (tree / "platform.g").write_text('const SV str = "' + "ee" * 32 + '"\n')
+        garden("src", "import", tree)
+        wrong_sv = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "supervisor" in garden("stage", wrong_sv, ok=False)
+        assert garden("roots") == slots
+        garden("halt")
+    finally:
+        for n in (name, name + "-try"):
+            subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        disk.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packaged-build", type=Path, default=BUILD,
+                        help="optional earlier store-compatible build with a version 2 supervisor")
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)

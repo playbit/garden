@@ -240,6 +240,62 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Boot a local G system
+
+From the repository root on an Apple silicon Mac:
+
+```sh
+gmake
+python3 tests/boot-source.py
+```
+
+The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
+the commands, full hashes, child output, boot attempts and final slots.
+Pass `--packaged-build /path/to/older/_build` to also boot a version 2
+root with that build's supervisor, init and gateway. Its supervisor must
+support the disk's store format.
+
+For a manual run, choose a new instance name. Only the management boot
+needs a gateway, Source and the local compiler.
+
+```sh
+name=g4-local-$(date +%s)
+export GARDEN_PROFILE=$(mktemp -d)
+tree=$(mktemp -d)
+cp tests/fixtures/g4/*.g "$tree/"
+sv=$(shasum -a 256 _build/sv | cut -d' ' -f1)
+printf 'const SV str = "%s"\n' "$sv" > "$tree/platform.g"
+garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin
+garden src import "$tree"
+first=$(garden src hash main system.main | cut -d' ' -f1)
+garden stage "$first"
+garden try console=1 buildport=0 "$first"
+garden activate "$first"
+```
+
+The G root waits for the child's reply, signals readiness and exits.
+The activation acknowledgement means init has committed current. When G
+reports ready, init copies that build to good. After the VM powers off,
+start the management boot again to edit and stage the second edition.
+
+```sh
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin
+sed -i '' 's/first edition/second edition/' "$tree/child.g"
+garden src import "$tree"
+second=$(garden src hash main system.main | cut -d' ' -f1)
+garden stage "$second"
+garden halt
+garden boot console=1 buildport=0 system="$second"
+garden boot console=1 buildport=0 system="$first"
+```
+
+These console boots have no network device, compiler or gateway. Expect
+`G4 child: second edition` and then `G4 child: first edition`. The
+automated test also faults a candidate before readiness. An explicit
+`try` on a clone ends after that fault. Activating it on the original
+disk boots current twice, then boots good and prints the first edition.
+
 ### Programs with blob constants
 
 `lang blob` prints the Blob ID of a file's bytes on the host.

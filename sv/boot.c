@@ -10,6 +10,7 @@
  * end powers off; the execve of a slot's sv happens once per life, and
  * the life it starts powers off when its own hash is still not the
  * slot's. */
+#include "cell/boot.h"
 #include "sv/boot.h"
 #include "linux/dhcp.h"
 
@@ -78,6 +79,8 @@ static const char* program_path(const char* e) {
 void boot_programs_load(void) {
     for (uint32_t i = 0; i < ENV_MAX && env[i]; i++) {
         const char* path = program_path(env[i]);
+        if (path && boot_root_source())
+            sv_die("boot: progN= cannot add a binary to a source root");
         if (path)
             cell_program_load(path);
     }
@@ -267,8 +270,8 @@ static const char* slot_check(void) {
     if (s.magic != SYS_BOOT_SLOT_MAGIC) {
         return "its magic is not GRDNSLOT";
     }
-    if (s.version != SYS_BOOT_SLOT_VERSION) {
-        return "its version is not 2";
+    if (s.version != SYS_BOOT_SLOT_VERSION && s.version != SYS_BOOT_SLOT_SOURCE) {
+        return "unsupported boot slot version";
     }
     if (s.state == SYS_BOOT_SLOT_EMPTY) {
         return slot_empty;
@@ -285,7 +288,10 @@ static const char* slot_check(void) {
     if (s.line_len >= SYS_BOOT_LINE_MAX) {
         return "the line's length is not below 1,024";
     }
-    for (uint32_t i = 0; i < SYS_BOOT_LINE_MAX; i++) { /* Bound: the line's field */
+    if (s.version == SYS_BOOT_SLOT_SOURCE
+        && (s.line_len || !s.program_count || s.program_count > BOOT_PROGRAMS_MAX))
+        return "invalid source slot program list";
+    for (uint32_t i = 0; s.version == SYS_BOOT_SLOT_VERSION && i < SYS_BOOT_LINE_MAX; i++) {
         if ((s.line[i] == 0) != (i >= s.line_len)) {
             return "the line's bytes do not end in NUL padding at its length";
         }
@@ -298,6 +304,10 @@ static const char* slot_check(void) {
     sha256(slot_buf + SYS_BOOT_SLOT_INIT, s.init_size, h);
     if (memcmp(h, s.init_hash, SHA256_SIZE) != 0) {
         return "init's binary does not hash to its hash";
+    }
+    if (s.version == SYS_BOOT_SLOT_SOURCE) {
+        boot_binding(&s, h);
+        return memcmp(h, s.binding, sizeof h) ? "source slot build binding mismatch" : NULL;
     }
     root_hash(&s, h);
     if (memcmp(h, s.root, SHA256_SIZE) != 0) {
@@ -384,17 +394,18 @@ static int count_attempt(uint32_t space, uint32_t k) {
     return 1;
 }
 
-/* Whether slot_buf, which holds current, is on trial: its root is not the
- * one good holds. GOOD copies current to good, so a root that was declared
- * good is the same in both, and its boots are not counted: there is
- * nothing else to fall back to, and a count would send its third boot to
- * good with a line saying it was never declared. Good is read first, since
- * the read replaces slot_buf. */
+/* Confirmation is for this exact build. One source hash can be staged
+ * with two SDKs. A version 2 root already identifies its build. */
+static const uint8_t* slot_build(void) {
+    const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+    return s->version == SYS_BOOT_SLOT_SOURCE ? s->binding : s->root;
+}
+
 static int good_root(uint32_t space, uint8_t out[SHA256_SIZE]) {
     if (slot_load(space, SYS_BOOT_SLOT_GOOD) != NULL) {
         return 0;
     }
-    memcpy(out, ((const struct sys_boot_slot*)slot_buf)->root, SHA256_SIZE);
+    memcpy(out, slot_build(), SHA256_SIZE);
     return 1;
 }
 
@@ -416,7 +427,7 @@ static uint32_t choose_current(uint32_t space) {
     if (why)
         power_off("no root in current to boot");
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-    root_on_trial = !have_good || memcmp(s->root, good, SHA256_SIZE) != 0;
+    root_on_trial = !have_good || memcmp(slot_build(), good, SHA256_SIZE) != 0;
     root_fallback = root_on_trial && have_good;
     if (!root_on_trial) {
         return SYS_BOOT_SLOT_CURRENT;
@@ -459,9 +470,7 @@ static uint32_t choose_again(uint32_t space, const char* w) {
         power_off("the slot an earlier life chose is no root now");
     }
     root_on_trial =
-        k == SYS_BOOT_SLOT_CURRENT
-        && (!have_good
-            || memcmp(((const struct sys_boot_slot*)slot_buf)->root, good, SHA256_SIZE) != 0);
+        k == SYS_BOOT_SLOT_CURRENT && (!have_good || memcmp(slot_build(), good, SHA256_SIZE) != 0);
     /* As choose_current had it: with a root in good that is another, the
      * life that chose current counted the attempt, or it had chosen good. */
     root_fallback = root_on_trial && have_good;
@@ -529,6 +538,14 @@ static void say_root(void) {
     print_hash(s->init_hash);
     print_str(SV_STDERR, ", ");
     print_u64(SV_STDERR, s->init_size);
+    if (s->version == SYS_BOOT_SLOT_SOURCE) {
+        print_str(SV_STDERR, " bytes\nsv: boot: G root code ");
+        print_hash(s->programs[0].code);
+        print_str(SV_STDERR, ", binary ");
+        print_hash(s->programs[0].binary);
+        print_str(SV_STDERR, "\n");
+        return;
+    }
     print_str(SV_STDERR, " bytes\nsv: boot: its line: ");
     print_str(SV_STDERR, s->line);
     print_str(SV_STDERR, "\n");
@@ -568,8 +585,26 @@ int64_t boot_root_slot(void) {
     return root_slot;
 }
 
+int boot_root_source(void) {
+    return selected.version == SYS_BOOT_SLOT_SOURCE;
+}
+
+int boot_root_promote(void) {
+    return selected.version == SYS_BOOT_SLOT_SOURCE && root_slot == SYS_BOOT_SLOT_CURRENT
+        && !root_by_system && root_on_trial;
+}
+
 int boot_root_restarts(void) {
-    return root_slot == SYS_BOOT_SLOT_CURRENT && !root_by_system && root_fallback;
+    if (root_slot != SYS_BOOT_SLOT_CURRENT || root_by_system || !root_fallback)
+        return 0;
+    /* A source system may have confirmed this build and finished its work
+     * since the slot was chosen. Restart only while it still needs a trial. */
+    if (boot_root_source()) {
+        uint8_t good[SHA256_SIZE];
+        if (good_root(boot_space_index(), good) && !memcmp(selected.binding, good, sizeof good))
+            return 0;
+    }
+    return 1;
 }
 
 int boot_root_role(const char* word, uint32_t len) {

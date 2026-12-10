@@ -18,6 +18,7 @@ let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGE
 let AGENT_RETIRE: UInt32 = 32
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
 let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
+let AGENT_STAGE_SOURCE: UInt32 = 35
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_STARTED: UInt32 = 126
@@ -417,7 +418,7 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
+        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected START record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
@@ -579,10 +580,12 @@ struct BootSpec {
     var binaries: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
+    var console = false // a foreground VM with its console on this terminal
     var offscreen = false
     var background = false
     var incognito = false // the store on a clone of the image that the run throws away
     var buildPort = true
+    var network = true // network=0 omits the VM's NIC, including across restarts
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
@@ -614,7 +617,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         // open gives the app none of this process's environment, so the
         // profile's name is passed by its own option.
         if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
-            || spec.incognito || spec.store != nil
+            || spec.incognito || spec.store != nil || spec.console || !spec.network
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
@@ -698,25 +701,56 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     argv += (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
     if spec.offscreen || spec.background { argv.append("-g") }
-    argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
+    var vm = [ "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
-    if spec.incognito { argv.append("incognito=1") }
-    if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
-    if spec.background { argv.append("background=1") }
-    argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
-    if spec.service { argv.append("service=1") }
+    if spec.incognito { vm.append("incognito=1") }
+    if spec.console {
+        guard !spec.background, spec.size == nil else { throw Failure("console=1 runs headless") }
+        // A local console system can have no gateway. Forward the serial
+        // stream until power-off. An explicit selection must have booted.
+        let proc = Process(), serial = Pipe()
+        proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
+        proc.arguments = vm + ["pid=" + instance.pidPath] + vzrunWords
+        if !spec.buildPort {
+            proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BUILD_PORT": "0"]) { _, new in new }
+        }
+        proc.standardOutput = serial
+        let root = spec.options.first { $0.hasPrefix("system=") }.map { String($0.dropFirst(7)).lowercased() }
+        var selected = root == nil
+        var tail = ""
+        try proc.run()
+        while true {
+            let bytes = serial.fileHandleForReading.availableData
+            if bytes.isEmpty { break }
+            FileHandle.standardOutput.write(bytes)
+            if !selected, let root {
+                let chunk = tail + String(decoding: bytes, as: UTF8.self)
+                selected = chunk.contains("sv: boot: the root \(root) in slot ")
+                tail = String(chunk.suffix(128))
+            }
+        }
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 { exit(proc.terminationStatus) }
+        if !selected, let root { throw Failure("could not boot the selected root \(root)") }
+        exit(0)
+    }
+    if !spec.offscreen { vm.append("display=" + (spec.size ?? "1")) }
+    if spec.background { vm.append("background=1") }
+    vm += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
+    if spec.service { vm.append("service=1") }
     // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
     // root's line, which may name a replicator or a GPU cell, is not known here, a test run
     // may restart into such a root, and vzrun's devices are the same across a restart. Init
     // refuses a role without its port; sv makes the GPU ring only for a line that names a
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
-    argv.append("peer=" + instance.peerSocketPath)
-    argv.append("vault=" + instance.vaultSocketPath)
-    argv.append("gpu=1")
+    vm.append("peer=" + instance.peerSocketPath)
+    vm.append("vault=" + instance.vaultSocketPath)
+    vm.append("gpu=1")
     // A staged root can request QUIC after a restart of this same VM.
     // Init grants the UDP endpoint only to the root’s QUIC provider.
-    argv.append("network=1")
-    argv += vzrunWords
+    if spec.network { vm.append("network=1") }
+    vm += vzrunWords
+    argv += ["-a", bundle, "--args"] + vm
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
@@ -1251,6 +1285,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let attempts: UInt32
     let root: String, sv: String, initBinary: String // hashes
     let svSize: UInt64, initSize: UInt64
+    let sourceRoot: Bool
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
     var lines: [String] {
@@ -1259,7 +1294,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
                 "  sv \(sv), \(svSize) bytes; init \(initBinary), \(initSize) bytes",
-                "  line: \(words)"]
+                sourceRoot ? "  G root code and binary: \(words)" : "  line: \(words)"]
     }
 }
 
@@ -1269,13 +1304,15 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
     let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
     let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
+    let sourceRoot = version == 3
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
-                    isRoot: magic == slotMagic && version == slotVersion && state == 1,
-                    otherVersion: magic == slotMagic && version != slotVersion ? version : nil,
+                    isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
+                    otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,
                     attempts: u32(h[24..<28]),
                     root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
                     svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
-                    words: String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
+                    sourceRoot: sourceRoot,
+                    words: sourceRoot ? hashHex(h[264..<296]) + " " + hashHex(h[296..<328]) : String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
 
 // A hash, or a file whose binary is pushed first: its hash.

@@ -289,7 +289,7 @@ static int compiler_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE)
         return 0;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
-        if (e->size != sizeof(struct build_request) || e->ncaps != 1)
+        if ((e->size != sizeof(struct build_request) && e->size != 32) || e->ncaps != 1)
             fail("invalid competing build request");
         int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
         int64_t sent = cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
@@ -539,7 +539,15 @@ static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_
     return !graph_tree_read(g, root, 0)
         && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
 }
-static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
+static uint8_t job_source[32];
+static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
+    static const uint8_t zero[32];
+    if (memcmp(job_source, zero, 32)) {
+        if (share_walk(g, job_source, &closure, name) != SHARE_OK || graph_read_loaded(g, 0)
+            || !run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+            return 2;
+        return graph_read_loaded(g, 1);
+    }
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
     /* Installed packages, including their checked children, are available
@@ -594,6 +602,23 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
     return 2;
 }
 
+/* Resolve S independently of the cache lookup by P. share_walk verifies every
+ * object by its source hash, even when the editable name has since moved. */
+static int local_root(const uint8_t source[32], uint8_t program[32]) {
+    struct graph* g = &graph;
+    char          name[DEF_STR_MAX];
+    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK
+                    && !graph_read_loaded(g, 1) && !run_program(g->ck, g->passes, name, 1, NULL);
+    if (ok) {
+        struct checker*   ck = g->ck;
+        const struct def* f = &ck->defs[ck->root];
+        ok = f->supervisor && f->boot == TY_INT;
+        if (ok)
+            memcpy(program, ck->program_hash[ck->root], 32);
+    }
+    return graph_end(g, ok ? 0 : 2);
+}
+
 static int source_build(struct graph* g, const struct source_request* q) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
@@ -635,7 +660,14 @@ static int source_build(struct graph* g, const struct source_request* q) {
     if (status)
         return graph_end(g, status);
     if (private_build) {
-        uint8_t actual[32];
+        uint8_t  actual[32];
+        uint32_t declaration = g->ck->defs[g->ck->root].supervisor;
+        if (declaration) {
+            char digest[65] = { 0 };
+            if (str_decode(g->ck, declaration, (uint8_t*)digest, 64) != 64
+                || !graph_unhex(digest, job.meta.supervisor))
+                return graph_end(g, 2);
+        }
         build_toolchain(frontend, sdk_digest, actual);
         if (memcmp(actual, job.identity.toolchain, 32)
             || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
@@ -1671,12 +1703,30 @@ void cell_main(const struct sys_boot_info* boot) {
             continue;
         }
         if (build_jobs && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)build_jobs) {
+            if (e->size == 32 && e->ncaps == 1) {
+                uint8_t source[32];
+                memcpy(source, e->payload, sizeof source);
+                int64_t reply = (int64_t)e->caps[0];
+                cell_event_done();
+                uint8_t program[32];
+                int64_t error = INIT_E_BUILD;
+                private_build = 1;
+                diagnostic_size = 0;
+                int status = local_root(source, program);
+                private_build = 0;
+                int64_t sent = status ? cell_msg_send(reply, &error, sizeof error, NULL, 0, 0)
+                                      : cell_msg_send(reply, program, sizeof program, NULL, 0, 0);
+                if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
+                    fail("local source root reply");
+                continue;
+            }
             struct build_request q;
             if (e->size != sizeof q || e->ncaps != 1)
                 fail("invalid private build request");
             memset(&job, 0, sizeof job);
             memcpy(&q, e->payload, sizeof q);
             job.identity = q.identity;
+            memcpy(job_source, q.source, 32);
             uint64_t reserve = (BUILD_SECONDS + 1) * cell_ticks_per_second();
             lookup_deadline = q.deadline > reserve ? q.deadline - reserve : 0;
             int64_t reply = (int64_t)e->caps[0];

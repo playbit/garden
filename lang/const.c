@@ -585,7 +585,7 @@ static uint32_t rec_fields(const struct checker* ck, uint32_t t) {
 
 /* The string literal a buffer n byte field's value v is: v itself, or the
  * literal of the string constant v names; 0 for anything else. */
-static uint32_t str_node(struct checker* ck, uint32_t v) {
+uint32_t str_node(struct checker* ck, uint32_t v) {
     if (at(ck, v)->kind == N_STR) {
         return v;
     }

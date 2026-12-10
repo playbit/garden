@@ -451,8 +451,11 @@ static void give_port(uint32_t which, uint32_t kind) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
-    if (which == PORT_BUILD)
+    if (which == PORT_BUILD) {
         memcpy(m.path, build_grants[2], 32);
+        memcpy(m.path + 32, build_grants[1], 32); /* verified C bootstrap for source slots */
+        memcpy(m.path + 64, build_grants[0], 32);
+    }
     sv_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);
 }
@@ -560,6 +563,8 @@ static void give_line(uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
+    if (boot_root_promote())
+        m.flags |= SYS_BOOT_WORDS_PROMOTE;
     m.cell = (uint32_t)boot_root_slot();
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
@@ -619,7 +624,7 @@ static void give_init(
     bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
     bool source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
     int  build = 0;
-    if (boot_build_port()) {
+    if (boot_build_port() && !boot_root_source()) {
         uint8_t digest[32];
         sha256(object_at(c->binary_object)->host, c->binary_size, digest);
         if (!memcmp(digest, build_grants[1], sizeof digest))

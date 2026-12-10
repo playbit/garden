@@ -80,7 +80,7 @@ _Static_assert(
                         /* source cell, or is a root's home: INIT_E_ROLE, which tells it  */
                         /* from sv's SYS_E_INVALID for a cell not running or not of that  */
                         /* incarnation                                                    */
-#define INIT_HALT 3     /* HALT: the run ends */
+#define INIT_HALT 3     /* HALT: the run ends; SYS_HALT_RESTART after a successful ACTIVATE */
 #define INIT_PUSH 4     /* a piece of a binary, the size bytes in the gateway's object: a */
                         /* struct init_push and the piece's bytes. The piece at offset 0 */
                         /* begins a binary and ends the one before it that was not whole; */
@@ -111,14 +111,15 @@ _Static_assert(
                         /* not hold, INIT_E_TOOBIG for a binary larger than its region of the */
                         /* slot, KV_E_CORRUPT for an entry that is not its binary (deleted), */
                         /* SYS_E_INVALID for a bad line or a display owner without a GPU */
-#define INIT_ACTIVATE                                                                          \
-    10                /* the slot holding root hash, trial, good or current, copied to current \
-                       */
-                      /* with no attempts, committed: 0, and the run restarts (HALT with */
-                      /* RESTART); INIT_E_NOBINARY when no slot holds it */
-#define INIT_GOOD 11  /* current copied to good, both with no attempts, committed: 0; */
-                      /* SYS_E_INVALID when this run was not booted from current */
-#define INIT_ROOTS 12 /* the three slots' headers into the listing: SYS_BOOT_SLOTS */
+#define INIT_ACTIVATE                                                           \
+    10 /* the slot holding root hash, trial, good or current, copied to current \
+        */
+       /* with no attempts, committed: 0, then restart; INIT_E_NOBINARY for no slot */
+/* With ACK, init returns the commit result. Gateway delivers it before asking for restart. */
+#define INIT_ACTIVATE_ACK 1
+#define INIT_GOOD         11 /* current copied to good, both with no attempts, committed: 0; */
+                             /* SYS_E_INVALID when this run was not booted from current */
+#define INIT_ROOTS 12        /* the three slots' headers into the listing: SYS_BOOT_SLOTS */
 
 /* CELL_PAUSE of cell and incarnation (cell/sys.h, "Pausing a cell"), any
  * cell a STOP may end: 0, or 1 when it was paused already, or for RESUME
@@ -129,6 +130,8 @@ _Static_assert(
 #define INIT_RESUME 14
 /* Erase the inactive data label and its ordinary vault compartment. */
 #define INIT_RETIRE 15
+
+#define INIT_STAGE_SOURCE 16 /* stage the verified local G closure named by hash */
 
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS

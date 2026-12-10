@@ -1610,7 +1610,7 @@ The 65-byte compiled key selects this layout. Offsets are bytes.
 | 36 | 4 | Flat binary size S, positive |
 | 40 | 4 | Edge count N, at most 64 |
 | 44 | 32 | SHA-256 of the executable bytes |
-| 76 | 32 | Required supervisor digest, zero for the current backend |
+| 76 | 32 | SHA-256 required by the G root's `supervisor` declaration, zero for an ordinary program |
 | 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a binary's entry by its byte hash. |
 
 The row ends with its last edge. The executable is the binary whose
@@ -2319,7 +2319,34 @@ it:
 | 4,096 | 1,044,480 | | the `sv` binary, zero after its size |
 | 1,048,576 | 1,048,576 | | init's binary, zero after its size |
 
-A slot never written reads as zero, and is empty. **The root's hash** is
+The table above is the **packaged slot, version 2**. A **local G source
+slot, version 3**, uses the same block, binary regions, state and
+attempt counter. Its identity at byte 40 is the full root source hash.
+The role-line length is zero. The fields below replace the reserved
+bytes and line of version 2.
+
+| Offset | Bytes | Source slot contents |
+|---|---|---|
+| 136 | 4 | Program count, 1–16 |
+| 140 | 32 | Build binding checksum |
+| 172 | 84 | Zero |
+| 256 | 1,024 | Counted pairs of 32-byte code hash and 32-byte executable SHA-256, root first, then its reachable programs. Unused pairs are zero. |
+
+The checksum is SHA-256 of the nine bytes `GRDNBOOT3`, source hash,
+supervisor digest, C init digest, little-endian program count and the
+counted pairs in order. Source and the local SDK establish provenance
+at staging. The boot space protects the resulting record. The supervisor
+checks the checksum and both inline binaries before executing the slot.
+Init obtains each program from the byte cache and checks its code trailer.
+Current inherits confirmation only when good holds the same build binding.
+A rebuild under the same source hash can therefore use the ordinary attempt
+budget and fall back to the earlier build.
+Collection keeps all listed executable digests. Version 2 slots keep
+their existing hash, checks and bootstrap binaries. An older supervisor
+refuses a version 3 slot. Boot a disk containing a source current with a
+version 3-capable image.
+
+A slot never written reads as zero, and is empty. **The packaged root's hash** is
 SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
 binary's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
@@ -2371,7 +2398,7 @@ does one that meets a slot of another version; the earlier ones cannot
 be mended from here. Whether the next word comes with a new slot
 version is not decided.
 
-**What `sv` checks** before it trusts a slot, each a refusal that says
+**What `sv` checks** before it trusts a packaged slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and
 within their regions; the line's length below 1,024 and its bytes,
 before it no NUL and after it all NUL; SHA-256 of each binary equal to
@@ -2397,7 +2424,8 @@ binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Each commits the boot space with its
 own store, with `SYNC`. `sv` writes one field, current's attempts, and
-only while current is **on trial**: its root is not the one good holds.
+only while current is **on trial**. It compares packaged root hashes or
+source-slot build bindings to identify the build good holds.
 At a boot from a current on trial it adds one and commits with the flush
 before anything of the slot runs; with attempts already 2 it boots good
 instead and counts nothing, and so it does when the store has no room
