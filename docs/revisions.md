@@ -70,7 +70,10 @@ delta extents are in this file's history.
   kind free takes a disposable shadow's (below), else evicts the clean
   block taken longest ago from every window onto it, which loads it
   again at its next access (docs/project.md 10; sv/space.c,
-  `unit_take`). A unit with dirt, a shadow or a snapshot window is not
+  `unit_take`). A load reads the device through the kernel's page cache,
+  which is so a second cache behind the pool: a block that left the pool
+  is read again in about 70 µs, where the device takes 350 at the least
+  ([measured](measurements/store-direct-reads.md)). A unit with dirt, a shadow or a snapshot window is not
   evicted (docs/snapshots.md 2). Block zero uses a sparse
   2 MiB shmem unit. Only nonzero pages are copied in. A later access,
   including a read of zeros, can make additional pages resident. Admission
