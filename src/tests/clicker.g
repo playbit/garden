@@ -108,7 +108,7 @@ global tall int
 fn layout ring view byte, info std.scene.Info = {
   width = info.w
   height = info.h
-  std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Box, w = f32 info.w, h = f32 info.h, color = BACKGROUND } ""
+  std.scene.put ring { id = BACKGROUND_ID, kind = std.scene.Box, w = f32 info.w, h = f32 info.h, color = BACKGROUND } ""
   cols = (int info.w - 40) / 160
   if cols > 4 then cols = 4
   if cols < 1 then cols = 1
@@ -161,7 +161,7 @@ fn key k std.scene.Key = {
 }
 
 -- Box i of the grid, on or off: a node whose unnamed fields are zero.
-fn box ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_BOX + u32 i, kind = std.scene.Box, x = f32 (40 + i % cols * 160), y = f32 (60 + i / cols * step), w = 120, h = f32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+fn box ring view byte, i int = std.scene.put ring { id = FIRST_BOX + u32 i, kind = std.scene.Box, x = f32 (40 + i % cols * 160), y = f32 (60 + i / cols * step), w = 120, h = f32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
 
 -- The box clicked last, 0 for none.
 global clicked u32
@@ -182,7 +182,7 @@ fn line ring view byte = {
     digits t (int when)
     for c in " ms" { push t c }
   }
-  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  std.scene.put ring { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
 }
 
 -- A number of units, as tests/clicker.c prints it: whole, or to two

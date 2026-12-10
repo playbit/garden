@@ -88,7 +88,7 @@ fn view = {
   }
   match mode {
     0 => {
-      ui.box ui.Box { padx = (if aside then 30 else 0) } {
+      ui.box { padx = (if aside then 30 else 0) } {
         ui.canvas 1 200 100 version {
           runs[0] = runs[0] + 1
           draw.box 0 0 10 10 2 110
@@ -107,7 +107,7 @@ fn view = {
       }
     }
     2 => {
-      ui.memo 5 1 ui.Box { } {
+      ui.memo 5 1 { } {
         ui.canvas 6 20 20 1 {
           runs[6] = runs[6] + 1
           draw.box 0 0 5 5 0 130
@@ -124,8 +124,8 @@ fn view = {
       }
     }
     4 => {
-      ui.box ui.Box { row = true, h = 100, across = ui.End } {
-        for i in 0..MARKS { ui.rect ui.Box { w = 1, h = high i, color = 140 } }
+      ui.box { row = true, h = 100, across = ui.End } {
+        for i in 0..MARKS { ui.rect { w = 1, h = high i, color = 140 } }
       }
     }
     6 => {
@@ -136,10 +136,10 @@ fn view = {
         }
       }
       ui.key (40 + int version)
-      ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
+      ui.box { } { for _ in 0..4000 { ui.rect { w = 1, h = 1, color = 151 } } }
     }
     7 => {
-      ui.memo 5 version ui.Box { } {
+      ui.memo 5 version { } {
         ui.canvas 6 20 20 version {
           runs[6] = runs[6] + 1
           draw.box 0 0 5 5 0 (200 + version)
@@ -149,7 +149,7 @@ fn view = {
     8 => {
       if swap then {
         ui.key 1
-        ui.rect ui.Box { w = 20, h = 20, color = 160 }
+        ui.rect { w = 20, h = 20, color = 160 }
       } else {
         ui.canvas 1 20 20 7 {
           runs[0] = runs[0] + 1
@@ -178,9 +178,9 @@ fn view = {
       }
     }
     10 => {
-      ui.box ui.Box { row = true } {
-        ui.rect ui.Box { w = (if aside then 120 else 0) }
-        ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+      ui.box { row = true } {
+        ui.rect { w = (if aside then 120 else 0) }
+        ui.box { curve = std.scene.EaseOut, duration = 300 } {
           ui.canvas 1 50 50 version {
             runs[0] = runs[0] + 1
             draw.box 0 0 5 5 0 180
@@ -197,7 +197,7 @@ fn view = {
       }
       if swap then {
         ui.key 1
-        ui.rect ui.Box { w = 20, h = 20, color = 160 }
+        ui.rect { w = 20, h = 20, color = 160 }
       } else {
         ui.canvas 1 20 20 7 {
           runs[0] = runs[0] + 1
@@ -206,9 +206,9 @@ fn view = {
       }
     }
     12 => {
-      ui.box ui.Box { h = 30 } {
-        ui.rect ui.Box { h = 30 }
-        ui.box ui.Box { clip = true, w = 50, h = ui.FILL } {
+      ui.box { h = 30 } {
+        ui.rect { h = 30 }
+        ui.box { clip = true, w = 50, h = ui.FILL } {
           for q in 0..(if many then 64 else 4) {
             ui.canvas (10 + q) 40 35 version {
               runs[1] = runs[1] + 1
@@ -226,7 +226,7 @@ fn view = {
     }
     13 => {
       for row in 0..10 {
-        ui.box ui.Box { row = true } {
+        ui.box { row = true } {
           for q in 0..20 {
             ui.canvas (10 + row * 20 + q) 4 4 version {
               ran[row * 20 + q] = ran[row * 20 + q] + 1
@@ -271,7 +271,7 @@ fn view = {
         }
       }
       ui.key (40 + int version)
-      ui.box ui.Box { } { for _ in 0..4000 { ui.rect ui.Box { w = 1, h = 1, color = 151 } } }
+      ui.box { } { for _ in 0..4000 { ui.rect { w = 1, h = 1, color = 151 } } }
       ui.canvas (1000 + fresh) 6 6 1 {
         runs[7] = runs[7] + 1
         draw.box 0 0 2 2 0 202
@@ -295,7 +295,7 @@ fn view = {
           }
         } else {
           ui.key (20 + q)
-          ui.rect ui.Box { w = 6, h = 6, color = 160 }
+          ui.rect { w = 6, h = 6, color = 160 }
         }
       }
       ui.canvas 1 20 20 version {
@@ -853,7 +853,7 @@ fn turns = {
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 } name
   std.scene.store.make 0
   one ()
   five ()

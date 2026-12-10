@@ -98,7 +98,7 @@ fn drawn g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, w int, h int -> D
 -- buffer was not mapped.
 fn pixels g ref wgpu.Gpu, d ref Drawn, into view byte -> bool = {
   let encoder = wgpu.device.createcommandencoder g d.device
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = d.texture } wgpu.TexelCopyBufferInfo { d.readback, 0, u32 (d.w * 4), u32 d.h } wgpu.Extent3D { u32 d.w, u32 d.h, 1 }
+  wgpu.commandencoder.copytexturetobuffer g encoder { texture = d.texture } wgpu.TexelCopyBufferInfo { d.readback, 0, u32 (d.w * 4), u32 d.h } wgpu.Extent3D { u32 d.w, u32 d.h, 1 }
   let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g d.queue commands
   wgpu.commandbuffer.release g commands

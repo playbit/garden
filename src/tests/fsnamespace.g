@@ -1,6 +1,6 @@
 -- Exercise the public API through a root grant and a delegated guest session.
 fn release s ref std.fs.Session, f std.fs.Token = {
-  assert (std.fs.close s f 0 std.fs.RequestId { }).status == std.fs.Ok
+  assert (std.fs.close s f 0 { }).status == std.fs.Ok
 }
 
 fn entry s ref std.fs.Session, list std.fs.Token, name str -> std.fs.Result = {
@@ -41,7 +41,7 @@ fn invalid s ref std.fs.Session, path str = {
 -- Walk beyond 4096 total bytes using a new handle as the supplied parent.
 fn boundaries s ref std.fs.Session = {
   use std.fs
-  let standalone = fs.call s fs.Request { op = fs.PATH_PREFIX }
+  let standalone = fs.call s { op = fs.PATH_PREFIX }
   assert standalone.status == fs.Invalid
   var path = arr 4097 byte
   for i in 0..path.len { path[i] = if i % 256 == 255 && i < 4095 then 47 else 97 }
@@ -114,7 +114,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session = {
   let path = "art/shaders/gradient.wgsl"
   let staged = fs.openat s parent path fs.WRITE (fs.any ())
   assert staged.status == fs.Ok
-  assert (fs.close s staged.file fs.DISCARD fs.RequestId { }).status == fs.Ok
+  assert (fs.close s staged.file fs.DISCARD ({ })).status == fs.Ok
   assert (fs.openat s parent "art" fs.READ (fs.any ())).status == fs.Missing
   let writer = fs.open (ref work) path fs.WRITE (fs.any ())
   assert writer.status == fs.Ok

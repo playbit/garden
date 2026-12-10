@@ -14,11 +14,6 @@
 
 static struct ostore store;
 
-void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size) {
-    (void)old_size;
-    return realloc(old, size);
-}
-
 const uint64_t ostore_host_record_size = 0;
 
 void* ostore_host_reserve(void* old, uint64_t old_size, uint64_t size) {

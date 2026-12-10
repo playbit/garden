@@ -104,7 +104,7 @@ fn interruptproof route ref Route = {
 
 fn keep slot byte, account arr 16 byte = {
   interruptproof queue
-  let _ = ask Request { op = Keep, slot = slot, account = account }
+  let _ = ask { op = Keep, slot = slot, account = account }
 }
 
 fn discard slot byte = {

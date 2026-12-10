@@ -146,6 +146,8 @@ static void walk_select(struct co* co, uint32_t n) {
         const struct node* cs = at(co, c);
         if (cs->a == 0) {
             has_default = 1;
+        } else if (tok_is(co->ck, cs->tok, "until")) {
+            xwalk(co, cs->a); /* the deadline: on no channel, so no wait node */
         } else {
             count++;
             xwalk(co, cs->a);

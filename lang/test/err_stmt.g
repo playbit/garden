@@ -10,7 +10,7 @@
 -- expect: E001 f:1 Unexpected expected "=>", got "1"
 -- expect: E001 f:1 Unexpected expected a name, got "=>"
 -- expect: E001 f:1 Unexpected expected an expression, got "=>"
--- expect: E001 f:1 Unexpected expected "recv", "send" or "default", got "other"
+-- expect: E001 f:1 Unexpected expected "recv", "send", "until" or "default", got "other"
 -- expect: E001 f:1 Unexpected expected "in", got "xs"
 -- expect: E001 f:1 Unexpected expected "{", got ";"
 -- expect: E001 f:1 Unexpected expected the end of the line or ";", got "{"

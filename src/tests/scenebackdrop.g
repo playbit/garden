@@ -136,11 +136,11 @@ fn refusals = {
   assert why n != scene.NoReason
   n.kind = scene.Box
   assert why n == scene.NoReason
-  assert store.state 0 scene.State { id = 1, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = RED } == scene.NoReason
+  assert store.state 0 { id = 1, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = RED } == scene.NoReason
   var sourced = scene.State { id = 1, state = scene.STATE_PRESS, fields = scene.STATE_SOURCE }
   sourced.source[0] = 4
   assert store.state 0 sourced == scene.BadSource
-  assert put scene.Node { id = 2, kind = scene.Canvas, w = 64, h = 32 }
+  assert put { id = 2, kind = scene.Canvas, w = 64, h = 32 }
   var draws = arr 256 byte
   var end = scene.list.add draws[0..256] 0 (fill 0 0 0 8 8 RED) ""
   assert end > 0 && store.list 0 2 draws[0..256] 0 end == scene.NoReason
@@ -185,10 +185,9 @@ const DIMMED float = 0.30724
 -- under it. With deep the pane is in a group at a half of its own in
 -- that group, after the boxes.
 fn grouped blur f32, deep bool = {
-  use std.scene
   edge 1
-  assert put scene.Node { id = 10, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
-  if deep then assert put scene.Node { id = 11, parent = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert put { id = 10, kind = std.scene.Group, order = 1, flags = std.scene.NODE_OPACITY, color = HALF }
+  if deep then assert put { id = 11, parent = 10, kind = std.scene.Group, flags = std.scene.NODE_OPACITY, color = HALF }
   var n = glass 2 0 0 (f32 W) 32 blur 0
   n.parent = if deep then 11 else 10
   assert put n
@@ -299,7 +298,7 @@ fn before step int = {
     16 => grouped 0 false
     18 => grouped 8 true
     17 => {
-      assert put scene.Node { id = 1, kind = scene.Cell, w = f32 W, h = f32 H, cell = 12, flags = scene.NODE_DIM }
+      assert put { id = 1, kind = scene.Cell, w = f32 W, h = f32 H, cell = 12, flags = scene.NODE_DIM }
       scene.store.mounts[1] = scene.store.Mount { 0, 1 }
       assert within (fill 1 0 0 (f32 W) (f32 H) WHITE)
       assert within (glass 2 0 0 64 (f32 H) 8 HALFRED)

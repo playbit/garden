@@ -56,7 +56,9 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
  * moves nothing that sv having it would close or drop here
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
  * ready, no spawn waits and no record settles, which would each run or
- * ring first, and no event is on the queue, looked at last since the
+ * ring first, no select waits until a deadline, which the cell's next
+ * WAIT has to carry and this one does not (lang/crt.c g_sched_wait), and
+ * no event is on the queue, looked at last since the
  * look takes what is the runtime's own (cell_event_next), as the
  * scheduler's dispatch does before its WAIT; and the coroutine is not
  * canceled, which sends with SYS_MSG_NOW and receives nothing. The WAIT
@@ -64,7 +66,9 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
  * and then the coroutine would have slept in its receive or on the send's
  * seq all the same. */
 static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
-    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled) {
+    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_sleepers != 0
+        || g_cos[g_current].canceled)
+    {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);

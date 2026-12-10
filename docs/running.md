@@ -48,7 +48,8 @@ gmake
 
 `gmake -j` is supported. The default build formats sources, builds the
 supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
-It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
+It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
+whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to
@@ -97,7 +98,8 @@ argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
-persistent hit and damaged entry recovery on a disposable profile. Add
+persistent hit, a program whose binary is 1.8 MiB and damaged entry
+recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
@@ -416,7 +418,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
-| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
+| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
 | The supervisor's ring and mailbox delivery (A2–A3) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
@@ -438,7 +440,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpuask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
-| G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`, `rideshare`, `ridetwo`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
+| G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`, `rideshare`, `ridetwo`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacksout`, `startfail` and `timer` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
@@ -847,12 +849,13 @@ leave the archive KV frontier and transaction number unchanged.
 `garden blob put` puts a file of the Mac's into a named instance's store
 as a public blob, a piece at a time through the source cell, and prints
 its Blob ID in base58, which follows from the bytes alone
-([Storing and reading](file_system.md#blob-constants-in-g)). Give the
-instance a store large enough at its first boot: the 33.5 GB model took
-210 s on an M5 Max ([measured](measurements/blob-33g.md)). An incognito instance throws the blob away.
+([Storing and reading](file_system.md#blob-constants-in-g)). The store's
+volume grows as the put fills it ([The device](store.md#the-device)):
+the 33.5 GB model took 210 s on an M5 Max ([measured](measurements/blob-33g.md)).
+An incognito instance throws the blob away.
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+_build/garden boot -n llmstore offscreen=1 service=0 fs=0 gateway=1 source=2 \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
 _build/garden blob put -n llmstore <file>
 _build/garden halt -n llmstore

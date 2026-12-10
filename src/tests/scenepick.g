@@ -40,8 +40,8 @@ fn main = {
   bad = box
   bad.source[2] = 8
   assert store.put 0 bad "" 0 scene.NoReason == scene.BadKind
-  assert store.put 0 scene.Node { id = 5, kind = scene.Text, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
-  assert store.put 0 scene.Node { id = 5, kind = scene.Group, w = 100, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
+  assert store.put 0 { id = 5, kind = scene.Text, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
+  assert store.put 0 { id = 5, kind = scene.Group, w = 100, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 box "" 0 scene.NoReason == scene.NoReason
   host.compose 1 1 0 0 true 1 1 1 false
   let fractional = ref host.snapshots[1]
@@ -51,7 +51,7 @@ fn main = {
   assert store.put 0 group "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 shallow "" 0 scene.NoReason == scene.NoReason
-  assert store.put 0 scene.Node { id = 4, kind = scene.Box, order = 2, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 0 { id = 4, kind = scene.Box, order = 2, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
   host.compose 1 1 50 50 true 1 1 1 false
   let shown = ref host.snapshots[1]
   assert (host.pickframe shown 50 50 (-1)).node == 4
@@ -62,7 +62,7 @@ fn main = {
   deep.scrolly = -45
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason
   assert store.nodes[host.scrollnode hit].cur[store.SY] == -45
-  assert store.put 0 scene.Node { id = 2, kind = scene.Box, w = 100, h = 100 } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 0 { id = 2, kind = scene.Box, w = 100, h = 100 } "" 0 scene.NoReason == scene.NoReason
   assert host.scrollnode hit < 0
   let held = host.pickframe shown 50 50 (-1)
   var button = scene.Node { id = 4, kind = scene.Box, x = 10, w = 100, h = 100, flags = scene.NODE_INPUT }
@@ -117,14 +117,14 @@ fn main = {
   assert store.put 1 plain "" 0 scene.NoReason == scene.BadKind
   host.clients[1].cell = 12
   store.stamps[1].cell = 12
-  assert store.put 1 scene.Node { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
-  assert store.put 0 scene.Node { id = 7, kind = scene.Box, order = 8, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 1 { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 0 { id = 7, kind = scene.Box, order = 8, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
   var mount = scene.Node { id = 8, kind = scene.Cell, order = 9, w = 100, h = 40, cell = 12 }
   mount.radii[0] = 1000
   mount.radii[2] = 10
   mount.radii[3] = 5
   assert store.put 0 mount "" 0 (host.cellcheck 0 mount) == scene.NoReason
-  assert store.put 0 scene.Node { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 0 { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
   store.mounts[1] = store.Mount { 0, 8 }
   host.compose 8 8 0 0 false 1 1 1 false
   let round = ref host.snapshots[0]
@@ -140,7 +140,7 @@ fn main = {
   let over = host.pickframe round 50 5 (-1)
   let beside = host.pickframe round 150 150 (-1)
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
-  assert store.put 0 scene.Node { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
+  assert store.put 0 { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
   print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
 }
 

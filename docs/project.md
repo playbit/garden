@@ -356,7 +356,7 @@ The design:
   A bare development start can fork the heap and store together.
   [Starts and spawns](mailbox.md#6-cell_fork-and-the-cell-object)
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image on the Mac),
-  with [v3–v6 read compatibility](store.md#the-device): a space
+  in [format version 7](store.md#the-device), whose volume grows as it fills: a space
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A

@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, built binaries of more than a megabyte, debug information, source
+  sync, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -171,9 +171,10 @@ flowchart TB
   everywhere.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
-  resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@scene.put`, and is
-  what the graph stores and hashes. Import expands block-local aliases and
+  resolves to its definition, and none for a construction passed where
+  the parameter's declared type names its type (docs/lang.md 2). The
+  **full form** writes every reference to a definition as `@` and its
+  full name, `@scene.put`, and is what the graph stores and hashes. Import expands block-local aliases and
   drops their directives. A missing member under a known alias keeps its
   absolute path, so exporting and reimporting a draft preserves that name.
   Short renderings derive their directives from repeated references in the
@@ -1064,7 +1065,7 @@ sequenceDiagram
 - **Good** is declared from outside: `garden activate` waits for the
   gateway's pong after the restart, sees that the instance came up from
   current, and tells init, which copies current to good and zeroes the
-  attempts. Init has no timer, so "no fault for a time" is not
+  attempts. Init keeps no timer, so "no fault for a time" is not
   something it can observe; a root that boots and then hangs is not
   counted as failed until someone boots again. When the instance came
   up from good instead, the activation failed and `garden` says so.
@@ -1595,8 +1596,8 @@ Each of these is open to being overruled:
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
-    by the build service's transport.
+    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+    less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

@@ -46,7 +46,7 @@ var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let BINARY_MAX = 1_048_576 - 16 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
+let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
 let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
@@ -583,7 +583,6 @@ struct BootSpec {
     var incognito = false // the store on a clone of the image that the run throws away
     var buildPort = true
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
-    var storeGiB: Int? = nil // store=<GiB>: the size of the instance's image when this boot makes it
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
 
@@ -614,7 +613,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         // open gives the app none of this process's environment, so the
         // profile's name is passed by its own option.
         if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
-            || spec.incognito || spec.store != nil || spec.storeGiB != nil
+            || spec.incognito || spec.store != nil
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
@@ -676,21 +675,13 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
     var created: String? = nil
     let storePath = spec.store ?? instance.storePath
     if spec.store != nil && !FileManager.default.isReadableFile(atPath: storePath) { throw Failure("\(storePath): no such store image") }
-    if spec.store != nil && spec.storeGiB != nil { throw Failure("store= sizes the instance's own image, and this boot runs on a clone of another's") }
-    // sv formats the image whole at its first boot and keeps that size after
-    // (docs/store.md, "The device"), so store= sizes a new image and is
-    // refused for one of another size.
-    let storeBytes = off_t(spec.storeGiB ?? 16) << 30
-    var st = stat()
-    if let gib = spec.storeGiB, stat(storePath, &st) == 0, st.st_size != storeBytes {
-        throw Failure("store=\(gib): \(storePath) is \(st.st_size >> 30) GiB, and a store keeps the size it was formatted at: "
-            + "boot without store=, or delete the image, and what it holds, for a new one")
-    }
     if !FileManager.default.isReadableFile(atPath: storePath) {
-        // A named instance's own store, sparse, as the Makefile makes _build/store.img;
+        // A named instance's own store, sparse, 1 TiB, as the Makefile makes
+        // _build/store.img: the largest volume sv grows the store to, of which
+        // the Mac's disk holds what is written (docs/store.md, "The device");
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
-        if fd < 0 || ftruncate(fd, storeBytes) < 0 { throw Failure("cannot create \(instance.storePath)") }
+        if fd < 0 || ftruncate(fd, off_t(1) << 40) < 0 { throw Failure("cannot create \(instance.storePath)") }
         close(fd)
         created = instance.storePath
     }
@@ -1605,7 +1596,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
-    case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 1,048,560 bytes a build gives init")
+    case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")

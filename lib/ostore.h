@@ -1,19 +1,21 @@
-/* lib/ostore.h: the object store, format version 6: the core sv keeps its
+/* lib/ostore.h: the object store, format version 7: the core sv keeps its
  * store with (sv/store.c embeds it), and that lib/test/ostore_test.c tests
  * against a model on the Mac in every build. docs/store.md is the format's
  * contract. Freestanding and without I/O: the embedder owns the struct
  * ostore and defines the ostore_host_* functions below, the device among
- * them. Opening or formatting sizes the volume tables once. A constant or
- * the device size bounds each loop. No function recurses. Tier A code.
+ * them. The volume's tables are reserved once for the largest volume and
+ * backed for the volume's size as it grows. A constant or the volume's
+ * size bounds each loop. No function recurses. Tier A code.
  *
  * The format, in brief (all integers little-endian, a hash SHA-256):
  *
  * - A page is 4,096 bytes; a place is a page number, 64 bits, 0 for none;
- *   an extent is 512 pages from a multiple of 512. The device is P pages,
- *   whole extents. Pages 0 and 1 are superblocks A and B, P-2 and P-1 their
- *   second copies; after page 1 and before page P-2 lie the two copies of
- *   the free-space area; between them every other page, given out by the
- *   bit.
+ *   an extent is 512 pages from a multiple of 512. The volume is P pages,
+ *   a power of two, the device's first P: it grows by doubling where the
+ *   device has room (ostore_expand). Pages 0 and 1 are superblocks A and
+ *   B, P-2 and P-1 their second copies; before page P-2 lie the two copies
+ *   of the free-space area, one after the other; from page 2 to them every
+ *   other page, given out by the bit.
  * - An object is a hash tree shaped like a page table: a node has 512
  *   children, a level-1 node's children are pages, a level-l node's are
  *   nodes of level l-1; height 1 to 4 covers 2 MiB, 1 GiB, 512 GiB,
@@ -65,17 +67,16 @@
 #define OSTORE_HASH_SIZE   32
 #define OSTORE_LEVELS      4            /* heights 1 to 4: 2 MiB, 1 GiB, 512 GiB, 256 TiB */
 #define OSTORE_SIZE_MAX    (1ull << 36) /* an object's size in pages: what height 4 covers */
-#define OSTORE_VERSION     6
+#define OSTORE_VERSION     7
 
-/* The four free-space tree levels cover this many pages. */
-#define OSTORE_DEVICE_MIN   65536u
-#define OSTORE_DEVICE_MAX   (32768ull * 102 * 102 * 102)
-#define OSTORE_LEGACY_PAGES (1u << 24) /* largest volume older supervisors formatted */
+/* A volume's size in pages: a power of two from 256 MiB to 128 TiB, the
+ * largest the free space's four levels cover (32,768 * 102^3 pages). */
+#define OSTORE_DEVICE_MIN 65536u
+#define OSTORE_DEVICE_MAX (1ull << 35)
 
 /* Object 0 has sixteen records per page. Each table and index node is a
  * sparse page, with 73 children at level one and 64 above. */
 #define OSTORE_BUCKET_SLOTS 127
-#define OSTORE_V5_RECORDS   16384 /* first larger table requires a v6 reader */
 #define OSTORE_TABLE_LIMIT  (73ull * 64 * 64 * 64)
 /* An object and its relatives, a relative being deleted among them until
  * the walk frees its record: a 17th clone is refused (ostore_clone). */
@@ -112,7 +113,7 @@ struct ostore_tx_size {
 
 /* What a delete, a birth and a step leave free beside what the next flush
  * is owed, where a cell's other operations leave the reserve, a
- * sixty-fourth of the device: an extent and a page, which is what puts a
+ * sixty-fourth of the volume: an extent and a page, which is what puts a
  * flush's second copies in another extent than its first (lib/ostore.c,
  * "What the next flush owes"). So a delete does not fail for room that
  * other operations took (docs/store_plan.md decision 27). */
@@ -150,7 +151,7 @@ struct ostore_tx_size {
 
 /* The free-space area: a bitmap page covers 32,768 pages; a hash page has
  * 102 entries. At 64 GiB there are 512 bitmap pages, six hash pages and
- * one root. Larger devices can require one further level. */
+ * one root. Larger volumes can require one further level. */
 #define OSTORE_BITMAP_BITS (OSTORE_PAGE_SIZE * 8)
 #define OSTORE_FREE_FANOUT 102
 #define OSTORE_FREE_LEVELS 4
@@ -184,6 +185,8 @@ struct ostore_tx_size {
 #define OSTORE_E_EXISTS   (-5) /* an object with that id exists */
 #define OSTORE_E_EMPTY    (-6) /* open: every superblock page is zero; format the device */
 #define OSTORE_E_CORRUPT  (-7) /* open: no superblock or none of the store's records verify */
+/* An older format's superblock is no superblock: version 7 reads none of
+ * versions 2 to 6 (docs/store.md), and open says OSTORE_E_CORRUPT. */
 
 /* What ostore_host_report names: a copy that failed while another served,
  * a page that failed, or (CHECK) a rule of the format that ostore_verify
@@ -199,14 +202,16 @@ struct ostore_tx_size {
 /* The embedder's. dev is what ostore_open or ostore_format was given.
  * Reads and writes are whole pages; a device that fails one is the
  * embedder's to end, and these return only when they succeeded. */
-void  ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages);
-void  ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages);
-void  ostore_host_sync(void* dev);
-void  ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* what);
-void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size);
-/* Stable virtual storage for the record tables and the copy in flight.
- * Reserve replaces an earlier reservation on success. Back admits and
- * populates whole 64 KiB ranges before they are used. */
+void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages);
+void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages);
+void ostore_host_sync(void* dev);
+void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* what);
+/* Stable virtual storage, address space only, for the record tables and
+ * the volume's tables, each reserved once for the largest volume the
+ * device holds: NULL when there is none. Reserve replaces an earlier
+ * reservation on success. Room says whether the machine has bytes more
+ * of memory; back admits and populates whole 64 KiB ranges before they
+ * are used. */
 extern const uint64_t ostore_host_record_size;
 void*                 ostore_host_reserve(void* old, uint64_t old_size, uint64_t size);
 int                   ostore_host_room(uint64_t bytes);
@@ -385,16 +390,16 @@ struct ostore_tables {
 
 /* The store. Every field is the core's; the embedder allocates it, zeros
  * the first time, and reads nothing but through the functions below. Open
- * and format size the workspace from the recorded volume geometry. The
- * live record table grows with its high-water mark. */
+ * and format reserve the workspace for the largest volume the device
+ * holds and back it for the volume's. The live record table grows with
+ * its high-water mark. */
 struct ostore {
     void*    dev;
-    uint64_t pages;       /* P */
-    uint64_t extents;     /* P / 512 */
-    uint64_t identity[2]; /* drawn by the embedder at format */
-    uint64_t area_first;  /* pages given out by the bit: [area_first, area_end) */
-    uint64_t area_end;
-    uint64_t end_area;     /* the free-space area's second copy */
+    uint64_t pages;        /* P */
+    uint64_t extents;      /* P / 512 */
+    uint64_t identity[2];  /* drawn by the embedder at format */
+    uint64_t area_first;   /* pages given out by the bit: [area_first, area_end) */
+    uint64_t area_end;     /* the free-space area's first copy, its second after it */
     uint32_t bitmap_pages; /* B */
     uint32_t items;        /* B and the hash pages above */
     uint32_t free_levels;
@@ -454,9 +459,8 @@ struct ostore {
 
     /* The flush. */
     uint32_t flush_state;
-    uint32_t version;    /* smallest format needed by the opened image and new records */
-    uint32_t fence;      /* replace every older superblock pair on the next sync */
-    uint32_t fl_upgrade; /* this flush replaces every older-format superblock */
+    uint32_t both;    /* the next flush writes both superblocks: the volume grew */
+    uint32_t fl_both; /* this flush does */
     uint32_t fl_letter;
     uint64_t fl_gen;
     uint32_t fl_writes;
@@ -498,13 +502,16 @@ struct ostore {
     uint64_t st_flushes;
 
     /* The tables, from live on: an open and a format zero what is before
-     * them whole, and of them what the device's bitmap pages and the
-     * records reach. In
+     * them whole, and of them what the volume's bitmap pages and the
+     * records reach. Each is reserved at the largest volume's size and
+     * backed for work_pages, the largest volume since. In
      * use (1) by the bit; released, free at the end of the next flush to
      * begin; released before the flush in flight began, free at its end;
      * live zeros an extent. */
     void*                workspace;
-    uint64_t             workspace_size;
+    uint64_t             work_bytes; /* its reservation */
+    uint64_t             largest;    /* the largest volume the device holds, P at most */
+    uint64_t             work_pages; /* the largest volume the tables are backed for */
     uint64_t*            live;
     uint64_t*            next;
     uint64_t*            prior;
@@ -517,18 +524,30 @@ struct ostore {
     uint64_t (*fl_item)[OSTORE_PAGE_SIZE / 8];
 };
 
-/* An all-zero device of pages pages, a whole number of extents within the
- * limits above, formatted with this identity (nonzero, drawn by the
- * embedder) and flushed: both superblocks at generation 1. 0 or
- * OSTORE_E_INVALID. */
-int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_t identity[2]);
-/* The store on dev, a device of pages pages: the newest superblock copy
- * that verifies, its free space and objects 0 and 1, each read from its
- * second copy where the first fails, reported. 0, OSTORE_E_EMPTY when the
- * candidate superblock pages are zero, or OSTORE_E_CORRUPT. An oversized
- * blank device returns OSTORE_E_INVALID after probing for a smaller store.
- * Writes nothing. */
+/* A volume of pages pages, a size the format takes (above), on the first
+ * pages of an all-zero device of device pages, formatted with this
+ * identity (nonzero, drawn by the embedder) and flushed: both superblocks
+ * at generation 1. 0, OSTORE_E_INVALID, or OSTORE_E_FULL when the
+ * embedder has not the memory for its tables. */
+int64_t ostore_format(
+    struct ostore* s, void* dev, uint64_t device, uint64_t pages, const uint64_t identity[2]);
+/* The store on dev, a device of pages pages: the volume the newest front
+ * superblock copy that verifies names, or, when neither does, the newest
+ * second copy at the end of a volume of each size the device holds; that
+ * volume's newest copy, its free space and objects 0 and 1, each read from
+ * its second copy where the first fails, reported. 0, OSTORE_E_EMPTY when
+ * every page it looked at is zero, OSTORE_E_CORRUPT, or OSTORE_E_FULL when
+ * the embedder has not the memory for its tables. Writes nothing. */
 int64_t ostore_open(struct ostore* s, void* dev, uint64_t pages);
+/* The volume grown to pages pages, a size the format takes above its own
+ * that the device holds, which the embedder knows: the pages between are
+ * free, the new end's superblocks and free-space area are written by the
+ * next flush, both superblocks, at whose end the old end's pages are free.
+ * Between flushes and outside a transaction. 0, OSTORE_E_INVALID for a
+ * size the format does not take or not larger, or OSTORE_E_FULL when the
+ * embedder has not the memory for the larger tables, the store then as
+ * it was. */
+int64_t ostore_expand(struct ostore* s, uint64_t pages);
 
 /* The object with this id: its record, or OSTORE_E_NOTFOUND, which one
  * being deleted is too. */

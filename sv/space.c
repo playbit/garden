@@ -1483,8 +1483,6 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1)) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
-    if (s->b == SYS_SPACE_PRIVATE && store_format_version() < 5 && !boot_allows_format(5))
-        return SYS_E_BUSY; /* preserve boot and rollback until their supervisors can open v5 */
     uint64_t id[2];
     store_random_id(id);
     int64_t space = store_space_create(
@@ -2708,8 +2706,6 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
                 return SYS_E_FULL;
             if (space >= 0)
                 return space;
-            if (privacy && store_format_version() < 5 && !boot_allows_format(5))
-                return SYS_E_BUSY;
             r = store_space_create(id, 1, (init ? SYS_SPACE_NEW : 0) | privacy, STORE_NO_OWNER);
         }
         if (r != SYS_E_FULL || attempt == 2 || store_flush_target() == store_flushed())

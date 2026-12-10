@@ -64,7 +64,7 @@ global last int = 0
 
 fn screen = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
+  ui.box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
     sidebar ()
     ui.rule LINE
     page ()
@@ -75,10 +75,10 @@ fn screen = {
 -- down black with its icon and text white.
 fn sidebar = {
   use std.ui
-  ui.box ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
+  ui.box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
     ui.text "Garden" QUIET
     for i in 0..ROWS {
-      ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center, watch = true } { p =>
+      ui.press i { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center, watch = true } { p =>
         if p.clicked && selected != i then {
           selected = i
           ui.again ()
@@ -95,12 +95,12 @@ fn sidebar = {
 -- the scrolling column.
 fn page = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 } {
+  ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 } {
     ui.text (label selected) INK
     ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
-    ui.box ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+    ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.text "Name" INK
-      if ui.field 1 (ref name) nametext ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
+      if ui.field 1 (ref name) nametext { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
         for i in 0..name.len { said[i] = nametext[i] }
         saidlen = name.len
         ui.again ()
@@ -109,10 +109,10 @@ fn page = {
     ui.text (if saidlen == 0 then "Enter puts what the field holds here" else said[0..saidlen]) QUIET
     ui.text (records ()) QUIET
     ui.rule LINE
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {
+    ui.box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {
       for i in 0..100 {
         ui.key i
-        ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) } {
+        ui.box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) } {
           ui.icon ui.icons.File false
           ui.text (number "Row " i) INK
         }
@@ -209,9 +209,9 @@ fn us t int -> int = t * 1000000 / cpuHz ()
 -- round.
 fn many round int = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
+  ui.box { w = ui.FILL, h = ui.FILL } {
     for i in 0..666 {
-      ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 } {
+      ui.press i { row = true, w = ui.FILL, h = 20, gap = 4 } {
         ui.icon ui.icons.File false
         ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
       }

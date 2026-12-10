@@ -1,5 +1,12 @@
 /* Init and its checked source role share one build at a time. The job
- * endpoint is private. A per-request reply endpoint retires on timeout. */
+ * endpoint is private. A per-request reply endpoint retires on timeout.
+ * The source cell answers a request there with a struct build_result or
+ * a struct build_error_reply. After a result init takes the binary a
+ * piece at a time through the Memory object the two share, which holds
+ * INIT_TRANSFER_SIZE bytes: init sends the piece's offset, a uint64_t,
+ * the pieces in order from 0, each INIT_TRANSFER_SIZE bytes but the
+ * last, and the source cell sends the offset back once the piece is in
+ * the object. Init's drop of its end gives the rest up. */
 #ifndef CELL_BUILD_CACHE_H
 #define CELL_BUILD_CACHE_H
 #include "cell/init.h"

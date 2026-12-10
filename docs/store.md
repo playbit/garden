@@ -1,4 +1,4 @@
-# The store on disk, format version 6
+# The store on disk, format version 7
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
@@ -13,57 +13,21 @@ reads and counts the attempts of, the source graph's entries, which
 schemas and objects, which the code `lang/croot.c` emits into the
 program writes with `lib/schema.c`.
 
-Version 6 permits full-volume geometry above 64 GiB and object 0 above
-1,024 pages. A freshly formatted disk larger than 64 GiB starts at v6.
-On a smaller volume the first record requiring another page upgrades the store. Before admitting it, the supervisor
-checks that both saved current and good roots are empty or can open v6.
-The flush fences both superblock pairs. Older volumes retain their versions
-until an operation requires a newer one. The record, index and tree encodings
-are identical across this transition.
+Version 7 replaced versions 3 to 6, whose stores only Garden's author
+had kept, on 2026-12-09, with no converter, as version 3 replaced
+version 2: a superblock of another version is refused at open with a
+message naming the image and its version, and deleting the image, which
+wipes the store, has the next boot format a new one. Version 7 puts the
+free-space area at the end of a volume whose size is a power of two, so
+that the volume grows on a device larger than it (below, "The device").
+Its records and nodes are version 6's, every flag bit of a record
+included. The older versions are in this file's history.
 
-Version 5 adds bit 6 to spaces excluded from general replication. Versions
-3 and 4 have this bit clear. An ordinary new store of up to 64 GiB
-starts as version 4.
-An existing store retains its format for ordinary writes, including a boot
-attempt. Creating a child with explicit retirement authority requires at
-least v4. Creating the first PRIVATE space, including the vault’s labelled
-store, requires v5. A format upgrade writes and syncs both superblock pairs
-before acknowledging durability.
-When a restart finds an older valid pair, the next sync completes the
-fence at the selected version, including a mixed v3/v4 disk opened by v5.
-
-A supervisor that supports v5 carries a 16-byte trailer: ASCII `GRDNSV01`,
-then the lowest and highest readable store versions as four-byte little-endian
-integers. Saved root hashes include the trailer. Before the first PRIVATE
-space, a saved current and good root must each be empty or contain a
-supervisor that can read v5. Otherwise stage creation returns `Busy` until
-the boot and fallback roots support the transition. On an upgraded disk,
-a current that cannot read its format falls back to compatible good. An
-explicitly selected older supervisor is refused before execution.
-
-Version 4 adds bit 5 to a cell-created object’s record. The reader accepts
-version 3 with this bit clear. The first version 4 flush syncs the new
-superblock pair, then syncs the same generation to both remaining slots
-before acknowledging durability. A version 3 supervisor cannot roll back
-that acknowledged write. After an interruption between pairs, the next
-version 4 flush finishes the transition.
-
-A version 3 allocation and a named child’s table can have identical
-ownership metadata. Both keep their allocation on explicit replacement. Newly created
-cell objects carry the bit and can be retired in the replacing commit.
-
-Version 3 replaced version 2 before anyone kept data in a store: a
-version 2 superblock is refused at open with a message naming the image,
-and there is no converter. Version 2's shapes are in this file's history,
-not here. Version 3 first held at most 1,022 objects, objects 0 and 1
-one node each. A store written then is a store by this file as it is.
-An `sv` built then takes a store that has since grown past that for one
-whose superblocks do not verify, and refuses it without writing to it.
-Version 3 then gained an owner for an object, a new object born at a
-commit and the lists of records below, in fields that were zero, and
-kept its number (docs/store_plan.md 13, decision 30): a store written
-before has no owner and no list anywhere and is a store by this file as
-it is.
+A supervisor carries a 16-byte trailer: ASCII `GRDNSV01`, then the
+lowest and highest store versions it reads as four-byte little-endian
+integers, 7 and 7. Saved root hashes include the trailer. A saved root
+whose supervisor cannot read version 7, as every one from before it, is
+refused before it runs.
 
 All integers are little-endian. Sizes are bytes unless the name says
 otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
@@ -74,39 +38,45 @@ otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
 The device is pages numbered from 0. A **place** is a page number in the
 low 60 bits of 64, with a **form** in the top four (below); a place of 0
 is no place. An **extent** is 512 pages of the device from a multiple of
-512. A fresh device uses every whole extent. The minimum is 65,536 pages
-(256 MiB). The free-space tree supports up to three hash levels of fanout 102
-above its bitmap leaves. Startup needs RAM for the corresponding
-bitmaps, extent free counts and flush workspace. On reopen, an authenticated
-superblock supplies P, including on a larger physical device. Old supervisors
-formatted only the first 64 GiB of a larger disk. Its original trailing
-superblock pair remains a recovery location. The Makefile and `garden`
-create 16 GiB images by default; `garden boot store=<GiB>` creates a named
-instance's image of another size (docs/m6.md 7). A formatted store does
-not grow, so a larger one is a new image.
+512.
+
+The store is a **volume** of the device's first P pages: P is a power of
+two from 65,536 pages (256 MiB) to 2^35 (128 TiB), the most the
+free-space area's bitmap and three levels of hash pages above it cover
+(below, "Free space"), and the device's
+largest volume is the largest such P within it. A volume **grows** by
+doubling where the device holds the larger one (below, "Writing"). `sv`
+formats a new store with a volume of 8 GiB, or the device's largest
+when that is smaller, and doubles it when an operation is refused for
+room with at least half of the volume in use: half of 8 GiB is more than
+the reserve and the largest transaction together, so a refusal for want
+of pages always finds it so. `sv` holds tables of about half a byte a
+page of the volume: 1 MiB at 8 GiB, 8 MiB at 64 GiB, 130 MiB at 1 TiB.
+The Makefile and `garden` create images of 1 TiB, sparse: the Mac's disk
+holds what `sv` has written, and the volume grows to 1 TiB.
 
 | pages | what |
 |---|---|
 | 0 | superblock A |
 | 1 | superblock B |
-| 2 to 2 + 2 I − 1 | the free-space area, first copy |
-| 2 + 2 I to P − 3 − 2 I | pages given out by the bit: data pages, nodes, the pages of objects 0 and 1 |
+| 2 to P − 3 − 4 I | pages given out by the bit: data pages, nodes, the pages of objects 0 and 1 |
+| P − 2 − 4 I to P − 3 − 2 I | the free-space area, first copy |
 | P − 2 − 2 I to P − 3 | the free-space area, second copy |
 | P − 2 | superblock A, second copy |
 | P − 1 | superblock B, second copy |
 
 I is the count of the free-space area's **items**, which follows from P
-(below): 3 for 256 MiB, 131 for 16 GiB, 519 for 64 GiB.
+(below): 3 for 256 MiB, 65 for 8 GiB, 519 for 64 GiB.
 
 ## The superblock
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 3 through 6, as required by the recorded objects |
+| 8 | 8 | version | 7 |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
-| 40 | 8 | pages | P, the device's size in pages |
+| 40 | 8 | pages | P, the volume's size in pages |
 | 48 | 56 | objects | a pointer (below) to object 0's top node |
 | 104 | 8 | objects_height | object 0's height, 1 to 4: the lowest that holds objects_size table pages (below) |
 | 112 | 8 | objects_size | object 0's table pages, 1 and up |
@@ -118,21 +88,21 @@ I is the count of the free-space area's **items**, which follows from P
 | 208 | 3,888 | | zero |
 
 A superblock **verifies** when its magic and version are these, its hash
-matches, `pages` is the device's and every field is in its range. A and
+matches, `pages` is the volume's and every field is in its range. A and
 B are written in turn: a flush writes the one that is not current, at
 its page at the front and at its page at the end, so that one of A and
-B is always whole and each has a second copy.
+B is always whole and each has a second copy. The flush after the volume
+grew writes both (below, "Writing").
 
 ## Free space
 
-One bit a page of the device: 1 for in use. Bit p is bit p mod 64 of the
-64-bit word p / 64 of the **bitmap**, which is cut into pages of 32,768
-bits. The pages that hold superblocks and the free-space area's two
-copies are always in use, and so are the bits past P in the bitmap's
-last page.
+One bit a page of the volume: 1 for in use. Bit p is bit p mod 64 of
+the 64-bit word p / 64 of the **bitmap**, which is cut into pages of
+32,768 bits. The pages that hold superblocks and the free-space area's
+two copies are always in use.
 
-The area's **items** are the bitmap's pages, B of them, P / 32,768
-rounded up, then the pages of a tree of hashes above them: a level of
+The area's **items** are the bitmap's pages, B of them, P / 32,768, then
+the pages of a tree of hashes above them: a level of
 B / 102 rounded up **hash pages**, then levels of a hundred-and-second
 as many, until a level is one page. They are numbered in that order,
 item 0 the bitmap's first page and item I − 1 the one top page.
@@ -146,7 +116,8 @@ that it covers, in order, and zeros after:
 | 32 | 8 | home | 0 or 1: the home that holds that item's current version |
 
 Each item has two **homes**, and each home is written twice: home h of
-item i is page 2 + 2 i + h, and again page P − 2 − 2 I + 2 i + h. A new
+item i is page P − 2 − 4 I + 2 i + h, and again page P − 2 − 2 I + 2 i +
+h. A new
 version of an item goes to the home that does not hold its current one,
 at both pages. The top item's hash and home are in the superblock.
 
@@ -441,15 +412,21 @@ records being deleted too.
 
 ## Reading
 
-1. Read the superblock copies, including the legacy trailing pair on a
-   larger device. If all are zero, check both front homes of the first
-   bitmap page and the two possible superblock pages at each legal earlier
-   end. Only if these are also zero does `sv` format the device. This
-   one-time scan protects an expanded disk whose entire front was erased. Otherwise keep the copies that verify, report
-   those that do not, and take the highest generation, A before B and
-   the front before the end among equals. If none verifies, refuse: a
-   copy whose magic is right and whose version is 2 is a version 2
-   image, said so by name; anything else is corrupt.
+1. Read the two front superblock copies and take the volume's size
+   from the newest that verifies; when neither does, read the two end
+   copies of each size the format takes up to the device's largest, and
+   take the size of the newest of them that verifies, the smaller at one
+   generation. If every page read is zero, `sv` formats the device. If
+   none verifies, refuse: a copy whose magic is right and whose version
+   is not 7 is another version's image, said so by name; anything else
+   is corrupt. Then read that volume's four copies, keep those that
+   verify, report those that do not but a copy that verifies at a
+   smaller size, which the flush that grew the volume had not yet
+   replaced, and take the highest generation, the fronts before the
+   ends and A before B among equals. The next flush writes the letter
+   that was not taken: after a cut between the two fronts of the flush
+   that grew the volume, that is the stale front, never the one that
+   names this volume.
 2. Read the free-space area from the superblock's entry down: each item
    from its current home at the front, or at the end when the front's
    bytes do not hash to the entry's, which is reported. The bitmap must
@@ -476,8 +453,8 @@ records being deleted too.
    and its block cannot be read: there is no older revision to read in
    its place.
 
-`sv` never repairs a store in place and never formats a device that is not
-all zero.
+`sv` never repairs a store in place, and formats a device only when
+every superblock page it read there is zero.
 
 ## Writing
 
@@ -517,6 +494,17 @@ current, at the front and at the end, naming the new generation;
 generation, whether or not the block's bytes changed, as a `COMMIT` of
 what was dirty does (`cell/sys.h`); a flush of record changes with no
 transaction takes the next one itself.
+
+A volume **grows** between flushes and outside a transaction, from P
+pages to 2 P: the pages from P up to the new end's area are free at
+once, the new end's area and superblock pages are in use, and the old
+end's are released. The flush after it writes every item of the
+free-space area to the new end, both copies, then, after the first
+`fsync`, both superblocks' end copies, `fsync`, the one that is not
+current at the front, `fsync`, and the other at the front, `fsync`.
+Until a front copy is written the store is the volume before; once
+both are, no superblock names the old end, whose pages that flush's
+end frees.
 
 A page in use by the superblock on disk is never overwritten. A page
 that is released is written again only after the flush that made its
@@ -1640,9 +1628,10 @@ size against the row and the code identity in its program trailer. A row
 whose binary is damaged, another size or another program's is deleted,
 with the entry when the bytes are not the hash's. The pin survives. A
 tag mismatch, and a row whose binary the cache holds no longer, take the
-build-on-miss path. A build's result is at most 1,048,560 bytes
+build-on-miss path. A build's result is at most 16,777,184 bytes
 (`BUILD_BINARY_MAX`), which is the build service's bound and not the
-cache's.
+cache's. Init takes it from the source cell in pieces of a megabyte, as
+a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, running and waiting cells, and the
