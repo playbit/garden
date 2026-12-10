@@ -1480,7 +1480,8 @@ canceled. Dropping its remaining tasks propagates cancellation.
 buffers up to `n` messages. The depth is a literal or constant from 1 to
 65,535, subject to available storage. Messages are copied. Each value
 is delivered once, in order from each sender, subject to the cross-cell
-delivery rules below. Endpoints close by holder count.
+delivery rules below. No order is promised between values sent on
+different channels. Endpoints close by holder count.
 
 | Form | Completion |
 |---|---|
@@ -1517,7 +1518,11 @@ endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
-  receiving **cell** takes the value. A sender waiting for the `TAKEN`
+  receiving **cell** takes the value. Completion says the value was
+  accepted and no more: the cell that took it may be passing it on, and
+  only an answer says the program it was meant for has it.
+  [Channels between machines](concurrency.md#61-channels-between-machines)
+  A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver
   requests one message per parked coroutine. Messages can also arrive
   before the first request, or on credit left by a canceled receive or

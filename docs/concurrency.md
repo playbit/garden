@@ -13,6 +13,8 @@ expensive to retrofit.
 - Placement, remote display, live migration and deterministic replay are
   design directions. A portable snapshot must cover the task, its grants,
   its pending messages and the exact revisions of its mapped objects.
+- A Channel may join cells on two machines. It promises a program the
+  same on one machine as across two (section 6.1).
 
 ## 1) Many cores
 
@@ -180,15 +182,59 @@ placement policy decides where. Inputs to that policy, in rough priority:
 4. Capabilities. A cell that needs the camera runs where the camera is.
 
 The unit of placement and migration is a **hypercell** (the process tree;
-naming in [hypercell.md](hypercell.md) section 1): cells that share Memory
-objects or Channels move together, so machine-local capabilities between
-them stay valid. Network-transparent Channels between
-groups come later, if a use case needs them; the group invariant keeps the
-first version simple.
+naming in [hypercell.md](hypercell.md) section 1): its cells move
+together, so the Memory objects and machine-local capabilities they share
+stay valid. Placement is explicit first, and made at a start: the
+spawner says where the new hypercell runs. Two hypercells on different
+machines are joined by Channels alone (6.1).
 
 The control plane is a directory: object id → replicas, cell group → host.
 Its natural home is the account's sync service, which already knows every
 device the account is signed in to.
+
+### 6.1 Channels between machines
+
+A Channel reaches a cell on another machine through a **link**: a cell on
+each machine holds the local end and relays what is sent. `sv` sees two
+local Channels, and none of its rules change ([mailbox.md](mailbox.md)).
+What a link cannot do is let a program conclude about the far program
+what it could about a neighbour. So a Channel promises the lesser thing
+on one machine too, and a program need not know which it has.
+
+```mermaid
+flowchart LR
+  subgraph M1["machine 1"]
+    A["cell A"] -- "Channel" --> L1["link cell"]
+  end
+  subgraph M2["machine 2"]
+    L2["link cell"] -- "Channel" --> B["cell B"]
+  end
+  L1 -- "network" --> L2
+```
+
+**Invariant: a Channel promises a program nothing a link could not keep.**
+
+- **A completed send was accepted, not received.** The message is in the
+  buffer or with a holder of the receiving end, which may be passing it
+  on. Only an answer says the program it was meant for has it.
+- **Order is per direction of one Channel.** Messages sent on different
+  Channels arrive in no promised order relative to each other.
+- **Memory in a message that may cross machines is frozen.** One machine
+  maps its pages and another fetches them by hash, and no program can
+  tell which happened. Memory that cells write to and share stays inside
+  a hypercell.
+- **A queue is on one machine.** The receiving end of a Channel can move
+  to another machine. It is not held on two.
+- **No room is a wait, never a failure.** Not yet so: a send past a
+  queue's 16 slots is refused, and a `select` send case that is not
+  ready is not woken when it would be
+  ([mailbox.md](mailbox.md#13-decisions) decision 14).
+- **A lost link is a close, after a grace period.** While the period
+  runs the link holds its Channels open, and a path that returns
+  delivers what was sent meanwhile, once and in order: a slow peer. When
+  it ends, a hypercell started over the link is ended on its machine
+  first, and then each side's ends close as a peer's exit closes them.
+  A close is final. A later connection is a new link.
 
 ## 7) Portability constraints
 
@@ -239,4 +285,8 @@ device the account is signed in to.
   start of a program that keeps persistent roots while another live
   cell holds its store with WRITE (docs/kv.md 5). Open: every other
   space, and the lease between machines.
-- How much of placement is automatic versus explicit ("run this on the Pi").
+- How a start names where to run: one machine ("run this on the Pi"), or
+  a kind of machine that a policy resolves to one ("a GPU and 8 GiB").
+- Which message types may cross machines: a rule for the compiler to
+  check, beside the one for crossing cells
+  ([lang.md](lang.md#channels-across-cells)).
