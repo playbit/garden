@@ -15,9 +15,10 @@ def exercise(directory, runner, case):
         line += "loglevel=4 "  # outside the runner's trusted boot profile
     line += "gateway=0 source=1 first=2 -- /apps/gateway.bin /apps/source.bin /apps/init.bin"
     with tempfile.TemporaryFile() as log:
-        # An explicit build must fit the same source-cell share as portless boots.
+        # The VM size every boot uses (run.sh, the CLI, Garden.app): an explicit build must fit
+        # the source cell's share at that size.
         vm = subprocess.Popen([runner, "_build/linux/Image", "_build/initramfs.cpio", line,
-                               "1696", "4", "disk=" + str(directory / "disk"), "agent=" + str(socket)],
+                               "2048", "4", "disk=" + str(directory / "disk"), "agent=" + str(socket)],
                               stdout=log, stderr=subprocess.STDOUT)
 
         def cli(op, *args):
