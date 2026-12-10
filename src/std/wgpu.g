@@ -34,6 +34,9 @@
 -- cell's notes from g.rx in a select of its own, hands each to heard and
 -- reads the tick with ticked.
 --
+-- A texture that one program draws and another shows is no object of
+-- WebGPU's either, since a page has one device: std.wgpu.shared.
+--
 -- The layouts are those of Dawn at chromium/7895, GPU_DAWN in cell/gpu.h,
 -- from the package's generated WireCmd_autogen.cpp: a command is its
 -- Transfer struct, then what the struct points at, each piece padded to
@@ -87,6 +90,10 @@
 -- backend, adapterfeatures and adapterlimits are what the last adapter's
 -- answer said, which requestadapter gives in its Adapter; devicefeatures
 -- and devicelimits what the device's did (std.wgpu.device.limits).
+--
+-- devicegen is the generation of the connection's device's handle, which
+-- a shared texture names its device by, and fresh whether a texture the
+-- program shows has had a new picture (std.wgpu.shared).
 type Gpu = rec
   tx wchan Note,
   rx rchan Note,
@@ -129,7 +136,9 @@ type Gpu = rec
   stale bool,
   presents u32,
   tickpresents u32,
-  askedafter u32
+  askedafter u32,
+  devicegen u32,
+  fresh bool
 
 -- Connects to the gpu cell, whose Channel is this cell's boot capability,
 -- opens the stream and runs body with the connection, then sends what the
@@ -796,7 +805,10 @@ type NoteBytes = rec
 -- The bytes of a NoteMint (cell/gpu.h, GPU_NOTE_MINT), which a client
 -- init named sends the gpu cell by sendraw with the sending handle of
 -- the channel on which the cell it vouches for waits for its Grant.
-fn mintnote -> arr byte = encode NoteBytes { kind = u32 NoteMint, minetag = 1 }
+-- name is what the client calls the new stream from then on, by which
+-- it shows a texture that stream draws (std.wgpu.shared.show): a number
+-- of its own choosing, or 0 for a stream it shows nothing of.
+fn mintnote name u32 -> arr byte = encode NoteBytes { kind = u32 NoteMint, stream = name, minetag = 1 }
 
 -- cell/gpu.h, struct gpu_frame, the header before every payload, and the
 -- kinds a client sends and is sent.
@@ -807,6 +819,8 @@ const GPU_OPEN u16 = 2
 const GPU_VSYNC u16 = 4
 const GPU_GONE u16 = 5
 const GPU_SURFACE u16 = 6
+const GPU_SHARE u16 = 7
+const GPU_PRESENT u16 = 8
 
 -- cell/gpu.h, struct gpu_open: the instance's handle, which vzrun
 -- injects its own under, and the surface's, under which it injects the
@@ -816,6 +830,18 @@ type Open = rec
   instancegen u32,
   surface u32,
   surfacegen u32
+
+-- cell/gpu.h, struct gpu_share and struct gpu_present.
+type Share = rec
+  texture Handle,
+  device Handle,
+  width u32,
+  height u32,
+  whose u32,
+  theirs Handle,
+  pad u32
+
+type Present = rec texture u32, pad u32
 
 -- The instance's id, which every request with a future names as its
 -- event manager.
@@ -841,14 +867,20 @@ const SURFACE u32 = 1
 -- around functions that do the rest: framed, write, due and took.
 fn frame g ref Gpu, kind u16, a str, b str, c str = {
   let size = framed a b c
+  waitroom g size
+  write g kind a b c size
+  tell g
+}
+
+-- Waits for size bytes of room in the queue, taking what the gpu cell
+-- sends meanwhile.
+fn waitroom g ref Gpu, size int = {
   while QUEUE - (g.ourhead - g.ourtail) < size {
     if g.gone != 0 then gone g
     let had = took g (nowhere ())
     tell g
     if !had then note g (try recv g.rx)
   }
-  write g kind a b c size
-  tell g
 }
 
 -- The bytes a frame of payload a, b, c takes of the queue, its header
@@ -954,8 +986,8 @@ fn nowhere -> view byte = got[0..0]
 
 -- A frame of the gpu cell's, by its kind: the answers of the wire, the
 -- answer to the open, the stream's end, a tick, cell/gpu.h's struct
--- gpu_vsync, and what the surface is now, which comes at any time once
--- the stream has it.
+-- gpu_vsync, what the surface is now, which comes at any time once the
+-- stream has it, and that a texture the program shows has a new picture.
 fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
   if kind == GPU_WIRE then {
     answers g p into
@@ -981,6 +1013,10 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
     let w = window p
     if w.width == 0 then fail "a GPU_SURFACE of no surface"
     g.window = w
+    return
+  }
+  if kind == GPU_PRESENT && p.len == 0 then {
+    g.fresh = true
     return
   }
   fail "a frame of the GPU cell's of a kind it does not send"
@@ -1010,13 +1046,42 @@ fn gone g ref Gpu = {
   exit 1
 }
 
--- What the batch holds goes to the gpu cell, as one GPU_WIRE frame: what
--- every call that waits, writes data or presents does first, and a
--- program's to call before its batch is full (room).
+-- What the batch holds goes to the gpu cell: what every call that
+-- waits, writes data or presents does first, and a program's to call
+-- before its batch is full (room). The commands go as one GPU_WIRE
+-- frame, or, when the batch holds frames of other kinds (mark), as one
+-- for the commands before each of those, then that frame, in the order
+-- they were asked in. It waits once, for the room they all take, which
+-- is at most a header for each mark and for the commands before and
+-- after it: a program has this at every call that sends its batch, as
+-- it has frame.
 fn flush g ref Gpu = {
   if len == 0 then return
-  frame g GPU_WIRE batch[0..len] "" ""
+  waitroom g (len + 8 * (2 * nmarks + 1))
+  writebatch g
+  tell g
+}
+
+-- The batch's frames written at the queue's head, which has the room,
+-- and the batch empty. Each piece is a multiple of 8 bytes (put, mark).
+fn writebatch g ref Gpu = {
+  var pos = 0
+  var m = 0
+  while pos < len {
+    var kind = GPU_WIRE
+    var end = len
+    if m < nmarks then {
+      if marks[m].pos == pos then {
+        kind = marks[m].kind
+        end = pos + marks[m].size
+        m = m + 1
+      } else end = marks[m].pos
+    }
+    write g kind batch[pos..end] "" "" (8 + end - pos)
+    pos = end
+  }
   len = 0
+  nmarks = 0
 }
 
 -- The commands not yet sent, whole, back to back, and how many bytes
@@ -1024,6 +1089,44 @@ fn flush g ref Gpu = {
 global batch arr FRAME_MAX byte
 
 global len int
+
+-- The frames in the batch that are no commands of the wire: a GPU_SHARE
+-- or a GPU_PRESENT (cell/gpu.h), whose place among the stream's
+-- commands is what it means. Its payload is in the batch where it was
+-- asked for, a multiple of 8 bytes, and a Mark says where, of what kind
+-- and how long, in the batch's order. So asking for one sends nothing
+-- and waits for nothing, as appending a command does (room), and flush
+-- sends each where it stands.
+type Mark = rec pos int, kind u16, size int
+
+const MARKS int = 32
+
+global marks arr MARKS Mark
+global nmarks int
+
+-- A frame of kind whose payload is v, of n bytes, a multiple of 8, into
+-- the batch at its end. More than MARKS between two calls that send the
+-- batch end the program with a message, as more than a frame of
+-- commands does.
+fn mark kind u16, v, n int = {
+  if nmarks == MARKS then fail "more shared textures made, shown and presented in the batch than it holds: a program that asks for that many between two calls that send them calls wgpu.flush between"
+  room n
+  marks[nmarks] = Mark { len, kind, n }
+  nmarks = nmarks + 1
+  put v n
+}
+
+-- GPU_SHARE: a texture of device, of width by height pixels, under a
+-- handle of this side's choosing, which is returned: one the program
+-- draws for another to show, with whose 0, or one that shows the
+-- texture theirs of the stream this program named whose (mintnote). A
+-- connection has one device at a time, and it is that one's.
+fn share g ref Gpu, device Device, width u32, height u32, whose u32, theirs Handle -> Handle = {
+  if device.id == 0 || device.id != g.lostdevice then fail "a shared texture of a device that is not the connection's"
+  let h = newid g ObjTexture
+  mark GPU_SHARE Share { texture = h, device = Handle { device.id, g.devicegen }, width = width, height = height, whose = whose, theirs = theirs } 40
+  h
+}
 
 -- Room for a command of n bytes in the batch, or the program ends with
 -- a message. A call that appends a command sends nothing and waits for

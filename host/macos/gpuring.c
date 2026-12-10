@@ -455,7 +455,38 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
             }
             return r;
         }
+        case GPU_SHARE: {
+            struct gpu_share share;
+            if (f->size != sizeof share) {
+                return GPU_BAD;
+            }
+            memcpy(&share, payload, sizeof share);
+            // The gpu cell wrote from: a stream's number or nobody's.
+            if (share.from > GPU_STREAMS_MAX && share.from != GPU_SHARE_NOBODY) {
+                return GPU_BAD;
+            }
+            return garden_gpu_share(f->stream, &share);
+        }
+        case GPU_PRESENT: {
+            struct gpu_present present;
+            if (f->size != sizeof present) {
+                return GPU_BAD;
+            }
+            memcpy(&present, payload, sizeof present);
+            return garden_gpu_present(f->stream, present.texture_id);
+        }
         default: return GPU_BAD;
+    }
+}
+
+// The streams that show a texture with a new picture are told, each
+// once, after the copy that put it there was submitted on the stream's
+// own queue: what the stream's client sends when it hears is served
+// after this, and so finds the picture.
+static void serve_presents(struct serve* s) {
+    for (uint32_t stream = garden_gpu_presented(); stream != 0; stream = garden_gpu_presented()) {
+        struct gpu_frame f = { .size = 0, .kind = GPU_PRESENT, .stream = (uint16_t)stream };
+        (void)emit_frame(s, &f, NULL);
     }
 }
 
@@ -555,6 +586,7 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
             // client that waits for it with no tick to wait for gets its
             // answer.
             s->more = garden_gpu_events();
+            serve_presents(s);
             r = s->failed;
         }
         if (r == PIPE_FAILED) {

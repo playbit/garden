@@ -83,6 +83,8 @@ struct client {
     uint64_t answers;       /* frames of vzrun's for it that came after one of its */
     uint64_t waited;        /* and the ticks from that frame to each              */
     uint32_t cell;          /* its cell's index, as init names it */
+    uint32_t name;          /* what its voucher calls it (GPU_NOTE_MINT), or 0 */
+    uint8_t  voucher;       /* its voucher's place plus one: 0 for none or one that is gone */
     uint8_t  used;          /* this place is occupied or draining */
     uint8_t  open;          /* vzrun has a wire server for it */
     uint8_t  close_due;     /* a GPU_CLOSE for it waits for room in the ring */
@@ -239,6 +241,11 @@ static void client_gone(struct client* c) {
     end_stream(c, 0, "its client is gone");
     c->close_due = 1; /* fence even a stream the host has already closed */
     c->gone = 1;
+    for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) { /* its names go with it: the place */
+        if (clients[k].voucher == c - clients + 1) { /* may be another client's next    */
+            clients[k].voucher = 0;
+        }
+    }
     if (c->minted) {
         mints--;
     } else {
@@ -326,8 +333,10 @@ static int make_queues(struct client* c) {
  * message is all it is for. A grant that did not go, its receiver gone
  * or its queue full, leaves nothing made. A TAKEN for one that is
  * pending names no handle, reply having left this cell's table
- * (cell/sys.h, SYS_EVENT_TAKEN), and event passes it over. */
-static void mint(int64_t reply) {
+ * (cell/sys.h, SYS_EVENT_TAKEN), and event passes it over. The stream
+ * is voucher's to show a texture of, under name (cell/gpu.h,
+ * GPU_SHARE). */
+static void mint(int64_t reply, const struct client* voucher, uint32_t name) {
     const uint32_t   both = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
     struct gpu_grant g = { .reason = GPU_GONE_NO_SERVICE };
     struct client*   c = NULL;
@@ -374,6 +383,8 @@ static void mint(int64_t reply) {
         c->used = 1;
         c->minted = 1;
         c->unlisted = 1; /* init has no GONE for it: the close echo frees the place */
+        c->voucher = (uint8_t)(voucher - clients + 1);
+        c->name = name;
         c->send = made[0];
         c->recv = made[1];
         mints++;
@@ -405,7 +416,7 @@ static void note(struct client* c, const struct sys_event* e) {
           && (e->ncaps == 0 || (n.kind == GPU_NOTE_MINT && !c->minted));
     }
     if (ok && e->ncaps == 1) {
-        mint((int64_t)e->caps[0]);
+        mint((int64_t)e->caps[0], c, n.stream);
         return;
     }
     for (uint32_t i = 0; i < e->ncaps; i++) { /* what nobody asked for */
@@ -641,9 +652,31 @@ static int put_host(const struct gpu_frame* f, const void* bytes) {
     return r;
 }
 
+/* A GPU_SHARE of c's that shows a picture names whose by the name c gave
+ * the stream it vouched for: the stream's number goes in the name's
+ * place, or GPU_SHARE_NOBODY when c has no such stream, as when its
+ * client has just gone. So c shows a texture of a cell it vouched for
+ * and of no other, and vzrun is told streams alone. */
+static void share_from(const struct client* c, uint8_t* bytes) {
+    struct gpu_share s;
+    memcpy(&s, bytes, sizeof s);
+    if (s.from == 0) {
+        return;
+    }
+    uint32_t from = GPU_SHARE_NOBODY;
+    for (uint32_t k = GPU_STREAMS_MAX; k > 0; k--) {
+        const struct client* w = &clients[k - 1];
+        if (w->used && !w->gone && w->voucher == c - clients + 1 && w->name == s.from) {
+            from = k;
+        }
+    }
+    s.from = from;
+    memcpy(bytes, &s, sizeof s);
+}
+
 /* One frame of a client's onto the ring, under its stream number: 1 when
- * one moved. The first has to be its GPU_OPEN, the rest GPU_WIRE or a
- * GPU_VSYNC, which has no payload. */
+ * one moved. The first has to be its GPU_OPEN, the rest GPU_WIRE, a
+ * GPU_VSYNC, which has no payload, a GPU_SHARE or a GPU_PRESENT. */
 static int from_client(struct client* c) {
     struct gpu_frame f;
     int              bad;
@@ -656,13 +689,18 @@ static int from_client(struct client* c) {
         return 0;
     }
     int is_open = f.kind == GPU_OPEN && f.size == sizeof(struct gpu_open);
-    int is_more = f.kind == GPU_WIRE || (f.kind == GPU_VSYNC && f.size == 0);
+    int is_share = f.kind == GPU_SHARE && f.size == sizeof(struct gpu_share);
+    int is_more = f.kind == GPU_WIRE || (f.kind == GPU_VSYNC && f.size == 0) || is_share
+               || (f.kind == GPU_PRESENT && f.size == sizeof(struct gpu_present));
     if (bad || (c->open ? !is_more : !is_open)) {
         end_stream(
             c, GPU_GONE_PROTOCOL, "a frame or an index of its client's that is not one: closed");
         return 0;
     }
     f.stream = (uint16_t)(c - clients + 1);
+    if (is_share) { /* of an open stream: the first frame is its GPU_OPEN */
+        share_from(c, payload);
+    }
     if (!put_host(&f, payload)) {
         return 0; /* it stays in the client's queue */
     }
@@ -741,7 +779,8 @@ static uint32_t to_clients(void) {
                                           && f->size == sizeof(struct gpu_surface);
         int                     close_echo = f->kind == GPU_CLOSE && f->size == 0;
         int is_one = f->kind == GPU_WIRE || close_echo || is_gone || is_surface
-                  || (f->kind == GPU_VSYNC && f->size == sizeof(struct gpu_vsync));
+                  || (f->kind == GPU_VSYNC && f->size == sizeof(struct gpu_vsync))
+                  || (f->kind == GPU_PRESENT && f->size == 0);
         if (f->stream == 0 || f->stream > GPU_STREAMS_MAX || !is_one) {
             fail(is_gone ? "vzrun ended the ring's use" : "a frame of vzrun's that is not one");
         }

@@ -54,7 +54,8 @@ fn draw p Image, w int, h int = {
 }
 
 -- A GPU stream of the program's own (docs/m7.md 4), with which it
--- draws what it sends as an image. The compositor vouches for the
+-- draws what it sends as an image (drawn) or shows as it draws it
+-- (show). The compositor vouches for the
 -- program to the gpu cell, which makes the stream and answers on a
 -- channel this message brings (cell/scene.h, SCENE_MSG_GPU): the
 -- answer's two ends go to std.wgpu.connect, and the program is the gpu
@@ -69,6 +70,35 @@ fn gpu ch wchan scene.Msg -> wgpu.Grant = {
     if let grant = recv answer then return grant
   }
   wgpu.Grant { reason = wgpu.GONE_NO_SERVICE }
+}
+
+-- A texture the program draws with its own GPU device and shares
+-- (gpu, std.wgpu.shared.make), in a box of w by h units of the box
+-- described now: the whole picture over the whole box, as the program
+-- last presented it (std.wgpu.shared.present), its colors linear
+-- extended Display P3 multiplied by their alpha. Nothing is read back
+-- and nothing is sent: the picture reaches the compositor on the GPU,
+-- and a new one is shown without a description. The box is one of the
+-- description's own, with the key of an element as any, and shows
+-- nothing until a picture was presented. A description shows four
+-- such textures (cell/scene.h, SCENE_TEXTURES_MAX), of 64 MiB together
+-- at 8 bytes a pixel; the compositor refuses a texture past that, or
+-- one of a program with no stream, which ends the program. A texture
+-- let go (std.wgpu.texture.release) while a canvas shows it stays there
+-- as its last picture, and a canvas given another texture shows that
+-- one's picture from the frame that has the description, when the
+-- picture was drawn by then. In a box that goes out by a motion
+-- (exitx, exity) the picture goes at once, as a cell's does: it is one
+-- of the four for as long as the scene has it.
+fn show s wgpu.shared.Shared, w int, h int = {
+  let i = add TextureElement
+  if i < 0 then return
+  els[i].texture = s.texture.id
+  els[i].texturegen = s.gen
+  els[i].srcw = int s.width
+  els[i].srch = int s.height
+  els[i].b.w = max 0 w
+  els[i].b.h = max 0 h
 }
 
 -- An image the program draws with its own GPU device (gpu, std.wgpu):

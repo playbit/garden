@@ -608,7 +608,9 @@ where it goes out to when one no longer does (`exitx`, `exity`), in
 units from its place. It goes out by itself: the kit puts it there
 with the flag that has the compositor take it when it has come to
 rest, and forgets it. A cell's picture in it goes at once, since a
-cell has one. A box shown again while it goes out comes in anew
+cell has one, and so does a texture a program draws (`image.show`),
+which is one of the scene's four while the scene has it. A box shown
+again while it goes out comes in anew
 beside the one going. A box that moves and also scrolls is two groups,
 the one that moves around the one that scrolls, so that its own
 colour stays while its content scrolls.
@@ -961,6 +963,24 @@ when it changes and not for a frame a tick.
 [What an image costs](measurements/ui-images.md) ·
 [The read back](../src/tests/readback.g) ·
 [A client that asks for its stream](../src/tests/gpuask.g)
+
+A picture that changes often is a texture the compositor shows as the
+program draws it, with no read back, hash or description between.
+The program makes the texture with its stream's device
+(`std.wgpu.shared.make`), names it in its description
+(`std.ui.image.show s w h`, a canvas of w by h that shows the whole
+texture, whatever the size of either), renders into it and says when a
+picture is drawn (`std.wgpu.shared.present`). The compositor draws a
+frame with each picture as it comes: the program describes nothing
+again and neither waits for the other. A description has four such
+canvases at most, 64 MiB of them at 8 bytes a pixel: two that show one
+texture are two. For another size the program makes another texture,
+names it and lets the old one go. A texture let go stays on screen as
+its last picture until the description names another. The pixels are
+premultiplied, in linear extended Display P3 (docs/m7.md 6, "Shared
+textures").
+[The gallery's Live page](../src/sys/ui_gallery.g) ·
+[What a picture costs to pass](measurements/ui-shared-texture.md)
 
 - **The stream runs in a coroutine of its own.** A description is not
   made inside the block a GPU stream runs, since a block shrinks no

@@ -17,7 +17,7 @@ fn main = {
   use std.ui
   var w = ui.window ()
   let grant = ui.image.gpu (clone w.out)
-  let asks, todo = channel int 1
+  let asks, todo = channel Ask 1
   let done, shown = channel Shown 1
   let painting = spawn coro images_painter grant (clone w.out) todo done
   var frames = 0
@@ -27,8 +27,18 @@ fn main = {
       frames = frames + 1
       if frames == 1 then print "gallery: on screen\n"
       if page == IMAGES && made != wanted then {
-        try send asks wanted
+        try send asks Ask { wanted, false, false }
         show (clone w.out) (try recv shown)
+        ui.again ()
+      }
+      if page == LIVE && !nolive && (livemade != livewanted || livesmall != wantsmall) then {
+        try send asks Ask { livewanted, true, wantsmall }
+        let next = try recv shown
+        if next.drawn then {
+          live = next.live
+          livemade = livewanted
+          livesmall = wantsmall
+        } else nolive = true
         ui.again ()
       }
     } else ui.handle (try recv w.inbox)
@@ -68,10 +78,12 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 14
+const PAGES int = 15
 
--- The Images page's place among them.
+-- The Images page's place among them, and the Live page's.
 const IMAGES int = 12
+
+const LIVE int = 14
 
 fn pagename i int -> str = match i {
   0 => "Boxes"
@@ -87,7 +99,8 @@ fn pagename i int -> str = match i {
   10 => "Canvas"
   11 => "Effects"
   12 => "Images"
-  _ => "Backdrop"
+  13 => "Backdrop"
+  _ => "Live"
 }
 
 -- The Presence page: its chips, each by its number, the number the next
@@ -157,7 +170,8 @@ fn screen = {
         10 => charts ()
         11 => effects ()
         12 => images ()
-        _ => backdrops ()
+        13 => backdrops ()
+        _ => lives ()
       }
     }
   }
@@ -833,48 +847,96 @@ type Step = rec
 -- What the gallery draws its image with on a GPU stream of its own
 -- (std.ui.image.gpu): its device's queue, the pipeline of IMAGE_SHADER
 -- with the uniform that says which image, and the texture it renders
--- into and reads back. ok is false for one that draws nothing.
+-- into and reads back. The second pipeline is the same shader into a
+-- texture of the format a shared one has (std.wgpu.shared), for the
+-- Live page. ok is false for one that draws nothing.
 type Painter = rec
   ok bool,
   queue std.wgpu.Queue,
   pipeline std.wgpu.RenderPipeline,
   group std.wgpu.BindGroup,
+  livepipeline std.wgpu.RenderPipeline,
+  livegroup std.wgpu.BindGroup,
   uniform std.wgpu.Buffer,
   target std.ui.image.Drawn
 
--- An image the painter made and sent, and whether the GPU drew it.
-type Shown = rec image std.ui.image.Image, drawn bool
+-- What the window asks of the painter: image n of the Images page, or,
+-- with live, picture n on the Live page's texture, the small one or
+-- not.
+type Ask = rec n int, live bool, small bool
 
--- The gallery's painter, beside its window: for each number that comes
+-- The painter's answer. To an image's ask: the image it made and sent,
+-- and whether the GPU drew it. To a live one: the texture the picture
+-- was drawn on and presented, or drawn false when no GPU device draws.
+type Shown = rec image std.ui.image.Image, drawn bool, live std.wgpu.shared.Shared
+
+-- The Live page's texture as the painter has it: the shared texture and
+-- the view it renders into.
+type Canvas = rec made bool, shared std.wgpu.shared.Shared, view std.wgpu.TextureView
+
+-- The gallery's painter, beside its window: for each ask that comes
 -- on todo it makes that image, sends it on the scene's channel ch, and
 -- says on done which it is. With the two ends of a GPU stream in grant
 -- it draws with a GPU device of its own (std.wgpu.connect), which it
--- asks for at the first image, and without it fills the pixels
+-- asks for at the first ask, and without it fills the pixels
 -- itself. It is another coroutine than the
 -- window's, since a description is not made inside the block a GPU
 -- stream runs (docs/lang.md, E022: a block shrinks no global).
-fn images_painter grant std.wgpu.Grant, ch wchan std.scene.Msg, todo rchan int, done wchan Shown = {
+--
+-- A live ask's picture it draws on a texture it shares and presents
+-- (std.wgpu.shared), which the window then shows: nothing is read back
+-- or sent. The texture is of PW by PH pixels or, small, of half that
+-- each way, and one of another size than the ask's is let go for a new
+-- one, which the canvas shows from the window's next description; until
+-- then the canvas has the old one's last picture.
+fn images_painter grant std.wgpu.Grant, ch wchan std.scene.Msg, todo rchan Ask, done wchan Shown = {
+  use std.wgpu std.ui.image
   var g = grant
-  if let tx = g.tx then if let rx = g.rx then std.wgpu.connect tx rx false { gpu =>
+  if let tx = g.tx then if let rx = g.rx then wgpu.connect tx rx false { gpu =>
     var p = Painter { }
     var ready = false
-    for n in todo {
+    var canvas = Canvas { }
+    for a in todo {
       if !ready then {
         p = painter gpu
         ready = true
       }
+      if a.live then {
+        if !p.ok then {
+          try send done Shown { }
+          continue
+        }
+        let w = if a.small then PW / 2 else PW
+        let h = if a.small then PH / 2 else PH
+        if !canvas.made || int canvas.shared.width != w then {
+          if canvas.made then {
+            wgpu.textureview.release gpu canvas.view
+            wgpu.texture.release gpu canvas.shared.texture
+          }
+          let made = wgpu.shared.make gpu p.target.device (u32 w) (u32 h)
+          canvas = Canvas { true, made, wgpu.texture.createview gpu made.texture }
+        }
+        render gpu (ref p) true canvas.view a.n w h
+        wgpu.shared.present gpu canvas.shared
+        try send done Shown { drawn = true, live = canvas.shared }
+        continue
+      }
       let object = try memcreate (PW * PH * 4)
       let px = try map object
-      let drawn = p.ok && paint gpu (ref p) px n
-      if !drawn then fill px n
-      try send done Shown { std.ui.image.send (clone ch) (clone object) px PW PH, drawn }
+      let drawn = p.ok && paint gpu (ref p) px a.n
+      if !drawn then fill px a.n
+      try send done Shown { image = image.send (clone ch) (clone object) px PW PH, drawn = drawn }
     }
   }
-  for n in todo {
+  for a in todo {
+    if a.live then {
+      try send done Shown { }
+      continue
+    }
     let object = try memcreate (PW * PH * 4)
     let px = try map object
-    fill px n
-    try send done Shown { std.ui.image.send (clone ch) (clone object) px PW PH, false }
+    fill px a.n
+    try send done Shown { image = image.send (clone ch) (clone object) px PW PH }
   }
 }
 
@@ -895,29 +957,39 @@ fn painteron g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue -> Pa
   var buffers = arr 1 wgpu.VertexBufferLayout
   var attributes = arr 1 wgpu.VertexAttribute
   var targets = arr 1 wgpu.ColorTargetState
-  targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_RGBA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
   let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
-  let pipeline = device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
   let uniform = device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
-  let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0
   var entries = arr 1 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 }
-  let group = device.createbindgroup g dev layout entries[0..1]
-  Painter { true, queue, pipeline, group, uniform, std.ui.image.drawn g dev queue PW PH }
+  var pipelines = arr 2 wgpu.RenderPipeline
+  var groups = arr 2 wgpu.BindGroup
+  for f in 0..2 {
+    targets[0] = wgpu.ColorTargetState { format = (if f == 0 then wgpu.FORMAT_RGBA8UNORM else wgpu.FORMAT_RGBA16FLOAT), writemask = wgpu.COLOR_WRITE_ALL }
+    pipelines[f] = device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
+    groups[f] = device.createbindgroup g dev (wgpu.renderpipeline.getbindgrouplayout g pipelines[f] 0) entries[0..1]
+  }
+  Painter { true, queue, pipelines[0], groups[0], pipelines[1], groups[1], uniform, std.ui.image.drawn g dev queue PW PH }
 }
 
 -- The page's image number n drawn by the shader into p's texture and
 -- read back into px: the bytes fill makes (tests.gpuask compares
 -- them). False when the pixels did not come back.
 fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
+  render g p false p.target.view n PW PH
+  std.ui.image.pixels g (ref p.target) px[0..PW * PH * 4]
+}
+
+-- Image number n of w by h pixels drawn by the shader into view: a
+-- view of p's own texture, or, with live, of a shared one.
+fn render g ref std.wgpu.Gpu, p ref Painter, live bool, view std.wgpu.TextureView, n int, w int, h int = {
   use std.wgpu std.wgpu.renderpass
-  wgpu.queue.writebuffer g p.queue p.uniform 0 (encode Step { u32 n, u32 PW, u32 PH, 0 })
+  wgpu.queue.writebuffer g p.queue p.uniform 0 (encode Step { u32 n, u32 w, u32 h, 0 })
   let encoder = wgpu.device.createcommandencoder g p.target.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
-  attachments[0] = wgpu.RenderPassColorAttachment { p.target.view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
+  attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  renderpass.setpipeline g pass p.pipeline
-  renderpass.setbindgroup g pass 0 p.group
+  renderpass.setpipeline g pass (if live then p.livepipeline else p.pipeline)
+  renderpass.setbindgroup g pass 0 (if live then p.livegroup else p.group)
   renderpass.draw g pass 3 1 0 0
   renderpass.end g pass
   let commands = wgpu.commandencoder.finish g encoder
@@ -925,7 +997,6 @@ fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
   wgpu.commandbuffer.release g commands
   renderpass.release g pass
   wgpu.commandencoder.release g encoder
-  std.ui.image.pixels g (ref p.target) px[0..PW * PH * 4]
 }
 
 -- The image the painter made and sent is the page's from here, after
@@ -967,6 +1038,52 @@ fn images = {
   }
   ui.box { w = 440 } {
     ui.para "The gallery draws the pixels with a GPU device of its own, on a stream the compositor vouched for, reads them back and sends them once. With no such stream it fills them itself, to the same bytes. The compositor draws them in each box that names the image, at the box's size, until the program lets the image go." GREY
+  }
+}
+
+-- ---- Live ----
+
+-- The Live page: the texture it shows, which picture of those the
+-- gallery drew on it that is, 0 for none yet, and which it wants;
+-- whether that texture is the small one, and whether the page wants
+-- it so; and nolive, that no GPU device draws for the gallery.
+global live std.wgpu.shared.Shared
+
+global livemade int = 0
+global livewanted int = 1
+global livesmall bool = false
+global wantsmall bool = false
+global nolive bool = false
+
+-- Live (docs/ui_plan.md 3.6, step 9): a canvas that shows a texture
+-- the gallery draws with its own GPU device, as it draws it. Nothing
+-- is read back: the picture goes from the gallery's device to the
+-- compositor's on the GPU (std.wgpu.shared, std.ui.image.show). Next
+-- draws another picture on the texture, which the canvas shows with
+-- no description. Smaller has the gallery draw on a texture of half
+-- the pixels each way in the same canvas, so that a square of the
+-- picture is twice as large there, and Larger has the first size
+-- again.
+fn lives = {
+  use std.ui
+  heading "A texture the program draws, shown as drawn"
+  ui.box { row = true, gap = 12, across = ui.Center } {
+    if button 1400 "Next" then {
+      livewanted = livewanted + 1
+      ui.again ()
+    }
+    if button 1401 (if wantsmall then "Larger" else "Smaller") then {
+      wantsmall = !wantsmall
+      ui.again ()
+    }
+    ui.text "Picture" GREY
+    ui.text (number livemade) INK
+    if livemade != 0 then ui.text (if livesmall then "on a texture of 128 by 80 pixels" else "on a texture of 256 by 160 pixels") GREY
+    if nolive then ui.text "no GPU device draws for the gallery" GREY
+  }
+  if livemade != 0 then ui.image.show live PW PH
+  ui.box { w = 440 } {
+    ui.para "The gallery draws on a texture of its own GPU device and says when a picture is drawn. The compositor has a texture of its device that shows it, and the host passes each picture from the one to the other on the GPU: no pixel is read back, and a new picture needs no description. A canvas shows the whole texture, whatever the size of either." GREY
   }
 }
 
