@@ -110,7 +110,8 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- has the scene drawn anew. It is asked after the wait for an event,
 -- and before a tick is asked for as well: one that came while the turn
 -- before waited for the GPU, for the picture read back, is no event
--- that the wait ends at, and is drawn at a tick asked for then.
+-- that the wait ends at, and in a window is drawn at a tick asked for
+-- then.
 --
 -- Without a window each frame is drawn into a linear P3 texture. The
 -- final pass converts it to the SDR Display, whose frame event is the clock.

@@ -2535,11 +2535,11 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- a cell has one picture, and the box may be shown again before it has
 -- gone. So does a menu's surface under it: the scene counts a surface
 -- until it is deleted, and the kit knows of none it has no node for
--- (heldmenus). So does a canvas that shows a texture, one of the
--- scene's four until it is deleted (deleting). What is under such a
--- surface goes with it, a menu's menu
--- and a cell's picture in a menu too, and has no delete of its own,
--- which the scene would refuse. No node that stays is under one that
+-- (heldmenus). What is under such a surface goes with it, a menu's
+-- menu and a cell's picture in a menu too, and has no delete of its
+-- own, which the scene would refuse. A canvas that shows a texture
+-- goes at once as well, one of the scene's four until it is deleted
+-- (deleting). No node that stays is under one that
 -- goes when a node goes here: the puts moved it, and a sweep that
 -- comes before them (lifts) first puts each such node under the root,
 -- as it was last sent but for that, or bare if it showed an image
