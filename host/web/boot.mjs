@@ -27,10 +27,12 @@ export function bootArgs(names, options, manifests) {
 	if (roles || (!raw && [...paths, ...programs].some(path => resources.has(guestPath(path))))) {
 		words.push(`first=${paths.length}`);
 		paths.push("/garden/_build/apps/init.bin");
-	} else if (!parsed.some(w => /^(first|cellshare)=/.test(w))) {
-		// A line without init: sv boots its cells itself and holds no
-		// fraction, so the line gives each the half init gives a start that
-		// names none, as run.sh does (apps/init.c, START_SHARE_PART).
+	} else if (paths.length > 0 && !parsed.some(w => /^(first|cellshare)=/.test(w))) {
+		// A line of binaries without init: sv boots its cells itself and
+		// holds no fraction, so the line gives each the half init gives a
+		// start that names none, as run.sh does (apps/init.c,
+		// START_SHARE_PART). No binaries is a root of the boot space, whose
+		// init gives the shares, and sv refuses the word there.
 		words.push("cellshare=2");
 	}
 	return [...words, "--", ...paths].join(" ");
