@@ -152,12 +152,15 @@ struct node {
 #define SRC_MAX        (4608u << 10)
 #define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX  LEX_TOKENS_MAX
-/* The rendering holds one file or one definition at a time. A file's text
- * is at most the unit, and its canonical form may be longer: indentation
- * for each nested block, and in the full form each reference qualified. A
- * rendering past this is refused; its canonical form is past SRC_MAX, and
- * no stored tree holds it either. The checker keeps its nested scopes here
- * too, 8 MiB (lang/check.c). */
+/* The rendering holds one file or one definition at a time, or a listing
+ * (list, show, find). A file's text is at most the unit, and its canonical
+ * form may be longer: indentation for each nested block, and in the full
+ * form each reference qualified. A rendering past this is refused; its
+ * canonical form is past SRC_MAX, and no stored tree holds it either. A
+ * listing past it is refused too, and nothing bounds one by the unit: find
+ * writes a line, the referrer's full name, for each statement that refers
+ * to the name. The checker keeps its nested scopes here too, 8 MiB
+ * (lang/check.c). */
 #define OUT_MAX         (2u * SRC_MAX)
 #define PARSE_DEPTH_MAX 64u /* nested expressions, blocks and types */
 

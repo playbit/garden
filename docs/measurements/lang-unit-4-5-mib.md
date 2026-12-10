@@ -45,12 +45,20 @@ and of the same tree with every free comment changed.
 
 No program of `src/` makes nodes of a generic type's instance yet, so the
 nodes stop at the parser's. The rendering holds one file or one
-definition at a time, and the checker's nested scopes, 8 MiB, which is
-why `OUT_MAX` at twice the unit waits for a unit of 4 MiB or more. A file
+definition at a time, or a listing of `list`, `show` or `find`, and the
+checker's nested scopes, 8 MiB, which is why `OUT_MAX` at twice the unit
+waits for a unit of 4 MiB or more. Its most used is of the renderings;
+the listings were not measured. A file
 of short forms whose full form passes twice the unit is refused by
 `lang full`, where c0 rendered up to four times: one of 2,083,590 bytes
 whose calls name a 62-byte namespace renders 9,802,786 bytes in full. A
-tree with it cannot be stored either, its full forms past `SRC_MAX`.
+tree with it cannot be stored either, its full forms past `SRC_MAX`. A
+listing is not bounded by the unit: `find` writes a line, the referrer's
+full name, for each statement that refers to the name, and a tree of
+1,650,087 bytes in full form whose 60-byte-named function calls `kk ()`
+150,000 times lists 10,388,903 bytes for `find kk`, which c0 prints and
+c1 refuses ("does not fit 9437184 bytes"). c0 refuses such a listing too
+at four times the unit.
 
 The two other buffers keep their factors. The hasher's at the unit, a
 first version of this change, refused a program that c1's limits admit:
@@ -83,7 +91,8 @@ token costs 55.4, as at c0: its token 12, a node 28, the resolver's 9,
 the checker's 4.1, the stacks pass's 0.25 and two quote bytes of the
 text. The emitter's 512 KiB more is the set of long names. With the
 rendering at four times the unit, 4.5 MiB would have been 216,692,840
-bytes, `WORK_BYTES` 207 MiB and 108 blocks.
+bytes, `WORK_BYTES` 207 MiB and 107 blocks, the last size at which the
+largest import went in (below).
 
 ## The share and how much of it is left
 
