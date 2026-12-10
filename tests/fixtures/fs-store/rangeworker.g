@@ -39,13 +39,21 @@ fn rangeseed s ref std.fs.Session, size int -> std.fs.Digest = {
 
 fn rangejob request ref Request, rangeclient ref std.fs.Session = {
   use std.fs
-  if request.fsop == fs.SHARE_EXPORT_RANGE then {
+  let retained = request.fsop == fs.SHARE_EXPORT_RANGE && sys.fs.cache.find request.id >= 0
+  if retained then {
+    assert sys.fs.cache.oldest != sys.fs.cache.newest
+    assert sys.fs.blobs.same sys.fs.cache.origins[sys.fs.cache.oldest - 1].id request.id
+  } else if request.fsop == fs.SHARE_EXPORT_RANGE then {
     let id = rangeseed rangeclient request.length
     assert sys.fs.blobs.same request.id id
   }
   var q = fs.Request { op = request.fsop, offset = request.offset, count = request.length }
   store q.data 0 request.id
   var r = fs.call rangeclient q
+  if retained then {
+    assert r.status == fs.Ok
+    assert sys.fs.blobs.same sys.fs.cache.origins[sys.fs.cache.newest - 1].id request.id
+  }
   var digest = r.info.blob
   if let object = r.memory then {
     assert r.count > 0 && r.status == fs.Ok

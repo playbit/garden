@@ -121,7 +121,8 @@ static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until)
             int valid = e->size >= sizeof *result;
             if (valid) {
                 memcpy(result, e->payload, sizeof *result);
-                valid = e->ncaps == (memory && !result->status ? 1 : 0);
+                valid = e->ncaps
+                     == (memory && !result->status && get64(result->descriptor + 8) ? 1 : 0);
             }
             if (valid && e->ncaps)
                 *memory = (int64_t)e->caps[0];
@@ -410,56 +411,108 @@ static int64_t blob_put(const uint8_t* text, uint32_t size) {
     return 0;
 }
 
-/* BLOB_READ: the bytes of the blob where names, from the offset the text
- * holds, on OUT: at most SOURCE_BLOB_RANGE of them, the file system's a
- * range at a time. */
+/* Each broker connection keeps at most one Space grant between bounded
+ * output requests. Disconnect sends a final release through the same queue. */
+struct blob_reader {
+    uint64_t owner, length;
+    int64_t  space;
+    uint8_t  id[32];
+};
+static struct blob_reader blob_readers[SOURCE_BLOB_READERS];
+
+static void end_blob_read(struct blob_reader* r) {
+    if (r && r->space) {
+        cell_assert(cell_cap_drop(r->space) == 0);
+        memset(r, 0, sizeof *r);
+    }
+}
+
 static int blob_read(const char* where, const uint8_t* text, uint32_t size) {
     uint8_t  id[32];
-    uint64_t offset, length;
-    if (size != sizeof offset)
+    uint64_t offset, owner, length;
+    if (size != 16 || !(owner = get64(text + 8)))
         return SYS_E_INVALID;
-    memcpy(&offset, text, sizeof offset);
+    offset = get64(text);
+    struct blob_reader* reader = NULL;
+    for (uint32_t i = 0; i < SOURCE_BLOB_READERS; i++) {
+        if (blob_readers[i].owner == owner) {
+            reader = &blob_readers[i];
+            break;
+        }
+        if (!reader && !blob_readers[i].space)
+            reader = &blob_readers[i];
+    }
+    if (offset == UINT64_MAX) {
+        end_blob_read(reader);
+        return 0;
+    }
     if (!base58_decode32(where, (uint32_t)strlen(where), id)) {
         out_put(graph.err, "source: not the base58 of a Blob ID\n");
         return 2;
     }
+    if (reader && reader->space && memcmp(id, reader->id, sizeof id))
+        end_blob_read(reader);
     const uint8_t* bytes = cell_asset(&catalog, id, &length);
-    if (!bytes && !blob_have(id, &length)) {
-        out_printf(graph.err, "source: this instance has no blob %s\n", where);
-        return 2;
+    if (!bytes) {
+        if (!reader)
+            return SYS_E_FULL;
+        if (!reader->space) {
+            struct fs_message q = { .op = FSHARE_GRANT };
+            struct fs_result  r;
+            int64_t           space = 0;
+            memcpy(q.data, id, sizeof id);
+            if (!ensure_asset_session() || !fs_exchange(&q, &r, &space, NULL) || r.status) {
+                out_printf(graph.err, "source: this instance has no blob %s\n", where);
+                return 2;
+            }
+            if (space < 0) /* receiver had no room for the Space (sys_event.caps) */
+                return (int)space;
+            length = get64(r.descriptor + 8);
+            if (space) {
+                reader->owner = owner;
+                reader->space = space;
+                reader->length = length;
+                memcpy(reader->id, id, sizeof id);
+            }
+        } else
+            length = reader->length;
     }
-    if (offset > length)
+    if (offset > length) {
+        end_blob_read(reader);
         return SYS_E_INVALID;
-    uint64_t end = length - offset > SOURCE_BLOB_RANGE ? offset + SOURCE_BLOB_RANGE : length;
-    for (uint64_t at = offset; at < end;) { /* Bound: every turn moves at on */
-        uint32_t step = end - at > FS_WINDOW ? FS_WINDOW : (uint32_t)(end - at);
-        if (bytes) {
-            answer_bytes(AGENT_SOURCE_OUT, (const char*)bytes + at, step);
-            at += step;
-            continue;
-        }
-        struct fs_message q = { .op = FSHARE_MAP, .offset = (int64_t)at, .count = step };
+    }
+    uint32_t step =
+        length - offset > SOURCE_BLOB_RANGE ? SOURCE_BLOB_RANGE : (uint32_t)(length - offset);
+    _Static_assert(SOURCE_BLOB_RANGE == FS_WINDOW, "one output request fits one MAP");
+    if (bytes)
+        answer_bytes(AGENT_SOURCE_OUT, (const char*)bytes + offset, step);
+    else if (step) {
+        struct fs_message q = { .op = FSHARE_MAP, .offset = (int64_t)offset, .count = step };
         struct fs_result  r;
         int64_t           mem = 0;
-        memcpy(q.data, id, 32);
+        memcpy(q.data, id, sizeof id);
         struct sys_mem_info info;
         const char*         range =
-            fs_exchange(&q, &r, &mem, NULL) && !r.status && mem ? cell_mem_map(mem, &info) : NULL;
+            ensure_asset_session() && fs_exchange(&q, &r, &mem, NULL) && !r.status && mem
+                ? cell_mem_map(mem, &info)
+                : NULL;
         int ok = range && info.size >= step;
         if (ok)
             answer_bytes(AGENT_SOURCE_OUT, range, step);
         if (mem)
             cell_assert(cell_cap_drop(mem) == 0);
         if (!ok) {
+            end_blob_read(reader);
             out_printf(
                 graph.err,
                 "source: blob %s was not read at byte %llu of %llu\n",
                 where,
-                (unsigned long long)at,
+                (unsigned long long)offset,
                 (unsigned long long)length);
             return 2;
         }
-        at += step;
     }
+    if (step < SOURCE_BLOB_RANGE)
+        end_blob_read(reader);
     return 0;
 }

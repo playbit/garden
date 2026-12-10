@@ -59,6 +59,7 @@ void                      store_space_expire(uint32_t space);
  * once sv holds nothing of it before (store_step). One without is sv's,
  * a heap, a default store, the boot space, a snapshot, and stays. */
 #define STORE_NO_OWNER (-1)
+bool    store_owned_create_room(void);
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner);
 /* The space's owner's index, or STORE_NO_OWNER: for a space sv made and
  * for one being deleted. */
@@ -78,7 +79,7 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]);
 /* Adds blocks zero blocks to a space: the new size, or SYS_E_FULL past
  * SYS_SPACE_BLOCKS_MAX or without room for the nodes a taller tree
  * needs. */
-int64_t store_space_grow(uint32_t space, uint64_t blocks);
+int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags);
 /* How many spaces the store has, those being deleted among them. */
 uint64_t store_space_count(void);
 /* Past the store's last record: every space's index is below it, and an

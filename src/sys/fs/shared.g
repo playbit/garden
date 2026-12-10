@@ -179,9 +179,18 @@ fn read q ref std.fs.Request -> std.fs.Reply = {
   let id = try decode fs.Digest q.data[0..32]
   let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_GRANT then return mapbody info (if cached then blobs.cachekey id else id)
-  if q.count == 0 then return fs.Reply { info = info }
-  mapbytes info q.offset q.count cached
+  if q.op == fs.SHARE_GRANT then {
+    let reply = mapbody info (if cached then blobs.cachekey id else id)
+    if cached && reply.status == fs.Ok then cache.touch id
+    return reply
+  }
+  if q.count == 0 then {
+    if cached then cache.touch id
+    return fs.Reply { info = info }
+  }
+  let reply = mapbytes info q.offset q.count cached
+  if cached && reply.status == fs.Ok then cache.touch id
+  reply
 }
 
 -- The put under way ends with nothing kept, and the draft is free again.
@@ -224,7 +233,7 @@ fn piece q ref Operation -> std.fs.Reply = {
       p = end
     }
   }
-  if code == 0 then code = recordedit transfer.FETCH_SLOT (blobs.HEADER + q.offset) putwindow[0..q.count]
+  if code == 0 then code = cache.edit transfer.FETCH_SLOT (blobs.HEADER + q.offset) putwindow[0..q.count]
   if code < 0 then {
     abandon ()
     return fs.Reply { status = (if code == -2 then fs.Invalid else status (blobs.failure code)) }
@@ -271,12 +280,14 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     if q.op == fs.SHARE_EXPORT_RANGE then {
       let result = ranges.publish pin provider
       cache.upload = None
+      if cached && result.status == fs.Ok then cache.touch id
       return result
     }
     let sent = put pin provider (arr 16 byte)
     cache.upload = None
     if sent != blobs.Ok then return fs.Reply { status = status sent }
   }
+  if cached then cache.touch id
   if kept == fs.Missing then {
     print "fs: verified public blob " (load int info.descriptor 8) " bytes " (hex id) "\n"
   }

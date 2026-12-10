@@ -34,9 +34,9 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   for b in c.name { push prefix b }
   var size = prefix.len
   for i in 0..copies.rows.len { size = size + copywire.rowsize (ref copies.rows[i]) }
-  let stage = recordstage size
+  let stage = cache.stage size
   if stage < 0 then return status (blobs.failure stage)
-  var wrote = recordwrite 0 prefix
+  var wrote = cache.write 0 prefix
   var pos = prefix.len
   for i in 0..copies.rows.len {
     if wrote < 0 then break
@@ -44,7 +44,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
     let row = ref copies.rows[i]
     let n = copywire.rowsize row
     copywire.writerow row bytes
-    wrote = recordwrite pos bytes[0..n]
+    wrote = cache.write pos bytes[0..n]
     pos = pos + n
   }
   if wrote < 0 then {
@@ -52,7 +52,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
     return status (blobs.failure wrote)
   }
   let k = key (history.len + 1)
-  let commit = if sync then recordfinish k else recordpublish k
+  let commit = if sync then cache.finish k else cache.publish k
   if commit < 0 then return status (blobs.failure commit)
   std.fs.Ok
 }

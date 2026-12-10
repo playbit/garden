@@ -76,14 +76,14 @@ fn ensure id std.fs.Digest, size int, provider ref shared.Provider, base ref buf
       }
       if got != blobs.Ok then return got
       if !blobs.same id (sha256 window[0..size]) then return blobs.Integrity
-      let stage = recordstage size
+      let stage = cache.stage size
       if stage < 0 then return blobs.failure stage
-      let wrote = recordwrite 0 window[0..size]
+      let wrote = cache.write 0 window[0..size]
       if wrote < 0 then {
         assert recordfinish "" == 0
         return blobs.failure wrote
       }
-      let saved = recordfinish k
+      let saved = cache.finish k
       return if saved < 0 then blobs.failure saved else blobs.Ok
     }
   }

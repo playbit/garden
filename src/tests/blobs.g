@@ -244,6 +244,27 @@ fn damage = {
   assert (blobs.pin different).status == blobs.Integrity
 }
 
+-- Repeated public put. Retire the cache copy between the verifier's two
+-- hash steps. The incoming draft already has its own verified digest.
+fn repeatput = {
+  use sys.fs.blobs
+  var id = arr 32 byte
+  for attempt in 0..2 {
+    assert recordedit 0 (blobs.HEADER + LARGE - 1) "z" == 0
+    var checks = 0
+    let prepared, present = blobs.preparestored 0 LARGE 0 0 true {
+      checks = checks + 1
+      if attempt == 1 && checks == 4 then assert recorddrop (blobs.cachekey id) >= 0
+      true
+    }
+    assert prepared.status == blobs.Ok && !present
+    if attempt == 0 then id = prepared.pin.id else assert checks == 4 && blobs.same id prepared.pin.id
+    assert blobs.adopt 0 LARGE == blobs.Ok
+    assert (blobs.install prepared.pin true).status == blobs.Ok
+  }
+  assert (blobs.verify (blobs.cachekey id) id).status == blobs.Ok
+}
+
 fn main = {
   use sys.fs.blobs std.fs
   print "blobs: archive open\n"
@@ -309,6 +330,7 @@ fn main = {
   sparse true
   limits small.pin
   damage ()
+  repeatput ()
   assert blobs.begin 3 == blobs.Ok
   assert blobs.append "abc" == blobs.Ok
   let same = blobs.seal 1 2

@@ -1471,7 +1471,8 @@ static struct cap* owner_cap(struct cell* c, uint64_t handle) {
 
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->e | s->f) != 0 || s->a == 0 || s->a > SYS_SPACE_BLOCKS_MAX
+    if ((s->flags & ~SYS_REPORT_DISK_FULL) || (s->e | s->f) != 0 || s->a == 0
+        || s->a > SYS_SPACE_BLOCKS_MAX
         || (s->b != 0 && s->b != SYS_SPACE_SYNCED && s->b != SYS_SPACE_PRIVATE))
     {
         return SYS_E_INVALID;
@@ -1497,6 +1498,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     store_random_id(id);
     int64_t space = store_space_create(
         id, s->a, s->b | SYS_SPACE_DELETABLE, under); /* new: born at a commit */
+    if (space == SYS_E_FULL && (s->flags & SYS_REPORT_DISK_FULL) && !store_owned_create_room())
+        return SYS_E_DISK_FULL;
     if (space < 0) {
         return space;
     }
@@ -1771,7 +1774,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
 
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
+    if ((s->flags & ~SYS_REPORT_DISK_FULL) || (s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
         return SYS_E_INVALID;
     }
     struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE);
@@ -1781,7 +1784,7 @@ int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    return store_space_grow(object_at(cap->object)->space, s->b);
+    return store_space_grow(object_at(cap->object)->space, s->b, s->flags);
 }
 
 /* Check every range and committed leaf before changing a grant or charge.
@@ -2571,7 +2574,8 @@ static void commit_metadata(struct cell* c, const struct commit* tx) {
 
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->e | s->f) || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD))
+    if ((s->e | s->f)
+        || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD | SYS_REPORT_DISK_FULL))
         || ((s->flags & SYS_COMMIT_UNHELD) && !s->d) || s->b > SYS_TX_SPACES_MAX
         || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
         return SYS_E_INVALID;
@@ -2595,7 +2599,7 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     if (revisions != tx.dirty)
         sv_die("bug: COMMIT dirty count changed under the lock");
     if (commit_begin(&tx, full, room) < 0)
-        return SYS_E_FULL;
+        return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
     commit_write(revisions);
     int64_t generation = store_tx_end();
     commit_metadata(c, &tx);
