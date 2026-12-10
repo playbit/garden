@@ -121,14 +121,33 @@ mode:0x40820(GFP_ATOMIC|__GFP_COMP)" three times from a cell's thread,
 at 4.9 s, 15.2 s and 91 s, with 16 MiB free, 754 MiB of file pages and
 1.1 GiB of shared memory, the pool. The program's sums were right on that
 boot as on the others, which logged none. The same line appeared once in
-the 5 GiB runs of the entry before this one. Its call trace has no
-symbols, so what asked for the page, and what it does without it, are
-not known.
+the 5 GiB runs of the entry before this one.
+
+The image's kernel, rebuilt from its sources for a symbol table, names
+the trace. A cell touches a window it has no mapping for, the kernel
+raises SIGSEGV, and `__send_signal_locked` (kernel/signal.c) asks the
+signal queue's slab for the record that carries the signal's info, which
+needed a new page that no one could wait for. The kernel then delivers
+the signal with its info zeroed. The signal frame still holds the fault's
+address and syndrome, and the cell's handler (`linux/cell/launcher.c`,
+`fault`) reads those, so a fault loses nothing. A kernel changed to drop
+the info of every SIGSEGV read the model through the same passes with the
+same sums, between 32,768 and 65,535 signals without info. A breakpoint
+is the exception: a failed check's SIGTRAP gets its syndrome from the
+info, so without it `sv` prints "fault: unknown reason" where it prints
+"fault: BRK instruction", for a cell that ends either way.
+
+Memory is that tight because `sv` reads the store's blocks with `pread64`
+and no `O_DIRECT` (`sv/store.c`): a block loaded into the pool stays in
+the device's page cache too, with what the kernel read ahead of it. The
+kernel can take those pages back at any time, so no cell loses memory to
+them, but through a long read the guest stays near its least free memory,
+where an allocation that cannot wait sometimes fails.
 
 ## Not measured
 
 A quiet Mac: every figure here has other sessions' load in it. The
-allocation failure's cause. A second cell mapping the model while the
+store read with `O_DIRECT`. A second cell mapping the model while the
 first reads. The llm cell reading its model through a constant: it reads
 by `maprange`, 33 to 34 s for the whole model
 ([the llm plan](../llm_plan.md)). The Pi.
