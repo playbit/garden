@@ -55,19 +55,20 @@
 #include <stdlib.h>
 
 /* This test links the capability table without the cells: only the share
- * can run out, and no stack alias is there to reclaim (sv/cell.c). */
+ * and the shares it hangs from can run out, and no stack alias is there
+ * to reclaim (sv/cell.c). */
 bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
-    return bytes <= limit && share_held(share) <= limit - bytes;
+    return bytes <= limit && share_held(share) <= limit - bytes
+        && share_chain_fits(share->parent, bytes);
 }
 
 enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM_OPS = 1024 };
 /* More entries than a stream makes: two an op at the most, and the transport's. */
 enum { OBJECTS = 4 * STREAM_OPS };
 
-/* Every share's limit, in blocks (sv/cell.c). */
+/* A share's limit, in blocks (sv/cell.c): the fixture's are BLOCK_LIMIT. */
 uint32_t cell_ram_limit(const struct share* share) {
-    (void)share;
-    return BLOCK_LIMIT;
+    return share->limit;
 }
 
 static bool fits(const struct share* share, uint64_t bytes) {
@@ -128,7 +129,7 @@ static void count_cap(struct fixture* f, struct counts* counts, uint32_t id, uin
  * all. Check the same partition for records, including the per-cell and
  * per-receiver lists of live records and slots. */
 static uint32_t check_slots(
-    struct fixture* f, uint32_t cell, struct counts* counts, uint32_t* charged) {
+    struct fixture* f, uint32_t cell, struct counts* counts, struct share* charged) {
     struct cap_table* t = &f->table[cell];
     CHECK(t->top >= CAP_STEP && t->top <= TOP_LIMIT && t->top % CAP_STEP == 0);
     CHECK(t->next_generation && t->next_generation <= SYS_HANDLE_GENERATION_MAX);
@@ -160,7 +161,7 @@ static uint32_t check_slots(
         CHECK(!cap_lookup(t, h | (UINT64_C(1) << 63), 0));
         count_cap(f, counts, k->object, k->rights);
         CHECK(k->charged == (o->kind == SYS_OBJ_SPACE)); /* every one a table's op made */
-        *charged += k->charged;
+        share_add(charged, SHARE_OBJECTS, k->charged);
         if (o->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV)) {
             CHECK(cap_receiver(t, k)->cell == cell);
             recv_slots++;
@@ -229,12 +230,12 @@ static void check(struct fixture* f) {
     struct share  charged[SHARES] = { 0 };
     for (uint32_t c = 0; c < TABLES; c++) {
         if (f->active[c]) {
-            uint32_t recv_slots = check_slots(f, c, counts, &charged[c % SHARES].objects);
+            uint32_t recv_slots = check_slots(f, c, counts, &charged[c % SHARES]);
             check_records(f, c, counts, recv_slots);
             uint64_t bytes =
                 (f->table[c].top - CAP_STEP) * (sizeof(struct cap) + sizeof(struct receiver));
             CHECK(cap_table_bytes(&f->table[c]) == bytes);
-            charged[c % SHARES].cap_bytes += bytes;
+            share_add(&charged[c % SHARES], SHARE_CAP_BYTES, bytes);
         } else {
             const struct cap_table* t = &f->table[c];
             CHECK(t->top == CAP_STEP && !t->free && !t->free_first && !t->receiver_free);
@@ -253,10 +254,10 @@ static void check(struct fixture* f) {
         if (o->owner != OBJECT_OWNER_SV) {
             CHECK(o->owner < SHARES);
             struct share* s = &charged[o->owner];
-            s->objects++;
-            s->queues += o->kind == SYS_OBJ_CHANNEL;
+            share_add(s, SHARE_OBJECTS, 1);
+            share_add(s, SHARE_QUEUES, o->kind == SYS_OBJ_CHANNEL);
             if (o->kind == SYS_OBJ_MEMORY)
-                s->bytes += memory_charge(o->size);
+                share_add(s, SHARE_BYTES, memory_charge(o->size));
         }
         if (o->kind != SYS_OBJ_CHANNEL)
             continue;
@@ -272,7 +273,7 @@ static void check(struct fixture* f) {
             bool space = object_at(m->caps[0].object)->kind == SYS_OBJ_SPACE;
             CHECK(space ? m->payer < SHARES : m->payer == OBJECT_OWNER_SV);
             if (space)
-                charged[m->payer].objects++;
+                share_add(&charged[m->payer], SHARE_OBJECTS, 1);
             caps++;
         }
         CHECK(caps == queue_caps(q));
@@ -367,7 +368,7 @@ static void end_table(struct fixture* f, uint32_t cell) {
     for (uint32_t i = 1; i < t->top; i++)
         if (t->slots[i].generation)
             drop(f, cell, &t->slots[i]);
-    f->share[cell % SHARES].cap_bytes -= cap_table_bytes(t);
+    share_sub(&f->share[cell % SHARES], SHARE_CAP_BYTES, cap_table_bytes(t));
     cap_table_end(t);
     f->active[cell] = false;
 }
@@ -572,7 +573,7 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
             return SYS_E_FULL;
         int64_t r = cap_table_grow(t);
         if (r == 0)
-            s->cap_bytes += CAP_STEP_BYTES;
+            share_add(s, SHARE_CAP_BYTES, CAP_STEP_BYTES);
         return r;
     }
     if (op <= MAKE_LAST)
@@ -629,6 +630,8 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
 static uint64_t run(const uint8_t* bytes, size_t size) {
     byte_now = 0;
     struct fixture f = { 0 };
+    for (uint32_t i = 0; i < SHARES; i++)
+        share_limit_set(&f.share[i], BLOCK_LIMIT);
     for (uint32_t c = 0; c < TABLES; c++) {
         cap_table_place(&f.table[c], c);
         cap_table_init(&f.table[c]);
@@ -735,6 +738,95 @@ static void edge(void) {
     for (uint32_t i = 0; i < 3; i++)
         object_free(more[i], NULL);
     CHECK(memory_recount() == 0 && objects_free() == objects_made() && objects_made() == made);
+}
+
+/* Shares nest (sv/cap.h, struct share): a parent of three blocks and two
+ * children of two each, four by their own limits. A Memory object of a
+ * block in each, then objects paid by the first child until the parent
+ * refuses the next, the child's own limit having room still: the refusal
+ * is the chain's. Some given back, the sibling has the room they leave
+ * and no more, far within its own; both keep their counts, and the
+ * parent's below is their sum. All freed, below is 0 again, and the
+ * children, holding nothing, hang from nothing. Then a chain of
+ * SYS_SHARE_DEPTH_MAX shares, charged at its foot, and one of four whose
+ * shares hang free once its foot gives back what it paid. */
+static void nested(void) {
+    struct share parent = { 0 }, child[2] = { { 0 }, { 0 } };
+    share_limit_set(&parent, 3);
+    uint64_t block = SYS_BLOCK_SIZE, one = objects_charge(1);
+    for (uint32_t i = 0; i < 2; i++) {
+        share_limit_set(&child[i], 2);
+        share_parent_set(&child[i], &parent);
+        CHECK(child[i].parent == &parent && share_depth(&child[i]) == 2);
+    }
+    int64_t memory[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        memory[i] = object_create_memory(SYS_BLOCK_SIZE, i, &child[i]);
+        CHECK(memory[i] >= 0 && share_held(&child[i]) == block + one);
+    }
+    CHECK(parent.below == 2 * (block + one) && share_held(&parent) == parent.below);
+    uint32_t paid = 0;
+    while (share_room(&child[0], 1)) { /* Bound: a block of objects */
+        share_pay(&child[0], 1);
+        CHECK(++paid < block / one);
+    }
+    CHECK(paid == (block - 2 * one) / one);
+    CHECK(share_held(&child[0]) + one <= 2 * block); /* its own has room */
+    CHECK(!share_chain_fits(&parent, one) && share_chain_left(&parent) < one);
+    CHECK(object_create_memory(SYS_PAGE_SIZE, 0, &child[0]) == SYS_E_FULL);
+    uint32_t back = 3;
+    share_repay(&child[0], back);
+    CHECK(share_room(&child[1], back) && !share_room(&child[1], back + 1));
+    CHECK(share_held(&child[1]) + (back + 1) * one <= 2 * block); /* its own would */
+    share_pay(&child[1], back);
+    CHECK(child[0].objects == 1 + paid - back && child[1].objects == 1 + back);
+    CHECK(parent.below == share_held(&child[0]) + share_held(&child[1]));
+    CHECK(share_held(&parent) <= 3 * block);
+    share_repay(&child[1], back);
+    share_repay(&child[0], paid - back);
+    for (uint32_t i = 0; i < 2; i++)
+        object_free((uint32_t)memory[i], &child[i]);
+    CHECK(parent.below == 0 && share_held(&parent) == 0);
+    CHECK(child[0].parent == NULL && child[1].parent == NULL);
+    CHECK(objects_free() == objects_made());
+    /* A chain at the bound: an object paid at its foot is in below of
+     * every share above it, and given back, in none. */
+    struct share chain[SYS_SHARE_DEPTH_MAX] = { 0 };
+    for (uint32_t i = 0; i < SYS_SHARE_DEPTH_MAX; i++) {
+        share_limit_set(&chain[i], 3);
+        if (i != 0)
+            share_parent_set(&chain[i], &chain[i - 1]);
+    }
+    struct share* foot = &chain[SYS_SHARE_DEPTH_MAX - 1];
+    CHECK(share_depth(foot) == SYS_SHARE_DEPTH_MAX && share_room(foot, 1));
+    share_pay(foot, 1);
+    for (uint32_t i = 0; i < SYS_SHARE_DEPTH_MAX; i++)
+        CHECK(chain[i].below == (foot == &chain[i] ? 0 : one) && share_held(&chain[i]) == one);
+    share_repay(foot, 1);
+    for (uint32_t i = 0; i < SYS_SHARE_DEPTH_MAX; i++)
+        CHECK(chain[i].below == 0 && share_held(&chain[i]) == 0 && chain[i].parent == NULL);
+    /* Shares the foot's repay leaves holding nothing hang free with it,
+     * the middle ones too: E under D under C under P, an object paid at
+     * E and given back. Their slots reused the other way up, C under D,
+     * the chain is the new one alone; a stale one would put D under C,
+     * and C's hanging under D would be sv's bug. */
+    struct share p = { 0 }, c = { 0 }, d = { 0 }, e = { 0 };
+    share_limit_set(&p, 3);
+    share_limit_set(&c, 3);
+    share_limit_set(&d, 3);
+    share_limit_set(&e, 3);
+    share_parent_set(&c, &p);
+    share_parent_set(&d, &c);
+    share_parent_set(&e, &d);
+    share_pay(&e, 1);
+    CHECK(p.below == one && c.below == one && d.below == one && share_depth(&e) == 4);
+    share_repay(&e, 1);
+    CHECK(e.parent == NULL && d.parent == NULL && c.parent == NULL && p.below == 0);
+    share_parent_set(&c, &d);
+    share_pay(&c, 1);
+    CHECK(share_depth(&c) == 2 && d.below == one && share_held(&d) == one && p.below == 0);
+    share_repay(&c, 1);
+    CHECK(c.parent == NULL && d.below == 0 && share_held(&d) == 0);
 }
 
 /* The records that leave the share of tables 0 and 2 with room for
@@ -869,5 +961,6 @@ int main(void) {
     }
     CHECK(endpoint_pair_free(pair[0][0], NULL) == 1 && objects_free() == objects_made());
     edge();
+    nested();
     return 0;
 }

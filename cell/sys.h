@@ -399,6 +399,12 @@
  * The slot is the cell's own, or for a spawned cell the one its spawner
  * is charged to, as SYS_CAP_SLOTS says. A quota and no reservation. */
 #define SYS_MEMORY_SIZE_MAX SYS_WINDOW_SIZE
+/* The most shares on one chain, the top one included (sv/cap.h, struct
+ * share, parent): what a share holds counts in each share up its chain,
+ * each within its own limit. A root's share is a top. 8: a program such
+ * as Home, then parts of parts; small, because every charge and every
+ * refund walks the chain under sv's lock on the cell-to-sv path. */
+#define SYS_SHARE_DEPTH_MAX 8
 
 /* Memory object and display mappings. sv chooses each address here and
  * returns it ready to use. It never reuses a window address in a cell. */

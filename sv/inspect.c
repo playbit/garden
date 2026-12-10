@@ -38,9 +38,9 @@ static int holds_instance(const struct cell* k) {
 /* The share of memory c's record names (cell/sys.h, struct
  * sys_inspect_cell): a live cell's, the one it is charged to, its own
  * slot's or its spawner's (cell_share); for a slot with no live cell, the
- * slot's own, what is left there of what its cells made. What it holds
- * and its limit in bytes, as every charge to it is asked (sv/cap.h,
- * share_held; cell_ram_limit). */
+ * slot's own, what is left there of what its cells made. What it holds,
+ * the shares that hang from it with it, and its limit in bytes, as every
+ * charge to it is asked (sv/cap.h, share_held; cell_ram_limit). */
 static void share_of(const struct cell* c, struct sys_inspect_cell* r) {
     bool     live = c->state == CELL_RUNNABLE || c->state == CELL_WAITING;
     uint32_t slot = live ? c->charged : c->index;
