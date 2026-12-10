@@ -84,10 +84,12 @@ int64_t host_random(void* buf, uint64_t n) {
  * vm_run, which a step gives it up for (sv/cell.c, cell_run), and the
  * sleep here. The thread sleeps until c's wake counter moves from what it
  * is now, read in the hold of the lock the step ran in, so that a wake
- * between the read and the sleep is not lost (docs/m3.md 2). Bound: each
- * turn is one step, which is one vm_run, one drain or nothing, or one
- * sleep; the thread is the slot's, and sleeps while the slot is free
- * (docs/m6.md 5). */
+ * between the read and the sleep is not lost (docs/m3.md 2), and no later
+ * than the deadline of the WAIT its cell is parked at, read in that hold
+ * too: whoever gives the cell a deadline after it moves the counter
+ * (sv/cell.c, cell_wake_by). Bound: each turn is one step, which is one
+ * vm_run, one drain or nothing, or one sleep; the thread is the slot's,
+ * and sleeps while the slot is free (docs/m6.md 5). */
 static void thread_entry(void* arg) {
     struct cell* c = arg;
     sv_lock();
@@ -96,8 +98,15 @@ static void thread_entry(void* arg) {
             continue;
         }
         uint32_t seen = c->wake;
+        uint64_t until = cell_wake_by(c);
         sv_unlock();
-        (void)linux_futex_wait(&c->wake, seen); /* 0, -EAGAIN or -EINTR: woken, or never asleep */
+        /* 0, -EAGAIN, -EINTR or -ETIMEDOUT: woken, never asleep, or at the
+         * deadline; the next step looks at the cell either way. */
+        if (until == 0) {
+            (void)linux_futex_wait(&c->wake, seen);
+        } else {
+            (void)linux_futex_wait_until(&c->wake, seen, until);
+        }
         sv_lock();
     }
 }

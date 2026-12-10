@@ -130,7 +130,8 @@ sync (5.1 is), but it is too useful to preclude.
 
 **Invariant: all nondeterminism enters a cell through the ring.** Time is a
 value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
-randomness is an operation, input is messages. The app-facing time API goes through `sv`. Native code can also read
+and a deadline is reached when a `WAIT`'s result says so.
+Randomness is an operation, input is messages. The app-facing time API goes through `sv`. Native code can also read
 `CNTVCT_EL0`, CPU features and concurrently modified shared memory. Replay of arbitrary native
 code is not implemented.
 

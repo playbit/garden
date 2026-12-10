@@ -1071,6 +1071,8 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t in
             if (e->a != 0) {
                 put_s(f, " ");
                 fmt_expr(f, e->a, P_ATOM, flags, indent);
+            }
+            if (e->b != 0) {
                 put_s(f, " ");
                 fmt_expr(f, e->b, P_ATOM, flags, indent);
             }

@@ -2497,6 +2497,9 @@ void sv_cell_stopped(void) {
     if (port_pending() || udp_pending() || clipboard_pending()) {
         return; /* a console port, a bound UDP socket or an armed timer can deliver input */
     }
+    if (cell_timed_any()) {
+        return; /* a WAIT's deadline completes it: its thread sleeps until then (sv/host.c) */
+    }
     cells_count_check();
     print_str(
         SV_STDERR,

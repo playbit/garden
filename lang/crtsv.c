@@ -88,7 +88,9 @@
  * about, but for a spawn, whose start is read from behind that message
  * (g_sv_starts) in a loop of WAITs that return at once, for want of an op
  * that sleeps until a new event, unless what came unasked fills the whole
- * queue, which leaves no room for the start; two rchans of one Channel
+ * queue, which leaves no room for the start, and but for a cell with a
+ * select that waits until a deadline, whose coroutine may receive the
+ * message once awake, in the same loop until then; two rchans of one Channel
  * that reached a cell by different ways are two records, and sv names
  * one of them in every event, so a receiver
  * on the other may sleep while its value sits in the first.

@@ -89,8 +89,9 @@ enum node_kind {
                  b = body, c = the heads joined by |, each an N_NAME (a constructor
                  or a constant) or an N_INT, or 0 for _ */
     N_SELECT, /* a = cases */
-    N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
-                 (recv) or the value sent (send), c = body */
+    N_CASE,   /* tok = recv, send, until or default; a = channel, or the deadline
+                 (until), b = the name bound (recv) or the value sent (send),
+                 c = body */
     N_LOOP,   /* a = block */
     N_WHILE,  /* a = condition, b = block */
     N_FOR,    /* tok = name, a = iterated, b = block */

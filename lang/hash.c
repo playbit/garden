@@ -147,8 +147,8 @@ enum {
                       and the word, or 2 and a value; or 3 for _; or 4, the count of heads
                       and each; then the count of names bound; the body */
     X_SELECT = 31, /* the list of cases */
-    X_CASE = 32,   /* the word, the channel, 1 and the count of names bound or 0 and the
-                      value sent, the body */
+    X_CASE = 32,   /* the word, the channel or the deadline, 1 and the count of names
+                      bound or 0 and the value sent, the body */
     X_LOOP = 33,
     X_WHILE = 34,
     X_FOR = 35, /* the iterated, the block */

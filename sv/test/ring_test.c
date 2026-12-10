@@ -148,6 +148,7 @@ static struct {
     uint32_t       thread;        /* the slot whose thread steps */
     bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
     uint32_t       seen[CELLS];
+    uint64_t       until[CELLS];   /* and the deadline it sleeps no later than, 0 for none */
     bool           threads[CELLS]; /* the threads the host made */
     uint32_t       task[CELLS];    /* 1 + the cell whose task a thread is inside; 0: none */
     bool           entering;       /* a thread goes on from a step to its task's door */
@@ -1346,8 +1347,11 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
     switch (op) {
         case SYS_OP_NOP:
         case SYS_OP_CLOCK:
-        case SYS_OP_WAIT:
         case SYS_OP_CELL_READY: break;
+        case SYS_OP_WAIT:
+            if (b < 128) /* a deadline: reached, or a few readings of the clock away */
+                s->a = m.clock + (uint64_t)(b % 16) * 1000;
+            break;
         case SYS_OP_EXIT:
         case SYS_OP_PANIC:
         case SYS_OP_INSTANCE_HALT:
@@ -1663,8 +1667,10 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
                 .b = 1,
                 .flags = SYS_RECV_IF_SENT
             };
-        if (how == 15 && i == n - 1)
-            batch[i] = (struct sys_slot){ .op = SYS_OP_WAIT };
+        if (how == 15 && i == n - 1) /* with a deadline one time in four, and then not handed off */
+            batch[i] = (struct sys_slot){
+                .op = SYS_OP_WAIT, .a = (next() & 3) == 0 ? m.clock + 16000 : 0
+            };
         memcpy((void*)(uintptr_t)&ring->slots[head], &batch[i], sizeof batch[i]);
         head = head + 1 == SYS_RING_SLOT_COUNT ? 0 : head + 1;
     }
@@ -1989,8 +1995,35 @@ static void world_end(void) {
 
 /* A thread that will take a step: one that exists and is not asleep on a
  * wake word that has not moved. */
+/* The deadline a cell's thread sleeps no later than, as cell_wake_by says
+ * it, without asking for the lock: 0 for none. */
+static uint64_t wake_by(const struct cell* c) {
+    return live(c) && c->state == CELL_WAITING && !c->paused ? c->wait_until : 0;
+}
+
+/* A thread asleep steps again when its wake word moved, or when the clock
+ * reached the deadline it read as it went to sleep (sv/host.c,
+ * thread_entry): one its cell was given since is nothing to it, unless
+ * the word moved too. */
 static bool awake(uint32_t i) {
-    return sv_cell(i)->has_thread && (!m.asleep[i] || sv_cell(i)->wake != m.seen[i]);
+    const struct cell* c = sv_cell(i);
+    return c->has_thread
+        && (!m.asleep[i] || c->wake != m.seen[i] || (m.until[i] != 0 && m.clock >= m.until[i]));
+}
+
+/* With every thread asleep, time passes: the clock reaches the soonest
+ * deadline a thread sleeps no later than, so that thread steps next.
+ * False when no thread has one. */
+static bool time_passes(void) {
+    uint64_t soonest = 0;
+    for (uint32_t i = 0; i < CELLS; i++) {
+        uint64_t until = sv_cell(i)->has_thread ? m.until[i] : 0;
+        if (until != 0 && (soonest == 0 || until < soonest))
+            soonest = until;
+    }
+    if (soonest > m.clock)
+        m.clock = soonest;
+    return soonest != 0;
 }
 
 static bool any_awake(void) {
@@ -2016,8 +2049,12 @@ static void threads_check(void) {
             continue;
         CHECK(c->has_thread);
         CHECK(c->lent == NULL || c->borrower == NULL);
+        CHECK(c->lent == NULL || wake_by(c) == 0); /* a thread lent sleeps until no deadline */
         if (c->borrower != NULL)
             continue;
+        /* Parked at a WAIT with a deadline on a thread it borrowed, its own
+         * thread was woken to sleep until then (lend_end). */
+        CHECK(wake_by(c) == 0 || awake(i) || (m.until[i] != 0 && m.until[i] <= wake_by(c)));
         if (c->lent != NULL || c->stopping || (c->state == CELL_RUNNABLE && !c->paused))
             CHECK(awake(i));
         else if (c->state == CELL_RUNNABLE)
@@ -2113,6 +2150,7 @@ static void thread_step(uint32_t i) {
     }
     m.entering = false;
     m.seen[i] = c->wake;
+    m.until[i] = wake_by(c);
     m.thread = NO_THREAD;
 }
 
@@ -2652,6 +2690,130 @@ static void pull_after_parked_wait(void) {
     CHECK(e->seq == (uint64_t)answer);
 }
 
+/* One step of slot's thread with a doorbell at the door, as mail_op
+ * takes it, the cell left wherever the slots leave it. */
+static bool mail_step(uint32_t slot) {
+    m.thread = slot;
+    m.mailbox = true;
+    bool asleep = cell_step(sv_cell(slot));
+    m.mailbox = false;
+    m.thread = NO_THREAD;
+    audit();
+    return asleep;
+}
+
+/* A WAIT with a deadline (cell/sys.h, SYS_OP_WAIT). Reached already: 0 at
+ * once. Not yet: the cell parks and its thread is to sleep no later
+ * (cell_wake_by); every step before then leaves it asleep, and the one at
+ * the deadline has the drain served on from the WAIT, which is 0, and the
+ * slot behind it. An event before the deadline completes the WAIT with the
+ * count, as it does one with no deadline. */
+static void wait_deadline(void) {
+    struct cell* a = sv_cell(0);
+    a->ring->cq_tail = a->cq_head;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1 }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = m.clock + 1000 }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1, .b = 1 }) == SYS_E_INVALID);
+    for (uint32_t event = 0; event < 2; event++) {
+        uint64_t until = event ? UINT64_MAX : m.clock + 20000;
+        uint32_t pos = a->ring_tail;
+        a->ring->slots[pos] = (struct sys_slot){ .op = SYS_OP_WAIT, .a = until };
+        a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT] = (struct sys_slot){ .op = SYS_OP_CLOCK };
+        a->ring->head = (pos + 2) % SYS_RING_SLOT_COUNT;
+        CHECK(!mail_step(0)); /* the doorbell: the cell parks */
+        CHECK(a->state == CELL_WAITING && a->parked && a->ring_tail == pos);
+        CHECK(cell_wake_by(a) == until && wake_by(a) == until);
+        uint32_t sleeps = 0;
+        if (event) {
+            CHECK(mail_step(0) && a->state == CELL_WAITING); /* no deadline near: asleep */
+            cell_committed(a, 7);
+            CHECK(a->state == CELL_RUNNABLE);
+            CHECK(!mail_step(0));
+        } else {
+            while (mail_step(0)) { /* Bound: a reading of the clock a step, 1000 ns each */
+                CHECK(a->state == CELL_WAITING && a->ring_tail == pos && m.clock < until);
+                CHECK(++sleeps < 32);
+            }
+            CHECK(sleeps > 0 && m.clock >= until);
+        }
+        CHECK(a->state == CELL_RUNNABLE && !a->parked && a->ring_tail == a->ring->head);
+        CHECK(a->ring->slots[pos].result == (int64_t)event);
+        CHECK(a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT].result >= (int64_t)m.clock - 1000);
+        a->ring->cq_tail = a->cq_head;
+    }
+}
+
+/* slot's cell rings n slots, having read its events, and its thread, or
+ * the one it borrowed, takes the step. */
+static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops, uint32_t n) {
+    struct cell* c = sv_cell(slot);
+    CHECK(c->state == CELL_RUNNABLE && c->ring_tail == c->ring->head);
+    c->ring->cq_tail = c->cq_head;
+    for (uint32_t i = 0; i < n; i++)
+        c->ring->slots[(c->ring_tail + i) % SYS_RING_SLOT_COUNT] = ops[i];
+    c->ring->head = (c->ring_tail + n) % SYS_RING_SLOT_COUNT;
+    CHECK(!mail_step(thread));
+}
+
+/* The hand-off and a WAIT with a deadline (sv/cell.c, "The hand-off"). A
+ * sends to B, which waits, and waits itself in the same doorbell. With no
+ * deadline, the control, A's thread is lent to B; B then parks on it at a
+ * WAIT with a deadline, and the lend's end moves B's wake word, so that
+ * B's own thread, asleep since before, sleeps until the deadline and
+ * completes the WAIT. With a deadline on A's WAIT, B is woken on its own
+ * thread and A lends nothing. */
+static uint32_t lends_untimed; /* the control took its hand-off */
+
+static void wait_deadline_handoff(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint32_t     both = SYS_RIGHT_SEND | SYS_RIGHT_RECV, left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    int64_t         ah = give(a, left, both), bh = give(b, right, both);
+    struct sys_slot wait = { .op = SYS_OP_WAIT };
+    struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
+    for (uint32_t timed = 0; timed < 2; timed++) {
+        mail_ring(1, 1, &wait, 1);
+        CHECK(b->state == CELL_WAITING && mail_step(1));
+        send_wait[1].a = timed ? UINT64_MAX : 0;
+        mail_ring(0, 0, send_wait, 2);
+        CHECK(a->state == CELL_WAITING && b->state == CELL_RUNNABLE);
+        CHECK(
+            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
+            == 0);
+        CHECK(!timed || (a->lent == NULL && cell_wake_by(a) == UINT64_MAX));
+        if (a->lent == NULL) { /* the control's too, where a seed's world refuses the lend */
+            CHECK(b->borrower == NULL);
+            CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
+        } else {
+            CHECK(a->lent == b && b->borrower == a);
+            lends_untimed++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE); /* on A's thread */
+            uint64_t until = m.clock + 20000;
+            mail_ring(1, 0, &(struct sys_slot){ .op = SYS_OP_WAIT, .a = until }, 1);
+            CHECK(b->state == CELL_WAITING && b->borrower == a);
+            uint32_t word = b->wake;
+            CHECK(!mail_step(0)); /* the lend's end */
+            CHECK(a->lent == NULL && b->borrower == NULL && cell_wake_by(b) == until);
+            CHECK(b->wake != word);
+            uint32_t sleeps = 0;
+            while (mail_step(1)) /* Bound: a reading of the clock a step */
+                CHECK(++sleeps < 32);
+            CHECK(b->state == CELL_RUNNABLE && m.clock >= until);
+            CHECK(mail_step(0) && a->state == CELL_WAITING); /* A waits on, for B's answer */
+        }
+        CHECK(b->ring_tail == b->ring->head);
+        b->ring->cq_tail = b->cq_head;
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh }) == 0);
+        CHECK(a->state == CELL_RUNNABLE && !mail_step(0) && a->ring_tail == a->ring->head);
+        CHECK(
+            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
+            == 1);
+    }
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+}
+
 /* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
  * (docs/mailbox.md 4). A is counted with no credit on each channel, so
  * that only a pull lets in the answer B queued first. Taken at once: the
@@ -2819,6 +2981,8 @@ static void pull_if_sent(void) {
         == SYS_E_INVALID);
     pull_made_now();
     pull_after_parked_wait();
+    wait_deadline();
+    wait_deadline_handoff();
 }
 
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
@@ -3259,7 +3423,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                 tail[k] = sv_cell(k)->ring_tail;
                 incarnation[k] = live(sv_cell(k)) ? sv_cell(k)->incarnation : 0;
             }
-            if (asleep == CELLS || b >> 2 == 61) {
+            if (asleep == CELLS && time_passes()) {
+                CHECK(any_awake()); /* the WAIT's deadline: its thread steps next */
+            } else if (asleep == CELLS || b >> 2 == 61) {
                 /* With every thread asleep, the flush's end for a cell that
                  * waits, so that the run goes on while one can. */
                 uint8_t event = next();
@@ -3364,6 +3530,8 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
+    CHECK(lends_untimed != 0); /* wait_deadline_handoff's control lent: where slot 0 is not the */
+                               /* Display's holder, which it is in a seed's second run */
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }
