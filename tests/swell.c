@@ -15,10 +15,12 @@
  * its stack has what is left. Each MiB mapped needs 4 MiB of the share
  * for alias metadata plus any additional blocks its backing pool needs.
  * The root, its objects and its cells are one share, an eighth of what
- * the machine held at startup, run.sh's cellshare=8 (sv's "cells" line). Four of this binary on a
- * line are four shares, half the machine's room, so each CELL_FORK refused and each root's stack
- * ended is refused for its share. Eight of them are more shares than the room holds beside their
- * 256 MiB of objects, so the later refusals are the room's.
+ * the machine held at startup, run.sh's cellshare=8 (sv's "cells"
+ * line). Four of this binary on a line are four shares, half the
+ * machine's room, so each CELL_FORK refused and each root's stack ended
+ * is refused for its share. Eight of them are more shares than the room
+ * holds beside their 256 MiB of objects, so the later refusals are the
+ * room's.
  *   ./run.sh incognito=1 _build/tests/swell.bin _build/tests/swell.bin \
  *       _build/tests/swell.bin _build/tests/swell.bin */
 #include "cell/cell.h"
