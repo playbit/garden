@@ -319,7 +319,7 @@ session's rights. The proposed split leaves the port in the supervisor.
 [Clipboard authority and protocol](clipboard.md)
 
 **B3. Test facilities.** The frame dump (`png.c` and the hashes in
-`display.c`) can be a cell that reads frames through `INSPECT`, which
+`display.c`) can be a cell that reads frames through `INSTANCE_INSPECT`, which
 `inspect_display` already serves. The input script needs a timer in a
 cell. The UDP Channel's deadline is one caller of such a thing and the
 script would be the second, so a general one-shot deadline on a Channel

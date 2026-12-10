@@ -86,9 +86,10 @@ struct cell {
     uint32_t        vm_made;    /* its sealed Linux task exists */
     uint32_t        has_thread; /* 1: the slot's thread exists */
     bool            ready;      /* it rang CELL_READY: its start is done (cell/sys.h) */
-    bool            unnamed;    /* CELL_FORK gave it no name: its store is its      */
-                                /* binary's, and it names no child (mailbox.md 6)   */
-    bool named;                 /* CELL_FORK gave it a word: its store is its       */
+    bool            unnamed;    /* its spawn gave it no name: its store is its      */
+                                /* binary's, and it names no child                  */
+                                /* (docs/mailbox.md 6)                              */
+    bool named;                 /* its spawn gave it a word: its store is its       */
                                 /* table, which no other live named cell holds      */
     bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
     bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */

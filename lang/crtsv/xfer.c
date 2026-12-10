@@ -24,7 +24,12 @@ static void g_promote(struct g_chan* ch);
 enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
 
+/* A negative handle is a capability sv refused the cell in an event, SYS_E_FULL in
+ * its place (cell/sys.h, SYS_EVENT_MESSAGE): none to drop. */
 static void g_sv_drop(uint64_t h) {
+    if ((int64_t)h < 0) {
+        return;
+    }
     if (hcall(SYS_OP_CAP_DROP, h, 0, 0, 0, 0, 0) != 0) {
         G_FAIL("channel: sv refused the drop of a capability\n");
     }

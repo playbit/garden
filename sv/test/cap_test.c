@@ -27,7 +27,12 @@
  * block + page or 2 blocks + page (the corresponding SYS_* sizes).
  * Channel depth is arg % (SYS_CHANNEL_DEPTH + 1), bit 7 counts the cell
  * ahead on the first endpoint. Space ids increase from zero, bit 7 gives
- * SNAPSHOT in place of WRITE. Cell uses the table index and slot + 1 as
+ * SNAPSHOT in place of WRITE. A Space object is sv's, and each capability
+ * to it is one object of the share of the table that holds it: made,
+ * cloned or taken into a share with no room is SYS_E_FULL, a move takes
+ * its charge to the destination's share, and a push leaves it on the
+ * pushing table's share until the take, which refuses it with SYS_E_FULL
+ * and releases it when the taker's share has no room. Cell uses the table index and slot + 1 as
  * its incarnation. Lookup tries the selected handle in the destination,
  * at the next generation for arg bit 7, with kind arg % 9 (zero is any).
  *
@@ -56,6 +61,9 @@ enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM
 _Static_assert(STREAM_OPS >= 2 + SYS_OBJECTS_SHARE, "the quota prefix fits the stream");
 enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
 enum { TRANSPORT_RIGHTS = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
+
+/* Takes refused for the taker's share, which seed 3 makes sure of. */
+static uint32_t refused;
 
 /* A failed check identifies the record to replay in the seed's stream. */
 static uint32_t       seed_now;
@@ -103,7 +111,8 @@ static void count_cap(struct fixture* f, struct counts* counts, uint32_t id, uin
 /* A bounded list of distinct free slots of the right length covers them
  * all. Check the same partition for records, including the per-cell and
  * per-receiver lists of live records and slots. */
-static uint32_t check_slots(struct fixture* f, uint32_t cell, struct counts* counts) {
+static uint32_t check_slots(
+    struct fixture* f, uint32_t cell, struct counts* counts, uint32_t* charged) {
     struct cap_table* t = &f->table[cell];
     CHECK(t->top >= CAP_STEP && t->top <= TOP_LIMIT && t->top % CAP_STEP == 0);
     CHECK(t->next_generation && t->next_generation <= SYS_HANDLE_GENERATION_MAX);
@@ -134,6 +143,8 @@ static uint32_t check_slots(struct fixture* f, uint32_t cell, struct counts* cou
         CHECK(!cap_lookup_reserved(t, h ^ (UINT64_C(1) << SYS_HANDLE_INDEX_BITS)));
         CHECK(!cap_lookup(t, h | (UINT64_C(1) << 63), 0));
         count_cap(f, counts, k->object, k->rights);
+        CHECK(k->charged == (o->kind == SYS_OBJ_SPACE)); /* every one a table's op made */
+        *charged += k->charged;
         if (o->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV)) {
             CHECK(cap_receiver(t, k)->cell == cell);
             recv_slots++;
@@ -202,7 +213,7 @@ static void check(struct fixture* f) {
     struct share  charged[SHARES] = { 0 };
     for (uint32_t c = 0; c < TABLES; c++) {
         if (f->active[c]) {
-            uint32_t recv_slots = check_slots(f, c, counts);
+            uint32_t recv_slots = check_slots(f, c, counts, &charged[c % SHARES].objects);
             check_records(f, c, counts, recv_slots);
             uint64_t bytes =
                 (f->table[c].top - CAP_STEP) * (sizeof(struct cap) + sizeof(struct receiver));
@@ -222,6 +233,7 @@ static void check(struct fixture* f) {
         if (!o || !o->kind)
             continue;
         live++;
+        CHECK(o->kind != SYS_OBJ_SPACE || o->owner == OBJECT_OWNER_SV);
         if (o->owner != OBJECT_OWNER_SV) {
             CHECK(o->owner < SHARES);
             struct share* s = &charged[o->owner];
@@ -240,6 +252,10 @@ static void check(struct fixture* f) {
             struct message* m = queue_at(q, j);
             CHECK(m->ncaps == 1 && m->size == 1 && m->caps[0].rights == m->payload[0]);
             count_cap(f, counts, m->caps[0].object, m->caps[0].rights);
+            bool space = object_at(m->caps[0].object)->kind == SYS_OBJ_SPACE;
+            CHECK(space ? m->payer < SHARES : m->payer == OBJECT_OWNER_SV);
+            if (space)
+                charged[m->payer].objects++;
             caps++;
         }
         CHECK(caps == queue_caps(q));
@@ -321,6 +337,8 @@ static uint32_t drop(struct fixture* f, uint32_t cell, struct cap* k) {
     struct cap_table* t = &f->table[cell];
     uint64_t          h = cap_handle(t, k);
     endpoint_leave(t, k);
+    cap_uncharge(&f->share[cell % SHARES], k);
+    CHECK(!k->charged);
     cap_drop(t, k);
     CHECK(!cap_lookup_reserved(t, h));
     return release(f, id, rights);
@@ -397,9 +415,13 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
             break;
         }
         case SYS_OBJ_SPACE: {
-            bool had_room = objects_room(s) != 0;
-            id = object_create_space(f->next_space++, owner, s);
+            /* The entry is sv's, the capability the share's (sv/space.c, new_handle). */
+            if (s->objects == SYS_OBJECTS_SHARE)
+                return SYS_E_FULL;
+            bool had_room = objects_room(NULL) != 0;
+            id = object_create_space(f->next_space++);
             CHECK(had_room ? id >= 0 : id == SYS_E_FULL);
+            owner = OBJECT_OWNER_SV;
             if (arg & 128)
                 rights = SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE;
             break;
@@ -430,7 +452,10 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
         return id;
     remember(f, (uint32_t)id, owner);
     object_hold((uint32_t)id, rights);
-    return install(f, cell, (uint32_t)id, rights);
+    int64_t h = install(f, cell, (uint32_t)id, rights);
+    if (kind == SYS_OBJ_SPACE)
+        CHECK(cap_charge(s, cap_lookup(t, h, 0)) == 0);
+    return h;
 }
 
 static struct cap* select_slot(struct cap_table* t, uint8_t slot) {
@@ -452,6 +477,15 @@ static int64_t transfer(
     uint32_t need = op == CLONE ? SYS_RIGHT_DUPLICATE : SYS_RIGHT_TRANSFER;
     if (!(source & need) || !rights)
         return SYS_E_RIGHTS;
+    bool          space = object_at(id)->kind == SYS_OBJ_SPACE;
+    struct share* from = &f->share[cell % SHARES];
+    struct share* to = op == PUSH ? from : &f->share[dst % SHARES];
+    /* What the share that pays from now on takes: a clone's new charge, a
+     * move's to another share, a push's of one with no charge (sv/mailbox.c,
+     * attachments_cost); a move within one share takes none. */
+    uint32_t cost = space && (op == CLONE || (op == MOVE && to != from) || !k->charged);
+    if (cost > SYS_OBJECTS_SHARE - to->objects)
+        return SYS_E_FULL;
     int64_t answer;
     if (op == PUSH) {
         uint8_t         payload = (uint8_t)rights;
@@ -468,15 +502,27 @@ static int64_t transfer(
         if (!m)
             return SYS_E_FULL;
         CHECK(m->ncaps == 1 && m->caps[0].object == id && m->caps[0].rights == rights);
+        CHECK(m->payer == OBJECT_OWNER_SV);
+        if (space) {
+            m->payer = cell % SHARES;
+            if (k->charged)
+                k->charged = false; /* the message has its charge */
+            else
+                CHECK(share_pay(from, 1) == 0);
+        }
         answer = (int64_t)(m->seq - f->seq_base);
     } else {
         if (!f->active[dst])
             return SYS_E_INVALID;
         if (!f->table[dst].free)
             return SYS_E_FULL;
+        if (space && op == MOVE)
+            cap_uncharge(from, k); /* before the destination's, which may be the same share */
         answer = install(f, dst, id, rights);
         struct cap* child = cap_lookup(&f->table[dst], answer, 0);
         CHECK((child->rights & ~source) == 0 && child->rights == rights);
+        if (space)
+            CHECK(cap_charge(to, child) == 0);
     }
     object_hold(id, rights);
     if (op != CLONE)
@@ -520,9 +566,21 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
         if (!t->free)
             return SYS_E_FULL;
         struct msg_cap cap = m->caps[0];
+        uint32_t       payer = m->payer;
         queue_pop(q);
+        struct share* s = &f->share[cell % SHARES];
+        if (payer != OBJECT_OWNER_SV) {
+            share_repay(&f->share[payer], 1); /* sv/mailbox.c, take_cap */
+            if (s->objects == SYS_OBJECTS_SHARE) {
+                release(f, cap.object, cap.rights);
+                refused++;
+                return SYS_E_FULL;
+            }
+        }
         int64_t h = install(f, cell, cap.object, cap.rights);
         CHECK(cap_lookup(t, h, 0)->rights == cap.rights);
+        if (payer != OBJECT_OWNER_SV)
+            CHECK(cap_charge(s, cap_lookup(t, h, 0)) == 0);
         return h;
     }
     struct cap* k = select_slot(t, slot);
@@ -586,6 +644,8 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
     struct queue* q = object_queue(f.transport[1]);
     while (q->count) {
         struct msg_cap cap = queue_peek(q)->caps[0];
+        if (queue_peek(q)->payer != OBJECT_OWNER_SV)
+            share_repay(&f.share[queue_peek(q)->payer], 1);
         queue_pop(q);
         release(&f, cap.object, cap.rights);
     }
@@ -635,7 +695,26 @@ int main(void) {
             };
             memcpy(bytes, receivers, sizeof receivers);
         }
+        if (seed == 3) {
+            /* Fill share 0 with spaces, then send it one from table 1's
+             * share: the take is refused, and neither share keeps a charge. */
+            bytes[0] = GROW;
+            bytes[1] = 0;
+            uint32_t i = 1;
+            for (; i <= SYS_OBJECTS_SHARE; i++) {
+                bytes[4 * i] = MAKE_FIRST + SYS_OBJ_SPACE - 1;
+                bytes[4 * i + 1] = (i % 2) * 2;
+            }
+            const uint8_t refuse[][4] = {
+                { MAKE_FIRST + SYS_OBJ_SPACE - 1, 1, 0, 0 },
+                { PUSH, 1, 0, 128 },
+                { POP, 0, 0, 0 },
+            };
+            memcpy(bytes + 4 * i, refuse, sizeof refuse);
+        }
+        refused = 0;
         printf("captest: seed %u: %016" PRIx64 "\n", seed, run(bytes, sizeof bytes));
+        CHECK(seed != 3 || refused != 0);
     }
     return 0;
 }

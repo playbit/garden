@@ -5,7 +5,7 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
-//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
+//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [store=<GiB>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]
@@ -19,7 +19,7 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -138,7 +138,8 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; service=0 leaves out
 // the agent service that vzrun otherwise starts beside the instance
-// (agent.swift); every other name=value
+// (agent.swift); store=<GiB> sizes the store image this boot makes, 16 GiB
+// without it, and is refused for an image of another size; every other name=value
 // word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
 // the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
@@ -158,7 +159,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
-            if a.hasPrefix("display=") {
+            if a.hasPrefix("store=") {
+                guard let gib = Int(a.dropFirst("store=".count)), gib >= 1, gib <= 65536 else { throw Failure("\(a): store=<GiB>, 1 to 65536") }
+                spec.storeGiB = gib
+            } else if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
             } else if a.contains("=") {
                 spec.options.append(a)
@@ -171,9 +175,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
 }
 
 func bootCommand(_ instance: Instance) throws {
-    let r = try boot(instance, try bootSpec(rest)) { failureExitStatus = 1 }
+    let spec = try bootSpec(rest)
+    let r = try boot(instance, spec) { failureExitStatus = 1 }
     close(r.connection.fd)
-    if let path = r.created { say("garden: created \(path) (sparse, 8192 extents of 2 MiB)") }
+    if let path = r.created { say("garden: created \(path) (sparse, \(spec.storeGiB ?? 16) GiB)") }
     say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
     showConsole(instance, lines)
 }
@@ -311,16 +316,16 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]]
-// [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
+// [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {

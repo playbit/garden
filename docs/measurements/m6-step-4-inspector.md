@@ -1,6 +1,6 @@
 # 2026-11-08, M6 step 4, the inspector
 
-`INSPECT` over sv's tables, the compositor's tree object written after
+`INSTANCE_INSPECT` over sv's tables, the compositor's tree object written after
 every composite, the gateway's `CELLS`, `CAPS`, `SPACES` and `TREE`, and
 `garden cells`, `caps`, `spaces`, `tree` (docs/m6.md 6 and 9).
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless.

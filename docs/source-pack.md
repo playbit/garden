@@ -40,7 +40,7 @@ mismatch through the next delimiter. Ignore replies for a superseded ID.
 | 6 REFUSED | Empty. The provider cannot offer this root. |
 | 7 ASSETS | 1–32 entries of 32-byte Blob ID |
 
-ASSETS precedes the first OFFER. Send at most 120 distinct entries, strictly
+ASSETS precedes the first OFFER. Send at most 60 distinct entries, strictly
 increasing bytewise across frames. A closure without blob constants starts with
 OFFER. The receiver derives both inventories from the closure at END and
 requires exact membership before asking

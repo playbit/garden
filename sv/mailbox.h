@@ -31,6 +31,13 @@ int64_t check_handles(
     const struct cap*            ep,
     struct cap**                 sent,
     struct msg_cap*              caps);
+/* What sending the n attachments read_handles read costs the sender's
+ * share, in objects: a message's Space capabilities are paid for by it
+ * while they travel (sv/cap.h, struct message, payer), one for each
+ * that is lent or that its table held with no charge; one whose charge
+ * the table paid passes it on (attachment_sent). read_handles refused
+ * a send whose share has no room for the cost. */
+uint32_t attachments_cost(struct cap* const* sent, const struct msg_cap* caps, uint64_t n);
 void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent);
 void mailbox_discard(void);
 void mailbox_deliver(struct cell* c);

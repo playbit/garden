@@ -269,6 +269,9 @@ int64_t cell_cap_clone(int64_t handle, uint32_t rights) {
 }
 
 int64_t cell_cap_drop(int64_t handle) {
+    if (handle < 0) {
+        return 0; /* a refused capability's place in an event (cell/sys.h, SYS_EVENT_MESSAGE) */
+    }
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 

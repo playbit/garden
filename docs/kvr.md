@@ -123,7 +123,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   that cell (section 5), at boot and at every later root's `CELL_SPAWN`; EXITED
   (5) when such a cell ends. The replicator never exits on its own; the
   run ends by HALT or when `sv` has nothing else, as with the gateway.
-- **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
+- **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
   6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
   the replicator opens the space by id, which `SPACE_OPEN` with no
@@ -291,7 +291,7 @@ frame give `KVTS_E_STATE`.
   the first the one K3 decision 10 did without for a plain program and
   needs now that the Channel is one of three things a system cell gets.
 - No new op: the snapshot is a flag of `SPACE_MAP`, the trees are found
-  with `INSPECT`, the batches ride a Memory object through a Channel.
+  with `INSTANCE_INSPECT`, the batches ride a Memory object through a Channel.
 
 ## 7) Programs
 
