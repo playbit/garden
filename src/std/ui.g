@@ -1996,7 +1996,8 @@ global nout int = 0
 -- The canvases of this description that show a texture
 -- (std.ui.image.show) whose node the scene has not been told that
 -- texture for: a record each, which the caller of changes writes after
--- the nodes (frame), the node having that texture as sent from then.
+-- the nodes (frame), the node having that texture as sent from changes
+-- on.
 -- textured counts the description's such canvases, of which a scene
 -- shows TEXTURES; losttextures those past that, which are not shown,
 -- and saidtextures is the count the log last said.
@@ -2819,7 +2820,9 @@ fn describe body (fn) = {
 -- written here: the caller writes stateouts after the nodes, which a
 -- state's record needs there (frame). So with the canvases' lists and
 -- textures (drawns, textureouts): the caller writes them after the
--- nodes, and each is the node's as sent from here on.
+-- nodes, and each is the node's as sent from here on. A caller that
+-- writes no texture's record, as the compositor's own description does
+-- not (sys.desktop.localcommand), shows none: such a canvas is empty.
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
