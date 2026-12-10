@@ -6,6 +6,7 @@
 #ifndef CELL_H
 #define CELL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/scene.h"
@@ -71,14 +72,19 @@ const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
  * bytes and their length, read-only and mapped until the cell ends, found
  * through assets, the Memory sv gave the cell at its start (struct
  * sys_boot_info): the image's catalog, or a blob table whose objects the
- * cell opens, a store record's Space mapped with no copy (cell_record_map).
- * The cell exits with the error when a slot cannot be mapped. */
+ * cell opens. A slot the table places in a store record is NULL here, and
+ * cell_blob_map maps it when the program first uses it, the record's Space
+ * with no copy (cell_record_map): its extents are objects of the cell's
+ * slot (cell/sys.h, SYS_ASSETS_MAX), which a cell that does not use it
+ * does not pay. The cell exits with the error when a slot cannot be
+ * mapped. */
 void cell_blobs(
     uint64_t                     assets,
     const struct sys_asset_slot* slots,
     uint32_t                     count,
     const uint8_t**              bytes,
     uint64_t*                    length);
+void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length);
 
 /* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message
@@ -294,6 +300,10 @@ int64_t cell_space_extents(
     uint64_t        each,
     uint64_t        blocks,
     uint64_t*       va);
+/* The extent opened longest ago closed, as one more extent would close
+ * it: true, or false with none open. For an object a mapping needs beside
+ * its extents (cell/record.c, ids_kept), when the slot has none left. */
+bool cell_space_extent_shed(void);
 /* The same mapping at the committed revision (docs/kvr.md 2): read-only
  * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
  * the completion queue says when the space committed a newer one, which
@@ -402,12 +412,13 @@ int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags)
  * opened at its first touch (cell_space_extents). The mapping lasts until
  * the cell ends: the call takes the capability. SYS_E_FULL when the cell
  * has no run of slots, or of the extent range, that long, or no object
- * left for the extents' ids, SYS_E_BOUNDS for a size with no byte past
- * the prefix, SYS_E_IO for a manifest that cannot be read, KV_E_NOTFOUND
- * for a record with a hole, an extent never written, and KV_E_FORMAT for a
- * Space that is not the record size says; the capability is dropped then,
- * with nothing left mapped. A negative space, SYS_E_FULL where sv refused
- * the cell the capability for want of an object of its share (cell/sys.h,
+ * left for the extents' ids once it has closed every extent it had open,
+ * SYS_E_BOUNDS for a size with no byte past the prefix, SYS_E_IO for a
+ * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole,
+ * an extent never written, and KV_E_FORMAT for a Space that is not the
+ * record size says; the capability is dropped then, with nothing left
+ * mapped. A negative space, SYS_E_FULL where sv refused the cell the
+ * capability for want of an object of its share (cell/sys.h,
  * SYS_EVENT_MESSAGE), is the answer as it is. */
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);

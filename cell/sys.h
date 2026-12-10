@@ -1430,11 +1430,12 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
      * blob table, and the extent a cell has open while it reads one of
      * 16 MiB or less (cell/space.c, cell_space_extents). 60 of them, the
      * table, the heap and the store take 123 of a slot's 128 with every
-     * blob's extent open. That is for one cell: each cell the program
-     * spawns opens them again as it reads, one object each of its
-     * spawner's slot, and a cell closes the extent it opened first when
-     * the slot has no object for one more, a debt (docs/file_system.md).
-     * 60 * 32 bytes of ids is within SYS_MSG_MAX. */
+     * blob's extent open. A cell maps a store blob at its first use
+     * (cell/assets.c), so each cell the program spawns adds to its
+     * spawner's slot the objects of the blobs it uses alone, and a cell
+     * closes the extent it opened first when the slot has no object for
+     * one more, a debt (docs/file_system.md). 60 * 32 bytes of ids is
+     * within SYS_MSG_MAX. */
     #define SYS_ASSETS_MAX 60
     /* The objects of one blob table: a Space for a slot, and the image's
      * catalog for all the slots it holds. */

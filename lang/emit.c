@@ -1778,7 +1778,9 @@ static void emit_prologue(struct emitter* em) {
 
 /* The blob slots (lang.md 2, "Blobs"): the manifest the image carries, an id
  * a slot, and the slices lent before any global's initializer, each where
- * the runtime found the slot's bytes (cell/cell.h, cell_blobs). */
+ * the runtime found the slot's bytes (cell/cell.h, cell_blobs). A slot in
+ * the store has no bytes until a use of it, g_blob, maps them, so that a
+ * cell pays for the store blobs it uses alone (cell_blob_map). */
 static void emit_assets(struct emitter* em) {
     uint32_t count = em->blob_count;
     if (!count)
@@ -1798,16 +1800,25 @@ static void emit_assets(struct emitter* em) {
     ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0}};\n", count);
     ebuf_printf(
         &em->decls,
-        "static const uint8_t* g_blob_bytes[%u];\nstatic uint64_t g_blob_length[%u];\n",
+        "static const uint8_t* g_blob_bytes[%u];\nstatic uint64_t g_blob_length[%u];\n"
+        "static struct g_slice g_blobs[%u];\n"
+        "static __attribute__((noinline, cold)) struct g_slice* g_blob_map(uint32_t i) {\n"
+        "    cell_blob_map(i, &g_blob_bytes[i], &g_blob_length[i]);\n"
+        "    g_blobs[i] = g_slice_lend(g_blob_bytes[i], (int64_t)g_blob_length[i]);\n"
+        "    return &g_blobs[i];\n"
+        "}\n"
+        "static inline __attribute__((unused)) struct g_slice* g_blob(uint32_t i) {\n"
+        "    return __builtin_expect(g_blob_bytes[i] != 0, 1) ? &g_blobs[i] : g_blob_map(i);\n"
+        "}\n",
+        count,
         count,
         count);
     eline(
         em, "cell_blobs(boot->assets, g_manifest.slots, %u, g_blob_bytes, g_blob_length);", count);
-    for (uint32_t i = 0; i < count; i++) {
-        ebuf_printf(&em->decls, "static struct g_slice g_blob_%u;\n", i);
-        eline(
-            em, "g_blob_%u = g_slice_lend(g_blob_bytes[%u], (int64_t)g_blob_length[%u]);", i, i, i);
-    }
+    eline(em, "for (uint32_t i = 0; i < %u; i++) {", count);
+    em->indent++;
+    eline(em, "g_blobs[i] = g_slice_lend(g_blob_bytes[i], (int64_t)g_blob_length[i]);");
+    eclose(em);
 }
 
 /* cell_main: the persistent roots read, the globals' initializers, then
