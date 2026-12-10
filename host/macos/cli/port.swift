@@ -45,6 +45,7 @@ let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gatewa
 var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
+let INSPECT_NAME_MAX = 192 // struct sys_inspect_cell's name with its NUL: what the inspector shows of a name
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
 let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
@@ -906,6 +907,9 @@ struct CellInfo { // struct sys_inspect_cell
     let flags: UInt64
     let incarnation: UInt64 // which of the cells that ran in the slot this is: what a stop, a pause or a resume may name
     let name: String
+    let share: UInt32 // the slot whose share of memory the cell is charged to: its own, or its spawner's
+    let held: UInt64 // bytes that share holds, of every kind it counts, not pages alone
+    let limit: UInt64 // bytes it may hold
     var stateName: String { Int(state) < cellStates.count ? cellStates[Int(state)] : "state \(state)" }
     var holds: [String] {
         var what: [String] = []
@@ -916,10 +920,15 @@ struct CellInfo { // struct sys_inspect_cell
         if flags & 8 != 0 { what.append("a client of the compositor") }
         return what
     }
+    // "4.2 of 512 MiB held", and whose share when it is another slot's.
+    var memory: String {
+        let mib = { (b: UInt64) in String(format: "%.1f", Double(b) / 1048576) }
+        return "\(mib(held)) of \(mib(limit)) MiB held" + (share == index ? "" : " by cell \(share)'s share")
+    }
     var line: String {
-        if state == 0 { return "cell \(index): free, the last exit \(code)" }
+        if state == 0 { return "cell \(index): free, the last exit \(code); \(memory)" }
         return "cell \(index): \(name), \(stateName), \(exits) exits" + (holds.isEmpty ? "" : "; " + holds.joined(separator: ", "))
-            + (state == 3 ? ", exit \(code)" : "")
+            + (state == 3 ? ", exit \(code)" : "") + "; " + memory
     }
 }
 
@@ -930,7 +939,8 @@ func cells(_ c: Connection) throws -> [CellInfo] {
     for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
         let p = r.payload
         out.append(CellInfo(index: u32(p[0..<4]), state: u32(p[4..<8]), code: Int64(bitPattern: u64(p[8..<16])),
-                            exits: u64(p[16..<24]), flags: u64(p[24..<32]), incarnation: u64(p[32..<40]), name: cstring(p[40...])))
+                            exits: u64(p[16..<24]), flags: u64(p[24..<32]), incarnation: u64(p[32..<40]), name: cstring(p[40..<232]),
+                            share: u32(p[232..<236]), held: u64(p[240..<248]), limit: u64(p[248..<256])))
     }
     return out
 }
