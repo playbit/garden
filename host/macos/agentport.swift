@@ -111,6 +111,7 @@ final class AgentClient {
     let fd: Int32
     let number: Int
     var inbox: [QueuedRequest] = [] // whole records, under the port's lock
+    var readBlob = false // end the Source read if the client disconnects between ranges
     var gone = false // its end, or cut off: nothing more is sent to it (under the port's lock)
     var waitNoted: UInt64 = 0 // since when it waits for its turn untold, 0 while it does not (under the port's lock)
     let outLock = NSCondition()
@@ -397,6 +398,15 @@ final class AgentPort {
         c.gone = true
         c.inbox = []
         clients.removeAll { $0 === c }
+        if c.readBlob {
+            // Source identifies a release by its owner alone. Supply a complete
+            // request with the zero Blob ID in its required where field.
+            var q = [UInt8](repeating: 0, count: 1376) // struct source_request
+            q[0] = 32 // SOURCE_BLOB_READ
+            q[8] = 16 // two u64 text words
+            q.replaceSubrange(120..<152, with: repeatElement(UInt8(ascii: "1"), count: 32))
+            own.append(record(AGENT_SOURCE, q + le64(UInt64.max) + le64(UInt64(c.number))))
+        }
         if runner === c {
             runner = nil
             if let id = runOut { ownRan(id, AGENT_RAN_FAILED, "the agent service went away before it said what became of the run") }
@@ -543,7 +553,23 @@ final class AgentPort {
                 send(receipt + record(AGENT_PING, le64(marker)), current)
                 continue
             }
-            let bytes = next!.request.bytes
+            var bytes = next!.request.bytes
+            if let c = next!.client, bytes.count >= 12,
+               word(bytes, 0) == AGENT_SOURCE, word(bytes, 8) == 32 { // SOURCE_BLOB_READ
+                // On the socket the text is one offset. Stamp the connection
+                // here so a client can only release its own guest-side grant.
+                let offsetAt = 8 + 1376 // agent_header and source_request
+                guard bytes.count == offsetAt + 8, word(bytes, 16) == 8 else {
+                    refuseSource(c, -1)
+                    lock.broadcast()
+                    lock.unlock()
+                    continue
+                }
+                bytes.replaceSubrange(4..<8, with: le32(UInt32(offsetAt - 8 + 16)))
+                bytes.replaceSubrange(16..<20, with: le32(16))
+                bytes += le64(UInt64(c.number))
+                c.readBlob = true
+            }
             let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
             if refusal != 0, let c = next!.client {
                 refuseSource(c, refusal)

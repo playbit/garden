@@ -282,20 +282,33 @@ func blobRead(_ c: Connection, _ id: String, write: ([UInt8]) throws -> Void) th
     var hash = SHA256()
     var count = 0
     var got = 0
-    repeat {
-        var err: [UInt8] = [], parts: [[UInt8]] = []
-        var q = SourceRequest(kind: SOURCE_BLOB_READ, at: id)
-        q.text = le64(UInt64(count))
-        let status = try sourceRequest(c, q, out: { parts.append($0) }, err: { err += $0 })
-        try blobStatus(c, "read", status, err)
-        got = 0
-        for part in parts {
-            hash.update(data: part)
-            got += part.count
-            try write(part)
+    var q = SourceRequest(kind: SOURCE_BLOB_READ, at: id)
+    do {
+        repeat {
+            var err: [UInt8] = [], parts: [[UInt8]] = []
+            q.text = le64(UInt64(count))
+            let status = try sourceRequest(c, q, out: { parts.append($0) }, err: { err += $0 })
+            try blobStatus(c, "read", status, err)
+            got = 0
+            for part in parts {
+                hash.update(data: part)
+                got += part.count
+                try write(part)
+            }
+            count += got
+        } while got == SOURCE_BLOB_RANGE
+    } catch let failure as Failure where failure.lost {
+        throw failure // the caller closes the socket, releasing its grant
+    } catch {
+        // MCP keeps this socket between calls. End an abandoned read even
+        // if the broker timed out after Source had already acquired its grant.
+        q.text = le64(UInt64.max)
+        if (try? sourceRequest(c, q, out: { _ in }, err: { _ in })) != 0 {
+            let message = (error as? Failure)?.message ?? error.localizedDescription
+            throw Failure(message, lost: true)
         }
-        count += got
-    } while got == SOURCE_BLOB_RANGE
+        throw error
+    }
     let made = blobID(length: count, sha256: Array(hash.finalize()))
     if made != id { throw Failure("the \(count) bytes read make blob \(made), not \(id)") }
     return count

@@ -104,7 +104,7 @@ fn writechunk c ref Cipher, slot int, size int, index int, body view byte, encry
   if !encrypt && n == 0 then return blobs.Ok
   let off = if encrypt then wirepos else pos
   let count = if encrypt then n + 16 else n
-  let wrote = recordedit slot (blobs.HEADER + off) body[0..count]
+  let wrote = cache.edit slot (blobs.HEADER + off) body[0..count]
   if wrote < 0 then blobs.failure wrote else blobs.Ok
 }
 
@@ -117,7 +117,7 @@ fn draftchunk c ref Cipher, file int, size int, index int -> blobs.Status = {
   let n = if size - pos < CHUNK then size - pos else CHUNK
   var body = arr RECORD byte
   if files[file].spilled then {
-    let read = recordeditread file (blobs.HEADER + pos) body[0..n]
+    let read = cache.editread file (blobs.HEADER + pos) body[0..n]
     if read < 0 then return blobs.failure read
   } else {
     for j in 0..n { body[j] = stages[file][pos + j] }

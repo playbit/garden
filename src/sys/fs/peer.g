@@ -54,9 +54,9 @@ fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
     }
   }
   if history.len >= GENERATIONS then return fs.Full
-  let stage = recordstage bytes.len
+  let stage = cache.stage bytes.len
   if stage < 0 then return status (blobs.failure stage)
-  let wrote = recordwrite 0 bytes
+  let wrote = cache.write 0 bytes
   if wrote < 0 then {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)

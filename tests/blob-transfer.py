@@ -95,7 +95,7 @@ def profiles(private, dual=False, pq_server=False):
         else:
             for suffix in ("id", "seed"):
                 (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
-    for guest in ("reader", "signed-out", "wrong-length"):
+    for guest in ("reader", "signed-out", "wrong-length", "pressure"):
         (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
     openssl = os.environ.get("OPENSSL", "openssl")
     key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
@@ -221,8 +221,7 @@ def capacity(disk):
     return int(re.search(r"(\d+) pages free", report)[1])
 
 
-def cache_fixture(seed):
-    n = (2 << 20) + 17
+def cache_fixture(seed, n=(2 << 20) + 17):
     block = bytes(1 + (seed + i) % 251 for i in range(251))
     data = (block * (n // 251 + 1))[:n]
     digest = hashlib.sha256(data).digest()
@@ -289,9 +288,27 @@ def range_acceptance(private, host, publication, garden):
         with garden("alice", port, enroll=True) as vm:
             request(vm, export_range, length=len(payload), identity=v1(payload), reply_id=range_id)
             request(vm, export_range, identity=v1(b""), reply_id=empty_id)
+        # The v1 carriers published above are fully fetchable. Re-export
+        # the older of two resident carriers and check its source LRU link.
+        observed.touch()
+        with garden("range-lru", port, enroll=True) as vm:
+            older, newer = parts[-1], parts[0]
+            for body in (older, newer):
+                request(vm, fetch, identity=v1(body))
+                traffic("fetched range-export input", [(public / blob_key(v1(body))).read_bytes(), body])
+            single = b"GRDNBLB2" + struct.pack("<Qqq", len(older), 0, 0) + digest(digest(older))
+            request(vm, export_range, length=len(older), identity=v1(older), reply_id=digest(single))
+            # Each retained PUT checks its carrier descriptor and the raw
+            # object at the AP's publication base before acknowledging it.
+            checks = []
+            for body in (older, digest(older), single):
+                checks.extend([f"GET /objects/{blob_key(v1(body))} 64",
+                               f"HEAD /objects/{blob_key(digest(body))} 0"])
+            assert observed.read_text().splitlines() == checks
+            observed.write_text("")
+            print("range export promoted the older v1 source after three retained PUTs", flush=True)
         for obj in [*parts, manifest, descriptor, b"", empty_descriptor]:
             assert (public / blob_key(digest(obj))).read_bytes() == obj
-    observed.touch()
     # All digests are valid. The descriptor's length implies a 96-byte
     # final chunk, but the manifest names the publisher's 97-byte tail.
     short_desc = descriptor[:8] + struct.pack("<Q", len(payload) - 1) + descriptor[16:]
@@ -414,7 +431,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         if not disk.exists():
             with disk.open("xb") as f:
                 disk_size = size + size // 4 + (1 << 30)
-                f.truncate((disk_size + 4095) & ~4095)
+                f.truncate(256 << 20 if actor == "pressure" else (disk_size + 4095) & ~4095)
         endpoint = private / (actor + ".sock")
         endpoint.unlink(missing_ok=True)
         unlock = private / (actor + ".vault")
@@ -474,6 +491,98 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 
     public_cache = not size and "GARDEN_TEST_PUBLIC_DIR" in publication
     selected, selected_payload = cache_fixture(0)
+    pressure_size = (12 << 20) + 17
+    pressure_blobs = [cache_fixture(seed, pressure_size)[0] for seed in (0, 1)]
+
+    def publish_pressure(command, wait):
+        for seed, blob in enumerate(pressure_blobs):
+            command(14, bytes([seed, 1]) + bytes(30))
+            wait("cache: exported " + blob.hex())
+
+    def drop_selected():
+        with garden("reader", port) as (command, wait):
+            command(15, selected)
+            wait("cache: fetched verified " + selected.hex())
+            command(18, selected)
+            wait("cache: prepared shared payload and local put")
+        before = capacity(private / "reader.img")
+        with garden("reader", port) as (command, wait):
+            command(16, selected)
+            wait("cache: dropped selected ID")
+        after = capacity(private / "reader.img")
+        assert (after - before) * 4096 >= (2 << 20), (before, after)
+        print(f"selected eviction freed {after - before} pages ({(after - before) * 4096} bytes)")
+        path = Path(publication["GARDEN_TEST_PUBLIC_DIR"]) / blob_key(selected_payload)
+        intact = path.read_bytes()
+        with garden("reader", port) as (command, wait):
+            path.write_bytes(intact[:65536])
+            command(17, selected)
+            wait("cache: interrupted fetch left a local miss")
+            path.write_bytes(intact)
+            command(15, selected)
+            wait("cache: fetched verified " + selected.hex())
+        capacity(private / "reader.img")
+
+    def pressure_cases():
+        disk = private / "pressure.img"
+        with garden("pressure", port) as (command, wait):
+            for blob in pressure_blobs:
+                command(15, blob)
+                wait("cache: fetched verified " + blob.hex())
+            command(19)
+            wait("cache: reached disk admission limit")
+        free = capacity(disk)
+        seed = private / "pressure-seed.img"
+        disk.rename(seed)
+        for mode, outcome in ((20, "B evicted, A intact"), (21, "A evicted, pinned B intact"),
+                              (22, "both intact, write absent"), (25, "both evicted, 15 MiB file intact")):
+            shutil.copyfile(seed, disk)
+            with garden("pressure", port) as (command, wait):
+                command(mode, pressure_blobs[0] if mode == 20 else None)
+                wait("cache: write returned Full" if mode == 22 else "cache: write committed")
+            after = capacity(disk)
+            if mode != 22:
+                assert after > free, (free, after)
+            with garden("pressure", port) as (command, wait):
+                command(23, bytes([mode]) + bytes(31))
+                wait("cache: reopened " + outcome)
+            capacity(disk)
+            print(f"{outcome}. Free store pages {free} -> {after}, "
+                  f"durable file bytes {(0 if mode == 22 else 15 if mode == 25 else 1) << 20}")
+            disk.unlink()
+
+        # With no opens since reboot, receipt order breaks the tie. Fetch a
+        # third body through HTTP/3, then check all three IDs on the next boot.
+        shutil.copyfile(seed, disk)
+        with garden("pressure", port) as (command, wait):
+            command(15, selected)
+            wait("cache: fetched verified " + selected.hex())
+        after = capacity(disk)
+        assert after > free, (free, after)
+        with garden("pressure", port) as (command, wait):
+            for blob, state in ((pressure_blobs[0], "missing"), (pressure_blobs[1], "present"),
+                                (selected, "present")):
+                command(24, blob)
+                wait(f"cache: {state} {blob.hex()}")
+        capacity(disk)
+        print(f"HTTP/3 fetch evicted A on the reboot tie. Free store pages {free} -> {after}")
+
+    if args.cache:
+        if not public_cache:
+            raise ValueError("the cache fixtures require the local disposable read origin")
+        with provider(stage, bind, port, publication, ssh) as (port, _):
+            with garden("alice", port, enroll=True) as (command, wait):
+                command(14, bytes(32))
+                wait("cache: exported " + selected.hex())
+                if args.cache == "pressure":
+                    publish_pressure(command, wait)
+        if args.cache == "pressure":
+            pressure_cases()
+        else:
+            drop_selected()
+        return
+
+
     if args.ranges:
         return range_acceptance(private, host, publication, garden)
 
@@ -492,6 +601,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             if public_cache:
                 command(14, bytes(32))
                 wait("cache: exported " + selected.hex())
+                publish_pressure(command, wait)
             other_account = bytes.fromhex((private / "bob.id").read_text())
             command(4, other_account + bytes(16))
             wait("other account put denied")
@@ -594,28 +704,8 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         if size:
             wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
     if public_cache:
-        with garden("reader", port) as (command, wait):
-            command(15, selected)
-            wait("cache: fetched verified " + selected.hex())
-            command(18, selected)
-            wait("cache: prepared shared payload and local put")
-        before = capacity(private / "reader.img")
-        with garden("reader", port) as (command, wait):
-            command(16, selected)
-            wait("cache: dropped selected ID")
-        after = capacity(private / "reader.img")
-        assert after > before, (before, after)
-        print(f"selected eviction freed {after - before} pages ({(after - before) * 4096} bytes)")
-        path = Path(publication["GARDEN_TEST_PUBLIC_DIR"]) / blob_key(selected_payload)
-        intact = path.read_bytes()
-        with garden("reader", port) as (command, wait):
-            path.write_bytes(intact[:65536])
-            command(17, selected)
-            wait("cache: interrupted fetch left a local miss")
-            path.write_bytes(intact)
-            command(15, selected)
-            wait("cache: fetched verified " + selected.hex())
-        capacity(private / "reader.img")
+        drop_selected()
+        pressure_cases()
     if private_id is not None:
         with garden("reader", port) as (command, wait):
             command(13, private_id)
@@ -663,6 +753,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", choices=("drop", "pressure"), help="run just one local cache acceptance step")
     parser.add_argument("--host", required=True, help="AP IPv4 address reachable by the Garden VMs")
     parser.add_argument("--ap-ssh", help="isolated Linux AP SSH destination (verified host key)")
     parser.add_argument("--ap-ssh-config", type=Path, help="optional OpenSSH config for the AP host")

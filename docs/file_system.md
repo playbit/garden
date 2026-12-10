@@ -746,7 +746,8 @@ filesystem's public blobs, and answers at most 2 MiB from the offset the
 command asks at, one range of `SHARE_MAP`, which fits what the supervisor
 keeps for the port while the Mac is not reading. The command asks on until an
 answer is short, so it reads at the pace it writes, and checks that the
-bytes make the id. Reading hashes nothing in the instance: the store
+bytes make the id. Source keeps a Space grant across requests. A short final
+range or a disconnected reader releases the grant. Reading hashes nothing in the instance: the store
 checks each block as it loads it. The MCP tool `garden_blob` offers both
 operations. `lang blob <file>` prints the same id on the host without an
 instance. [Descriptor and public mark](store.md#private-records-and-local-blobs)
@@ -877,8 +878,8 @@ Source pack v2 carries each reachable Blob ID. The recipient reconstructs
 the closure, checks the inventory, and asks `sys.fs` with `SHARE_FETCH` (36)
 to retain each blob, fetching what it lacks from the provider. The
 filesystem verifies the descriptor, extent and raw SHA-256 of a fetched
-blob before issuing a durable receipt, and takes the receipt's word for
-one it already keeps. Source then commits the installed flag. Interruption may leave verified bytes
+blob before sealing the cache record. A local hit opens that sealed record.
+Source then commits the installed flag. Interruption may leave verified bytes
 in the filesystem cache. Existing installations keep their roots, and a
 retry reuses verified records. Dropping a program releases its Source roots.
 Source sends the filesystem the union of installed and published assets
@@ -887,6 +888,29 @@ holds before verifying or fetching. Only the next complete inventory can
 release them, after the source store has settled. A fresh filesystem
 defers eviction until it receives this inventory. Local verification
 alone supplies no read origin.
+
+For a write or fetch, the store first tries ordinary admission, including
+volume growth, the commit flush and the reservation for the actual changed
+blocks. A disk refusal leaves the record operation retryable. The filesystem
+walks resident cache records from oldest to newest, skipping held bodies.
+Retirement removes a record from the list. A verified refetch adds it again.
+Each retirement commits its unlink, then the filesystem retries the same
+operation. If it still needs pages, the store walks and flushes bounded
+batches of released extents, retrying admission after each batch. With no
+victim left, ordinary admission returns the existing capacity error. Handle
+limits, memory limits and oversized writes do not start a scan.
+
+A successful public put, export, fetch, descriptor lookup, explicit range read,
+Space grant or payload-session pin moves the Blob ID to the newest end of
+an in-memory list. The first use after reboot restores the resident list in
+receipt order before recording the use, even if Source has yet to send its
+inventory. If an unrelated receipt cannot be read, healthy local bodies
+remain readable. The filesystem remembers those uses and applies them in
+order when it can finish restoring the list. Reading mapped bytes costs no
+bookkeeping. Source keeps one Space grant per streaming CLI reader until
+EOF or disconnect. A pin and a
+retirement run serially inside the filesystem, and the store rechecks live
+grants under its lock.
 
 ```mermaid
 flowchart LR

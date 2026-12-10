@@ -262,9 +262,9 @@ fn writeat i int, offset int, bytes str -> std.fs.Reply = {
     var code = 0
     if !f.spilled then {
       f.spilled = true
-      if f.size != 0 then code = recordedit i blobs.HEADER stages[i][0..f.size]
+      if f.size != 0 then code = cache.edit i blobs.HEADER stages[i][0..f.size]
     }
-    if code >= 0 then code = recordedit i (blobs.HEADER + offset) bytes
+    if code >= 0 then code = cache.edit i (blobs.HEADER + offset) bytes
     if code < 0 then {
       f.writeerror = status (blobs.failure code)
       return fs.Reply { status = f.writeerror }
@@ -828,7 +828,10 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if found.status == blobs.Unavailable then {
       found = blobs.descriptor (blobs.cachekey port.blob) port.blob
       cached = found.status == blobs.Ok
-      if cached then cache.readers[slot] = Some port.blob
+      if cached then {
+        leases[slot].payload = Some port.blob
+        cache.touch port.blob
+      }
     }
     ready = status found.status
     info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
@@ -863,7 +866,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     trim prefix
     if !send port.tx reply || keeper.retired then break
   }
-  cache.readers[slot] = None
+  leases[slot].payload = None
   releasehandles owner
   try send done slot
   0
@@ -885,7 +888,8 @@ type Lease = rec
   owner int,
   bound bool,
   retired bool,
-  selection std.fs.Digest
+  selection std.fs.Digest,
+  payload opt std.fs.Digest
 
 global leases arr SESSIONS Lease
 

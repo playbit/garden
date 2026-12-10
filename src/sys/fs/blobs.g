@@ -71,7 +71,7 @@ fn digest slot int, key str, size int, live (fn -> bool) -> Status, std.fs.Diges
   var state = arr 40 byte
   loop {
     if !live () then return Busy, arr 32 byte
-    let done = recordhashstep slot key HEADER size state
+    let done = cache.hashstep slot key HEADER size state
     if done < 0 then return failure done, arr 32 byte
     if done == size then {
       var sum = arr 32 byte
@@ -91,6 +91,8 @@ fn preparedraft slot int, size int, created int, modified int, live (fn -> bool)
   live ()
 }
 
+-- Verification yields between blocks. A pressure write may retire this
+-- cache copy while the complete, independently hashed draft is still ours.
 fn preparestored slot int, size int, created int, modified int, cached bool, live (fn -> bool) -> Result, bool = {
   let checked, sum = digest slot "" size { live () }
   if checked != Ok then return Result { status = checked }, false
@@ -110,6 +112,7 @@ fn preparestored slot int, size int, created int, modified int, cached bool, liv
   }
   if extent != HEADER + size || !same stored d then return Result { status = Integrity }, false
   let verified, retained = digest (-1) key size { live () }
+  if cached && verified == Unavailable then return Result { Ok, p }, false
   if verified != Ok then return Result { status = verified }, false
   if !same retained sum then return Result { status = Integrity }, false
   Result { Ok, p }, true
@@ -119,7 +122,7 @@ fn begin length int -> Status = {
   if stage.active then return Busy
   if length < 0 then return Bounds
   if length > CAPACITY - HEADER then return Full
-  let code = if length + HEADER <= EXTENT then recordstage (length + HEADER) else recordadopt STREAM (length + HEADER)
+  let code = if length + HEADER <= EXTENT then cache.stage (length + HEADER) else cache.adopt STREAM (length + HEADER)
   if code < 0 then return failure code
   stage = Stage { active = true, length = length }
   Ok
@@ -129,7 +132,7 @@ fn begin length int -> Status = {
 fn adopt slot int, length int -> Status = {
   if stage.active then return Busy
   if length < 0 || length > CAPACITY - HEADER then return Bounds
-  let code = recordadopt slot (HEADER + length)
+  let code = cache.adopt slot (HEADER + length)
   if code < 0 then return failure code
   stage = Stage { true, length, length }
   Ok
@@ -137,7 +140,7 @@ fn adopt slot int, length int -> Status = {
 
 fn append bytes str -> Status = {
   if !stage.active || bytes.len > CHUNK || bytes.len > stage.length - stage.written then return Bounds
-  let code = recordwrite (HEADER + stage.written) bytes
+  let code = cache.write (HEADER + stage.written) bytes
   if code < 0 then return failure code
   stage.written = stage.written + bytes.len
   Ok
@@ -162,7 +165,7 @@ fn finish created int, modified int, sync bool -> Result = finishchecked created
 
 fn finishchecked created int, modified int, sync bool, expected str -> Result = {
   if !stage.active || stage.written != stage.length then return Result { status = Bounds }
-  let code, payload = recordhash "" HEADER stage.length
+  let code, payload = cache.hashstage HEADER stage.length
   if code < 0 then {
     discardstage sync
     return Result { status = failure code }
@@ -183,19 +186,19 @@ fn finishchecked created int, modified int, sync bool, expected str -> Result = 
 }
 
 fn install p Pin, sync bool -> Result = {
-  let write = recordwrite 0 p.descriptor
+  let write = cache.write 0 p.descriptor
   if write < 0 then {
     discardstage sync
     return Result { status = failure write }
   }
   var stored = arr 64 byte
-  let extent = recordread "" 0 stored
+  let extent = cache.readstage 0 stored
   if extent != HEADER + stage.length || !same stored p.descriptor then {
     discardstage sync
     return Result { status = (if extent < 0 then failure extent else Integrity) }
   }
   let key = storage p
-  let committed = if sync then recordfinish key else recordpublish key
+  let committed = if sync then cache.finish key else cache.publish key
   stage = Stage { }
   if committed == -4 then return Result { status = Io }
   if committed < 0 then return Result { status = failure committed }

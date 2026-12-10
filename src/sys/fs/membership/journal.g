@@ -26,14 +26,14 @@ fn restore -> std.fs.Status = {
 }
 
 fn write k std.fs.Digest, bytes str, sync bool -> std.fs.Status = {
-  let stage = recordstage bytes.len
+  let stage = cache.stage bytes.len
   if stage < 0 then return status (blobs.failure stage)
-  let wrote = recordwrite 0 bytes
+  let wrote = cache.write 0 bytes
   if wrote < 0 then {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)
   }
-  let finished = if sync then recordfinish k else recordpublish k
+  let finished = if sync then cache.finish k else cache.publish k
   if finished < 0 then return status (blobs.failure finished)
   std.fs.Ok
 }

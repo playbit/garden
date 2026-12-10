@@ -183,12 +183,15 @@ static int64_t open_draft(struct draft* d, int slot) {
 
 /* The terminal publication fences its ordered predecessors when requested.
  * A child is born in the same commit as its manifest slot. Release the
- * dirty mapping before opening the next extent, including on refusal. */
+ * dirty mapping before opening the next extent. A disk-pressure retry
+ * keeps the mapping until the checkpoint succeeds or the writer gives up. */
 static int64_t checkpoint(struct draft* d) {
     if (!d->extent)
         return d->error;
     int64_t both[] = { d->parent, d->extent };
     int64_t r = d->error ? d->error : cell_commit(both, 2, 0);
+    if (r == SYS_E_DISK_FULL)
+        return r; /* keep the dirty extent for the caller to retry */
     cell_assert(cell_space_close(d->extent) == 0);
     d->extent = 0;
     d->bytes = NULL;
@@ -309,6 +312,8 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
     while (size) {
         int64_t pos = offset - RECORD_PREFIX, at = pos % RECORD_EXTENT_SIZE;
         int64_t r = select_extent(d, pos / RECORD_EXTENT_SIZE);
+        if (r == SYS_E_DISK_FULL)
+            return r;
         if (r < 0)
             return d->error = r;
         int64_t n = RECORD_EXTENT_SIZE - at;
@@ -326,8 +331,8 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
             }
         }
         memcpy(d->bytes + at, bytes, (size_t)n);
-        if (at + n == RECORD_EXTENT_SIZE && checkpoint(d) < 0)
-            return d->error;
+        if (at + n == RECORD_EXTENT_SIZE && (r = checkpoint(d)) < 0)
+            return r;
         offset += n;
         bytes += n;
         size -= n;
@@ -471,6 +476,8 @@ int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t
                 memcpy(slot_id(slot), d->entry.id, sizeof d->entry.id);
         }
     }
+    if (r == SYS_E_DISK_FULL)
+        return r;
     if (r < 0) {
         record_draft_drop(slot, flags);
         return r;

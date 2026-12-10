@@ -858,6 +858,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "if (!%s.r1.tag) { %s.r0 = %s.r1.v; %s.r1.v = 0; }", out, out, out, out);
         } else if (strcmp(bi->name, "recorddrop") == 0)
             eline(em, "%s = cell_record_drop(%s.data, %s.len);", out, a, a);
+        else if (strcmp(bi->name, "recordretry") == 0)
+            eline(em, "%s = cell_record_retry(%s);", out, a);
         else if (strcmp(bi->name, "recordstage") == 0)
             eline(em, "%s = cell_record_stage(%s);", out, a);
         else if (strcmp(bi->name, "recordedit") == 0)

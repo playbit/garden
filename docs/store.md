@@ -793,8 +793,23 @@ verification of the descriptor and payload at
 the same retained read origin. A later verification at another base appends
 a `GRDNURL1` value with the same ID and base layout. Replay updates that
 ID to the latest verified base. Its original ordinal survives retirement,
-origin changes and reboot.
+origin changes and reboot. Replay links only resident cache bodies into the
+eviction list. Opens before Source supplies its first inventory still update
+that order.
 [Blob constants in G](file_system.md#blob-constants-in-g)
+
+The filesystem requests `SYS_REPORT_DISK_FULL` around one synchronous record
+operation. CREATE, GROW and COMMIT report a disk reservation refusal as
+`SYS_E_DISK_FULL` after ordinary growth and admission. Other capacity
+failures retain their original codes. A retryable edit retains its dirty
+extent, and a refused seal restores its journal slot and KV index.
+Retirement commits the unlink synchronously. If admission still fails, the
+supervisor advances up to 64 store walk steps and flushes their releases.
+It rechecks the original operation after each batch. A scan past held
+records can continue in the next batch even when nothing was flushed.
+The supervisor stops on success, a full idle scan without a pending flush,
+a blocked walk without a pending flush, or 16 batches. Background cleanup
+continues independently.
 
 ### Public range descriptor v2
 

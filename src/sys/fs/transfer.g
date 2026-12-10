@@ -340,7 +340,7 @@ fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn ->
     if cleared < 0 then return Fetched { status = blobs.failure cleared }
     let read = receivebody input size { pos bytes =>
       if !live () then return blobs.Unavailable
-      let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
+      let appended = cache.edit FETCH_SLOT (blobs.HEADER + pos) bytes
       if appended < 0 then blobs.failure appended else blobs.Ok
     }
     return Fetched { read, size, load int d 16, load int d 24, meta.base }

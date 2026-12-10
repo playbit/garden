@@ -106,16 +106,16 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
 fn storeevent bytes str, local Receipt, slot int, sync bool, op int -> std.fs.Status = {
   let prefix = if op == std.fs.DELETE then "GRDNDEL1" else if op == std.fs.COPY then "GRDNCPR1" else ""
   let suffix = encode local
-  let stage = recordstage (prefix.len + bytes.len + suffix.len)
+  let stage = cache.stage (prefix.len + bytes.len + suffix.len)
   if stage < 0 then return status (blobs.failure stage)
-  var wrote = if prefix.len != 0 then recordwrite 0 prefix else 0
-  if wrote >= 0 then wrote = recordwrite prefix.len bytes
-  if wrote >= 0 then wrote = recordwrite (prefix.len + bytes.len) suffix
+  var wrote = if prefix.len != 0 then cache.write 0 prefix else 0
+  if wrote >= 0 then wrote = cache.write prefix.len bytes
+  if wrote >= 0 then wrote = cache.write (prefix.len + bytes.len) suffix
   if wrote < 0 then {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)
   }
-  let committed = if sync then recordfinish (key slot) else recordpublish (key slot)
+  let committed = if sync then cache.finish (key slot) else cache.publish (key slot)
   if committed < 0 then return status (blobs.failure committed)
   std.fs.Ok
 }

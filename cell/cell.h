@@ -417,6 +417,9 @@ int64_t cell_record_hash_step(
     uint8_t*       state,
     int64_t        state_size);
 int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags);
+bool    cell_space_grow_refused(void);
+int64_t cell_record_retry(int64_t enable);
+int64_t cell_record_drop(const uint8_t* key, int64_t size);
 /* A retained record handed to another cell to map, with no copy made.
  * cell_record_grant: a capability to the Space of the record the 32-byte
  * key names, with READ and TRANSFER alone, and at size the index entry's
@@ -439,7 +442,6 @@ int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags)
  * mapped. A negative space, SYS_E_FULL where sv refused the cell the
  * capability for want of an object of its share (cell/sys.h,
  * SYS_EVENT_MESSAGE), is the answer as it is. */
-int64_t cell_record_drop(const uint8_t* key, int64_t size);
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */

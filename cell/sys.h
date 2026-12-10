@@ -527,6 +527,8 @@
 #define SYS_COMMIT_SYNC 0x1
 /* Retire only Spaces held solely by the submitted handle. */
 #define SYS_COMMIT_UNHELD 0x2
+/* CREATE, GROW and COMMIT can distinguish a disk reservation refusal. */
+#define SYS_REPORT_DISK_FULL 0x4
 
 /* ---- Data stacks and the page pool ----------------------------------- */
 
@@ -1407,6 +1409,7 @@
 #define SYS_E_CLOSED (-8)      /* MSG_SEND: no RECV on the peer endpoint      */
                                /* exists; MSG_RECV: no SEND on the peer and    */
                                /* the queue is empty (docs/mailbox.md 2)       */
+#define SYS_E_DISK_FULL (-9)   /* store admission refused with SYS_REPORT_DISK_FULL */
 
 #ifndef __ASSEMBLER__
 

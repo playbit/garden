@@ -413,7 +413,7 @@ fn addedge edges ref buffer Edge, e Edge, work ref Work = {
   push edges e
 }
 
-fn preferred a Edge, b Edge -> bool = a.rank > b.rank || a.rank == b.rank && (a.parent < b.parent || a.parent == b.parent && a.child < b.child)
+fn preferred a ref Edge, b ref Edge -> bool = a.rank > b.rank || a.rank == b.rank && (a.parent < b.parent || a.parent == b.parent && a.child < b.child)
 
 -- Grow the rooted component along preferred edges first. Only break a
 -- remaining cycle after exhausting every such path to the permanent root.
@@ -449,7 +449,7 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
     var child = -1
     for k in 0..edges.len {
       work.comparisons = work.comparisons + 1
-      let e = edges[k]
+      let e = ref edges[k]
       let i = rowof rows File { rows[0].file.fs, e.child }
       let p = rowof rows File { rows[0].file.fs, e.parent }
       if i > 0 && !rooted[i] && p >= 0 && rooted[p] && (best < 0 || preferred e edges[best]) then {

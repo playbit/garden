@@ -526,5 +526,7 @@ fn main = {
   } else panic "unknown epoch fixture"
   client = std.fs.Session { }
   assert try recv retired == 0 && try await worker == 0
+  -- This journal fixture serves the file client only.
+  m.source = None
   fs.sessions m std.fs.Ok
 }
