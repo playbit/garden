@@ -750,7 +750,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
   let queue, inbox = channel arr byte
   let _ = spawn coro forward (try rx) (clone queue)
-  var source = Source { out = try tx, inbox = inbox }
+  var source = Source { out = try tx, inbox = inbox, epoch = epoch }
   let offer, result = channel opt Profile
   var h = HomeWork { }
   var recover = false
