@@ -5,7 +5,7 @@ default store, named by the SHA-256 of its bytes, and a cell is started
 from a hash; `garden load` is the two together (docs/source.md 9).
 Nothing in `sv` or on the ring changed; the path that changed is the
 load, which before was one record to the gateway, one request to init
-and a `CELL_START`.
+and a `CELL_SPAWN`.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
 cloned store per boot. Main
 at 15a8059 and this change were built in two checkouts and booted turn

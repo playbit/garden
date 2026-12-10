@@ -44,7 +44,7 @@ static int64_t named(int64_t h) {
 }
 
 static int64_t program(int64_t h) {
-    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, h, SYS_RIGHT_SEND, 0);
+    return cell_spawn(&target.key, NULL, NULL, 0, h, SYS_RIGHT_SEND);
 }
 
 void cell_main(const struct sys_boot_info* boot) {

@@ -761,7 +761,7 @@ flowchart LR
     I["init"] -->|SHARE_GRANT by Blob ID| F
     F -->|the record's Space, READ, and its size| I
     I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
-    I -->|CELL_START with the table| C["G cell"]
+    I -->|CELL_SPAWN with the table| C["G cell"]
     C -->|at a blob's first use: ASSET_OPEN its Space, map the store's blocks| V
 ```
 

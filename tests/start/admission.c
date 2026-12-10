@@ -41,9 +41,8 @@ static void named(int64_t expected) {
             1, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_RIGHT_RECV, &peer);
         cell_assert(end > 0);
         struct sys_attachment cap = { .handle = (uint64_t)end, .rights = SYS_RIGHT_SAME };
-        int64_t               child =
-            program ? hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, end, SYS_RIGHT_SEND, 0)
-                    : cell_fork_attached(1, NULL, 0, &cap, 1, target.word);
+        int64_t child = program ? cell_spawn(&target.key, NULL, NULL, 0, end, SYS_RIGHT_SEND)
+                                : cell_fork_attached(1, NULL, 0, &cap, 1, target.word);
         if (expected == 0) {
             ended(child);
         } else {

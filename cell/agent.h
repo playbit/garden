@@ -294,7 +294,7 @@ struct agent_start {
                                    /* the cells spawned under it, their RAM, their Memory */
                                    /* objects and their capability tables; 0 for the */
                                    /* default, an eighth of the machine (cell/sys.h, */
-                                   /* struct sys_cell_start) */
+                                   /* struct sys_cell_spawn) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */
 };

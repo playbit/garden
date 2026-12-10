@@ -4,7 +4,7 @@ docs/source_plan.md S1: `sv`'s role options became an init cell that
 holds every root capability and wires the compositor, the gateway, the
 replicator and their clients with ordinary ops (docs/source.md 8). The
 ring, the doorbell and the exit path are untouched; what changed on the
-cell-to-`sv` path is `CELL_START`, which reads a struct, and that a load
+cell-to-`sv` path is `CELL_SPAWN`, which reads a struct, and that a load
 through the gateway is now a request to init and its reply.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
 `incognito=1`.
@@ -26,7 +26,7 @@ not interleaved.
 | an `INPUT` record to its DONE, 14 records | min 451, mean 620, max 741 µs | min 359, mean 421, max 477 µs |
 | the 17 `run.sh` recipes with and without a role (rects, two rects, the clickers in C and in the language, typer, list, slide, board, badring, inputbench, scenebench, framebuffer with input, hello, wait, ping and pong, spawn) | | every cell's own lines the same word for word but for times; every frame hash the same (`apps/rects` frames 1 to 3 `a595d1d4f6dd2afa`); every run's exit the same |
 | the desktop through `garden`: three loads, a stop, a refused stop of the compositor, the tree, halt | cells 0, 1 and 2 | the same indices: init is cell 7, a load takes slot 2 |
-| after the review's fixes (the Display's buffers unmapped when the capability leaves, the incarnation in `EXITED` and out of `CELL_START`, reserved slots): `apps/hello` alone, two boots | | 29,474 and 29,537 sync, 31 and 33 batched, 1,001,035 exits; a load of `apps/clicker` 4,441 µs to its DONE and 9,643 µs to its first frame; the 17 recipes the same lines and hashes again |
+| after the review's fixes (the Display's buffers unmapped when the capability leaves, the incarnation in `EXITED` and out of `CELL_SPAWN`, reserved slots): `apps/hello` alone, two boots | | 29,474 and 29,537 sync, 31 and 33 batched, 1,001,035 exits; a load of `apps/clicker` 4,441 µs to its DONE and 9,643 µs to its first frame; the 17 recipes the same lines and hashes again |
 | the review's stress of the gateway's requests: about 1,490 starts of a cell that exits at once, one request at a time | 121 of 1,491 starts took a slot whose `EXITED` init had not read, and init then never ended | 0 of 1,484, and init exits; with the compositor 70 `CLIENT` lines against 70 gone, where 5 clients were dropped |
 
 Hello's numbers sit inside the spread of the mailbox entry
