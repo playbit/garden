@@ -148,7 +148,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | To exercise | Options or procedure |
 |---|---|
 | A single disposable boot | `incognito=1` runs on a copy-on-write clone of `_build/store.img` and discards it at power-off. Leave this off to verify a commit across boots on a test store. |
-| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share. [Large-cell recipe](../tests/grown.c) |
+| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none an eighth of the machine. A line without init gets `cellshare=8`, each cell `sv` boots an eighth, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
 | Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client and a Channel on which it asks init for a read-only session of its model's blob. With `home=` it gives Home a Channel to it. |

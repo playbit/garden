@@ -1,17 +1,14 @@
 /* tests/hog: a cell that takes Memory objects without end, and beside it
  * tests/neighbour, which must still get one (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX: a slot's share of memory, an eighth of the machine,
- * 220 MiB of 2,048). The hog creates objects of 4 MiB and keeps every
- * handle until sv refuses, then objects of 64 KiB, the least sv makes,
- * until sv refuses those too, so that no Memory it may have is left; it
- * says what it got and knocks
- * on the boot Channel. The neighbour answers whether its own MEM_CREATE
- * was served while the hog holds what it took. Then the hog drops every
- * handle and takes the same again: what it gave back is its to have.
- * Last, a cell it spawns has no share of its own (sv/sv.h, cell_share),
- * and neither has one that cell spawns, and each is a megabyte of the
- * hog's share itself: a spawn while the hog holds its share is refused,
- * a cell spawned after the hog dropped 8 MiB gets those less its own
+ * 220 MiB of 2,048, the part run.sh's cellshare=8 or init gives it). The hog creates objects of 4
+ * MiB and keeps every handle until sv refuses, then objects of 64 KiB, the least sv makes, until sv
+ * refuses those too, so that no Memory it may have is left; it says what it got and knocks on the
+ * boot Channel. The neighbour answers whether its own MEM_CREATE was served while the hog holds
+ * what it took. Then the hog drops every handle and takes the same again: what it gave back is its
+ * to have. Last, a cell it spawns has no share of its own (sv/sv.h, cell_share), and neither has
+ * one that cell spawns, and each is a megabyte of the hog's share itself: a spawn while the hog
+ * holds its share is refused, a cell spawned after the hog dropped 8 MiB gets those less its own
  * megabyte and the hog none of them, a cell that a cell it spawns then
  * spawns gets less again, by its spawner, and once they are ended by the
  * drop of a Cell handle the hog has the 8 MiB again, but 64 KiB it

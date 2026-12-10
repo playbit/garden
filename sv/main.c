@@ -977,8 +977,10 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * promises whole (sv/room.h): at its start, the blocks the binary's word
  * names, .bss and the pool's first 512 KiB (cell/sys.h, SYS_BINARY_RAM),
  * and each block of its data stacks' pool after that at its first touch
- * (sv/cell.c, ram_access). Both are charged to its slot's share,
- * cell_ram_share blocks, an eighth of what the machine held at startup.
+ * (sv/cell.c, ram_access). Both are charged to its slot's share, whose
+ * limit is what its start gave and no number of sv's (boot_limits_set,
+ * root_admit): init's the machine's room at startup, a root's what its
+ * CELL_SPAWN named or its spawner's own, which init decides.
  * A start that the share or the room does not hold is SYS_E_FULL; a block
  * is refused to the cell, which ends with its stack's line and its fault
  * record, and the run goes on. What a cell touches of its first
@@ -1005,8 +1007,9 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
 #define SV_FDS_OWN     64
 #define SV_FDS_CELL    3
 
-static uint32_t cells_limit;         /* the slots the table may have */
-static uint64_t cells_limit_refused; /* the starts that needed one more */
+static uint32_t    cells_limit;         /* the slots the table may have */
+static const char* cells_limit_from;    /* which limit it is, for the line at startup */
+static uint64_t    cells_limit_refused; /* the starts that needed one more */
 
 /* sv's limit of open descriptors raised to what a cell at every index
  * needs, or to the hard limit where the kernel refuses more: what it is
@@ -1117,15 +1120,8 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
     return (uint32_t)n;
 }
 
-/* The limit, once, before any cell: cells=<n>, or the machine's; and the
- * line that says it, with what the machine's memory holds now, before any
- * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
- * cell; at most 131072 at once, every index there is; a slot's share of
- * memory 220 MiB, for its cells, their RAM past the first 2 MiB and their
- * objects". About:
- * the number
- * is the room there is now over SV_CELL_RAM, what a start asks for, and
- * each start asks again.
+/* The limit, once, before any cell: cells=<n>, or the machine's, and which
+ * it is, for the line boot_limits_set prints.
  * line_slots are the slots the boot makes whatever the limit. */
 static void cells_limit_set(const char** envp, uint32_t line_slots) {
     const char* word = env_value(envp, "cells=");
@@ -1148,14 +1144,42 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     }
     descriptors_table(fds);
     cell_ram_check();
-    /* A slot's share of memory, its cells, their RAM past their first
-     * blocks and their objects (sv/cap.h, share_held; sv/cell.h,
-     * cell_ram_share): an eighth of what
-     * the machine holds now, before any cell, so that one program whose
-     * RAM runs away, or that makes objects or cells without end, leaves
-     * the rest to the cells beside it. */
+    cells_limit_from = from;
+}
+
+/* What a cell sv boots may hold, in blocks (struct share, limit), set once
+ * before any cell: init's share, the machine's room now, which init hands
+ * out as it starts the others; on a line without init, a cell's the
+ * n-th of it that cellshare=<n> names, or the whole room without the
+ * word, since no init is there to decide (run.sh writes it, docs/running.md).
+ * sv holds no fraction of its own: one program whose RAM runs away, or
+ * that makes objects or cells without end, is bounded by what its start
+ * gave it. */
+static uint32_t room_blocks; /* the machine's room at startup: init's limit */
+static uint32_t line_limit;  /* a cell's on a line without init */
+
+/* And the line that says both, with what the machine's memory holds now:
+ * "sv: cells: the machine's memory holds about 1770 more at 1 MiB a cell;
+ * at most 131072 at once, every index there is; init's share of memory
+ * 1770 MiB, for its cells, their RAM past the first 2 MiB and their
+ * objects", or "a cell's share of memory 220 MiB" on a line without init.
+ * About: the number is the room there is now over SV_CELL_RAM, what a
+ * start asks for, and each start asks again. */
+static void boot_limits_set(const char** envp, bool with_init) {
     uint64_t room = room_now();
-    cell_ram_share = (uint32_t)(room / 8 / SYS_BLOCK_SIZE);
+    if (room / SYS_BLOCK_SIZE == 0 || room / SYS_BLOCK_SIZE > UINT32_MAX) {
+        sv_die("the machine's room is not a count of blocks a share's limit holds");
+    }
+    room_blocks = (uint32_t)(room / SYS_BLOCK_SIZE);
+    const char* part = env_value(envp, "cellshare=");
+    if (part != NULL && with_init) {
+        sv_die("cellshare=: a line with init, which gives each start its share");
+    }
+    uint64_t n = part != NULL ? parse_u64(part, "cellshare=") : 1;
+    if (n == 0 || n > room_blocks) {
+        sv_die("cellshare=: the part of the machine a cell of the line holds, 1 to its blocks");
+    }
+    line_limit = (uint32_t)(room_blocks / n);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
     print_u64(SV_STDERR, room / SV_CELL_RAM);
     print_str(SV_STDERR, " more at ");
@@ -1163,9 +1187,9 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     print_str(SV_STDERR, " MiB a cell; at most ");
     print_u64(SV_STDERR, cells_limit);
     print_str(SV_STDERR, " at once, ");
-    print_str(SV_STDERR, from);
-    print_str(SV_STDERR, "; a slot's share of memory ");
-    print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
+    print_str(SV_STDERR, cells_limit_from);
+    print_str(SV_STDERR, with_init ? "; init's share of memory " : "; a cell's share of memory ");
+    print_u64(SV_STDERR, (uint64_t)(with_init ? room_blocks : line_limit) * (SYS_BLOCK_SIZE >> 20));
     print_str(
         SV_STDERR,
         " MiB, for its cells, their RAM past the first " CELL_RAM_HEAD " and their objects\n");
@@ -1629,8 +1653,7 @@ struct admitted {
     uint64_t            charge; /* what comes to the share with the cell, beside its RAM */
     struct cell_entry   entry;
     uint32_t            binary_flags; /* a root's */
-    uint32_t            ram_named;
-    uint64_t            id[2]; /* a child's */
+    uint64_t            id[2];        /* a child's */
     const uint64_t*     table;
     char                program_heap[SYS_BOOT_PATH_MAX];
     const char*         program;
@@ -1662,9 +1685,11 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
         return SYS_E_BUSY;
     }
     /* Its share of RAM: what the spawn names, for the cell and every cell
-     * spawned under it, or the default (cell/sys.h, struct sys_cell_spawn). */
-    a->ram_named = (uint32_t)(s->ram_share / SYS_BLOCK_SIZE);
-    a->limit = a->ram_named != 0 ? a->ram_named : cell_ram_share;
+     * spawned under it, or its spawner's own limit (cell/sys.h, struct
+     * sys_cell_spawn): init decides what a start that names none gets. */
+    a->limit = s->ram_share != 0
+                 ? (uint32_t)(s->ram_share / SYS_BLOCK_SIZE)
+                 : cell_ram_limit(cell_share(parent));
     a->charge = sv_root_charge(d);
     a->index = s->slot == SYS_CELL_ANY
                  ? free_slot(true, a->blocks, a->limit, a->charge)
@@ -1739,7 +1764,7 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
 static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
-    c->share.ram_named = a->ram_named;
+    c->share.limit = a->limit;
     start_adopt_assets(c, d->assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
@@ -2599,21 +2624,34 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     return first;
 }
 
+/* A boot's cell's share, in a slot slot_make zeroed: the limit
+ * boot_limits_set gave cells of its kind, init's or the line's. */
+static void boot_share(struct cell* c, uint32_t limit) {
+    if (limit == 0 || c->share.limit != 0) {
+        sv_die("bug: a boot's cell given no limit, or a second");
+    }
+    c->share.limit = limit;
+}
+
 /* A boot's cell is a start as any other to the machine's memory and to a
- * slot's share of RAM, and one that either refuses is the end of the
- * boot, said as which: a boot's cell holds no share yet, so only a binary
- * whose blocks past the first are more than a share is refused by it
- * (sv/cell.c, cell_ram_start_room). */
+ * slot's share of RAM, its limit blocks (boot_limits_set), and one that
+ * either refuses is the end of the boot, said as which: a boot's cell
+ * holds no share yet, so only a binary whose blocks past the first are
+ * more than its limit is refused by it (sv/cell.c, cell_ram_start_room).
+ * The cell's share is given that limit once it is made (boot_share). */
 static void boot_memory(
-    const char* path, uint32_t binary_object, uint64_t binary_size, uint32_t blocks) {
-    if (start_memory(
-            space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, cell_ram_share, 0)
+    const char* path,
+    uint32_t    binary_object,
+    uint64_t    binary_size,
+    uint32_t    blocks,
+    uint32_t    limit) {
+    if (start_memory(space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, limit, 0)
         == 0)
     {
         return;
     }
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
-    if (past > cell_ram_share) {
+    if (past > limit) {
         print_str(SV_STDERR, "sv: ");
         print_str(SV_STDERR, path);
         print_str(SV_STDERR, ": its binary and .bss are ");
@@ -2621,7 +2659,7 @@ static void boot_memory(
         print_str(
             SV_STDERR,
             " MiB of RAM past its first " CELL_RAM_HEAD ", more than a slot's share of ");
-        print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
+        print_u64(SV_STDERR, (uint64_t)limit * (SYS_BLOCK_SIZE >> 20));
         print_str(SV_STDERR, " MiB\n");
         sv_die("a slot's share of RAM does not hold a cell of the boot");
     }
@@ -2656,8 +2694,9 @@ static void boot_bare(
             object_free(binary, NULL); /* sv's, and nothing holds it */
             continue;
         }
-        boot_memory(argv[1 + i], binary, size, blocks);
+        boot_memory(argv[1 + i], binary, size, blocks, line_limit);
         cell_create(c, i, argv[1 + i], binary, size, blocks);
+        boot_share(c, line_limit);
         c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
@@ -2707,8 +2746,9 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     uint32_t     binary = cell_binary_load(argv[1 + first], &size);
     uint32_t     flags;
     uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
-    boot_memory(argv[1 + first], binary, size, blocks);
+    boot_memory(argv[1 + first], binary, size, blocks, room_blocks);
     cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
+    boot_share(init, room_blocks);
     init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
@@ -2763,7 +2803,7 @@ static void boot_root_cells(const char** envp) {
             "invalid for a direct start (SYS_BINARY_FLAGS) or an ISA word this host does not "
             "meet (SYS_BINARY_ISA); stage a root from a build that fits");
     }
-    boot_memory(root_init_name, binary, size, blocks);
+    boot_memory(root_init_name, binary, size, blocks, room_blocks);
     int64_t r = cell_prepare(
         init,
         SV_INIT_SLOT,
@@ -2777,6 +2817,7 @@ static void boot_root_cells(const char** envp) {
         cell_report(); /* what the host refused, and by which call */
         sv_die("the host refused the root's init a cell");
     }
+    boot_share(init, room_blocks);
     init->one_writer = !!flags;
     space_heap(init, root_init_name, 0);
     space_default_store(init, root_init_name, 0);
@@ -2937,6 +2978,7 @@ static void init_start(uint64_t argc, const char** envp) {
 static void boot(const char** envp, uint64_t argc, const char** argv) {
     int with_init = argc == 1 || env_value(envp, "first=") != NULL;
     cells_limit_set(envp, with_init ? SV_INIT_SLOT + 1 : (uint32_t)(argc - 1));
+    boot_limits_set(envp, with_init != 0);
     if (argc == 1) {
         boot_root_cells(envp);
     } else {
