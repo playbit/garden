@@ -125,8 +125,8 @@ struct share {
                           /* (sv/cell.c, cell_cap_grow), until each cell ends */
     uint64_t stack_pages; /* live data stack aliases across the share's cells */
 
-    /* The share it hangs from: a root's, its spawner's (sv/main.c,
-     * root_install); NULL for init's, a cell's sv boots, and one that
+    /* The share it hangs from, share_parent_set's; NULL for a top: init's,
+     * a root's (sv/main.c, root_admit), a cell's sv boots, and one that
      * holds nothing (share_sub). What it holds is held by each share up
      * the chain too, within each one's limit, SYS_SHARE_DEPTH_MAX shares
      * at the most (cell/sys.h). */

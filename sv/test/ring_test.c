@@ -366,8 +366,6 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
-    if (share_depth(cell_share(parent)) >= SYS_SHARE_DEPTH_MAX)
-        return SYS_E_FULL; /* past the bound of a chain (cell/sys.h) */
     /* What the spawn names, or its spawner's own limit (sv/main.c, root_admit) */
     uint32_t limit =
         a->ram_share != 0
@@ -392,8 +390,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (!objects_room(NULL, 1))
         return SYS_E_FULL; /* an entry for its Cell object */
     uint64_t bytes;        /* with the cell, the objects that come to its share */
-    if (cell_ram_start_room(blocks, &c->share, cell_share(parent), limit, sv_root_charge(d), &bytes)
-            < 0
+    if (cell_ram_start_room(blocks, &c->share, NULL, limit, sv_root_charge(d), &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     int64_t r = slot_thread(c);
@@ -414,7 +411,6 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0)
         return r;
     share_limit_set(&c->share, limit);
-    share_parent_set(&c->share, cell_share(parent));
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, d->heap, c));
     cell_set_store(c, cell_cap_move(parent, d->store, c));

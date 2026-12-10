@@ -1935,12 +1935,10 @@ static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, NULL);
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
-    if (share_depth(cell_share(c)) >= SYS_SHARE_DEPTH_MAX)
-        return SYS_E_FULL; /* its share would hang past the bound (cell/sys.h) */
     uint32_t limit =
         a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
     uint64_t bytes;
-    return cell_ram_start_room(blocks, NULL, cell_share(c), limit, sv_root_charge(d), &bytes);
+    return cell_ram_start_room(blocks, NULL, NULL, limit, sv_root_charge(d), &bytes);
 }
 
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of
@@ -2733,8 +2731,8 @@ int64_t cell_ram_start_room(
      * share_held), counted there once it is live (sv_cell_state_set). No
      * overflow: the caller's charges are objects' and a blob table's. */
     startup_charge += SV_CELL_RAM;
-    /* What a root's slot holds still, an object at the most (sv/main.c,
-     * slot_share_held), comes onto above's chain with it (root_install),
+    /* What a slot holds still, an object at the most (sv/main.c,
+     * slot_share_held), comes onto above's chain with it (share_parent_set)
      * unless the slot hangs from above already. The chain is asked for
      * all of startup_charge as well, of which what the spawner paid for
      * and hands down only moves down the chain: the heap and the store,

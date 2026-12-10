@@ -1696,13 +1696,12 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     }
     /* Its share of RAM: what the spawn names, for the cell and every cell
      * spawned under it, or its spawner's own limit (cell/sys.h, struct
-     * sys_cell_spawn): init decides what a start that names none gets. It
-     * hangs from its spawner's, within that one's chain's bound (cell/sys.h,
-     * SYS_SHARE_DEPTH_MAX). */
-    a->above = cell_share(parent);
-    if (share_depth(a->above) >= SYS_SHARE_DEPTH_MAX) {
-        return SYS_E_FULL;
-    }
+     * sys_cell_spawn): init decides what a start that names none gets. A
+     * root's share hangs from no other: the machine's room bounds what the
+     * roots hold together, where init's share, a snapshot of the room
+     * counted more strictly, refused before the room did
+     * (docs/measurements/share-nesting.md). */
+    a->above = NULL;
     a->limit = s->ram_share != 0
                  ? (uint32_t)(s->ram_share / SYS_BLOCK_SIZE)
                  : cell_ram_limit(cell_share(parent));
@@ -1776,16 +1775,12 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
  * slot whose share a live cell is still charged to (slot_share_held);
  * nothing reads the limit between start_memory, which was given this
  * spawn's, and the cell's first touch (cell_ram_limit). The share hangs
- * from its spawner's from here on, what cell_prepare charged it with and
- * what the slot held still moving onto that chain, which start_memory
- * checked (sv/cell.c, cell_ram_start_room). Then its blob table, its
- * descendants' key, its heap and store, which move, and what its flags
- * say. */
+ * from no other (root_admit). Then its blob table, its descendants' key,
+ * its heap and store, which move, and what its flags say. */
 static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
     share_limit_set(&c->share, a->limit);
-    share_parent_set(&c->share, cell_share(parent));
     start_adopt_assets(c, d->assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
