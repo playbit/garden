@@ -166,7 +166,7 @@ static void g_sv_note(const struct sys_event* e) {
     }
 }
 
-/* STARTED and ENDED (docs/mailbox.md 6), on a Cell capability this cell
+/* READY and ENDED (docs/mailbox.md 6), on a Cell capability this cell
  * holds: to the coroutine parked in the spawn that made it (g_spawn), as
  * its outcome, then woken. An end in the start is a failed spawn, but for
  * a stop, which is somebody's act and no failed start (lang.md 4,
@@ -187,7 +187,7 @@ static void g_sv_cell(const struct sys_event* e) {
                 G_FAIL("spawn: an ENDED without its record\n");
             }
             memcpy(&end, e->payload, sizeof end);
-            if ((end.flags & SYS_ENDED_STARTED) == 0 && end.code != SYS_EXIT_STOPPED) {
+            if ((end.flags & SYS_ENDED_READY) == 0 && end.code != SYS_EXIT_STOPPED) {
                 co->fired = 1;
                 co->task = end.code;
             }
@@ -218,7 +218,7 @@ static int g_sv_program_reply(const struct sys_event* e) {
     return 0;
 }
 
-/* The STARTED and ENDED events where they stand in the queue, each handed
+/* The READY and ENDED events where they stand in the queue, each handed
  * to its spawn (g_sv_cell) and removed (cell_event_remove), the events
  * around them left in their order. While a spawn waits: from the
  * scheduler between two coroutines' turns, so that a cell whose others
@@ -239,7 +239,7 @@ G_COLD int g_sv_starts(void) {
         if (e == (const struct sys_event*)0) {
             return k < SYS_CQ_ENTRIES;
         }
-        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_sv_cell(e);
             cell_event_remove(k);
         } else if (g_sv_program_reply(e)) {
@@ -280,7 +280,7 @@ G_COLD int g_sv_dispatch(void) {
             }
         } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
             g_sv_note(e);
-        } else if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        } else if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_sv_cell(e);
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
             if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {

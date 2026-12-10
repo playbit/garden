@@ -73,7 +73,7 @@ mapping again.
 | a resource of 4,000 KiB sent to the compositor (`tests/scenebench`) | 20.0 to 23.5 ms, 22.5 | 20.1 to 23.4 ms, 21.2 |
 | the compositor's composites, the mean of 101 | 1,950 to 5,370 µs, 2,357 | 2,302 to 2,707 µs, 2,449 |
 | 1,000 rects composited, the mean | 1,849 to 2,684 µs, 2,239 | 2,188 to 3,055 µs, 2,295 |
-| a leaf's `SPAWN` to its byte at the tree's 10th cell (`tests/cells`) | 1,900 to 3,118 µs, 2,376 | 1,612 to 2,341 µs, 1,975 |
+| a leaf's `CELL_FORK` to its byte at the tree's 10th cell (`tests/cells`) | 1,900 to 3,118 µs, 2,376 | 1,612 to 2,341 µs, 1,975 |
 | the same at its 100th | 2,097 to 8,780 µs, 2,450 | 1,747 to 2,241 µs, 2,110 |
 | a tree of 122 cells ended | 62 to 970 ms, 69 | 48 to 65 ms, 58 |
 | one page-in, the fault alone (`tests/stack`) | 176 to 590 ns, 211 | 167 to 218 ns, 189 |

@@ -4,7 +4,7 @@ The baseline had a 512 MiB pool, a 64 MiB per-slot share and a 512 MiB mapping
 region. The new path gives each object of a block or more a separate host
 mapping limited by its slot's share and available RAM. Cells map blocks in a
 256 GiB region. Large mappings end outside the supervisor lock on `CAP_DROP`,
-`MSG_SEND` or `SPAWN`; an exiting cell destroys its VM first. The host memory
+`MSG_SEND` or `CELL_FORK`; an exiting cell destroys its VM first. The host memory
 is also released outside the lock.
 [Window-block measurements](window-blocks.md) cover the first two commits.
 
@@ -62,7 +62,7 @@ timers.
   to 113 the first time in a boot; `sv`'s lock is held through none of
   it, and no hold by another cell reached 3 ms in the two boots that
   timed every hold. The only holds past that were the first cell's own:
-  its commit of the heap, 11 ms, and its `SPAWN` into the slot of the
+  its commit of the heap, 11 ms, and its `CELL_FORK` into the slot of the
   boot's first ended cell, 18 and 25 ms, the first VM a boot ends
   (docs/measurements/ram-end.md).
 - **A refused send leaves the object where it was**: the memslot made
@@ -194,7 +194,7 @@ rounds, main first. Both columns exclude round five, when load rose from 10 to
 | `COMMIT` of 1 block without `SYNC` | 295 to 398 µs | 301 to 438 µs |
 | `COMMIT` of 32 blocks with `SYNC` | 69.0 to 78.5 ms | 68.4 to 72.5 ms |
 | commits of a page without `SYNC` in 200 ms (`tests/space`), three boots apart from the rounds | 581 to 598 | 576 to 587 |
-| a leaf's `SPAWN` to its byte at the tree's 10th cell (`tests/cells`) | 1,622 to 2,168 µs, 1,722 | 1,686 to 2,004 µs, 1,774 |
+| a leaf's `CELL_FORK` to its byte at the tree's 10th cell (`tests/cells`) | 1,622 to 2,168 µs, 1,722 | 1,686 to 2,004 µs, 1,774 |
 | a tree of 122 cells ended | 49 to 75 ms, 52 | 47 to 51 ms, 48 |
 | the compositor's composites, the mean of 101 (`tests/scenebench`) | 2,060 to 2,468 µs, 2,200 | 2,202 to 2,691 µs, 2,383 |
 | a resource of 4,000 KiB sent to the compositor | 19.6 to 19.9 ms, 19.8 | 19.5 to 23.0 ms, 20.1 |

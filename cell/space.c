@@ -418,6 +418,14 @@ static void extent_close_oldest(void) {
     extent_count--;
 }
 
+bool cell_space_extent_shed(void) {
+    if (extent_count == 0) {
+        return false;
+    }
+    extent_close_oldest();
+    return true;
+}
+
 /* Extent index of run r open and its blocks mapped: 0, or sv's error with
  * nothing of it kept. sv's SYS_E_FULL, no object for the space or no
  * window for its blocks, closes the oldest and asks again, while that

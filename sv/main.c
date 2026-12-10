@@ -20,7 +20,7 @@
  * makes it mount that virtio-fs share at /garden first, it mounts devtmpfs
  * on /dev and opens the store at /dev/vda, and every way out powers the
  * machine off: the result of a run is what was printed. With no binary it
- * boots a root out of the boot space (sv/boot.h), and a HALT with
+ * boots a root out of the boot space (sv/boot.h), and an INSTANCE_HALT with
  * RESTART, or the end of a root's init booted from current, executes sv
  * again with no binary instead of powering off. Run as a normal process it
  * exits with the first non-zero cell exit code, or 0.
@@ -391,7 +391,7 @@ static void sv_holds(uint32_t endpoint) {
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. The root grants through WORDS fit in one
  * queue and CQ. Init takes these before the binary messages are queued. */
-/* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, SYSTEM, CLIPBOARD,
+/* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, INSTANCE, CLIPBOARD,
  * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, SOURCE_ASSETS, FS_PAYLOAD,
  * WORDS and one of FS_PEER and VAULT (give_init). */
 _Static_assert(
@@ -566,9 +566,9 @@ static void give_line(uint32_t flags) {
 
 /* A UDP socket is unbound until its holder's first send and its timer
  * disarmed until the first deadline. No input can race init's handoff.
- * Put the capability beside SYSTEM to keep every boot within 16 messages. */
-static void give_system(uint32_t ep, uint32_t object, int network, int dhcp) {
-    struct sys_boot_message msg = { .kind = SYS_BOOT_SYSTEM };
+ * Put the capability beside INSTANCE to keep every boot within 16 messages. */
+static void give_instance(uint32_t ep, uint32_t object, int network, int dhcp) {
+    struct sys_boot_message msg = { .kind = SYS_BOOT_INSTANCE };
     struct msg_cap          caps[2] = {
         { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE }
     };
@@ -606,7 +606,7 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
 
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
- * then WRITE; the System, READ and WRITE; the ports' Channels that are
+ * then WRITE; the Instance, READ and WRITE; the ports' Channels that are
  * open; with gpu=, or a root's line that names a GPU cell, the GPU ring
  * and its port's Channel; then the words, the
  * line's of a test run or the root's, with the boot space as their
@@ -629,6 +629,9 @@ static void give_init(
     }
     uint32_t objects =
         (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
+    _Static_assert(
+        13 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
+        "objects_room answers for init's objects at once");
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
@@ -644,9 +647,9 @@ static void give_init(
     sv_init_cell = c;
     init_endpoint = b1;
     int64_t display = object_create_display();
-    int64_t sys = object_create_system();
-    if (display < 0 || sys < 0) {
-        sv_die("no room for the Display or the System");
+    int64_t instance = object_create_instance();
+    if (display < 0 || instance < 0) {
+        sv_die("no room for the Display or the Instance");
     }
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -665,7 +668,7 @@ static void give_init(
         };
         sv_send(b1, &pub, public_assets, SYS_RIGHT_READ);
     }
-    give_system(b1, (uint32_t)sys, network, env_value(envp, "dhcp=") != NULL);
+    give_instance(b1, (uint32_t)instance, network, env_value(envp, "dhcp=") != NULL);
     if (clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
         if (clipboard < 0) {
@@ -1226,7 +1229,7 @@ static void cells_report(void) {
 }
 
 /* The slots of the line's binaries under init (boot_first), each kept for
- * the CELL_START that names it: a load or a SPAWN while init wires the line
+ * the CELL_START that names it: a load or a CELL_FORK while init wires the line
  * would otherwise take a slot whose binary init has not started yet. They
  * are below init's. */
 static uint8_t reserved[SV_INIT_SLOT];
@@ -1571,7 +1574,7 @@ static int64_t spawn_name(const struct cell* parent, uint64_t entry, const char*
     uint64_t t = 0;
     if (word != NULL) {
         tail[t++] = '.';
-        while (word[t - 1] != 0) { /* Bound: op_spawn checked its NUL within the word */
+        while (word[t - 1] != 0) { /* Bound: its op checked the NUL within the word */
             tail[t] = word[t - 1];
             t++;
         }
@@ -1786,7 +1789,7 @@ int64_t sv_cell_spawn(
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
-    c->cell_object = (uint32_t)object; /* its STARTED and its end are told there (sv/mailbox.c) */
+    c->cell_object = (uint32_t)object; /* its READY and its end are told there (sv/mailbox.c) */
     slot_run(c);
     return object;
 }
@@ -1940,7 +1943,7 @@ static void init_ended(int64_t code) {
  * the bare form, and what was owed goes with the queue's messages. Init's
  * own end is the run's in the same hold of the lock (init_ended, or the
  * "all cells exited" of sv_cell_stopped when it was the last cell), and a
- * HALT is init's word, so what is owed then is owed to nobody; a cell
+ * INSTANCE_HALT is init's word, so what is owed then is owed to nobody; a cell
  * whose exit is owed neither runs nor waits, so the rules of
  * sv_cell_stopped count it as any cell that ended. exits_report says at
  * the end of a run whether any was owed, and how many init was never told. */
@@ -1975,7 +1978,7 @@ static void exits_owed_check(uint32_t marked) {
 
 /* Among the reports at the end of a run, when an exit was owed in it: how
  * many were, the most at once, and how many of them never reached init's
- * queue: those still owed when the run ended, by a HALT or as any run
+ * queue: those still owed when the run ended, by an INSTANCE_HALT or as any run
  * ends, and those that went with a queue closed for receivers, init's own
  * end included. Of the owed alone: an end after init closed its endpoint
  * is told to nobody (sv_cell_exited) and counted nowhere. A run the
@@ -2007,7 +2010,7 @@ int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
         return SYS_E_INVALID;
     if (object_queue(init_endpoint)->count >= SYS_CHANNEL_DEPTH - 1)
         return SYS_E_BUSY;
-    if (objects_room(cell_share(c)) < 2 || cell_cap_reserve(c, 1) < 0)
+    if (cell_cap_reserve(c, 1) < 0 || !channels_room(cell_share(c)))
         return SYS_E_FULL;
     uint32_t rx, tx;
     object_create_channel(1, c->charged, cell_share(c), &rx, &tx);
@@ -2025,7 +2028,7 @@ int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
 /* c's EXITED into init's boot queue, from what the slot keeps of its cell
  * until the next one starts: 1, or 0 when the queue is full. The fault
  * flag is the code's, as cell/sys.h says and sv_cell_exited checks; the
- * start flag is a cell that never rang STARTED (op_started). */
+ * start flag is a cell that never rang CELL_READY (op_cell_ready). */
 static int exit_tell(const struct cell* c) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -2033,7 +2036,7 @@ static int exit_tell(const struct cell* c) {
     m.cell = c->index;
     m.code = c->exit_code;
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
-            | (c->started ? 0 : SYS_BOOT_EXITED_START);
+            | (c->ready ? 0 : SYS_BOOT_EXITED_START);
     m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
@@ -2633,7 +2636,7 @@ static void boot_bare(
     if (sv_cell_count < 2 || sv_cell(0)->state == CELL_FREE || sv_cell(1)->state == CELL_FREE) {
         return;
     }
-    if (objects_room(NULL) < 2) {
+    if (!channels_room(NULL)) {
         sv_die("no room for the boot channel");
     }
     uint32_t e0;
@@ -2933,7 +2936,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_die(
             "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
-    if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
+    if (vm_init() < 0 || objects_init() < 0 || mailbox_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     if (chunk_make(0) < 0) { /* the line's slots, and the next 56 or more */

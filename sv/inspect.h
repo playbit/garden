@@ -1,4 +1,4 @@
-/* sv/inspect.h: the inspector's records (docs/m6.md 6): what INSPECT writes
+/* sv/inspect.h: the inspector's records (docs/m6.md 6): what INSTANCE_INSPECT writes
  * into the asking cell's buffer about sv's tables. Each writes as many
  * whole records as fit and returns their count, or SYS_E_INVALID when the
  * buffer holds none or the question names no cell's table. Under the lock,

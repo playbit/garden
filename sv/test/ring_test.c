@@ -4,7 +4,7 @@
  *
  * The world is CELLS slots. A run boots cells 0 and 1 from one binary and
  * gives them the root capabilities (boot), again whenever no cell is
- * left; the rest start by CELL_START and SPAWN. A cell's RAM is a mapping
+ * left; the rest start by CELL_START and CELL_FORK. A cell's RAM is a mapping
  * of its first GiB in which only what its task was granted can be read or
  * written, so an access by sv past what cell_in_ram admits is a fault
  * here. The threads are steps taken one at a time, in the order the bytes
@@ -49,7 +49,7 @@
  *
  * After every step: each object's counts of holders, senders, receivers,
  * writers and snapshot holders are those of the capabilities in the
- * tables, in the queues and of sv's own; no object but the System and the
+ * tables, in the queues and of sv's own; no object but the Instance and the
  * Clipboard has two capabilities with WRITE that are not a lender's
  * (CAP_CLONE gives none); every endpoint's list of receivers is whole
  * (endpoint_check) and no record's credit is past the CQ; no object is
@@ -72,7 +72,7 @@
  * What the model leaves out, so no run reaches the code behind it: the
  * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
  * nothing behind it), the ports, UDP and the clipboard, the inspector's
- * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
+ * records, the program catalog (CELL_SPAWN, PROGRAM_ASSETS), init and its
  * EXITED messages, RAM past the first GiB, and every interleaving finer
  * than a step: no thread steps where the core gives the lock up inside
  * an op, around a task's reap and a large mapping's end (A4). A thread
@@ -230,7 +230,7 @@ void sv_init_dead(void) {
     fail("sv_init_dead with no init", 0);
 }
 
-/* HALT ends the run from inside an op: back to run, which ends the world. */
+/* INSTANCE_HALT ends the run from inside an op: back to run, which ends the world. */
 _Noreturn void sv_halt(int again) {
     (void)again;
     longjmp(m.halted, 1);
@@ -745,6 +745,7 @@ void print_hex(int64_t fd, uint64_t v) {
 uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     (void)least;
     (void)use;
+    (void)memory_recount(); /* as room_has does (sv/test/host.c) */
     return host_refused() ? 0 : bytes;
 }
 
@@ -1225,8 +1226,8 @@ static uint64_t input_records(struct cell* c, uint64_t* count) {
 
 enum { OP_UNKNOWN = 255 };
 /* The ops a task picks from, the common ones more often. EXIT, PANIC and
- * HALT end a cell or the run, and are a NOP but for one draw in eight, or
- * for HALT in 64 (make_op). */
+ * INSTANCE_HALT end a cell or the run, and are a NOP but for one draw in eight, or
+ * for INSTANCE_HALT in 64 (make_op). */
 static const uint8_t ops[] = {
     SYS_OP_NOP,
     SYS_OP_WRITE,
@@ -1265,11 +1266,11 @@ static const uint8_t ops[] = {
     SYS_OP_CAP_CLONE,
     SYS_OP_CAP_CLONE,
     SYS_OP_CAP_CLONE,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_STARTED,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_READY,
     SYS_OP_CELL_START,
     SYS_OP_CELL_START,
     SYS_OP_CELL_START,
@@ -1284,7 +1285,7 @@ static const uint8_t ops[] = {
     SYS_OP_DISPLAY_MAP,
     SYS_OP_DISPLAY_PRESENT,
     SYS_OP_INPUT_WRITE,
-    SYS_OP_INSPECT,
+    SYS_OP_INSTANCE_INSPECT,
     SYS_OP_SPACE_CREATE,
     SYS_OP_SPACE_OPEN,
     SYS_OP_SPACE_MAP,
@@ -1294,7 +1295,7 @@ static const uint8_t ops[] = {
     SYS_OP_SPACE_UNMAP,
     SYS_OP_COMMIT,
     SYS_OP_CLIPBOARD_OPEN,
-    SYS_OP_SPAWN_PROG,
+    SYS_OP_CELL_SPAWN,
     SYS_OP_PROGRAM_ASSETS,
     SYS_OP_PROGRAM_RESOLVE,
     SYS_OP_PROGRAM_PUBLISH,
@@ -1302,7 +1303,7 @@ static const uint8_t ops[] = {
     SYS_OP_ASSET_OPEN,
     SYS_OP_EXIT,
     SYS_OP_PANIC,
-    SYS_OP_HALT,
+    SYS_OP_INSTANCE_HALT,
     OP_UNKNOWN,
 };
 
@@ -1321,18 +1322,18 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_NOP:
         case SYS_OP_CLOCK:
         case SYS_OP_WAIT:
-        case SYS_OP_STARTED: break;
+        case SYS_OP_CELL_READY: break;
         case SYS_OP_EXIT:
         case SYS_OP_PANIC:
-        case SYS_OP_HALT:
-            if (b >= (op == SYS_OP_HALT ? 4 : 32)) {
+        case SYS_OP_INSTANCE_HALT:
+            if (b >= (op == SYS_OP_INSTANCE_HALT ? 4 : 32)) {
                 s->op = SYS_OP_NOP;
                 break;
             }
             s->a = op == SYS_OP_EXIT ? next()
                  : op == SYS_OP_PANIC
                      ? out(SYS_FAULT_SIZE)
-                     : handle(c, SYS_OBJ_SYSTEM);
+                     : handle(c, SYS_OBJ_INSTANCE);
             break;
         case SYS_OP_WRITE:
             s->b = b;
@@ -1371,8 +1372,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             break;
         }
         case SYS_OP_MSG_SEND:
-        case SYS_OP_SPAWN:
-            s->a = op == SYS_OP_SPAWN ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
+        case SYS_OP_CELL_FORK:
+            s->a = op == SYS_OP_CELL_FORK ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
             s->c = b < 8 ? SYS_MSG_MAX + 1 : b < 16 ? SYS_MSG_MAX : next();
             s->b = s->c != 0 ? out(s->c) : 0;
             s->d = attachments(c, &s->e);
@@ -1401,17 +1402,17 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->b = b & 127;
             break;
         case SYS_OP_CELL_START:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = start_struct(c);
             s->c = sizeof(struct sys_cell_start);
             break;
         case SYS_OP_CELL_STOP:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = b % (CELLS + 1u);
             s->c = (b & 128) != 0 && s->b < CELLS ? sv_cell(s->b)->incarnation : 0;
             break;
         case SYS_OP_CELL_PAUSE:
-            s->a = handle(c, (b & 1) != 0 ? SYS_OBJ_SYSTEM : SYS_OBJ_CELL);
+            s->a = handle(c, (b & 1) != 0 ? SYS_OBJ_INSTANCE : SYS_OBJ_CELL);
             s->b = (b & 1) != 0 ? (b >> 1) % (CELLS + 1u) : 0;
             s->c = (b & 64) != 0 ? SYS_PAUSE : SYS_RESUME;
             break;
@@ -1443,27 +1444,27 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             if (b >= 224) /* the most records and one more, of whatever follows the four */
                 s->c = SYS_INPUT_WRITE_MAX + (b & 1u);
             break;
-        case SYS_OP_INSPECT:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+        case SYS_OP_INSTANCE_INSPECT:
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->c = 64 + (uint64_t)b * 4;
             s->b = out(s->c);
             s->d = 1 + next() % 4u;
             s->e = next() % 4u;
             break;
-        case SYS_OP_SPAWN_PROG:
+        case SYS_OP_CELL_SPAWN:
             s->a = out(sizeof(struct sys_program_key));
             s->d = handle(c, SYS_OBJ_CHANNEL);
             s->e = (b & 1) != 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
             break;
         case SYS_OP_PROGRAM_ASSETS:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = b % 2u;
             s->c = (b & 2) != 0 ? handle(c, SYS_OBJ_MEMORY) : 0;
             s->d = (b & 2) != 0 ? 0 : out(sizeof(uint64_t));
             break;
         case SYS_OP_PROGRAM_RESOLVE: s->a = out(sizeof(struct sys_program_key)); break;
         case SYS_OP_PROGRAM_PUBLISH:
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = handle(c, SYS_OBJ_MEMORY);
             s->c = SYS_PAGE_SIZE;
             s->d = out(sizeof(struct sys_program_identity));
@@ -1472,7 +1473,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             uint64_t spaces[2]; /* one statement each: the stream is read in this order */
             spaces[0] = handle(c, SYS_OBJ_SPACE);
             spaces[1] = handle(c, SYS_OBJ_SPACE);
-            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = handle(c, SYS_OBJ_MEMORY);
             s->c = put(c, spaces, sizeof spaces);
             s->d = b % 3u;
@@ -1669,10 +1670,13 @@ struct counts {
     uint32_t holds, senders, receivers, writers, snapshots;
     uint32_t active; /* with WRITE, in a slot that is not a lender's or in a message */
 };
-static struct counts want[SYS_OBJECTS_MAX];
+/* More entries than the model's cells make: each slot's share of the
+ * objects, and sv's own. */
+enum { OBJECTS = 4096 };
+static struct counts want[OBJECTS];
 
 static void count(uint32_t id, uint32_t rights, bool dormant) {
-    CHECK(id < SYS_OBJECTS_MAX && m.objects[id].kind != 0 && rights != 0);
+    CHECK(id < objects_made() && m.objects[id].kind != 0 && rights != 0);
     uint32_t       kind = m.objects[id].kind;
     struct counts* n = &want[id];
     n->holds++;
@@ -1717,7 +1721,10 @@ static void audit(void) {
         }
     }
     uint32_t alive = 0;
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+    uint32_t free = objects_free();
+    uint32_t made = objects_made();
+    CHECK(made <= OBJECTS);
+    for (uint32_t id = 0; id < made; id++) {
         if (m.objects[id].kind == 0)
             continue;
         alive++;
@@ -1749,7 +1756,7 @@ static void audit(void) {
         }
     }
     uint32_t lent = 0; /* a blob table's bound objects: its payer's, or lent while written */
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+    for (uint32_t id = 0; id < made; id++) {
         uint32_t payer;
         uint32_t bound = m.objects[id].kind != 0 ? object_bound_count(id, &payer) : 0;
         if (bound != 0 && payer == OBJECT_OWNER_SV)
@@ -1767,7 +1774,7 @@ static void audit(void) {
         if (live(c))
             CHECK(c->pending == pending[i] + c->note_count && c->pending <= SYS_SENDS_PENDING_MAX);
     }
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) { /* sv's holds of what a blob table binds */
+    for (uint32_t id = 0; id < made; id++) { /* sv's holds of what a blob table binds */
         if (m.objects[id].kind != SYS_OBJ_MEMORY || m.objects[id].bound == 0)
             continue;
         for (uint32_t j = 0; j < SYS_ASSET_OBJECTS_MAX; j++) {
@@ -1777,8 +1784,8 @@ static void audit(void) {
             count((uint32_t)bound, SYS_RIGHT_READ, false);
         }
     }
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - alive);
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+    CHECK(free == made - alive);
+    for (uint32_t id = 0; id < made; id++) {
         const struct object* o = &m.objects[id];
         const struct counts* n = &want[id];
         if (o->kind == 0) {
@@ -1790,7 +1797,7 @@ static void audit(void) {
         if (o->kind == SYS_OBJ_CHANNEL)
             CHECK(o->senders == n->senders && o->receivers == n->receivers);
         CHECK(o->holds != 0 || (o->kind == SYS_OBJ_CHANNEL && m.objects[o->peer].holds != 0));
-        CHECK(n->active <= 1 || o->kind == SYS_OBJ_SYSTEM || o->kind == SYS_OBJ_CLIPBOARD);
+        CHECK(n->active <= 1 || o->kind == SYS_OBJ_INSTANCE || o->kind == SYS_OBJ_CLIPBOARD);
     }
 }
 
@@ -1845,7 +1852,7 @@ static struct cell* boot_cell(uint32_t i) {
 }
 
 /* Cells 0 and 1, as a boot makes them, with the root capabilities: a
- * Channel between them, the System each, and for cell 0 the devices, the
+ * Channel between them, the Instance each, and for cell 0 the devices, the
  * spaces a start gives away and a Memory object for a binary. A byte
  * says how: one boot in four fills most of cell 0's first step, so that
  * its table grows, and one in two leaves the Display out, whose holder
@@ -1857,12 +1864,12 @@ static void boot(void) {
     struct cell* root = boot_cell(0);
     struct cell* peer = boot_cell(1);
     m.booting = false;
-    uint32_t e0, e1, system = made(object_create_system());
+    uint32_t e0, e1, instance = made(object_create_instance());
     object_create_channel(4, 0, &root->share, &e0, &e1);
     cell_set_boot_cap(root, give(root, e0, both), false);
     cell_set_boot_cap(peer, give(peer, e1, both), false);
-    give(root, system, all);
-    give(peer, system, all);
+    give(root, instance, all);
+    give(peer, instance, all);
     uint8_t how = next();
     if ((how & 4) != 0)
         give(root, made(object_create_display()), all);
@@ -1883,10 +1890,16 @@ static void boot(void) {
     cell_wake(peer);
 }
 
+static uint32_t made_first; /* the object table's entries before the first world */
+
 static void world_make(void) {
     static bool once;
     if (!once) {
-        CHECK(cap_tables_init() == 0 && objects_init() == 0);
+        CHECK(cap_tables_init() == 0 && objects_init() == 0 && mailbox_init() == 0);
+        /* The object table's first step, as sv's boot makes it for its own
+         * objects: what a world's end trims the table back to. */
+        CHECK(objects_room(NULL) != 0);
+        made_first = objects_made();
         cell_host_isa(UINT64_MAX);
         cell_ram_check();
         cell_ram_share = SHARE_BLOCKS;
@@ -1923,7 +1936,7 @@ static void world_end(void) {
     host_refuse = 0;
     m.writes = 0;
     m.thread = NO_THREAD;
-    m.entering = false; /* a HALT may have come in a turn that went on to a task */
+    m.entering = false; /* an INSTANCE_HALT may have come in a turn that went on to a task */
     memset(m.task, 0, sizeof m.task);
     for (uint32_t i = 0; i < CELLS; i++)
         (void)sv_cell_stop(i);
@@ -1939,7 +1952,11 @@ static void world_end(void) {
     (void)object_release(m.binary, SYS_RIGHT_READ);
     CHECK(object_unheld(m.binary));
     object_free(m.binary, NULL);
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX && memory_owed() == 0 && m.promised == 0);
+    CHECK(objects_free() == objects_made() && memory_owed() == 0 && m.promised == 0);
+    /* What the table kept for the next object goes back where the room is
+     * short (sv/room.c, room_has): after that count the next world finds
+     * the table this one found, and asks the room where this one did. */
+    CHECK(memory_recount() == 0 && objects_made() == made_first);
     for (uint32_t i = 0; i < CELLS; i++) {
         struct cell*        c = sv_cell(i);
         const struct share* s = &c->share;
@@ -2851,7 +2868,7 @@ static void reply_after_completion(void) {
     }
 }
 
-/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the System
+/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the Instance
  * binds a Space to a Memory it is writing and holds alone, once and then
  * after what it bound, to SYS_ASSET_OBJECTS_MAX and no further, and to no
  * frozen or shared one, nor past the room sv lends for tables no share
@@ -2862,8 +2879,8 @@ static void reply_after_completion(void) {
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
-    uint64_t     system = handle(a, SYS_OBJ_SYSTEM);
-    CHECK(cap_lookup(&a->caps, system, SYS_OBJ_SYSTEM) != NULL);
+    uint64_t     instance = handle(a, SYS_OBJ_INSTANCE);
+    CHECK(cap_lookup(&a->caps, instance, SYS_OBJ_INSTANCE) != NULL);
     uint32_t table = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
     uint32_t space = made(object_create_space(m.spaces++));
     uint64_t ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
@@ -2873,7 +2890,7 @@ static void blob_table_bound(void) {
     for (uint32_t i = 0; i < SYS_ASSET_OBJECTS_MAX; i++) {
         handles[i] = named;
     }
-    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = system, .b = ours, .d = 2 };
+    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = instance, .b = ours, .d = 2 };
     bind.c = put(a, handles, sizeof handles);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
     bind.d = SYS_ASSET_OBJECTS_MAX - 2;

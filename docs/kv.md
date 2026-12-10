@@ -403,7 +403,7 @@ flowchart LR
   table id hashes its word and its parent's key, the supplied key for
   a direct start or the parent's table id for a named parent. These
   ids allow the replicator to pair tables across Gardens. Init requests
-  a scan when a named cell ends. [Spawn and the Cell object](mailbox.md#6-spawn-and-the-cell-object)
+  a scan when a named cell ends. [Spawn and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object)
 - **One writer.** A binary can declare `SYS_BINARY_ONE_WRITER` or WRITE
   on main's default namespace. Its unnamed workers receive the store
   with READ alone. On a direct start the supplied store object counts

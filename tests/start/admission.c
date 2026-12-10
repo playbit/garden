@@ -27,9 +27,9 @@ static void queued_store(int64_t store) {
     cell_assert(sender > 0);
     cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, receiver, 0, 0, 0, 0, 0) == 0);
     cell_assert(cell_msg_send(sender, NULL, 0, &store, 1, 0) == 0);
-    ended(cell_spawn(1, NULL, 0, NULL, 0));
+    ended(cell_fork(1, NULL, 0, NULL, 0));
     cell_assert(cell_cap_drop(receiver) == 0);
-    cell_assert(cell_spawn(1, NULL, 0, NULL, 0) == SYS_E_INVALID);
+    cell_assert(cell_fork(1, NULL, 0, NULL, 0) == SYS_E_INVALID);
     static const char ok[] = "start: queued NEW store admitted until last close\n";
     cell_write(ok, sizeof ok - 1);
 }
@@ -42,8 +42,8 @@ static void named(int64_t expected) {
         cell_assert(end > 0);
         struct sys_attachment cap = { .handle = (uint64_t)end, .rights = SYS_RIGHT_SAME };
         int64_t               child =
-            program ? hcall(SYS_OP_SPAWN_PROG, (uintptr_t)&target.key, 0, 0, end, SYS_RIGHT_SEND, 0)
-                    : cell_spawn_attached(1, NULL, 0, &cap, 1, target.word);
+            program ? hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, end, SYS_RIGHT_SEND, 0)
+                    : cell_fork_attached(1, NULL, 0, &cap, 1, target.word);
         if (expected == 0) {
             ended(child);
         } else {

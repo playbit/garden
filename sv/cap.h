@@ -1,7 +1,8 @@
 /* sv/cap.h: objects and capability tables. docs/m1.md 2.1, docs/mailbox.md.
  *
- * The object table is fixed, allocated at startup; a cell's capability
- * table grows as its cell takes capabilities (struct cap_table). An
+ * The object table grows as objects are made (sv/cap.c, "The objects"),
+ * and a cell's capability table as its cell takes capabilities (struct
+ * cap_table). An
  * object lives while a capability names it: in a cell's table, inside a
  * queued message, or one sv keeps for itself. When the last one is
  * destroyed the object is freed: its entry, and a Memory object's units of
@@ -132,7 +133,7 @@ static inline uint64_t share_held(const struct share* share) {
 #define OBJECT_NO_HOLDER UINT32_MAX
 
 struct object {
-    uint32_t kind;  /* SYS_OBJ_*; 0: the entry is free */
+    uint32_t kind;  /* SYS_OBJ_*; 0: the entry is free, and but for peer and queue_made zero */
     uint32_t holds; /* the capabilities naming it: in every table, in transit inside
                        messages, and sv's own; at zero the object is freed */
     uint32_t owner; /* the slot charged for it, or OBJECT_OWNER_SV */
@@ -180,17 +181,21 @@ struct object {
     uint32_t cell;
     uint64_t incarnation;
     /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
+     * SYS_EVENT_READY and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
      * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
      * while it is in transit, and its handle there, which the events name;
-     * whether the cell rang STARTED, whether it has ended, and its code;
+     * whether the cell rang CELL_READY, whether it has ended, and its code;
      * and whether an event waits for the holder, which goes with the
      * capability to its next table. */
     uint32_t holder;
     uint64_t holder_handle;
-    bool     started;
+    bool     ready;
     bool     ended;
     bool     tell;
+    /* Whatever the kind, and of a free entry too: the queue at this index
+     * is made, its pages the host's, an endpoint's or kept for the next
+     * (sv/cap.c, queue_open). In the padding, as writers is. */
+    bool queue_made;
     /* Memory and Space: the capabilities with WRITE on the object, in every table and in
      * transit inside messages, as holds counts them. A frozen Memory mapping
      * requires zero writers. A start of a program
@@ -368,9 +373,17 @@ int64_t cap_handle(const struct cap_table* t, const struct cap* c);
  * (cell/sys.h, SYS_HANDLE). */
 void cap_drop(struct cap_table* t, struct cap* c);
 
-/* Maps the pool of the small Memory objects. -1 after printing why, if
- * the host refuses. */
+/* Maps the pool of the small Memory objects, and reserves the object
+ * table and its queues, with no entry made. -1 after printing why, if the
+ * host refuses. */
 int64_t objects_init(void);
+/* A table by object index, row bytes an index, for a file that keeps one:
+ * sv's address space for every index there is. A step of the object table
+ * asks the machine's room for its rows of every such table with its
+ * entries and writes them zero, so the host backs the rows of every entry
+ * made and none past them. After objects_init and before the first
+ * object; NULL after printing why, if the host refuses. */
+void* objects_side_table(uint64_t row);
 /* Every maker below takes the slot to charge, owner, and its share, or
  * OBJECT_OWNER_SV and NULL for an object of sv's own; a new object has no
  * holder yet (object_hold).
@@ -383,7 +396,7 @@ int64_t objects_init(void);
  * entry, the share no room for what the object takes, the machine no
  * memory for it (sv/room.h), the pool no run of units for a small one, or
  * the host no mapping for a large one. */
-/* Private, frozen startup Memory changes owner only on System admission.
+/* Private, frozen startup Memory changes owner only on Instance admission.
  * Ordinary capability moves and same-image spawns retain the owner's charge. */
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
@@ -406,12 +419,31 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
  * room_has, when the sum alone would say no. */
 uint64_t memory_owed(void);
 uint64_t memory_recount(void);
-/* How many objects the owner may still make: the table's free entries,
- * and no more than its share has left. */
+/* The free entries objects_room keeps made while the machine has room for
+ * a step, the most it answers, and what a trim of the table keeps free
+ * (sv/cap.c, table_trim): more than a caller asks about at once, of which
+ * init's objects at boot are the most (sv/main.c, give_init). */
+#define OBJECTS_AHEAD 64
+/* How many objects the owner may make now: the table's free entries,
+ * after a step more where few are free and the machine has room for one
+ * (sv/room.h), no more than OBJECTS_AHEAD and no more than its share has
+ * left. Fewer than asked for is SYS_E_FULL to the caller's cell. The
+ * answer holds until the objects are made, whatever the room is asked in
+ * between. */
 uint32_t objects_room(const struct share* share);
+/* The entries the table has now, in use or free: every index below it is
+ * an entry, for a walk of the table. And those of them that are free. */
+uint32_t objects_made(void);
+uint32_t objects_free(void);
+/* Whether the owner may make a Channel now: objects_room for its two
+ * endpoints, and the machine's room for the queues that the entries they
+ * take have not kept. Asked right before object_create_channel, with no
+ * object made in between. */
+int channels_room(const struct share* share);
 /* Two Channel endpoint objects, each the other's peer, with empty queues
  * and the depth (0..SYS_CHANNEL_DEPTH, checked by the caller); the caller
- * checked objects_room() >= 2. */
+ * checked channels_room(), or at boot, where the machine has the room,
+ * objects_room() >= 2. */
 void object_create_channel(
     uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1);
 /* The one object for a space (a store index), shared by every capability
@@ -439,10 +471,10 @@ void    cap_uncharge(struct share* share, struct cap* k);
 int64_t share_pay(struct share* share, uint32_t n);
 void    share_repay(struct share* share, uint32_t n);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
- * the System (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
+ * the Instance (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);
 int64_t object_create_input(void);
-int64_t object_create_system(void);
+int64_t object_create_instance(void);
 int64_t object_create_clipboard(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
 int64_t object_create_cell(
@@ -541,7 +573,7 @@ void endpoint_check(uint32_t object);
  * those the tables hold, which the endpoints' own lists of receivers say
  * with no walk of the cells, and, from there, the ones inside the queues
  * of the reached, each once; the rest that count a receiver and are not
- * discarded yet are written at out, room for SYS_OBJECTS_MAX, and counted.
+ * discarded yet are written at out, room for every object, and counted.
  * sv holds no RECV, so it reaches none. */
 uint32_t reach_unreached(uint32_t* out);
 /* Whether the entry at index, any index of the table, is an endpoint that

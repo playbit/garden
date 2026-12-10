@@ -63,7 +63,7 @@ that is not in the tree.
 | mincore(2) of the same block, and the sum | 123 to 241 |
 | pagemap for `sv`'s static data, 95 MiB | 60,792 |
 | `room_has` as a start asks it, the answer yes, no object in the Memory pool | 654 to 749 |
-| what a start adds to that for the heap (`space_boot_fresh`) when a unit holds each of its blocks, as at a SPAWN | 49 to 75 |
+| what a start adds to that for the heap (`space_boot_fresh`) when a unit holds each of its blocks, as at a CELL_FORK | 49 to 75 |
 | the same for each block of the heap that no unit holds: one more pagemap question, by the row above and not timed | about 1,200 |
 | `sv`'s own mappings counted again, which a `room_has` does before it says no | 60,041 to 65,875 |
 | a `room_has` that says no, in a run | 63,416 to 72,500 |
@@ -216,7 +216,7 @@ Three boots a side, turn and turn about. Each number is a boot's.
 | `apps/hello`, exits | 1,001,035 | 1,001,035 |
 | `apps/ping` with `apps/pong`, standing, ns per round trip | 104,504 / 119,576 / 109,367 | 103,846 / 108,321 / 109,922 |
 | the same, batched | 57,595 / 60,854 / 58,260 | 57,724 / 58,332 / 58,365 |
-| `apps/spawn`, a SPAWN to the child's first doorbell, us, two a boot | 3,640, 3,446 / 3,554, 3,486 / 3,710, 3,583 | 5,015, 3,498 / 4,699, 4,575 / 3,623, 3,661 |
+| `apps/spawn`, a CELL_FORK to the child's first doorbell, us, two a boot | 3,640, 3,446 / 3,554, 3,486 / 3,710, 3,583 | 5,015, 3,498 / 4,699, 4,575 / 3,623, 3,661 |
 | `apps/churn`, a Memory object of 1 MiB made and dropped, ns | 65,855 / 65,369 / 68,940 | 65,886 / 71,791 / 66,501 |
 | `apps/churn`, a Channel made and dropped, ns | 88,101 / 87,582 / 91,757 | 88,727 / 97,617 / 88,646 |
 | `apps/churn`, the run with its 170 cells started and ended, ms | 2,157 / 2,153 / 2,209 | 2,111 / 2,380 / 2,146 |

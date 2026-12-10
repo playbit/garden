@@ -21,11 +21,11 @@ static void put_str(const char* s) {
 
 /* The oldest unread event that is not a COMMITTED: the rounds commit
  * without SYNC, and each flush that makes one durable says so; nor the
- * STARTED or ENDED of the cell it spawns, on its Cell handle. */
+ * READY or ENDED of the cell it spawns, on its Cell handle. */
 static const struct sys_event* event(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_STARTED
+        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_READY
             && e->kind != SYS_EVENT_ENDED)
         {
             return e;
@@ -98,7 +98,7 @@ static int round_after(void) {
         SAY("tidy: FAILED: a Channel to the cell for its second round\n");
         return 0;
     }
-    int64_t cell = cell_spawn(1, NULL, 0, &send, 1);
+    int64_t cell = cell_fork(1, NULL, 0, &send, 1);
     if (cell <= 0) {
         SAY("tidy: FAILED: the spawn of the cell for its second round\n");
         return 0;

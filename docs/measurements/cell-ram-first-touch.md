@@ -77,12 +77,12 @@ the cell ended. Measured on 2026-11-15, on the tree d649c62 committed:
 c5dd3ec with the fixes of the PR's second review, none of them on this
 path, built before they were committed. A cell, not in the
 tree, spawns a child that stores into 100 blocks past its start's and
-exits, then times the `SPAWN` of a child that does nothing into the
+exits, then times the `CELL_FORK` of a child that does nothing into the
 slot it left, then that of another into the slot that one left, each to
 the op's return. 12 rounds a boot, three boots, slot 1 every time, on
 huge pages; the load average was 4.7 to 5.8. A range is over boots.
 
-| a `SPAWN` into a slot whose last cell held | min | median | max |
+| a `CELL_FORK` into a slot whose last cell held | min | median | max |
 |---|---|---|---|
 | 102 memslots: 100 blocks, the start's and the boot state's | 271 to 287 µs | 313 to 347 µs | 0.42 to 0.92 ms |
 | 2 memslots | 220 to 266 µs | 261 to 284 µs | 287 to 349 µs |

@@ -12,7 +12,7 @@ free, each step charged to its slot's share (sv/cap.h, `struct
 cap_table`; sv/cell.c, `cell_cap_grow`). `cap_alloc` pops a free list;
 a delivery walks the cell's records in use, one an endpoint it takes
 from, a list of the cell's, and no longer its table; whether a cell
-holds the Display, the Input or the System is a count of its own, kept
+holds the Display, the Input or the Instance is a count of its own, kept
 as its slots enter and leave, and no walk of its table.
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
@@ -190,14 +190,14 @@ in proportion for less, a cell's own work, done once, under its own
 share.
 
 The table is walked no more where `sv` asks of another cell: whether it
-holds the Display, the Input or the System is its count, and the
+holds the Display, the Input or the Instance is its count, and the
 replicator's look at whether another holds a space compares the space's
-count of capabilities with its own. A page of INSPECT CELLS, the walk of
-every cell's table for the System before, took 64 to 108 µs beside
+count of capabilities with its own. A page of INSTANCE_INSPECT CELLS, the walk of
+every cell's table for the Instance before, took 64 to 108 µs beside
 eight cells of 65,000 capabilities each, through `garden cells`: what
 the review timed beside 24 small tables, 0.1 to 0.2 ms, where it timed
 5 to 23 ms beside 24 full ones, for a page's cost is now its records'
-and no table's. A page of INSPECT CAPS still
+and no table's. A page of INSTANCE_INSPECT CAPS still
 walks the slots of the table it lists, free ones too, from where it
 starts until its buffer is full.
 

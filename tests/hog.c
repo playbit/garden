@@ -47,7 +47,9 @@ static int64_t  held[SYS_OBJECTS_SHARE];
 static uint64_t held_count;
 
 /* Objects of size until sv refuses or the handles are spent: how many,
- * each handle kept, and the refusal at *refusal. */
+ * each handle kept, and the refusal at *refusal. The 64 KiB ones have 64
+ * handles: what the 4 MiB ones leave of a share is under 4 MiB, 63 of
+ * them at the most, whatever the share's size is at this boot. */
 static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
     uint64_t n = 0;
     *refusal = 0;
@@ -68,7 +70,7 @@ static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
 static int take_all(uint64_t* pieces, uint64_t* crumbs) {
     int64_t r;
     *pieces = take(PIECE, SYS_OBJECTS_SHARE / 2, &r);
-    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_OBJECTS_SHARE / 4, &r) : 0;
+    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_OBJECTS_SHARE / 2, &r) : 0;
     put_str("hog: ");
     put_u64(*pieces);
     put_str(" objects of 4 MiB and ");
@@ -93,7 +95,7 @@ static void spawned(void) {
     int64_t  r;
     uint64_t kib = take(PIECE, SYS_OBJECTS_SHARE / 2, &r) * (PIECE / 1024);
     if (r == SYS_E_FULL) {
-        kib += take(CRUMB, SYS_OBJECTS_SHARE / 4, &r) * (CRUMB / 1024);
+        kib += take(CRUMB, SYS_OBJECTS_SHARE / 2, &r) * (CRUMB / 1024);
     }
     if (r != SYS_E_FULL || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0) {
         put_str("hog: a spawned cell that was not refused, or could not say so\n");
@@ -103,11 +105,11 @@ static void spawned(void) {
     cell_exit(1); /* nothing can wake it: it holds the only SEND end */
 }
 
-/* The next event that is not the STARTED or ENDED of a cell this one
+/* The next event that is not the READY or ENDED of a cell this one
  * spawned, which come on its Cell handle and are let go. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -126,7 +128,7 @@ static int spawn_one(uint64_t entry, int64_t* cell, int64_t* recv, uint64_t* kib
     if (*recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)*recv, 2, 0, 0, 0, 0) != 2) {
         return 0;
     }
-    *cell = cell_spawn(entry, NULL, 0, &send, 1);
+    *cell = cell_fork(entry, NULL, 0, &send, 1);
     if (*cell <= 0) {
         return 0;
     }
