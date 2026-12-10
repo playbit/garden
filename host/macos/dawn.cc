@@ -632,14 +632,16 @@ void pass(Writer* w) {
 // The surface's picture, which is whole, into r, which shows w, on the
 // queue of r's stream, which is then told (garden_gpu_presented). It
 // begins after the copy in, or after the copy out of that picture before
-// this one.
+// this one. A picture counts as passed once, however many textures have
+// it.
 bool pass_to(Writer* w, Reader* r) {
     if (!begin(&r->hold, r->device, w->shown ? w->read : w->after, true)) {
         return false;
     }
     copy(r->device, r->queue, r->hold.texture, r->own, r->width, r->height);
-    if (end(&r->hold, &w->read)) {
+    if (end(&r->hold, &w->read) && !w->shown) {
         w->shown = true;
+        w->passes++;
     }
     gPresented |= 1u << (r->stream - 1);
     return true;
@@ -653,7 +655,6 @@ bool pass_out(Writer* w) {
             passed = true;
         }
     }
-    w->passes += passed ? 1 : 0;
     return passed;
 }
 
@@ -689,8 +690,8 @@ void attach(Writer* w, Reader* r) {
         return;
     }
     r->writer = static_cast<int>(w - gWriters);
-    if (w->initialized && !w->busy && pass_to(w, r)) {
-        w->passes++;
+    if (w->initialized && !w->busy) {
+        (void)pass_to(w, r);
     }
 }
 

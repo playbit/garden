@@ -967,9 +967,9 @@ The program makes the texture with its stream's device
 texture, whatever the size of either), renders into it and says when a
 picture is drawn (`std.wgpu.shared.present`). The compositor draws a
 frame with each picture as it comes: the program describes nothing
-again and neither waits for the other. A description names four such
-textures at most, 64 MiB of them at 8 bytes a pixel, and one canvas
-shows a texture. For another size the program makes another texture,
+again and neither waits for the other. A description has four such
+canvases at most, 64 MiB of them at 8 bytes a pixel: two that show one
+texture are two. For another size the program makes another texture,
 names it and lets the old one go. A texture let go stays on screen as
 its last picture until the description names another. The pixels are
 premultiplied, in linear extended Display P3 (docs/m7.md 6, "Shared

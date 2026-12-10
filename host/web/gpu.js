@@ -795,7 +795,7 @@ export class GpuHost {
 				toneMapping: { mode: "extended" },
 				usage: U.RENDER_ATTACHMENT | U.COPY_DST,
 			});
-			half = { reads: false, stream, ...share.texture, width: share.width, height: share.height, device, own: made.obj, canvas, context, presented: false, presents: 0, passes: 0 };
+			half = { reads: false, stream, ...share.texture, width: share.width, height: share.height, device, own: made.obj, canvas, context, presented: false, passed: false, presents: 0, passes: 0 };
 			this.#writers.push(half);
 			for (const r of this.#readers) {
 				if (r.from === stream && r.fromTexture.id === half.id && r.fromTexture.gen === half.gen) {
@@ -837,6 +837,7 @@ export class GpuHost {
 		for (const w of this.#writers) {
 			if (w.stream === stream && w.id === id) {
 				w.presented = true;
+				w.passed = false;
 				w.presents++;
 				this.#pass(
 					w,
@@ -848,7 +849,8 @@ export class GpuHost {
 
 	// w's picture into the textures that show it, of which readers are
 	// some: one copy into the canvas, which each then takes in the same
-	// turn, and each one's stream is told.
+	// turn, and each one's stream is told. A picture counts as passed
+	// once, however many textures have it.
 	#pass(w, readers) {
 		if (readers.length === 0) {
 			return;
@@ -866,7 +868,8 @@ export class GpuHost {
 		} catch (e) {
 			this.#log(`gpu: stream ${w.stream}'s shared texture ${w.id}: its picture was not passed: ${e?.message ?? e}`);
 		}
-		if (told.size !== 0) {
+		if (told.size !== 0 && !w.passed) {
+			w.passed = true;
 			w.passes++;
 		}
 		for (const stream of told) {

@@ -2535,7 +2535,9 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- a cell has one picture, and the box may be shown again before it has
 -- gone. So does a menu's surface under it: the scene counts a surface
 -- until it is deleted, and the kit knows of none it has no node for
--- (heldmenus). What is under such a surface goes with it, a menu's menu
+-- (heldmenus). So does a canvas that shows a texture, one of the
+-- scene's four until it is deleted (deleting). What is under such a
+-- surface goes with it, a menu's menu
 -- and a cell's picture in a menu too, and has no delete of its own,
 -- which the scene would refuse. No node that stays is under one that
 -- goes when a node goes here: the puts moved it, and a sweep that
@@ -2561,9 +2563,10 @@ type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
 
 -- What pass of a sweep writes for node id, whose record is made ready
 -- for it here: pass -1 the put under the root of a node that stays
--- under one that goes (lifted); pass 0 the delete of a cell's picture
--- or a surface under a node that goes out by a motion; pass 1 the
--- delete of a node that goes, or its put where it goes out to.
+-- under one that goes (lifted); pass 0 the delete of a cell's picture,
+-- a surface or a canvas that shows a texture under a node that goes out
+-- by a motion; pass 1 the delete of a node that goes, or its put where
+-- it goes out to.
 -- A lifted node is put as it was last sent, and an image's box
 -- (std.ui.image) named the image it showed then, which the
 -- program may have let go since: a record that names one let go is

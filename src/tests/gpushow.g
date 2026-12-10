@@ -1,27 +1,27 @@
 -- tests.gpushow: a program shows, with a texture of its own device, the
--- texture that a stream it vouched for draws, and reads what it shows
--- (cell/gpu.h, GPU_NOTE_MINT, GPU_SHARE and GPU_PRESENT;
--- std.wgpu.shared), as a client init names, beside the gpu cell alone:
+-- texture a stream it vouched for draws, and reads what it shows
+-- (cell/gpu.h, GPU_NOTE_MINT, GPU_SHARE, GPU_PRESENT; std.wgpu.shared),
+-- as a client init names, beside the gpu cell alone:
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/gpushow.g.bin
 --
--- A painter of the program's own draws on a stream vouched for under
--- the name 7: pictures of half floats, no two of a row and no two rows
--- the same, some past 1, some below 0, some pixels at half their alpha.
--- The program's texture has each byte for byte, one presented before
--- the texture was made and those after, and so has a second texture
--- that names the same one.
+-- A painter of the program's draws on a stream vouched for under the
+-- name 7: pictures of half floats, some past 1, some below 0, some at
+-- half alpha. The program's texture has each byte for byte, one
+-- presented before it was made and those after, and so has a second.
 --
--- Then that stream ends, and the next one vouched for, under the name
--- 9, is made in its place with its number and its texture's handle.
--- The textures that showed the first keep its last picture, one that
--- names 7 from then on shows nothing, one that names 9 has the new
--- stream's pictures, and so has another after that one is let go.
+-- Then the gpu cell ends that stream for a frame that is none, and its
+-- client goes. The next one vouched for, under the name 9, is made in
+-- its place with its number and its texture's handle. The textures
+-- that showed the first keep its last picture, one that names 7 once
+-- the stream is over and one once its client is gone show nothing, and
+-- one that names 9 has the new stream's pictures, as has another after
+-- that one is let go.
 --
--- The program and its painters are one cell, and std.wgpu has one
--- batch a program: each sends what it holds before the other runs, and
--- no object is released but the texture the test lets go, since an id
--- released is the next one made under on whichever stream.
--- run: gpushow: a texture showed 16384 bytes as a stream vouched for drew them, for a picture presented before it was made and two after, and a second that names the same one had them too; the next stream vouched for had the first one's number and handle, and the first two textures kept the last picture, one that names the first showed nothing, and one that names the second had its pictures
+-- The program and its painters are one cell with one std.wgpu batch:
+-- each sends what it holds before the other runs, and nothing is
+-- released but the texture the test lets go, since an id released is
+-- the next one made under on whichever stream.
+-- run: gpushow: a texture showed 16384 bytes as a stream vouched for drew them, a picture presented before it was made and two after, and so did a second; the next stream vouched for had the first's number and handle: the two kept the last picture, textures that name the first showed nothing, and one that names the second had its pictures
 const W int = 64
 
 const H int = 32
@@ -148,6 +148,10 @@ fn check g ref std.wgpu.Gpu = {
   let _ = ask g (ref one) 3
   shows g (ref e) a 3
   shows g (ref e) b 3
+  assert (ask g (ref one) (0 - 1)).what == OVER
+  stays g (ref e) a 3
+  let x = shared.show g device 7 first.id first.gen (u32 W) (u32 H)
+  stays g (ref e) x 0
   assert (ask g (ref one) 0).what == OVER
   stays g (ref e) a 3
   let reply2, answer2 = channel wgpu.Grant 1
@@ -157,14 +161,12 @@ fn check g ref std.wgpu.Gpu = {
   let _ = spawn coro painter (try recv answer2) todo2 done2
   var two = Brush { asks2, found2 }
   let second = ask g (ref two) 4
-  if second.what != DONE || second.stream != first.stream || second.id != first.id || second.gen != first.gen then {
-    print "gpushow: FAILED: stream " first.stream " with the texture " first.id " at " first.gen ", then stream " second.stream " with " second.id " at " second.gen ": not one place used again, so nothing is said of that\n"
-    panic "gpushow: FAILED\n"
-  }
+  assert second.what == DONE && second.stream == first.stream && second.id == first.id && second.gen == first.gen
   let c = shared.show g device 9 second.id second.gen (u32 W) (u32 H)
   shows g (ref e) c 4
   stays g (ref e) a 3
   stays g (ref e) b 3
+  stays g (ref e) x 0
   let d = shared.show g device 7 first.id first.gen (u32 W) (u32 H)
   stays g (ref e) d 0
   wgpu.texture.release g c
@@ -175,14 +177,16 @@ fn check g ref std.wgpu.Gpu = {
   stays g (ref e) a 3
   stays g (ref e) b 3
   stays g (ref e) d 0
+  stays g (ref e) x 0
   assert (ask g (ref two) 0).what == OVER
-  print "gpushow: a texture showed " BYTES " bytes as a stream vouched for drew them, for a picture presented before it was made and two after, and a second that names the same one had them too; the next stream vouched for had the first one's number and handle, and the first two textures kept the last picture, one that names the first showed nothing, and one that names the second had its pictures\n"
+  print "gpushow: a texture showed " BYTES " bytes as a stream vouched for drew them, a picture presented before it was made and two after, and so did a second; the next stream vouched for had the first's number and handle: the two kept the last picture, textures that name the first showed nothing, and one that names the second had its pictures\n"
 }
 
 -- A painter, on the GPU stream in grant: at its first ask it makes its
 -- device and the texture it draws for the program; at each it writes
--- the picture of the ask's number and presents it. At 0 its stream
--- ends, and then it says so.
+-- the picture of the ask's number and presents it. Below 0 it sends
+-- a frame that is none and draws nothing. At 0 it goes, and then says
+-- so.
 fn painter grant std.wgpu.Grant, todo rchan int, done wchan Found = {
   use std.wgpu
   var g = grant
@@ -199,6 +203,11 @@ fn painter grant std.wgpu.Grant, todo rchan int, done wchan Found = {
           queue = wgpu.device.getqueue gpu device
           s = wgpu.shared.make gpu device (u32 W) (u32 H)
         }
+      }
+      if n < 0 then {
+        wgpu.mark 99 wgpu.Present { 0, 0 } 8
+        wgpu.flush gpu
+        what = OVER
       }
       if what == DONE then {
         picture n
