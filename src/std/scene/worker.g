@@ -1,5 +1,5 @@
 -- std.scene.worker: a scene's host in a cell of its own, for the program
--- that spawns it (docs/ui_plan.md 3.1, "A worker of one's own"). The
+-- that spawns it (docs/scene.md 3.1, "A worker of one's own"). The
 -- program gives it the GPU, which it then has none of itself (std.wgpu,
 -- a Channel has one stream), and is its one client, by the protocol a
 -- compositor's client speaks (cell/scene.h): a ring, resources, PRESENT,

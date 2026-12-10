@@ -1,6 +1,6 @@
 # 2026-12-06, the scene split in three: the compositor's draw and Home's first frame, before and after
 
-Step 2 of [the UI system](../ui_plan.md): the painter, the scenes and
+Step 2 of [the UI system](../scene.md): the painter, the scenes and
 their host become `std.paint`, `std.scene.store` and `std.scene.host`,
 with no change meant to what any of them does. Before is Garden
 `65c4a17a`, [the float records](ui-floats.md) with their review's fixes.

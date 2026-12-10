@@ -1,8 +1,9 @@
 # 2026-12-06, the UI system's baselines: `tests/scenebench` and Home's first frame, on the Mac and in a browser tab
 
 What the scene protocol, the compositor and the kit cost before
-[the UI system](../ui_plan.md) changes them: step 0 of that plan. Every
-later step that touches the compositor's turn is measured against these.
+[the UI system](../scene.md) changes them: step 0 of the plan it was
+built by. Every later step that touches the compositor's turn is
+measured against these.
 
 Garden `c9f17577`. Nothing in this change is built into Garden. Two
 probes, each a few lines, were built aside and are given below.

@@ -1,5 +1,5 @@
 -- std.scene.store: scenes, the retained trees of nodes a host or a
--- program keeps (docs/ui_plan.md 3.1). A cell has up to SCENES scenes,
+-- program keeps (docs/scene.md 3.1). A cell has up to SCENES scenes,
 -- each named by its index k, and one table of the resources their nodes
 -- draw from. A scene holds the nodes records put, and their motions;
 -- the walk places scenes into a frame's rows, which the hit test reads

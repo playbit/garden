@@ -33,7 +33,7 @@ The compiler holds a program's C in parts with a limit each
 | `compositor.g.bin` | 887,516 | 735,396 |
 
 Home's functions were 156,428 bytes from the limit, and with the states
-of [the UI system](../ui_plan.md)'s step 5 on top, 887. Home's
+of [the UI system](../scene.md)'s step 5 on top, 887. Home's
 largest function is the display owner's coroutine, 9.1 MB then. In it
 the three functions' own statements were 5.3 MB: `tell` 2.7, `take` 1.4
 and `frame` 1.3, by the names its checks carry.

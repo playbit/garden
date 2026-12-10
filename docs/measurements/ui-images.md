@@ -1,9 +1,9 @@
 # 2026-12-09, images: what an image of a program's own costs
 
-Step 9 of [the UI system](../ui_plan.md): a program shows an image of
+Step 9 of [the UI system](../scene.md): a program shows an image of
 its own, sends each one once and lets it go by name when it shows the
 next, and one drawn with the program's GPU device is read back and sent
-so ([the plan](../ui_plan.md), 3.6). Before is Garden `a1cd21be`,
+so ([the design](../scene.md), 3.6). Before is Garden `a1cd21be`,
 [the effects](ui-effects.md). After is this change. The same compiler
 built both.
 
@@ -103,7 +103,7 @@ Microseconds, three boots.
 | The read back, the least of five | 374, 381 and 423 | 3,179, 3,202 and 3,350 |
 | The program's hash, the least of five | 326, 326 and 340 | 5,108, 5,110 and 5,334 |
 
-[The plan](../ui_plan.md) guessed 0.6 ms for a mebibyte and 9 to 20 ms
+The plan this was built by guessed 0.6 ms for a mebibyte and 9 to 20 ms
 for a full window of 2560 by 1600, from
 [the buffer measurements](m7-a2-wgpu.md). The read back alone is under
 that: 0.4 ms and 3.2 ms at the least. An image so shown costs more
@@ -126,7 +126,8 @@ texture's render are not in these figures: the texture is cleared.
 
 The sum is not one program's yet. The read back ran in a cell that is
 the `gpu` cell's client and the rest beside a compositor, whose clients
-have no GPU stream (docs/ui_plan.md, open question 3).
+have no GPU stream (the plan's open question 3 then; docs/scene.md 3.6
+has the stream a client got since).
 
 ## In the browser tab
 

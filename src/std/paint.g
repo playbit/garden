@@ -1,5 +1,5 @@
 -- std.paint: draws in order become instances and passes, in linear
--- Display P3, on a texture view the caller owns (docs/ui_plan.md 3.1). It
+-- Display P3, on a texture view the caller owns (docs/scene.md 3.1). It
 -- knows a box, an image, a glyph and an outline, each inside a clip, and
 -- nothing of nodes, time or clients. A cell has one painter: its
 -- pipeline, the instances staged for the part being drawn and the

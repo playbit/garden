@@ -1,6 +1,6 @@
 -- tests.readback: the read back by which an image a program draws
 -- with its own GPU device is to become the bytes an image is sent
--- with (std.ui.image.send; docs/ui_plan.md 3.6). A texture of 64 by
+-- with (std.ui.image.send; docs/scene.md 3.6). A texture of 64 by
 -- 32 written with a pattern in which no two rows and no two pixels of
 -- a row are the same is read back as those bytes, rows top down with
 -- nothing between them; cleared to a color by a render pass it is read

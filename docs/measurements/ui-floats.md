@@ -1,6 +1,6 @@
 # 2026-12-06, float scene records and the box: the compositor's draw, the rings' bytes and a corner's coverage, before and after
 
-Step 1 of [the UI system](../ui_plan.md): a node record of 192 bytes in
+Step 1 of [the UI system](../scene.md): a node record of 192 bytes in
 float units in place of 120 in whole ones, a painter instance of 128
 bytes in place of 64, and one box with four radii, a fill and a border
 where there were a rect and an image. Before is Garden `c9f17577`, the

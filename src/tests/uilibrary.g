@@ -1,4 +1,4 @@
--- tests.uilibrary: the client library's own rules (docs/ui_plan.md 3.11)
+-- tests.uilibrary: the client library's own rules (docs/scene.md 3.11)
 -- with no compositor: each description's records are read as the kit
 -- sends them, and the messages a compositor would send are handed to it.
 --   ./run.sh incognito=1 _build/tests/uilibrary.g.bin

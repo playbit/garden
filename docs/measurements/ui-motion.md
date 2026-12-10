@@ -1,6 +1,6 @@
 # 2026-12-06, motion on the display's tick: what a tick of motion costs, and a frame at rest, before and after
 
-Step 3 of [the UI system](../ui_plan.md): a put's curve moves a node's
+Step 3 of [the UI system](../scene.md): a put's curve moves a node's
 position, size, scroll, radii and colours by a cubic curve or a spring,
 in closed form at the display's tick; a frame of motion alone tells no
 client. Before is Garden `fe10c0dc`, [the split](ui-split.md) with its

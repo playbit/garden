@@ -1,6 +1,6 @@
 # 2026-12-07, states: what the pointer's coming and going costs a program, and what the looks cost the scene
 
-The first part of step 5 of [the UI system](../ui_plan.md): a node's
+The first part of step 5 of [the UI system](../scene.md): a node's
 looks while it is hovered and pressed are records of the scene
 (`SCENE_RECORD_NODE_STATE`), which the compositor shows by the node's
 own curve; a node that takes input may take it quietly

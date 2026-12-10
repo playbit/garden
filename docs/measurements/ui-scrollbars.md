@@ -1,6 +1,6 @@
 # 2026-12-07, scrollbars: what a scroll group's bars cost a scene that shows none, and a pointer's move while they show
 
-The second part of step 5 of [the UI system](../ui_plan.md): the scene
+The second part of step 5 of [the UI system](../scene.md): the scene
 draws a scroll group's bars itself, as rows of a frame that are no
 client's nodes, and takes the pointer for them
 ([the protocol](../m5.md), "Scrollbars"). Before is Garden `af5e82de`,

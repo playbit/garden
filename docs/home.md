@@ -956,7 +956,7 @@ sent as any other. The program asks the compositor for a GPU stream
 it beside its window (`std.wgpu.connect`), renders into a texture
 (`drawn`) and reads it back (`pixels`) into the Memory object it
 sends. The compositor's device and the program's share no texture
-(docs/ui_plan.md 3.6), so each image so shown costs its program the
+(docs/scene.md 3.6), so each image so shown costs its program the
 read back and a hash, and the compositor a hash and an upload: about a
 millisecond a mebibyte together, which is for a small canvas shown
 when it changes and not for a frame a tick.
@@ -1024,7 +1024,7 @@ newest messages that fit and reports how many earlier messages it omitted.
 a cell's picture 6, a bubble and the composer 16, the composer's chip 12
 (`sys.home.look`). A button's outline is its box's border.
 
-[The plan](ui_plan.md) · [The gallery](../src/sys/ui_gallery.g)
+[The scene](scene.md) · [The gallery](../src/sys/ui_gallery.g)
 
 ## 6) Home's reach
 

@@ -1,6 +1,6 @@
 # 2026-12-07, the client library: what a description costs, and what a list and a kept block save
 
-Step 4 of [the UI system](../ui_plan.md): `std.ui`'s containers take
+Step 4 of [the UI system](../scene.md): `std.ui`'s containers take
 their children as blocks, a box's size stays within a minimum and a
 maximum, a box with a curve is a group of its own that comes in and
 goes out, a list describes its rows in view and a block is kept by a
