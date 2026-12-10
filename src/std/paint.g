@@ -10,6 +10,8 @@
 --     std.paint.begin g screen rounds           a frame onto a target of that size and scale
 --     std.paint.box clip box fill dim           draws, in order: box, image, glyph, contour,
 --                                               std.paint.glyphs.run and std.paint.emoji.run
+--     std.paint.backdrop g under clip box blur tint turn     a box of what is under it on
+--                                               the target under, blurred: glass, in TURNS turns
 --     if !std.paint.room n then std.paint.part g view     before n draws the buffer has no room for
 --     std.paint.part g view                     the last part: the frame is on view
 
@@ -276,6 +278,11 @@ fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
   batch.numbers = numbers
 }
 
+-- The frame goes on onto another target of its size, which nothing is
+-- drawn on yet: what is staged from now on is drawn there, the part
+-- before it having been drawn (part).
+fn turn = { batch.cleared = false }
+
 -- A texture of w by h pixels that a frame is painted onto (beginat, then
 -- part onto its view) and that a later draw reads as an image whose
 -- colors are premultiplied (FLAG_PREMULTIPLIED).
@@ -389,6 +396,243 @@ type Source = rec
 -- A box filled with the part source of group's texture.
 fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+}
+
+-- The backdrop's two stages. The WGSL is src/std/paint/backdrop.wgsl.
+-- blur is a Gaussian along one axis of the texture it reads, a texel
+-- for each pixel of its target: its numbers are the axis, 1 0 or 0 1,
+-- the deviation in texels and how many texels it reaches each way, and
+-- a texel's weight is the Gaussian's integral over that texel, so that
+-- a deviation near nothing leaves the texture as it is. backdrop fills
+-- a shape with the texture as it is between its texels' centres, by a
+-- straight line each way, and the instance's color over that: its
+-- numbers are the target's pixel at the corner of the texture's first
+-- texel, x and y, and how many texels a pixel is. Both read inside the
+-- instance's limit alone: a texel past it is the limit's nearest.
+const BACKDROP str = blob "DSwsveVdNWDDEReo6wM8sqkEWRq45QsLvV2YifzgzzQB"
+
+-- What a backdrop's picture is made on: two textures of w by h texels,
+-- of which a picture has the first corner, and the stages' pipelines,
+-- made with the first picture. The textures are as wide as the widest
+-- picture since rest and as tall as the tallest, so that the backdrops
+-- of one frame, and of the next, are made on the same two: they grow
+-- and are never made smaller or anew for a picture of another shape,
+-- and a picture that would grow them past SCRATCH is made coarser
+-- (backdrop). The rest is the
+-- picture being made (backdrop): a texel of it is step pixels of the
+-- target a side, its first texel's corner is at lx, ly of that grid,
+-- it is pw by ph texels, and a pass blurs it by dev texels, reaching
+-- reach each way. It is the mean of a picture mid times as fine a
+-- side, which is the mean of the target's pixels, or for a mid of 1 of
+-- the target's pixels itself.
+type Scratch = rec
+  pair arr 2 Texture,
+  w int,
+  h int,
+  blur wgpu.RenderPipeline,
+  glass wgpu.RenderPipeline,
+  step int,
+  lx int,
+  ly int,
+  pw int,
+  ph int,
+  dev f32,
+  reach int,
+  mid int
+
+global scratch Scratch
+
+-- The turns a backdrop takes (backdrop).
+const TURNS int = 6
+
+-- The pixels a side a picture's first mean takes at most. A coarser
+-- picture is the mean of that one: with one pass that read 256 pixels
+-- for each of 4,000 texels, a pane cost the GPU three times what it
+-- does with two that read 16 each (docs/measurements/ui-backdrop.md).
+const MEAN int = 4
+
+-- The coarsest picture a blur asks for: a texel for 16 pixels a side,
+-- the most the shader's mean of an image takes whole.
+const COARSEST int = 16
+
+-- The texels of each of the two textures at most, 32 MiB. A picture
+-- that would have them be more is made coarser: a pane over all of a
+-- display of 2560 by 1600 at a texel a pixel is a little more, with
+-- the blur's reach around it and the sides' rounding, and is made at
+-- half that.
+const SCRATCH int = 4194304
+
+-- A side of the two textures is a multiple of this.
+const SCRATCH_SIDE int = 64
+
+-- The least deviation a blur's pass is given, in texels: under it the
+-- pass leaves the texture as it is, to a binary32.
+const FINEST f32 = 0.015625
+
+fn side n int -> int = (n + SCRATCH_SIDE - 1) / SCRATCH_SIDE * SCRATCH_SIDE
+
+-- Whether a picture of w by h texels fits the two textures, grown to
+-- hold it beside the pictures they held since rest.
+fn fits w int, h int -> bool = {
+  let nw = if side w > scratch.w then side w else scratch.w
+  let nh = if side h > scratch.h then side h else scratch.h
+  nw * nh <= SCRATCH
+}
+
+-- The whole number that is v, not below zero, or the next above it.
+fn up v f32 -> int = {
+  let t = int v
+  if f32 t < v then t + 1 else t
+}
+
+-- A box filled with what the frame has under it, seen through a
+-- Gaussian of sigma units' deviation, with tint over it and the box's
+-- border over that: TURNS turns, from 0, each of which stages what it
+-- needs and says the view the caller is to draw the part onto (part)
+-- before the next, or the zero view where there is nothing to draw
+-- first. It sends nothing itself, so that it is no suspension point of
+-- its caller's.
+--
+-- The frame is being painted onto under, a target (target) of the
+-- frame's size. Turn 0 stages nothing: what is staged goes onto under,
+-- so that the box reads everything drawn before it. Then a picture of
+-- what is under the part of the box inside its clip, and as far around
+-- it as the blur reaches, is made on the painter's two textures: the
+-- mean of each step by step pixels of under, the texels on a grid that
+-- stands on the target's first pixel, so that a box that moves is
+-- blurred from the same texels, taken MEAN pixels a side at most
+-- (turn 1) and for a coarser picture the mean of that (2); that
+-- blurred along x (3), and that along y (4). Past the target's edge
+-- its last pixels stand for what is not there. The last turn stages
+-- the box, one draw of the frame like any other: its shape, clip, fade
+-- and border are the painter's. Its fill is opaque under the tint: the
+-- picture's colors with an alpha of 1, which is the picture over
+-- black, as a display shows a frame, so that nothing of what is under
+-- the box shows sharp where the frame has no alpha. The box is not
+-- dimmed: of glass in a dimmed scene the caller gives the tint and the
+-- border dimmed, and the picture was dimmed where it was drawn. The
+-- picture is read when the part with that draw is drawn, which is
+-- before the next backdrop's is made: turn 0 of the next has the
+-- caller draw that part, and the textures grow, where a picture needs
+-- them larger, in turn 1 and not before. A draw staged while they are
+-- given back would read whatever is made next, whose id is theirs.
+--
+-- step is 1 for a deviation under 3 pixels and doubles with the
+-- deviation from there, to COARSEST, so that a pass's deviation is 1.5
+-- to 3 texels and reaches 11 at most, up to a deviation of 48 pixels;
+-- past that the texels stay and the reach grows. A coarser picture's
+-- passes are given what is left of the variance after the mean's and
+-- the straight line's, a quarter of step squared. A picture that would
+-- not fit the textures, grown to hold it and no more than SCRATCH
+-- (fits), is made coarser still, and is then blurred no less than its
+-- texels are wide; one whose first mean would not fit is the mean of
+-- the target's pixels in one pass, of 16 samples a side past 16
+-- pixels.
+--
+-- The passes onto the two textures are drawn with the frame's uniform
+-- as it is: a quad is given in the frame's units where the vertex
+-- stage, which divides by the frame's size, has it cover the texels
+-- meant on a texture of another size, and its box where the fragment
+-- stage, which reads the pixel it is at, has that be the picture's
+-- rectangle.
+fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, turn int -> wgpu.TextureView = {
+  let frame = batch.screen
+  if turn == 0 then {
+    let v = clipto k b.x b.y b.w b.h
+    let x0 = low (high ((v.x0 - batch.ox) * frame.scale) 0) (frame.w - 1)
+    let y0 = low (high ((v.y0 - batch.oy) * frame.scale) 0) (frame.h - 1)
+    let x1 = high (low ((v.x1 - batch.ox) * frame.scale) frame.w) (x0 + 1)
+    let y1 = high (low ((v.y1 - batch.oy) * frame.scale) frame.h) (y0 + 1)
+    let px = sigma * frame.scale
+    var step = 1
+    while step < COARSEST && px >= 3 * f32 step { step = step * 2 }
+    while true {
+      let spread = float (px * px) - (if step == 1 then 0.0 else float (step * step) * 0.25)
+      scratch.dev = f32 (math.sqrt spread) / f32 step
+      if scratch.dev < FINEST then scratch.dev = FINEST
+      scratch.reach = int (REACH * scratch.dev) + 1
+      scratch.lx = int (x0 / f32 step) - scratch.reach - 2
+      scratch.ly = int (y0 / f32 step) - scratch.reach - 2
+      scratch.pw = up (x1 / f32 step) + scratch.reach + 2 - scratch.lx
+      scratch.ph = up (y1 / f32 step) + scratch.reach + 2 - scratch.ly
+      scratch.mid = if step > MEAN then step / MEAN else 1
+      if !fits (scratch.pw * scratch.mid) (scratch.ph * scratch.mid) then scratch.mid = 1
+      if fits scratch.pw scratch.ph then break
+      step = step * 2
+    }
+    scratch.step = step
+    if scratch.glass.id == 0 then for i in 0..2 {
+      let made = pipeline g BACKDROP (if i == 0 then "blur" else "backdrop")
+      if i == 0 then scratch.blur = made else scratch.glass = made
+    }
+    return under.view
+  }
+  if turn == TURNS - 1 then {
+    let w = f32 scratch.pw
+    let h = f32 scratch.ph
+    let pipe = batch.pipeline
+    let numbers = batch.numbers
+    batch.pipeline = scratch.glass
+    batch.numbers[0] = f32 (scratch.lx * scratch.step)
+    batch.numbers[1] = f32 (scratch.ly * scratch.step)
+    batch.numbers[2] = 1 / f32 scratch.step
+    batch.numbers[3] = 0
+    let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, fill = tint, border = b.border, borderw = b.borderw, limx1 = w, limy1 = h, kind = u32 BoxQuad } scratch.pair[0].group
+    shade pipe numbers
+    return wgpu.TextureView { }
+  }
+  let two = scratch.mid > 1
+  if turn == 2 && !two then return wgpu.TextureView { }
+  let fine = if turn == 1 then scratch.mid else 1
+  let sw = side (scratch.pw * fine)
+  let sh = side (scratch.ph * fine)
+  if turn == 1 && (sw > scratch.w || sh > scratch.h) then {
+    let nw = if sw > scratch.w then sw else scratch.w
+    let nh = if sh > scratch.h then sh else scratch.h
+    for i in 0..2 {
+      if scratch.w != 0 then release g scratch.pair[i]
+      scratch.pair[i] = target g (u32 nw) (u32 nh)
+    }
+    scratch.w = nw
+    scratch.h = nh
+  }
+  let w = f32 (scratch.pw * fine)
+  let h = f32 (scratch.ph * fine)
+  var q = Instance { x0 = batch.ox, y0 = batch.oy, x1 = batch.ox + w * frame.w / (f32 scratch.w * frame.scale), y1 = batch.oy + h * frame.h / (f32 scratch.h * frame.scale), x = batch.ox, y = batch.oy, w = w / frame.scale, h = h / frame.scale, limx1 = w, limy1 = h, kind = u32 BoxQuad }
+  if turn == 1 then {
+    q.srcx = f32 (scratch.lx * scratch.step)
+    q.srcy = f32 (scratch.ly * scratch.step)
+    q.stepx = f32 (scratch.step / scratch.mid) * frame.scale
+    q.limx1 = frame.w
+    q.limy1 = frame.h
+  } else if turn == 2 then {
+    q.stepx = f32 scratch.mid * frame.scale
+    q.limx1 = w * f32 scratch.mid
+    q.limy1 = h * f32 scratch.mid
+  } else {
+    if turn == 3 then q.srcx = 1 else q.srcy = 1
+    q.stepx = scratch.dev
+    q.stepy = f32 scratch.reach
+  }
+  if turn < 3 then {
+    q.stepy = q.stepx
+    q.kind = u32 ImageQuad | FLAG_PREMULTIPLIED
+  }
+  let to = if turn == 1 && two || turn == 3 then 1 else 0
+  store batch.staged[0..STAGED] (batch.count * INSTANCE) q
+  batch.groups[batch.count] = if turn == 1 then under.group else scratch.pair[1 - to].group
+  batch.pipes[batch.count] = if turn < 3 then wgpu.RenderPipeline { } else scratch.blur
+  batch.count = batch.count + 1
+  batch.cleared = false
+  scratch.pair[to].view
+}
+
+-- What the backdrops' pictures were made on, given back: for whoever
+-- draws frames that have none any more.
+fn rest g ref wgpu.Gpu = if scratch.w != 0 then {
+  for i in 0..2 { release g scratch.pair[i] }
+  scratch.w = 0
+  scratch.h = 0
 }
 
 -- A glyph of a fixed-cell face, group's atlas, its ink color.
