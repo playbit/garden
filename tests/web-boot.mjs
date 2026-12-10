@@ -22,6 +22,9 @@ check(['quiet prog0="/garden/a  b/../c  d"'], "/garden/c  d", true);
 check([`other="text prog0=${child}"`], child, false);
 check([`prog0='${child}'`], child, false);
 check(["first=0", `prog0="${child}"`], child, false);
+// no binaries is a root of the boot space, whose init gives the shares
+assert.equal(bootArgs([], [], ""), "--");
+assert.equal(bootArgs([], ["system=ab"], ""), "system=ab --");
 
 assert.equal(readBase("https://storage.example/blobs/v1/"), "https://storage.example/blobs/v1");
 for (const path of ["{release}", "<release>", '"release"', "%7Brelease%7D"]) {
