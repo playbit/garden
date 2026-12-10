@@ -169,11 +169,16 @@ struct source_blob_part {
     uint64_t put;
 };
 _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
-/* The most bytes one BLOB_READ answers. A reader asks on from where the
- * last answer ended until one is shorter than this, so it takes a blob at
- * its own pace: the port cuts off a client that leaves 64 MiB unread
- * (host/macos/agentport.swift). */
-#define SOURCE_BLOB_RANGE (UINT64_C(8) << 20)
+/* The most bytes one BLOB_READ answers: one range of the filesystem's
+ * (apps/fs_wire.h, FS_WINDOW). A reader asks on from where the last
+ * answer ended until one is shorter than this, so it takes a blob at its
+ * own pace. An answer must fit the 4 MiB sv keeps for the agent port
+ * while the Mac does not read (sv/port.h, PORT_OUT_MAX), with its record
+ * headers: the gateway ends on a send that buffer refuses, and the Mac
+ * has read all of an answer before the next is asked for, so one that
+ * fits is never refused, however late the Mac reads. An answer of 8 MiB
+ * was, on a busy Mac. */
+#define SOURCE_BLOB_RANGE (UINT64_C(2) << 20)
 
 struct source_reply {
     uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */
