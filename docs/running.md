@@ -136,7 +136,10 @@ diagnosis](vzrun.md#8-the-time-port).
 ## Choose a run
 
 Run `./run.sh` to open Garden Home in a window. It boots init, Home, the gateway,
-the source owner and the GPU cell through `_build/garden boot`. The
+the source owner, the GPU cell, the clipboard, the filesystem and the llm
+cell through `_build/garden boot`. The llm cell answers Home's threads with
+the G model when the store holds it ([put it once](llm_plan.md#trying-it)).
+On a store without it init starts no llm cell, and the
 [agent service](m6.md#7-garden-on-the-mac) uses Claude Code on the Mac to
 answer Home's threads. Use `_build/garden halt` to stop the instance.
 
