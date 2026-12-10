@@ -132,14 +132,14 @@ static void spawned(uint64_t entry, uint64_t rounds) {
         int64_t child = SYS_E_FULL;
         /* A slot is free a moment after its cell's end. Bound: 10,000 tries. */
         for (uint32_t tries = 0; child == SYS_E_FULL && tries < 10000; tries++) {
-            child = cell_spawn(entry, NULL, 0, &gift, 1);
+            child = cell_fork(entry, NULL, 0, &gift, 1);
         }
         if (child <= 0) {
-            fail("SPAWN refused", i);
+            fail("CELL_FORK refused", i);
         }
         const struct sys_event* e = cell_event_wait();
-        /* A child's STARTED and ENDED, on its Cell handle, let go. */
-        while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        /* A child's READY and ENDED, on its Cell handle, let go. */
+        while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done();
             e = cell_event_wait();
         }

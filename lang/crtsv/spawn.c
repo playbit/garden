@@ -4,13 +4,13 @@
  * lang/crtsv/events.c. What a spawned cell runs, g_enter, is generated
  * from the program's roots (lang/crtsv.c, emit_runtime_enter). */
 
-/* spawn f args (lang.md 4): SPAWN of the entry, the root's tag, with the
+/* spawn f args (lang.md 4): CELL_FORK of the entry, the root's tag, with the
  * n bytes at p, the arguments' record, as the first message and their
  * handles, prepared in x, as its capabilities, and the word that names
  * the cell when the spawn names it, copied into a buffer of
  * SYS_SPAWN_WORD_MAX bytes, which sv reads whole; the Cell capability,
  * whose drop ends the cell, with the running coroutine parked on it
- * until the cell's STARTED or ENDED (g_sv_cell), which g_spawn_resume
+ * until the cell's READY or ENDED (g_sv_cell), which g_spawn_resume
  * reads after the suspension point. BUSY gives None when the name, heap
  * or store is busy. An invalid or under-righted program spawn also gives
  * None. Other refusals end the spawner. A coroutine whose
@@ -86,7 +86,7 @@ G_RT int64_t g_spawn_program(
     int64_t r = SYS_E_INVALID;
     if (!resolved || resolved == SYS_E_UNSUPPORTED)
         r = hcall(
-            SYS_OP_SPAWN_PROG,
+            SYS_OP_CELL_SPAWN,
             (uintptr_t)&key,
             (uintptr_t)names,
             count,
@@ -96,7 +96,7 @@ G_RT int64_t g_spawn_program(
     /* A moved end may have arrived with TRANSFER alone. Refusal moved nothing. */
     if (r == SYS_E_RIGHTS && !x.made[0])
         r = hcall(
-            SYS_OP_SPAWN_PROG,
+            SYS_OP_CELL_SPAWN,
             (uintptr_t)&key,
             (uintptr_t)names,
             count,
@@ -130,7 +130,7 @@ g_spawn(uint64_t entry, uint32_t bindings, const char* word, void* p, int64_t n,
         }
     }
     int64_t r = hcall_flags(
-        SYS_OP_SPAWN,
+        SYS_OP_CELL_FORK,
         bindings,
         entry,
         n != 0 ? (uint64_t)(uintptr_t)g_bounce : 0,
@@ -143,7 +143,7 @@ g_spawn(uint64_t entry, uint32_t bindings, const char* word, void* p, int64_t n,
 
 /* After a spawn's park: the cell started, or was stopped before it did,
  * and spawn gives it; else it ended in its start, which ends this cell
- * as a refused SPAWN does, naming the entry's root and how the cell
+ * as a refused CELL_FORK does, naming the entry's root and how the cell
  * ended, since a parent of a cell that never ran cannot go on as if it
  * had (lang.md 4, "Actors"). sv's lines above say why it ended. */
 G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {

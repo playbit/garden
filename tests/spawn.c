@@ -1,8 +1,8 @@
-/* tests/spawn: SPAWN and the Cell capability (docs/mailbox.md 6 and 11,
+/* tests/spawn: CELL_FORK and the Cell capability (docs/mailbox.md 6 and 11,
  * acceptance 4). Entry 0, the cell booted from the binary, makes a Channel
  * with a RECV-only endpoint for itself and a SEND-only one to hand out,
  * spawns two cells of entry 1 with a clone of the SEND end each, and
- * prints the line each sends back, with the time from the SPAWN to the
+ * prints the line each sends back, with the time from the CELL_FORK to the
  * child's first instruction; then it spawns an entry 2 that holds the last
  * SEND clone and only waits, drops its own SEND end and, once the child is
  * in WAIT, the child's Cell handle, and hears CLOSED: sv stopped the
@@ -10,9 +10,9 @@
  * two of entry 1 had exited. Then it spawns an entry 2 whose Cell handle
  * it sends into a Channel whose last RECV it drops: the discard releases
  * the handle and ends the child, which the parent hears as CLOSED again.
- * Then what a Cell handle's holder hears (cell/sys.h, SYS_EVENT_STARTED):
+ * Then what a Cell handle's holder hears (cell/sys.h, SYS_EVENT_READY):
  * an entry 3 that exits with the code its message names, heard as its
- * STARTED and its ENDED with the code; one whose handle the parent sends to
+ * READY and its ENDED with the code; one whose handle the parent sends to
  * itself before the child ends, heard on the handle the message brought;
  * and one that ends while its handle waits in a message nobody has taken,
  * heard when the parent takes it. Last it spawns one more entry 2 and
@@ -58,7 +58,7 @@ static uint64_t clock_ns(void) {
 }
 
 /* About 50 ms of the counter: a spawned child's first doorbell comes about
- * 4 ms after its SPAWN, so by then it is in WAIT. */
+ * 4 ms after its CELL_FORK, so by then it is in WAIT. */
 static void settle(void) {
     uint64_t t0 = cell_ticks();
     uint64_t ticks = cell_ticks_per_second() / 20;
@@ -66,19 +66,19 @@ static void settle(void) {
     }
 }
 
-/* The next event that is not a child's STARTED or ENDED, which come on
+/* The next event that is not a child's READY or ENDED, which come on
  * the Cell handles the parent holds and are let go: the lines it checks
  * are what the children send and the Channels' CLOSED. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
     return e;
 }
 
-/* Entry 1: the first message carries the parent's clock at the SPAWN and
+/* Entry 1: the first message carries the parent's clock at the CELL_FORK and
  * the SEND end; back go the time since and the line. */
 static void child(void) {
     uint64_t                now = clock_ns();
@@ -137,27 +137,27 @@ static int64_t spawn_exiter(int64_t* go, int64_t* watch) {
         EXPECT(*watch > 0 && caps[1] > 0, "a Channel that closes with entry 3");
         EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)*watch, 1, 0, 0, 0, 0) == 1, "a credit for it");
     }
-    int64_t cell = cell_spawn(3, NULL, 0, caps, watch != NULL ? 2 : 1);
-    EXPECT(cell > 0, "SPAWN of entry 3");
+    int64_t cell = cell_fork(3, NULL, 0, caps, watch != NULL ? 2 : 1);
+    EXPECT(cell > 0, "CELL_FORK of entry 3");
     return cell;
 }
 
-/* The next event, which must be a STARTED on cell. */
+/* The next event, which must be a READY on cell. */
 static void expect_started(int64_t cell) {
     const struct sys_event* e = cell_event_wait();
-    EXPECT(e->kind == SYS_EVENT_STARTED && e->endpoint == (uint64_t)cell, "its STARTED");
+    EXPECT(e->kind == SYS_EVENT_READY && e->endpoint == (uint64_t)cell, "its READY");
     cell_event_done();
 }
 
 /* The next event, which must be an ENDED on cell with code, after its
- * STARTED. */
+ * READY. */
 static void expect_ended(int64_t cell, int64_t code) {
     const struct sys_event* e = cell_event_wait();
     EXPECT(e->kind == SYS_EVENT_ENDED && e->endpoint == (uint64_t)cell, "its ENDED");
     struct sys_ended end;
     EXPECT(e->size == sizeof end, "ENDED's size");
     memcpy(&end, e->payload, sizeof end);
-    EXPECT(end.code == code && end.flags == SYS_ENDED_STARTED, "ENDED's code and flags");
+    EXPECT(end.code == code && end.flags == SYS_ENDED_READY, "ENDED's code and flags");
     cell_event_done();
 }
 
@@ -170,7 +170,7 @@ static void events(void) {
     EXPECT(cell_msg_send(go, "\x07", 1, NULL, 0, 0) == 0, "the code 7");
     expect_ended(cell, 7);
     EXPECT(cell_cap_drop(cell) == 0 && cell_cap_drop(go) == 0, "an ended cell's handle goes");
-    SAY("spawn: an entry 3's STARTED, then its ENDED with code 7\n");
+    SAY("spawn: an entry 3's READY, then its ENDED with code 7\n");
     /* The handle sent to this cell's own endpoint: the message comes back
      * in the send, the new handle in its table before the old one leaves. */
     cell = spawn_exiter(&go, NULL);
@@ -234,8 +234,8 @@ static void parent(void) {
         int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         EXPECT(clone > 0, "a SEND clone");
         uint64_t at = clock_ns();
-        cells[i] = cell_spawn(1, &at, sizeof at, &clone, 1);
-        EXPECT(cells[i] > 0, "SPAWN of entry 1");
+        cells[i] = cell_fork(1, &at, sizeof at, &clone, 1);
+        EXPECT(cells[i] > 0, "CELL_FORK of entry 1");
         EXPECT(cell_cap_drop(clone) == SYS_E_INVALID, "the clone is still here after the spawn");
     }
     int64_t last = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -249,14 +249,14 @@ static void parent(void) {
         memcpy(&since, e->payload, sizeof since);
         SAY("spawn: entry 1 ran ");
         put_u64(since / 1000);
-        SAY(" us after its SPAWN\n");
+        SAY(" us after its CELL_FORK\n");
         SAY("spawn: ");
         cell_write(e->payload + sizeof since, sizeof hello - 1);
         SAY("\n");
         cell_event_done();
     }
-    int64_t waiting = cell_spawn(2, NULL, 0, &last, 1);
-    EXPECT(waiting > 0, "SPAWN of entry 2");
+    int64_t waiting = cell_fork(2, NULL, 0, &last, 1);
+    EXPECT(waiting > 0, "CELL_FORK of entry 2");
     settle(); /* the child is in WAIT: the drop reaches a sleeping cell */
     EXPECT(cell_cap_drop(waiting) == 0, "dropping the Cell handle");
     const struct sys_event* e = event_wait();
@@ -276,8 +276,8 @@ static void parent(void) {
         &x1);
     int64_t c1 = cell_cap_clone(x1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(x0 > 0 && c1 > 0 && cell_cap_drop(x1) == 0, "a Channel for the discarded child");
-    int64_t discarded = cell_spawn(2, NULL, 0, &c1, 1);
-    EXPECT(discarded > 0, "SPAWN of an entry 2 to discard");
+    int64_t discarded = cell_fork(2, NULL, 0, &c1, 1);
+    EXPECT(discarded > 0, "CELL_FORK of an entry 2 to discard");
     EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)x0, 1, 0, 0, 0, 0) == 1, "a credit for its CLOSED");
     int64_t q1;
     int64_t q0 = cell_channel_create(
@@ -297,7 +297,7 @@ static void parent(void) {
     events();
     /* One more, held to the end: the parent's exit releases the Cell
      * capability and ends the child (docs/mailbox.md 6). */
-    EXPECT(cell_spawn(2, NULL, 0, NULL, 0) > 0, "SPAWN of another entry 2");
+    EXPECT(cell_fork(2, NULL, 0, NULL, 0) > 0, "CELL_FORK of another entry 2");
     settle();
     SAY("spawn: ok; exiting with a waiting child's handle held\n");
     cell_exit(0);

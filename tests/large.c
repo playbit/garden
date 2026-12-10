@@ -218,9 +218,9 @@ static uint64_t beside(uint64_t entry, uint64_t size, int64_t heap) {
         fail("entry 0's Channel");
     }
     record()[entry] = 0; /* a second cell of the entry stores its own words */
-    int64_t cell = cell_spawn(entry, &size, sizeof size, &s, 1);
+    int64_t cell = cell_fork(entry, &size, sizeof size, &s, 1);
     if (cell <= 0) {
-        fail("a SPAWN");
+        fail("a CELL_FORK");
     }
     uint64_t trips = 0, longest = 0, at_end = 0, during = 0;
     int64_t  object = 0;

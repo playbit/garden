@@ -265,7 +265,7 @@ Virtualization error" and had spawns of 6 to 10 ms on every side.
 | `apps/hello`, sync, ns per round trip | 32,893 / 34,053 / 33,521 | 32,209 / 32,495 / 31,295 | 35,343 / 31,265 / 31,337 |
 | `apps/hello`, batched, ns per op | 37 / 34 / 39 | 34 / 33 / 33 | 41 / 33 / 34 |
 | `apps/hello`, exits | 1,001,035 | 1,001,035 | 1,001,035 |
-| `apps/spawn`, a SPAWN to the child's first doorbell, the first of a boot, ten boots: median, range, us | 3,505, 3,239 to 4,235 | 3,428, 3,154 to 4,239 | 3,362, 3,109 to 4,155 |
+| `apps/spawn`, a CELL_FORK to the child's first doorbell, the first of a boot, ten boots: median, range, us | 3,505, 3,239 to 4,235 | 3,428, 3,154 to 4,239 | 3,362, 3,109 to 4,155 |
 | the same, the second of a boot | 2,594, 2,368 to 3,023 | 2,476, 2,226 to 3,086 | 2,490, 2,207 to 3,185 |
 | `apps/cells`, one tree, four boots: a leaf's spawn at the 10th cell, the 100th and the last, us | 2,090, 2,222, 2,207 / 1,933, 2,252, 2,122 / 2,087, 2,346, 2,433 / 2,008, 2,073, 2,236 | 2,049, 2,164, 2,371 / 1,923, 2,129, 2,187 / 2,430, 2,249, 2,588 / 2,246, 2,068, 2,264 | 1,935, 2,078, 2,232 / 2,094, 2,230, 2,195 / 1,980, 2,097, 2,211 / 2,246, 2,096, 2,249 |
 | the same: the burst of 122 ends, ms | 69 / 70 / 73 / 68 | 65 / 64 / 73 / 63 | 66 / 63 / 65 / 70 |

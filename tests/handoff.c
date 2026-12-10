@@ -309,7 +309,7 @@ static char next(int polled) {
             continue;
         }
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)in) {
-            cell_event_done(); /* init's word to the holder, or a spawned cell's STARTED or ENDED */
+            cell_event_done(); /* init's word to the holder, or a spawned cell's READY or ENDED */
             continue;
         }
         struct note n;
@@ -389,9 +389,9 @@ static struct pair start(char lender_mode, char borrowed_mode) {
         fail("the Channels of a pair");
     }
     int64_t k_caps[3] = { out_clone(), lk1, ck_r };
-    p.borrowed = cell_spawn(3, &borrowed_mode, 1, k_caps, 3);
+    p.borrowed = cell_fork(3, &borrowed_mode, 1, k_caps, 3);
     if (p.borrowed <= 0) {
-        fail("SPAWN of the borrowed cell");
+        fail("CELL_FORK of the borrowed cell");
     }
     if (next(1) != 'R') {
         fail("the borrowed cell's first note");
@@ -403,9 +403,9 @@ static struct pair start(char lender_mode, char borrowed_mode) {
         }
     }
     int64_t l_caps[3] = { out_clone(), lk0, cl_r };
-    p.lender = cell_spawn(2, &lender_mode, 1, l_caps, 3);
+    p.lender = cell_fork(2, &lender_mode, 1, l_caps, 3);
     if (p.lender <= 0) {
-        fail("SPAWN of the lender");
+        fail("CELL_FORK of the lender");
     }
     expect("G");
     return p;
@@ -535,7 +535,7 @@ static void report(const char* how, uint64_t ns) {
 
 static void reply_done(void) {
     const struct sys_event* e = cell_event_next();
-    while (e != NULL && (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED)) {
+    while (e != NULL && (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED)) {
         cell_event_done(); /* an echo's, on its Cell handle */
         e = cell_event_wait();
     }
@@ -568,13 +568,13 @@ static int64_t echo_start(void) {
     int64_t far;
     int64_t ep = cell_channel_create(
         SYS_CHANNEL_DEPTH, BOTH | SYS_RIGHT_DELEGATE, BOTH | SYS_RIGHT_DELEGATE, &far);
-    if (ep <= 0 || cell_spawn(1, "-", 1, &far, 1) <= 0) {
-        fail("SPAWN of the echo");
+    if (ep <= 0 || cell_fork(1, "-", 1, &far, 1) <= 0) {
+        fail("CELL_FORK of the echo");
     }
     /* Bound: the echo's 'r', said in the doorbell of its WAIT, after its
-     * STARTED and an earlier echo's ENDED, which are let go. */
+     * READY and an earlier echo's ENDED, which are let go. */
     const struct sys_event* e = cell_event_next();
-    while (e == NULL || e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e == NULL || e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         if (e != NULL) {
             cell_event_done();
         }

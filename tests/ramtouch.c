@@ -191,7 +191,7 @@ static int spawn(uint64_t entry) {
     if (r <= 0 || s <= 0) {
         fail("a Channel for a child");
     }
-    int64_t cell = cell_spawn(entry, NULL, 0, &s, 1);
+    int64_t cell = cell_fork(entry, NULL, 0, &s, 1);
     if (cell <= 0) {
         fail("a child's spawn");
     }
@@ -199,8 +199,8 @@ static int spawn(uint64_t entry) {
     int ran = 0;
     for (;;) { /* a byte if the child went on, then CLOSED when its SEND end went with it */
         const struct sys_event* e = cell_event_wait();
-        /* The child's STARTED and ENDED, on its Cell handle, let go. */
-        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        /* The child's READY and ENDED, on its Cell handle, let go. */
+        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done();
             continue;
         }

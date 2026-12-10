@@ -14,7 +14,7 @@ another session's VMs among it.
 ## What a cell costs
 
 `apps/cells` grows a tree of cells that wait, each a leaf that has sent
-one byte, until a SPAWN is refused. For this measurement `sv` printed the
+one byte, until a CELL_FORK is refused. For this measurement `sv` printed the
 kernel's count of free memory (sysinfo(2), `freeram`) at every 25th
 spawn, a line that is not in the tree. Three runs: `cells=280` and
 `cells=1000` with 2,048 MiB, of which the kernel counts 2,002 MiB, and
@@ -80,7 +80,7 @@ that would leave a commit or a `MEM_CREATE` to find the memory gone.
 
 ## A start, and a burst of ends
 
-`apps/cells` times a leaf's spawn from the SPAWN to the leaf's byte, and
+`apps/cells` times a leaf's spawn from the CELL_FORK to the leaf's byte, and
 the burst from the root's drop of its Cell handles to the close of a
 Channel every cell of the tree holds an end of.
 
@@ -146,7 +146,7 @@ exits owed to init (9333c47).
 | `apps/churn`, a Memory object of 1 MiB made and dropped, ns | 66,461 / 65,354 / 65,990 | 65,403 / 65,158 / 67,016 |
 | `apps/churn`, a Channel made and dropped, ns | 93,069 / 87,651 / 89,065 | 87,648 / 87,437 / 89,161 |
 | `apps/churn`, the run with its 170 cells started and ended, ms | 2,208 / 2,111 / 2,189 | 2,140 / 2,115 / 2,203 |
-| `apps/spawn`, a SPAWN to the child's first doorbell, us, two a boot | 5,034, 3,611 / 3,406, 3,425 / 3,614, 3,582 | 3,515, 3,511 / 3,490, 3,471 / 3,636, 3,647 |
+| `apps/spawn`, a CELL_FORK to the child's first doorbell, us, two a boot | 5,034, 3,611 / 3,406, 3,425 / 3,614, 3,582 | 3,515, 3,511 / 3,490, 3,471 / 3,636, 3,647 |
 
 Nothing moved: the two columns of every row overlap, and the counts are
 the same to the exit. The one load more is not to be seen in 28.7 us of
@@ -160,7 +160,7 @@ Everything above was measured on main at 737b874, where a spawned cell
 had a share of the object table of its own slot's. Since #110 (62c8eb3)
 a spawned cell is charged to its spawner's share, so one tree of
 `apps/cells` stops at its root's 128 objects whatever the limit: 122
-cells beside the root with `cells=250`, the SPAWN refused with
+cells beside the root with `cells=250`, the CELL_FORK refused with
 `SYS_E_FULL`, no start refused for the limit. The runs of 250 and 280
 cells are three trees now, the image three times on the line. Run again
 on this branch with main at 7124de4 merged in, one boot each, the load
@@ -185,7 +185,7 @@ above: 2 to 9 ms, three cells starting side by side.
   program here has more than one, and an offer still finds its place in
   the endpoint's list by a walk from its first record.
 - More than 302 cells: the machine's memory ends there. Cells made by
-  SPAWN are a Cell object each, so the object table's 1,024 entries would
+  CELL_FORK are a Cell object each, so the object table's 1,024 entries would
   be next, before any index.
 - A cell that uses its RAM: the limit counts cells that wait.
 - A Raspberry Pi 5, where `sv` is not PID 1 and the descriptors' hard

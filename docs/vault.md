@@ -17,7 +17,7 @@ store do no cryptography. What comes next is in the
 | `sv` | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
 | Home | The control Channel, and an account key while the person types it | Items, the instance key |
-| `sys.vault` | The instance key, the selected account tier key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the System, an access list |
+| `sys.vault` | The instance key, the selected account tier key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the Instance, an access list |
 | Ordinary program | A private compartment Channel when granted at start | Home’s control Channel, another label’s items |
 | `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
 

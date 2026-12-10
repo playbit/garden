@@ -2,15 +2,15 @@
 
 A `spawn` in the language is now a suspension point (docs/lang.md 4,
 "Actors"; [PR 181](https://playbit.garden/historical/pr181.md), step 3): the coroutine that spawns parks on
-the Cell capability until the cell rings `STARTED` at the end of its
+the Cell capability until the cell rings `CELL_READY` at the end of its
 start, its globals' initializers and the check of its first message
-among it, or until its `ENDED`. Before, a spawn returned once `SPAWN`
+among it, or until its `ENDED`. Before, a spawn returned once `CELL_FORK`
 had. What that wait costs a spawn, and a program of three.
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), one sitting,
 load average 4.1–4.5. They ran two builds of each program turn and turn
 about under one `sv` and one runtime: the program compiled by step 1's
-compiler ([PR 181](https://playbit.garden/historical/pr181.md) at 369a06e, whose C rings `STARTED` from
+compiler ([PR 181](https://playbit.garden/historical/pr181.md) at 369a06e, whose C rings `CELL_READY` from
 `_start`, before the roots and the initializers, and whose spawn does not
 wait), and by this one (at 8038f29). Each on a clone of the store image.
 
@@ -53,7 +53,7 @@ Five boots of each.
 
 The wait is the child's start: its first entry, `cell_init` with its
 heap's first access, the initializers, and the doorbell of its
-`STARTED`, then the parent's `WAIT` and the scheduler's dispatch. It
+`CELL_READY`, then the parent's `WAIT` and the scheduler's dispatch. It
 adds about 1.5 ms to the first spawn, at the medians 2,048 against
 3,503 us, and about 0.8 ms to a later one, 1,810 against 2,632. In
 step 1's build the parent also waited for the child, at the receive,
@@ -86,7 +86,7 @@ that wait for the starts. The program prints the same lines.
   `cell_starts_itself` and a branch, which its timed loop does not run;
   one boot of this change counted 1,001,037 exits, the count of
   docs/measurements/cell-started.md.
-- A spawn whose `STARTED` is read from behind a message the spawner has
+- A spawn whose `READY` is read from behind a message the spawner has
   no room for yet (lang/crtsv.c `g_sv_behind`) waits in a loop of
   `WAIT`s that return at once: a cell given sixteen values of 1,000
   bytes that spawns before it reads them, as `tests.startfail`'s reader

@@ -1,4 +1,4 @@
-/* sv/inspect.c: the inspector's records (docs/m6.md 6). The System's holder
+/* sv/inspect.c: the inspector's records (docs/m6.md 6). The Instance's holder
  * of READ asks about the cells, one cell's capabilities or the store's
  * spaces, and gets fixed records that name sv's objects by index, so that
  * two capabilities to one object can be seen to be one, and the two ends
@@ -28,16 +28,16 @@ static uint32_t state_of(const struct cell* c) {
     sv_die("bug: a cell in no state");
 }
 
-/* Whether cell k holds the System with WRITE: changes what runs. Its
+/* Whether cell k holds the Instance with WRITE: changes what runs. Its
  * count, kept as its slots enter and leave (sv/mailbox.c, holder_enter),
  * not a walk of its table. */
-static int holds_system(const struct cell* k) {
-    return k->system_writes != 0;
+static int holds_instance(const struct cell* k) {
+    return k->instance_writes != 0;
 }
 
 /* A page's walk is over the slots from start, in use or not, and ends
  * with the buffer or the slots; a record's cost is its own, with the one
- * scan of the cell's own table for the System. */
+ * scan of the cell's own table for the Instance. */
 int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
@@ -65,8 +65,8 @@ int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
         if (c == sv_input_holder) {
             r.flags |= SYS_INSPECT_HOLDS_INPUT;
         }
-        if (holds_system(c)) {
-            r.flags |= SYS_INSPECT_HOLDS_SYSTEM;
+        if (holds_instance(c)) {
+            r.flags |= SYS_INSPECT_HOLDS_INSTANCE;
         }
         if (c == sv_replicator_cell) {
             r.flags |= SYS_INSPECT_REPLICATOR;
@@ -131,7 +131,7 @@ int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size
                 break;
             }
             case SYS_OBJ_CELL: r.size = o->cell; break; /* the spawned cell's index */
-            default:           break; /* the Display, the Input, the System: nothing to size */
+            default:           break; /* the Display, the Input, the Instance: nothing to size */
         }
         memcpy(dst + n * sizeof r, &r, sizeof r);
         n++;

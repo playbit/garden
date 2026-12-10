@@ -43,7 +43,7 @@ static void local(void) {
         { (uint64_t)ro, SYS_RIGHT_SAME, SYS_CAP_MOVE }
     };
     REQUIRE(cell_msg_send_attached(tx, NULL, 0, both, 2, 0) == SYS_E_RIGHTS);
-    REQUIRE(cell_spawn_attached(1, NULL, 0, both, 2, NULL) == SYS_E_RIGHTS);
+    REQUIRE(cell_fork_attached(1, NULL, 0, both, 2, NULL) == SYS_E_RIGHTS);
     REQUIRE(cell_mem_map(m, &info) == before && *before == 41);
     REQUIRE(attach(tx, m, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
     REQUIRE(cell_cap_clone(m, SYS_RIGHT_READ) == SYS_E_INVALID);
@@ -126,13 +126,13 @@ static void abandoned_cycle(void) {
     REQUIRE(attach(tx1, rx0, SYS_RIGHT_RECV, SYS_CAP_LEND) == 0);
     REQUIRE(attach(tx0, rx1, SYS_RIGHT_RECV, SYS_CAP_MOVE) == 0);
     REQUIRE(cell_cap_drop(rx0) == 0);
-    int64_t kid = cell_spawn(4, NULL, 0, NULL, 0);
+    int64_t kid = cell_fork(4, NULL, 0, NULL, 0);
     REQUIRE(kid > 0);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         REQUIRE(e->endpoint == (uint64_t)kid);
         int ended = e->kind == SYS_EVENT_ENDED;
-        REQUIRE(ended || e->kind == SYS_EVENT_STARTED);
+        REQUIRE(ended || e->kind == SYS_EVENT_READY);
         cell_event_done();
         if (ended)
             break;
@@ -161,7 +161,7 @@ static void child(uint64_t entry) {
 static void borrower_death(void) {
     int64_t               m = cell_mem_create(SYS_PAGE_SIZE);
     struct sys_attachment cap = { (uint64_t)m, SYS_RIGHT_READ, SYS_CAP_LEND };
-    int64_t               kid = cell_spawn_attached(1, NULL, 0, &cap, 1, NULL);
+    int64_t               kid = cell_fork_attached(1, NULL, 0, &cap, 1, NULL);
     REQUIRE(kid > 0);
     int ended = 0, back = 0;
     while (!ended || !back) {
@@ -177,7 +177,7 @@ static void borrower_death(void) {
                 REQUIRE(end.code == 0);
                 ended = 1;
             } else {
-                REQUIRE(e->kind == SYS_EVENT_STARTED);
+                REQUIRE(e->kind == SYS_EVENT_READY);
             }
         }
         cell_event_done();
@@ -191,7 +191,7 @@ static void borrower_death(void) {
 static int64_t lender(int entry, int64_t* borrowed) {
     int64_t tx;
     int64_t rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
-    int64_t kid = cell_spawn((uint64_t)entry, NULL, 0, &tx, 1);
+    int64_t kid = cell_fork((uint64_t)entry, NULL, 0, &tx, 1);
     REQUIRE(kid > 0);
     int ended = 0;
     while (*borrowed == 0 || (entry == 2 && !ended)) {
@@ -203,7 +203,7 @@ static int64_t lender(int entry, int64_t* borrowed) {
             REQUIRE(entry == 2 && e->endpoint == (uint64_t)kid);
             ended = 1;
         } else {
-            REQUIRE(e->kind == SYS_EVENT_STARTED && e->endpoint == (uint64_t)kid);
+            REQUIRE(e->kind == SYS_EVENT_READY && e->endpoint == (uint64_t)kid);
         }
         cell_event_done();
     }

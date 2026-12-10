@@ -2727,10 +2727,10 @@ static int64_t open_root(struct cell* c, const struct sys_slot* s) {
             && s->d != SYS_SPACE_OPEN_PRIVATE_STORE)
         || !s->c || s->c >= SYS_BOOT_PATH_MAX)
         return SYS_E_INVALID;
-    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    if (!system)
+    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+    if (!instance)
         return SYS_E_INVALID;
-    if (!(system->rights & SYS_RIGHT_WRITE))
+    if (!(instance->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
     if (!cell_in_ram(c, s->b, s->c))
         return SYS_E_BOUNDS;

@@ -60,14 +60,14 @@ static void cap_table_release(struct cell* c) {
  * Init is never the Input's holder: it holds the Input only to pass it on
  * and reads no records, so until it has, a record has no holder and is
  * said on the console rather than lost in init's queue. A cell's slots
- * with each of those rights, and with WRITE on the System, are counted
+ * with each of those rights, and with WRITE on the Instance, are counted
  * as they enter and leave (struct cell, display_writes), so that whether
  * it holds one more, or which other cell holds one, asks no walk of a
  * table, which may be of 65,535 slots. */
 static void holder_enter(struct cell* c, uint32_t object, uint32_t rights) {
     uint32_t kind = object_at(object)->kind;
-    if (kind == SYS_OBJ_SYSTEM && (rights & SYS_RIGHT_WRITE) != 0) {
-        c->system_writes++;
+    if (kind == SYS_OBJ_INSTANCE && (rights & SYS_RIGHT_WRITE) != 0) {
+        c->instance_writes++;
     } else if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
         c->display_writes++;
         sv_display_holder = c;
@@ -109,11 +109,11 @@ static struct cell* holder_find(const struct cell* c, uint32_t kind) {
  * c's thread policy follows the holder. */
 static void holder_leave(struct cell* c, const struct cap* k) {
     uint32_t kind = object_at(k->object)->kind;
-    if (kind == SYS_OBJ_SYSTEM && (k->rights & SYS_RIGHT_WRITE) != 0) {
-        if (c->system_writes == 0) {
-            sv_die("bug: a slot with WRITE on the System leaves a table that counts none");
+    if (kind == SYS_OBJ_INSTANCE && (k->rights & SYS_RIGHT_WRITE) != 0) {
+        if (c->instance_writes == 0) {
+            sv_die("bug: a slot with WRITE on the Instance leaves a table that counts none");
         }
-        c->system_writes--;
+        c->instance_writes--;
     } else if (kind == SYS_OBJ_DISPLAY && (k->rights & SYS_RIGHT_WRITE) != 0) {
         if (c->display_writes == 0) {
             sv_die("bug: a slot with WRITE on the Display leaves a table that counts none");
@@ -146,10 +146,10 @@ static void holder_leave(struct cell* c, const struct cap* k) {
 }
 
 /* A Cell capability enters c's table as handle h, and c holds it
- * (cell/sys.h, SYS_EVENT_STARTED): an event waiting for its holder is c's
+ * (cell/sys.h, SYS_EVENT_READY): an event waiting for its holder is c's
  * to take from here, naming h, in the delivery that brought the capability
  * or at c's next doorbell. A capability moves into its new table before it
- * leaves the old one (cell_cap_move, op_spawn, and op_msg_send's offer,
+ * leaves the old one (cell_cap_move, op_cell_fork, and op_msg_send's offer,
  * which delivers a message to its sender before the handles leave), so the
  * last slot entered holds it, in another table or in the same one. */
 static void cell_holder_enter(struct cell* c, uint32_t object, int64_t h) {
@@ -792,8 +792,8 @@ static void revision_event(struct cell* c, struct sys_event* e) {
     k->revision_next = 0;
 }
 
-/* The Cell object SPAWN made for c, which names c's slot and incarnation
- * for as long as c->cell_object names it (cap_release, fresh_state). */
+/* The Cell object CELL_FORK or CELL_SPAWN made for c, which names c's slot and
+ * incarnation for as long as c->cell_object names it (cap_release, fresh_state). */
 static struct object* cell_object_of(const struct cell* c) {
     struct object* o = object_at(c->cell_object);
     if (o->kind != SYS_OBJ_CELL || o->cell != c->index || o->incarnation != c->incarnation) {
@@ -802,7 +802,7 @@ static struct object* cell_object_of(const struct cell* c) {
     return o;
 }
 
-/* The cell a Cell object names rang STARTED or ended: the holder of its
+/* The cell a Cell object names rang CELL_READY or ended: the holder of its
  * capability is told with one event, however much happened since it last
  * took one (cell_tell_event), and a capability in transit takes the event
  * to the table it enters (cell_holder_enter). A holder that has ended
@@ -819,9 +819,9 @@ static void cell_tell(struct object* o) {
     }
 }
 
-/* One STARTED or ENDED into e, for the Cell object of the lowest index
+/* One READY or ENDED into e, for the Cell object of the lowest index
  * that c's table holds and that has an event waiting for c: ENDED once
- * its cell has ended, saying whether it had rung STARTED, else STARTED;
+ * its cell has ended, saying whether it had rung CELL_READY, else READY;
  * named by the handle c holds it by, which in the middle of a move within
  * the table is the slot that stays (cell_holder_leave). Found in the
  * object table, whatever c's table holds (sv/cap.c, object_next_told). */
@@ -833,18 +833,18 @@ static void cell_tell_event(struct cell* c, struct sys_event* e) {
     struct object* o = object_at((uint32_t)i);
     uint64_t       handle = o->holder_handle;
     if (o->ended) {
-        struct sys_ended v = { o->code, o->started ? SYS_ENDED_STARTED : 0 };
+        struct sys_ended v = { o->code, o->ready ? SYS_ENDED_READY : 0 };
         event_header(e, handle, SYS_EVENT_ENDED, 0, sizeof v);
         memcpy(e->payload, &v, sizeof v);
     } else {
-        event_header(e, handle, SYS_EVENT_STARTED, 0, 0);
+        event_header(e, handle, SYS_EVENT_READY, 0, 0);
     }
     o->tell = false;
     c->cell_tells--;
 }
 
 /* The cell's own events, in their order: COMMITTED (the flush is done),
- * FRAME, REVISION, the STARTED and ENDED of the cells whose Cell
+ * FRAME, REVISION, the READY and ENDED of the cells whose Cell
  * capabilities it holds, then the hand's records. 1 when one was written. */
 static int deliver_own(struct cell* c, struct sys_event* e) {
     if (c->returned_count != 0) {
@@ -1201,7 +1201,7 @@ void cell_offer(uint32_t endpoint) {
  * MSG_SEND excludes its sending handle and every handle to the destination
  * endpoint. A different handle to the sending endpoint may travel. A last
  * RECV in its own queue would keep the direction open (docs/mailbox.md 3).
- * SPAWN has no sending handle. */
+ * CELL_FORK has no sending handle. */
 int64_t read_handles(
     struct cell*      c,
     uint64_t          d,
@@ -1504,16 +1504,16 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     return closed ? SYS_E_CLOSED : r->credit;
 }
 
-/* STARTED (cell/sys.h): the cell's start is done. A spawned cell's
+/* CELL_READY (cell/sys.h): the cell's start is done. A spawned cell's
  * holder is told (cell_tell). */
-int64_t op_started(struct cell* c, const struct sys_slot* s) {
-    if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0 || c->started) {
+int64_t op_cell_ready(struct cell* c, const struct sys_slot* s) {
+    if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0 || c->ready) {
         return SYS_E_INVALID;
     }
-    c->started = true;
+    c->ready = true;
     if (c->cell_object != CELL_NO_OBJECT) {
         struct object* o = cell_object_of(c);
-        o->started = true;
+        o->ready = true;
         cell_tell(o);
     }
     return 0;
@@ -1545,7 +1545,7 @@ void cell_first_message(
         }
         struct cap* k = &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)];
         k->claim = caps[i].claim;
-        /* Paid for already, on the spawner's share, which is c's (op_spawn). */
+        /* Paid for already, on the spawner's share, which is c's (op_cell_fork). */
         k->charged = object_at(caps[i].object)->kind == SYS_OBJ_SPACE;
         e->caps[i] = (uint64_t)h;
     }

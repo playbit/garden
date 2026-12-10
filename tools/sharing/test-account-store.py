@@ -142,7 +142,7 @@ def run(host):
                     a_ap = re.search(r"^cell (\d+): gardenap,", cells, re.M)[1]
                 owner_slots[name] = re.search(r"^cell (\d+): storeowner,", cells, re.M)[1]
                 caps = pong.garden("caps", name, kvr).stdout
-                assert ": Channel " in caps and ": System " not in caps
+                assert ": Channel " in caps and ": Instance " not in caps
                 wait(name, lambda log: "accountstore selection sent" in log, "owner selection")
                 pong.garden("pause", name, owner_slots[name])
             assert local[a] != local[b]

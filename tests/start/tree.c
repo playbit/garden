@@ -12,7 +12,7 @@ void cell_main(const struct sys_boot_info* boot) {
         }
     }
     if (boot->boot_cap && (boot->boot_rights & SYS_RIGHT_RECV)) {
-        int64_t child = hcall(SYS_OP_SPAWN, 3, 0, 0, 0, 0, (uintptr_t)branch);
+        int64_t child = hcall(SYS_OP_CELL_FORK, 3, 0, 0, 0, 0, (uintptr_t)branch);
         cell_assert(child > 0);
         int64_t peer = (int64_t)boot->boot_cap;
         cell_msg_recv(peer, 1);
@@ -54,13 +54,13 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot->boot_cap) { /* an unrelated data store with the historical key */
         struct sys_attachment a = { .handle = boot->boot_cap, .rights = SYS_RIGHT_SAME };
         cell_assert(
-            hcall(SYS_OP_SPAWN, 1, 0, 0, (uintptr_t)&a, 1, (uintptr_t)word) == SYS_E_INVALID);
+            hcall(SYS_OP_CELL_FORK, 1, 0, 0, (uintptr_t)&a, 1, (uintptr_t)word) == SYS_E_INVALID);
         cell_assert(cell_cap_drop((int64_t)boot->boot_cap) == 0);
         cell_write("tree: unrelated store refused\n", 30);
         return;
     }
 #endif
-    int64_t child = hcall(SYS_OP_SPAWN, boot->entry + 1, 0, 0, 0, 0, (uintptr_t)word);
+    int64_t child = hcall(SYS_OP_CELL_FORK, boot->entry + 1, 0, 0, 0, 0, (uintptr_t)word);
     if (child == SYS_E_INVALID) {
         cell_write("named spawn returned INVALID\n", 29);
         cell_exit(1);
