@@ -96,7 +96,7 @@ fn exercise root ref std.fs.Root, s ref std.fs.Session = {
   var collision = body.blob
   collision[31] = collision[31] ^ 1
   members s collision 0 0 0 0
-  let malformed = fs.call s fs.Request { op = fs.REFS, count = 31 }
+  let malformed = fs.call s { op = fs.REFS, count = 31 }
   assert malformed.status == fs.Invalid
   let pinned = iterator s body.blob
   let stolen = fs.next l pinned

@@ -39,5 +39,5 @@ fn main = {
   let saved = fs.recover s (fsclient.id 43)
   assert saved.status == fs.Ok && saved.info.file == 313 && saved.info.revision.serial == 7
   assert sys.fs.blobs.same saved.info.descriptor[32..64] (sha256 "v7")
-  assert (fs.close s fresh.file 0 fs.RequestId { }).status == fs.Ok
+  assert (fs.close s fresh.file 0 { }).status == fs.Ok
 }

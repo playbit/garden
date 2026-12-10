@@ -169,7 +169,7 @@ fn add q Point, b Affine, one Num, m ref Mod -> Point = {
   let sum = Point { x = x, y = y, z = mult q.z h m }
   let bothzero = 1 - nonzero h & 1 - nonzero r
   let finite = selectpoint sum (twice q m) bothzero
-  selectpoint finite Point { x = b.x, y = b.y, z = one } (1 - nonzero q.z)
+  selectpoint finite { x = b.x, y = b.y, z = one } (1 - nonzero q.z)
 }
 
 -- Signature integer content from the canonical ASN.1 sequence.
@@ -227,7 +227,7 @@ fn checksignature q Affine, message str, r Num, s Num, f ref Mod, n ref Mod -> b
     if bit u i then sum = add sum g unit f
     if bit v i then sum = add sum q unit f
   }
-  if compare sum.z Num { } == 0 then return false
+  if compare sum.z { } == 0 then return false
   let inv = inverse sum.z f
   var x = mult (mult sum.x (mult inv inv f) f) (one ()) f
   if compare x n.p >= 0 then x = subtract x n.p

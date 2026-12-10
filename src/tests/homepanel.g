@@ -11,7 +11,7 @@ fn main = {
   use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
   use std.scene std.text
   var name = arr 32 byte
-  ui.start scene.Info { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
   data.begin ()
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell
@@ -97,8 +97,8 @@ fn main = {
   data.runstate = data.RunFailed
   for _ in 0..100 { for b in "error\n" { push data.runtext b } }
   ui.describe {
-    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
-      ui.box ui.Box { w = 319, h = ui.FILL, scroll = true } { home.source.running 0 }
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box { w = 319, h = ui.FILL, scroll = true } { home.source.running 0 }
       panel.view 280
     }
   }
@@ -136,8 +136,8 @@ fn main = {
   trim data.runtext
   for _ in 0..10 { for b in "diagnostic\n" { push data.runtext b } }
   ui.describe {
-    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
-      ui.box ui.Box { w = 319, h = ui.FILL, scroll = true } {
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box { w = 319, h = ui.FILL, scroll = true } {
         for i in 1..101 { home.source.entryrow 0 i }
         home.source.running 0
       }

@@ -74,7 +74,7 @@ fn start g ref std.wgpu.Gpu -> Renderer = {
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var colors = arr 1 wgpu.ColorTargetState
   colors[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL, blend = wgpu.BlendState { over, over } }
-  let pipe = device.createrenderpipeline g dev wgpu.RenderPipelineDescriptor { vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST } "vs" layouts attrs "fs" colors
+  let pipe = device.createrenderpipeline g dev { vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST } "vs" layouts attrs "fs" colors
   let screen = device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   let mesh = device.createbuffer g dev wgpu.BufferDescriptor { u64 CAPACITY * 24, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST }
   var entries = arr 2 wgpu.BindGroupEntry
@@ -101,7 +101,7 @@ fn atlas g ref std.wgpu.Gpu, dev std.wgpu.Device, q std.wgpu.Queue -> std.wgpu.T
   let extent = wgpu.Extent3D { u32 outline.WIDTH, u32 rows, 1 }
   let tex = wgpu.device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
   let size = rows * outline.WIDTH * 4
-  wgpu.queue.writetexture g q wgpu.TexelCopyTextureInfo { texture = tex } words[0..size] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
+  wgpu.queue.writetexture g q { texture = tex } words[0..size] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
   assert wgpu.queue.onsubmittedworkdone g q
   print "textwave: prepared " STEPS " weights and uploaded " size " atlas bytes in " ((cpuTicks () - t) * 1000 / cpuHz ()) " ms\n"
   wgpu.texture.createview g tex
@@ -213,7 +213,7 @@ fn live g ref std.wgpu.Gpu, r Renderer, s std.wgpu.Surface, input rchan sys.Inpu
     if w != g.window.width || h != g.window.height then {
       w = g.window.width
       h = g.window.height
-      wgpu.surface.configure g s wgpu.SurfaceConfiguration { device = r.device, mode = wgpu.SdrSrgb, width = w, height = h, usage = wgpu.TEXTURE_RENDER_ATTACHMENT }
+      wgpu.surface.configure g s { device = r.device, mode = wgpu.SdrSrgb, width = w, height = h, usage = wgpu.TEXTURE_RENDER_ATTACHMENT }
     }
     wgpu.asktick g
     select {
@@ -304,7 +304,7 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
     let slot = i % 2
     let bytes = try display.map owner.display slot
     let enc = wgpu.device.createcommandencoder g r.device
-    wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } extent
+    wgpu.commandencoder.copytexturetobuffer g enc { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } extent
     let cmd = wgpu.commandencoder.finish g enc
     wgpu.queue.submit g r.queue cmd
     let size = int m.pitch * int m.h

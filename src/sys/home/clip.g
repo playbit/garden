@@ -87,23 +87,22 @@ fn copied ok bool = {
 }
 
 fn pump out ref std.clipboard.Link = {
-  use std.clipboard
   if !signin.pasting || wantpaste then {
     erasebytes received[0..received.len]
     trim received
   }
   if offer != 0 && (!signin.pasting || wantpaste) then {
-    let _ = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = offer } ""
+    let _ = std.clipboard.emit out { op = std.clipboard.RELEASE, offer = offer } ""
     offer = 0
   }
   if copyhash then {
     copyhash = false
     copyid = next ()
-    if !available || !clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+    if !available || !std.clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
   }
   if wantcopy then {
     wantcopy = false
-    let _ = clipboard.publishtext out (next ()) copytext
+    let _ = std.clipboard.publishtext out (next ()) copytext
     trim copytext
   }
   if wantpaste then {
@@ -111,7 +110,7 @@ fn pump out ref std.clipboard.Link = {
     pasteid = next ()
     chosen = false
     offer = 0
-    if !available || !clipboard.paste out pasteid gesture then {
+    if !available || !std.clipboard.paste out pasteid gesture then {
       signin.pasting = false
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
     }
@@ -129,7 +128,7 @@ fn reply out ref std.clipboard.Link, packet str = {
   }
   if !signin.pasting || h.request != pasteid then {
     if h.op == clipboard.BEGIN then {
-      let _ = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = h.offer } ""
+      let _ = clipboard.emit out { op = clipboard.RELEASE, offer = h.offer } ""
     }
     return
   }
@@ -139,7 +138,7 @@ fn reply out ref std.clipboard.Link, packet str = {
     format = h.format
   } else if h.op == clipboard.PUBLISH then {
     pasteid = next ()
-    signin.pasting = chosen && clipboard.emit out clipboard.Head { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
+    signin.pasting = chosen && clipboard.emit out { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
     let limit = if composer then DRAFT else 254
     if body.len > limit - received.len then signin.pasting = false else for b in body {

@@ -232,7 +232,7 @@ fn answer l ref Links, id u32, status std.llm.Status, why str = {
   if let end = l.client then {
     let out = clone end
     l.client = Some end
-    let _ = send out (done id std.llm.Outcome { status = status } why)
+    let _ = send out (done id { status = status } why)
   }
 }
 

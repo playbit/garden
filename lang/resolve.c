@@ -1113,30 +1113,141 @@ static void bind_names(struct resolver* rs, uint32_t names) {
     }
 }
 
-/* Decide whether a nameless callback binds it from the declared signature.
- * Named types resolve in their owner's namespace, regardless of the caller's
- * local imports. Stop at a missing type or a cycle in an unchecked draft. */
-static int unary_callback(struct resolver* rs, uint32_t callee, uint32_t param) {
-    const struct node* type = at(rs, at(rs, param)->a);
-    uint32_t           saved_ns = rs->ns, saved_alias = rs->alias_count;
-    rs->ns = rs->ck->defs[callee].ns;
-    rs->alias_count = 0;
-    for (uint32_t i = 0; type->kind == N_TNAME && i < rs->ck->def_count; i++) {
-        uint32_t tok = type->tok;
-        int      absolute = rs->u->toks[tok].full;
-        uint32_t ns = type->a ? qualifier_ns(rs, type->a) : NS_ROOT;
-        uint32_t d =
-            type->a || absolute
-                ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok))
-                : lookup_up(rs, text(rs, tok), length(rs, tok), 0);
-        if (!d || rs->ck->defs[d].kind != D_TYPE)
-            break;
-        rs->ns = rs->ck->defs[d].ns;
-        type = at(rs, at(rs, rs->ck->defs[d].node)->a);
+/* The definition a declared signature names at the type node t, of any
+ * kind, or 0. Named types resolve in ns, the namespace the signature is
+ * written in, regardless of the caller's local imports. */
+static uint32_t signature_def(struct resolver* rs, uint32_t ns, const struct node* t) {
+    if (t->kind != N_TNAME) {
+        return 0;
     }
+    uint32_t saved_ns = rs->ns, saved_alias = rs->alias_count;
+    rs->ns = ns;
+    rs->alias_count = 0;
+    uint32_t tok = t->tok;
+    int      absolute = rs->u->toks[tok].full;
+    uint32_t q = t->a ? qualifier_ns(rs, t->a) : NS_ROOT;
+    uint32_t d = t->a || absolute ? names_find(rs->ck, q, text(rs, tok), length(rs, tok))
+                                  : lookup_up(rs, text(rs, tok), length(rs, tok), 0);
     rs->ns = saved_ns;
     rs->alias_count = saved_alias;
-    return type->kind == N_TFN && type->a && !at(rs, type->a)->next;
+    return d;
+}
+
+/* The type a declared signature names at the type node t: a D_TYPE, or 0. */
+static uint32_t signature_type(struct resolver* rs, uint32_t ns, const struct node* t) {
+    uint32_t d = signature_def(rs, ns, t);
+    return d && rs->ck->defs[d].kind == D_TYPE ? d : 0;
+}
+
+/* Whether the type node t of a declared signature, which names no type, is
+ * the signature's error: an upper-case name, written without a qualifier,
+ * that is no type variable, a letter alone that names nothing
+ * (lang/types.c resolve_type_app). The callee's check says that error
+ * (E005, E009), so braces at the parameter say nothing more
+ * (lang/call.c check_cons). */
+static int signature_wrong(struct resolver* rs, uint32_t ns, const struct node* t) {
+    const struct tok* k = &rs->u->toks[t->tok];
+    if (t->kind != N_TNAME || k->kind != T_UPPER || t->a != 0 || k->full) {
+        return 0;
+    }
+    return t->b != 0 || k->len != 1 || signature_def(rs, ns, t) != 0;
+}
+
+/* The type callee's parameter takes, from the declared signature, a named
+ * type followed to what it names: a fn type where it takes a block. Stop at
+ * a missing type or a cycle in an unchecked draft. */
+static const struct node* param_type(struct resolver* rs, uint32_t callee, uint32_t param) {
+    const struct node* type = at(rs, at(rs, param)->a);
+    uint32_t           ns = rs->ck->defs[callee].ns;
+    for (uint32_t i = 0; type->kind == N_TNAME && i < rs->ck->def_count; i++) {
+        uint32_t d = signature_type(rs, ns, type);
+        if (!d)
+            break;
+        ns = rs->ck->defs[d].ns;
+        type = at(rs, at(rs, rs->ck->defs[d].node)->a);
+    }
+    return type;
+}
+
+/* Whether the argument at n is braces that construct a value where a
+ * parameter takes one: a construction that names no type, or a block the
+ * parser could not tell from one, "{ }" or "{ a = 1 }", with no parameters
+ * and no use (lang/parse.c parse_bare_cons). */
+static int bare_braces(const struct resolver* rs, uint32_t n) {
+    const struct node* e = at(rs, n);
+    if (e->kind == N_CONS) {
+        return (e->flags & NF_CONS_BARE) != 0;
+    }
+    if (e->kind != N_BLOCK || e->a != 0 || e->c != 0) {
+        return 0;
+    }
+    if (e->b == 0) {
+        return 1;
+    }
+    const struct node* s = at(rs, e->b);
+    if (s->next != 0 || s->kind != N_ASSIGN) {
+        return 0;
+    }
+    const struct node* place = at(rs, s->a);
+    const struct tok*  t = &rs->u->toks[place->tok];
+    return place->kind == N_NAME && place->a == 0 && t->kind == T_LOWER && !t->full;
+}
+
+static void walk_fields(struct resolver* rs, uint32_t n) {
+    for (uint32_t a = at(rs, n)->a; a != 0; a = at(rs, a)->next) {
+        walk(rs, at(rs, a)->kind == N_NAMED ? at(rs, a)->a : a);
+    }
+}
+
+/* The braces at n (bare_braces), an argument where the parameter's
+ * declared type is t: a construction of t, as if its name were written
+ * there. A block turns into one, its assignment into its field. Its "{"
+ * refers to t as a written name does, so every pass after this one finds t
+ * there, and d holds t's name, which the full form writes (lang/fmt.c
+ * fmt_cons); the short form leaves it out. */
+static void bare_cons(struct resolver* rs, uint32_t n, uint32_t t) {
+    struct node* e = &rs->u->nodes[n];
+    if (e->kind == N_BLOCK) {
+        uint32_t s = e->b;
+        if (s != 0) {
+            struct node* f = &rs->u->nodes[s];
+            f->kind = N_NAMED;
+            f->tok = at(rs, f->a)->tok;
+            f->a = f->b;
+            f->b = 0;
+        }
+        e->kind = N_CONS;
+        e->a = s;
+        e->b = 0;
+    }
+    e->flags = NF_CONS_BARE | NF_CONS_SHORT;
+    e->d = rs->ck->defs[t].tok;
+    rs->u->tok_def[e->tok] = t;
+    rs->u->tok_local[e->tok] = 0;
+    rs->u->ref_ns[n] = (uint16_t)rs->ck->defs[t].ns;
+    rs->u->ref_keep[n] = REF_KEEP_FULL;
+    reach(rs, t);
+    walk_fields(rs, n);
+}
+
+/* Whether the construction at n, written with its name, an argument where
+ * the parameter's declared type is t, is one the short form writes without
+ * it (lang/fmt.c fmt_cons): one of t whose fields are all named, which is
+ * what braces read back as there (bare_braces, lang/parse.c
+ * parse_bare_cons). */
+static int short_cons(const struct resolver* rs, uint32_t n, uint32_t t) {
+    const struct node* e = at(rs, n);
+    if (e->kind != N_CONS || (e->flags & NF_CONS_BARE) || rs->u->ref_ns[n] == 0
+        || rs->u->tok_def[e->tok] != t)
+    {
+        return 0;
+    }
+    for (uint32_t a = e->a; a != 0; a = at(rs, a)->next) {
+        if (at(rs, a)->kind != N_NAMED) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void walk(struct resolver* rs, uint32_t n) {
@@ -1157,10 +1268,19 @@ static void walk(struct resolver* rs, uint32_t n) {
             break;
         case N_FIELD: walk_chain(rs, n); break;
         case N_CONS:
-            name_ref(rs, n, e->tok, e->b);
-            for (uint32_t a = e->a; a != 0; a = at(rs, a)->next) {
-                walk(rs, at(rs, a)->kind == N_NAMED ? at(rs, a)->a : a);
+            /* not an argument where the parameter's declared type is its
+             * type, which the call took (bare_cons, short_cons) */
+            rs->u->nodes[n].flags &= (uint8_t)~(NF_CONS_SHORT | NF_CONS_SAID);
+            if (e->flags & NF_CONS_BARE) {
+                /* of no type: the checker says so (check_cons) */
+                rs->u->tok_def[e->tok] = 0;
+                rs->u->tok_local[e->tok] = 0;
+                rs->u->ref_ns[n] = 0;
+                rs->u->nodes[n].d = 0;
+            } else {
+                name_ref(rs, n, e->tok, e->b);
             }
+            walk_fields(rs, n);
             break;
         case N_CALL: {
             if (e->flags & NF_PROG_TARGET) {
@@ -1197,11 +1317,32 @@ static void walk(struct resolver* rs, uint32_t n) {
             uint32_t           param =
                 d && rs->ck->defs[d].kind == D_FN ? at(rs, rs->ck->defs[d].node)->a : 0;
             for (; a != 0; a = at(rs, a)->next) {
-                if (at(rs, a)->kind == N_BLOCK) {
-                    int unary = unary_callback(rs, d, param);
+                /* A block where the parameter takes a fn binds it when
+                 * that has one parameter; braces where it takes a value
+                 * of a named type construct one, and a construction of
+                 * that type there may leave its name out. Only braces and
+                 * constructions ask. */
+                int                braces = at(rs, a)->kind == N_BLOCK || at(rs, a)->kind == N_CONS;
+                const struct node* pt = braces && param != 0 ? param_type(rs, d, param) : NULL;
+                uint32_t           named =
+                    pt != NULL && pt->kind != N_TFN
+                        ? signature_type(rs, rs->ck->defs[d].ns, at(rs, at(rs, param)->a))
+                        : 0;
+                if (named != 0 && bare_braces(rs, a)) {
+                    bare_cons(rs, a, named);
+                } else if (at(rs, a)->kind == N_BLOCK) {
+                    int unary = pt != NULL && pt->kind == N_TFN && pt->a && !at(rs, pt->a)->next;
                     walk_block(rs, a, unary ? BLOCK_IT : BLOCK_SLOT, 0);
                 } else {
                     walk(rs, a);
+                    if (named != 0 && short_cons(rs, a, named)) {
+                        rs->u->nodes[a].flags |= NF_CONS_SHORT;
+                    } else if (
+                        named == 0 && param != 0 && bare_braces(rs, a)
+                        && signature_wrong(rs, rs->ck->defs[d].ns, at(rs, at(rs, param)->a)))
+                    {
+                        rs->u->nodes[a].flags |= NF_CONS_SAID;
+                    }
                 }
                 param = at(rs, param)->next;
             }

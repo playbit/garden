@@ -204,7 +204,7 @@ fn walk bytes str, f ref Face, start int, measure bool -> bool = {
     let job = stack[pending]
     if job.marker != 0 then {
       level = level + (if job.marker == 1 then 1 else -2)
-      if level < 0 || level > 8 || !emit job.marker false Box { } then return false
+      if level < 0 || level > 8 || !emit job.marker false { } then return false
       continue
     }
     let p = job.pos

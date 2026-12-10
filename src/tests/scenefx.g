@@ -193,7 +193,7 @@ fn refusals = {
   store.resources[0].sent[0] = false
   store.resourcecount = 0
   store.colorbases[0][0] = 0
-  assert put scene.Node { id = 3, kind = scene.Canvas, w = 64, h = 16 }
+  assert put { id = 3, kind = scene.Canvas, w = 64, h = 16 }
   var draw = box 0 0
   draw.paint = scene.ColorPaint
   draw.effect = 0
@@ -309,13 +309,13 @@ fn before step int = {
     }
     12 => {
       assert store.delete 0 2 && store.delete 0 1
-      assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY }
+      assert put { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY }
       var n = box 1 0
       n.parent = 10
       assert put n
     }
     13 => {
-      assert put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+      assert put { id = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
       var n = box 2 0
       n.parent = 10
       n.order = 1
@@ -349,8 +349,8 @@ fn before step int = {
       n.y = 0
       n.h = 4
       assert put n
-      assert put scene.Node { id = 3, kind = scene.Box, x = 104, y = 4, w = 16, h = 4, color = WHITE }
-      assert put scene.Node { id = 4, kind = scene.Box, order = 3, x = 104, y = 60, w = 16, h = 4, color = WHITE }
+      assert put { id = 3, kind = scene.Box, x = 104, y = 4, w = 16, h = 4, color = WHITE }
+      assert put { id = 4, kind = scene.Box, order = 3, x = 104, y = 60, w = 16, h = 4, color = WHITE }
     }
     19 => {
       assert store.delete 0 4 && store.delete 0 3 && store.delete 0 2 && store.delete 0 1

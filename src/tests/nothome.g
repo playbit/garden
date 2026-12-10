@@ -17,7 +17,7 @@ fn main = {
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.MsgInfo then panic "nothome: FAILED: opening the scene: run beside the compositor, as its client\n"
-  scene.put bytes scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, cell = 2 } ""
+  scene.put bytes { id = 1, kind = scene.Cell, w = 100, h = 100, cell = 2 } ""
   try send out (encode scene.Up { kind = scene.MsgPresent })
   var m = try recv inbox
   while load u32 m 0 != u32 scene.MsgRefused { m = try recv inbox }
@@ -30,7 +30,7 @@ fn main = {
   if k.what != scene.RefusedKeys then panic "nothome: FAILED: KEYS was not refused\n"
   print "nothome: a CELL node refused for its reason, " (u32 r.reason) ", and KEYS refused, as a client that is no home's\n"
   let pos = int (load u64 bytes 8)
-  scene.put bytes scene.Node { id = 1, kind = scene.Box } ""
+  scene.put bytes { id = 1, kind = scene.Box } ""
   store bytes (scene.RING_HEADER + pos + 16 + 8) (u32 99)
   try send out (encode scene.Up { kind = scene.MsgPresent })
   m = try recv inbox

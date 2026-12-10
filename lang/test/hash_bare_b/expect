@@ -1,0 +1,32 @@
+$ check
+= 0
+5 definitions, 1 programs
+$ cc app.main
+= 0
+$ hash app.main
+= 0
+32a503eb1081bd7d683b64afb2d98dfa01eeb5a936495e1cd3138dbff503abb1 7bc1365a241627f4d76d0d9679634b9a4a50c50841d0e6e08bb6cc26ace9d652 app.main
+$ full app.main
+= 0
+fn main = {
+  var n = 0
+  let x = @lib.boxed @lib.Box { w = 2, h = 3 } { n = n + 1 }
+  let y = @lib.area @lib.Box { gap = 1 }
+  exit (x + y + n)
+}
+$ fmt app.main
+= 0
+fn main = {
+  var n = 0
+  let x = lib.boxed { w = 2, h = 3 } { n = n + 1 }
+  let y = lib.area { gap = 1 }
+  exit (x + y + n)
+}
+$ find Box
+= 0
+type app.Box = rec q int
+type lib.Box = rec w int, h int, gap int
+  app.main:2
+  app.main:3
+  lib.area:0
+  lib.boxed:0

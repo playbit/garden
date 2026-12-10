@@ -128,7 +128,7 @@ fn putlocal p ref std.clipboard.Link = {
   h.format = 2
   assert clipboard.format p h "garden.local.empty" false
   assert clipboard.payload p h ""
-  assert clipboard.emit p clipboard.Head { op = clipboard.PUBLISH, request = h.request, offer = h.offer } ""
+  assert clipboard.emit p { op = clipboard.PUBLISH, request = h.request, offer = h.offer } ""
 }
 
 fn getlocal p ref std.clipboard.Link = {
@@ -212,7 +212,7 @@ fn keys port ref std.clipboard.Link = {
       enumerate port ui.keygestures[i]
       if previous != 0 && lease != 0 then {
         assert previous != lease && read port previous 3
-        assert std.clipboard.emit port std.clipboard.Head { op = std.clipboard.RELEASE, offer = previous } ""
+        assert std.clipboard.emit port { op = std.clipboard.RELEASE, offer = previous } ""
       }
       selected = lease != 0 && read port lease 2
       if selected then {

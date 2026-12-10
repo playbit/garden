@@ -95,11 +95,11 @@ fn valid edit Edit, f Fact -> bool = {
   if f.id <= 0 || f.id == 1 && f.op != Change then return false
   let s = f.fields
   if !validtarget s.alias.target || !names.utf8 s.kind.bytes then return false
-  if !observed edit s.body.stamp && !samevalue s.body Value { } then return false
-  if !observed edit s.kind.stamp && !samevalue s.kind Value { } then return false
-  if !observed edit s.alias.stamp && !samealias s.alias Alias { } then return false
+  if !observed edit s.body.stamp && !samevalue s.body { } then return false
+  if !observed edit s.kind.stamp && !samevalue s.kind { } then return false
+  if !observed edit s.alias.stamp && !samealias s.alias { } then return false
   let location = f.parent > 0 && f.parent != f.id && f.rank > 0 && names.component f.name
-  let unplaced = f.parent == 0 && f.name.len == 0 && f.rank == 0 && same f.origin Stamp { }
+  let unplaced = f.parent == 0 && f.name.len == 0 && f.rank == 0 && same f.origin { }
   let body = same s.body.stamp edit.stamp
   let kind = same s.kind.stamp edit.stamp
   let alias = same s.alias.stamp edit.stamp
@@ -107,8 +107,8 @@ fn valid edit Edit, f Fact -> bool = {
     Birth => location && f.rank == 1 && same f.origin edit.stamp
     Move => location && same f.origin edit.stamp && !body && !kind && !alias
     Change => unplaced && (body || kind || alias) && (!body || s.body.bytes.len > 0) && (!alias || !body && !kind)
-    Fallback => location && includes edit.context f.origin && samefields s Fields { }
-    Delete => unplaced && samefields s Fields { }
+    Fallback => location && includes edit.context f.origin && samefields s { }
+    Delete => unplaced && samefields s { }
   }
 }
 
@@ -253,7 +253,7 @@ fn validgroup rows view Row, changes view Fact, edit Edit, partial bool -> bool 
       continue
     }
     if f.op == Birth then {
-      if !witnesses Fields { } f.fields edit.stamp then return false
+      if !witnesses { } f.fields edit.stamp then return false
     } else {
       if f.rank < 2 || f.rank > maxrank || f.op == Fallback && f.rank < 3 then return false
       if f.op == Move then moved = true else fallback = true
