@@ -155,13 +155,13 @@ static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int6
  * sys_inspect_cell): it holds the two live cells at a megabyte each
  * (sv/cap.h, SV_CELL_RAM) and the counter's page, within a limit of whole
  * blocks. */
-static void same_share(const struct sys_inspect_cell* self, const struct sys_inspect_cell* counter) {
+static void same_share(
+    const struct sys_inspect_cell* self, const struct sys_inspect_cell* counter) {
     EXPECT(self->share == self->index, "this cell charged to its own slot's share");
     EXPECT(counter->share == self->index, "the counter charged to its spawner's share");
     EXPECT(self->zero == 0 && counter->zero == 0, "a record's zero");
     EXPECT(
-        counter->held == self->held && counter->limit == self->limit,
-        "one share in both records");
+        counter->held == self->held && counter->limit == self->limit, "one share in both records");
     EXPECT(self->limit != 0 && self->limit % SYS_BLOCK_SIZE == 0, "a limit of whole blocks");
     EXPECT(
         self->held >= 2 * (SYS_U64(1) << 20) + SYS_PAGE_SIZE && self->held <= self->limit,
