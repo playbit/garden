@@ -84,6 +84,13 @@ def main():
         assert len(files) == 1, (out, files)
         return files[0]
 
+    # many_blobs, spawned_readers, large_blob and catalog_refusal each import
+    # a directory of their own files alone, with .base the whole tree's
+    # commit. That is no delta: an import replaces the tree (docs/source.md
+    # 7), so main then holds those files, the earlier imports' merged in,
+    # and no prelude.g. Their prints are literals alone, one write that
+    # needs none of the prelude's printers; a print of a number would be
+    # refused, E007 for printbytes, unless the whole tree came with it.
     def many_blobs(temp, base):
         # Every slot a program may have, each from the store: 60 distinct
         # 512 KiB blobs, 30 MiB that no cell copies. The program reads the
