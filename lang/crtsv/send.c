@@ -56,19 +56,16 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
  * moves nothing that sv having it would close or drop here
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
  * ready, no spawn waits and no record settles, which would each run or
- * ring first, no select waits until a deadline, which the cell's next
- * WAIT has to carry and this one does not (lang/crt.c g_sched_wait), and
- * no event is on the queue, looked at last since the
+ * ring first, and no event is on the queue, looked at last since the
  * look takes what is the runtime's own (cell_event_next), as the
  * scheduler's dispatch does before its WAIT; and the coroutine is not
  * canceled, which sends with SYS_MSG_NOW and receives nothing. The WAIT
  * sleeps only when the send was not refused (cell/sys.h, SYS_OP_WAIT),
  * and then the coroutine would have slept in its receive or on the send's
- * seq all the same. */
+ * seq all the same, no later than the deadline the scheduler's WAIT would
+ * have carried, which the ride's carries (g_sv_ride). */
 static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
-    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_sleepers != 0
-        || g_cos[g_current].canceled)
-    {
+    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
@@ -97,7 +94,12 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
  * one message more, which waits in its stash for the next receive; and a
  * coroutine canceled while its send is pending leaves the credit out, as
  * one canceled parked in its recv does. Telling the cell whether sv made
- * the pull would cost the TAKEN and CLOSED events a field. */
+ * the pull would cost the TAKEN and CLOSED events a field. The WAIT
+ * carries the soonest deadline of a parked select (lang/crt.c g_until), as
+ * the scheduler's would: one that ends with nothing unread behind a send
+ * that was not refused ended at that deadline, and what is due wakes
+ * (g_timers) before the coroutine goes on to its recv. With an event the
+ * clock is read where the scheduler hands it out, as after its own WAIT. */
 static int64_t g_sv_ride(
     struct g_chan* ch,
     const uint8_t* p,
@@ -106,8 +108,16 @@ static int64_t g_sv_ride(
     uint32_t       flags,
     struct g_chan* then) {
     int64_t pull = then->credits == 0 ? then->sv_r : 0;
+    int64_t until = g_until();
     int64_t r = cell_msg_send_pull_wait(
-        ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags, pull);
+        ch->sv_w,
+        n != 0 ? p : (const void*)0,
+        (uint64_t)n,
+        x->caps,
+        x->n,
+        flags,
+        pull,
+        (uint64_t)until);
     if (pull != 0 && r == 0) {
         then->credits = 1;
         then->asked = g_rings;
@@ -117,6 +127,9 @@ static int64_t g_sv_ride(
     g_pulls = 0;
     g_rings++;
     g_waits++;
+    if (until != 0 && r >= 0 && cell_event_peek(0) == (const struct sys_event*)0) {
+        g_timers();
+    }
     return r;
 }
 

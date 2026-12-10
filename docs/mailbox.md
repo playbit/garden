@@ -802,8 +802,8 @@ flowchart TB
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
   handles, count, flags)`; `cell_msg_send_wait` with the same
   arguments, that send and a `cell_wait` in one doorbell (section 3),
-  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s and a
-  pull between the two with `SYS_RECV_IF_SENT`;
+  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s, a
+  pull between the two with `SYS_RECV_IF_SENT` and the `WAIT`'s deadline;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_fork(entry, payload,
@@ -829,7 +829,7 @@ flowchart TB
   TAKEN or CLOSED is owed (the record counts a pending one's only once
   that event comes, so that another receiver that parks meanwhile asks
   for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
-  run or ring first;
+  run or ring first, with the deadline the scheduler's `WAIT` would carry;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `CELL_FORK` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`

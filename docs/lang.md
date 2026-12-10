@@ -1545,7 +1545,8 @@ send still receives its completion after the capability moves.
   reach the supervisor first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
   not canceled), the send, the receive's request and the `WAIT` go to the
-  supervisor together, the request made when the send completes, at once
+  supervisor together, the `WAIT` no later than the soonest deadline a
+  `select` waits until ([Timers](#timers)), the request made when the send completes, at once
   or when its message is taken or discarded, as the receive would have
   made it then (except that, for a pending send, a request another
   receiver of the channel left unused meanwhile is not reused, so one
