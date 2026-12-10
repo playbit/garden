@@ -110,6 +110,23 @@ int garden_gpu_vsync(uint32_t stream);
 // 0, or the GPU_GONE_* reason: NO_STREAM for a stream that is not open,
 // WIRE when the server refused the bytes, which ends the stream.
 int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size);
+// GPU_SHARE (cell/gpu.h): an ordinary texture of the stream's device
+// under the handle its client reserved, which the stream draws for
+// another stream to show (from 0) or which shows what another draws.
+// 0, or the GPU_GONE_* reason: NO_STREAM for a stream that is not open,
+// WIRE for a device that is not the stream's or a handle its server
+// does not take, which ends the stream.
+struct gpu_share;
+int garden_gpu_share(uint32_t stream, const struct gpu_share* share);
+// GPU_PRESENT: the picture in the texture the stream draws for another,
+// under the id, is passed to the textures that show it and kept for one
+// that comes to. Nothing when the stream draws no such texture. 0, or
+// NO_STREAM.
+int garden_gpu_present(uint32_t stream, uint32_t texture_id);
+// After garden_gpu_events: a stream that shows a texture which has a new
+// picture since the stream was last named here, or 0 when there is none
+// left. The copy into its texture is submitted by then.
+uint32_t garden_gpu_presented(void);
 // GPU_CLOSE: the stream's server and every object it held go. Nothing for
 // a stream that is not open.
 void garden_gpu_close(uint32_t stream);

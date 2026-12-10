@@ -79,7 +79,11 @@ group with that opacity, and a click on Show brings it back, after
 which the frame must be the one before it faded. The bar shows the red
 dot of the list's first row, which is under it; a turn of the wheel
 over the list brings the second row there, and the bar, where it was,
-shows that row's blue dot.
+shows that row's blue dot. The Live page's canvas shows a texture the
+gallery draws with its own GPU device, which reaches the compositor on
+the GPU with nothing read back: the display has the picture the page
+says, after Next the next one, and after Smaller that one from a
+texture of half the pixels each way, its squares twice as wide.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -299,6 +303,7 @@ PAGES = [
     ("click", "Images", "images"), ("click", "Next", "images next"),
     ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
     ("roll", -24, "backdrop scrolled"),
+    ("click", "Live", "live"), ("click", "Next", "live next"), ("click", "Smaller", "live small"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -374,6 +379,34 @@ def images(name, said):
     light = [sum(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
     if len(light) != 2 or (light[0] < light[1] - 60) != (made == "1") or (light[1] < light[0] - 60) != (made == "2"):
         sys.exit(f"ui-gallery: FAILED: at {said} the pixels across the last two squares of the image are {lines[3][6:]!r} of {lines[-1]!r}: not image {made}'s")
+
+
+# The Live page: which picture each of its frames shows, and how many of the display's pixels a square of it is wide.
+LIVED = {"live": ("1", 16), "live next": ("2", 16), "live small": ("2", 32)}
+
+
+def lives(name, said):
+    """What the tree and the display must say at the frame `said` of the Live page."""
+    tree = garden("tree", "-n", name).stdout
+    found = [tuple(float(v) for v in m.groups()) for m in CANVAS.finditer(tree)]
+    made, square = LIVED[said]
+    if [f[2:] for f in found] != [(256, 160)] or counts(name) != [made]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's canvases are {found} and its numbers {counts(name)}, not one canvas of 256x160 and {[made]}:\n{tree[-2500:]}")
+    # The canvas shows a texture the gallery draws with its own GPU device and the host passes to the compositor's
+    # (std.wgpu.shared): the Images page's picture, whose squares of 16 of its pixels are darker in turn, the other ones
+    # in the next picture (src/sys/ui_gallery.g, fill). The texture is 256 by 160 or, after Smaller, 128 by 80, over the
+    # same 256 by 160 of the display, where a square is then 32 wide. 150 down, the display's pixels 222 and 226 from
+    # the canvas's left are either side of an edge between squares at both sizes; 239 and 240 are either side of one at
+    # the first size and inside one square at the second. A square's dark is three quarters of its light.
+    pixels = row(name, round(found[0][0]) + 222, round(found[0][1]) + 150, 19)
+    light = [sum(pixels[i]) for i in (0, 4, 17, 18)]
+    odd = made == "1"
+    if square == 16:
+        fits = (light[2] < light[3] - 40) == odd and (light[3] < light[2] - 40) != odd and abs(light[0] - light[1]) > 40
+    else:
+        fits = light[0] < light[1] - 40 and abs(light[2] - light[3]) < 12
+    if not fits:
+        sys.exit(f"ui-gallery: FAILED: at {said} the canvas's pixels 222, 226, 239 and 240 from its left, 150 down, have the light {light} of {pixels}: not picture {made} in squares {square} wide")
 
 
 # The Backdrop page: the blur of each of the tree's boxes of a backdrop, in its order, and at each of its frames the
@@ -683,6 +716,8 @@ def boot(out):
                 images(name, said)
             if said in MISTED:
                 glass(name, said)
+            if said in LIVED:
+                lives(name, said)
             if said in FIELDS:
                 fields(name, said)
             if said in DRAWN:

@@ -240,7 +240,9 @@ type PeerCaps = rec
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
 -- is the bytes of the resources it sent, letgo how many of them it has
 -- let go (RELEASE) that a node of its still names, which a present
--- looks at again (shed), and told is the last INFO reply.
+-- looks at again (shed), and told is the last INFO reply. gpuasked is
+-- that it asked for a GPU stream, and gpuname the name the host gave
+-- the one it was vouched for, 0 for none (gpu).
 type Client = rec
   used bool,
   gone bool,
@@ -259,7 +261,8 @@ type Client = rec
   tail u64,
   held u64,
   letgo int,
-  gpuasked bool
+  gpuasked bool,
+  gpuname u32
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
@@ -289,6 +292,11 @@ global mode Mode = Mode { }
 global home int = -1
 
 global clients arr 7 Client = arr 7 Client
+
+-- The names given to clients' GPU streams so far: each is one more than
+-- the last, so no client has the name one before it had.
+global gpunames u32 = 0
+
 global seen int = 0
 global gones int = 0
 global resourcecaps int = 0
@@ -540,7 +548,9 @@ fn receive c ref PeerCaps, w ref Fwd = {
 -- The host vouches for it to the gpu cell on c.mint, a handle of the
 -- compositor's own Channel to that cell, and the gpu cell makes the
 -- stream and answers the client (cell/gpu.h, GPU_NOTE_MINT): the host
--- never holds the stream. One ask in a client's life goes on, so that
+-- never holds the stream. The note gives the stream a name of the
+-- host's, by which the store shows a texture the client draws
+-- (std.scene.store.texture) and nobody else's. One ask in a client's life goes on, so that
 -- the gpu cell's places are not one client's to take. The host answers
 -- itself, with the reason and no stream, when the client asked before,
 -- when it has no gpu cell to ask, as a worker's host has none, or when
@@ -554,9 +564,13 @@ fn gpu c ref PeerCaps, k int, w ref Fwd = {
     if !clients[k].gpuasked then {
       clients[k].gpuasked = true
       if let tx = c.mint then {
-        let went = sendraw tx (wgpu.mintnote ()) (clone reply)
+        gpunames = gpunames + 1
+        let went = sendraw tx (wgpu.mintnote gpunames) (clone reply)
         c.mint = Some tx
-        if went then return
+        if went then {
+          clients[k].gpuname = gpunames
+          return
+        }
       }
     }
     select {
@@ -620,8 +634,8 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 }
 
 -- What record r of client k's ring does to its scene: a node put, a
--- node deleted, a node's look in a state, or nothing for the ring's
--- padding. NoReason, or why it
+-- node deleted, a node's look in a state, a canvas's list or its
+-- texture, or nothing for the ring's padding. NoReason, or why it
 -- was not taken. A function of its own, which sends nothing, so that
 -- apply has one refusal to send: a function that sends is compiled
 -- into each place that calls it.
@@ -649,6 +663,11 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
       if int l.size > size - LIST_BYTES then return BadText
       return store.list k l.id v (off + LIST_BYTES) (int l.size)
     }
+    return BadKind
+  }
+  if r.kind == u32 NodeTexture then {
+    if size < TEXTURE_BYTES then return BadText
+    if let t = decode CanvasTexture v[off..off + TEXTURE_BYTES] then return store.texture k t clients[k].gpuname
     return BadKind
   }
   if r.kind == u32 Pad then return NoReason

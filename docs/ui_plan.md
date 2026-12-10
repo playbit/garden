@@ -294,25 +294,42 @@ producers.
   marks.
   [What a chart costs as a canvas and as nodes](measurements/ui-canvas.md)
 - **A WebGPU surface.** The cell's own device draws into a texture the
-  scene places. This is m7.md 11's surface node. Until the two devices
-  share a texture the program reads its texture back and sends the
-  pixels as an image of its own, which a box shows and which it lets
-  go by name when the next one is shown (`std.ui.image`, docs/home.md
-  5, "Images"; docs/m4.md 3).
+  scene places: a canvas shows the texture under its list's draws, the
+  whole picture over its whole rectangle, when the program names the
+  texture in a record of its own (`SCENE_RECORD_NODE_TEXTURE`,
+  docs/m4.md 3; `std.ui.image.show`, docs/home.md 5, "Images"). The
+  program presents a picture when it has drawn one and the compositor
+  draws a frame with it: no pixel is read back, no description is
+  made, and neither waits for the other. A client has four such
+  canvases at once and 64 MiB of them.
+  **Debt:** a picture that comes has the compositor place the whole
+  scene again. A canvas given another texture shows nothing for a
+  frame when that texture's first picture is still being drawn.
+  The inspector's tree does not say that a canvas has a texture. What
+  a client's own device holds is not bounded by the scene's 64 MiB.
+  [What a picture costs to pass](measurements/ui-shared-texture.md)
+
+  A picture that is drawn once is an image instead: the program reads
+  its texture back and sends the pixels, which a box shows and which
+  it lets go by name when the next one is shown (`std.ui.image`).
 
 A canvas is to nest: a display list names another canvas's texture as a
-paint. No list does yet, since no canvas is a texture, and a draw is no
-image, outline or color font's run either: the gallery's chart asks for
-none.
+paint. No list does yet, and a draw is no image, outline or color
+font's run either: the gallery's chart asks for none.
 
-The spike read both hosts for the second producer and ran nothing. Each
-stream has its own wire server and its own device, and devices share no
-texture. **Guess**, the spike's: on the Mac `vzrun` makes IOSurfaces,
-imports each into both devices as shared texture memory and injects the
-textures under ids the two clients reserved, as the window's surface is
-injected today, with a fence between the streams' frames. In the browser
-one device for all streams gives sharing for nothing and gives up
-isolation between them, and a copy per frame on the GPU keeps it.
+Each stream has its own wire server and its own device, and devices
+share no texture. The plan's guess was that `vzrun` would import an
+IOSurface into both devices as shared texture memory and inject its
+texture under the ids the two clients reserved, and that the browser
+would copy on the GPU. Checked: Dawn's wire passes neither the memory
+nor its access, a texture of shared memory is valid only between an
+access's begin and end, and a client's commands are in no order with
+another stream's. So each client has an ordinary texture of its own
+device and the host copies the picture between them, through the
+IOSurface on the Mac and through a canvas on no page in the browser,
+where each stream keeps a device of its own (docs/m7.md 6, "Shared
+textures"; docs/web.md). The two copies are the price, named there as
+a debt.
 
 The read back is measured: on the Mac 0.4 ms for 1 MiB and 3.2 ms for
 a full 2560 by 1600 window at the least, 1.2 to 1.4 and 6.8 to 8.2 ms
@@ -595,13 +612,13 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back. Shared textures follow open question 4 |
+| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back, and its Live page shows a texture that device draws, as drawn, on the Mac and the web host |
 | 10 | Backdrop (3.8) | The gallery's Backdrop page shows glass over what scrolls under it, on the Mac and the web host |
 
-Step 9 is done to its read back: images, their release, and the
-gallery's image drawn with its own GPU device. Shared textures wait
-for an answer (open question 4). Step 10 is done, with the gallery for
-its caller: the design has none.
+Step 9 is done: images, their release, the gallery's image drawn with
+its own GPU device, and a canvas that shows a texture the program
+draws. Step 10 is done, with the gallery for its caller: the design
+has none.
 
 ## 5) Left out, by name
 
@@ -694,6 +711,9 @@ Decided by Rasmus on 2026-12-09:
   cell, which mints one at the compositor's word. The language changes
   first, so that the ask can bring the channel its answer comes on
   (3.6).
+- A canvas shows a texture its program draws, now and not when a
+  program first needs one (3.6). A client shows the texture of a
+  stream it vouched for and of no other, which the `gpu` cell keeps.
 
 Open:
 
@@ -704,6 +724,3 @@ Open:
 3. **A second GPU Channel for one cell** (3.1), so a program and its
    worker both draw. The `gpu` cell's note for it is there (3.6) and
    has no such caller.
-4. **Texture sharing** for a WebGPU canvas (3.6): who may attach whose
-   canvas, the fence's order across streams, RGBA16Float IOSurfaces, and
-   whether Dawn's wire passes the native features. None of it is run.

@@ -110,6 +110,24 @@ the fault's syndrome in the signal frame, which the launcher reads.
   other is refused.
 - [wire.js](../host/web/wire.js) is a dawn_wire server for the commands
   `std.wgpu` sends, on the browser's WebGPU.
+- **A texture one stream draws and another shows** (docs/m7.md 6,
+  "Shared textures") is two textures here as on the Mac, since each
+  stream has a `GPUDevice` of its own. The picture goes from the one
+  to the other through a canvas that is on no page: at the drawing
+  stream's `GPU_PRESENT` its device copies its texture into the
+  canvas's, and the showing stream's queue takes the canvas as an
+  external image, in the same turn of the page, which the browser
+  orders. The canvas is RGBA16Float in extended Display P3 with
+  premultiplied alpha and the image is taken as that, so the texels
+  arrive as drawn. A `GPU_SHARE` or `GPU_PRESENT` runs in its stream's
+  order, after commands the stream holds back for an adapter or a
+  device.
+  **Debt:** a texture that comes to show one after its picture was
+  presented is given the drawn texture as it is then, where the Mac
+  gives it the picture as presented: what the stream drew since its
+  present is in it until the next one. The canvas keeps no picture
+  past the turn it was copied in, so the picture as presented would
+  be a third texture a shared one.
 - [input.js](../host/web/input.js) sends the canvas's keyboard and
   pointer on the input port, as vzrun's view does.
 - [blob.js](../host/web/blob.js) serves the filesystem's public reads on vsock

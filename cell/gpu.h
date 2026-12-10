@@ -53,7 +53,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 9u          /* of this file's layout and frames */
+#define GPU_VERSION 10u         /* of this file's layout and frames */
 /* The Dawn behind the ring, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -102,7 +102,8 @@ struct gpu_ring { /* at the start of piece 0 */
 /* A frame: this header, then size bytes, then zeros up to a multiple of 8. */
 struct gpu_frame {
     uint32_t size;   /* of the payload, at most GPU_FRAME_MAX */
-    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE */
+    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE, */
+                     /* GPU_SHARE, GPU_PRESENT                                          */
     uint16_t stream; /* the gpu cell's number for a client, 1 to GPU_STREAMS_MAX; */
                      /* 0 for the ring itself                                    */
 };
@@ -150,6 +151,94 @@ struct gpu_frame {
  * one another faster, as in a window that is being dragged, only the
  * last is said, and one may be said that the client already has. */
 #define GPU_SURFACE 6
+/* To the service, with a struct gpu_share: a texture by which one stream
+ * shows what another draws. Each stream has a device of its own, and
+ * devices share no texture, so each of the two has a texture of its own
+ * device and the service passes the picture between them (GPU_PRESENT).
+ * The stream that draws sends a frame that says so, from 0; the stream
+ * that shows sends one that names the other's texture. Either gets an
+ * ordinary texture of the device the frame names, RGBA16Float and of
+ * the frame's size, under the handle its client reserved as it reserves
+ * any object's. So the frame stands in its stream's order among the
+ * GPU_WIRE frames, where the command that made a texture would, and
+ * the stream goes on with no answer. The one drawn may be rendered
+ * into, bound, and copied either way; the one shown is the same, and
+ * what its stream writes there is gone at the next picture. The two
+ * meet in the service once both frames have come, in either order, when
+ * they say one size. Any number of textures show one, and each has its
+ * pictures: a client that makes the texture it shows with anew has both
+ * for a while. A texture is shared for as long as its stream holds the
+ * handle: the release that ends any texture ends its side, and the
+ * other side's texture stays as it is then.
+ *
+ * A texture that shows names a stream by its number, which the next
+ * stream made in that place has too. So it names the stream that is
+ * open under the number when the frame comes, and no stream once that
+ * one is over: it keeps the last picture, and what the next stream of
+ * the number draws is not its to show.
+ *
+ * What does not fit is a texture all the same, since the handle is
+ * taken: one of a side of 0 or past GPU_SHARE_SIDE_MAX is an error
+ * texture, with an error of the device that says so; one drawn past
+ * GPU_SHARES_MAX of the stream's is nobody's to show, with an error of
+ * the device that says so; one shown past the 2 * GPU_STREAMS_MAX *
+ * GPU_SHARES_MAX that the service holds for all streams has no picture,
+ * with an error of its device; one shown that names a stream that is
+ * not open, no texture that stream draws, or one of another size, has
+ * no picture and no error, since what it names is another client's
+ * word. For a stream that is not open the answer is GPU_GONE with
+ * GPU_GONE_NO_STREAM; for a handle or a device the server does not
+ * take, with GPU_GONE_WIRE, which ends the stream. */
+#define GPU_SHARE 7
+/* To the service, with a struct gpu_present: the texture named, which
+ * the stream draws for another, holds a picture. What the stream's
+ * commands up to here drew on it is passed to the textures that show
+ * it, by copies on the GPU that neither client waits for. A present
+ * that comes while the one before is under way is kept, one at most:
+ * when that one is over the picture is passed as it is by then, so the
+ * last picture arrives and one between may not. The picture of a
+ * texture nothing shows yet is kept all the same: the texture that
+ * comes to show it has it from that texture's own GPU_SHARE on when the
+ * picture is drawn by then, and when it is drawn otherwise. (In a
+ * browser tab that texture has what the stream drew since the present
+ * too, until its next one: docs/web.md.) For a texture the stream does
+ * not draw for another, nothing.
+ * To the cell, with no payload: a texture the stream shows has a new
+ * picture, which every command the stream sends from here on finds
+ * there. It names no texture: one frame may be for several, and its
+ * client draws what it shows anew. */
+#define GPU_PRESENT 8
+
+/* GPU_SHARE. From a client, from is 0 or the name it gave a stream
+ * when it vouched for it (GPU_NOTE_MINT): a client shows what a cell it
+ * vouched for draws and nobody else's. The gpu cell writes that
+ * stream's number in the name's place, or GPU_SHARE_NOBODY when the
+ * name is of no stream that the client vouched for and that is still
+ * there, so the service is told a stream and never a name. */
+#define GPU_SHARE_NOBODY 0xFFFFFFFFu
+struct gpu_share {
+    uint32_t texture_id; /* the handle the client reserved for the texture */
+    uint32_t texture_generation;
+    uint32_t device_id; /* the stream's device that the texture is of */
+    uint32_t device_generation;
+    uint32_t width, height;   /* pixels: 1..GPU_SHARE_SIDE_MAX each */
+    uint32_t from;            /* 0: the stream draws it. Else whose picture it shows */
+    uint32_t from_texture_id; /* shown: the handle that stream drew it under; else 0 */
+    uint32_t from_texture_generation;
+    uint32_t pad;
+};
+/* The textures a stream draws for others at once: a canvas and the one
+ * that takes its place when its size changes, twice over. Each is three
+ * textures of its size in the service, the two streams' and what passes
+ * the picture between them, 8 bytes a pixel. */
+#define GPU_SHARES_MAX 4u
+/* A side of a shared texture at most: the largest side of a texture a
+ * WebGPU device has by default. */
+#define GPU_SHARE_SIDE_MAX 8192u
+struct gpu_present {
+    uint32_t texture_id; /* a texture the stream draws for another, by its handle's id */
+    uint32_t pad;
+};
 
 /* The handles the stream's client reserved for the objects both sides
  * have to agree on before any command names them: its instance, under
@@ -490,10 +579,12 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * a client's word: the client asks with a GPU_NOTE_QUEUE, and the answer
  * is one with two capabilities, the client's stream number and the Dawn
  * behind the ring, or a GPU_NOTE_REFUSED. Frames are the ones above. A
- * client sends GPU_OPEN once and then GPU_WIRE and GPU_VSYNC; the stream
- * field of what it sends is ignored, and the gpu cell writes the client's
- * number in its place. It is sent the GPU_OPEN that answers its own,
- * GPU_WIRE, GPU_VSYNC, GPU_SURFACE when it has the surface, and, at most
+ * client sends GPU_OPEN once and then GPU_WIRE, GPU_VSYNC, GPU_SHARE
+ * and GPU_PRESENT; the stream field of what it sends is ignored, and
+ * the gpu cell writes the client's number in its place, as it writes a
+ * stream's number for the name in a GPU_SHARE's from. It is sent the
+ * GPU_OPEN that answers its own, GPU_WIRE, GPU_VSYNC, GPU_SURFACE when
+ * it has the surface, GPU_PRESENT when it shows a texture, and, at most
  * once, GPU_GONE, after which nothing more of its is taken.
  *
  * No index lives in that memory. A side says how far it has written its
@@ -549,7 +640,15 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * compositor is while the last one's place still closes. So the streams
  * one cell can have made are the places that are free but one,
  * GPU_STREAMS_MAX less the clients there are and less that one, and it
- * is the voucher's to say who gets one and how many. */
+ * is the voucher's to say who gets one and how many.
+ *
+ * The note's stream field is the voucher's name for the new stream, a
+ * number of its choosing that is not 0. By it the voucher shows what
+ * the other cell draws (GPU_SHARE), and it is the one authority there
+ * is over a shared texture: no client shows a texture of a stream it
+ * did not vouch for, a stream made with the name 0 is shown by nobody,
+ * and once the voucher is gone so are its names. Of two streams a
+ * voucher gave one name, the name is the one in the lower place. */
 #define GPU_NOTE_QUEUE 1   /* from a client: its queues, please. From the gpu cell,   */
                            /* with two capabilities: the client's queue, READ and    */
                            /* WRITE, and the gpu cell's, READ; stream is its number,  */
@@ -561,7 +660,9 @@ static inline void gpu_wake(struct gpu_queue* i) {
                            /* no stream; head is the GPU_GONE_* reason             */
 #define GPU_NOTE_MINT 4    /* from a client init named, with one capability, the   */
                            /* SEND end of a Channel: a stream for the cell that     */
-                           /* waits on it, answered there with a struct gpu_grant   */
+                           /* waits on it, answered there with a struct gpu_grant;  */
+                           /* stream is the client's name for it, which a GPU_SHARE */
+                           /* of the client's says in from, or 0 for none           */
 struct gpu_slot {          /* a capability's place in a note: an opt of a handle */
     uint8_t  tag;          /* 1: the message has the capability for this slot   */
     uint8_t  pad[7];
@@ -603,6 +704,8 @@ _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
 _Static_assert(sizeof(struct gpu_open) == 16, "two handles");
 _Static_assert(sizeof(struct gpu_surface) == 28, "the surface, its modes and current headroom");
 _Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and the presents");
+_Static_assert(sizeof(struct gpu_share) == 40, "two handles, a size, and whose picture");
+_Static_assert(sizeof(struct gpu_present) == 8, "a texture's id");
 _Static_assert(sizeof(struct gpu_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(sizeof(struct gpu_note) == 48, "four words and two slots");
 _Static_assert(
