@@ -54,7 +54,8 @@ static struct side_table {
 static uint32_t side_table_count;
 
 /* What the table grows by: 256 entries, 42 KiB, with their rows of the
- * tables other files keep by object index (objects_side_table). */
+ * tables other files keep by object index (objects_side_table), 110 KiB
+ * in all, most of it the spaces' discards (sv/space.c). */
 #define OBJECT_STEP 256
 _Static_assert(SYS_OBJECT_INDEX_LIMIT % OBJECT_STEP == 0, "the steps reach every index there is");
 _Static_assert(OBJECT_STEP % 64 == 0, "a step is whole words of the map of free entries");
@@ -624,10 +625,10 @@ uint32_t objects_free(void) {
     return object_made - object_live;
 }
 
-uint32_t objects_room(const struct share* share) {
-    if (objects_free() < OBJECTS_AHEAD) {
-        objects_grow();
-    }
+/* The objects the owner may make of the entries the table has now, with
+ * no ask of the room: what objects_room answered, less the objects made
+ * since. */
+static uint32_t room_now(const struct share* share) {
     uint32_t room = objects_free();
     if (room > OBJECTS_AHEAD) {
         room = OBJECTS_AHEAD; /* what a trim keeps: the answer holds until the objects are made */
@@ -636,6 +637,13 @@ uint32_t objects_room(const struct share* share) {
         room = SYS_OBJECTS_SHARE - share->objects;
     }
     return room;
+}
+
+uint32_t objects_room(const struct share* share) {
+    if (objects_free() < OBJECTS_AHEAD) {
+        objects_grow();
+    }
+    return room_now(share);
 }
 
 /* The lowest free entry at or past from, object_made where there is
@@ -703,11 +711,13 @@ int channels_room(const struct share* share) {
 
 /* A free entry as an object of kind, zero but for it, its owner and
  * whether a queue is kept at its index, with no holder, charged to the
- * share; the caller checked the room. */
+ * share; the caller checked the room (objects_room). It asks the room
+ * nothing itself: an ask may count again (memory_recount), and a caller
+ * is between its own sums and the object they are for. */
 static struct object* object_new(uint32_t kind, uint32_t owner, struct share* share) {
     locked();
     share_check(owner, share);
-    if (objects_room(share) == 0) {
+    if (room_now(share) == 0) {
         bug("object_new without room, not checked by the caller");
     }
     uint32_t i = free_from(0);
@@ -1060,7 +1070,7 @@ int64_t object_create_cell(
 void object_create_channel(
     uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1) {
     locked();
-    if (objects_room(share) < 2) {
+    if (room_now(share) < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
     if (depth > SYS_CHANNEL_DEPTH) {

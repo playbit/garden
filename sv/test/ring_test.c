@@ -745,6 +745,7 @@ void print_hex(int64_t fd, uint64_t v) {
 uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     (void)least;
     (void)use;
+    (void)memory_recount(); /* as room_has does (sv/test/host.c) */
     return host_refused() ? 0 : bytes;
 }
 

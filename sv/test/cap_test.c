@@ -46,6 +46,7 @@
  */
 #include "sv/cap.h"
 #include "sv/host.h"
+#include "sv/test/host.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -620,6 +621,7 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
         f.active[c] = true;
     }
     f.table[2].next_generation = SYS_HANDLE_GENERATION_MAX;
+    CHECK(channels_room(NULL));
     object_create_channel(
         SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &f.transport[0], &f.transport[1]);
     endpoint_count_ahead(f.transport[1], &f.table[0], 0);
@@ -658,6 +660,67 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
     release(&f, f.transport[1], TRANSPORT_RIGHTS);
     CHECK(objects_free() == objects_made() && !memory_owed());
     return hash;
+}
+
+/* A machine with no room for a step of the table, and a table within
+ * OBJECTS_AHEAD of its step's end, where each object made asks for the
+ * step again and the room counts again at each ask (sv/test/host.c): a
+ * count comes before an object's entry is taken and never after, so it
+ * finds every kept queue free and every sum with its object. */
+static void edge(void) {
+    uint32_t made = objects_made();
+    uint32_t x[2], y[2], z[2];
+    CHECK(made >= 2 * OBJECTS_AHEAD && objects_free() == made && channels_room(NULL));
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &x[0], &x[1]);
+    CHECK(x[0] == 0 && x[1] == 1);
+    for (uint32_t i = 2; i < made - OBJECTS_AHEAD; i++)
+        CHECK(object_create_display() == (int64_t)i);
+    CHECK(objects_free() == OBJECTS_AHEAD && objects_made() == made);
+    uint32_t more[3];
+    for (uint32_t i = 0; i < 2;
+         i++) { /* the step is refused from the second on: made all the same */
+        host_refuse = 1;
+        int64_t id = object_create_display();
+        CHECK(id == (int64_t)(made - OBJECTS_AHEAD + i) && objects_made() == made);
+        more[i] = (uint32_t)id;
+    }
+    host_refuse = 0;
+    /* Both ends closed: two kept queues at the lowest free entries, and
+     * OBJECTS_AHEAD free, so the next Channel asks nothing and takes them. */
+    CHECK(endpoint_pair_free(x[0], NULL) == 1 && objects_free() == OBJECTS_AHEAD);
+    host_refuse = 1;
+    CHECK(channels_room(NULL) && host_refuse == 1);
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &y[0], &y[1]);
+    CHECK(y[0] == 0 && y[1] == 1 && host_refuse == 1 && objects_made() == made);
+    CHECK(object_queue(y[0])->count == 0 && object_queue(y[1])->count == 0);
+    /* A Memory object of a block, its part owed before its entry is
+     * taken, with the step refused at its start: freed, the sum holds it. */
+    int64_t large = object_create_memory(SYS_BLOCK_SIZE, OBJECT_OWNER_SV, NULL, 0);
+    CHECK(large >= 0 && host_refuse == 0 && objects_made() == made);
+    object_free((uint32_t)large, NULL);
+    /* The kept queues given back by a count between the ends' close and
+     * the next Channel: one entry another object's by then, the step and
+     * the queues granted. The Channel has queues written anew. */
+    CHECK(endpoint_pair_free(y[0], NULL) == 1);
+    more[2] = (uint32_t)object_create_display();
+    CHECK(more[2] == 0 && objects_free() == OBJECTS_AHEAD - 1 && channels_room(NULL));
+    CHECK(objects_made() > made);
+    object_create_channel(1, OBJECT_OWNER_SV, NULL, &z[0], &z[1]);
+    CHECK(z[0] == 1 && z[1] == made - OBJECTS_AHEAD + 2);
+    for (uint32_t i = 0; i < 2; i++) {
+        struct queue* q = object_queue(z[i]);
+        uint8_t       byte = 9;
+        CHECK(q->count == 0 && q->head == 0);
+        CHECK(queue_push(q, &byte, 1, NULL, 0, UINT32_MAX, 0, 0) != NULL);
+        CHECK(queue_peek(q)->payload[0] == byte);
+        queue_pop(q);
+    }
+    CHECK(endpoint_pair_free(z[0], NULL) == 1);
+    for (uint32_t i = 2; i < made - OBJECTS_AHEAD; i++)
+        object_free(i, NULL);
+    for (uint32_t i = 0; i < 3; i++)
+        object_free(more[i], NULL);
+    CHECK(memory_recount() == 0 && objects_free() == objects_made() && objects_made() == made);
 }
 
 int main(void) {
@@ -772,5 +835,6 @@ int main(void) {
         queue_pop(q);
     }
     CHECK(endpoint_pair_free(pair[0][0], NULL) == 1 && objects_free() == objects_made());
+    edge();
     return 0;
 }
