@@ -117,8 +117,10 @@ hold for c1.
 
 c1 is four blocks, 8 MiB, under the last size at which the largest import
 went in, five under the first at which it was refused. c0's ceiling was
-not measured. The share is an eighth of the memory `sv` sees at boot, so
-it moves as the image does.
+not measured. The share was an eighth of the memory `sv` sees at boot.
+Since playbit/garden#153 it is a half, 882 to 890 MiB on 2,048 MiB
+([a share of a half](share-a-half.md)), so these sizes no longer bound the
+source cell there: the c1 boots below were run again on that share.
 
 On c1 the round trip's tree of 1,179,648 tokens imported too, and after a
 fresh boot's import of `src/`, `garden src build sys.home.main` built

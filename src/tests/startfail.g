@@ -8,23 +8,23 @@
 -- queue the room it took; then it reads all sixteen. Then a start that
 -- fails. Every cell runs the globals' initializers before its entry, and
 -- what a spawned cell makes is charged to its spawner's share of memory,
--- 220 MiB a program on a machine of 2 GiB. The initializer of probe makes
--- an object of 120 MiB and drops it, which every start so far had room
--- for. Then main holds 120 MiB of its own and spawns a worker, whose
--- start makes the same object again, which the share no longer has room
--- for: the try ends that
--- cell in its start, and the spawn ends main with its line, after the
--- worker's fault record. The worker's body, which reads probe, so that the
--- program has it, never runs.
+-- a half of the machine, 884 MiB a program on a machine of 2 GiB. The
+-- initializer of probe makes an object of 500 MiB and drops it, which
+-- every start so far had room for. Then main holds 500 MiB of its own
+-- and spawns a worker, whose start makes the same object again, which
+-- the share no longer has room for: the try ends that cell in its start,
+-- and the spawn ends main with its line, after the worker's fault
+-- record. The worker's body, which reads probe, so that the program has
+-- it, never runs.
 -- run: startfail: the reader read 16000 bytes after 20 spawns behind them
--- run: startfail: main holds 120 MiB and spawns a worker
+-- run: startfail: main holds 500 MiB and spawns a worker
 -- run: probe:1 memcreate failed
 -- run: (a fault record)
 -- run: spawn cell worker: the cell ended in its start (faulted); sv's lines above say how
 -- run: (a fault record)
 
 global probe int = {
-  let m = try memcreate 125829120
+  let m = try memcreate 524288000
   drop m
   1
 }
@@ -38,8 +38,8 @@ fn main = {
   drop tx
   print "startfail: the reader read " (try recv count) " bytes after 20 spawns behind them\n"
   drop r
-  let _ = try memcreate 125829120
-  print "startfail: main holds 120 MiB and spawns a worker\n"
+  let _ = try memcreate 524288000
+  print "startfail: main holds 500 MiB and spawns a worker\n"
   let _ = try spawn cell worker
   panic "startfail: the spawn of a cell that ended in its start returned\n"
 }

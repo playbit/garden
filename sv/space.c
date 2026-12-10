@@ -284,8 +284,8 @@ void space_init(void) {
     /* The pool is aligned to 2 MiB, the size of one window.
      *
      * The huge units are half of what the machine holds now, before any
-     * cell and before the pool's tables, as a slot's share is an eighth
-     * of it (sv/main.c, cells_limit_set), in whole words of the free map
+     * cell and before the pool's tables, as a slot's share is a half of
+     * it (sv/main.c, cells_limit_set), in whole words of the free map
      * and never fewer than the least pool's: 512 on a machine of
      * 2,048 MiB, which holds about 1,780 MiB then, 1,920 on 8,192 MiB,
      * and about 32,700 on one of 128 GiB. Fixed for the run, and given
@@ -1410,7 +1410,7 @@ static int64_t new_handle(
     }
     int64_t obj = object_find_space(space);
     bool    pays = payer == PAYER_CELL || (payer == PAYER_SPAWN && obj < 0);
-    if (pays && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+    if (pays && !share_room(cell_share(c), 1)) {
         return SYS_E_FULL;
     }
     if (obj < 0) {
@@ -1424,8 +1424,8 @@ static int64_t new_handle(
         sv_die("bug: a capability slot counted free was not");
     }
     object_hold((uint32_t)obj, rights);
-    if (pays && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0) {
-        sv_die("bug: a share counted with room had none");
+    if (pays) {
+        cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     }
     return h;
 }
@@ -1480,7 +1480,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_ram_writable(c, s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
+    if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1)) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     uint64_t id[2];
@@ -2702,7 +2702,7 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
             }
         }
         if (r == 0) {
-            if (init && ((object < 0 && !objects_room(NULL)) || cell_cap_reserve(init, 1) < 0))
+            if (init && ((object < 0 && !objects_room(NULL, 1)) || cell_cap_reserve(init, 1) < 0))
                 return SYS_E_FULL;
             if (space >= 0)
                 return space;
@@ -2982,7 +2982,7 @@ static int64_t spawn_room(const struct spawn_data* data, const struct share* sha
     }
     if (missing == 2 && !memcmp(ids, ids + 2, 2 * sizeof(uint64_t)))
         return SYS_E_INVALID;
-    return objects_room(NULL) >= objects && objects_room(share) >= charged
+    return share_room(share, charged) && objects_room(NULL, objects)
                 && store_space_room(ids, missing, missing)
              ? 0
              : SYS_E_FULL;

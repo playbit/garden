@@ -286,8 +286,7 @@ int64_t  cell_space_map_at(
 void cell_space_unmap(int64_t handle);
 /* 64 extents of 16 MiB are a GiB mapped at once, the least block pool
  * (cell/sys.h, SYS_BLOCK_POOL_LEAST): a body the pool holds whole is read
- * again with no load. They are half the objects of a slot
- * (SYS_OBJECTS_SHARE) and a quarter of a cell's windows. */
+ * again with no load. They are a quarter of a cell's windows. */
 #define CELL_EXTENTS_OPEN_MAX 64
 /* A program's blob slots (SYS_ASSETS_MAX, 60) and as many bodies again
  * that it maps through sys.fs, with a few to spare. */

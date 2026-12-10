@@ -35,7 +35,7 @@ fi
 # background=1, vzrun's: the window shown behind the application that has
 # the keyboard (docs/vzrun.md 2); and mem=<MiB>, the VM's memory, 2048
 # without it: what a cell may hold of RAM is the machine's to say and an
-# eighth of it a slot's share, so a test that grows a cell past a GiB
+# half of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=, gardenap=, vault=, storeowner=, llm=) gets init last, _build/apps/init.bin, and
