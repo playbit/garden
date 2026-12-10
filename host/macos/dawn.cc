@@ -402,6 +402,18 @@ Stream* stream_at(uint32_t stream) {
 // that texture's picture in the first frame drawn with it, unless its draw
 // is still under way on the GPU then, in which case that frame has none.
 //
+// Any number of textures show one, each with a copy out of its own: a
+// compositor that makes a canvas's texture anew has the one before for a
+// frame more (src/std/scene/store.g, sync), and both name the client's.
+// Each copy out of a picture begins after the one before it, by that
+// one's fence, whatever device made it: the copy in that follows waits
+// for the last and so for them all.
+//
+// A texture names a stream by its number, which the next client in that
+// place has too. So it names a stream that is open, and no stream once
+// that one is over (shares_over): it keeps the last picture, and what
+// the next stream of the number draws is not its to show.
+//
 // Both tables are the ring thread's alone.
 
 // A fence as it crosses devices.
@@ -442,7 +454,7 @@ struct Writer {
     Hold          hold;
     Fence         after;               // how the last copy in ended
     Fence         read;                // and the last copy out, by any texture that showed it
-    int           reader = -1;         // the texture that shows it, in gReaders
+    bool          shown = false;       // which was of the picture the surface has
     bool          initialized = false; // the surface has a picture
     bool          busy = false;        // a copy in is under way
     bool          done = false;        // and Metal said it is done
@@ -475,14 +487,16 @@ uint32_t           gPresented; // a bit a stream: it shows a texture with a new 
 void wake_when_done(WGPUQueue queue);
 
 // What a shared texture is on either device. The stream that draws
-// renders into it, the one that shows binds it, and both are copied.
-wgpu::Texture ordinary(const wgpu::Device& device, uint32_t width, uint32_t height) {
+// renders into it, the one that shows binds it, and both are copied. One
+// of a size out of range is Dawn's error texture, with no error of its
+// own: the caller says it.
+wgpu::Texture ordinary(const wgpu::Device& device, uint32_t width, uint32_t height, bool sized) {
     wgpu::TextureDescriptor desc;
     desc.size = {width, height, 1};
     desc.format = wgpu::TextureFormat::RGBA16Float;
     desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc
         | wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding;
-    return device.CreateTexture(&desc);
+    return sized ? device.CreateTexture(&desc) : device.CreateErrorTexture(&desc);
 }
 
 // An IOSurface that Dawn's Metal backend takes for RGBA16Float.
@@ -552,13 +566,13 @@ bool begin(Hold* h, const wgpu::Device& device, const Fence& wait, bool initiali
     return static_cast<bool>(h->memory.BeginAccess(h->texture, &desc));
 }
 
-// The access ends: its fence into after. The device's own event is the
-// last of those Dawn gives: one it was begun with and did not wait on
-// comes back before it.
-void end(Hold* h, Fence* after) {
+// The access ends: its fence into after, and whether it ended. The
+// device's own event is the last of those Dawn gives: one it was begun
+// with and did not wait on comes back before it.
+bool end(Hold* h, Fence* after) {
     wgpu::SharedTextureMemoryEndAccessState state;
     if (!h->memory.EndAccess(h->texture, &state)) {
-        return;
+        return false;
     }
     for (size_t i = 0; i < state.fenceCount; i++) {
         wgpu::SharedFenceMTLSharedEventExportInfo metal;
@@ -567,6 +581,7 @@ void end(Hold* h, Fence* after) {
         state.fences[i].ExportInfo(&info);
         after->set(metal.sharedEvent, state.signaledValues[i]);
     }
+    return true;
 }
 
 void copy(const wgpu::Device& device, const wgpu::Queue& queue, const wgpu::Texture& from,
@@ -601,7 +616,8 @@ void pass(Writer* w) {
         return;
     }
     copy(w->device, w->queue, w->own, w->hold.texture, w->width, w->height);
-    end(&w->hold, &w->after);
+    (void)end(&w->hold, &w->after);
+    w->shown = false;
     w->initialized = true;
     w->busy = true;
     WGPUQueueWorkDoneCallbackInfo info = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
@@ -613,19 +629,32 @@ void pass(Writer* w) {
     wake_when_done(w->queue.Get());
 }
 
-// The surface's picture, which is whole, into the texture that shows w,
-// on the queue of that texture's stream, which is then told
-// (garden_gpu_presented).
-bool pass_out(Writer* w) {
-    Reader& r = gReaders[w->reader];
-    if (!begin(&r.hold, r.device, w->after, true)) {
+// The surface's picture, which is whole, into r, which shows w, on the
+// queue of r's stream, which is then told (garden_gpu_presented). It
+// begins after the copy in, or after the copy out of that picture before
+// this one.
+bool pass_to(Writer* w, Reader* r) {
+    if (!begin(&r->hold, r->device, w->shown ? w->read : w->after, true)) {
         return false;
     }
-    copy(r.device, r.queue, r.hold.texture, r.own, r.width, r.height);
-    end(&r.hold, &w->read);
-    gPresented |= 1u << (r.stream - 1);
-    w->passes++;
+    copy(r->device, r->queue, r->hold.texture, r->own, r->width, r->height);
+    if (end(&r->hold, &w->read)) {
+        w->shown = true;
+    }
+    gPresented |= 1u << (r->stream - 1);
     return true;
+}
+
+// The same into every texture that shows w: whether one had it.
+bool pass_out(Writer* w) {
+    bool passed = false;
+    for (Reader& r : gReaders) {
+        if (r.stream != 0 && r.writer == w - gWriters && pass_to(w, &r)) {
+            passed = true;
+        }
+    }
+    w->passes += passed ? 1 : 0;
+    return passed;
 }
 
 // After Dawn's events: each copy in that is done is followed by the copy
@@ -638,7 +667,7 @@ void pass_on() {
         }
         w.done = false;
         w.busy = false;
-        if (w.reader >= 0 && pass_out(&w)) {
+        if (pass_out(&w)) {
             stat_add(&w.to_shown, now_ns() - w.asked);
         }
         if (w.again) {
@@ -647,36 +676,34 @@ void pass_on() {
     }
 }
 
-// The two have one size and neither has another: r shows w from here, and
-// has the surface's picture now when that is whole. One whose copy in is
-// under way has it when that is done (pass_on).
+// The two have one size and r shows nothing yet: r shows w from here,
+// beside whatever else does, and has the surface's picture now when that
+// is whole. One whose copy in is under way has it when that is done
+// (pass_on).
 void attach(Writer* w, Reader* r) {
-    if (w->reader >= 0 || r->writer >= 0 || w->width != r->width || w->height != r->height) {
+    if (r->writer >= 0 || w->width != r->width || w->height != r->height) {
         return;
     }
     if (!hold_of(&r->hold, r->device, w->surface, r->width, r->height, true)) {
         r->hold = {};
         return;
     }
-    w->reader = static_cast<int>(r - gReaders);
     r->writer = static_cast<int>(w - gWriters);
-    if (w->initialized && !w->busy) {
-        (void)pass_out(w);
+    if (w->initialized && !w->busy && pass_to(w, r)) {
+        w->passes++;
     }
 }
 
 void end_reader(Reader* r) {
-    if (r->writer >= 0) {
-        gWriters[r->writer].reader = -1;
-    }
     *r = {};
 }
 
 void end_writer(Writer* w) {
-    if (w->reader >= 0) { // its texture stays, with the last picture
-        Reader& r = gReaders[w->reader];
-        r.hold = {};
-        r.writer = -1;
+    for (Reader& r : gReaders) { // their textures stay, with the last picture
+        if (r.stream != 0 && r.writer == w - gWriters) {
+            r.hold = {};
+            r.writer = -1;
+        }
     }
     fprintf(stderr,
             "vzrun: gpu: stream %u's shared texture %u, %u x %u: %llu presents, %llu pictures "
@@ -710,7 +737,10 @@ void texture_release(WGPUTexture texture) {
     dawn::native::GetProcs().textureRelease(texture);
 }
 
-// A stream is over: what it drew for others and what it showed.
+// A stream is over: what it drew for others and what it showed. What
+// showed a texture of its own names no stream from here on: the number is
+// the next client's in the stream's place, whose textures are not that
+// one's to show.
 void shares_over(uint32_t stream) {
     for (Writer& w : gWriters) {
         if (w.stream == stream) {
@@ -720,6 +750,8 @@ void shares_over(uint32_t stream) {
     for (Reader& r : gReaders) {
         if (r.stream == stream) {
             end_reader(&r);
+        } else if (r.stream != 0 && r.from == stream) {
+            r.from = GPU_SHARE_NOBODY;
         }
     }
     gPresented &= ~(1u << (stream - 1));
@@ -763,7 +795,7 @@ void draws(uint32_t stream, const struct gpu_share* share, const wgpu::Device& d
     w->own = own;
     w->surface = surface;
     w->hold = hold;
-    for (Reader& r : gReaders) { // one that came first
+    for (Reader& r : gReaders) { // those that came first
         if (r.stream != 0 && r.from == stream && r.from_id == w->id
             && r.from_generation == w->generation)
         {
@@ -1162,24 +1194,32 @@ int garden_gpu_share(uint32_t stream, const struct gpu_share* share) {
         return GPU_GONE_WIRE;
     }
     wgpu::Device device(of);
-    // A size no device takes gives Dawn's error texture, which is one to
-    // inject as any: the handle is the client's either way.
-    wgpu::Texture own = ordinary(device, share->width, share->height);
+    bool         sized = share->width >= 1 && share->width <= GPU_SHARE_SIDE_MAX
+        && share->height >= 1 && share->height <= GPU_SHARE_SIDE_MAX;
+    // A size out of range is an error texture, which is one to inject as
+    // any: the handle is the client's either way. The error is said here
+    // and not left to the device, which takes the size when it was asked
+    // for larger limits.
+    wgpu::Texture own = ordinary(device, share->width, share->height, sized);
     if (!s->server->InjectTexture(own.Get(), {share->texture_id, share->texture_generation},
                                   {share->device_id, share->device_generation}))
     {
         drop(s);
         return GPU_GONE_WIRE;
     }
-    bool sized = share->width >= 1 && share->width <= GPU_SHARE_SIDE_MAX && share->height >= 1
-        && share->height <= GPU_SHARE_SIDE_MAX;
-    if (!sized || !device.HasFeature(wgpu::FeatureName::SharedTextureMemoryIOSurface)) {
-        return 0; // an error texture, or wgpu=null, which keeps no contents
+    if (!sized) {
+        device.InjectError(wgpu::ErrorType::Validation,
+                           "a shared texture's side is 1 to GPU_SHARE_SIDE_MAX pixels");
+        return 0;
     }
+    if (!device.HasFeature(wgpu::FeatureName::SharedTextureMemoryIOSurface)) {
+        return 0; // wgpu=null, which keeps no contents
+    }
+    Stream* from = stream_at(share->from);
     if (share->from == 0) {
         draws(stream, share, device, own);
-    } else if (share->from != GPU_SHARE_NOBODY && share->from != stream) {
-        shows(stream, share, device, own);
+    } else if (share->from != stream && from != nullptr && from->server != nullptr) {
+        shows(stream, share, device, own); // a stream that is open: stream_at knows no other
     }
     return 0;
 }

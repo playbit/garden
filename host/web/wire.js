@@ -575,12 +575,14 @@ export class WireServer {
   // the handle it reserved (GPU_SHARE), as Dawn's server injects one: the
   // entry, whose obj is null for a texture the device refused, or null
   // with the stream refused for a handle or a device the server does not
-  // take. letGo is called when the client lets the texture go.
-  shareTexture(h, device, desc, letGo) {
+  // take. texture makes it of the GPUDevice, or throws what the device's
+  // error then says. letGo is called once, when the client lets the
+  // texture go.
+  shareTexture(h, device, texture, letGo) {
     try {
       const d = this.get(DEVICE, device.id)
       if (d.gen !== device.gen) throw new WireError(`device ${device.id} is at generation ${d.gen}, not ${device.gen}`)
-      const e = this.make(TEXTURE, h, d, [], () => d.obj.createTexture(desc))
+      const e = this.make(TEXTURE, h, d, [], () => texture(d.obj))
       e.letGo = letGo
       return e
     } catch (err) {
@@ -1911,7 +1913,10 @@ export class WireServer {
     const e = this.get(kind, c.u32(t + 16))
     e.live = false
     e.released = true
-    if (e.letGo) e.letGo()
+    if (e.letGo) {
+      e.letGo()
+      e.letGo = null // what it held, a shared texture's side, is the collector's
+    }
     e.obj = null
   }
 }

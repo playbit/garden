@@ -119,8 +119,9 @@ int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size);
 struct gpu_share;
 int garden_gpu_share(uint32_t stream, const struct gpu_share* share);
 // GPU_PRESENT: the picture in the texture the stream draws for another,
-// under the id, is passed to the texture that shows it. Nothing when the
-// stream draws no such texture or nothing shows it. 0, or NO_STREAM.
+// under the id, is passed to the textures that show it and kept for one
+// that comes to. Nothing when the stream draws no such texture. 0, or
+// NO_STREAM.
 int garden_gpu_present(uint32_t stream, uint32_t texture_id);
 // After garden_gpu_events: a stream that shows a texture which has a new
 // picture since the stream was last named here, or 0 when there is none

@@ -79,7 +79,8 @@
  * at once (cell/gpu.h, GPU_SHARES_MAX). And their pixels' bytes in all
  * at 8 a pixel, 64 MiB, as a client's resources': a picture of 3840 by
  * 2160, or four of 1920 by 1080. The compositor has a texture of its
- * own device for each, so seven clients' are 448 MiB there at most. */
+ * own device for each, so seven clients' are 448 MiB there, and for a
+ * frame after a record names a texture anew the one before as well. */
 #define SCENE_TEXTURES_MAX     4
 #define SCENE_TEXTURE_SIZE_MAX SYS_U64(0x4000000)
 

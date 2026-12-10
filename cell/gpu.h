@@ -165,34 +165,44 @@ struct gpu_frame {
  * into, bound, and copied either way; the one shown is the same, and
  * what its stream writes there is gone at the next picture. The two
  * meet in the service once both frames have come, in either order, when
- * they say one size. A texture is shared for as long as its stream
- * holds the handle: the release that ends any texture ends its side,
- * and the other side's texture stays as it is then.
+ * they say one size. Any number of textures show one, and each has its
+ * pictures: a client that makes the texture it shows with anew has both
+ * for a while. A texture is shared for as long as its stream holds the
+ * handle: the release that ends any texture ends its side, and the
+ * other side's texture stays as it is then.
+ *
+ * A texture that shows names a stream by its number, which the next
+ * stream made in that place has too. So it names the stream that is
+ * open under the number when the frame comes, and no stream once that
+ * one is over: it keeps the last picture, and what the next stream of
+ * the number draws is not its to show.
  *
  * What does not fit is a texture all the same, since the handle is
- * taken: a size of 0 or past GPU_SHARE_SIDE_MAX is one the device
- * refuses, with its error; one drawn past GPU_SHARES_MAX of the
- * stream's is nobody's to show, with an error of the device that says
- * so; one shown past the 2 * GPU_STREAMS_MAX * GPU_SHARES_MAX that the
- * service holds for all streams has no picture, with an error of its
- * device; one shown that names no texture another stream draws, one of
- * another size, or one that another texture shows already, has no
- * picture and no error, since what it names is another client's word.
- * For a stream that is not open the answer is GPU_GONE with
+ * taken: one of a side of 0 or past GPU_SHARE_SIDE_MAX is an error
+ * texture, with an error of the device that says so; one drawn past
+ * GPU_SHARES_MAX of the stream's is nobody's to show, with an error of
+ * the device that says so; one shown past the 2 * GPU_STREAMS_MAX *
+ * GPU_SHARES_MAX that the service holds for all streams has no picture,
+ * with an error of its device; one shown that names a stream that is
+ * not open, no texture that stream draws, or one of another size, has
+ * no picture and no error, since what it names is another client's
+ * word. For a stream that is not open the answer is GPU_GONE with
  * GPU_GONE_NO_STREAM; for a handle or a device the server does not
  * take, with GPU_GONE_WIRE, which ends the stream. */
 #define GPU_SHARE 7
 /* To the service, with a struct gpu_present: the texture named, which
  * the stream draws for another, holds a picture. What the stream's
- * commands up to here drew on it is passed to the texture that shows
+ * commands up to here drew on it is passed to the textures that show
  * it, by copies on the GPU that neither client waits for. A present
  * that comes while the one before is under way is kept, one at most:
  * when that one is over the picture is passed as it is by then, so the
  * last picture arrives and one between may not. The picture of a
  * texture nothing shows yet is kept all the same: the texture that
  * comes to show it has it from that texture's own GPU_SHARE on when the
- * picture is drawn by then, and when it is drawn otherwise. For a
- * texture the stream does not draw for another, nothing.
+ * picture is drawn by then, and when it is drawn otherwise. (In a
+ * browser tab that texture has what the stream drew since the present
+ * too, until its next one: docs/web.md.) For a texture the stream does
+ * not draw for another, nothing.
  * To the cell, with no payload: a texture the stream shows has a new
  * picture, which every command the stream sends from here on finds
  * there. It names no texture: one frame may be for several, and its

@@ -14,7 +14,11 @@
 -- client did not ask for. The frame's number says so: from one present
 -- of the scene to the next it grows by one on a display at rest, and by
 -- two with a picture presented between them. Time passes between the
--- presents, so that the picture has come.
+-- presents, so that the picture has come. The same holds when the
+-- record is written again as it was, and when the canvas is deleted
+-- and another given the texture in one present: the compositor makes
+-- a texture anew each time, while the one before still shows the
+-- client's.
 --
 -- Last, a program shows only what a program it vouched for draws. The
 -- client draws a second texture that no canvas shows, and makes eight
@@ -30,6 +34,7 @@
 --     _build/tests/gpushare.g.bin _build/tests/gpushare.g.bin _build/apps/gpu.bin
 -- run: gpushare: a canvas's texture was refused for reason 4 before the client had a GPU stream; then for reason 1 for no node, 3 for a box, 11 for a side of 0 and for one of 8193, 7 for 128 MiB of pixels and 7 for a fifth canvas, four having one
 -- run: gpushare: with its own device the client drew a shared texture of 64 by 32, read it back as drawn and presented it, and a canvas showed it, nothing refused; the display drew 1 frame from one present of the scene to the next, and 2 with a picture presented between them
+-- run: gpushare: the canvas's record written again as it was, and then the canvas deleted and another given the texture in one present: 2 frames and 2 with a picture presented after each
 -- run: gpushare: eight textures that name the streams 1 to 8 by number show nothing of a texture such a stream draws
 const W int = 64
 
@@ -64,6 +69,9 @@ type Stage = rec
 
 -- The client's two ends of the scene's channel.
 type Client = rec out wchan std.scene.Msg, inbox rchan std.scene.Msg
+
+-- The painter as the client holds it: where it is asked and answers.
+type Brush = rec asks wchan int, found rchan Found
 
 -- Microseconds since tick t.
 fn since t int -> int = (cpuTicks () - t) * 1000000 / cpuHz ()
@@ -124,9 +132,22 @@ fn frame c ref Client -> u64 = {
   }
 }
 
--- Handles the client reserved for nothing: a canvas that names one
--- shows nothing and is taken, since only the host knows.
--- A canvas that goes gives its place to another.
+-- The frames the display draws from one present of the scene to the
+-- next with a picture presented between them.
+fn pictured c ref Client, b ref Brush -> u64 = {
+  idle c 300000
+  let rest = frame c
+  try send b.asks 2
+  let _ = try recv b.found
+  idle c 300000
+  frame c - rest
+}
+
+-- The test, as said at the top. The four canvases that take the
+-- scene's textures name handles the client reserved for nothing: such
+-- a canvas shows nothing and is taken, since only the host knows. One
+-- of them is deleted then, which gives its place to the canvas that
+-- shows the texture.
 fn main = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
@@ -162,8 +183,9 @@ fn main = {
   let asks, todo = channel int 1
   let done, found = channel Found 1
   let _ = spawn coro painter grant todo done
-  try send asks 1
-  let first = try recv found
+  var b = Brush { asks, found }
+  try send b.asks 1
+  let first = try recv b.found
   if first.what == NOTHING then {
     print "gpushare: not checked: the adapter draws nothing\n"
     return
@@ -171,22 +193,30 @@ fn main = {
   if first.what == UNREAD then panic "gpushare: FAILED: the shared texture's pixels were not read back\n"
   if first.what != DONE then panic "gpushare: FAILED: the shared texture read back is not the color drawn on it\n"
   assert scene.trydelete bytes 6
-  expect (ref c) bytes scene.CanvasTexture { 1, first.canvas.texture.id, first.canvas.gen, u32 W, u32 H } scene.NoReason
+  let shown = scene.CanvasTexture { 1, first.canvas.texture.id, first.canvas.gen, u32 W, u32 H }
+  expect (ref c) bytes shown scene.NoReason
   idle (ref c) 300000
   let before = frame (ref c)
   idle (ref c) 300000
   let rest = frame (ref c)
-  try send asks 2
-  let _ = try recv found
-  idle (ref c) 300000
-  let after = frame (ref c)
+  let after = rest + pictured (ref c) (ref b)
   if after - rest < 2 then {
     print "gpushare: FAILED: the display drew " (after - rest) " frames from one present of the scene to the next with a picture presented between them, and " (rest - before) " with none\n"
     panic "gpushare: FAILED: a picture that came drew no frame\n"
   }
   print "gpushare: with its own device the client drew a shared texture of " W " by " H ", read it back as drawn and presented it, and a canvas showed it, nothing refused; the display drew " (rest - before) " frame from one present of the scene to the next, and " (after - rest) " with a picture presented between them\n"
-  try send asks 3
-  if (try recv found).what != DONE then panic "gpushare: FAILED: a texture that names a stream by its number shows what that stream draws\n"
+  expect (ref c) bytes shown scene.NoReason
+  let again = pictured (ref c) (ref b)
+  assert scene.trydelete bytes 1
+  expect (ref c) bytes scene.CanvasTexture { 3, first.canvas.texture.id, first.canvas.gen, u32 W, u32 H } scene.NoReason
+  let moved = pictured (ref c) (ref b)
+  if again < 2 || moved < 2 then {
+    print "gpushare: FAILED: with a picture presented, the display drew " again " frames after the canvas's record was written again as it was, and " moved " after the canvas was deleted and another given the texture\n"
+    panic "gpushare: FAILED: a canvas given the texture that a canvas showed before it shows no picture\n"
+  }
+  print "gpushare: the canvas's record written again as it was, and then the canvas deleted and another given the texture in one present: " again " frames and " moved " with a picture presented after each\n"
+  try send b.asks 3
+  if (try recv b.found).what != DONE then panic "gpushare: FAILED: a texture that names a stream by its number shows what that stream draws\n"
   print "gpushare: eight textures that name the streams 1 to 8 by number show nothing of a texture such a stream draws\n"
 }
 

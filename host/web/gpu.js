@@ -706,7 +706,10 @@ export class GpuHost {
 				if (s === undefined) {
 					return GONE_NO_STREAM;
 				}
-				s.server.inOrder(() => this.#share(stream, s.server, share));
+				// The stream it names is the one of that number now: the share
+				// may be done later (inOrder), when another has the number.
+				const from = this.#streams.get(share.from);
+				s.server.inOrder(() => this.#share(stream, s.server, share, from));
 				return 0;
 			}
 			case GPU_PRESENT: {
@@ -739,23 +742,42 @@ export class GpuHost {
 	// as that, so the texels arrive as they were drawn.
 	//
 	// A picture presented before a texture shows it is passed when one does,
-	// as the texture that draws it is then.
+	// as the texture that draws it is then: what the stream drew since its
+	// present is in it, until its next present (docs/web.md).
+	//
+	// Any number of textures show one, each with a copy of its own: a
+	// compositor that makes a canvas's texture anew has the one before for a
+	// frame more (src/std/scene/store.g, sync), and both name the client's.
+	//
+	// A texture names a stream by its number, which the next client in that
+	// place has too. So it names the stream that is open under the number
+	// when its GPU_SHARE comes, and no stream once that one is over
+	// (#sharesOver): it keeps the last picture, and what the next stream of
+	// the number draws is not its to show.
 
 	// GPU_SHARE in its stream's order: the texture under the client's handle,
-	// and what it is to the other streams.
-	#share(stream, server, share) {
+	// and what it is to the other streams. from is the stream that had the
+	// number share.from when the frame came, if one had.
+	#share(stream, server, share, from) {
 		const U = GPUTextureUsage;
 		const size = [share.width, share.height];
+		const sized = share.width >= 1 && share.width <= SHARE_SIDE_MAX && share.height >= 1 && share.height <= SHARE_SIDE_MAX;
 		let half = null;
 		const made = server.shareTexture(
 			share.texture,
 			share.device,
-			{ size, format: "rgba16float", usage: U.RENDER_ATTACHMENT | U.COPY_SRC | U.COPY_DST | U.TEXTURE_BINDING },
+			(device) => {
+				if (!sized) {
+					// Said here and not left to the device, which takes the
+					// size when it was asked for larger limits.
+					throw new Error("a shared texture's side is 1 to GPU_SHARE_SIDE_MAX pixels");
+				}
+				return device.createTexture({ size, format: "rgba16float", usage: U.RENDER_ATTACHMENT | U.COPY_SRC | U.COPY_DST | U.TEXTURE_BINDING });
+			},
 			() => (half?.reads ? this.#endReader(half) : half ? this.#endWriter(half) : undefined),
 		);
-		const sized = share.width >= 1 && share.width <= SHARE_SIDE_MAX && share.height >= 1 && share.height <= SHARE_SIDE_MAX;
-		if (made === null || made.obj === null || !sized) {
-			return; // the stream is over, or the device refused the texture
+		if (made === null || made.obj === null) {
+			return; // the stream is over, or the texture is an error
 		}
 		const device = made.device.obj;
 		if (share.from === 0) {
@@ -773,14 +795,16 @@ export class GpuHost {
 				toneMapping: { mode: "extended" },
 				usage: U.RENDER_ATTACHMENT | U.COPY_DST,
 			});
-			half = { reads: false, stream, ...share.texture, width: share.width, height: share.height, device, own: made.obj, canvas, context, reader: null, presented: false, presents: 0, passes: 0 };
+			half = { reads: false, stream, ...share.texture, width: share.width, height: share.height, device, own: made.obj, canvas, context, presented: false, presents: 0, passes: 0 };
 			this.#writers.push(half);
 			for (const r of this.#readers) {
 				if (r.from === stream && r.fromTexture.id === half.id && r.fromTexture.gen === half.gen) {
-					this.#attach(half, r); // one that came first
+					this.#attach(half, r); // those that came first
 				}
 			}
-		} else if (share.from !== GPU_SHARE_NOBODY && share.from !== stream) {
+		} else if (share.from !== stream && from !== undefined && this.#streams.get(share.from) === from) {
+			// A stream that is open, and the one the frame named: nobody's
+			// number (GPU_SHARE_NOBODY) is no stream's.
 			if (this.#readers.length >= 2 * STREAMS_MAX * SHARES_MAX) {
 				server.deviceError(made.device, "more textures that show another stream's than the service holds");
 				return;
@@ -795,15 +819,15 @@ export class GpuHost {
 		}
 	}
 
-	// The two have one size and neither has another: r shows w from here.
+	// The two have one size and r shows nothing yet: r shows w from here,
+	// beside whatever else does.
 	#attach(w, r) {
-		if (w.reader !== null || r.writer !== null || w.width !== r.width || w.height !== r.height) {
+		if (r.writer !== null || w.width !== r.width || w.height !== r.height) {
 			return;
 		}
-		w.reader = r;
 		r.writer = w;
 		if (w.presented) {
-			this.#pass(w);
+			this.#pass(w, [r]);
 		}
 	}
 
@@ -814,64 +838,76 @@ export class GpuHost {
 			if (w.stream === stream && w.id === id) {
 				w.presented = true;
 				w.presents++;
-				if (w.reader !== null) {
-					this.#pass(w);
-				}
+				this.#pass(
+					w,
+					this.#readers.filter((r) => r.writer === w),
+				);
 			}
 		}
 	}
 
-	// w's picture into the texture that shows it, whose stream is told.
-	#pass(w) {
-		const r = w.reader;
+	// w's picture into the textures that show it, of which readers are
+	// some: one copy into the canvas, which each then takes in the same
+	// turn, and each one's stream is told.
+	#pass(w, readers) {
+		if (readers.length === 0) {
+			return;
+		}
 		const size = [w.width, w.height];
+		const told = new Set();
 		try {
 			const encoder = w.device.createCommandEncoder();
 			encoder.copyTextureToTexture({ texture: w.own }, { texture: w.context.getCurrentTexture() }, size);
 			w.device.queue.submit([encoder.finish()]);
-			r.device.queue.copyExternalImageToTexture({ source: w.canvas }, { texture: r.own, premultipliedAlpha: true, colorSpace: "display-p3" }, size);
+			for (const r of readers) {
+				r.device.queue.copyExternalImageToTexture({ source: w.canvas }, { texture: r.own, premultipliedAlpha: true, colorSpace: "display-p3" }, size);
+				told.add(r.stream);
+			}
 		} catch (e) {
 			this.#log(`gpu: stream ${w.stream}'s shared texture ${w.id}: its picture was not passed: ${e?.message ?? e}`);
-			return;
 		}
-		w.passes++;
-		this.#emit(GPU_PRESENT, r.stream, new Uint8Array(0));
+		if (told.size !== 0) {
+			w.passes++;
+		}
+		for (const stream of told) {
+			this.#emit(GPU_PRESENT, stream, new Uint8Array(0));
+		}
 	}
 
 	// A side ends once, at its texture's release or its stream's end,
 	// whichever comes first.
 	#endReader(r) {
-		if (!this.#readers.includes(r)) {
-			return;
-		}
-		if (r.writer !== null) {
-			r.writer.reader = null;
-			r.writer = null;
-		}
 		this.#readers = this.#readers.filter((each) => each !== r);
 	}
 
-	// The texture that shows it stays, with the last picture.
+	// The textures that show it stay, with the last picture.
 	#endWriter(w) {
 		if (!this.#writers.includes(w)) {
 			return;
 		}
-		if (w.reader !== null) {
-			w.reader.writer = null;
-			w.reader = null;
+		for (const r of this.#readers) {
+			if (r.writer === w) {
+				r.writer = null;
+			}
 		}
 		w.context.unconfigure();
 		this.#writers = this.#writers.filter((each) => each !== w);
 		this.#log(`gpu: stream ${w.stream}'s shared texture ${w.id}, ${w.width} x ${w.height}: ${w.presents} presents, ${w.passes} pictures passed`);
 	}
 
-	// A stream is over: what it drew for others and what it showed.
+	// A stream is over: what it drew for others and what it showed. What
+	// showed a texture of its own names no stream from here on.
 	#sharesOver(stream) {
 		for (const w of this.#writers.filter((each) => each.stream === stream)) {
 			this.#endWriter(w);
 		}
 		for (const r of this.#readers.filter((each) => each.stream === stream)) {
 			this.#endReader(r);
+		}
+		for (const r of this.#readers) {
+			if (r.from === stream) {
+				r.from = GPU_SHARE_NOBODY;
+			}
 		}
 	}
 

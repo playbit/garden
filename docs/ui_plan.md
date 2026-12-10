@@ -304,8 +304,7 @@ producers.
   canvases at once and 64 MiB of them.
   **Debt:** a picture that comes has the compositor place the whole
   scene again. A canvas given another texture shows nothing for a
-  frame when that texture's first picture is still being drawn. One
-  canvas shows a texture, and a second that names it shows nothing.
+  frame when that texture's first picture is still being drawn.
   The inspector's tree does not say that a canvas has a texture. What
   a client's own device holds is not bounded by the scene's 64 MiB.
   [What a picture costs to pass](measurements/ui-shared-texture.md)

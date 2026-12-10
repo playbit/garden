@@ -603,7 +603,9 @@ where it goes out to when one no longer does (`exitx`, `exity`), in
 units from its place. It goes out by itself: the kit puts it there
 with the flag that has the compositor take it when it has come to
 rest, and forgets it. A cell's picture in it goes at once, since a
-cell has one. A box shown again while it goes out comes in anew
+cell has one, and so does a texture a program draws (`image.show`),
+which is one of the scene's four while the scene has it. A box shown
+again while it goes out comes in anew
 beside the one going. A box that moves and also scrolls is two groups,
 the one that moves around the one that scrolls, so that its own
 colour stays while its content scrolls.

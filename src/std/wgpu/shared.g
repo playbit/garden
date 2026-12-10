@@ -56,9 +56,10 @@ fn present g ref Gpu, s Shared = {
 -- stream, which it gave when it vouched for it (mintnote), id and gen
 -- the texture's as that program said them, and width and height its
 -- size. It is a texture of zeros until a picture comes, and stays one
--- when the three name no texture that stream draws, the size is not
--- that texture's, or another texture shows it already: what another
--- program said is no error of this one's.
+-- when the three name no texture that stream draws or the size is not
+-- that texture's: what another program said is no error of this one's.
+-- It shows that stream and no later one of the name: when the stream
+-- ends it keeps the last picture.
 fn show g ref Gpu, device Device, name u32, id u32, gen u32, width u32, height u32 -> Texture = {
   if name == 0 then fail "shared.show: a stream of the name 0, which is no name"
   let h = share g device width height name Handle { id, gen }

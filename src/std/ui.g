@@ -2648,13 +2648,17 @@ fn insurface id int, top int -> bool = {
 
 -- Whether this sweep writes a delete for node id: it goes, and is the
 -- highest of the nodes that go with it, unless that one goes out by a
--- motion; or it is a cell's picture or a surface under one that does.
+-- motion; or it is, under one that does, a cell's picture, a surface,
+-- or a canvas that shows a texture, which is one of the scene's four
+-- (cell/scene.h, SCENE_TEXTURES_MAX) for as long as the scene has it:
+-- the description that no longer has it may show four others.
 fn deleting id int -> bool = {
   if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
   let top = topgone id
   let exits = sent[top].outx != 0 || sent[top].outy != 0
   if top == id then return !exits
-  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
+  let textured = sent[id].n.kind == scene.Canvas && sent[id].texture != 0
+  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface || textured) && !insurface id top
 }
 
 -- Whether the scene has node id, which this description named, under

@@ -658,14 +658,13 @@ fn list k int, id u32, v slice byte, start int, size int -> RefusalReason = {
 
 -- ---- Shown textures (cell/scene.h, SCENE_RECORD_NODE_TEXTURE) ----
 
--- A canvas's texture, one of TEXTURES of its scene: the node, the name
--- the compositor gave the client's GPU stream when it vouched for it,
--- the handle the client shares the texture under, its size in pixels,
--- and a count that is another for every record, by which the texture
--- made of it is known (sync).
+-- A canvas's texture, one of TEXTURES of its scene, which the canvas's
+-- node names by its place: the name the compositor gave the client's
+-- GPU stream when it vouched for it, the handle the client shares the
+-- texture under, its size in pixels, and a count that is another for
+-- every record, by which the texture made of it is known (sync).
 type Showing = rec
   used bool,
-  i int,
   name u32,
   id u32,
   gen u32,
@@ -701,7 +700,7 @@ fn texture k int, t CanvasTexture, name u32 -> RefusalReason = {
   }
   if slot < 0 || bytes > TEXTURE_SIZE_MAX then return BadFull
   showings = showings + 1
-  showing[slot] = Showing { true, i, name, t.texture, t.gen, t.w, t.h, showings }
+  showing[slot] = Showing { true, name, t.texture, t.gen, t.w, t.h, showings }
   nodes[i].texture = slot + 1
   NoReason
 }

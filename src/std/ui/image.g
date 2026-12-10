@@ -83,12 +83,13 @@ fn gpu ch wchan scene.Msg -> wgpu.Grant = {
 -- nothing until a picture was presented. A description shows four
 -- such textures (cell/scene.h, SCENE_TEXTURES_MAX), of 64 MiB together
 -- at 8 bytes a pixel; the compositor refuses a texture past that, or
--- one of a program with no stream, which ends the program. One canvas
--- shows a texture: a second that names it shows nothing. A texture let
--- go (std.wgpu.texture.release) while a canvas shows it stays there as
--- its last picture, and a canvas given another texture shows that one's
--- picture from the frame that has the description, when the picture was
--- drawn by then.
+-- one of a program with no stream, which ends the program. A texture
+-- let go (std.wgpu.texture.release) while a canvas shows it stays there
+-- as its last picture, and a canvas given another texture shows that
+-- one's picture from the frame that has the description, when the
+-- picture was drawn by then. In a box that goes out by a motion
+-- (exitx, exity) the picture goes at once, as a cell's does: it is one
+-- of the four for as long as the scene has it.
 fn show s wgpu.shared.Shared, w int, h int = {
   let i = add TextureElement
   if i < 0 then return

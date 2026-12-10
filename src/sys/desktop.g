@@ -106,6 +106,12 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- stays the last one's that something else made, so a picture taken
 -- since is not behind it.
 --
+-- A picture of a client's own drawing that came (std.wgpu.shared.fresh)
+-- has the scene drawn anew. It is asked after the wait for an event,
+-- and before a tick is asked for as well: one that came while the turn
+-- before waited for the GPU, for the picture read back, is no event
+-- that the wait ends at.
+--
 -- Without a window each frame is drawn into a linear P3 texture. The
 -- final pass converts it to the SDR Display, whose frame event is the clock.
 fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
@@ -147,6 +153,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       host.retile c.peers
       print "compositor: a tick every " host.mode.period " ns, the screen says now\n"
     }
+    if std.wgpu.shared.fresh g then host.dirty = true
     let owed = window && treeheld && captured != host.snapshots[host.visible].frame.id && fits ()
     if window && (inflight || (host.dirty || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
