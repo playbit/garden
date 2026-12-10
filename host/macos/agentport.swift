@@ -198,6 +198,8 @@ struct AgentTurn {
     var ping: [UInt8] = [] // a client's PING's eight bytes, which its PONG carries back
     var acknowledgeActivation = false
     var awaitingReceipt = false
+    var blobReadAfterProbe: QueuedRequest?
+    var blobReadProbeAnswered = false
     var building = false
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
@@ -241,7 +243,6 @@ final class AgentPort {
     var numbered = 0
     var nextClient = 0 // where the round of turns goes on
     var turn: AgentTurn? = nil
-    var blobReadAfterProbe: (client: AgentClient, request: QueuedRequest)?
     var holder: AgentClient? = nil // took a SHOT: its ROWS go first
     var holdUntil: UInt64 = 0 // the hold ends unless the holder's next ROWS came by then
     var holdEnd: UInt64 = 0 // the hold ends then whatever comes
@@ -441,9 +442,7 @@ final class AgentPort {
             holder = nil
             shotOwner = nil
             if !closing {
-                if let c = blobReadAfterProbe?.client, !c.gone {
-                    finishSource(c, SYS_E_CLOSED)
-                } else if let t = turn, let c = t.client, !c.gone {
+                if let t = turn, let c = t.client, !c.gone {
                     if t.type == AGENT_SOURCE {
                         finishSource(c, SYS_E_CLOSED)
                     } else {
@@ -531,20 +530,20 @@ final class AgentPort {
                 if pendingMarker != 0 { break }
                 let n = now() // one sample: a second one past the deadline would make the difference wrap
                 if var t = turn {
+                    if t.blobReadProbeAnswered, let read = t.blobReadAfterProbe, let c = t.client {
+                        turn = nil
+                        if !c.gone {
+                            next = (c, read)
+                            probed = true
+                        }
+                        continue
+                    }
                     let left = t.deadline > n ? t.deadline - n : 0
                     if left == 0 {
                         expire(&t) // under the lock; sets turn anew
                         continue
                     }
                     lock.wait(until: Date().addingTimeInterval(Double(left) / 1e9))
-                    continue
-                }
-                if let pending = blobReadAfterProbe {
-                    blobReadAfterProbe = nil
-                    if !pending.client.gone {
-                        next = pending
-                        probed = true
-                    }
                     continue
                 }
                 next = pick()
@@ -567,6 +566,7 @@ final class AgentPort {
                 send(receipt + record(AGENT_PING, le64(marker)), current)
                 continue
             }
+            var readAfterProbe: QueuedRequest?
             var bytes = next!.request.bytes
             if let c = next!.client, bytes.count >= 12,
                word(bytes, 0) == AGENT_SOURCE, word(bytes, 8) == 32 { // SOURCE_BLOB_READ
@@ -583,7 +583,7 @@ final class AgentPort {
                 if !probed && (offset == 0 || c.blobReadStream !== stream) {
                     // A release for an unassigned owner has no side effects. Old
                     // packaged Source refuses its size before looking up the ID.
-                    blobReadAfterProbe = (c, next!.request)
+                    readAfterProbe = next!.request
                     bytes = blobReadRelease(UInt64.max)
                 } else if c.blobReadWithOwner {
                     bytes.replaceSubrange(4..<8, with: le32(UInt32(offsetAt - 8 + 16)))
@@ -620,6 +620,7 @@ final class AgentPort {
             let first = ack ? AgentPort.otherSeconds * 1_000_000_000 : l.first
             turn = AgentTurn(client: next!.client, type: type, deadline: now() + first,
                              extends: l.extends, acknowledgeActivation: ack)
+            turn!.blobReadAfterProbe = readAfterProbe
             turn!.building = isSourceBuild(bytes)
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
@@ -690,7 +691,6 @@ final class AgentPort {
     // Reserve the next turn for a PING. The single scheduler writes it after
     // the old request, even when the guest closes and reopens between them.
     func resync(acknowledgeActivation: Bool = false) {
-        blobReadAfterProbe = nil
         markers += 1
         let marker = 0x7a72_756e_0000_0000 | markers // "vzrun"'s bytes and a count
         turn = AgentTurn(client: nil, type: AGENT_PING, deadline: now() + AgentPort.resyncSeconds * 1_000_000_000, extends: 0, marker: marker, acknowledgeActivation: acknowledgeActivation)
@@ -798,19 +798,19 @@ final class AgentPort {
             }
             return
         }
-        if blobReadAfterProbe != nil {
+        if t.blobReadAfterProbe != nil {
             guard ends else { return } // the probe has no client output
             if type == AGENT_DONE && bytes.count == 24 && word(bytes, 8) == AGENT_SOURCE {
                 let status = UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32
                 if status == 0 || status == UInt64.max { // supported or SYS_E_INVALID
                     c.blobReadStream = current
                     c.blobReadWithOwner = status == 0
-                    turn = nil
+                    t.blobReadProbeAnswered = true
+                    turn = t // this client keeps the turn until its actual read
                     lock.broadcast()
                     return // scheduler now sends the original read
                 }
             }
-            blobReadAfterProbe = nil // deliver the probe failure to the caller
         }
         if c.gone {
             dropped += bytes.count
