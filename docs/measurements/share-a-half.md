@@ -103,6 +103,9 @@ One boot each of the after build, all complete.
 | `tests/grown`, no share named | entry 1 refused at byte 185,036,800 of stack 0 and entry 0 exits 1, as its recipe says of the usual machine |
 | `tests/refuse` alone, `refuse=4`, `refuse=712` | ok, none refused; ok, the first spawn refused and made again; ok, the third |
 | `tests/channel` | ok |
+| `tests/promise`, one root / two / three | 73 cells beside each root and every `CELL_FORK` refused for its share, alone and with two; with three, 49 to 53 cells beside each, every `CELL_FORK` refused for the room; every page of the 64 MiB read back each time. Its recipe was three and eight at the share, nine at the room |
+| `tests.startfail` | main holds 500 MiB and the worker's start, which makes 500 MiB more, ends in its start, where 120 MiB each fit a share of 884 MiB and the worker's body ran |
+| `tests/dirty`, `tests/evict`, `tests/hoard` with `tests/tidy`, `tests/large`, `tests/memory`, `tests.memory` | as their recipes say; `tests/large` found an object of 512 MiB its share holds |
 
 A trial of the half before `tests/captable` changed failed it with "a
 leaf's spawn, result -5": where the share ends can fall between a leaf's
