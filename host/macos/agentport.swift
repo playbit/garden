@@ -360,7 +360,10 @@ final class AgentPort {
                 continue
             }
             lock.lock()
-            while c.inbox.count >= AgentPort.inboxMax && !closing { lock.wait() }
+            // A receipt ends the active turn and never enters the inbox.
+            // That turn must finish before the scheduler can free a slot.
+            let receipt = type == AGENT_ACTIVATE && size == 0
+            while !receipt && c.inbox.count >= AgentPort.inboxMax && !closing { lock.wait() }
             if closing {
                 lock.unlock()
                 break
@@ -373,7 +376,7 @@ final class AgentPort {
                     client.inbox.contains { $0.buildRefusal == 0 && isSourceBuild($0.bytes) }
                 }) { refusal = SYS_E_BUSY }
             }
-            if type == AGENT_ACTIVATE && size == 0 {
+            if receipt {
                 // This socket has read its commit reply. The scheduler forwards
                 // the receipt even if the CLI closes the socket immediately.
                 if turn?.awaitingReceipt == true && turn?.client === c {

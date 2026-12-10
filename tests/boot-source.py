@@ -118,10 +118,24 @@ def exercise(tmp, name, packaged):
         manage()
         first = stage()
         report(select(first, "trial", "first"))
-        assert f"committed {first} to current for restart" in garden("activate", first)
+        # Only the destination is a G slot. The running gateway comes from
+        # the stored package, including its hash-only ACTIVATE on pre-G4.
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        assert f"trial: root {first}" in garden("roots")
+        activation = garden("activate", first)
+        print(activation, end="", flush=True)
+        assert (f"committed {first} to current for restart" in activation or
+                f"sent activation for {first}; commit unconfirmed" in activation), activation
         log = wait_off()
         report(log)
+        assert f"the root {first} in slot current" in log, log
         assert "current copied to good" in log and log.count("G4 child: first edition") == 1, log
+
+        manage()
+        assert f"good: root {first}, attempts 0" in garden("roots")
+        assert f"committed {first} to current for restart" in garden("activate", first)
+        assert "G4 child: first edition" in wait_off()
 
         manage()
         child = tree / "child.g"
@@ -270,8 +284,19 @@ fn app = {
         pending = garden("roots")
         assert f"current: root {first}, attempts 0" in pending, pending
         assert f"good: root {packaged_hash}, attempts 0" in pending, pending
-        assert first in garden("activate", first)
-        assert "current copied to good" in wait_off()
+        # Keep the socket open with all 16 inbox slots occupied. Its receipt
+        # completes the active turn while those ordinary requests still wait.
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(35)
+            client.connect(str(BUILD / (name + ".sock")))
+            client.sendall(struct.pack("<II32sI", 17, 36, bytes.fromhex(first), 1))
+            with client.makefile("rb") as stream:
+                assert struct.unpack("<IIIIq", stream.read(24)) == (107, 16, 17, 0, 0)
+            client.sendall(struct.pack("<II", 19, 0) * 16 + struct.pack("<II", 17, 0))
+            restarted = wait_off()
+        assert f"the root {first} in slot current" in restarted, restarted
+        assert "G4 child: first edition" in restarted and "current copied to good" in restarted, restarted
+        report(restarted)
     finally:
         for n in (name, name + "-try"):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,

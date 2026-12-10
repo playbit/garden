@@ -432,7 +432,7 @@ let tools: [Tool] = [
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
          description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
-             + "flushed, sv executes the root's sv, which starts the root's init. For a G root this returns the committed hash before restart. For a packaged root it returns once the restarted instance "
+             + "flushed, sv executes the root's sv, which starts the root's init. For a G root it reports the commit, or just the send if an older gateway restarts before confirming. For a packaged root it returns once the restarted instance "
              + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
              + "error naming both.",
          properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
@@ -1370,6 +1370,9 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let r: ActivateResult
         do {
             switch try activate(c, root: root) {
+            case .sent(let digest):
+                return ToolResult(lines: ["sent activation for \(digest); commit unconfirmed. See \(c.instance.consolePath) for the boot"],
+                                  structured: ["root": digest, "sent": true])
             case .committed(let digest):
                 return ToolResult(lines: ["committed \(digest) to current for restart; see \(c.instance.consolePath) for the boot"],
                                   structured: ["root": digest, "committed": true])

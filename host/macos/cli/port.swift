@@ -26,7 +26,7 @@ let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 1
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
 let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
-let AGENT_E_LATE: UInt32 = 5
+let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
 let AGENT_E_CLOSED: UInt32 = 6
 let AGENT_RECORD_MAX = 0x100000
 
@@ -64,9 +64,15 @@ let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 struct Failure: Error {
     let message: String
     let lost: Bool // the connection to the instance is gone
-    init(_ message: String, lost: Bool = false) {
+    let agentError: [UInt8]
+    init(_ message: String, lost: Bool = false, agentError: [UInt8] = []) {
         self.message = message
         self.lost = lost
+        self.agentError = agentError
+    }
+
+    func refused(_ type: UInt32, size: UInt32, reason: UInt32) -> Bool {
+        agentError == le32(type) + le32(size) + le32(reason) + le32(0)
     }
 }
 
@@ -389,18 +395,19 @@ var exitedHandler: (Instance, Exited) -> Void = { _, x in say("garden: " + x.lin
 
 func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
     let reason = payload.count == 16 ? u32(payload[8..<12]) : 0
+    let message: String
     if reason == AGENT_E_CLOSED {
-        return Failure("the guest port of \(c.instance.name) closed before the request completed")
+        message = "the guest port of \(c.instance.name) closed before the request completed"
+    } else if reason == AGENT_E_LATE {
+        message = "vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
+            + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck"
+    } else if reason == AGENT_E_NOHOME {
+        message = "the gateway of \(c.instance.name) refused the request: reason \(reason), no home answers threads: "
+            + "a line names one with home=<cell> beside gateway=, a root with garden stage home=; or the home ended"
+    } else {
+        message = "the gateway of \(c.instance.name) refused the request: reason \(reason)"
     }
-    if reason == AGENT_E_LATE {
-        return Failure("vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
-            + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck")
-    }
-    if reason == AGENT_E_NOHOME {
-        return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason), no home answers threads: "
-            + "a line names one with home=<cell> beside gateway=, a root with garden stage home=; or the home ended")
-    }
-    return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason)")
+    return Failure(message, agentError: payload)
 }
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
@@ -1409,6 +1416,7 @@ struct ActivateResult {
 }
 
 enum Activation {
+    case sent(String) // a hash-only gateway restarted or timed out before DONE
     case committed(String) // a G root confirms itself; the old connection is closed
     case restarted(ActivateResult)
 }
@@ -1419,21 +1427,43 @@ func activate(_ c: Connection, root: String) throws -> Activation {
     do {
         let slots = try roots(c)
         if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
-            try sendRecord(c, AGENT_ACTIVATE, hash + le32(1)) // INIT_ACTIVATE_ACK
-            guard let result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000) else {
-                throw Failure("no acknowledgement of activation for \(digest)", lost: true)
-            }
-            if result != 0 { throw Failure("source root activation refused (\(result))") }
-            do { try sendRecord(c, AGENT_ACTIVATE, []) }
-            catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
+            let outcome = try activateSource(c, hash: hash, digest: digest)
             close(c.fd)
-            return .committed(digest)
+            return outcome
         }
     } catch let e as Failure where e.lost {
         close(c.fd)
         throw e
     }
     return .restarted(try activatePackaged(c, hash: hash, want: digest))
+}
+
+private func activateSource(_ c: Connection, hash: [UInt8], digest: String) throws -> Activation {
+    let acknowledged = hash + le32(1) // INIT_ACTIVATE_ACK
+    try sendRecord(c, AGENT_ACTIVATE, acknowledged)
+    let result: Int64?
+    do {
+        result = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000)
+    } catch let e as Failure where e.refused(AGENT_ACTIVATE, size: UInt32(acknowledged.count), reason: AGENT_E_SIZE) {
+        // A stored gateway can list a G slot through today's init but accept
+        // only the hash. Its size refusal precedes any request to init.
+        try sendRecord(c, AGENT_ACTIVATE, hash)
+        do {
+            if let reply = try recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 30000) {
+                if reply != 0 { throw Failure("source root activation refused (\(reply))") }
+                return .committed(digest)
+            }
+        } catch let e as Failure where e.refused(AGENT_ACTIVATE, size: 0, reason: AGENT_E_CLOSED)
+            || e.refused(AGENT_ACTIVATE, size: 0, reason: AGENT_E_LATE) {
+            // Restart can take the old gateway down before its DONE arrives.
+        }
+        return .sent(digest)
+    }
+    guard let result else { throw Failure("no acknowledgement of activation for \(digest)", lost: true) }
+    if result != 0 { throw Failure("source root activation refused (\(result))") }
+    do { try sendRecord(c, AGENT_ACTIVATE, []) }
+    catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
+    return .committed(digest)
 }
 
 // ACTIVATE, then the restarted instance: pings until a gateway answers and

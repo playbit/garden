@@ -396,6 +396,9 @@ func activateCommand(_ instance: Instance) throws {
     let c = try connect(instance)
     let r: ActivateResult
     switch try activate(c, root: rest[0]) {
+    case .sent(let digest):
+        say("garden: sent activation for \(digest); commit unconfirmed. See \(instance.consolePath) for the boot")
+        return
     case .committed(let digest):
         say("garden: committed \(digest) to current for restart; see \(instance.consolePath) for the boot")
         return

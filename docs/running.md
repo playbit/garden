@@ -275,7 +275,10 @@ garden activate "$first"
 ```
 
 The G root waits for the child's reply, signals readiness and exits.
-The activation acknowledgement means init has committed current. When G
+The activation acknowledgement means init has committed current. A stored
+gateway that accepts only the hash may restart before answering. In that
+case the CLI reports the send and gives the console path. Look there for
+the selected hash in slot current and the child's greeting. When G
 reports ready, init copies that build to good. After the VM powers off,
 start the management boot again to edit and stage the second edition.
 
