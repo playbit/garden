@@ -110,9 +110,10 @@ without the compiler device in both a checkout and an installed Garden.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
-shows it whole; the guest path used by `garden load` must fit in 231 bytes. A program with a longer
-name can run by its installed source hash, or with an explicit label using
-`garden push` and `garden start <binary-hash> <label>`.
+shows it whole. A program with a longer name can run by its installed
+source hash, or with an explicit label using `garden push` and
+`garden start <binary-hash> <label>`. The guest path used by
+`garden load` must fit in 231 bytes.
 
 Only the full build builds `apps/source.c`. A run reads binaries from the
 repository over virtio-fs, so an app edit needs no new initramfs. The
