@@ -1,4 +1,4 @@
-/* lib/ostore.c: the object store, format version 6; lib/ostore.h says what
+/* lib/ostore.c: the object store, format version 7; lib/ostore.h says what
  * it is and the format in brief. Freestanding: memcpy, memset and memcmp
  * from whoever links it, SHA-256 from lib/sha256.c. */
 #include "lib/ostore.h"
@@ -262,34 +262,52 @@ static void dev_write(struct ostore* s, uint64_t page, const void* buf, uint64_t
     ostore_host_write(s->dev, page, buf, n);
 }
 
-/* The layout from the device's size: the free-space area's items, a
- * bitmap page per 32,768 pages and hash pages above until one; its two
- * copies; the area between. 0 when the size is not one the format takes. */
+/* A size the format takes for a volume: a power of two within the
+ * limits, so a whole number of extents and of bitmap pages, and the end
+ * of a volume is found among a few sizes (recorded_pages). */
+static int size_ok(uint64_t pages) {
+    return pages >= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MAX && (pages & (pages - 1)) == 0;
+}
+
+/* The free-space area's items for a volume of a size the format takes: a
+ * bitmap page per 32,768 pages, then levels of hash pages, each a
+ * hundred-and-second of the one below rounded up, until a level is one
+ * page; each level's first item and count, and how many levels. The
+ * items. Bound: OSTORE_FREE_LEVELS, which covers OSTORE_DEVICE_MAX. */
+static uint32_t area_items(uint64_t pages, uint32_t* first, uint32_t* count, uint32_t* levels) {
+    uint32_t n = (uint32_t)(pages / OSTORE_BITMAP_BITS);
+    uint32_t items = 0;
+    uint32_t l = 0;
+    for (; l < OSTORE_FREE_LEVELS; l++) {
+        first[l] = items;
+        count[l] = n;
+        items += n;
+        if (n == 1) {
+            break;
+        }
+        n = (n + FANOUT - 1) / FANOUT;
+    }
+    *levels = l + 1;
+    return items;
+}
+_Static_assert(
+    OSTORE_DEVICE_MAX / OSTORE_BITMAP_BITS <= (uint64_t)FANOUT * FANOUT * FANOUT,
+    "four levels of the free space cover the largest volume");
+
+/* The layout from the volume's size: the free-space area's items, its two
+ * copies one after the other before the superblocks' second copies, and
+ * the pages given out by the bit from page 2 to them. 0 when the size is
+ * not one the format takes. */
 static int layout(struct ostore* s, uint64_t pages) {
-    if (pages % BLOCK != 0 || pages < OSTORE_DEVICE_MIN || pages > OSTORE_DEVICE_MAX) {
+    if (!size_ok(pages)) {
         return 0;
     }
     s->pages = pages;
     s->extents = pages / BLOCK;
-    s->bitmap_pages = (uint32_t)((pages + OSTORE_BITMAP_BITS - 1) / OSTORE_BITMAP_BITS);
-    uint32_t count = s->bitmap_pages;
-    uint32_t first = 0;
-    uint32_t l = 0;
-    for (; l < OSTORE_FREE_LEVELS; l++) {
-        s->level_first[l] = first;
-        s->level_count[l] = count;
-        first += count;
-        if (count == 1) {
-            break;
-        }
-        count = (count + FANOUT - 1) / FANOUT;
-    }
-    need(s, l < OSTORE_FREE_LEVELS, "store: the free space's levels");
-    s->free_levels = l + 1;
-    s->items = first;
-    s->area_first = 2 + 2 * (uint64_t)first;
-    s->end_area = pages - 2 - 2 * (uint64_t)first;
-    s->area_end = s->end_area;
+    s->bitmap_pages = (uint32_t)(pages / OSTORE_BITMAP_BITS);
+    s->items = area_items(pages, s->level_first, s->level_count, &s->free_levels);
+    s->area_first = 2;
+    s->area_end = pages - 2 - 4 * (uint64_t)s->items;
     /* What a cell's operation leaves free beside what the next flush is
      * owed: a sixty-fourth, which no flush takes from (room_for) and which
      * a delete, a birth and a step go into, down to OSTORE_FLOOR
@@ -931,9 +949,10 @@ static uint64_t flush_pages(uint64_t tables) {
     return 2 * count;
 }
 
-/* Reserve consecutive arrays at their volume/format maximum, and back
- * only the prefix in use. Addresses survive creates during a flush.
- * 64 KiB is a multiple of all supported host page sizes. */
+/* Reserve consecutive arrays at their maximum for the largest volume the
+ * device holds, and back only the prefix in use. Addresses survive
+ * creates during a flush and the volume's growth. 64 KiB is a multiple of
+ * all supported host page sizes. */
 struct table_layout {
     uint8_t* base;
     uint64_t end;
@@ -957,7 +976,7 @@ static void* table_slice(
 static struct table_layout record_layout(
     struct ostore* s, uint8_t* base, uint64_t before, uint64_t after, struct ostore_tables* v) {
     struct table_layout layout = { .base = base };
-    uint64_t            limit = table_limit(s->pages);
+    uint64_t            limit = table_limit(s->largest);
     v->rec = table_slice(&layout, limit, before, after, PAGE);
     v->head = (void*)v->rec;
     v->bucket = table_slice(
@@ -966,13 +985,8 @@ static struct table_layout record_layout(
     v->host = table_slice(&layout, limit, before, after, 16 * ostore_host_record_size);
     v->data = table_slice(
         &layout, flush_pages(limit) / 2, flush_pages(before) / 2, flush_pages(after) / 2, PAGE);
-    uint64_t items = 2ull * s->items;
     v->writes = table_slice(
-        &layout,
-        items + flush_pages(limit),
-        (before ? items : 0) + flush_pages(before),
-        items + flush_pages(after),
-        sizeof *v->writes);
+        &layout, flush_pages(limit), flush_pages(before), flush_pages(after), sizeof *v->writes);
     for (uint32_t w = 0; w < 2; w++) {
         uint64_t           max = w ? bucket_count(limit) : limit;
         uint64_t           old = w ? bucket_count(before) : before;
@@ -1312,12 +1326,6 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks
     {
         return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
     }
-    /* Once the first large table is durable, replace the other generation
-     * too. An older supervisor would otherwise select its stale small table. */
-    if (!h->free && h->count == OSTORE_V5_RECORDS && s->version < 6) {
-        s->version = 6;
-        s->fence = 1;
-    }
     uint64_t rec = h->free;
     if (rec != 0) {
         need(
@@ -1434,11 +1442,6 @@ int64_t ostore_create(
         return rec;
     }
     struct ostore_record* r = &s->table.rec[rec];
-    uint32_t version = (flags & OSTORE_REC_PRIVATE) ? 5 : (flags & OSTORE_REC_CELL) ? 4 : 3;
-    if (version > s->version) {
-        s->version = version;
-        s->fence = 1;
-    }
     r->flags = OSTORE_REC_USED | flags;
     r->size = pages;
     r->height = height_for(pages);
@@ -2692,13 +2695,13 @@ int ostore_step(struct ostore* s) {
 
 /* ---- The free-space area ---------------------------------------------- */
 
-/* Item i's home h in copy c of the area: the front copy after the
- * superblocks, the second before their second copies. */
+/* Item i's home h in copy c of the area: the first copy at the area's
+ * start, the second after it, before the superblocks' second copies. */
 static uint64_t item_page(const struct ostore* s, uint32_t i, uint32_t h, uint32_t c) {
-    return (c == 0 ? 2 : s->end_area) + 2 * (uint64_t)i + h;
+    return s->area_end + 2 * (uint64_t)s->items * c + 2 * (uint64_t)i + h;
 }
 
-/* An item's current version: front, its page of the area's front copy as
+/* An item's current version: front, its page of the area's first copy as
  * read with its neighbours, or, when that does not hash right, its page of
  * the second copy, read into buf. NULL when neither does; a copy that
  * fails is reported. */
@@ -2777,7 +2780,7 @@ static void free_counts(struct ostore* s) {
 
 /* The free-space area from the superblock's top entry down, a level at a
  * time: each item from its current home, each hash page's entries naming
- * the next level's, the bitmap's pages into the bitmap. The front copy is
+ * the next level's, the bitmap's pages into the bitmap. The first copy is
  * read 256 items a read, both homes of each, where an item a read was
  * 12 ms of an open at 16 GiB. 0 when an item fails in both copies, or is
  * not what it must be. */
@@ -2790,7 +2793,7 @@ static int free_load(struct ostore* s, const struct super* sb) {
         uint32_t count = s->level_count[k];
         for (uint32_t j = 0; j < count; j += BLOCK / 2) { /* Bound: a read a turn */
             uint32_t n = count - j < BLOCK / 2 ? count - j : BLOCK / 2;
-            dev_read(s, 2 + 2 * (uint64_t)(first + j), s->run, 2 * (uint64_t)n);
+            dev_read(s, item_page(s, first + j, 0, 0), s->run, 2 * (uint64_t)n);
             for (uint32_t e = 0; e < n; e++) {
                 uint32_t       i = first + j + e;
                 const uint8_t* page = item_take(s, i, s->run[2 * e + s->item_home[i]], s->hbuf);
@@ -2813,10 +2816,7 @@ static int free_load(struct ostore* s, const struct super* sb) {
 /* ---- The flush -------------------------------------------------------- */
 
 static void flush_add(struct ostore* s, uint64_t page, const uint8_t* buf) {
-    need(
-        s,
-        s->fl_writes < s->flush_limit + 2 * s->items,
-        "store: a flush of more writes than it holds");
+    need(s, s->fl_writes < s->flush_limit, "store: a flush of more writes than it holds");
     s->table.writes[s->fl_writes++] = (struct ostore_write){ page, buf };
 }
 
@@ -3012,13 +3012,6 @@ static void free_flush(struct ostore* s) {
             free_entries(s, k, j);
         }
     }
-    for (uint32_t i = 0; i < s->items; i++) {
-        if (s->fl_item_written[i]) {
-            uint32_t h = 1u - s->item_home[i];
-            flush_add(s, item_page(s, i, h, 0), (const uint8_t*)s->fl_item[i]);
-            flush_add(s, item_page(s, i, h, 1), (const uint8_t*)s->fl_item[i]);
-        }
-    }
 }
 
 /* The superblock the flush writes, to the letter that is not current. */
@@ -3028,7 +3021,7 @@ static void super_build(struct ostore* s) {
     int           w = s->fl_item_written[top];
     memset(sb, 0, sizeof *sb);
     sb->magic = SB_MAGIC;
-    sb->version = s->version;
+    sb->version = OSTORE_VERSION;
     sb->generation = s->fl_gen;
     sb->identity[0] = s->identity[0];
     sb->identity[1] = s->identity[1];
@@ -3049,11 +3042,11 @@ uint64_t ostore_flush_begin(struct ostore* s) {
         s,
         !s->tx_open && s->flush_state == FLUSH_IDLE,
         "store: a flush begun inside a transaction or before the last one ended");
-    if (!s->changed && !s->fence) {
+    if (!s->changed && !s->both) {
         return 0;
     }
-    s->fl_upgrade = s->fence;
-    s->fence = 0;
+    s->fl_both = s->both;
+    s->both = 0;
     if (s->generation == s->flush_gen) { /* records alone: a generation of their own */
         s->generation++;
     }
@@ -3109,23 +3102,38 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     return s->fl_gen;
 }
 
+/* What the begin took: the pages of objects 0 and 1, the free-space
+ * area's changed items to both copies, the drive's sync, then the
+ * superblock to the front and to the volume's end, and the sync again.
+ * With fl_both both letters, so that a volume that grew leaves no
+ * superblock that names the end it had, whose pages the end frees
+ * (ostore_expand): the end's two copies first, which no front names
+ * until one is written, then each front with a sync of its own. */
 void ostore_flush_write(struct ostore* s) {
     need(s, s->flush_state == FLUSH_WRITING, "store: a flush written that was not begun");
     for (uint32_t i = 0; i < s->fl_writes; i++) {
         dev_write(s, s->table.writes[i].page, s->table.writes[i].buf, 1);
     }
-    ostore_host_sync(s->dev);
-    dev_write(s, s->fl_letter, s->fl_super, 1);
-    dev_write(s, s->pages - 2 + s->fl_letter, s->fl_super, 1);
-    ostore_host_sync(s->dev);
-    if (s->fl_upgrade) {
-        /* The new pair is durable. Remove the old reader's remaining
-         * fallback before acknowledging the first current-format revision. */
-        uint32_t other = 1u - s->fl_letter;
-        dev_write(s, other, s->fl_super, 1);
-        dev_write(s, s->pages - 2 + other, s->fl_super, 1);
-        ostore_host_sync(s->dev);
+    for (uint32_t i = 0; i < s->items; i++) {
+        if (s->fl_item_written[i]) {
+            uint32_t h = 1u - s->item_home[i];
+            dev_write(s, item_page(s, i, h, 0), s->fl_item[i], 1);
+            dev_write(s, item_page(s, i, h, 1), s->fl_item[i], 1);
+        }
     }
+    ostore_host_sync(s->dev);
+    if (s->fl_both) {
+        dev_write(s, s->pages - 2, s->fl_super, 1);
+        dev_write(s, s->pages - 1, s->fl_super, 1);
+        ostore_host_sync(s->dev);
+        dev_write(s, s->fl_letter, s->fl_super, 1);
+        ostore_host_sync(s->dev);
+        dev_write(s, 1u - s->fl_letter, s->fl_super, 1);
+    } else {
+        dev_write(s, s->fl_letter, s->fl_super, 1);
+        dev_write(s, s->pages - 2 + s->fl_letter, s->fl_super, 1);
+    }
+    ostore_host_sync(s->dev);
     s->flush_state = FLUSH_WRITTEN;
 }
 
@@ -3172,7 +3180,7 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
      * changed the newest one a flush took, on the drive already or on its
      * way there (ostore_flush_begin). */
     out->target =
-        !s->changed && !s->fence ? s->flush_gen
+        !s->changed && !s->both ? s->flush_gen
         : s->generation == s->flush_gen
             ? s->generation + 1
             : s->generation;
@@ -3192,101 +3200,167 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
 
 /* ---- Format and open -------------------------------------------------- */
 
-/* The store's memory for a device of pages pages: everything before the
- * tables zeros, and of the tables the released bits of every page of the
- * bitmap the device has, and the changed flags; the rest of them is
- * written before it is read (lib/ostore.h). Report invalid geometry or
- * a refused workspace separately. */
-static int reset(struct ostore* s, void* dev, uint64_t pages) {
+/* The free-space area's item count for a volume of pages pages, 0 for
+ * none. */
+static uint64_t items_of(uint64_t pages) {
+    uint32_t first[OSTORE_FREE_LEVELS];
+    uint32_t count[OSTORE_FREE_LEVELS];
+    uint32_t levels;
+    return pages == 0 ? 0 : area_items(pages, first, count, &levels);
+}
+
+/* The largest volume a device of device pages holds: the largest size the
+ * format takes in it, 0 for none. Bound: the sizes, 20. */
+static uint64_t largest_in(uint64_t device) {
+    if (device < OSTORE_DEVICE_MIN) {
+        return 0;
+    }
+    uint64_t p = OSTORE_DEVICE_MIN;
+    while (p < OSTORE_DEVICE_MAX && p * 2 <= device) {
+        p *= 2;
+    }
+    return p;
+}
+
+/* The volume's tables in the workspace, laid out as record_layout lays
+ * out the records' for the largest volume the device holds and backed
+ * from a volume of before pages, 0 for none, to one of after: the
+ * bitmap's three, a page of each a bitmap page; the area's items; each
+ * extent's free count; what a flush looks at by the bitmap's page and by
+ * the item. With base, the tables' places set. */
+static struct table_layout work_layout(
+    struct ostore* s, uint8_t* base, uint64_t before, uint64_t after) {
+    struct table_layout layout = { .base = base };
+    uint64_t            im = items_of(s->largest);
+    uint64_t            ib = items_of(before);
+    uint64_t            ia = items_of(after);
+    uint64_t            bm = s->largest / OSTORE_BITMAP_BITS;
+    uint64_t            bb = before / OSTORE_BITMAP_BITS;
+    uint64_t            ba = after / OSTORE_BITMAP_BITS;
+    uint64_t*           live = table_slice(&layout, bm, bb, ba, PAGE);
+    uint64_t*           next = table_slice(&layout, bm, bb, ba, PAGE);
+    uint64_t*           prior = table_slice(&layout, bm, bb, ba, PAGE);
+    void*               fl_item = table_slice(&layout, im, ib, ia, PAGE);
+    uint16_t*           efree = table_slice(
+        &layout, s->largest / BLOCK, before / BLOCK, after / BLOCK, sizeof *s->efree);
+    void*    item_hash = table_slice(&layout, im, ib, ia, HASH);
+    void*    fl_item_hash = table_slice(&layout, im, ib, ia, HASH);
+    uint8_t* bitmap_dirty = table_slice(&layout, bm, bb, ba, 1);
+    uint8_t* released = table_slice(&layout, bm, bb, ba, 1);
+    uint8_t* item_home = table_slice(&layout, im, ib, ia, 1);
+    uint8_t* fl_item_written = table_slice(&layout, im, ib, ia, 1);
+    if (base != NULL) {
+        s->live = live;
+        s->next = next;
+        s->prior = prior;
+        s->fl_item = fl_item;
+        s->efree = efree;
+        s->item_hash = item_hash;
+        s->fl_item_hash = fl_item_hash;
+        s->bitmap_dirty = bitmap_dirty;
+        s->released = released;
+        s->item_home = item_home;
+        s->fl_item_written = fl_item_written;
+    }
+    return layout;
+}
+
+/* The workspace and the record arena reserved for a device whose largest
+ * volume is largest pages, once for it: a reservation is address space,
+ * which the tables' growth then backs. OSTORE_E_FULL when the embedder
+ * has none, the store then reserved for no device. */
+static int reserve(struct ostore* s, uint64_t largest) {
+    if (s->largest == largest) {
+        return 0;
+    }
+    s->largest = largest;
+    uint64_t bytes = work_layout(s, NULL, 0, 0).end;
+    void*    w = ostore_host_reserve(s->workspace, s->work_bytes, bytes);
+    if (w != NULL) {
+        s->workspace = w;
+        s->work_bytes = bytes;
+        s->work_pages = 0;
+        struct ostore_tables v = { 0 };
+        bytes = record_layout(s, NULL, 0, 1, &v).end;
+        void* arena = ostore_host_reserve(s->record_arena, s->arena_bytes, bytes);
+        if (arena != NULL) {
+            s->record_arena = arena;
+            s->arena_bytes = bytes;
+            return 0;
+        }
+    }
+    s->largest = 0;
+    return OSTORE_E_FULL;
+}
+
+/* The volume's tables backed for a volume of pages pages, from the
+ * largest they were backed for, asked of the embedder first: 0, or
+ * OSTORE_E_FULL with nothing backed. Their places set either way. */
+static int work_back(struct ostore* s, uint64_t pages) {
+    uint64_t to = pages > s->work_pages ? pages : s->work_pages;
+    uint64_t bytes = work_layout(s, NULL, s->work_pages, to).backing;
+    if (bytes != 0 && !ostore_host_room(bytes)) {
+        (void)work_layout(s, s->workspace, s->work_pages, s->work_pages);
+        return OSTORE_E_FULL;
+    }
+    (void)work_layout(s, s->workspace, s->work_pages, to);
+    s->work_pages = to;
+    return 0;
+}
+
+/* The store's memory for a volume of pages pages on a device whose
+ * largest volume is largest pages: everything before the tables zeros;
+ * the tables reserved and backed; of them the released bits and the
+ * changed flags of every page of the bitmap zeros, the rest written
+ * before it is read (lib/ostore.h). OSTORE_E_INVALID for geometry the
+ * format does not take, OSTORE_E_FULL for a refused workspace. */
+static int reset(struct ostore* s, void* dev, uint64_t pages, uint64_t largest) {
     memset(s, 0, offsetof(struct ostore, workspace));
     s->dev = dev;
-    if (!layout(s, pages))
+    if (!layout(s, pages) || !size_ok(largest) || pages > largest) {
         return OSTORE_E_INVALID;
-    uint64_t bitmap_words = (uint64_t)s->bitmap_pages * (PAGE / 8);
-    uint64_t n = 0;
-    uint64_t live_at = n;
-    n += sizeof *s->live * bitmap_words;
-    uint64_t next_at = n;
-    n += sizeof *s->next * bitmap_words;
-    uint64_t prior_at = n;
-    n += sizeof *s->prior * bitmap_words;
-    uint64_t fl_item_at = n;
-    n += sizeof *s->fl_item * s->items;
-    uint64_t efree_at = n;
-    n += sizeof *s->efree * s->extents;
-    uint64_t item_hash_at = n;
-    n += sizeof *s->item_hash * s->items;
-    uint64_t fl_item_hash_at = n;
-    n += sizeof *s->fl_item_hash * s->items;
-    uint64_t bitmap_dirty_at = n;
-    n += sizeof *s->bitmap_dirty * s->bitmap_pages;
-    uint64_t released_at = n;
-    n += sizeof *s->released * s->bitmap_pages;
-    uint64_t item_home_at = n;
-    n += sizeof *s->item_home * s->items;
-    uint64_t fl_item_written_at = n;
-    n += sizeof *s->fl_item_written * s->items;
-    if (s->workspace_size != n) {
-        void* p = ostore_host_resize(s->workspace, s->workspace_size, n);
-        if (!p)
-            return OSTORE_E_FULL;
-        s->workspace = p;
-        s->workspace_size = n;
     }
-    uint8_t* base = s->workspace;
-    s->live = (void*)(base + live_at);
-    s->next = (void*)(base + next_at);
-    s->prior = (void*)(base + prior_at);
-    s->fl_item = (void*)(base + fl_item_at);
-    s->efree = (void*)(base + efree_at);
-    s->item_hash = (void*)(base + item_hash_at);
-    s->fl_item_hash = (void*)(base + fl_item_hash_at);
-    s->bitmap_dirty = (void*)(base + bitmap_dirty_at);
-    s->released = (void*)(base + released_at);
-    s->item_home = (void*)(base + item_home_at);
-    s->fl_item_written = (void*)(base + fl_item_written_at);
+    if (reserve(s, largest) < 0 || work_back(s, pages) < 0) {
+        return OSTORE_E_FULL;
+    }
     memset(s->released, 0, s->bitmap_pages);
     memset(s->bitmap_dirty, 0, s->bitmap_pages);
     zero_hashes(s);
-    /* Whole pages of the bitmap, past the device's end in the last: a
-     * flush moves and frees the released a bitmap page at a time. */
+    /* Whole pages of the bitmap: a flush moves and frees the released a
+     * bitmap page at a time. */
     memset(s->next, 0, (uint64_t)s->bitmap_pages * PAGE);
     memset(s->prior, 0, (uint64_t)s->bitmap_pages * PAGE);
-    struct ostore_tables v = { 0 };
-    uint64_t             bytes = record_layout(s, NULL, 0, 1, &v).end;
-    if (bytes != s->arena_bytes || s->record_arena == NULL) {
-        void* arena = ostore_host_reserve(s->record_arena, s->arena_bytes, bytes);
-        if (!arena)
-            return OSTORE_E_FULL;
-        s->record_arena = arena;
-        s->arena_bytes = bytes;
-    }
     /* Geometry can change even when rounded reservations have equal sizes. */
     s->backed_pages = 0;
     return record_capacity(s, 1) ? 0 : OSTORE_E_FULL;
 }
 
-int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_t identity[2]) {
+/* Every item of the free-space area to be written by the next flush, to
+ * home 0, its hash none a page has. */
+static void items_unwritten(struct ostore* s) {
+    for (uint32_t i = 0; i < s->items; i++) {
+        s->item_home[i] = 1;
+        s->fl_item_written[i] = 0;
+        memset(s->item_hash[i], 0xff, HASH);
+    }
+    for (uint32_t b = 0; b < s->bitmap_pages; b++) {
+        s->bitmap_dirty[b] = 1;
+    }
+}
+
+int64_t ostore_format(
+    struct ostore* s, void* dev, uint64_t device, uint64_t pages, const uint64_t identity[2]) {
     if (!identity[0] && !identity[1])
         return OSTORE_E_INVALID;
-    int e = reset(s, dev, pages);
+    int e = reset(s, dev, pages, largest_in(device));
     if (e < 0)
         return e;
-    /* Legacy supervisors probe at most 64 GiB. A fresh larger volume
-     * needs a geometry-aware boot root before it contains its first object. */
-    s->version = pages > OSTORE_LEGACY_PAGES ? 6 : 4;
     s->identity[0] = identity[0];
     s->identity[1] = identity[1];
     memset(s->live, 0, (uint64_t)s->bitmap_pages * PAGE);
     (void)fixed_bits(s, 1);
     free_counts(s);
-    for (uint32_t b = 0; b < s->bitmap_pages; b++) {
-        s->bitmap_dirty[b] = 1;
-    }
-    for (uint32_t i = 0; i < s->items; i++) {
-        s->item_home[i] = 1; /* so that the first flush writes home 0 */
-        memset(s->item_hash[i], 0xff, HASH);
-    }
+    items_unwritten(s);
     s->table_size = 1;
     for (int w = 0; w < 2; w++)
         for (uint32_t l = 1; l <= OSTORE_LEVELS; l++)
@@ -3301,29 +3375,57 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
     r1->height = 1;
     set_zero(s, &r1->top, 1);
     own_mark(s, 0, 0);
-    s->letter = 1; /* so that the first flush writes A */
+    s->letter = 1; /* so that the first flush writes A, */
+    s->both = 1;   /* and B the same: every copy verifies */
     s->copy_cursor = s->extents / 2;
     need(s, ostore_flush_begin(s) == 1, "store: the format's flush");
     ostore_flush_write(s);
     (void)ostore_flush_end(s);
-    dev_write(s, 1, s->fl_super, 1); /* B the same as A: every copy verifies */
-    dev_write(s, pages - 1, s->fl_super, 1);
-    ostore_host_sync(dev);
     return 0;
 }
 
-/* A superblock copy: magic, version, every field in its range, the device
- * its own, and its hash. */
-static int super_ok(const struct ostore* s, const uint8_t* page, struct super* sb) {
+int64_t ostore_expand(struct ostore* s, uint64_t pages) {
+    need(
+        s,
+        !s->tx_open && s->flush_state == FLUSH_IDLE,
+        "store: a volume grown inside a transaction or a flush");
+    uint64_t old = s->pages;
+    if (!size_ok(pages) || pages <= old || pages > s->largest) {
+        return OSTORE_E_INVALID;
+    }
+    if (work_back(s, pages) < 0) {
+        return OSTORE_E_FULL;
+    }
+    uint64_t old_end = s->area_end;
+    uint64_t from = (uint64_t)s->bitmap_pages;
+    (void)layout(s, pages);
+    /* The new half's tables, which may hold a larger volume's from before
+     * an open: its pages free, nothing released. */
+    uint64_t n = (uint64_t)s->bitmap_pages - from;
+    memset(s->live + from * (PAGE / 8), 0, n * PAGE);
+    memset(s->next + from * (PAGE / 8), 0, n * PAGE);
+    memset(s->prior + from * (PAGE / 8), 0, n * PAGE);
+    memset(s->released + from, 0, n);
+    /* The new end in use from now; the old one in use until the end of
+     * the flush that writes the new, both superblocks, which names it no
+     * more. */
+    (void)fixed_bits(s, 1);
+    release(s, old_end, old - old_end, 0);
+    free_counts(s);
+    items_unwritten(s);
+    s->both = 1;
+    return 0;
+}
+
+/* A superblock copy of a volume of pages pages: magic, this version,
+ * every field in its range, the volume's size, and its hash. */
+static int super_ok(uint64_t pages, const uint8_t* page, struct super* sb) {
     memcpy(sb, page, sizeof *sb);
-    if (sb->magic != SB_MAGIC || (sb->version < 3 || sb->version > OSTORE_VERSION)
-        || sb->generation == 0 || (sb->identity[0] == 0 && sb->identity[1] == 0)
-        || sb->pages != s->pages || sb->objects_size == 0
-        || sb->objects_size > table_limit(s->pages)
-        || (sb->version < 6
-            && (sb->pages > OSTORE_LEGACY_PAGES || sb->objects_size > OSTORE_V5_RECORDS / 16))
+    if (sb->magic != SB_MAGIC || sb->version != OSTORE_VERSION || sb->generation == 0
+        || (sb->identity[0] == 0 && sb->identity[1] == 0) || sb->pages != pages
+        || sb->objects_size == 0 || sb->objects_size > table_limit(pages)
         || sb->objects_height != own_height_for(sb->objects_size) || sb->free_home > 1
-        || sb->free_pages > s->pages || !is_zero(sb->zero, sizeof sb->zero))
+        || sb->free_pages > pages || !is_zero(sb->zero, sizeof sb->zero))
     {
         return 0;
     }
@@ -3335,38 +3437,42 @@ static int super_ok(const struct ostore* s, const uint8_t* page, struct super* s
     return hash_eq(h, sb->hash);
 }
 
+/* Copy at of a superblock of the volume: 1 when it verifies; 0 when it
+ * is one from before the volume grew, a copy that verifies at a smaller
+ * size, which the flush that grew it was replacing when it stopped
+ * (ostore_flush_write); -1 when neither, reported. */
+static int super_copy(struct ostore* s, uint64_t at, const uint8_t* page, struct super* t) {
+    if (super_ok(s->pages, page, t)) {
+        return 1;
+    }
+    struct super o;
+    memcpy(&o, page, sizeof o);
+    if (size_ok(o.pages) && o.pages < s->pages && super_ok(o.pages, page, &o)) {
+        return 0;
+    }
+    report(s, OSTORE_R_SUPER, at, "a superblock copy does not verify");
+    return -1;
+}
+
 /* The four copies: the newest that verifies, A before B and the front
  * before the end at one generation; a copy that does not is reported. */
 static int64_t super_pick(struct ostore* s, struct super* out) {
     uint64_t at[4] = { 0, s->pages - 2, 1, s->pages - 1 };
-    int      zero = 1;
     int      got = -1;
-    uint64_t oldest = OSTORE_VERSION;
-    for (uint32_t c = 0; c < 4; c++) {
-        dev_read(s, at[c], s->run[c], 1);
-        zero &= is_zero(s->run[c], PAGE);
-    }
-    if (zero) {
-        return OSTORE_E_EMPTY;
-    }
     for (uint32_t c = 0; c < 4; c++) {
         struct super t;
-        if (!super_ok(s, s->run[c], &t)) {
-            report(s, OSTORE_R_SUPER, at[c], "a superblock copy does not verify");
-        } else {
-            if (t.version < oldest)
-                oldest = t.version;
-            if (got < 0 || t.generation > out->generation) {
-                memcpy(out, &t, sizeof t);
-                got = (int)c;
-            }
+        dev_read(s, at[c], s->run[c], 1);
+        if (super_copy(s, at[c], s->run[c], &t) < 1) {
+            continue;
+        }
+        if (got < 0 || t.generation > out->generation) {
+            memcpy(out, &t, sizeof t);
+            got = (int)c;
         }
     }
     if (got < 0) {
         return OSTORE_E_CORRUPT;
     }
-    s->version = (uint32_t)out->version;
-    s->fence = oldest < out->version;
     s->letter = (uint32_t)got / 2;
     return 0;
 }
@@ -3616,7 +3722,7 @@ static int rings_ok(struct ostore* s) {
 /* The table: its head, record 1 the index's, every record before count
  * an object's or free and every one after it in the table's last page
  * zero; then what the records name of each other, and the lists. */
-static int records_ok(struct ostore* s, uint64_t generation, uint64_t version) {
+static int records_ok(struct ostore* s, uint64_t generation) {
     const struct ostore_head*   h = s->table.head;
     const struct ostore_record* i1 = &s->table.rec[1];
     if (h->count < 2 || h->count > s->backed_pages * 16 || (h->count + 15) / 16 != s->table_size
@@ -3643,10 +3749,7 @@ static int records_ok(struct ostore* s, uint64_t generation, uint64_t version) {
             }
             continue;
         }
-        if ((version == 3 && (r->flags & OSTORE_REC_CELL))
-            || (version < 5 && (r->flags & OSTORE_REC_PRIVATE)) || !record_ok(s, n, generation)
-            || !links_ok(s, n))
-        {
+        if (!record_ok(s, n, generation) || !links_ok(s, n)) {
             return 0;
         }
         used++;
@@ -3705,55 +3808,59 @@ static int index_ok(struct ostore* s) {
     return total == s->table.head->used;
 }
 
-/* An older formatter used a 64 GiB prefix on larger devices. Inspect
- * both possible trailing pairs before declaring a volume blank. A front
- * copy can also locate an arbitrary smaller volume after its disk grew. */
-static int64_t recorded_pages(struct ostore* s, void* dev, uint64_t physical) {
-    uint64_t candidates[] = {
-        0, 1, physical - 2, physical - 1, OSTORE_LEGACY_PAGES - 2, OSTORE_LEGACY_PAGES - 1
-    };
-    uint32_t count = physical > OSTORE_LEGACY_PAGES ? 6 : 4;
+/* A candidate superblock page for a volume of pages pages: the newest
+ * that verifies so far kept in *got and *gen, the smaller volume at one
+ * generation. */
+static void candidate(const uint8_t* page, uint64_t pages, uint64_t* got, uint64_t* gen) {
+    struct super sb;
+    if (super_ok(pages, page, &sb) && sb.generation > *gen) {
+        *got = pages;
+        *gen = sb.generation;
+    }
+}
+
+/* The volume on a device whose largest is largest pages: the size the
+ * newest front superblock copy that verifies names; when neither does,
+ * the size at whose end the newest second copy verifies, of each size the
+ * format takes up to largest. OSTORE_E_EMPTY when every page looked at is
+ * zero, a device a format may write, else OSTORE_E_CORRUPT: a superblock
+ * of another version verifies at no size. Bound: two pages, then two at
+ * each of 20 sizes. */
+static int64_t volume_pages(struct ostore* s, void* dev, uint64_t largest) {
+    uint64_t got = 0;
+    uint64_t gen = 0;
     int      blank = 1;
-    for (uint32_t i = 0; i < count; i++) {
+    ostore_host_read(dev, 0, s->run[0], 2);
+    for (uint32_t c = 0; c < 2; c++) {
         struct super sb;
-        ostore_host_read(dev, candidates[i], s->run[0], 1);
-        blank &= is_zero(s->run[0], PAGE);
-        memcpy(&sb, s->run[0], sizeof sb);
-        if (sb.pages < OSTORE_DEVICE_MIN || sb.pages > physical || sb.pages > OSTORE_DEVICE_MAX
-            || sb.pages % BLOCK || (i >= 2 && candidates[i] != sb.pages - 2 + i % 2))
-            continue;
-        s->pages = sb.pages;
-        if (super_ok(s, s->run[0], &sb))
-            return (int64_t)sb.pages;
+        memcpy(&sb, s->run[c], sizeof sb);
+        blank &= is_zero(s->run[c], PAGE);
+        if (size_ok(sb.pages) && sb.pages <= largest) {
+            candidate(s->run[c], sb.pages, &got, &gen);
+        }
     }
-    if (!blank)
-        return OSTORE_E_CORRUPT;
-    if (physical > OSTORE_DEVICE_MAX)
-        return OSTORE_E_INVALID;
-    /* Formatting is destructive. Even a completely erased front area on
-     * an expanded disk may leave valid mirrors at its previous end. Only
-     * blank candidates reach this scan, once at first format. Every legal
-     * former end is a 2 MiB boundary. Refuse ambiguous nonzero bytes. */
-    ostore_host_read(dev, 2, s->run[0], 2);
-    if (!is_zero(s->run[0], 2 * PAGE))
-        return OSTORE_E_CORRUPT;
-    for (uint64_t end = OSTORE_DEVICE_MIN; end < physical && end <= OSTORE_DEVICE_MAX; end += BLOCK)
-    {
-        ostore_host_read(dev, end - 2, s->run[0], 2);
-        if (!is_zero(s->run[0], 2 * PAGE))
-            return OSTORE_E_CORRUPT;
+    int front = got != 0;
+    for (uint64_t p = OSTORE_DEVICE_MIN; !front && p <= largest; p *= 2) {
+        ostore_host_read(dev, p - 2, s->run[0], 2);
+        for (uint32_t c = 0; c < 2; c++) {
+            blank &= is_zero(s->run[c], PAGE);
+            candidate(s->run[c], p, &got, &gen);
+        }
     }
-    return OSTORE_E_EMPTY;
+    if (got != 0) {
+        return (int64_t)got;
+    }
+    return blank ? OSTORE_E_EMPTY : OSTORE_E_CORRUPT;
 }
 
 int64_t ostore_open(struct ostore* s, void* dev, uint64_t physical) {
-    if (physical < OSTORE_DEVICE_MIN || physical % BLOCK)
+    uint64_t largest = largest_in(physical);
+    if (largest == 0)
         return OSTORE_E_INVALID;
-    int64_t geometry = recorded_pages(s, dev, physical);
-    if (geometry < 0)
-        return geometry;
-    uint64_t pages = (uint64_t)geometry;
-    int      initialized = reset(s, dev, pages);
+    int64_t pages = volume_pages(s, dev, largest);
+    if (pages < 0)
+        return pages;
+    int initialized = reset(s, dev, (uint64_t)pages, largest);
     if (initialized < 0)
         return initialized;
     struct super sb;
@@ -3771,8 +3878,7 @@ int64_t ostore_open(struct ostore* s, void* dev, uint64_t physical) {
     s->table_top = sb.objects;
     s->table_size = sb.objects_size;
     s->dying = sb.deleting;
-    if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation, sb.version))
-    {
+    if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation)) {
         return OSTORE_E_CORRUPT;
     }
     const struct ostore_record* r1 = &s->table.rec[1];
@@ -3888,9 +3994,9 @@ static void verify_fixed(struct ostore* s) {
         struct super t;
         (void)reach_mark(s, at[c], OSTORE_AT_SUPER, 0, 0, c, 0);
         dev_read(s, at[c], s->hbuf, 1);
-        if (!super_ok(s, s->hbuf, &t)) {
-            report(s, OSTORE_R_SUPER, at[c], "a superblock copy does not verify");
-        } else if (t.identity[0] != s->identity[0] || t.identity[1] != s->identity[1]) {
+        if (super_copy(s, at[c], s->hbuf, &t) == 1
+            && (t.identity[0] != s->identity[0] || t.identity[1] != s->identity[1]))
+        {
             report(s, OSTORE_R_CHECK, at[c], "a superblock of another store");
         }
     }
@@ -4106,7 +4212,7 @@ uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages) 
     uint64_t before = s->problems;
     s->reach = reach;
     memset(reach, 0, s->pages * sizeof *reach);
-    if (!records_ok(s, s->flushed, OSTORE_VERSION) || !index_ok(s)) {
+    if (!records_ok(s, s->flushed) || !index_ok(s)) {
         report(s, OSTORE_R_CHECK, 0, "the records or the index break a rule");
     }
     verify_fixed(s);
