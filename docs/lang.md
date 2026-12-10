@@ -1551,7 +1551,12 @@ send still receives its completion after the capability moves.
   the queue head if there is no room to stash it or import its handles. If
   the cell can then only wait on other cells, it ends with a diagnostic.
   A waiting spawn can read its startup event past such a message, provided
-  the queue has room to receive the event. Two read ends of the same
+  the queue has room to receive the event. A cell with a `select` waiting
+  [until a deadline](#timers) does not end either, since that coroutine may
+  wake and receive the message. Until it does the cell's `WAIT` returns at
+  once, the message being unread, so the cell spins, and one that keeps a
+  repeating timer and never receives the message spins for good with no
+  diagnostic. Two read ends of the same
   supervisor channel imported independently have separate local records.
   A message can wait in one while a coroutine waits on the other.
 

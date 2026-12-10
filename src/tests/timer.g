@@ -14,8 +14,9 @@
 -- sent the second number, so a cell that slept through the deadline in
 -- the send's own WAIT would wait for good. A cell may sleep while a
 -- message it has no room for yet heads its queue: two of 3 KB sent before
--- the cell started, which it receives after 20 ms. Last, a select until
--- NEVER on
+-- the cell started, which it receives after 20 ms; that cell's exits on
+-- the console, thousands where the others have ten, say it went round
+-- its WAIT meanwhile. Last, a select until NEVER on
 -- a channel nobody sends on is
 -- the deadlock it would be without the case, which the runtime reports.
 -- Exit 2, with the report.
