@@ -1239,13 +1239,14 @@ static int slot_reserved(uint32_t index) {
     return index < SV_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held by more than objects' entries and
- * queues (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
+/* Whether slot i's share is held by more than one object's entry
+ * (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
  * of the block pool with writes not yet committed, which a program
  * charged to the slot left in spaces another cell still holds; by a live
  * cell charged to it, spawned by such a program and outliving it through
- * a Cell capability sent away, which may write more; or by Memory objects
- * its cells made that another cell still holds, whose bytes are in the
+ * a Cell capability sent away, which may write more; or by what its
+ * cells made that another cell still holds: a Memory object's bytes, a
+ * Channel's queues, and objects' entries past one, which are all in the
  * one sum the slot's RAM and its tables are held against (sv/cap.h,
  * share_held). A cell started there would be charged with those writes
  * and ended at a store that its own did not take past the share, or
@@ -1253,13 +1254,15 @@ static int slot_reserved(uint32_t index) {
  * never made, so a start passes the slot over until the writes are
  * committed or let go of, the cells have ended and the objects are
  * freed; a spawned cell, charged to its spawner's share, may take it.
- * The entries and queues of other objects its cells made, which another
- * cell still holds or a starter has not dropped yet, as a root's own
- * Cell object is until then, stay on the share and are the next root's
- * to have beside (slot_share_room). */
+ * One entry does not hold a slot: a root's own Cell object is of its
+ * share (sv_cell_spawn) and its starter's to drop, after it has heard
+ * the end, and a slot that waited for that would not be the next
+ * root's, as cell/sys.h says the lowest free one is. That entry is the
+ * next root's to have beside (slot_share_room). */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &sv_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
+    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
+        || share->queues != 0 || share->objects > 1;
 }
 
 /* Whether slot i's share, at the limit a root's spawn names, has room
@@ -1312,9 +1315,9 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a root, of blocks and charge in a share of
- * limit, not one whose share holds dirty units, live cells or Memory
- * objects (slot_share_held) or lacks room for it (slot_share_room), so
- * that a root goes where it fits; SYS_E_FULL when
+ * limit, not one whose share holds dirty units, live cells or objects
+ * past one entry (slot_share_held) or lacks room for it
+ * (slot_share_room), so that a root goes where it fits; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
  * queue has no room for yet ("The exits owed to init" below), which is
  * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and

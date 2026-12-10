@@ -317,7 +317,8 @@ int64_t sv_cell_stop(uint64_t index) {
 
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
-    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0;
+    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0 || s->queues != 0
+        || s->objects > 1;
 }
 
 /* The slot's thread, made at the first start into it (sv/main.c,

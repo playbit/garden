@@ -1745,7 +1745,10 @@ struct sys_boot_slot {
      * on the line, so that a cell's index is the one typed. A slot is free
      * for a root when no cell runs in it and its share holds no unit with
      * writes not yet committed and no live cell spawned under it
-     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with.
+     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with,
+     * and of what its cells made that is not freed yet (SYS_MEMORY_SIZE_MAX)
+     * no more than one object's entry, which the Cell object of the root
+     * that ran there is until its starter drops it.
      * SYS_CELL_ANY also passes over a slot whose share lacks room, at the
      * limit the spawn names, for the cell and the objects that come with
      * it, its Cell object, a heap and a store the caller paid for and a
