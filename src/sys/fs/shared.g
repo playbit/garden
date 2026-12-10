@@ -85,20 +85,24 @@ fn hex digest std.fs.Digest -> buffer 64 byte = {
   digits
 }
 
-fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = putobject pin provider account { pos dst =>
-  blobs.read pin pos dst
+fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = {
+  var epoch = 0
+  putobject pin provider account epoch { pos dst => blobs.read pin pos dst }
 }
 
 -- A buffered object gets its own RETAINED response. Only the complete
 -- range export can answer the caller with the v2 ID.
-fn putobject pin ref blobs.Pin, provider ref Provider, account arr 16 byte, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
+fn putobject pin ref blobs.Pin, provider ref Provider, account arr 16 byte, epoch ref int, read (fn int, view byte -> blobs.Status) -> blobs.Status = {
   if let port = provider.out then {
     provider.out = Some (clone port)
     let output, replies = channel transfer.Offer 1
     let done, wait = channel bool 1
-    if send port transfer.Open { upload = true, account = account, reply = output, done = wait } then if let received = recv replies then {
+    let expected = copy epoch
+    if send port transfer.Open { upload = true, account = account, epoch = expected, reply = output, done = wait } then if let received = recv replies then {
       var answer = received
       if let tx = answer.tx then if let rx = answer.rx then {
+        if answer.epoch <= 0 || expected != 0 && answer.epoch != expected then return blobs.Integrity
+        epoch = answer.epoch
         var stream = std.quic.Stream { tx, rx }
         let result = transfer.upload stream pin { pos dst => read pos dst }
         let _ = send done true
@@ -131,8 +135,9 @@ fn receiptof id std.fs.Digest -> std.fs.Digest = {
 fn receipted receipt std.fs.Digest -> std.fs.Status = {
   var value = arr 8 byte
   let found = recordread receipt 0 value
-  if found == 8 && blobs.same value "GRDNSHR1" then return std.fs.Ok
-  if found == -66 then std.fs.Missing else std.fs.Damaged
+  if found == -66 then return std.fs.Missing
+  if found < 0 then return status (blobs.failure found)
+  if found == 8 && blobs.same value "GRDNSHR1" then std.fs.Ok else std.fs.Damaged
 }
 
 -- The descriptor of a blob the store has, which must be a public blob's:
@@ -237,7 +242,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     sealing = q.count
   } else {
     kept = receipted (receiptof id)
-    if kept == fs.Damaged || kept == fs.Missing && q.op != fs.SHARE_FETCH then return fs.Reply { status = kept }
+    if kept != fs.Ok && !(kept == fs.Missing && q.op == fs.SHARE_FETCH) then return fs.Reply { status = kept }
     if kept == fs.Missing then print "fs: public blob cache miss " (hex id) "\n"
   }
   if kept == fs.Missing then {
@@ -246,7 +251,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     if got.status != blobs.Ok then return fs.Reply { status = status got.status }
     id = got.pin.id
     if sealing >= 0 then kept = receipted (receiptof id)
-    if kept == fs.Damaged then return fs.Reply { status = kept }
+    if kept != fs.Ok && kept != fs.Missing then return fs.Reply { status = kept }
   }
   let found, info = described id
   if found != fs.Ok then return fs.Reply { status = found }

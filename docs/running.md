@@ -294,14 +294,20 @@ gmake
 python3 tests/blob-transfer.py --ranges --host "$(ipconfig getifaddr en0)"
 ```
 
+For the dual-account proof and ML-DSA TLS run, add `--dual --pq-server` and
+use the [PQ fixture setup](../ap/guest.md#run-two-gardens). The test builds
+its HTTP/3 origin with Go 1.27.4 in that mode.
+
 The publisher uploads four full 2 MiB chunks and a 97-byte tail. A
 signed-out Garden on a fresh disk reads both ends, crosses the first
 boundary and repeats the reads with its provider disconnected after reboot.
 The host checks the guest's returned byte digests and the origin's exact GET
 paths and response-body byte counts. It also scans the stopped reader disk
 for each chunk’s distinct 64-byte marker. The same fixture checks corrupt and
-misplaced chunks, descriptor and manifest substitution, an interrupted
-transfer and an intact retry, and v1 range and whole-fetch behavior.
+misplaced chunks, descriptor and manifest substitution, and v1 range and
+whole-fetch behavior. It waits for the guest to reject a truncated transfer
+before rebooting and retrying. A separate publisher switches accounts after
+its first retained chunk and checks that the export stops there.
 
 On the 8,388,705-byte fixture with garden-ap `17c89c1`, the origin
 reported these response bodies. Chunk numbers start at zero.

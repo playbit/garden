@@ -37,7 +37,10 @@ type Profile = rec
   enrolled bool
 
 global active Profile = Profile { }
-global epoch int = 0
+
+-- Zero in a PUT request selects the current account. Every granted stream
+-- has a positive epoch that a range export can require on its next PUT.
+global epoch int = 1
 
 -- Sharing and retained uploads wait for the profile. Before then, enrollment
 -- can replace the account read from the vault without advancing the epoch.
@@ -667,12 +670,13 @@ fn openput version int -> opt std.quic.Stream = {
 fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
   if !p.enrolled || !serving || store.changing != 0 then return false
+  if open.epoch != 0 && open.epoch != version then return false
   if !std.ap.equal open.account (arr 16 byte) && !std.ap.equal open.account p.account then return false
   let opening = spawn coro openput version
   if let result = await opening then if let opened = result then {
     if epoch != version then return false
     var stream = opened
-    if send open.reply fs.transfer.Offer { tx = Some (clone stream.out), rx = Some (clone stream.inbox) } then {
+    if send open.reply fs.transfer.Offer { tx = Some (clone stream.out), rx = Some (clone stream.inbox), epoch = version } then {
       let _ = recv open.done
     }
     return true

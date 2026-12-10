@@ -16,6 +16,7 @@ fn publish pin ref blobs.Pin, provider ref shared.Provider -> std.fs.Reply = {
   let chunks = count size
   if chunks > MAX_CHUNKS then return fs.Reply { status = fs.Full }
   var manifest = buffer byte
+  var epoch = 0
   var desc = arr 64 byte
   store desc 0 (load u64 "GRDNBLB2" 0)
   store desc 8 size
@@ -37,7 +38,7 @@ fn publish pin ref blobs.Pin, provider ref shared.Provider -> std.fs.Reply = {
     } else store window 0 desc
     let digest = sha256 window[0..n]
     var carrier = transfer.carrier digest n
-    let sent = shared.putobject carrier provider (arr 16 byte) { pos dst =>
+    let sent = shared.putobject carrier provider (arr 16 byte) epoch { pos dst =>
       for j in 0..dst.len { dst[j] = window[pos + j] }
       blobs.Ok
     }
@@ -97,13 +98,14 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider -
   var d = arr 64 byte
   let header = archive.readexact (key id) 0 d 64
   if header != fs.Ok then return fs.Reply { status = header }
-  if blobs.same d[0..8] "GRDNBLB1" then return fs.Reply { status = fs.Invalid }
   let size = load int d 8
-  if !blobs.same d[0..8] "GRDNBLB2" || size < 0 || load int d 16 != 0 || load int d 24 != 0 then return fs.Reply { status = fs.Damaged }
+  if size < 0 || load int d 16 != 0 || load int d 24 != 0 then return fs.Reply { status = fs.Damaged }
+  if size == 0 && !blobs.same d[32..64] (sha256 "") then return fs.Reply { status = fs.Damaged }
+  if blobs.same d[0..8] "GRDNBLB1" then return fs.Reply { status = fs.Invalid }
+  if !blobs.same d[0..8] "GRDNBLB2" then return fs.Reply { status = fs.Damaged }
   let chunks = count size
   if chunks > MAX_CHUNKS then return fs.Reply { status = fs.Full }
   let manifest = try decode fs.Digest d[32..64]
-  if size == 0 && !blobs.same manifest (sha256 "") then return fs.Reply { status = fs.Damaged }
   let info = fs.FileInfo { blob = id, descriptor = d }
   if length == 0 || offset >= size then return fs.Reply { info = info }
   let listed = ensure manifest (32 * chunks) provider base

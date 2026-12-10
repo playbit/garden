@@ -244,17 +244,16 @@ def range_acceptance(private, host, publication, garden):
     sequence = 0
 
     def request(vm, op, offset=0, length=0, *, identity=range_id, status=0, result=None,
-                online=True, wait=True, reply_id=None):
+                online=True, reply_id=None):
         nonlocal sequence
         sequence += 1
         command, expect = vm
         command(14, bytes([op, sequence, int(online)]) + struct.pack("<qq", offset, length) + identity)
-        if wait:
-            count = len(result) if result is not None else 0
-            expected = digest(result) if count else bytes(32) if status else identity
-            if reply_id is not None:
-                expected = reply_id
-            expect(f"range reply {sequence} {status} {count} {expected.hex()}")
+        count = len(result) if result is not None else 0
+        expected = digest(result) if count else bytes(32) if status else identity
+        if reply_id is not None:
+            expected = reply_id
+        expect(f"range reply {sequence} {status} {count} {expected.hex()}")
 
     # Every GET of any object is accounted for, including an unexpected
     # descriptor, whole payload, duplicate chunk or HTTP error body.
@@ -268,6 +267,11 @@ def range_acceptance(private, host, publication, garden):
         print(f"{label}: payload chunks {indices}, {total} payload bytes, {len(lines)} GETs", flush=True)
 
     with provider(private, host, "0", publication, []) as (port, _):
+        with garden("switch", port, enroll=True, replace_account=True) as vm:
+            request(vm, export_range, length=len(payload), identity=v1(payload), status=10)
+            vm[1]("range publisher switched accounts after the first PUT")
+            assert {p.name for p in public.iterdir()} == {blob_key(digest(parts[0])), blob_key(v1(parts[0]))}
+            print("retired export refused, only the first chunk and its carrier were published", flush=True)
         with garden("alice", port, enroll=True) as vm:
             request(vm, export_range, length=len(payload), identity=v1(payload), reply_id=range_id)
             request(vm, export_range, identity=v1(b""), reply_id=empty_id)
@@ -348,11 +352,7 @@ def range_acceptance(private, host, publication, garden):
         assert observed.read_text().splitlines() == [f"GET /objects/{key} {chunk}"] * 2
         observed.write_text("")
         (private / "cut-body").write_text(key)
-        request(vm, read, 2*chunk, 23, wait=False)
-        until = time.monotonic() + 60
-        while not (private / "cut-served").exists():
-            assert time.monotonic() < until, "origin never sent the cut prefix"
-            time.sleep(.05)
+        request(vm, read, 2*chunk, 23, status=7)
     assert observed.read_text().splitlines() == [f"GET /objects/{key} 16384"]
     (private / "cut-body").unlink()
     observed.write_text("")
@@ -361,6 +361,10 @@ def range_acceptance(private, host, publication, garden):
     with garden("signed-out", port) as vm:
         request(vm, read, 2*chunk, 23, result=parts[2][:23])
         traffic("intact retry after interrupted transfer", [parts[2]])
+        invalid = b"GRDNBLB1" + bytes(56)
+        (public / blob_key(digest(invalid))).write_bytes(invalid)
+        request(vm, read, 0, 1, identity=digest(invalid), status=7)
+        traffic("malformed empty v1", [invalid])
         # The last carrier is a provider-published v1 whole blob.
         old = v1(parts[-1])
         request(vm, read, 2, 15, identity=old, status=2)
@@ -391,7 +395,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
     anchor = private / ("tls.pub" if args.pq_server else "tls.crt")
 
     @contextmanager
-    def garden(actor, port, enroll=False):
+    def garden(actor, port, enroll=False, replace_account=False):
         disk = private / (actor + ".img")
         if not disk.exists():
             with disk.open("xb") as f:
@@ -428,15 +432,16 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                     time.sleep(0.5)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     anchor, private / (actor + ".unlock")]
-            if enroll:
-                # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
-                provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
+            def account_args(account):
+                return [(private / (account + ".id")).read_text(), private / (account + ".seed"), account + "@example.invalid"]
             env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
             if args.read_ca:
                 env["GARDEN_BLOB_CA"] = str(args.read_ca)
-            subprocess.run(provision, check=True, timeout=25, env=env)
+            subprocess.run(provision + (account_args("alice") if enroll else []), check=True, timeout=25, env=env)
             wait_for("quicprovider.g.bin", log, vm)
-            wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
+            wait_for("blob profile enrolled=" + ("1" if enroll or actor == "alice" else "0"), log, vm)
+            if replace_account:
+                subprocess.run(provision + account_args("bob"), check=True, timeout=25, env=env)
 
             def command(op, identifier=None):
                 body = bytes([0xff, op]) + (blob_id if identifier is None else identifier)
@@ -662,7 +667,9 @@ def main():
         peer = None
         if args.ranges:
             binary = private / "resource-origin"
-            subprocess.run(["go", "test", "-c", "-o", binary, "."], cwd=ROOT / "tests/quic/peer", check=True)
+            # ML-DSA TLS uses the same Go toolchain as the PQ AP fixture.
+            env = {**os.environ, "GOTOOLCHAIN": "go1.27.4+auto"} if args.pq_server else None
+            subprocess.run(["go", "test", "-c", "-o", binary, "."], cwd=ROOT / "tests/quic/peer", check=True, env=env)
             peer = [binary, "-test.run=^TestResourceOrigin$"]
         with origin(private, args.host, args, peer) as publication, ap_stage(private, args, size) as (stage, ssh):
             acceptance(private, args.host, publication, args, stage, ssh, size)

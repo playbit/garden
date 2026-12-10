@@ -6,7 +6,8 @@ type Offer = rec
   rx opt rchan arr byte,
   base buffer 1024 byte,
   body opt rchan arr byte,
-  status blobs.Status
+  status blobs.Status,
+  epoch int
 
 type Open = rec
   account arr 16 byte,
@@ -15,7 +16,8 @@ type Open = rec
   done rchan bool,
   digest std.fs.Digest,
   size int,
-  base buffer 1024 byte
+  base buffer 1024 byte,
+  epoch int
 
 const FETCH_SLOT int = 17
 const PUT byte = 49

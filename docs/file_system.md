@@ -679,7 +679,9 @@ after the publisher and AP stop.
 On a public-blob session, `SHARE_EXPORT_RANGE` (43) accepts a complete,
 locally public v1 Blob ID in the first 32 bytes of `Request.data`. The
 publisher reads its verified store blocks and uploads 2 MiB chunks, followed
-by the ordered manifest and its v2 descriptor. A successful reply carries
+by the ordered manifest and its v2 descriptor. The first PUT binds the export
+to the AP's account epoch. A change of account retires that epoch and the
+next PUT returns `Unavailable`. A successful reply carries
 the new **range ID** in `info.blob`. The publisher gives that ID to readers
 through the same trusted channel it uses to distribute other content IDs.
 
