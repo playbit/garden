@@ -1772,8 +1772,12 @@ static void audit(void) {
         }
     }
     CHECK(lent <= SYS_ASSET_OBJECTS_MAX);
-    for (uint32_t i = 0; i < CELLS; i++) /* nothing charged to a slot is missed */
-        CHECK(sv_cell(i)->share.objects == objects[i] && sv_cell(i)->share.queues == queues[i]);
+    for (uint32_t i = 0; i < CELLS;
+         i++) { /* nothing charged to a slot is missed, or past its limit */
+        const struct share* s = &sv_cell(i)->share;
+        CHECK(s->objects == objects[i] && s->queues == queues[i]);
+        CHECK(share_held(s) <= (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE);
+    }
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
         if (live(c))

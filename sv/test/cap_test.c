@@ -76,8 +76,10 @@ static bool fits(const struct share* share, uint64_t bytes) {
 enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
 enum { TRANSPORT_RIGHTS = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
 
-/* Takes refused for the taker's share, which seed 3 makes sure of. */
+/* Takes refused for the taker's share, which seed 3 makes sure of, and
+ * Space capabilities refused for their maker's, which seed 1 does. */
 static uint32_t refused;
+static uint32_t refused_spaces;
 
 /* A failed check identifies the record to replay in the seed's stream. */
 static uint32_t       seed_now;
@@ -431,8 +433,10 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
         }
         case SYS_OBJ_SPACE: {
             /* The entry is sv's, the capability the share's (sv/space.c, new_handle). */
-            if (!share_room(s, 1))
+            if (!share_room(s, 1)) {
+                refused_spaces++;
                 return SYS_E_FULL;
+            }
             bool had_room = objects_room(NULL, 1) != 0;
             id = object_create_space(f->next_space++);
             CHECK(had_room ? id >= 0 : id == SYS_E_FULL);
@@ -807,7 +811,9 @@ int main(void) {
             memcpy(bytes + 4 * i, refuse, sizeof refuse);
         }
         refused = 0;
+        refused_spaces = 0;
         printf("captest: seed %u: %016" PRIx64 "\n", seed, run(bytes, sizeof bytes));
+        CHECK(seed != 1 || refused_spaces != 0);
         CHECK(seed != 3 || refused != 0);
     }
     /* A queue is kept where its Channel was freed, and the next Channel

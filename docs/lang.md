@@ -1498,7 +1498,8 @@ For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
-channel uses two of the program group’s 128 supervisor objects. The boot
+channel is two supervisor objects and their queues, 137 KiB of the program
+group’s share of memory. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 

@@ -498,8 +498,8 @@ list that has it.
   again after a block is given back. That is longer than a frame, so
   T10's design says where a glyph's blocks are first read. By
   `docs/file_system.md`, a mapped read ends the cell where a block fails
-  its hash or the pool has no unit to load it into. A map takes objects
-  from the mapping cell's share of 128: one for the body, one small
+  its hash or the pool has no unit to load it into. A map takes objects,
+  430 bytes each of the mapping cell's share of memory: one for the body, one small
   Memory for a body of two or more extents, and one for each 16 MiB
   extent while the cell has it open, from its first touch. A first map
   of this face, one body in three extents, then costs the mapping cell 2

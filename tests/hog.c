@@ -14,7 +14,8 @@
  * a cell spawned after the hog dropped 8 MiB gets those less its own
  * megabyte and the hog none of them, a cell that a cell it spawns then
  * spawns gets less again, by its spawner, and once they are ended by the
- * drop of a Cell handle the hog has the 8 MiB again. Its
+ * drop of a Cell handle the hog has the 8 MiB again, but 64 KiB it
+ * leaves for a step of its table of handles. Its
  * exit code is 0 when the neighbour got its memory, the second taking
  * was the first's and the spawned cells got what the hog left.
  *
@@ -233,13 +234,16 @@ static int spawned_share(void) {
         put_str("hog: the cell between cost the share less than its megabyte\n");
         return 0;
     }
+    /* All of it but one object of 64 KiB: the hog's table of handles may
+     * have grown a step for the three handles of a spawn, where its taking
+     * left the table full, and a step stays its share's. */
     held[0] = cell_mem_create(PIECE);
-    held[1] = cell_mem_create(PIECE);
-    if (held[0] <= 0 || held[1] <= 0 || cell_mem_create(CRUMB) != SYS_E_FULL) {
+    held[1] = cell_mem_create(PIECE - CRUMB);
+    if (held[0] <= 0 || held[1] <= 0) {
         put_str("hog: what its spawned cells held did not come back to the hog\n");
         return 0;
     }
-    put_str("hog: the spawned cells ended, and the hog took the 8 MiB again\n");
+    put_str("hog: the spawned cells ended, and the hog took 8 MiB less 64 KiB again\n");
     return 1;
 }
 

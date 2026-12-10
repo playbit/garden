@@ -788,23 +788,21 @@ the cell has it open, so a store blob costs the slot a program starts in
 one object, and one more while a cell reads it. A blob past 16 MiB takes
 a small Memory object too, from a cell's first use of it. A program has
 at most 60 store blobs (`SYS_ASSETS_MAX`): with its table, heap and
-store, and an extent of each open, they take 123 of the slot's 128. A
-start brings the table and what is bound to it, and passes over a free
-slot without room for them. A cell maps a store blob where it first uses
+store, and an extent of each open, they are 123 objects, 430 bytes each
+of the slot's share of memory. A start brings the table and what is
+bound to it. A cell maps a store blob where it first uses
 it, and a spawned cell's objects are its spawner's slot's, so each cell a
 program spawns costs that slot the objects of the blobs it uses, and
-nothing for the others. A cell whose slot has no object for one more
-extent, or for the ids of a blob past 16 MiB that it first uses late,
-closes the extent it opened first, and one with room for fewer than two
-ends where it reads ([above](#mapping-a-whole-body)): the cells of a
-program of 60 store blobs that read them all at once read a few extents
-at a time. This is a debt.
+nothing for the others. A cell whose slot's share of memory has no room
+for one more extent's object, or for the ids of a blob past 16 MiB that
+it first uses late, closes the extent it opened first, and one with room
+for fewer than two ends where it reads ([above](#mapping-a-whole-body)).
 Init's share bounds the
 store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
-blobs can leave init without the two objects a role restart's Channel
-pair needs, and init then ends the run. This is a debt. The handle a
+blobs can leave init's share without the memory a role restart's Channel
+pair needs, 137 KiB, and init then ends the run. This is a debt. The handle a
 cell opens to a bound Space is no slot's, as its heap's is not. And the
 supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
