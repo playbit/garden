@@ -151,6 +151,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     if window && (inflight || (host.dirty || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
     waitgpu c g
+    if std.wgpu.shared.fresh g then host.dirty = true
     turn c
     var rest = false
     if window && slept != g.window.asleep then {

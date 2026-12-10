@@ -30,6 +30,7 @@ fn requestdevicewith g ref Gpu, adapter Adapter, desc DeviceDescriptor -> opt De
   done start
   g.lostfuture = lost
   g.lostdevice = h.id
+  g.devicegen = h.gen
   g.lostcame = false
   if wait g future (nowhere ()) == STATUS_SUCCESS then return Some Device { h.id }
   while !g.lostcame {

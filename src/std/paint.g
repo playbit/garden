@@ -286,8 +286,11 @@ fn turn = { batch.cleared = false }
 -- A texture of w by h pixels that a frame is painted onto (beginat, then
 -- part onto its view) and that a later draw reads as an image whose
 -- colors are premultiplied (FLAG_PREMULTIPLIED).
-fn target g ref wgpu.Gpu, w u32, h u32 -> Texture = {
-  let texture = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, renderer.format, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_TEXTURE_BINDING }
+fn target g ref wgpu.Gpu, w u32, h u32 -> Texture = bound g (wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, renderer.format, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_TEXTURE_BINDING })
+
+-- A texture of the painter's device as a draw reads it: its view, and
+-- the bind group that has it beside the uniform.
+fn bound g ref wgpu.Gpu, texture wgpu.Texture -> Texture = {
   let view = wgpu.texture.createview g texture
   var entries = arr 2 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = renderer.screen, size = u64 UNIFORM }
@@ -295,17 +298,19 @@ fn target g ref wgpu.Gpu, w u32, h u32 -> Texture = {
   Texture { texture = texture, view = view, group = wgpu.device.createbindgroup g renderer.device renderer.layout entries[0..2] }
 }
 
+-- A texture of w by h pixels that shows the one another program draws
+-- and shares under the handle id, gen, on the stream this program
+-- named name (std.wgpu.shared.show): an image whose colors are
+-- premultiplied (FLAG_PREMULTIPLIED), nothing until a picture comes.
+fn shown g ref wgpu.Gpu, name u32, id u32, gen u32, w u32, h u32 -> Texture = bound g (wgpu.shared.show g renderer.device name id gen w h)
+
 -- A texture of w by h in format, its rows bytes.
 fn picture g ref wgpu.Gpu, w u32, h u32, format u32, bytes view byte -> Texture = {
   let size = wgpu.Extent3D { w, h, 1 }
   let hdr = format == wgpu.FORMAT_RGBA16FLOAT
   let texture = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { size, format, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST }
   wgpu.queue.writetexture g renderer.queue wgpu.TexelCopyTextureInfo { texture = texture } bytes wgpu.TexelCopyBufferLayout { 0, w * (if hdr then 8 else 4) } size
-  let view = wgpu.texture.createview g texture
-  var entries = arr 2 wgpu.BindGroupEntry
-  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = renderer.screen, size = u64 UNIFORM }
-  entries[1] = wgpu.BindGroupEntry { binding = 1, textureview = view }
-  Texture { texture = texture, view = view, group = wgpu.device.createbindgroup g renderer.device renderer.layout entries[0..2] }
+  bound g texture
 }
 
 -- Where a draw may go: a rectangle in units, x0, y0 to x1, y1, and the

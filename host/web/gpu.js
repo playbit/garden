@@ -20,13 +20,16 @@ const PORT_RING = 5;
 
 // cell/gpu.h
 const GPU_MAGIC = 0x55504747;
-const GPU_VERSION = 9;
+const GPU_VERSION = 10;
 const GPU_DAWN = 7895;
 const PIECE = 0x200000;
 const QUEUE = PIECE;
 const FRAME_MAX = 0x100000;
 const STREAMS_MAX = 8;
-const [GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE] = [1, 2, 3, 4, 5, 6];
+const [GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE, GPU_SHARE, GPU_PRESENT] = [1, 2, 3, 4, 5, 6, 7, 8];
+const GPU_SHARE_NOBODY = 0xffffffff;
+const SHARES_MAX = 4;
+const SHARE_SIDE_MAX = 8192;
 const [GONE_NO_SERVICE, GONE_PROTOCOL, GONE_WIRE, GONE_NO_STREAM] = [1, 2, 3, 4];
 const [RING_RELEASE, RING_RELEASED, RING_EXPORT] = [2, 3, 4];
 const GPU_SURFACE_ASLEEP = 1;
@@ -223,6 +226,8 @@ export class GpuHost {
 	#retry = 0; // the timer of the next look for room
 	#pause = PAUSE_MIN_MS; // before that look: doubles while the cell takes nothing
 	#streams = new Map(); // stream -> { server, tickAfter: the tick it asked after, or null }
+	#writers = []; // the textures a stream draws for another (#share)
+	#readers = []; // and those that show one
 	#surfaceStream = 0;
 	#frames = 0;
 	#period = 1000 / 60; // ms from tick to tick: measured from the first frames, then kept right by the frame after each tick's
@@ -681,8 +686,192 @@ export class GpuHost {
 				}
 				return 0;
 			}
+			case GPU_SHARE: {
+				if (payload.length !== 40) {
+					return BAD;
+				}
+				const v = new DataView(payload.buffer, payload.byteOffset, 40);
+				const share = {
+					texture: { id: v.getUint32(0, true), gen: v.getUint32(4, true) },
+					device: { id: v.getUint32(8, true), gen: v.getUint32(12, true) },
+					width: v.getUint32(16, true),
+					height: v.getUint32(20, true),
+					from: v.getUint32(24, true),
+					fromTexture: { id: v.getUint32(28, true), gen: v.getUint32(32, true) },
+				};
+				if (share.from > STREAMS_MAX && share.from !== GPU_SHARE_NOBODY) {
+					return BAD; // the gpu cell writes a stream there, or nobody
+				}
+				const s = this.#streams.get(stream);
+				if (s === undefined) {
+					return GONE_NO_STREAM;
+				}
+				s.server.inOrder(() => this.#share(stream, s.server, share));
+				return 0;
+			}
+			case GPU_PRESENT: {
+				if (payload.length !== 8) {
+					return BAD;
+				}
+				const id = new DataView(payload.buffer, payload.byteOffset, 8).getUint32(0, true);
+				const s = this.#streams.get(stream);
+				if (s === undefined) {
+					return GONE_NO_STREAM;
+				}
+				s.server.inOrder(() => this.#present(stream, id));
+				return 0;
+			}
 			default:
 				return BAD;
+		}
+	}
+
+	// ---- shared textures (cell/gpu.h, GPU_SHARE; docs/m7.md 6) ---------------
+	//
+	// One stream shows what another draws. Each has a GPUDevice of its own,
+	// and devices share no texture, so each has an ordinary texture of its
+	// own device under the handle its client reserved. The picture goes from
+	// the one to the other through a canvas that is on no page: a copy into
+	// the canvas's texture on the device that draws, at its GPU_PRESENT, and
+	// the queue of the device that shows takes the canvas as an external
+	// image. The browser orders the two. The canvas is rgba16float in
+	// extended Display P3 with premultiplied alpha, and the image is taken
+	// as that, so the texels arrive as they were drawn.
+	//
+	// A picture presented before a texture shows it is passed when one does,
+	// as the texture that draws it is then.
+
+	// GPU_SHARE in its stream's order: the texture under the client's handle,
+	// and what it is to the other streams.
+	#share(stream, server, share) {
+		const U = GPUTextureUsage;
+		const size = [share.width, share.height];
+		let half = null;
+		const made = server.shareTexture(
+			share.texture,
+			share.device,
+			{ size, format: "rgba16float", usage: U.RENDER_ATTACHMENT | U.COPY_SRC | U.COPY_DST | U.TEXTURE_BINDING },
+			() => (half?.reads ? this.#endReader(half) : half ? this.#endWriter(half) : undefined),
+		);
+		const sized = share.width >= 1 && share.width <= SHARE_SIDE_MAX && share.height >= 1 && share.height <= SHARE_SIDE_MAX;
+		if (made === null || made.obj === null || !sized) {
+			return; // the stream is over, or the device refused the texture
+		}
+		const device = made.device.obj;
+		if (share.from === 0) {
+			if (this.#writers.filter((w) => w.stream === stream).length >= SHARES_MAX) {
+				server.deviceError(made.device, "more textures drawn for another stream than GPU_SHARES_MAX");
+				return;
+			}
+			const canvas = new OffscreenCanvas(share.width, share.height);
+			const context = canvas.getContext("webgpu");
+			context.configure({
+				device,
+				format: "rgba16float",
+				alphaMode: "premultiplied",
+				colorSpace: "display-p3",
+				toneMapping: { mode: "extended" },
+				usage: U.RENDER_ATTACHMENT | U.COPY_DST,
+			});
+			half = { reads: false, stream, ...share.texture, width: share.width, height: share.height, device, own: made.obj, canvas, context, reader: null, presented: false, presents: 0, passes: 0 };
+			this.#writers.push(half);
+			for (const r of this.#readers) {
+				if (r.from === stream && r.fromTexture.id === half.id && r.fromTexture.gen === half.gen) {
+					this.#attach(half, r); // one that came first
+				}
+			}
+		} else if (share.from !== GPU_SHARE_NOBODY && share.from !== stream) {
+			if (this.#readers.length >= 2 * STREAMS_MAX * SHARES_MAX) {
+				server.deviceError(made.device, "more textures that show another stream's than the service holds");
+				return;
+			}
+			half = { reads: true, stream, from: share.from, fromTexture: share.fromTexture, width: share.width, height: share.height, device, own: made.obj, writer: null };
+			this.#readers.push(half);
+			for (const w of this.#writers) {
+				if (w.stream === half.from && w.id === half.fromTexture.id && w.gen === half.fromTexture.gen) {
+					this.#attach(w, half);
+				}
+			}
+		}
+	}
+
+	// The two have one size and neither has another: r shows w from here.
+	#attach(w, r) {
+		if (w.reader !== null || r.writer !== null || w.width !== r.width || w.height !== r.height) {
+			return;
+		}
+		w.reader = r;
+		r.writer = w;
+		if (w.presented) {
+			this.#pass(w);
+		}
+	}
+
+	// GPU_PRESENT in its stream's order: what the stream drew on the texture
+	// so far is the picture.
+	#present(stream, id) {
+		for (const w of this.#writers) {
+			if (w.stream === stream && w.id === id) {
+				w.presented = true;
+				w.presents++;
+				if (w.reader !== null) {
+					this.#pass(w);
+				}
+			}
+		}
+	}
+
+	// w's picture into the texture that shows it, whose stream is told.
+	#pass(w) {
+		const r = w.reader;
+		const size = [w.width, w.height];
+		try {
+			const encoder = w.device.createCommandEncoder();
+			encoder.copyTextureToTexture({ texture: w.own }, { texture: w.context.getCurrentTexture() }, size);
+			w.device.queue.submit([encoder.finish()]);
+			r.device.queue.copyExternalImageToTexture({ source: w.canvas }, { texture: r.own, premultipliedAlpha: true, colorSpace: "display-p3" }, size);
+		} catch (e) {
+			this.#log(`gpu: stream ${w.stream}'s shared texture ${w.id}: its picture was not passed: ${e?.message ?? e}`);
+			return;
+		}
+		w.passes++;
+		this.#emit(GPU_PRESENT, r.stream, new Uint8Array(0));
+	}
+
+	// A side ends once, at its texture's release or its stream's end,
+	// whichever comes first.
+	#endReader(r) {
+		if (!this.#readers.includes(r)) {
+			return;
+		}
+		if (r.writer !== null) {
+			r.writer.reader = null;
+			r.writer = null;
+		}
+		this.#readers = this.#readers.filter((each) => each !== r);
+	}
+
+	// The texture that shows it stays, with the last picture.
+	#endWriter(w) {
+		if (!this.#writers.includes(w)) {
+			return;
+		}
+		if (w.reader !== null) {
+			w.reader.writer = null;
+			w.reader = null;
+		}
+		w.context.unconfigure();
+		this.#writers = this.#writers.filter((each) => each !== w);
+		this.#log(`gpu: stream ${w.stream}'s shared texture ${w.id}, ${w.width} x ${w.height}: ${w.presents} presents, ${w.passes} pictures passed`);
+	}
+
+	// A stream is over: what it drew for others and what it showed.
+	#sharesOver(stream) {
+		for (const w of this.#writers.filter((each) => each.stream === stream)) {
+			this.#endWriter(w);
+		}
+		for (const r of this.#readers.filter((each) => each.stream === stream)) {
+			this.#endReader(r);
 		}
 	}
 
@@ -763,6 +952,7 @@ export class GpuHost {
 			return;
 		}
 		this.#streams.delete(stream);
+		this.#sharesOver(stream);
 		try {
 			s.server.destroy();
 		} catch (e) {

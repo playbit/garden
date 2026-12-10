@@ -38,12 +38,14 @@ const IMAGE_SIDE_MAX u32 = 8192
 -- them, which are the record's when it is at rest; and for each track
 -- under way, where its numbers began, how fast they then went in
 -- units a second, vel, and the track. A canvas has its display list
--- among its scene's (lists): where, how many bytes and how many draws.
+-- among its scene's (lists): where, how many bytes and how many draws;
+-- and the texture it shows, one of showing from 1, or 0 for none.
 type Node = rec
   n scene.Node,
   listat int,
   listlen int,
   listn int,
+  texture int,
   lifetime u64,
   firstchild u16,
   nextsibling u16,
@@ -121,6 +123,7 @@ fn clearnodes k int = {
   }
   lists[k].end = 0
   lists[k].live = 0
+  for t in k * TEXTURES..(k + 1) * TEXTURES { showing[t] = Showing { } }
 }
 
 -- ---- The tree ----
@@ -226,6 +229,7 @@ fn freesubtree k int, id u32 = {
     nodes[i].nextsibling = 0
     unstyle i
     unlist i
+    unshow i
     for s in 0..SCENES {
       if mounts[s].scene == k && int mounts[s].node == i - k * NODES + 1 then mounts[s].node = 0
     }
@@ -454,6 +458,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     if nodes[i].used then repoint k r.id false
     unstyle i
     unlist i
+    unshow i
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
@@ -648,6 +653,56 @@ fn list k int, id u32, v slice byte, start int, size int -> RefusalReason = {
   nodes[i].listat = to
   nodes[i].listlen = size
   nodes[i].listn = count
+  NoReason
+}
+
+-- ---- Shown textures (cell/scene.h, SCENE_RECORD_NODE_TEXTURE) ----
+
+-- A canvas's texture, one of TEXTURES of its scene: the node, the name
+-- the compositor gave the client's GPU stream when it vouched for it,
+-- the handle the client shares the texture under, its size in pixels,
+-- and a count that is another for every record, by which the texture
+-- made of it is known (sync).
+type Showing = rec
+  used bool,
+  i int,
+  name u32,
+  id u32,
+  gen u32,
+  w u32,
+  h u32,
+  serial int
+
+global showing arr 28 Showing = arr 28 Showing
+global showings int = 0
+
+-- Node i shows no texture any more.
+fn unshow i int = {
+  if nodes[i].texture != 0 then showing[nodes[i].texture - 1] = Showing { }
+  nodes[i].texture = 0
+}
+
+-- Canvas t.id of scene k given the texture t names, which its client
+-- draws on the GPU stream the compositor calls name, 0 for a client
+-- with none: NoReason, or the reason it is refused for, the canvas
+-- keeping what it had. The texture is made when a frame is next drawn
+-- (sync).
+fn texture k int, t CanvasTexture, name u32 -> RefusalReason = {
+  let i = nodeof k t.id
+  if i < 0 then return BadId
+  if nodes[i].n.kind != Canvas then return BadKind
+  if name == 0 then return BadResource
+  if t.w == 0 || t.h == 0 || t.w > TEXTURE_SIDE_MAX || t.h > TEXTURE_SIDE_MAX then return BadNumber
+  var slot = nodes[i].texture - 1
+  var bytes = int t.w * int t.h * 8
+  for s in k * TEXTURES..(k + 1) * TEXTURES {
+    if !showing[s].used && slot < 0 then slot = s
+    if showing[s].used && s != slot then bytes = bytes + int showing[s].w * int showing[s].h * 8
+  }
+  if slot < 0 || bytes > TEXTURE_SIZE_MAX then return BadFull
+  showings = showings + 1
+  showing[slot] = Showing { true, i, name, t.texture, t.gen, t.w, t.h, showings }
+  nodes[i].texture = slot + 1
   NoReason
 }
 
@@ -2210,8 +2265,8 @@ fn unserved kind u32, what str = {
   lacked = lacked | kind
 }
 
--- How many draws the canvas of row r has now: none when its node is
--- that canvas no more. A frame is placed for the lists its canvases
+-- How many draws the canvas of row r has now, its texture's picture
+-- being one: none when its node is that canvas no more. A frame is placed for the lists its canvases
 -- have then, and drawn with the ones they have when it is drawn. They
 -- are the same but for a frame drawn again after a list came, which
 -- is a picture of a display that sleeps (sys.desktop): its canvas has
@@ -2219,7 +2274,14 @@ fn unserved kind u32, what str = {
 -- over it is one picture and how far that reaches. **Debt.**
 fn drawsof r ref Placed -> int = {
   let i = node r.slot r.tree.node.id
-  if nodes[i].used && nodes[i].lifetime == r.lifetime && nodes[i].n.kind == Canvas then nodes[i].listn else 0
+  if nodes[i].used && nodes[i].lifetime == r.lifetime && nodes[i].n.kind == Canvas then nodes[i].listn + (if nodes[i].texture != 0 then 1 else 0) else 0
+}
+
+-- The texture the canvas of row r shows now, one of showing from 1: 0
+-- when it has none or its node is that canvas no more.
+fn shownof r ref Placed -> int = {
+  let i = node r.slot r.tree.node.id
+  if nodes[i].used && nodes[i].lifetime == r.lifetime && nodes[i].n.kind == Canvas then nodes[i].texture else 0
 }
 
 -- What row r of a frame draws, as a rectangle in units inside its clip:
@@ -2552,11 +2614,26 @@ type Bindings = arr 1344 wgpu.BindGroup
 
 global groups arr 2 Bindings
 
+-- The textures that show the clients' (showing), each made of the record
+-- whose count is serial, and what a frame of either parity reads of
+-- them, as of the resources' above.
+type ShownImage = rec made bool, serial int, image paint.Texture
+
+global shownimages arr 28 ShownImage = arr 28 ShownImage
+global shownretired arr 28 ShownImage = arr 28 ShownImage
+
+type ShownBindings = arr 28 wgpu.BindGroup
+
+global showngroups arr 2 ShownBindings
+
 -- The textures follow the resources: one whose resource is gone, is
 -- another by now, or whose sender is gone or another scene in its slot
 -- (stamps), is released; and a resource a scene sent is made a texture
 -- from that scene's object of it, in objects. The frame next draws
--- reads them (draw).
+-- reads them (draw). The textures that show the clients' own follow
+-- the canvases the same way: one whose canvas shows it no more is
+-- released a frame later, which ends its side of the share
+-- (std.wgpu.shared), and one a record asked for is made.
 fn sync g ref wgpu.Gpu, objects ref Objects, fonts ref paint.emoji.Fonts, next int = {
   syncfonts fonts objects
   for p in 0..RESOURCES * SCENES {
@@ -2581,6 +2658,18 @@ fn sync g ref wgpu.Gpu, objects ref Objects, fonts ref paint.emoji.Fonts, next i
       images[p].gen = stamps[k].gen
     }
     groups[next][p] = images[p].image.group
+  }
+  for p in 0..SCENES * TEXTURES {
+    if shownretired[p].made then {
+      paint.release g shownretired[p].image
+      shownretired[p] = ShownImage { }
+    }
+    if shownimages[p].made && (!showing[p].used || showing[p].serial != shownimages[p].serial) then {
+      shownretired[p] = shownimages[p]
+      shownimages[p] = ShownImage { }
+    }
+    if showing[p].used && !shownimages[p].made then shownimages[p] = ShownImage { true, showing[p].serial, paint.shown g showing[p].name showing[p].id showing[p].gen showing[p].w showing[p].h }
+    showngroups[next][p] = shownimages[p].image.group
   }
 }
 
@@ -2669,6 +2758,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var px = 0
     var py = 0
     var outer = 0
+    var pictured = false
     if pass < 0 && glass then {
       let w = int s.w
       let h = int s.h
@@ -2721,20 +2811,28 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var x = r.x
       var y = r.y
       var listed = -1
+      var picture = 0
       let glassy = pass < 0 && glass && read < BACKDROPS && reads r f.scale
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
-        if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
-          next = 0
-          i = i + 1
-          continue
+        if !pictured && r.tree.vish != 0 && shownof r != 0 then {
+          pictured = true
+          picture = shownof r
+          k = paint.clipto k r.x r.y n.w n.h
+        } else {
+          if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
+            next = 0
+            pictured = false
+            i = i + 1
+            continue
+          }
+          k = paint.clipto k r.x r.y n.w n.h
+          listed = c.listat + next + NODE_BYTES
+          n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
+          next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
+          x = r.x + n.x
+          y = r.y + n.y
         }
-        k = paint.clipto k r.x r.y n.w n.h
-        listed = c.listat + next + NODE_BYTES
-        n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
-        next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
-        x = r.x + n.x
-        y = r.y + n.y
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
       let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
@@ -2756,7 +2854,9 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           effects = effects + 1
         }
       }
-      if n.kind == Box then {
+      if picture != 0 then {
+        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k paint.Box { x = x, y = y, w = n.w, h = n.h } paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
+      } else if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
           if pass < 0 && glass && listed < 0 && reads r f.scale then unserved 32 "a backdrop's picture"

@@ -43,6 +43,9 @@ const CHUNK_MAX = FRAME_MAX - 40
 // frames. A client that sends more is refused, since the page that keeps
 // them hosts sv and every other cell.
 const HELD_MAX = 8 * 1024 * 1024
+// What a frame that is no command counts as there (inOrder): a GPU_SHARE's
+// bytes with its header.
+const MARK = 56
 
 const ALL_ONES = 0xffffffffffffffffn
 const UNDEFINED32 = 0xffffffff
@@ -541,6 +544,52 @@ export class WireServer {
     this.flush()
   }
 
+  // What stands in the stream's order among its commands and is none of
+  // the wire's (cell/gpu.h, GPU_SHARE and GPU_PRESENT): done now, or, when
+  // a request holds the stream back, after the commands that wait. One
+  // that waits counts as MARK bytes of what is kept.
+  inOrder(fn) {
+    if (this.over) return
+    if (!this.held) {
+      this.mark(fn)
+      this.flush()
+      return
+    }
+    if (this.waitingBytes + MARK > HELD_MAX) {
+      this.refuse(`more than ${HELD_MAX} bytes of commands sent while a request held the stream back`)
+      return
+    }
+    this.waiting.push(fn)
+    this.waitingBytes += MARK
+  }
+
+  mark(fn) {
+    try {
+      fn()
+    } catch (err) {
+      this.refuse(`the host failed at a frame that is no command: ${err && err.stack ? err.stack : err}`)
+    }
+  }
+
+  // A texture of the device the client names by id and generation, under
+  // the handle it reserved (GPU_SHARE), as Dawn's server injects one: the
+  // entry, whose obj is null for a texture the device refused, or null
+  // with the stream refused for a handle or a device the server does not
+  // take. letGo is called when the client lets the texture go.
+  shareTexture(h, device, desc, letGo) {
+    try {
+      const d = this.get(DEVICE, device.id)
+      if (d.gen !== device.gen) throw new WireError(`device ${device.id} is at generation ${d.gen}, not ${device.gen}`)
+      const e = this.make(TEXTURE, h, d, [], () => d.obj.createTexture(desc))
+      e.letGo = letGo
+      return e
+    } catch (err) {
+      if (!(err instanceof WireError)) throw err
+      this.refuse(`a shared texture: ${err.message}`)
+      return null
+    }
+  }
+
   destroy() {
     this.over = true
     this.waiting = []
@@ -639,8 +688,13 @@ export class WireServer {
     this.flush()
     while (!this.held && !this.over && this.waiting.length !== 0) {
       const b = this.waiting.shift()
-      this.waitingBytes -= b.length
-      this.run(b)
+      if (typeof b === 'function') {
+        this.waitingBytes -= MARK
+        this.mark(b)
+      } else {
+        this.waitingBytes -= b.length
+        this.run(b)
+      }
     }
     this.flush()
   }
@@ -1857,6 +1911,7 @@ export class WireServer {
     const e = this.get(kind, c.u32(t + 16))
     e.live = false
     e.released = true
+    if (e.letGo) e.letGo()
     e.obj = null
   }
 }
