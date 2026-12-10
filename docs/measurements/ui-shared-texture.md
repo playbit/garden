@@ -132,8 +132,13 @@ C, which its functions are a part of, stood 36 KB under the limit for
 the functions. Now it waits once, for the room all its frames take,
 and a function that waits for nothing writes them: 30 KB for Home,
 which is the scene's new record and the canvases' textures, and the
-compositor is as it was. The gallery's 147 KB is its Live page. The
-compositor's binary is 825,212 bytes, where it was 822,652.
+compositor is as it was. The gallery's 147 KB is its Live page.
+
+The change was then merged with `main` at `98aa30bf` and had its
+review's first round of fixes. On that `main` and with the change:
+Home 13,254,767 and 13,286,057, the compositor 9,688,965 and
+9,689,450, the gallery 3,050,175 and 3,196,775. The compositor's
+binary is 827,852 bytes, where `main`'s is 824,844.
 
 ## `tests/hello`
 
