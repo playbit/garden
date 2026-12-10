@@ -29,9 +29,14 @@ type ScreenState = enum#u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 
 -- A root role cannot be paused or stopped. An action names the cell's
 -- incarnation so a reused slot cannot receive it. Home itself has no embedded picture.
+-- Its program's share of memory: the cell whose share it is charged to,
+-- its own or its spawner's, what that share holds and its limit, in bytes.
 type Cell = rec
   id int,
   incarnation u64,
+  share int,
+  held int,
+  limit int,
   label buffer 64 byte,
   parent int,
   machine int,
@@ -90,13 +95,16 @@ global noted int = -1
 global cellnote buffer 128 byte = buffer 128 byte
 
 -- The page of cell id, asked for: from the gateway its capabilities, at
--- a later description when the queue had no room (capsowed).
+-- a later description when the queue had no room (capsowed), and the
+-- cells again, whose records the list keeps from when a cell last started
+-- or ended, so that the memory the page shows is of when it was opened.
 fn wantcell id int = {
   if cellof != id then {
     cellof = id
     ncaps = 0
     capsowed = live
     if !live then sample.cellpage id
+    cellsagain ()
   }
   if capsowed && real.ask real.AskCaps id "" then capsowed = false
 }

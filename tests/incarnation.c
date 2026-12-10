@@ -11,7 +11,10 @@
  * the second counts on; a pause and a resume by the second's, and by 0,
  * which names whichever cell runs there, act; with a Cell handle d must
  * be 0; and a STOP by 0 ends the second. Each EXITED says the low 32 bits
- * of the incarnation that ended.
+ * of the incarnation that ended. Each record names the share of memory
+ * its cell is charged to: this cell's own slot's for itself and for the
+ * counter it spawned, the two records saying the same held and limit, of
+ * at least the two cells' megabytes and the counter's page.
  *   ./run.sh incognito=1 first=0 _build/tests/incarnation.bin */
 #include "cell/cell.h"
 
@@ -148,8 +151,25 @@ static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int6
     }
 }
 
+/* Both records name this cell's slot's share (cell/sys.h, struct
+ * sys_inspect_cell): it holds the two live cells at a megabyte each
+ * (sv/cap.h, SV_CELL_RAM) and the counter's page, within a limit of whole
+ * blocks. */
+static void same_share(const struct sys_inspect_cell* self, const struct sys_inspect_cell* counter) {
+    EXPECT(self->share == self->index, "this cell charged to its own slot's share");
+    EXPECT(counter->share == self->index, "the counter charged to its spawner's share");
+    EXPECT(self->zero == 0 && counter->zero == 0, "a record's zero");
+    EXPECT(
+        counter->held == self->held && counter->limit == self->limit,
+        "one share in both records");
+    EXPECT(self->limit != 0 && self->limit % SYS_BLOCK_SIZE == 0, "a limit of whole blocks");
+    EXPECT(
+        self->held >= 2 * (SYS_U64(1) << 20) + SYS_PAGE_SIZE && self->held <= self->limit,
+        "what the share holds");
+}
+
 /* The record of the one running cell beside this one, which holds the
- * Instance. */
+ * Instance, whose own record names the same share. */
 static struct sys_inspect_cell counter_record(void) {
     static struct sys_inspect_cell r[16]; /* init's slot and those below it, used or not */
     int64_t                        n = hcall(
@@ -162,18 +182,23 @@ static struct sys_inspect_cell counter_record(void) {
         0);
     EXPECT(n > 0, "INSTANCE_INSPECT of the cells");
     struct sys_inspect_cell found;
+    struct sys_inspect_cell self;
     uint32_t                seen = 0;
+    uint32_t                selves = 0;
     for (int64_t i = 0; i < n; i++) {
         uint32_t s = r[i].state;
-        if ((r[i].flags & SYS_INSPECT_HOLDS_INSTANCE) == 0 && s != SYS_CELL_STATE_FREE
-            && s != SYS_CELL_STATE_DONE)
-        {
+        if ((r[i].flags & SYS_INSPECT_HOLDS_INSTANCE) != 0) {
+            self = r[i];
+            selves++;
+        } else if (s != SYS_CELL_STATE_FREE && s != SYS_CELL_STATE_DONE) {
             found = r[i];
             seen++;
         }
     }
     EXPECT(seen == 1, "one counter running");
+    EXPECT(selves == 1, "this cell's own record");
     EXPECT(found.incarnation != 0, "an incarnation in the record");
+    same_share(&self, &found);
     return found;
 }
 
@@ -213,7 +238,13 @@ static void parent(void) {
     put_u64(first.index);
     SAY(" of incarnation ");
     put_u64(first.incarnation);
-    SAY(" stopped by it\n");
+    SAY(" stopped by it; its record named cell ");
+    put_u64(first.share);
+    SAY("'s share, ");
+    put_u64(first.held);
+    SAY(" of ");
+    put_u64(first.limit);
+    SAY(" bytes held\n");
 
     int64_t b;
     count = spawn_counter(rep_r, rep_s, &b);

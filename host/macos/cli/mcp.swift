@@ -442,7 +442,9 @@ let tools: [Tool] = [
     Tool(name: "garden_cells",
          description: "The cells: index, incarnation (which of the cells that ran at that index this one is: give it to garden_stop, "
              + "garden_pause and garden_resume), name, state (runnable, waiting, paused, done, free), vCPU exits, what each holds "
-             + "(the Display and the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
+             + "(the Display and the Input, the gateway, a client of the compositor), the exit code of one that ended, and its "
+             + "program's share of memory: share, the cell whose share it is charged to (its own, or its spawner's), held_bytes, "
+             + "what that share holds of every kind it counts, and limit_bytes, the most it may hold.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
          description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, Instance, Cell), rights, "
@@ -864,7 +866,8 @@ func incarnationArg(_ a: Arguments) throws -> UInt64 {
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
     return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
-            "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code)]
+            "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code),
+            "share": Int(c.share), "held_bytes": Int(c.held), "limit_bytes": Int(c.limit)]
 }
 
 func capJSON(_ c: CapInfo) -> [String: Any] {

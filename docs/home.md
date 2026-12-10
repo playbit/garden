@@ -151,8 +151,13 @@ the compositor draws no other face.
     the buttons until init refuses one, and the card then says "gateway
     is part of Garden itself and stops only with the instance." A
     terminated cell's page goes back to the place
-    before it. Under the toolbar the cell's id and label, and its
-    capabilities.
+    before it. Under the toolbar the cell's id and label; the memory
+    its program holds, every kind a share of memory counts and not
+    pages alone, as "51 of 220 MiB held" over a bar whose whole is the
+    share's limit and whose filled part is what it holds, read when the
+    page opens; a cell spawned under another shows that one's share and
+    says whose ("held by CID 3"), since the share is the program's and
+    not the cell's; and its capabilities.
   - An app that starts is shown: a client of the compositor that the
     cells did not have, whoever started it, Run, a thread's agent or a
     `garden load`, has its page selected, since with a home no client is

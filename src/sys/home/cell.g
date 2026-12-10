@@ -1,8 +1,8 @@
 -- sys.home.cell: the main area while a cell is selected (docs/home.md
 -- 2): at its left the cell's picture, as wide as the main area leaves,
 -- and at its right edge the inspector card: its toolbar, the cell's
--- state and Show Source, Pause, Resume and Terminate; its id and its
--- label; and its capabilities.
+-- state and Show Source, Pause, Resume and Terminate; its id, its label
+-- and its program's memory; and its capabilities.
 
 -- The card's width, and the ground between it and the picture; the card
 -- the whole main area mw where that has no room for both, the picture
@@ -87,7 +87,7 @@ fn gone id int = {
 }
 
 -- Cell c's card: its toolbar and a rule; what refused the last action on
--- it; its id and label; a rule, its capabilities.
+-- it; its id, label and memory; a rule, its capabilities.
 fn card c int = {
   use std.ui
   let cell = data.cells[c]
@@ -100,10 +100,55 @@ fn card c int = {
   ui.box { w = ui.FILL, padx = 16, pady = 12 } {
     look.kv "CID" (look.num "" cell.id) KEYW look.GREY
     look.kv "Source" cell.label KEYW look.GREY
+    memory c
   }
   divider ()
   capabilities ()
 }
+
+-- The memory cell c's program holds and the most it may, in MiB, and a
+-- bar under them, its whole the limit and its filled part what is held:
+-- every kind a share of memory counts (cell/sys.h, struct
+-- sys_inspect_cell), not pages alone. A cell spawned under another is
+-- charged to that one's share, which it shows and names: the bar is the
+-- program's, not the cell's.
+fn memory c int = {
+  let cell = data.cells[c]
+  var t = mib cell.held
+  data.add (ref t) " of "
+  data.add (ref t) (mib cell.limit)
+  data.add (ref t) " MiB held"
+  if cell.share != cell.id then data.add (ref t) (look.num " by CID " cell.share)
+  look.kv "Memory" t KEYW look.GREY
+  std.ui.rect { h = 4 }
+  bar cell.held cell.limit
+}
+
+-- v bytes in MiB, to a tenth, without a tenth of 0.
+fn mib v int -> buffer 64 byte = {
+  let tenths = v * 10 / 1048576
+  var t = look.num "" (tenths / 10)
+  if tenths % 10 != 0 then {
+    data.add (ref t) "."
+    push t (digit (tenths % 10))
+  }
+  t
+}
+
+-- A bar as wide as it is given, BARH high: limit its whole and held its
+-- filled part, in thousandths, one at the least while anything is held.
+fn bar held int, limit int = {
+  use std.ui
+  var part = if limit > 0 then held * 1000 / limit else 0
+  if part > 1000 then part = 1000
+  if held > 0 && part == 0 then part = 1
+  ui.box { row = true, w = ui.FILL, h = BARH, color = look.RULE, radius = BARH / 2 } {
+    if part > 0 then ui.rect { w = ui.fill part, h = BARH, color = look.BLACK, radius = BARH / 2 }
+    if part < 1000 then ui.rect { w = ui.fill (1000 - part), h = BARH }
+  }
+}
+
+const BARH int = 6
 
 -- ---- The toolbar ----
 

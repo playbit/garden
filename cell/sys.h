@@ -1858,8 +1858,14 @@ struct sys_input { /* 32 bytes */
  * starts in the slot (docs/mailbox.md 6), from 1, which CELL_STOP and
  * CELL_PAUSE by the Instance take back, so that what is asked of a cell
  * from a record reaches no other that started in the slot since. Its name
- * is cut at 215 bytes, the field's but its NUL, which a longer name has
- * no room for. */
+ * is cut at 191 bytes, the field's but its NUL, which a longer name has
+ * no room for. Its share is the slot's share of memory the cell is
+ * charged to (SYS_MEMORY_SIZE_MAX): its own slot's for a root, its
+ * spawner's for a spawned cell, so that the records of a program's cells
+ * all name one share, the program's; for a slot with no live cell, the
+ * slot's own, which holds what its cells made that is not freed yet.
+ * held is what that share holds, every kind SYS_MEMORY_SIZE_MAX counts
+ * (not pages alone), and limit the most it may, both in bytes. */
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
     uint32_t state;       /* SYS_CELL_STATE_* */
@@ -1867,7 +1873,11 @@ struct sys_inspect_cell { /* 256 bytes */
     uint64_t exits;       /* vCPU exits so far */
     uint64_t flags;       /* SYS_INSPECT_* */
     uint64_t incarnation; /* the cell's; DONE, FREE: the last one's */
-    char     name[216];   /* its binary or its name, NUL-terminated; empty when free */
+    char     name[192];   /* its binary or its name, NUL-terminated; empty when free */
+    uint32_t share;       /* the slot whose share of memory the cell is charged to */
+    uint32_t zero;        /* 0 */
+    uint64_t held;        /* bytes that share holds */
+    uint64_t limit;       /* bytes it may hold */
 };
 
 struct sys_inspect_cap { /* 48 bytes */
@@ -2006,8 +2016,12 @@ _Static_assert(sizeof(struct sys_cell_spawn) == 448, "a CELL_SPAWN's arguments a
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(
     offsetof(struct sys_inspect_cell, incarnation) == 32
-        && offsetof(struct sys_inspect_cell, name) == 40,
-    "a cell's incarnation at 32 and its name at 40, where garden and the language read them");
+        && offsetof(struct sys_inspect_cell, name) == 40
+        && offsetof(struct sys_inspect_cell, share) == 232
+        && offsetof(struct sys_inspect_cell, held) == 240
+        && offsetof(struct sys_inspect_cell, limit) == 248,
+    "a cell's incarnation at 32, its name at 40 and its share at 232, where garden and the "
+    "language read them");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
 _Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection is 32 bytes");
