@@ -577,8 +577,9 @@ nothing of the body, whatever its size, and a read costs 2 MiB of the pool
 for each block it touches.
 [Measured with a 36 MB body](measurements/blob-map.md)
 
-A mapping takes objects from the mapping cell's slot's quota of 128
-(`SYS_OBJECTS_SHARE`): one for its capability to the body's Space, and
+A mapping's objects are charged to the mapping cell's slot's share of
+memory, an entry of 430 bytes each (cell/sys.h, `SYS_MEMORY_SIZE_MAX`):
+one for its capability to the body's Space, and
 one for each 16 MiB extent it has open, at most 64 for a cell whatever it
 maps. Its runtime opens an extent under the body's capability at a first
 touch and drops the extent's capability to close it, which gives the

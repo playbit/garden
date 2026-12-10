@@ -28,7 +28,9 @@
  * Channel depth is arg % (SYS_CHANNEL_DEPTH + 1), bit 7 counts the cell
  * ahead on the first endpoint. Space ids increase from zero, bit 7 gives
  * SNAPSHOT in place of WRITE. A Space object is sv's, and each capability
- * to it is one object of the share of the table that holds it: made,
+ * to it is one object of the share of the table that holds it, a share
+ * holding its objects' entries and queues with its Memory and its tables
+ * (sv/cap.h, share_held): made,
  * cloned or taken into a share with no room is SYS_E_FULL, a move takes
  * its charge to the destination's share, and a push leaves it on the
  * pushing table's share until the take, which refuses it with SYS_E_FULL
@@ -61,7 +63,16 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
 enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM_OPS = 1024 };
 /* More entries than a stream makes: two an op at the most, and the transport's. */
 enum { OBJECTS = 4 * STREAM_OPS };
-_Static_assert(STREAM_OPS >= 2 + SYS_OBJECTS_SHARE, "the quota prefix fits the stream");
+
+/* Every share's limit, in blocks (sv/cell.c). */
+uint32_t cell_ram_limit(const struct share* share) {
+    (void)share;
+    return BLOCK_LIMIT;
+}
+
+static bool fits(const struct share* share, uint64_t bytes) {
+    return cell_share_fits(share, BLOCK_LIMIT * SYS_BLOCK_SIZE, bytes);
+}
 enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
 enum { TRANSPORT_RIGHTS = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
 
@@ -241,6 +252,7 @@ static void check(struct fixture* f) {
             CHECK(o->owner < SHARES);
             struct share* s = &charged[o->owner];
             s->objects++;
+            s->queues += o->kind == SYS_OBJ_CHANNEL;
             if (o->kind == SYS_OBJ_MEMORY)
                 s->bytes += memory_charge(o->size);
         }
@@ -280,18 +292,17 @@ static void check(struct fixture* f) {
     }
     for (uint32_t i = 0; i < SHARES; i++) {
         const struct share* s = &f->share[i];
-        CHECK(s->objects <= SYS_OBJECTS_SHARE);
-        CHECK(s->objects == charged[i].objects);
-        uint32_t room = OBJECTS_AHEAD;
-        if (room > SYS_OBJECTS_SHARE - s->objects)
-            room = SYS_OBJECTS_SHARE - s->objects;
-        if (free >= OBJECTS_AHEAD) /* else the question may grow the table, and ask the room */
-            CHECK(objects_room(s) == room);
+        CHECK(s->objects == charged[i].objects && s->queues == charged[i].queues);
         CHECK(s->bytes == charged[i].bytes);
         CHECK(s->cap_bytes == charged[i].cap_bytes);
-        uint64_t held = charged[i].bytes + charged[i].cap_bytes;
+        uint64_t held = charged[i].bytes + charged[i].cap_bytes + objects_charge(s->objects)
+                      + queues_charge(s->queues);
         CHECK(share_held(s) == held);
         CHECK(held <= BLOCK_LIMIT * SYS_BLOCK_SIZE);
+        uint64_t left = BLOCK_LIMIT * SYS_BLOCK_SIZE - held;
+        CHECK(share_room(s, 1) == (objects_charge(1) <= left));
+        if (free >= OBJECTS_AHEAD) /* else the question may grow the table, and ask the room */
+            CHECK(objects_room(s, OBJECTS_AHEAD) == (objects_charge(OBJECTS_AHEAD) <= left));
     }
 }
 
@@ -411,19 +422,18 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
                 SYS_BLOCK_SIZE, SYS_BLOCK_SIZE + SYS_PAGE_SIZE, 2 * SYS_BLOCK_SIZE + SYS_PAGE_SIZE
             };
             uint64_t size = sizes[slot % 6];
-            uint64_t remaining = BLOCK_LIMIT * SYS_BLOCK_SIZE - s->bytes - s->cap_bytes;
-            bool     fits = objects_room(s) && memory_charge(size) <= remaining;
-            id = object_create_memory(size, owner, s, BLOCK_LIMIT);
-            CHECK(fits ? id >= 0 : id == SYS_E_FULL);
+            bool     room = fits(s, memory_charge(size) + objects_charge(1));
+            id = object_create_memory(size, owner, s);
+            CHECK(room ? id >= 0 : id == SYS_E_FULL);
             if (id >= 0)
                 CHECK(object_at((uint32_t)id)->size == size);
             break;
         }
         case SYS_OBJ_SPACE: {
             /* The entry is sv's, the capability the share's (sv/space.c, new_handle). */
-            if (s->objects == SYS_OBJECTS_SHARE)
+            if (!share_room(s, 1))
                 return SYS_E_FULL;
-            bool had_room = objects_room(NULL) != 0;
+            bool had_room = objects_room(NULL, 1) != 0;
             id = object_create_space(f->next_space++);
             CHECK(had_room ? id >= 0 : id == SYS_E_FULL);
             owner = OBJECT_OWNER_SV;
@@ -459,7 +469,7 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
     object_hold((uint32_t)id, rights);
     int64_t h = install(f, cell, (uint32_t)id, rights);
     if (kind == SYS_OBJ_SPACE)
-        CHECK(cap_charge(s, cap_lookup(t, h, 0)) == 0);
+        cap_charge(s, cap_lookup(t, h, 0));
     return h;
 }
 
@@ -489,7 +499,7 @@ static int64_t transfer(
      * move's to another share, a push's of one with no charge (sv/mailbox.c,
      * attachments_cost); a move within one share takes none. */
     uint32_t cost = space && (op == CLONE || (op == MOVE && to != from) || !k->charged);
-    if (cost > SYS_OBJECTS_SHARE - to->objects)
+    if (cost != 0 && !share_room(to, cost))
         return SYS_E_FULL;
     int64_t answer;
     if (op == PUSH) {
@@ -513,7 +523,7 @@ static int64_t transfer(
             if (k->charged)
                 k->charged = false; /* the message has its charge */
             else
-                CHECK(share_pay(from, 1) == 0);
+                share_pay(from, 1);
         }
         answer = (int64_t)(m->seq - f->seq_base);
     } else {
@@ -527,7 +537,7 @@ static int64_t transfer(
         struct cap* child = cap_lookup(&f->table[dst], answer, 0);
         CHECK((child->rights & ~source) == 0 && child->rights == rights);
         if (space)
-            CHECK(cap_charge(to, child) == 0);
+            cap_charge(to, child);
     }
     object_hold(id, rights);
     if (op != CLONE)
@@ -576,7 +586,7 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
         struct share* s = &f->share[cell % SHARES];
         if (payer != OBJECT_OWNER_SV) {
             share_repay(&f->share[payer], 1); /* sv/mailbox.c, take_cap */
-            if (s->objects == SYS_OBJECTS_SHARE) {
+            if (!share_room(s, 1)) {
                 release(f, cap.object, cap.rights);
                 refused++;
                 return SYS_E_FULL;
@@ -585,7 +595,7 @@ static int64_t step(struct fixture* f, const uint8_t* bytes) {
         int64_t h = install(f, cell, cap.object, cap.rights);
         CHECK(cap_lookup(t, h, 0)->rights == cap.rights);
         if (payer != OBJECT_OWNER_SV)
-            CHECK(cap_charge(s, cap_lookup(t, h, 0)) == 0);
+            cap_charge(s, cap_lookup(t, h, 0));
         return h;
     }
     struct cap* k = select_slot(t, slot);
@@ -695,7 +705,7 @@ static void edge(void) {
     CHECK(object_queue(y[0])->count == 0 && object_queue(y[1])->count == 0);
     /* A Memory object of a block, its part owed before its entry is
      * taken, with the step refused at its start: freed, the sum holds it. */
-    int64_t large = object_create_memory(SYS_BLOCK_SIZE, OBJECT_OWNER_SV, NULL, 0);
+    int64_t large = object_create_memory(SYS_BLOCK_SIZE, OBJECT_OWNER_SV, NULL);
     CHECK(large >= 0 && host_refuse == 0 && objects_made() == made);
     object_free((uint32_t)large, NULL);
     /* The kept queues given back by a count between the ends' close and
@@ -723,8 +733,36 @@ static void edge(void) {
     CHECK(memory_recount() == 0 && objects_free() == objects_made() && objects_made() == made);
 }
 
+/* The records that leave the share of tables 0 and 2 with room for
+ * spaces objects and no more: each table grown to its three steps, a
+ * Memory object of a block and one of SYS_MAP_ALIGN less, then Space
+ * capabilities in the two tables by turns. The index of the record after
+ * them. */
+static uint32_t fill_share(uint8_t* bytes, uint32_t spaces) {
+    const uint8_t start[][4] = {
+        { GROW, 0, 0, 0 },
+        { GROW, 0, 0, 0 },
+        { GROW, 2, 0, 0 },
+        { GROW, 2, 0, 0 },
+        { MAKE_FIRST + SYS_OBJ_MEMORY - 1, 0, 3, 0 },
+        { MAKE_FIRST + SYS_OBJ_MEMORY - 1, 0, 2, 0 },
+    };
+    memcpy(bytes, start, sizeof start);
+    uint32_t i = sizeof start / sizeof start[0];
+    for (uint32_t n = 0; n < spaces; n++, i++) {
+        bytes[4 * i] = MAKE_FIRST + SYS_OBJ_SPACE - 1;
+        bytes[4 * i + 1] = (i % 2) * 2;
+    }
+    return i;
+}
+
 int main(void) {
     CHECK(cap_tables_init() == 0 && objects_init() == 0);
+    /* What fill_share's records before its spaces leave of a share, in objects. */
+    uint64_t left = SYS_MAP_ALIGN - 4 * CAP_STEP_BYTES - objects_charge(2);
+    uint32_t spaces = (uint32_t)(left / objects_charge(1));
+    CHECK(left < SYS_MAP_ALIGN && spaces != 0 && spaces + 16 < STREAM_OPS);
+    CHECK(spaces < CAP_STEP); /* slots free in both tables at the share's limit */
     for (uint32_t seed = 1; seed <= 4; seed++) {
         seed_now = seed;
         uint8_t  bytes[4 * STREAM_OPS];
@@ -736,14 +774,9 @@ int main(void) {
             bytes[i] = (uint8_t)x;
         }
         if (seed == 1) {
-            /* Grow, then try one shared owner's quota of spaces plus one.
+            /* Fill one shared owner's share, then try a space more.
              * Parent and child still have free slots at the limit. */
-            bytes[0] = GROW;
-            bytes[1] = 0;
-            for (uint32_t i = 1; i <= SYS_OBJECTS_SHARE + 1; i++) {
-                bytes[4 * i] = MAKE_FIRST + SYS_OBJ_SPACE - 1;
-                bytes[4 * i + 1] = (i % 2) * 2;
-            }
+            (void)fill_share(bytes, spaces + 1);
         }
         if (seed == 2) {
             /* Insert receivers in order 2, 0, 1. Give 0 two slots for one
@@ -763,15 +796,9 @@ int main(void) {
             memcpy(bytes, receivers, sizeof receivers);
         }
         if (seed == 3) {
-            /* Fill share 0 with spaces, then send it one from table 1's
-             * share: the take is refused, and neither share keeps a charge. */
-            bytes[0] = GROW;
-            bytes[1] = 0;
-            uint32_t i = 1;
-            for (; i <= SYS_OBJECTS_SHARE; i++) {
-                bytes[4 * i] = MAKE_FIRST + SYS_OBJ_SPACE - 1;
-                bytes[4 * i + 1] = (i % 2) * 2;
-            }
+            /* Fill share 0, then send it a space from table 1's share: the
+             * take is refused, and neither share keeps a charge. */
+            uint32_t      i = fill_share(bytes, spaces);
             const uint8_t refuse[][4] = {
                 { MAKE_FIRST + SYS_OBJ_SPACE - 1, 1, 0, 0 },
                 { PUSH, 1, 0, 128 },

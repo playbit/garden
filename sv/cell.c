@@ -921,8 +921,7 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    int64_t object = object_create_memory(
-        s->a, c->charged, cell_share(c), cell_ram_limit(cell_share(c)));
+    int64_t object = object_create_memory(s->a, c->charged, cell_share(c));
     if (object < 0) {
         return object;
     }
@@ -1202,14 +1201,12 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
         return r;
     }
     /* A Space capability is one object of the cell's share (sv/cap.h, struct cap). */
-    if (kind == SYS_OBJ_SPACE && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+    if (kind == SYS_OBJ_SPACE && !share_room(cell_share(c), 1)) {
         return SYS_E_FULL;
     }
     int64_t h = cell_cap_give(c, k->object, (uint32_t)s->b);
-    if (h > 0 && kind == SYS_OBJ_SPACE
-        && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0)
-    {
-        sv_die("bug: a share with room for a capability had none");
+    if (h > 0 && kind == SYS_OBJ_SPACE) {
+        cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     }
     return h;
 }
@@ -1410,9 +1407,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     /* Paid for before the spawn's own objects are counted (spawn_room): the
      * new cell holds the Space ones on this cell's share. */
     uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
-    if (share_pay(cell_share(c), cost) < 0) {
-        sv_die("bug: a spawn's room in its share, counted by read_handles, was not");
-    }
+    share_pay(cell_share(c), cost); /* read_handles found the room */
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
         c,
@@ -1691,12 +1686,12 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
         uint32_t      payer;
         uint32_t      bound = object_bound_count((uint32_t)asset - 1, &payer);
         uint32_t      paid = payer != c->charged ? bound : 0;
-        if ((uint32_t)moves + paid > SYS_OBJECTS_SHARE - target->objects
-            || (moves
-                && !cell_share_fits(
-                    target,
-                    (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
-                    object_memory_charge(o))))
+        /* One question of the share for all that moves onto it: the
+         * table's bytes and entry, and an object for each it binds. */
+        if (!cell_share_fits(
+                target,
+                share_limit(target),
+                objects_charge((uint32_t)moves + paid) + (moves ? object_memory_charge(o) : 0)))
             return SYS_E_FULL;
         object_adopt_memory(o, share_of(o->owner), c->charged, target);
         if (bound != 0)
@@ -2646,6 +2641,10 @@ int64_t cell_ram_start_room(
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
     uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
+    /* The cell itself is SV_CELL_RAM of the share while it lives (sv/cap.h,
+     * share_held), counted there once it is live (sv_cell_state_set). No
+     * overflow: the caller's charges are objects' and a blob table's. */
+    startup_charge += SV_CELL_RAM;
     if (want > most || startup_charge > most - want
         || (share != NULL && !cell_share_fits(share, most, want + startup_charge)))
     {

@@ -228,7 +228,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         sv_die("gpu: the ring needs a host of 4 KiB pages");
     }
     ring_port_open();
-    int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL, 0);
+    int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("gpu: no room for the ring");
     }

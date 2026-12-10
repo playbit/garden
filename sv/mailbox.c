@@ -296,8 +296,8 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to) {
     if (h < 0) {
         sv_die("bug: no room in a fresh table for a moved capability");
     }
-    if (charged && cap_charge(cell_share(to), &to->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0) {
-        sv_die("bug: no room in a share counted for a moved capability's charge");
+    if (charged) {
+        cap_charge(cell_share(to), &to->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     }
     cap_leave(from, k);
     return h;
@@ -965,7 +965,7 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
     bool pays = m->payer != OBJECT_OWNER_SV && object_at(sent->object)->kind == SYS_OBJ_SPACE;
     if (pays) {
         share_repay(share_of(m->payer), 1);
-        if (cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+        if (!share_room(cell_share(c), 1)) {
             refuse_cap(m, sent);
             return SYS_E_FULL;
         }
@@ -976,8 +976,8 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
     }
     struct cap* k = &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)];
     k->claim = sent->claim;
-    if (pays && cap_charge(cell_share(c), k) < 0) {
-        sv_die("bug: a share with room for a capability had none");
+    if (pays) {
+        cap_charge(cell_share(c), k);
     }
     return h;
 }
@@ -1273,8 +1273,8 @@ int64_t read_handles(
             default: return SYS_E_INVALID;
         }
     }
-    const struct share* share = cell_share(c);
-    if (attachments_cost(sent, caps, e) > SYS_OBJECTS_SHARE - share->objects) {
+    uint32_t cost = attachments_cost(sent, caps, e);
+    if (cost != 0 && !share_room(cell_share(c), cost)) {
         return SYS_E_FULL;
     }
     return (int64_t)e;
@@ -1350,9 +1350,7 @@ static uint32_t offer_paid(
         sv_die("bug: a send offered while another's refusals were kept");
     }
     uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
-    if (share_pay(cell_share(c), cost) < 0) {
-        sv_die("bug: a send's room in its share, counted by read_handles, was not");
-    }
+    share_pay(cell_share(c), cost); /* read_handles found the room */
     m->payer = c->charged;
     refused_in_send.seq = m->seq;
     cell_offer(peer);

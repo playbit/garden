@@ -15,16 +15,17 @@
  *
  * FANOUT is 100 leaves a branch, and TARGET 10,000, a hundred branches
  * full: more than a machine holds today, so that what the run shows is
- * what stops a tree. That is the root's share of objects,
- * SYS_OBJECTS_SHARE, 128, which every cell of the tree is charged to, a
- * Cell object each and the Channels: 122 cells beside the root; or the
+ * what stops a tree. That is the root's share of memory (cell/sys.h,
+ * SYS_MEMORY_SIZE_MAX), which every cell of the tree is charged to, a
+ * megabyte each with its Cell object and the Channels: 224 cells beside
+ * the root in a share of 226 MiB; or the
  * machine's memory, which sv asks at every start (sv/room.h; its "memory"
  * line at the end counts what it refused); or sv's limit of slots,
  * cells=<n>. More cells than one share holds are several trees, this
  * binary several times on the line: each root has a share, and three of
- * them are 369 cells, twelve, the most a line has, some 1,400 at once,
- * which a machine of 2,048 MiB holds with most of it free, a cell that
- * waits being half a megabyte; or they reach a limit of 250.
+ * them are some 650 cells, twelve, the most a line has, some 2,500 at
+ * once, which a machine of 2,048 MiB holds, a cell that waits being half
+ * a megabyte; or they reach a limit of 250.
  * Under init, first=<cell>, the burst is more ends than init's boot queue
  * and completion queue hold: every EXITED reaches init all the same, most
  * of them owed for a while, the root's last, as sv's "exits owed to init"

@@ -632,7 +632,7 @@ static void give_init(
     _Static_assert(
         13 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
         "objects_room answers for init's objects at once");
-    if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
+    if (!objects_room(NULL, objects) || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -1001,7 +1001,6 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * line boots (its binaries, or init's and every one below it) to SYS_CELL_INDEX_LIMIT: for a test
  * that wants a tree to stop at a number. It is a cap and nothing else: the memory is asked at every
  * start whatever the limit says. */
-#define SV_CELL_RAM    (SYS_U64(1) << 20)
 #define SV_CELL_BINARY (SYS_U64(512) << 10)
 #define SV_FDS_OWN     64
 #define SV_FDS_CELL    3
@@ -1122,7 +1121,8 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
  * line that says it, with what the machine's memory holds now, before any
  * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
  * cell; at most 131072 at once, every index there is; a slot's share of
- * RAM past its cells' first 2 MiB and of Memory objects 220 MiB". About:
+ * memory 220 MiB, for its cells, their RAM past the first 2 MiB and their
+ * objects". About:
  * the number
  * is the room there is now over SV_CELL_RAM, what a start asks for, and
  * each start asks again.
@@ -1148,11 +1148,12 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     }
     descriptors_table(fds);
     cell_ram_check();
-    /* A slot's share of memory, its cells' RAM past their first blocks and
-     * their Memory objects (sv/cell.h, cell_ram_share): an eighth of what
+    /* A slot's share of memory, its cells, their RAM past their first
+     * blocks and their objects (sv/cap.h, share_held; sv/cell.h,
+     * cell_ram_share): an eighth of what
      * the machine holds now, before any cell, so that one program whose
-     * RAM runs away, or that makes objects without end, leaves the rest
-     * to the cells beside it. */
+     * RAM runs away, or that makes objects or cells without end, leaves
+     * the rest to the cells beside it. */
     uint64_t room = room_now();
     cell_ram_share = (uint32_t)(room / 8 / SYS_BLOCK_SIZE);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
@@ -1163,11 +1164,11 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     print_u64(SV_STDERR, cells_limit);
     print_str(SV_STDERR, " at once, ");
     print_str(SV_STDERR, from);
+    print_str(SV_STDERR, "; a slot's share of memory ");
+    print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
     print_str(
         SV_STDERR,
-        "; a slot's share of RAM past its cells' first " CELL_RAM_HEAD " and of Memory objects ");
-    print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
-    print_str(SV_STDERR, " MiB\n");
+        " MiB, for its cells, their RAM past the first " CELL_RAM_HEAD " and their objects\n");
 }
 
 /* Does the machine hold one more cell of the binary named, binary_size
@@ -1238,14 +1239,15 @@ static int slot_reserved(uint32_t index) {
     return index < SV_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held by more than entries of the object
- * table (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
+/* Whether slot i's share is held still (cell/sys.h, SYS_DIRTY_SHARE and
+ * SYS_MEMORY_SIZE_MAX): by units
  * of the block pool with writes not yet committed, which a program
  * charged to the slot left in spaces another cell still holds; by a live
  * cell charged to it, spawned by such a program and outliving it through
- * a Cell capability sent away, which may write more; or by Memory objects
- * its cells made that another cell still holds, whose bytes are in the
- * one sum the slot's RAM and its tables are held against (sv/cap.h,
+ * a Cell capability sent away, which may write more; or by what its
+ * cells made or paid for that another cell still holds: a Memory object's
+ * bytes, and every object's entry, a Channel's queues with it, which are
+ * in the one sum the slot's RAM and its tables are held against (sv/cap.h,
  * share_held). A cell started there would be charged with those writes
  * and ended at a store that its own did not take past the share, or
  * refused its start, or ended at its first unit of RAM, for memory it
@@ -1254,7 +1256,8 @@ static int slot_reserved(uint32_t index) {
  * freed; a spawned cell, charged to its spawner's share, may take it. */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &sv_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
+    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
+        || share->objects != 0;
 }
 
 /* The objects that come to a start's slot with the cell: a blob table
@@ -1266,8 +1269,6 @@ static bool slot_share_held(uint32_t i) {
  * is on the slot the start takes already: a slot whose share holds the
  * table's bytes is passed over (slot_share_held). */
 static uint32_t start_objects(uint32_t assets, const struct cap* heap, const struct cap* store) {
-    _Static_assert(
-        SYS_ASSET_OBJECTS_MAX + 3 <= SYS_OBJECTS_SHARE, "a start's objects fit a fresh share");
     uint32_t objects = (uint32_t)heap->charged + (uint32_t)store->charged;
     if (cell_asset_charged(assets) != NULL) {
         uint32_t payer;
@@ -1293,9 +1294,7 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a start, not one whose share holds dirty
- * units, live cells or Memory objects (slot_share_held), nor one without
- * room for objects more, those that come with the cell (start_objects),
- * as a fresh slot has; SYS_E_FULL when
+ * units, live cells or objects (slot_share_held); SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
  * queue has no room for yet ("The exits owed to init" below), which is
  * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and
@@ -1308,12 +1307,9 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
  * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
  * (docs/measurements/cells-table.md): no list of the free slots before a
  * start is that much cheaper. */
-static int64_t free_slot(bool start, uint32_t objects) {
+static int64_t free_slot(bool start) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
-        const struct share* share = &sv_cell(i)->share;
-        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i)
-            && !(start && (slot_share_held(i) || objects > SYS_OBJECTS_SHARE - share->objects)))
-        {
+        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i) && !(start && slot_share_held(i))) {
             return (int64_t)i;
         }
     }
@@ -1484,7 +1480,7 @@ int64_t sv_cell_start(
         && store_writer_refuses(store->object, parent, store, -1, a->name))
         return SYS_E_BUSY;
     uint32_t moved = start_objects(assets, heap, store);
-    int64_t  index = a->slot == SYS_CELL_ANY ? free_slot(true, moved) : named_slot(a->slot);
+    int64_t  index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
     if (index < 0) {
         return index;
     }
@@ -1496,8 +1492,8 @@ int64_t sv_cell_start(
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
     struct object* bundle = cell_asset_charged(assets);
-    if (held && moved > SYS_OBJECTS_SHARE - held->objects)
-        return SYS_E_FULL;
+    /* What comes to the slot's share with the cell: the blob table's
+     * bytes, and an object for each of start_objects. */
     r = start_memory(
         object_at(heap->object)->space,
         binary_object,
@@ -1505,7 +1501,7 @@ int64_t sv_cell_start(
         blocks,
         held,
         named != 0 ? named : cell_ram_share,
-        bundle ? object_memory_charge(bundle) : 0);
+        (bundle ? object_memory_charge(bundle) : 0) + objects_charge(moved));
     if (r < 0) {
         return r;
     }
@@ -1727,7 +1723,7 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    int64_t index = free_slot(false, 0);
+    int64_t index = free_slot(false);
     if (index < 0) {
         return index;
     }
@@ -1736,6 +1732,9 @@ int64_t sv_cell_spawn(
     uint32_t blocks = entry.program ? entry.program->blocks : parent->ram_start;
     uint32_t binary = entry.program ? entry.program->object : parent->binary_object;
     uint64_t size_bytes = entry.program ? entry.program->size : parent->binary_size;
+    /* With the cell, what the spawn makes on its spawner's share: its
+     * Cell object, and a Space capability for a heap and a store the
+     * spawn opens (sv/space.c, spawn_room), the most of them counted. */
     r = start_memory(
         data.heap.index,
         binary,
@@ -1743,7 +1742,7 @@ int64_t sv_cell_spawn(
         blocks,
         cell_share(parent),
         cell_ram_limit(cell_share(parent)),
-        0);
+        objects_charge(3));
     if (r < 0) {
         return r;
     }

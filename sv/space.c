@@ -1410,7 +1410,7 @@ static int64_t new_handle(
     }
     int64_t obj = object_find_space(space);
     bool    pays = payer == PAYER_CELL || (payer == PAYER_SPAWN && obj < 0);
-    if (pays && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+    if (pays && !share_room(cell_share(c), 1)) {
         return SYS_E_FULL;
     }
     if (obj < 0) {
@@ -1424,8 +1424,8 @@ static int64_t new_handle(
         sv_die("bug: a capability slot counted free was not");
     }
     object_hold((uint32_t)obj, rights);
-    if (pays && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0) {
-        sv_die("bug: a share counted with room had none");
+    if (pays) {
+        cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]);
     }
     return h;
 }
@@ -1480,7 +1480,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_ram_writable(c, s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
+    if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1)) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     if (s->b == SYS_SPACE_PRIVATE && store_format_version() < 5 && !boot_allows_format(5))
@@ -2704,7 +2704,7 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
             }
         }
         if (r == 0) {
-            if (init && ((object < 0 && !objects_room(NULL)) || cell_cap_reserve(init, 1) < 0))
+            if (init && ((object < 0 && !objects_room(NULL, 1)) || cell_cap_reserve(init, 1) < 0))
                 return SYS_E_FULL;
             if (space >= 0)
                 return space;
@@ -2986,7 +2986,7 @@ static int64_t spawn_room(const struct spawn_data* data, const struct share* sha
     }
     if (missing == 2 && !memcmp(ids, ids + 2, 2 * sizeof(uint64_t)))
         return SYS_E_INVALID;
-    return objects_room(NULL) >= objects && objects_room(share) >= charged
+    return share_room(share, charged) && objects_room(NULL, objects)
                 && store_space_room(ids, missing, missing)
              ? 0
              : SYS_E_FULL;

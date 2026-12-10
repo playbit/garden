@@ -43,9 +43,9 @@ static int64_t g_spawn_result(int64_t r, uint64_t entry, const char* word, struc
         G_FAIL(": sv refused the spawn arguments or data spaces (SYS_E_INVALID)\n");
     }
     G_FAIL(
-        "spawn: refused by sv (no free cell slot, no room in the machine's "
-        "memory or in the program's share of RAM for the binary's .bss, or "
-        "SYS_OBJECTS_SHARE objects a program)\n");
+        "spawn: refused by sv (no free cell slot, or no room in the machine's "
+        "memory or in the program's share of it for the cell and its binary's "
+        ".bss)\n");
 }
 
 /* The syscall reads the key in cell RAM. Copy both digests before ringing:
