@@ -641,10 +641,10 @@ none, whatever the Finder shows for it.
   link of the same objects. It stages the release roles on the disk and
   rebuilds Home and the counter through the copied SDK. Both binaries
   must match their references byte for byte before signing.
-- **The loader.** With no binary on the line `sv` boots the root the
-  disk holds, executing the root's `sv` when that is not itself, so the
-  initramfs needs `sv` and nothing else: 244 KB where the repository's,
-  with every app and test, is 10.8 MB.
+- **The loader.** With no binary on the line, `sv` boots the selected disk
+  root and executes its supervisor when the digest differs. The loader
+  also carries the signed management programs for preparing a missing
+  source root on that disk.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
   (host/macos/standalone.swift). The disk and the run's files are the

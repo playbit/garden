@@ -258,6 +258,18 @@ let trustedLine = "buildport=1 " + ordinaryLine
 let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
     && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
 let buildPort = allowBuild ? BuildPort.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
+// A foreground CLI boot owns this VM. Watch its parent before starting the
+// guest. If the CLI ended during setup, release the private SDK and profile.
+let bootParentWatch: DispatchSourceProcess? = {
+    guard let word = ProcessInfo.processInfo.environment["GARDEN_BOOT_PARENT"] else { return nil }
+    func end() -> Never { unlinkClone(); standaloneExit(1) }
+    guard let pid = pid_t(word), pid > 1, pid == getppid() else { end() }
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+    watch.setEventHandler { end() }
+    watch.setRegistrationHandler { if getppid() != pid { end() } }
+    watch.activate()
+    return watch
+}()
 let commandLine = buildPort == nil ? ordinaryLine : trustedLine
 let bootLoader = VZLinuxBootLoader(kernelURL: buildPort?.kernel ?? kernelURL)
 bootLoader.initialRamdiskURL = buildPort?.initrd ?? initrdURL

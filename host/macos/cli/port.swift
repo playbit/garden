@@ -617,6 +617,17 @@ let harnessVariable = "GARDEN_AGENT_HARNESS"
 // driver.
 func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> Void)? = nil,
           preparation: Bool = false, didSpawnOpen: () -> Void = {}) throws -> BootResult {
+    // Reserve a checkout instance before checking its PID. A hash boot owns
+    // this lock through selection, its nested preparation and the retry.
+    var bootLock: Int32 = -1
+    if !standalone && !preparation {
+        bootLock = open(instance.pidPath + ".lock", O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard bootLock >= 0 else {
+            if errno == EWOULDBLOCK { throw Failure("a boot of \(instance.name) is already in progress") }
+            throw Failure("cannot lock \(instance.name) for boot: \(String(cString: strerror(errno)))")
+        }
+    }
+    defer { if bootLock >= 0 { close(bootLock) } }
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
     let compilerEnv = spec.buildPort ? [] : ["--env", "GARDEN_BUILD_PORT=0"]
     if standalone {
@@ -755,9 +766,10 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         let proc = Process(), serial = Pipe()
         proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
         proc.arguments = arguments
-        if !buildPort {
-            proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BUILD_PORT": "0"]) { _, new in new }
-        }
+        var env = ProcessInfo.processInfo.environment
+        env["GARDEN_BOOT_PARENT"] = String(getpid())
+        if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
+        proc.environment = env
         proc.standardOutput = serial
         var selected = root == nil, started = binaries, missing = false
         var tail = ""
@@ -823,6 +835,7 @@ func launchPreparation(_ instance: Instance, _ arguments: [String]) throws -> Bo
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
     proc.arguments = arguments
+    proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BOOT_PARENT": String(getpid())]) { _, new in new }
     if !standalone {
         guard FileManager.default.createFile(atPath: instance.consolePath, contents: nil) else {
             throw Failure("cannot create \(instance.consolePath)")

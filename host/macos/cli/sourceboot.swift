@@ -77,8 +77,12 @@ private func fetchSource(_ c: Connection, _ hash: String, peer: String?) throws 
             return
         }
         guard status.hasPrefix("fetching ") else { throw Failure("source fetch: " + status) }
-        if link?.progress.closed == true { throw Failure("source transfer interrupted: " + status) }
-        if portNow() >= deadline { throw Failure("source publisher timed out: " + status) }
+        // A complete END may still be queued in the guest bridge at EOF.
+        // Give Source its normal verification budget before judging the link.
+        if portNow() >= deadline {
+            if link?.progress.closed == true { throw Failure("source transfer interrupted: " + status) }
+            throw Failure("source publisher timed out: " + status)
+        }
         usleep(100_000)
     }
 }

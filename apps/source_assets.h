@@ -230,19 +230,20 @@ static int refresh_asset_holds(void) {
     return (!r || r == KV_E_NOTFOUND) && send_asset_holds(ids, count, 0);
 }
 
-/* Whether this instance has the blob id, in the catalog or as a public
- * blob of the file system's, and its length. No byte of it is read: the
- * file system's receipt says its body was checked when it was kept. */
-static int blob_have(const uint8_t id[32], uint64_t* length) {
-    if (cell_asset(&catalog, id, length))
-        return 1;
+/* Read the filesystem's verified receipt without copying its blob body. */
+static int fs_describe(const uint8_t id[32], uint64_t* length) {
     struct fs_message q = { .op = FSHARE_MAP };
     struct fs_result  r;
     memcpy(q.data, id, 32);
-    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL) || r.status)
-        return 0;
-    *length = get64(r.descriptor + 8);
-    return 1;
+    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL))
+        return -1;
+    if (!r.status)
+        *length = get64(r.descriptor + 8);
+    return (int)r.status;
+}
+
+static int blob_have(const uint8_t id[32], uint64_t* length) {
+    return cell_asset(&catalog, id, length) || fs_describe(id, length) == FS_OK;
 }
 
 /* Installation checks this instance has every blob of the closure before
@@ -366,8 +367,15 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
             uint64_t       length;
             uint8_t        id[32];
             const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
-            ok = bytes ? fs_put(bytes, length, id) && !memcmp(id, q.data, 32)
-                       : fs_exchange(&q, &r, NULL, NULL) && !r.status;
+            if (bytes) {
+                uint64_t retained;
+                int      status = fs_describe(q.data, &retained);
+                ok = status == FS_OK && retained == length;
+                if (status == FS_MISSING)
+                    ok = fs_put(bytes, length, id) && !memcmp(id, q.data, 32);
+            } else {
+                ok = fs_exchange(&q, &r, NULL, NULL) && !r.status;
+            }
         }
     }
     install_deadline = 0;

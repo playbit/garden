@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import selectors
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -19,8 +20,8 @@ BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
 
 
-def interrupt(listener, publisher):
-    """Forward the first PACK and cut the next one in the middle of a frame."""
+def relay_until_close(listener, publisher, truncate):
+    """Close in the second PACK or immediately after forwarding END."""
     listener.settimeout(60)
     with listener.accept()[0] as dest, socket.socket(socket.AF_UNIX) as src, selectors.DefaultSelector() as poll:
         src.connect(str(publisher))
@@ -42,12 +43,15 @@ def interrupt(listener, publisher):
                     end = buf.index(0xc0)
                     frame = buf[:end]
                     del buf[:end+1]
-                    if frame.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")[2:4] == bytes([2, 4]):
+                    kind = frame.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")[2:4]
+                    if kind == bytes([2, 4]):
                         packs += 1
-                        if packs == 2:
+                        if truncate and packs == 2:
                             dest.sendall(frame[:16])
                             return
                     dest.sendall(frame + b"\xc0")
+                    if kind == bytes([2, 5]):
+                        return
 
 
 def exercise(tmp, package):
@@ -147,7 +151,45 @@ def exercise(tmp, package):
         assert garden(b, "roots") == original
         garden(b, "halt")
 
-        log = boot(remote)
+        # The first CLI owns this checkout across its VM handoffs. Interrupt
+        # a fetch before the publisher answers and retry on the stopped disk.
+        with socket.socket(socket.AF_UNIX) as listener:
+            stalled = tmp / "stalled.sock"
+            listener.bind(str(stalled))
+            listener.listen()
+            listener.settimeout(60)
+            with subprocess.Popen([BUILD / "garden", "boot", "-n", b, remote], cwd=ROOT,
+                                  env=dict(env, GARDEN_SOURCE_PEER=str(stalled)),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as cli:
+                try:
+                    with listener.accept()[0]:
+                        pid = int((BUILD / (b + ".pid")).read_text())
+                        assert "boot of " + b + " is already in progress" in garden(b, "boot", ok=False)
+                        cli.send_signal(signal.SIGINT)
+                        assert cli.wait(timeout=5) != 0
+                finally:
+                    if cli.poll() is None:
+                        cli.kill()
+                until = time.monotonic() + 10
+                while time.monotonic() < until:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(.05)
+                else:
+                    raise AssertionError("cancelled preparation kept its VM")
+        manage(b)
+        assert garden(b, "roots") == original
+        garden(b, "halt")
+
+        with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as workers:
+            finished = tmp / "finished.sock"
+            listener.bind(str(finished))
+            listener.listen()
+            task = workers.submit(relay_until_close, listener, publisher, False)
+            log = boot(remote, peer=finished)
+            task.result()
         assert f"system={remote}: no slot holds" in log and f"trial: root {remote}, attempts 0" in log
         assert re.search(r"verified transfer: installed [1-9]\d* objects [1-9]\d* bytes", log)
         assert "G4 child: orchard 731" in log and "init: G root ready" in log and builds()[1] > 1
@@ -193,7 +235,7 @@ def exercise(tmp, package):
             cut = tmp / "cut.sock"
             listener.bind(str(cut))
             listener.listen()
-            task = workers.submit(interrupt, listener, publisher)
+            task = workers.submit(relay_until_close, listener, publisher, True)
             partial = boot(bad, peer=cut, ok=False)
             task.result()
         assert re.search(r"interrupted: fetching [1-9]\d* objects [1-9]\d* bytes", partial), partial
