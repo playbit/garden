@@ -787,7 +787,11 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
         if (to == NULL && share->cells == 0) {
             sv_die("bug: a share's live cells below zero");
         }
-        share->cells = to != NULL ? share->cells + 1 : share->cells - 1;
+        if (to != NULL) {
+            share_add(share, SHARE_CELLS, 1);
+        } else {
+            share_sub(share, SHARE_CELLS, 1);
+        }
     }
     c->state = state;
     if (cells_runnable + cells_waiting > cells_live_most) {
@@ -1764,7 +1768,7 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
 static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
-    c->share.limit = a->limit;
+    share_limit_set(&c->share, a->limit);
     start_adopt_assets(c, d->assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
@@ -1789,10 +1793,11 @@ static void root_install(
  * function's first message. */
 static void child_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, struct admitted* a) {
-    charged_share(c)->cells--; /* live since cell_prepare: counted on its slot's */
+    /* live since cell_prepare: counted on its slot's */
+    share_sub(charged_share(c), SHARE_CELLS, 1);
     cell_ram_recharge(c, charged_share(c), cell_share(parent));
     c->charged = parent->charged;
-    charged_share(c)->cells++;
+    share_add(charged_share(c), SHARE_CELLS, 1);
     spawn_spaces(c, parent, a->table, a->entry, a->program, &a->data);
     if (d->binding != CELL_NO_OBJECT) {
         cell_set_binding(c, d->binding);
@@ -2630,7 +2635,7 @@ static void boot_share(struct cell* c, uint32_t limit) {
     if (limit == 0 || c->share.limit != 0) {
         sv_die("bug: a boot's cell given no limit, or a second");
     }
-    c->share.limit = limit;
+    share_limit_set(&c->share, limit);
 }
 
 /* A boot's cell is a start as any other to the machine's memory and to a

@@ -95,7 +95,9 @@ _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
  * whose charge follows its holders instead (struct cap, charged): its
  * object is sv's, and each capability to it that a cell's op made is one
  * object of the share of the cell that holds it, or of the sender's
- * while it travels inside a message (struct message, payer). */
+ * while it travels inside a message (struct message, payer). Its fields
+ * change only through share_add, share_sub, share_move and
+ * share_limit_set, the one place every change passes through. */
 struct share {
     uint64_t bytes;       /* of its cells' Memory objects not freed yet, as each was */
                           /* promised (sv/cap.c, memory_taken); with ram, against one */
@@ -123,6 +125,32 @@ struct share {
                           /* (sv/cell.c, cell_cap_grow), until each cell ends */
     uint64_t stack_pages; /* live data stack aliases across the share's cells */
 };
+
+/* A count of a share's, as share_add and share_sub name it: a field of
+ * struct share each, dirty[0] the huge units and dirty[1] the small. */
+enum share_count {
+    SHARE_BYTES,
+    SHARE_OBJECTS,
+    SHARE_QUEUES,
+    SHARE_DIRTY_HUGE,
+    SHARE_DIRTY_SMALL,
+    SHARE_CELLS,
+    SHARE_RAM,
+    SHARE_CAP_BYTES,
+    SHARE_STACK_PAGES,
+    SHARE_COUNTS,
+};
+
+/* n more, or n fewer, of what in share's count. A count taken below zero
+ * or past its field's width is sv's bug, which ends it; so is no share.
+ * The callers checked what their op asks first, so that a refusal is
+ * theirs and not one of these. */
+void share_add(struct share* share, enum share_count what, uint64_t n);
+void share_sub(struct share* share, enum share_count what, uint64_t n);
+/* n of what off from's count and onto to's: share_sub, then share_add. */
+void share_move(struct share* from, struct share* to, enum share_count what, uint64_t n);
+/* The most share_held may be, in blocks (struct share, limit). */
+void share_limit_set(struct share* share, uint32_t limit);
 
 /* What n objects cost the share that pays for them, in bytes: an entry
  * of the object table and its rows of the tables kept by object index

@@ -788,6 +788,16 @@ _Static_assert(
     SYS_DIRTY_SHARE >= 1 && SYS_DIRTY_SHARE <= UNITS_LEAST && SYS_DIRTY_SHARE <= UNITS_SMALL,
     "a slot's share of dirty units is at least one and no more than a kind has");
 
+/* The count of a share's that holds dirty units of kind k, unit_small's:
+ * dirty[k] (sv/cap.h, struct share). */
+static enum share_count dirty_count_of(uint32_t k) {
+    switch (k) {
+        case 0: return SHARE_DIRTY_HUGE;
+        case 1: return SHARE_DIRTY_SMALL;
+    }
+    sv_die("bug: a kind of unit neither huge nor small");
+}
+
 /* Unit u, clean, dirty from now on: charged to the share of c, the cell
  * whose store found it clean, which has room for it, and counted among its
  * space's dirty units, which have room for it too (dirt_refused), and the
@@ -803,7 +813,7 @@ static void unit_charge(struct cell* c, uint32_t u) {
     {
         sv_die("bug: dirt charged twice, or past the share or the space's");
     }
-    share->dirty[k]++;
+    share_add(share, dirty_count_of(k), 1);
     (*space)++;
     units[u].charged = c->charged;
     units[u].dirt = 1;
@@ -828,7 +838,7 @@ static void unit_clean(uint32_t u) {
     if (share->dirty[k] == 0 || *space == 0) {
         sv_die("bug: a share's or a space's dirty units below zero");
     }
-    share->dirty[k]--;
+    share_sub(share, dirty_count_of(k), 1);
     (*space)--;
     uint32_t last = dirty_units[--dirty_count];
     dirty_units[at] = last;
