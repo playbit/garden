@@ -1,11 +1,13 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
- * and 11). Beside the compositor it shows ten scenes in turn, twenty
+ * and 11). Beside the compositor it shows thirteen scenes in turn, twenty
  * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
  * image the size of its tile, 50 lines of text, 100 round shadows,
  * three of groups (cell/scene.h, "Scopes"): the 100 boxes under one at a
  * half, under one with a rounded clip, and eight at a half of two boxes
- * that overlap, and the 100 boxes filled by an effect
- * (SCENE_EFFECT_SHIMMER); the frame messages say what each
+ * that overlap, the 100 boxes filled by an effect
+ * (SCENE_EFFECT_SHIMMER), and three of them under boxes of the backdrop
+ * paint (SCENE_PAINT_BACKDROP): a pane, one over the whole tile, and
+ * eight panes, all a frame has; the frame messages say what each
  * composite cost, and the clock before each present against the frame's shown time says how long a
  * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
  * beside it as a busy cell, or two of them, the same numbers under load:
@@ -119,6 +121,22 @@ static void boxes(uint32_t count, float blur, uint32_t parent, uint32_t effect) 
         }
         put(&n);
     }
+}
+
+/* Pane id of glass over the boxes: a box of the backdrop paint that
+ * blurs what is under it by blur units, after the boxes among its
+ * siblings. */
+static void glass(uint32_t id, float x, float y, float w, float h, float blur) {
+    struct scene_node n;
+    node(&n, id, SCENE_NODE_BOX);
+    n.order = 1;
+    n.x = x;
+    n.y = y;
+    n.w = w;
+    n.h = h;
+    n.paint = SCENE_PAINT_BACKDROP;
+    n.source[0] = blur;
+    put(&n);
 }
 
 static void clear_boxes(uint32_t count) {
@@ -318,5 +336,21 @@ void cell_main(const struct sys_boot_info* boot) {
      * show. */
     boxes(100, 0, 0, SCENE_EFFECT_SHIMMER);
     measure("100 rects that shimmer");
+    clear_boxes(100);
+    /* 11 to 13. Scene 2's boxes under glass: the frame is drawn onto a
+     * texture of the compositor's own, and each pane takes three passes
+     * over a picture of what is under it. A pane of 320 by 200 that
+     * blurs by 8 units, one over the whole tile that blurs by 24, and
+     * eight panes of 120 by 200, each of which reads what the ones
+     * before it drew. */
+    boxes(100, 0, 0, 0);
+    glass(20, 160, 100, 320, 200, 8);
+    measure("100 rects under glass of 320 by 200, blur 8");
+    glass(20, 0, 0, (float)info.w, (float)info.h, 24);
+    measure("100 rects under glass over the tile, blur 24");
+    for (uint32_t i = 0; i < 8; i++) {
+        glass(20 + i, (float)(16 + i * 140), 100, 120, 200, 8);
+    }
+    measure("100 rects under 8 panes of glass of 120 by 200, blur 8");
     SAY("scenebench: done\n");
 }

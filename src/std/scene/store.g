@@ -382,6 +382,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if !numbers r then return BadNumber
   if !plain r then return BadKind
   if r.paint == EffectPaint && !fx.valid r.effect r.source then return BadSource
+  if r.paint == BackdropPaint && !(r.source[0] >= 0 && r.source[0] <= BACKDROP_BLUR_MAX) then return BadSource
   if r.kind == Cell && cell != NoReason then return cell
   if r.kind == Cell && nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return BadParent
   var resource = 0
@@ -507,17 +508,19 @@ fn numbers r scene.Node -> bool = {
 -- a seed or a source on a node whose paint is none that reads them
 -- among them: what a later kind or flag gives a meaning to was never
 -- set by a client that did not know it. An effect is a box's paint or
--- a glyph run's.
+-- a glyph run's, and a backdrop a box's, whose source names its blur
+-- and nothing more.
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
   let shaded = (box || r.kind == GlyphRun) && r.paint == EffectPaint
+  let glass = box && r.paint == BackdropPaint
   for i in 0..2 { if r.reserved[i] != 0 then return false }
   if !shaded && (r.effect != 0 || r.seed != 0) then return false
-  if r.blur != 0 && (!box || image || shaded || r.border != 0 || r.bordercolor != 0) then return false
+  if r.blur != 0 && (!box || image || shaded || glass || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
-    if !image && !shaded && r.source[i] != 0 then return false
+    if !image && !shaded && !(glass && i == 0) && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.kind != Group && r.radii[i] != 0 then return false
     if r.kind == Group && (r.w == 0 || r.h == 0) && r.radii[i] != 0 then return false
   }
@@ -878,6 +881,17 @@ type Track = rec
   bounce float,
   start float,
   settle float
+
+-- Color v as a dimmed scene shows it (cell/scene.h, SCENE_NODE_DIM):
+-- grey at half its brightness, its alpha kept, which is what
+-- std/paint.wgsl makes of a quad with FLAG_DIM. For glass in a dimmed
+-- scene, whose tint and border are the scene's and are dimmed here,
+-- and whose picture is not: what of it is the scene's was dimmed where
+-- it was drawn, and the rest is not the scene's.
+fn dimmed v u64 -> u64 = {
+  let grey = tohalf ((unhalf (v & 0xFFFF) * 0.22897456 + unhalf (v >> 16 & 0xFFFF) * 0.69173852 + unhalf (v >> 32 & 0xFFFF) * 0.07928691) * 0.5)
+  grey | grey << 16 | grey << 32 | v & 0xFFFF000000000000
+}
 
 -- A binary16 as a number: an infinity or a NaN, which only an alpha may
 -- be, as 0.
@@ -1889,7 +1903,9 @@ const GROUP_ROUNDS int = 16
 -- one more of them. So 19 stay beside the 64 and the 8 pictures. ticks
 -- and period are the scenes' clock when the rows were placed, which
 -- an effect is drawn at: a frame drawn again after a later one was
--- placed is the pixels it was.
+-- placed is the pixels it was. backdrops is how many of its rows are
+-- boxes of a backdrop paint with a blur, shown or not: a frame with
+-- none is drawn straight onto its target (draw).
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -1907,7 +1923,8 @@ type Frame = rec
   scopen int,
   targetbytes int,
   ticks arr 7 float,
-  period u64
+  period u64,
+  backdrops int
 
 -- Frame f begun as frame id, no rows in it and no motion counted yet.
 fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
@@ -1921,6 +1938,7 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   for c in 0..SCENES { f.rounds[c] = paint.Round { } }
   f.scopen = 0
   f.targetbytes = 0
+  f.backdrops = 0
   f.above = 0
   ndeferred = 0
   trim f.rows
@@ -2100,6 +2118,7 @@ fn walk f ref Frame, region u32 = {
     let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
     let sy = if scroll && tr.node.contenth > tr.node.h then f.rows.len + 1 else e.scrolly
     push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
     var next = e
     next.id = nodes[i].nextsibling
     walks[sp] = next
@@ -2205,14 +2224,46 @@ fn drawsof r ref Placed -> int = {
 
 -- What row r of a frame draws, as a rectangle in units inside its clip:
 -- one with nothing in it for a row that draws nothing. A shadow reaches
--- past its box, and a canvas draws inside its own.
+-- past its box, and a canvas draws inside its own. A box of a backdrop
+-- paint with a blur draws whatever its color is.
 fn drawnof r ref Placed, scale f32 -> paint.Clip = {
   let n = ref r.tree.node
   if n.kind == Group || n.kind == Cell || n.kind == Surface || n.kind == Canvas && drawsof r == 0 then return paint.Clip { }
   if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
-  if n.paint != ImagePaint && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
+  let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
+  if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
   paint.clipto r.clip (r.x - m) (r.y - m) (n.w + 2 * m) (n.h + 2 * m)
+}
+
+-- Whether row r of a frame is a box that reads what the frame has
+-- under it (cell/scene.h, SCENE_PAINT_BACKDROP) and shows: a backdrop
+-- paint with a blur, not faded to nothing, some of it inside its clip.
+fn reads r ref Placed, scale f32 -> bool = {
+  let n = ref r.tree.node
+  if n.kind != Box || n.paint != BackdropPaint || !(n.source[0] > 0) || r.fade >= 1 then return false
+  let d = drawnof r scale
+  d.x0 < d.x1 && d.y0 < d.y1
+}
+
+-- Whether a row frame f draws reads what is under it: one in no scope,
+-- a scope that is still one when the frame is drawn having none (it
+-- has a picture, which nothing that reads is on, or nothing of it is
+-- drawn; closescope).
+fn reading f ref Frame -> bool = {
+  if f.backdrops == 0 then return false
+  var t = 0
+  var j = 0
+  while j < f.drawn {
+    if t < f.scopen && f.scopes[t].first == j then {
+      j = f.scopes[t].end
+      while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
+      continue
+    }
+    if reads (ref f.rows[j]) f.scale then return true
+    j = j + 1
+  }
+  false
 }
 
 -- How much is taken away by a and then by b.
@@ -2247,6 +2298,11 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- keep that node's clip, with the nearer of the two: what a program
 -- draws is inside its CELL node's corners whatever the frame is short
 -- of.
+-- A scope in which a box reads what the frame has under it (reads)
+-- has no picture either: on one the box would read the picture and not
+-- the frame. Its opacity is put on each row in it, that box's too, and
+-- one that was a scope for its rounded clip is cut as one the frame
+-- has no picture for, which the log says.
 fn closescope f ref Frame, s int = {
   var sc = f.scopes[s]
   sc.end = f.rows.len
@@ -2259,6 +2315,7 @@ fn closescope f ref Frame, s int = {
   var rects = arr 64 paint.Clip
   var n = 0
   var overlap = false
+  var glass = false
   var b = paint.Clip { }
   var t = s + 1
   var j = sc.first
@@ -2276,6 +2333,7 @@ fn closescope f ref Frame, s int = {
       d = drawnof (ref f.rows[j]) f.scale
       gone = f.rows[j].fade
       many = f.rows[j].tree.node.kind == Canvas && drawsof (ref f.rows[j]) > 1
+      if f.backdrops != 0 && reads (ref f.rows[j]) f.scale then glass = true
       j = j + 1
     }
     if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 then continue
@@ -2294,7 +2352,8 @@ fn closescope f ref Frame, s int = {
     f.scopes[s] = sc
     return
   }
-  var pictured = shows && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap)
+  var pictured = shows && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap) && !glass
+  if shows && sc.forced && glass then unserved 16 "the corners of a group inside two rounded clips that a backdrop is in"
   if pictured then {
     sc.px = under (float (b.x0 * f.scale))
     sc.py = under (float (b.y0 * f.scale))
@@ -2352,6 +2411,18 @@ fn side p int -> int = (p + TARGET_SIDE - 1) / TARGET_SIDE * TARGET_SIDE
 type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
+
+-- The frame's own picture while a box in it reads what is under it
+-- (draw): a texture of the target's size, w by h pixels, that the frame
+-- is drawn onto and the box's picture made from.
+type Ground = rec t paint.Texture, w int, h int
+
+global ground Ground = Ground { }
+
+-- How many boxes of a frame are drawn from what is under them: each is
+-- a part of the frame drawn and three passes for its picture, or
+-- four.
+const BACKDROPS int = 8
 
 -- A color with gone of its alpha taken away.
 fn faded color u64, gone f32 -> u64 = if gone == 0 then color else color & 0x0000FFFFFFFFFFFF | tohalf (unhalf (color >> 48) * float (1 - gone)) << 48
@@ -2570,7 +2641,23 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- as its color. An effect that changes with time and draws inside its
 -- clip is one more of stillmoving, so that whoever draws draws the next
 -- tick too.
+-- A frame in which a box reads what is under it (reading) is drawn
+-- onto a texture of the store's, the ground, of the target's size, and
+-- not onto view, which may be a drawable that nothing reads: the box is
+-- drawn by std.paint.backdrop from what the ground has by then, in
+-- std.paint.TURNS turns of this loop, each of whose parts is drawn
+-- where the loop draws one for want of room, and when the rows are
+-- through the ground is one draw onto view, a texel a pixel, the first
+-- of the last part. BACKDROPS boxes of a frame are drawn so, in the
+-- order they are drawn; one past them is a box of its color, and the
+-- log says so. A frame with no such box has no ground and no pass
+-- more, and the ground and what the painter made the pictures on are
+-- given back by the first such frame after one that had them.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
+  let glass = reading f
+  var read = 0
+  var turn = 0
+  var wet = wgpu.TextureView { }
   var pass = f.scopen
   while pass >= 0 {
     pass = pass - 1
@@ -2582,6 +2669,15 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var px = 0
     var py = 0
     var outer = 0
+    if pass < 0 && glass then {
+      let w = int s.w
+      let h = int s.h
+      if ground.w != w || ground.h != h then {
+        if ground.w != 0 then paint.release g ground.t
+        ground = Ground { paint.target g (u32 w) (u32 h), w, h }
+      }
+      onto = ground.t.view
+    }
     if pass >= 0 then {
       let sc = f.scopes[pass]
       outer = sc.outer.round
@@ -2625,6 +2721,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var x = r.x
       var y = r.y
       var listed = -1
+      let glassy = pass < 0 && glass && read < BACKDROPS && reads r f.scale
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
         if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
@@ -2638,9 +2735,18 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
         x = r.x + n.x
         y = r.y + n.y
-      } else i = i + 1
+      } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
       let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
-      if !paint.room most then paint.part g onto
+      if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
+      wet = wgpu.TextureView { }
+      if glassy then {
+        let tint = if r.dim then dimmed (clampalpha n.color) else clampalpha n.color
+        let edge = if r.dim then dimmed (clampalpha n.bordercolor) else clampalpha n.bordercolor
+        wet = paint.backdrop g ground.t k paint.Box { x, y, n.w, n.h, n.radii, edge, n.border, 0 } n.source[0] tint turn
+        turn = (turn + 1) % paint.TURNS
+        if turn == 0 then read = read + 1
+        continue
+      }
       let lit = n.paint == EffectPaint && clampalpha n.color >> 48 != 0 && r.fade < 1
       if lit then {
         paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 f.ticks[r.slot]) (float f.period / 1000000000.0))
@@ -2652,7 +2758,10 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       }
       if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
-        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box k b (clampalpha n.color) dim
+        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
+          if pass < 0 && glass && listed < 0 && reads r f.scale then unserved 32 "a backdrop's picture"
+          paint.box k b (clampalpha n.color) dim
+        }
       } else if n.kind == Outline && r.tree.vish != 0 then {
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
       } else if n.kind == GlyphRun && r.tree.vish != 0 then {
@@ -2677,13 +2786,22 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if lit then paint.shade wgpu.RenderPipeline { } (arr 4 f32)
     }
     paint.fade 0
-    if pass >= 0 then paint.part g onto
+    if pass >= 0 || glass then paint.part g onto
+  }
+  if glass then {
+    paint.turn ()
+    paint.image paint.Clip { 0, 0, s.w / s.scale, s.h / s.scale, 0 } paint.Box { x = 0, y = 0, w = s.w / s.scale, h = s.h / s.scale } paint.Source { 0, 0, s.w, s.h } ground.t.group paint.FLAG_PREMULTIPLIED
   }
   for t in targetof f f.scopen..TARGETS {
     if targets[t].w != 0 then {
       paint.release g targets[t].t
       targets[t] = Target { }
     }
+  }
+  if !glass && ground.w != 0 then {
+    paint.release g ground.t
+    ground = Ground { }
+    paint.rest g
   }
 }
 
