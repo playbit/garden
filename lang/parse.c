@@ -1489,22 +1489,53 @@ static int end_item(struct parser* p) {
     return kind(p) == T_RBRACE || expect(p, T_SEMI, END_OF_LINE) != 0;
 }
 
-/* Pat a b => stmt, one arm. Decision: a pattern is a constructor and the
- * names it binds, flat; nothing else is matched on. */
-static uint32_t parse_arm(struct parser* p) {
+/* An arm's head: an integer literal, or an upper name, perhaps qualified or
+ * full, which names a variant or a constant (lang/expr.c check_match says
+ * which). Decision: no expression; a head is what a reader matches by eye,
+ * a number or a name, and anything else is written as an if. */
+static uint32_t parse_head(struct parser* p) {
+    if (kind(p) == T_INT) {
+        return leaf(p, N_INT);
+    }
     uint32_t q = 0;
     accept_full(p);
     if (at_qualified(p) && !parse_qualifier(p, &q)) {
         return 0;
     }
-    uint32_t arm = node(p, N_ARM, p->pos);
-    if (expect(p, T_UPPER, "a constructor") == 0) {
+    if (kind(p) != T_UPPER) {
+        unexpected(p, "a constructor, a constant or a number");
         return 0;
     }
-    p->u->nodes[arm].c = q;
-    uint32_t names = 0;
+    uint32_t n = leaf(p, N_NAME);
+    if (n != 0) {
+        p->u->nodes[n].a = q;
+    }
+    return n;
+}
+
+/* Pat a b => stmt, A | B => stmt or _ => stmt: one arm. Decision: a head is
+ * a constructor and the names it binds, flat, or values that bind none, a
+ * literal or a constant, joined by "|"; nothing else is matched on. "_"
+ * matches what no other arm does, so it is the last. */
+static uint32_t parse_arm(struct parser* p) {
+    uint32_t arm = node(p, N_ARM, p->pos);
+    uint32_t heads = 0;
     uint32_t tail = 0;
-    while (binding_token(kind(p))) {
+    uint32_t count = 0;
+    if (!accept(p, T_BLANK)) {
+        do {
+            uint32_t h = parse_head(p);
+            if (h == 0) {
+                return 0;
+            }
+            append(p, &heads, &tail, h);
+            count++;
+        } while (accept(p, T_BAR));
+        p->u->nodes[arm].tok = p->u->nodes[heads].tok;
+    }
+    uint32_t names = 0;
+    tail = 0;
+    while (count == 1 && p->u->nodes[heads].kind == N_NAME && binding_token(kind(p))) {
         append(p, &names, &tail, leaf(p, N_NAME));
     }
     if (expect(p, T_FATARROW, "\"=>\"") == 0) {
@@ -1514,8 +1545,13 @@ static uint32_t parse_arm(struct parser* p) {
     if (body == 0 || !end_item(p)) {
         return 0;
     }
+    if (heads == 0 && kind(p) != T_RBRACE) {
+        unexpected(p, "\"}\": _ is the last arm");
+        return 0;
+    }
     p->u->nodes[arm].a = names;
     p->u->nodes[arm].b = body;
+    p->u->nodes[arm].c = heads;
     return arm;
 }
 

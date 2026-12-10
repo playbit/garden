@@ -6,7 +6,7 @@
 -- expect: E001 f:1 Unexpected expected "then", got ";"
 -- expect: E001 f:1 Unexpected expected "=", got the keyword "then"
 -- expect: E001 f:2 Unexpected expected an expression, got the keyword "else"
--- expect: E001 f:1 Unexpected expected a constructor, got "b"
+-- expect: E001 f:1 Unexpected expected a constructor, a constant or a number, got "b"
 -- expect: E001 f:1 Unexpected expected "=>", got "1"
 -- expect: E001 f:1 Unexpected expected a name, got "=>"
 -- expect: E001 f:1 Unexpected expected an expression, got "=>"
