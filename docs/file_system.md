@@ -802,7 +802,8 @@ store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
 blobs can leave init's share without the memory a role restart's Channel
-pair needs, 137 KiB on a host of 4 KiB pages, and init then ends the run. This is a debt. The handle a
+pair needs, 137 KiB on a host of 4 KiB pages, and init then ends the
+run. This is a debt. The handle a
 cell opens to a bound Space is no slot's, as its heap's is not. And the
 supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
