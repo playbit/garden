@@ -22,6 +22,15 @@
  * no queue and asks no room. queue_made says so in the entry, in use or
  * free.
  *
+ * An object of a cell's is charged to its owner's share of memory for
+ * what sv keeps for it (sv/cap.h, share_held): its entry and its rows
+ * (objects_charge), and for an endpoint its queue (queues_charge),
+ * whether the queue was written for it or found kept. A share with no
+ * room for them refuses the object, SYS_E_FULL, and nothing else does
+ * but the machine's room: there is no count of objects a share may hold.
+ * The free entries of a step, and the queues kept, are sv's own until an
+ * object takes them.
+ *
  * What the table keeps and no object has goes back to the host where the
  * machine's room would refuse for want of it (memory_recount), as the
  * Memory pool's blocks do: the kept queues that no endpoint has
@@ -595,9 +604,29 @@ static void share_check(uint32_t owner, const struct share* share) {
     if ((owner == OBJECT_OWNER_SV) != (share == NULL)) {
         bug("an object's owner and its share do not agree");
     }
-    if (share != NULL && share->objects > SYS_OBJECTS_SHARE) {
-        bug("a slot charged past its share");
+    if (share != NULL && share->queues > share->objects) {
+        bug("a share with more queues than objects");
     }
+}
+
+uint64_t objects_charge(uint32_t n) {
+    return n * (sizeof(struct object) + side_bytes);
+}
+
+/* Whether share, NULL for sv's own, has room for bytes more of what it
+ * holds (sv/cap.h, share_held), under its limit. It asks the machine's
+ * room nothing. */
+static bool share_fits(const struct share* share, uint64_t bytes) {
+    return share == NULL
+        || cell_share_fits(share, (uint64_t)cell_ram_limit(share) * SYS_BLOCK_SIZE, bytes);
+}
+
+int share_room(const struct share* share, uint32_t n) {
+    locked();
+    if (share == NULL) {
+        bug("the room of no share asked");
+    }
+    return share_fits(share, objects_charge(n));
 }
 
 /* A step more of the table, where the machine has room for it and an
@@ -625,25 +654,19 @@ uint32_t objects_free(void) {
     return object_made - object_live;
 }
 
-/* The objects the owner may make of the entries the table has now, with
- * no ask of the room: what objects_room answered, less the objects made
- * since. */
-static uint32_t entries_room(const struct share* share) {
-    uint32_t room = objects_free();
-    if (room > OBJECTS_AHEAD) {
-        room = OBJECTS_AHEAD; /* what a trim keeps: the answer holds until the objects are made */
+int objects_room(const struct share* share, uint32_t n) {
+    if (n == 0 || n > OBJECTS_AHEAD) {
+        bug("objects_room of no object, or of more than a trim keeps free");
     }
-    if (share != NULL && SYS_OBJECTS_SHARE - share->objects < room) {
-        room = SYS_OBJECTS_SHARE - share->objects;
+    if (!share_fits(share, objects_charge(n))) {
+        return 0;
     }
-    return room;
-}
-
-uint32_t objects_room(const struct share* share) {
     if (objects_free() < OBJECTS_AHEAD) {
         objects_grow();
     }
-    return entries_room(share);
+    /* No more than OBJECTS_AHEAD, what a trim keeps: the answer holds
+     * until the objects are made. */
+    return objects_free() >= n;
 }
 
 /* The lowest free entry at or past from, object_made where there is
@@ -675,6 +698,10 @@ static uint64_t queue_bytes(void) {
     return (sizeof(struct queue) + page - 1) & ~(page - 1);
 }
 
+uint64_t queues_charge(uint32_t n) {
+    return n == 0 ? 0 : n * queue_bytes(); /* a share with none asks no page size */
+}
+
 static struct queue* queue_of(uint32_t index) {
     return (struct queue*)(void*)(queues + (uint64_t)index * QUEUE_STRIDE);
 }
@@ -691,7 +718,7 @@ static uint32_t queues_lacking(void) {
 }
 
 int channels_room(const struct share* share) {
-    if (objects_room(share) < 2) {
+    if (!share_fits(share, objects_charge(2) + queues_charge(2)) || !objects_room(NULL, 2)) {
         return 0;
     }
     uint32_t lacking = queues_lacking();
@@ -717,7 +744,7 @@ int channels_room(const struct share* share) {
 static struct object* object_new(uint32_t kind, uint32_t owner, struct share* share) {
     locked();
     share_check(owner, share);
-    if (entries_room(share) == 0) {
+    if (objects_free() == 0) {
         bug("object_new without room, not checked by the caller");
     }
     uint32_t i = free_from(0);
@@ -731,6 +758,7 @@ static struct object* object_new(uint32_t kind, uint32_t owner, struct share* sh
     o->owner = owner;
     if (share != NULL) {
         share->objects++;
+        share->queues += kind == SYS_OBJ_CHANNEL; /* queue_open makes it, or finds it kept */
     }
     object_live++;
     if (i >= object_top) {
@@ -747,10 +775,12 @@ static void entry_free(struct object* o, struct share* share) {
         bug("an object freed that is free already, or that a capability names");
     }
     if (share != NULL) {
-        if (share->objects == 0) {
-            bug("a share's objects below zero");
+        uint32_t queues = o->kind == SYS_OBJ_CHANNEL;
+        if (share->objects == 0 || share->queues < queues) {
+            bug("a share's objects or queues below zero");
         }
         share->objects--;
+        share->queues -= queues;
     }
     bool queue = o->queue_made;
     queues_kept += queue && o->kind == SYS_OBJ_CHANNEL; /* its endpoint leaves it */
@@ -900,8 +930,8 @@ void object_adopt_memory(struct object* o, struct share* from, uint32_t owner, s
     if (from == to)
         return;
     uint64_t bytes = object_memory_charge(o);
-    if (!from->objects || from->bytes < bytes || to->objects >= SYS_OBJECTS_SHARE)
-        bug("startup Memory charge not admitted");
+    if (!from->objects || from->bytes < bytes)
+        bug("startup Memory charged to a share that does not hold it");
     from->objects--;
     from->bytes -= bytes;
     to->objects++;
@@ -909,7 +939,7 @@ void object_adopt_memory(struct object* o, struct share* from, uint32_t owner, s
     o->owner = owner;
 }
 
-int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share, uint32_t limit) {
+int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share) {
     locked();
     share_check(owner, share);
     if (size == 0 || size % SYS_PAGE_SIZE != 0 || size > SYS_MEMORY_SIZE_MAX) {
@@ -917,13 +947,11 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
     }
     uint64_t span = (size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
     uint64_t taken = memory_taken(span);
-    if (objects_room(share) == 0) {
-        return SYS_E_FULL;
-    }
     /* The slot's share of memory, which its cells' RAM and their tables
-     * are charged to as well (sv/cap.h, share_held). No overflow: a
-     * limit is at most SYS_CELL_RAM_SIZE in blocks. */
-    if (share != NULL && !cell_share_fits(share, (uint64_t)limit * SYS_BLOCK_SIZE, taken)) {
+     * are charged to as well (sv/cap.h, share_held), for the object and
+     * its entry together; then the entry. No overflow: a limit is at most
+     * SYS_CELL_RAM_SIZE in blocks. */
+    if (!share_fits(share, taken + objects_charge(1)) || !objects_room(NULL, 1)) {
         return SYS_E_FULL;
     }
     uint8_t* host;
@@ -985,7 +1013,7 @@ int64_t object_next_space(uint32_t from) {
 }
 
 int64_t object_create_space(uint32_t space) {
-    if (objects_room(NULL) == 0) {
+    if (!objects_room(NULL, 1)) {
         return SYS_E_FULL;
     }
     struct object* o = object_new(SYS_OBJ_SPACE, OBJECT_OWNER_SV, NULL);
@@ -993,35 +1021,28 @@ int64_t object_create_space(uint32_t space) {
     return object_index(o);
 }
 
-int64_t share_pay(struct share* share, uint32_t n) {
+void share_pay(struct share* share, uint32_t n) {
     locked();
-    if (share == NULL || share->objects > SYS_OBJECTS_SHARE) {
-        bug("a charge to no share, or to one past it");
-    }
-    if (n > SYS_OBJECTS_SHARE - share->objects) {
-        return SYS_E_FULL;
+    if (share == NULL || n > UINT32_MAX - share->objects) {
+        bug("a charge to no share, or more objects than a count holds");
     }
     share->objects += n;
-    return 0;
 }
 
 void share_repay(struct share* share, uint32_t n) {
     locked();
-    if (share == NULL || share->objects < n) {
-        bug("a share's objects below zero");
+    if (share == NULL || share->objects - share->queues < n) {
+        bug("a share's objects below zero, or below its endpoints");
     }
     share->objects -= n;
 }
 
-int64_t cap_charge(struct share* share, struct cap* k) {
+void cap_charge(struct share* share, struct cap* k) {
     if (k->generation == 0 || k->charged || objects[k->object].kind != SYS_OBJ_SPACE) {
         bug("a charge for a free slot, one charged already, or one that is not a Space");
     }
-    int64_t r = share_pay(share, 1);
-    if (r == 0) {
-        k->charged = true;
-    }
-    return r;
+    share_pay(share, 1);
+    k->charged = true;
 }
 
 void cap_uncharge(struct share* share, struct cap* k) {
@@ -1033,7 +1054,7 @@ void cap_uncharge(struct share* share, struct cap* k) {
 
 /* One of sv's own singletons: the Display, the Input, the Instance. */
 static int64_t object_create_own(uint32_t kind) {
-    if (objects_room(NULL) == 0) {
+    if (!objects_room(NULL, 1)) {
         return SYS_E_FULL;
     }
     return object_index(object_new(kind, OBJECT_OWNER_SV, NULL));
@@ -1057,7 +1078,7 @@ int64_t object_create_input(void) {
 
 int64_t object_create_cell(
     uint32_t cell, uint64_t incarnation, uint32_t owner, struct share* share) {
-    if (objects_room(share) == 0) {
+    if (!objects_room(share, 1)) {
         return SYS_E_FULL;
     }
     struct object* o = object_new(SYS_OBJ_CELL, owner, share);
@@ -1070,7 +1091,7 @@ int64_t object_create_cell(
 void object_create_channel(
     uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1) {
     locked();
-    if (entries_room(share) < 2) {
+    if (objects_free() < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
     if (depth > SYS_CHANNEL_DEPTH) {
@@ -1291,10 +1312,7 @@ void object_bound_adopt(uint32_t memory, struct share* from, uint32_t owner, str
     if (from != NULL) {
         share_repay(from, count);
     }
-    if (count > SYS_OBJECTS_SHARE - to->objects) {
-        bug("object_bound_adopt of a list the share was not checked for");
-    }
-    to->objects += count;
+    share_pay(to, count);
     bound_lists[list].payer = owner;
 }
 

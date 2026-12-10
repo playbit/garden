@@ -250,7 +250,9 @@ static void g_promote(struct g_chan* ch) {
         0,
         0);
     if (w <= 0) {
-        G_FAIL("channel: sv has no room for a Channel (SYS_OBJECTS_SHARE objects a program)\n");
+        G_FAIL(
+            "channel: sv has no room for a Channel (no room in the machine's memory or in the "
+            "program's share of it)\n");
     }
     int64_t r = (int64_t)other;
     if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {

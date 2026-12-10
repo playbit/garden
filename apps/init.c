@@ -69,13 +69,11 @@ struct binary {
 
 /* A cell init started and has not heard end, found by its index (cell_of):
  * sv gives a START any index, and the cells other cells spawn have
- * indices too, of which init keeps nothing. 64: a Channel init makes for
- * a cell it wires, a client's or an owner's, is two objects of the share
- * sv gives init's slot, 128 (SYS_OBJECTS_SHARE), so the Channels of 64
- * such cells are that whole share and sv refuses one before this table
- * is full, which then bounds the cells with no Channel alone; and the
- * replicator's table of owners is as large. A START with no record free
- * is refused with SYS_E_FULL before anything is started. */
+ * indices too, of which init keeps nothing. 64, as the replicator's table
+ * of owners is: a Channel init makes for a cell it wires, a client's or
+ * an owner's, is 137 KiB of the share of memory sv gives init's slot
+ * (cell/sys.h, SYS_CAP_SLOTS), 9 MiB for 64 of them. A START with no
+ * record free is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
 struct launch {
     int64_t  mem;
@@ -614,8 +612,7 @@ static int64_t grant_blob(int64_t session, const uint8_t id[32], int64_t* record
 
 /* object bound to table, the blob table being written, after the objects
  * bound to it already, and dropped: the supervisor holds it from here on,
- * so that init holds one grant at a time, an object of its share
- * (SYS_OBJECTS_SHARE), and not a program's every one. */
+ * so that init holds one grant at a time, and not a program's every one. */
 static int64_t bind_object(int64_t table, int64_t object) {
     static int64_t handle; /* outside the stack: sv reads the list from RAM */
     handle = object;

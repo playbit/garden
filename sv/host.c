@@ -52,7 +52,7 @@ uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool opt
     }
     uint64_t n = (uint64_t)end;
     int64_t  object = object_create_memory(
-        (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL, 0);
+        (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("no room for a binary");
     }

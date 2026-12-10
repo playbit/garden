@@ -109,7 +109,8 @@ struct cell_spawn {
 };
 /* Cells at run time (docs/m6.md 5, docs/mailbox.md 6), under the lock.
  * sv_cell_spawn: a cell from d, a root in the slot it names or the lowest
- * free one whose share nothing holds, a child in the lowest free one. One
+ * free one whose share is free for it (cell/sys.h, SYS_CELL_ANY), a child
+ * in the lowest free one. One
  * admission for both: what is the kind's own is checked first, then the
  * machine's memory, the slot, its thread and the private image, and only
  * then does anything move. The index of its Cell object, which is charged
@@ -137,8 +138,14 @@ struct cell_spawn {
  * then (sv/main.c, "The exits owed to init"); or the run ends when it was
  * init and another cell lives. */
 int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d);
-int64_t sv_cell_stop(uint64_t index);
-void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
+/* What comes to a root's slot's share with the cell, beside its RAM: its
+ * blob table's bytes, and an entry for its Cell object, for a heap and a
+ * store its starter paid for, and for the table and each object bound to
+ * it. What its admission and its dry run (SYS_CELL_CHECK) ask of the
+ * share. */
+uint64_t sv_root_charge(const struct cell_spawn* d);
+int64_t  sv_cell_stop(uint64_t index);
+void     sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* A message left endpoint's queue for a cell's completion queue, or the
  * queue was discarded with its receivers gone: when it is init's boot
  * endpoint, the exits owed to init go into the room there is, oldest

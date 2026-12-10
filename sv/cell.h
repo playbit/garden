@@ -421,25 +421,29 @@ void cell_set_binding(struct cell* c, uint32_t object);
 void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
-/* A slot's share of memory, in blocks: of its cells' RAM past each one's
- * first SYS_RAM_START_LEAST blocks, of the Memory objects they made and
- * of their capability tables past the first step of each and of stack aliases, together
- * (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). An
- * eighth of what the machine held at startup, set then (sv/main.c,
- * cells_limit_set), as the object table is shared. */
+/* A slot's share of memory, in blocks: of its live cells at SV_CELL_RAM
+ * each, of their RAM past each one's first SYS_RAM_START_LEAST blocks, of
+ * the Memory objects they made, of their capability tables past the first
+ * step of each, of stack aliases and of what sv keeps for their objects,
+ * together (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). A
+ * half of what the machine held at startup, set then (sv/main.c,
+ * cells_limit_set). */
 extern uint32_t cell_ram_share;
 /* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),
- * and what it asks the machine's room for past its first block,
- * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
+ * with the cell itself, SV_CELL_RAM, and with startup_charge, what else
+ * comes to the share with the start; and what it asks the machine's room
+ * for past its first block, promised whole: 0 and *bytes, or SYS_E_FULL,
+ * counted. */
 int64_t cell_ram_start_room(
     uint32_t            blocks,
     const struct share* share,
     uint32_t            limit,
     uint64_t            startup_charge,
     uint64_t*           bytes);
-/* A slot's share of RAM in blocks: what the CELL_SPAWN that began in the
- * slot named, or the default, cell_ram_share. */
+/* A slot's share of memory in blocks, the limit of all it holds (sv/cap.h,
+ * share_held): what the CELL_SPAWN that began in the slot named, or the
+ * default, cell_ram_share. */
 uint32_t cell_ram_limit(const struct share* share);
 /* The unit table and the extents, checked once at sv's start. */
 void cell_ram_check(void);
