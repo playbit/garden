@@ -793,8 +793,9 @@ slot without room for them. A cell maps a store blob where it first uses
 it, and a spawned cell's objects are its spawner's slot's, so each cell a
 program spawns costs that slot the objects of the blobs it uses, and
 nothing for the others. A cell whose slot has no object for one more
-extent closes the one it opened first, and one with room for fewer than
-two ends where it reads ([above](#mapping-a-whole-body)): the cells of a
+extent, or for the ids of a blob past 16 MiB that it first uses late,
+closes the extent it opened first, and one with room for fewer than two
+ends where it reads ([above](#mapping-a-whole-body)): the cells of a
 program of 60 store blobs that read them all at once read a few extents
 at a time. This is a debt.
 Init's share bounds the

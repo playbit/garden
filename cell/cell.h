@@ -6,6 +6,7 @@
 #ifndef CELL_H
 #define CELL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/scene.h"
@@ -300,9 +301,9 @@ int64_t cell_space_extents(
     uint64_t        blocks,
     uint64_t*       va);
 /* The extent opened longest ago closed, as one more extent would close
- * it: 1, or 0 with none open. For an object a mapping needs beside its
- * extents (cell/record.c, ids_kept), when the slot has none left. */
-int cell_space_extent_shed(void);
+ * it: true, or false with none open. For an object a mapping needs beside
+ * its extents (cell/record.c, ids_kept), when the slot has none left. */
+bool cell_space_extent_shed(void);
 /* The same mapping at the committed revision (docs/kvr.md 2): read-only
  * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
  * the completion queue says when the space committed a newer one, which

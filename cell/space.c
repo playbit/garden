@@ -418,12 +418,12 @@ static void extent_close_oldest(void) {
     extent_count--;
 }
 
-int cell_space_extent_shed(void) {
+bool cell_space_extent_shed(void) {
     if (extent_count == 0) {
-        return 0;
+        return false;
     }
     extent_close_oldest();
-    return 1;
+    return true;
 }
 
 /* Extent index of run r open and its blocks mapped: 0, or sv's error with
