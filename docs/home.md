@@ -1193,7 +1193,9 @@ node supplies the rectangle and ink for each draw.
 the kit, including the 2,000-element frame. [Kit measurements](measurements/home-kit.md)
 
 `./run.sh` with no arguments opens Home with the agent service, which
-answers the threads and runs what Run asks for.
+answers the threads and runs what Run asks for, and with the llm cell,
+whose G model answers the threads instead when the store holds it
+([Trying it](llm_plan.md#trying-it)).
 
 ## 9) Decisions
 
