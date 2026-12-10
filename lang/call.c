@@ -1146,11 +1146,17 @@ static uint32_t call_builtin(
             uint32_t    lit = str_node(ck, args);
             const char* s = lit ? tok_text(ck, at(ck, lit)->tok) + 1 : "";
             int         valid = lit && ck->u->toks[at(ck, lit)->tok].len == 66;
-            for (uint32_t i = 0; valid && i < 64; i++)
+            int         nonzero = 0;
+            for (uint32_t i = 0; valid && i < 64; i++) {
                 valid = (s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f');
-            if (!valid) {
+                nonzero |= s[i] != '0';
+            }
+            if (!valid || !nonzero) {
                 check_error(
-                    ck, 10, "Literal", "supervisor needs a constant SHA-256 in lowercase hex");
+                    ck,
+                    10,
+                    "Literal",
+                    "supervisor needs a nonzero constant SHA-256 in lowercase hex");
                 return TY_ERR;
             }
             f->supervisor = lit;
