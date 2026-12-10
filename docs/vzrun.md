@@ -645,7 +645,11 @@ none, whatever the Finder shows for it.
 - **The loader.** With no binary on the line, `sv` boots the selected disk
   root and executes its supervisor when the digest differs. The loader
   also carries the signed management programs for preparing a missing
-  source root on that disk.
+  source root on that disk. For a foreground system boot, the loader sends
+  supervisor diagnostics to virtio console port 11. A slot's supervisor
+  inherits that descriptor across exec. Cells write to the ordinary
+  console, so their output can be displayed alongside the supervisor's
+  report while the CLI reads init's exit status from port 11.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
   (host/macos/standalone.swift). The disk and the run's files are the

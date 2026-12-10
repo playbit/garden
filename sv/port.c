@@ -78,15 +78,16 @@ static void interest(struct port* p) {
  * A host without the console device serves the ports as vsock streams:
  * port k is its port PORT_VSOCK + k (host/web, on unkernel in a browser).
  * Garden's own kernel has no vsock, and the socket is refused there. */
-#define NR_SOCKET       198
-#define NR_CONNECT      203
-#define NR_SHUTDOWN     210
-#define NR_FCNTL        25
-#define AF_VSOCK        40
-#define SOCK_STREAM     1
-#define VMADDR_CID_HOST 2
-#define PORT_VSOCK      7000
-#define WEB_BLOB_VSOCK  10 /* browser-only listener, outside the native console ports 0..9 */
+#define NR_SOCKET        198
+#define NR_CONNECT       203
+#define NR_SHUTDOWN      210
+#define NR_FCNTL         25
+#define AF_VSOCK         40
+#define SOCK_STREAM      1
+#define VMADDR_CID_HOST  2
+#define PORT_VSOCK       7000
+#define BOOT_REPORT_NODE 11 /* native, supervisor output only; survives exec of a slot */
+#define WEB_BLOB_VSOCK   10 /* browser-only listener, outside the native console ports 0..9 */
 struct sockaddr_vm {
     uint16_t family;
     uint16_t reserved;
@@ -121,20 +122,23 @@ static int64_t vsock_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE])
     if (k == WEB_BLOB_VSOCK) {
         memcpy(path, "/dev/blobread", sizeof "/dev/blobread");
     } else {
-        memcpy(path, "/dev/vsock0p0", PORT_NODE_SIZE);
-        path[PORT_NODE_SIZE - 2] = (char)('0' + k);
+        memcpy(path, "/dev/vsock0p0", sizeof "/dev/vsock0p0");
+        path[sizeof "/dev/vsock0p" - 1] = (char)('0' + k);
     }
     return fd;
 }
 
 int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
-    if (k > 9) {
-        sv_die("bug: a console port past 9");
+    if (k == BOOT_REPORT_NODE) {
+        memcpy(path, "/dev/vport0p11", sizeof "/dev/vport0p11");
+    } else {
+        if (k > 9)
+            sv_die("bug: no such console port");
+        memcpy(path, "/dev/vport0p0", sizeof "/dev/vport0p0");
+        path[sizeof "/dev/vport0p" - 1] = (char)('0' + k);
     }
-    memcpy(path, "/dev/vport0p0", PORT_NODE_SIZE);
-    path[PORT_NODE_SIZE - 2] = (char)('0' + k);
     for (uint32_t i = 0; i < 10; i++) { /* Bound: virtio devices 0 to 9 */
-        path[PORT_NODE_SIZE - 4] = (char)('0' + i);
+        path[sizeof "/dev/vport" - 1] = (char)('0' + i);
         int64_t r = linux_openat(LINUX_AT_FDCWD, path, access | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
         if (r == -LINUX_ENOENT || r == -LINUX_ENXIO) {
             continue; /* no such device, or the serial console's own port, which is hvc0's */
@@ -144,13 +148,13 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
         }
         return r;
     }
-    return vsock_open(k, access, path);
+    return k == BOOT_REPORT_NODE ? -1 : vsock_open(k, access, path);
 }
 
 /* The runner declared this device. Linux announces its node and connects the
  * host asynchronously. virtio_console.c port_fops_poll reports HUP until that
  * connection arrives; wait for a writable port before arming epoll for HUP. */
-static int64_t open_build(uint32_t node, char path[PORT_NODE_SIZE]) {
+static int64_t wait_writable(uint32_t node, char path[PORT_NODE_SIZE]) {
     uint64_t deadline = sv_now_ns() + UINT64_C(1000000000);
     int64_t  fd = -1;
     do {
@@ -161,19 +165,28 @@ static int64_t open_build(uint32_t node, char path[PORT_NODE_SIZE]) {
             struct linux_timespec zero = { 0 };
             int64_t               r = linux_ppoll(&p, 1, &zero);
             if (r < 0 && r != -LINUX_EINTR)
-                sv_die("build port: ppoll failed");
+                sv_die("console port: ppoll failed");
             if (r == 1 && p.revents == LINUX_POLLOUT)
                 return fd;
         }
         struct linux_timespec ms = { .nsec = 1000000 };
         int64_t               r = linux_ppoll(NULL, 0, &ms);
         if (r < 0 && r != -LINUX_EINTR)
-            sv_die("build port: startup wait failed");
+            sv_die("console port: startup wait failed");
     } while (sv_now_ns() < deadline);
     if (fd >= 0 && linux_close(fd) < 0)
-        sv_die("build port: close after startup wait failed");
-    print_str(SV_STDERR, "sv: build port unavailable: device did not connect within one second\n");
+        sv_die("console port: close after startup wait failed");
     return -1;
+}
+
+void port_boot_report(void) {
+    char    path[PORT_NODE_SIZE];
+    int64_t fd = wait_writable(BOOT_REPORT_NODE, path);
+    /* No cell gets this device. Like the original console, writes block
+     * for the reader and the descriptor stays open when a slot execs. */
+    if (fd < 0 || linux_call6(NR_FCNTL, fd, 4 /* F_SETFL */, 0, 0, 0, 0) < 0
+        || linux_dup3(fd, SV_STDERR, 0) != SV_STDERR || linux_close(fd) < 0)
+        sv_die("cannot open the boot report port");
 }
 
 static int open_node(uint32_t which, uint32_t node) {
@@ -185,9 +198,13 @@ static int open_node(uint32_t which, uint32_t node) {
     int64_t r;
     if (node == WEB_BLOB_VSOCK)
         r = vsock_open(node, LINUX_O_RDWR, path);
-    else if (which == PORT_BUILD)
-        r = open_build(node, path);
-    else
+    else if (which == PORT_BUILD) {
+        r = wait_writable(node, path);
+        if (r < 0)
+            print_str(
+                SV_STDERR,
+                "sv: build port unavailable: device did not connect within one second\n");
+    } else
         r = port_node_open(node, LINUX_O_RDWR, path);
     if (r < 0) {
         return 0;

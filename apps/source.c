@@ -858,6 +858,7 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     uint64_t fetching = peer.fetching;
     uint32_t previous = peer.objects;
     uint32_t bytes = peer.bytes;
+    uint32_t partial = peer.used;
     int      ok = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
         peer.fetching = 0;
@@ -865,7 +866,9 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
         peer.bytes = bytes;
         ok = 0;
     }
-    if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
+    if (fetching && ok
+        && (previous != peer.objects || partial != peer.used
+            || (!peer.fetching && frame[1] == SHARE_END)))
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
     if (fetching && (!peer.fetching || previous != peer.objects || bytes != peer.bytes))
         status_changed();

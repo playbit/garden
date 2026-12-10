@@ -309,7 +309,10 @@ source closure builds offline. On a source miss, the preparation boot runs
 Source's Add protocol and waits for the verified closure before staging.
 The checked closure gets the usual installed source pin. Every boot uses
 the named instance's disk. The selected boot has no agent
-port, compiler or network device. Use `garden activate` to change current.
+port, compiler or network device. The CLI reads init's exit status from
+the supervisor on a separate console. Init exits successfully after the
+G root signals readiness and exits successfully. Use `garden activate`
+to change current.
 
 A packaged Garden uses the signed-in profile's Garden AP connection. In a
 checkout, a named instance enrolled with the built-in AP uses its existing

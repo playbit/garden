@@ -287,7 +287,11 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 bundled = pong.src(author, "hash", "main", "catalog.main").split()[0]
                 pong.src(author, "publish", bundled)
                 add(bundled, "installed")
-                adapter.wait_log(friend, f"verified public blob {len(catalog)} bytes {locator(catalog)}".encode())
+                verified = f"verified public blob {len(catalog)} bytes {locator(catalog)}"
+                adapter.wait_log(friend, verified.encode())
+                log = (build / f"{friend}.console").read_text()
+                miss = "fs: public blob cache miss " + locator(catalog)
+                assert miss in log and verified in log.split(miss, 1)[1]
                 pong.src(friend, "drop", bundled)
                 adapter.check_capture(private / "capture")
             halt(author)

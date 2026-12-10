@@ -761,13 +761,45 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
 }
 
+// Drain both consoles up to power-off. Write complete lines together so
+// adjacent cell output and supervisor diagnostics stay readable. Only
+// supervisor lines reach the status reader.
+private func bootOutput(_ console: Pipe, _ report: Pipe, observe: (String) -> Void) throws {
+    let inputs = [console, report].map { $0.fileHandleForReading }
+    var fds = inputs.map { pollfd(fd: $0.fileDescriptor, events: Int16(POLLIN), revents: 0) }
+    var pending = [Data(), Data()]
+    while fds.contains(where: { $0.fd >= 0 }) {
+        if poll(&fds, 2, -1) < 0 {
+            if errno == EINTR { continue }
+            throw Failure("cannot read the boot console: " + String(cString: strerror(errno)))
+        }
+        for i in fds.indices where fds[i].revents != 0 {
+            let bytes = inputs[i].availableData
+            pending[i].append(bytes)
+            while let end = pending[i].firstIndex(of: 10) {
+                FileHandle.standardOutput.write(pending[i][...end])
+                if i == 1 {
+                    observe(String(decoding: pending[i][..<end], as: UTF8.self).trimmingCharacters(in: .newlines))
+                }
+                pending[i].removeSubrange(...end)
+            }
+            // Untrusted stdout can have arbitrarily long, unterminated lines.
+            if bytes.isEmpty || pending[i].count > 4096 {
+                FileHandle.standardOutput.write(pending[i])
+                pending[i].removeAll()
+            }
+            if bytes.isEmpty { fds[i].fd = -1 }
+        }
+    }
+}
+
 // A miss is reported by the bootstrap before it runs any stored code. Other
 // boot failures must never trigger preparation or replace a staged trial.
 func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort: Bool,
                  prepareMissing: (() throws -> Void)?) throws {
     var prepare = prepareMissing
     while true {
-        let proc = Process(), serial = Pipe()
+        let proc = Process(), console = Pipe(), report = Pipe()
         proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
         proc.arguments = arguments
         var env = ProcessInfo.processInfo.environment
@@ -775,23 +807,31 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if standalone { env["GARDEN_PROFILE"] = home }
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
-        proc.standardOutput = serial
-        var selected = root == nil, started = binaries, ready = binaries, missing = false
-        var tail = ""
+        if !binaries {
+            proc.standardOutput = console
+            proc.standardError = report
+        }
+        var selected = root == nil, started = binaries, exited = false, succeeded = binaries, missing = false
+        var initCell: Substring?
         try proc.run()
-        while true {
-            let bytes = serial.fileHandleForReading.availableData
-            if bytes.isEmpty { break }
-            FileHandle.standardOutput.write(bytes)
-            if !ready {
-                let chunk = tail + String(decoding: bytes, as: UTF8.self)
-                if let root {
-                    missing = missing || chunk.contains("sv: boot: system=\(root): no slot holds that root")
-                    selected = selected || chunk.contains("sv: boot: the root \(root) in slot ")
+        if !binaries {
+            try bootOutput(console, report) { line in
+                if let root, line == "sv: boot: system=\(root): no slot holds that root" { missing = true }
+                if line.hasPrefix("sv: boot: the root ") {
+                    selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true
+                    started = false
+                    exited = false
+                    succeeded = false
+                    initCell = nil
                 }
-                started = started || (selected && chunk.contains("init: started G root"))
-                ready = started && chunk.contains("init: G root ready")
-                tail = String(chunk.suffix(128))
+                if selected && line.hasPrefix("sv: boot: G root code ") { started = true }
+                if started && initCell == nil && line.hasPrefix("sv: cell ") && line.hasSuffix(" is init: every root capability") {
+                    initCell = line.split(separator: " ")[2]
+                }
+                if let initCell, line.hasPrefix("sv: cell \(initCell): exit 0: exits=") { exited = true }
+                if exited && line.hasPrefix("sv: init of the root ") && line.hasSuffix(" ended: the run ends") {
+                    succeeded = true
+                }
             }
         }
         proc.waitUntilExit()
@@ -805,7 +845,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
             throw Failure("could not boot the selected root \(root)")
         }
         if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
-        if !ready { throw Failure("G root exited before readiness") }
+        if !succeeded { throw Failure("G root exited before readiness or ended unsuccessfully") }
         return
     }
 }

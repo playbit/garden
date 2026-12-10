@@ -28,7 +28,7 @@ def shared_hash(digest):
 
 
 def relay_until_close(listener, publisher, mode, connected=None):
-    """Relay until the requested frame boundary, optionally delaying two PACKs."""
+    """Relay source frames, optionally cutting the link or pacing a single object."""
     listener.settimeout(60)
     with listener.accept()[0] as dest, socket.socket(socket.AF_UNIX) as src, selectors.DefaultSelector() as poll:
         src.connect(str(publisher))
@@ -38,6 +38,7 @@ def relay_until_close(listener, publisher, mode, connected=None):
         poll.register(dest, selectors.EVENT_READ)
         buf = bytearray()
         packs = 0
+        delayed = 0
         while True:
             ready = poll.select(20)
             assert ready, "no source transfer"
@@ -52,10 +53,14 @@ def relay_until_close(listener, publisher, mode, connected=None):
                     end = buf.index(0xc0)
                     frame = buf[:end]
                     del buf[:end+1]
-                    kind = frame.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")[2:4]
+                    raw = frame.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")
+                    kind = raw[2:4]
                     if kind == bytes([2, 4]):
                         packs += 1
-                        if mode == "slow" and packs <= 2:
+                        # Two interior frames of the same definition wait over
+                        # 120s in total without finishing a verified object.
+                        if mode == "slow" and delayed < 2 and raw[12:] == b"x" * 4086:
+                            delayed += 1
                             time.sleep(61)
                         if mode == "partial" and packs == 2:
                             dest.sendall(frame[:16])
@@ -64,6 +69,7 @@ def relay_until_close(listener, publisher, mode, connected=None):
                         return
                     dest.sendall(frame + b"\xc0")
                     if kind == bytes([2, 5]):
+                        assert mode != "slow" or delayed == 2, "did not pace two interior PACKs"
                         return
 
 
@@ -154,7 +160,8 @@ def exercise(tmp, package):
         # Introduce definitions after the recipient has its own committed graph and boot slots.
         manage(a)
         (tree / ".base").unlink(missing_ok=True)
-        (tree / "edition.g").write_text('fn value -> str = "orchard 731"\nfn message -> str = value ()\n')
+        padding = "-- " + "x" * 16384 + "\n"
+        (tree / "edition.g").write_text('fn message -> str = value ()\n\n' + padding + 'fn value -> str = "orchard 731"\n')
         child.write_text(child.read_text().replace('write "G4 child: first edition\\n"',
                          'write "G4 child: "\n  write (edition.message ())\n  write "\\n"'))
         remote = import_tree(a)
@@ -263,9 +270,9 @@ def exercise(tmp, package):
 
         (tree / "platform.g").write_text(f'const SV str = "{supervisor}"\n')
         root.write_text(root.read_text().replace("  try send ready 1",
-                        '  if cpuTicks () > 0 then panic "unready"\n  try send ready 1'))
+                        '  write "init: G root ready\\n"\n  if cpuTicks () > 0 then panic "unready"\n  try send ready 1'))
         edition = tree / "edition.g"
-        edition.write_text(edition.read_text().replace("orchard 731", "late harvest"))
+        edition.write_text(edition.read_text().replace(padding, "").replace("orchard 731", "late harvest"))
         bad = import_tree(a)
         garden(a, "src", "publish", bad)
         with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as workers:

@@ -244,20 +244,6 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
     fail("cannot read \(url.path)")
 }
 
-// Put runner-owned words before the guest binary arguments. The build
-// marker is first, and the complete trusted line (including its NUL) must
-// fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
-let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
-let ordinaryLine: String
-if let dashes = args[3].range(of: " -- ") {
-    ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")
-} else {
-    ordinaryLine = args[3] + " " + guestOptions
-}
-let trustedLine = "buildport=1 " + ordinaryLine
-let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
-    && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
-let buildPort = allowBuild ? BuildPort.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
 // A foreground CLI boot owns this VM. Watch its parent before starting the
 // guest. If the CLI ended during setup, release the private SDK and profile.
 let bootParentWatch: DispatchSourceProcess? = {
@@ -270,6 +256,22 @@ let bootParentWatch: DispatchSourceProcess? = {
     watch.activate()
     return watch
 }()
+// Put runner-owned words before the guest binary arguments. The build
+// marker is first, and the complete trusted line (including its NUL) must
+// fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
+let reportBoot = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
+let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
+    + (reportBoot ? " bootreport=1" : "")
+let ordinaryLine: String
+if let dashes = args[3].range(of: " -- ") {
+    ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")
+} else {
+    ordinaryLine = args[3] + " " + guestOptions
+}
+let trustedLine = "buildport=1 " + ordinaryLine
+let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
+    && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
+let buildPort = allowBuild ? BuildPort.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
 let commandLine = buildPort == nil ? ordinaryLine : trustedLine
 let bootLoader = VZLinuxBootLoader(kernelURL: buildPort?.kernel ?? kernelURL)
 bootLoader.initialRamdiskURL = buildPort?.initrd ?? initrdURL
@@ -409,6 +411,12 @@ do {
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
         consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, sv's alone
+    }
+    if reportBoot {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-boot-report"
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: FileHandle.standardError)
+        consoleDevice.ports[11] = port
     }
     if let buildPort {
         let port = VZVirtioConsolePortConfiguration()
@@ -1370,8 +1378,7 @@ func didStart(_ result: Result<Void, Error>) {
 func armRunTimeout() {
     // The CLI owns a foreground system until the guest powers off or the
     // operator ends the CLI. A line of test binaries still has its deadline.
-    let foregroundSystem = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
-    let timedRun = agentPath == nil && !foregroundSystem
+    let timedRun = agentPath == nil && !reportBoot
     if !fullscreen && !timedRun { return }
     let queue = fullscreen ? DispatchQueue.main : DispatchQueue.global()
     queue.asyncAfter(deadline: .now() + timeoutSeconds) {

@@ -2985,6 +2985,12 @@ static void init_start(uint64_t argc, const char** envp) {
     }
     mount_share(envp);
     mount_dev();
+    const char* report = env_value(envp, "bootreport=");
+    if (report != NULL && !boot_again()) {
+        if (argc != 1 || report[0] != '1' || report[1] != 0)
+            sv_die("bootreport=1 requires a system boot");
+        port_boot_report();
+    }
     mount_proc();
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     /* The disk vzrun attaches, or the one store=<path> names on a host

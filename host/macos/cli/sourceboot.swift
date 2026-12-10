@@ -70,19 +70,20 @@ private func fetchSource(_ c: Connection, _ hash: String, peer: String?) throws 
     if reply == "installed locally" { return }
     guard reply == "fetching" else { throw Failure("unexpected source add response: \(reply)") }
     var deadline = portNow() + 120_000_000_000
-    var objects = 0
+    var elapsed: UInt64 = 0
     while true {
         let status = try request(SOURCE_STATUS)
         if status.hasPrefix("installed ") {
             say("garden: verified transfer: " + status)
             return
         }
-        let fields = status.split(separator: " ")
-        guard fields.count >= 3, fields[0] == "fetching", let verified = Int(fields[1]), fields[2] == "objects" else {
+        let fields = status.split(whereSeparator: \.isWhitespace)
+        guard fields.count >= 7, fields[0] == "fetching", fields[2] == "objects", fields[4] == "bytes",
+              let receivedAt = UInt64(fields[5]), fields[6] == "us" else {
             throw Failure("source fetch: " + status)
         }
-        if verified > objects {
-            objects = verified
+        if receivedAt > elapsed {
+            elapsed = receivedAt
             deadline = portNow() + 120_000_000_000
         }
         // A complete END may still be queued in the guest bridge at EOF.

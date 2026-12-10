@@ -30,9 +30,9 @@
  * a page, since sv's static data is memory no cell gets (sv/room.c). */
 #define PORT_VAULT_OUT_MAX 0x1000
 
-#define PORT_NODE_SIZE 14 /* "/dev/vport0p0" and its NUL */
+#define PORT_NODE_SIZE 15 /* "/dev/vport0p11" and its NUL */
 
-/* Opens port k, 0 to 9, of vzrun's console device: /dev/vport<n>p<k>,
+/* Opens port k, 0 to 9 or the boot report port 11, of vzrun's console device: /dev/vport<n>p<k>,
  * where n is the device's index among every virtio device of the guest,
  * so the first ten are tried. access is LINUX_O_RDONLY or LINUX_O_RDWR;
  * the descriptor is nonblocking. The descriptor, with the node's path in
@@ -40,6 +40,9 @@
  * and cannot be opened. For sv/input.c (port 0), sv/time.c (port 4)
  * and sv/gpu.c (port 5, the ring port) too, whose ports sv reads itself. */
 int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
+/* Send supervisor diagnostics to the host on a foreground system boot.
+ * Cell stdout stays on the ordinary console across execution of a slot. */
+void port_boot_report(void);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);
