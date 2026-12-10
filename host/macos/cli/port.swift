@@ -53,6 +53,7 @@ let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what th
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
+let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1, SYS_E_BUSY: Int64 = -7
 let CELL_CLIENT: UInt32 = 1

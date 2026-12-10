@@ -972,7 +972,9 @@ the executable code hash for the existing toolchain-specific build cache.
 Its authenticated metadata supplies the supervisor requirement. This slice
 accepts the supervisor in the local build manifest. Init follows the checked
 build edges, verifies each binary and program trailer, and commits the build identities
-to trial. Each later boot needs only the slot and the local byte cache.
+to trial. Staging also checks that the image's public asset catalog covers
+each program's blob manifest. Each later boot uses that catalog, the
+slot and the local byte cache.
 [Local boot recipe](running.md#boot-a-local-g-system)
 
 ```mermaid

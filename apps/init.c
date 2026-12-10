@@ -4761,6 +4761,23 @@ static int64_t stage_write(struct sys_boot_slot* h) {
     return r;
 }
 
+/* A source system has the image's public assets at boot, before any filesystem. */
+static int64_t stage_program_image(int64_t o, const uint8_t code[32]) {
+    struct sys_mem_info info;
+    const uint8_t*      image = cell_mem_map(objects[o].mem, &info);
+    uint64_t            size = objects[o].size;
+    struct sys_program  trailer;
+    if (!image)
+        return SYS_E_FULL;
+    if (size > info.size || size < sizeof trailer)
+        return INIT_E_BUILD;
+    memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, code, 32))
+        return INIT_E_BUILD;
+    struct cell_asset_manifest manifest;
+    return cell_assets(image, size, &manifest) && public_assets(&manifest) ? 0 : INIT_E_ASSETS;
+}
+
 /* Ask only the verified Source on init's private build endpoint. A PUSH
  * and a self-reported binary trailer cannot identify a source closure. */
 static int64_t stage_programs(struct sys_boot_slot* h) {
@@ -4797,13 +4814,9 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         if ((!i || memcmp(build.meta.supervisor, no_supervisor, 32))
             && memcmp(build.meta.supervisor, h->sv_hash, 32))
             return SYS_E_UNSUPPORTED;
-        struct sys_program trailer;
-        if (objects[o].size < sizeof trailer)
-            return INIT_E_BUILD;
-        object_trailer(o, &trailer);
-        if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
-            || memcmp(trailer.key.code, h->programs[i].code, 32))
-            return INIT_E_BUILD;
+        r = stage_program_image(o, h->programs[i].code);
+        if (r < 0)
+            return r;
         memcpy(h->programs[i].binary, build.meta.binary, 32);
         for (uint32_t j = 0; j < build.meta.count; j++) {
             const struct build_edge* edge = &build.edges[j];

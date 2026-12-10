@@ -332,6 +332,9 @@ func stageCommand(_ instance: Instance) throws {
             let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
                 if type == AGENT_ROOT { trial = try parseRoot(p) }
             }
+            if result == INIT_E_ASSETS {
+                throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
+            }
             guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
                 throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
             }

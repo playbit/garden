@@ -164,6 +164,14 @@ def exercise(tmp, name, packaged):
         assert f"good: root {first}, attempts 0" in slots
         assert f"trial: root {failed}, attempts 0" in slots
         assert "source stage failed" in garden("stage", "ff" * 32, ok=False)
+        child_text = child.read_text()
+        child.write_text('const PRIVATE str = blob "BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF"\n\n'
+                         + child_text.replace('  write "G4', '  write PRIVATE\n  write "G4'))
+        garden("src", "import", tree)
+        needs_blob = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
+        assert "public boot catalog" in garden("stage", needs_blob, ok=False)
+        assert garden("roots") == slots
+        child.write_text(child_text)
         (tree / "platform.g").write_text('const SV str = "' + "ee" * 32 + '"\n')
         garden("src", "import", tree)
         wrong_sv = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
