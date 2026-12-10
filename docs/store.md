@@ -422,8 +422,11 @@ records being deleted too.
    is corrupt. Then read that volume's four copies, keep those that
    verify, report those that do not but a copy that verifies at a
    smaller size, which the flush that grew the volume had not yet
-   replaced, and take the highest generation, A before B and the front
-   before the end among equals.
+   replaced, and take the highest generation, the fronts before the
+   ends and A before B among equals. The next flush writes the letter
+   that was not taken: after a cut between the two fronts of the flush
+   that grew the volume, that is the stale front, never the one that
+   names this volume.
 2. Read the free-space area from the superblock's entry down: each item
    from its current home at the front, or at the end when the front's
    bytes do not hash to the entry's, which is reported. The bitmap must
