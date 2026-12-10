@@ -3454,10 +3454,17 @@ static int super_copy(struct ostore* s, uint64_t at, const uint8_t* page, struct
     return -1;
 }
 
-/* The four copies: the newest that verifies, A before B and the front
- * before the end at one generation; a copy that does not is reported. */
+/* The four copies: the newest that verifies, the fronts before the ends
+ * and A before B at one generation; a copy that does not is reported.
+ * The current letter is the picked copy's. A growth's flush writes both
+ * end copies, then its letter's front, then the other's: cut between
+ * the fronts, the store's newest state is at one front and both ends,
+ * and the other front is the volume's before, which does not verify at
+ * this size. The letter is then that of the front that verifies, so the
+ * next flush writes the stale front, not the one front that names this
+ * volume. */
 static int64_t super_pick(struct ostore* s, struct super* out) {
-    uint64_t at[4] = { 0, s->pages - 2, 1, s->pages - 1 };
+    uint64_t at[4] = { 0, 1, s->pages - 2, s->pages - 1 };
     int      got = -1;
     for (uint32_t c = 0; c < 4; c++) {
         struct super t;
@@ -3473,7 +3480,7 @@ static int64_t super_pick(struct ostore* s, struct super* out) {
     if (got < 0) {
         return OSTORE_E_CORRUPT;
     }
-    s->letter = (uint32_t)got / 2;
+    s->letter = (uint32_t)got % 2;
     return 0;
 }
 

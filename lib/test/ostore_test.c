@@ -2310,6 +2310,64 @@ static void smaller(void) {
     op_reopen();
 }
 
+/* A cut between the two front copies of a growth's flush, then a cut of
+ * the next flush with its front written torn and its end not at all, for
+ * each letter the growth's flush may write first: the store opens at the
+ * grown volume and the growth's generation each time. The flush after the
+ * first cut is to write the front that names the volume before, never
+ * the one front that names this one. */
+static void growth_cut_twice(void) {
+    for (uint32_t first = 0; first < 2; first++) {
+        fresh_on(115 + first, 2 * SMALL_PAGES, SMALL_PAGES);
+        phase = "growth cut twice";
+        uint64_t id[2] = { 115, 1 };
+        for (uint32_t n = 0; n < 3 && 1 - st.letter != first; n++) {
+            id[1]++;
+            check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record before the growth");
+            check(ostore_flush_begin(&st) > 0, "a flush before the growth");
+            ostore_flush_write(&st);
+            (void)ostore_flush_end(&st);
+        }
+        check(1 - st.letter == first, "the letter the growth's flush writes first");
+        op_expand();
+        journal_reset();
+        uint64_t g = ostore_flush_begin(&st);
+        ostore_flush_write(&st);
+        check(j_n > 0 && j_page[j_n - 1] == 1 - first, "a growth's flush ends at the second front");
+        memcpy(dmain.mem + (1 - first) * PAGE, j_old + (uint64_t)(j_n - 1) * PAGE, PAGE);
+        journal_reset();
+        reports_allowed = 0;
+        check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens cut between its fronts");
+        check(
+            st.pages == 2 * SMALL_PAGES && st.flushed == g && st.letter == first,
+            "the grown volume, its letter the front's that verifies");
+        id[1]++;
+        check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record after the growth");
+        uint64_t g2 = ostore_flush_begin(&st);
+        ostore_flush_write(&st);
+        check(
+            g2 > g && j_n >= 2 && j_page[j_n - 2] == 1 - first
+                && j_page[j_n - 1] == st.pages - 1 - first,
+            "the next flush writes the stale front, then its end");
+        memset(dmain.mem + (1 - first) * PAGE, 0xa5, PAGE / 2); /* torn */
+        memcpy(dmain.mem + (st.pages - 1 - first) * PAGE, j_old + (uint64_t)(j_n - 1) * PAGE, PAGE);
+        journal_reset();
+        reports_allowed = 1;
+        check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens with a torn front");
+        check(
+            st.pages == 2 * SMALL_PAGES && st.flushed == g,
+            "the grown volume at the growth's generation");
+        reports_allowed = 0;
+        id[1]++;
+        check(ostore_create(&st, id, BLOCK, 0, 0) > 0, "a record after the torn front");
+        check(ostore_flush_begin(&st) > g, "a flush after the torn front");
+        ostore_flush_write(&st);
+        (void)ostore_flush_end(&st);
+        check(
+            ostore_verify(&st, reach, 1) == 0, "the torn front written again, the store verifies");
+    }
+}
+
 /* A 200 GiB device, of which the host gives the pages written, with a
  * volume of 128 GiB, the largest it holds: formatted, an object written
  * at three blocks, flushed, opened again and read back. A node's second
@@ -4329,6 +4387,7 @@ int main(int argc, char** argv) {
     run_seed(SEEDS + 1, BIG_PAGES, BIG_PAGES, 40);
     large_geometry();
     smaller();
+    growth_cut_twice();
     fill();
     room();
     records();
