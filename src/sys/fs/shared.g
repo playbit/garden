@@ -116,11 +116,19 @@ fn putobject pin ref blobs.Pin, provider ref Provider, account arr 16 byte, epoc
 -- The blob id fetched from the provider, or, with put at least zero, the
 -- put under way sealed: the blob its put bytes make.
 fn obtain provider ref Provider, id std.fs.Digest, put int -> blobs.Result = {
-  if let port = provider.out then {
-    provider.out = Some (clone port)
-    return transfer.fetchpublic (Some port) id put
+  var base = buffer 1024 byte
+  var selected = Provider { }
+  if put < 0 then {
+    let ready = cache.restore ()
+    if ready != blobs.Ok then return blobs.Result { status = ready }
+    let i = cache.find id
+    if i >= 0 then base = cache.origins[i].base
+    if let port = provider.out then {
+      provider.out = Some (clone port)
+      selected.out = Some port
+    }
   }
-  transfer.fetchpublic None id put
+  transfer.fetchpublic selected.out id base put
 }
 
 -- The key of the record that marks the blob id as a public one this
@@ -132,30 +140,35 @@ fn receiptof id std.fs.Digest -> std.fs.Digest = {
   sha256 key
 }
 
-fn receipted receipt std.fs.Digest -> std.fs.Status = {
+-- Older stores used a public mark and a canonical body. Preserve store
+-- failures from either lookup so the caller can retry a capacity refusal.
+fn legacy id std.fs.Digest -> blobs.Result = {
   var value = arr 8 byte
-  let found = recordread receipt 0 value
-  if found == -66 then return std.fs.Missing
-  if found < 0 then return status (blobs.failure found)
-  if found == 8 && blobs.same value "GRDNSHR1" then std.fs.Ok else std.fs.Damaged
+  let n = recordread (receiptof id) 0 value
+  if n < 0 then return blobs.Result { status = blobs.failure n }
+  if n != 8 || !blobs.same value "GRDNSHR1" then return blobs.Result { status = blobs.Integrity }
+  blobs.descriptor id id
 }
 
 -- The descriptor of a blob the store has, which must be a public blob's:
 -- both its times zero. No byte of the body is read.
-fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo = {
+fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo, bool = {
   use std.fs
-  let checked = blobs.descriptor id id
-  if checked.status != blobs.Ok then return status checked.status, fs.FileInfo { }
+  var checked = blobs.descriptor (blobs.cachekey id) id
+  let cached = checked.status == blobs.Ok
+  if checked.status == blobs.Unavailable then {
+    checked = legacy id
+    if checked.status == blobs.Unavailable then return fs.Missing, fs.FileInfo { }, false
+  }
+  if checked.status != blobs.Ok then return status checked.status, fs.FileInfo { }, false
   let descriptor = checked.pin.descriptor
-  var public = blobs.same descriptor[0..8] "GRDNBLB1" && load int descriptor 8 >= 0
-  for i in 16..32 { if descriptor[i] != 0 then public = false }
-  if !public then return fs.Damaged, fs.FileInfo { }
-  fs.Ok, fs.FileInfo { blob = id, descriptor = descriptor }
+  if load int descriptor 16 != 0 || load int descriptor 24 != 0 then return fs.Damaged, fs.FileInfo { }, false
+  fs.Ok, fs.FileInfo { blob = id, descriptor = descriptor }, cached
 }
 
 -- SHARE_MAP and SHARE_GRANT read a public blob this instance has, by its
--- Blob ID in q.data, and wait for no transfer: the receipt says the body
--- was checked when it was kept, and the store checks each block a cell
+-- Blob ID in q.data, and wait for no transfer: the cache record exists only after the body
+-- was checked and sealed, and the store checks each block a cell
 -- reads. SHARE_MAP answers the blob's descriptor and a copy of the q.count
 -- bytes at q.offset, at most a WINDOW, or the descriptor alone for a count
 -- of zero. SHARE_GRANT answers with the Space the blob's record is in, as
@@ -164,13 +177,11 @@ fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo = {
 fn read q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   let id = try decode fs.Digest q.data[0..32]
-  let kept = receipted (receiptof id)
-  if kept != fs.Ok then return fs.Reply { status = kept }
-  let found, info = described id
+  let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_GRANT then return mapbody info
+  if q.op == fs.SHARE_GRANT then return mapbody info (if cached then blobs.cachekey id else id)
   if q.count == 0 then return fs.Reply { info = info }
-  mapbytes info q.offset q.count
+  mapbytes info q.offset q.count cached
 }
 
 -- The put under way ends with nothing kept, and the draft is free again.
@@ -227,8 +238,8 @@ fn piece q ref Operation -> std.fs.Reply = {
 -- the one q.tag names and have q.count bytes. The draft is hashed in steps that yield, as a fetched one
 -- is, and its record named by the Blob ID that makes, which the reply
 -- carries. SHARE_FETCH gets the blob q.digest names from the provider when
--- this instance lacks it, and SHARE_EXPORT uploads one it has. The receipt
--- marks a blob as public.
+-- this instance lacks it, and SHARE_EXPORT uploads one it has. The retained origin is recorded after a
+-- complete verified GET. A RETAINED reply identifies the uploaded blob alone.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
@@ -241,7 +252,8 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     transfer.putting = transfer.Putting { }
     sealing = q.count
   } else {
-    kept = receipted (receiptof id)
+    let local, _, _ = described id
+    kept = local
     if kept != fs.Ok && !(kept == fs.Missing && q.op == fs.SHARE_FETCH) then return fs.Reply { status = kept }
     if kept == fs.Missing then print "fs: public blob cache miss " (hex id) "\n"
   }
@@ -250,20 +262,22 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     if got.status == blobs.Busy then return fs.Reply { status = fs.Busy }
     if got.status != blobs.Ok then return fs.Reply { status = status got.status }
     id = got.pin.id
-    if sealing >= 0 then kept = receipted (receiptof id)
-    if kept != fs.Ok && kept != fs.Missing then return fs.Reply { status = kept }
   }
-  let found, info = described id
+  let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
   if q.op == fs.SHARE_EXPORT || q.op == fs.SHARE_EXPORT_RANGE then {
-    var pin = blobs.Pin { id, info.descriptor }
-    if q.op == fs.SHARE_EXPORT_RANGE then return ranges.publish pin provider
+    var pin = blobs.Pin { id, info.descriptor, cached }
+    cache.upload = Some id
+    if q.op == fs.SHARE_EXPORT_RANGE then {
+      let result = ranges.publish pin provider
+      cache.upload = None
+      return result
+    }
     let sent = put pin provider (arr 16 byte)
+    cache.upload = None
     if sent != blobs.Ok then return fs.Reply { status = status sent }
   }
   if kept == fs.Missing then {
-    let marked = assets.marker (receiptof id) "GRDNSHR1"
-    if marked != fs.Ok then return fs.Reply { status = marked }
     print "fs: verified public blob " (load int info.descriptor 8) " bytes " (hex id) "\n"
   }
   fs.Reply { info = info }

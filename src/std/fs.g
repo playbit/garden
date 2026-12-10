@@ -34,6 +34,7 @@ const SHARE_MAP int = 37
 const SHARE_PUT int = 38
 const SHARE_GRANT int = 39
 const SHARE_WRITE int = 40
+const SHARE_HOLDS int = 41
 const SHARE_RANGE int = 42
 const SHARE_EXPORT_RANGE int = 43
 const PATH_MAX int = 4096

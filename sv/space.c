@@ -1914,7 +1914,7 @@ struct commit {
 };
 
 static int64_t commit_handles(
-    struct cell* c, struct commit* tx, uint64_t ipa, uint32_t count, int deleting) {
+    struct cell* c, struct commit* tx, uint64_t ipa, uint32_t count, int deleting, bool unheld) {
     if (count && !cell_in_ram(c, ipa, count * sizeof(int64_t)))
         return SYS_E_BOUNDS;
     for (uint32_t i = 0; i < count; i++) {
@@ -1939,6 +1939,8 @@ static int64_t commit_handles(
         if (flags & SYS_SPACE_DELETING)
             return SYS_E_INVALID;
         if (deleting) {
+            if (unheld && object_at(cap->object)->holds != 1)
+                return SYS_E_BUSY;
             if (!(flags & SYS_SPACE_DELETABLE)) {
                 const struct object* o = object_at(cap->object);
                 if (c != sv_init_cell || !o->retiring_root || cap->rights != SYS_RIGHT_WRITE)
@@ -2512,10 +2514,10 @@ static int needs_birth(uint32_t space) {
 
 static int64_t commit_check(struct cell* c, const struct sys_slot* s, struct commit* tx) {
     memset(tx, 0, sizeof *tx);
-    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, 0);
+    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, 0, false);
     if (r < 0)
         return r;
-    r = commit_handles(c, tx, s->c, (uint32_t)s->d, 1);
+    r = commit_handles(c, tx, s->c, (uint32_t)s->d, 1, (s->flags & SYS_COMMIT_UNHELD) != 0);
     if (r < 0)
         return r;
     if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
@@ -2569,7 +2571,8 @@ static void commit_metadata(struct cell* c, const struct commit* tx) {
 
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->e | s->f) || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) || s->b > SYS_TX_SPACES_MAX
+    if ((s->e | s->f) || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD))
+        || ((s->flags & SYS_COMMIT_UNHELD) && !s->d) || s->b > SYS_TX_SPACES_MAX
         || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
         return SYS_E_INVALID;
     struct commit         tx;

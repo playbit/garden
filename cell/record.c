@@ -353,6 +353,31 @@ static int64_t read_bytes(
     return reader.entry.size;
 }
 
+/* The index is an address, not a presence bit. A retired child no longer
+ * opens, including after a crash. record_index replaces its stale address
+ * on the next seal. A delete alone can use the store's deletion reserve. */
+int64_t cell_record_drop(const uint8_t* key, int64_t size) {
+    if (size != 32)
+        return SYS_E_INVALID;
+    if (reader.root.handle && !memcmp(reader.key, key, 32)) {
+        record_close(&reader.extent.window);
+        record_close(&reader.extent.ids);
+        record_close(&reader.root);
+        reader.manifest = NULL;
+    }
+    struct record_entry entry;
+    int64_t             r = lookup_record(key, &entry);
+    if (r < 0)
+        return r;
+    int64_t h = cell_space_open(record_owner(), entry.id);
+    if (h < 0)
+        return h == SYS_E_INVALID ? KV_E_NOTFOUND : h;
+    r = cell_commit_delete(NULL, 0, &h, 1, SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD);
+    if (r < 0)
+        cell_assert(cell_space_close(h) == 0);
+    return r;
+}
+
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size) {
     if (key_size != 32)
         return SYS_E_INVALID;

@@ -525,6 +525,8 @@
  * revisions are on the drive. Without it, after the writes; the flush
  * follows (docs/m2.md 3). */
 #define SYS_COMMIT_SYNC 0x1
+/* Retire only Spaces held solely by the submitted handle. */
+#define SYS_COMMIT_UNHELD 0x2
 
 /* ---- Data stacks and the page pool ----------------------------------- */
 
@@ -802,7 +804,8 @@
 
 /* COMMIT: a/b are the IPA/count of WRITE handles to publish (at most
  * SYS_TX_SPACES_MAX), c/d those to retire (at most SYS_TX_DELETES_MAX).
- * At least one list is nonempty. Only SYS_COMMIT_SYNC is a flag.
+ * At least one list is nonempty. SYNC waits for durability. UNHELD requires a retirement and
+ * returns SYS_E_BUSY if another capability names any Space to retire.
  * Each retirement names a distinct space outside the publish list with
  * SYS_SPACE_DELETABLE, or init's exclusive SYS_SPACE_OPEN_RETIRE grant.
  * Success consumes those handles. Other handles keep their

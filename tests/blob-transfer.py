@@ -216,6 +216,20 @@ def provider(stage, bind, port, publication, ssh):
                 proc.wait(timeout=20)
 
 
+def capacity(disk):
+    report = subprocess.check_output([BUILD / "storeverify", disk], text=True)
+    return int(re.search(r"(\d+) pages free", report)[1])
+
+
+def cache_fixture(seed):
+    n = (2 << 20) + 17
+    block = bytes(1 + (seed + i) % 251 for i in range(251))
+    data = (block * (n // 251 + 1))[:n]
+    digest = hashlib.sha256(data).digest()
+    descriptor = b"GRDNBLB1" + struct.pack("<Qqq", n, 0, 0) + digest
+    return hashlib.sha256(descriptor).digest(), digest
+
+
 def range_acceptance(private, host, publication, garden):
     export, fetch, local_map, grant, read, export_range = 35, 36, 37, 39, 42, 43
     chunk = 2 << 20
@@ -395,7 +409,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
     anchor = private / ("tls.pub" if args.pq_server else "tls.crt")
 
     @contextmanager
-    def garden(actor, port, enroll=False, replace_account=False):
+    def garden(actor, port, enroll=False, replace_account=False, read_base=None):
         disk = private / (actor + ".img")
         if not disk.exists():
             with disk.open("xb") as f:
@@ -409,11 +423,11 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
         words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
-                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blobworker.g.bin "
+                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blobworker.g.bin prog1=/tests/blobcache.g.bin "
                  "-- /apps/gateway.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blobtransfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
         if args.ranges:
-            words = words.replace(" -- ", " prog1=/tests/rangeworker.g.bin -- ")
+            words = words.replace(" -- ", " prog2=/tests/rangeworker.g.bin -- ")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
             for attempt in range(12):
@@ -434,8 +448,10 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                     anchor, private / (actor + ".unlock")]
             def account_args(account):
                 return [(private / (account + ".id")).read_text(), private / (account + ".seed"), account + "@example.invalid"]
-            env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
-            if args.read_ca:
+            env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"] if read_base is None else read_base}
+            if not env["GARDEN_BLOB_READ_BASE"]:
+                env.pop("GARDEN_BLOB_CA", None)
+            elif args.read_ca:
                 env["GARDEN_BLOB_CA"] = str(args.read_ca)
             subprocess.run(provision + (account_args("alice") if enroll else []), check=True, timeout=25, env=env)
             wait_for("quicprovider.g.bin", log, vm)
@@ -456,12 +472,26 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 peak = subprocess.check_output([private / "vm-footprint", pid], text=True).strip()
                 print(f"{actor} VM peak physical footprint {peak} bytes", flush=True)
 
+    public_cache = not size and "GARDEN_TEST_PUBLIC_DIR" in publication
+    selected, selected_payload = cache_fixture(0)
     if args.ranges:
         return range_acceptance(private, host, publication, garden)
 
+    # RETAINED identifies the uploaded blob even on an upload-only profile
+    # and when the guest still has an obsolete read path.
+    if public_cache:
+        with provider(stage, bind, port, publication, ssh) as (bound, _):
+            for base in ("", publication["GARDEN_TEST_READ_BASE"] + "/obsolete"):
+                with garden("alice", bound, enroll=True, read_base=base) as (command, wait):
+                    command(14, bytes(32))
+                    wait("cache: exported " + selected.hex())
+        print("upload-only and obsolete-base exports kept their local copies", flush=True)
     private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
+            if public_cache:
+                command(14, bytes(32))
+                wait("cache: exported " + selected.hex())
             other_account = bytes.fromhex((private / "bob.id").read_text())
             command(4, other_account + bytes(16))
             wait("other account put denied")
@@ -563,6 +593,29 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         wait("signed-out reader verified original bytes")
         if size:
             wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
+    if public_cache:
+        with garden("reader", port) as (command, wait):
+            command(15, selected)
+            wait("cache: fetched verified " + selected.hex())
+            command(18, selected)
+            wait("cache: prepared shared payload and local put")
+        before = capacity(private / "reader.img")
+        with garden("reader", port) as (command, wait):
+            command(16, selected)
+            wait("cache: dropped selected ID")
+        after = capacity(private / "reader.img")
+        assert after > before, (before, after)
+        print(f"selected eviction freed {after - before} pages ({(after - before) * 4096} bytes)")
+        path = Path(publication["GARDEN_TEST_PUBLIC_DIR"]) / blob_key(selected_payload)
+        intact = path.read_bytes()
+        with garden("reader", port) as (command, wait):
+            path.write_bytes(intact[:65536])
+            command(17, selected)
+            wait("cache: interrupted fetch left a local miss")
+            path.write_bytes(intact)
+            command(15, selected)
+            wait("cache: fetched verified " + selected.hex())
+        capacity(private / "reader.img")
     if private_id is not None:
         with garden("reader", port) as (command, wait):
             command(13, private_id)

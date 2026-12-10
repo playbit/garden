@@ -791,7 +791,7 @@ fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref S
   var result = epocharchive.checkreceipt saved
   if result == fs.Ok && saved.op == 0 && files[i].fields & archive.BODY != 0 then {
     var preparation = blobs.Preparation { retained = retained }
-    if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor }
+    if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor, false }
     result = sealstage i (ref saved.info) saved.sync (load int saved.info.descriptor 24) preparation
     if result == fs.Ok then result = status (privateblob.install i staged saved.sync)
     if result == fs.Ok then files[i].cipherdraft = false

@@ -468,8 +468,7 @@ iterator handle uses the body selected at its generation. A verified copy suppor
 subsequent offline opens. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
-The current local store keeps every sealed blob. A store that reclaims
-space must keep blobs needed by a live entry, a dormant alias body, a
+The filesystem keeps blobs needed by a live entry, a dormant alias body, a
 pinned reader or mapping, a blob constant of an installed program, an outstanding upload,
 or a retained edit needed for merge or recovery. Deletion removes
 a namespace reference.
@@ -622,9 +621,8 @@ alone for a count of zero, for its installation checks. Neither waits
 for a transfer, and neither hashes the body.
 
 The addresses stay the body's until the cell ends, and the runtime holds
-the body's capability for that long. The store keeps every sealed blob
-today. A Space it retires keeps the mappings of its open handles until
-they close. A mapped read ends the cell where a block fails its hash or
+the body's capability for that long. Cache retirement atomically checks for other capabilities to the Space,
+including queued grants and installed mapping tables. A mapped read ends the cell where a block fails its hash or
 the pool has no unit to load it into, and where sv will not open or map
 the extent it touches: the cell has no object or no window left for it
 with fewer than two extents open, or the Space is not an extent of
@@ -664,8 +662,10 @@ caller that needs them.
 
 The AP stages authenticated uploads on private disk or streams
 multipart parts to a private bucket. It publishes the verified payload and then its
-descriptor. Its receipt confirms that both are readable at the configured read
-base. The filesystem records the receipt after a successful export. If an
+descriptor. Its RETAINED reply confirms the Blob ID at the AP's publication base.
+A successful export works with an upload-only profile. The guest records
+an origin for eviction only after a complete HTTP/3 fetch verifies the
+descriptor and payload at its own configured read base. If an
 export is interrupted, the caller must request it again after restart. The
 provider reports how many bytes it retained so the upload can continue.
 The reboot fixture persists a pending job and retries it on unlock.
@@ -881,8 +881,23 @@ blob before issuing a durable receipt, and takes the receipt's word for
 one it already keeps. Source then commits the installed flag. Interruption may leave verified bytes
 in the filesystem cache. Existing installations keep their roots, and a
 retry reuses verified records. Dropping a program releases its Source roots.
-The retained record store currently keeps sealed records. Live mappings
-independently retain their backing.
+Source sends the filesystem the union of installed and published assets
+on attachment and after pin changes. It adds an install's provisional
+holds before verifying or fetching. Only the next complete inventory can
+release them, after the source store has settled. A fresh filesystem
+defers eviction until it receives this inventory. Local verification
+alone supplies no read origin.
+
+```mermaid
+flowchart LR
+  P[Local put] --> C[Verified public cache record]
+  C -->|Authenticated PUT| U[Provider acknowledges Blob ID]
+  F[HTTP/3 fetch] -->|Verify descriptor and payload at the same base| R[Durable read origin and Blob ID]
+  R -->|Last local hold released| E[Retire cache Space and its extent tree]
+  E -->|Local grant| M[Missing]
+  E -->|SHARE_FETCH at verified origin| V[Verify descriptor and full payload]
+  V --> C
+```
 [Source pack v2](source-pack.md) · [Sharing by hash](sharing.md)
 
 ## 3. Names and client operations
