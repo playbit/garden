@@ -108,8 +108,9 @@ To boot a root with another supervisor in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the compiler device in both a checkout and an installed Garden.
 
-`garden run` names the cell `<program>@<ref>`. Both this label and the guest
-path used by `garden load` must fit in 231 bytes. A program with a longer
+`garden run` names the cell `<program>@<ref>`. This label must fit in 190
+bytes, so that the inspector's record, which holds 191 bytes of a name,
+shows it whole; the guest path used by `garden load` must fit in 231 bytes. A program with a longer
 name can run by its installed source hash, or with an explicit label using
 `garden push` and `garden start <binary-hash> <label>`.
 

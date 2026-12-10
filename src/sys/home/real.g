@@ -353,7 +353,7 @@ fn rootrole whole str -> bool = data.same whole "compositor" || data.same whole 
 -- ref or the session it was built at, which the sidebar shows beside it.
 -- A name that fills the record's field (std.gateway.Cell) may be cut, and
 -- is read as a label alone: a run's is shorter (garden run refuses one
--- that is not).
+-- of 191 bytes or more).
 fn runlabel row ref data.Cell, whole str = {
   if whole.len >= 191 then return
   var mark = -1

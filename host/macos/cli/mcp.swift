@@ -746,9 +746,10 @@ func repoSDK() throws -> String {
 func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
     let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
     // The label names the program and the ref to whoever reads the cells (Home's run rows), so it
-    // must be whole in the inspector's record, which shows less of a name than a start takes.
-    guard label.utf8.count < INSPECT_NAME_MAX else {
-        throw Failure("the program and ref exceed the \(INSPECT_NAME_MAX - 1)-byte run label limit, what the inspector shows of a cell's name. Run its installed source hash or use garden start with a shorter label.")
+    // must be shorter than the inspector's record holds: a name that fills the field may be cut,
+    // and is read as a label alone (sys.home.real.runlabel).
+    guard label.utf8.count < INSPECT_NAME_MAX - 1 else {
+        throw Failure("the program and ref exceed the \(INSPECT_NAME_MAX - 2)-byte run label limit, less than what the inspector shows of a cell's name. Run its installed source hash or use garden start with a shorter label.")
     }
     let b = try buildAt(c, app: program, at: at)
     guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
