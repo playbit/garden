@@ -206,33 +206,43 @@
 
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
-/* The slots a cell's table grows to, and the objects in all of sv. A
+/* The slots a cell's table grows to, and the indices sv's objects have. A
  * table starts with a step of slots and grows a step at a time as its
  * cell takes capabilities, each step charged to its slot's share of RAM
  * (sv/cap.h, CAP_STEP), and gives them back at the cell's end: 65,536,
  * every index a handle has (SYS_HANDLE), so 65,535 capabilities at once,
  * slot 0 being none, where the share has room; a network server holds a
- * handle a connection. The object table is allocated at startup. A slot is
+ * handle a connection. A slot is
  * retired by CAP_DROP and filled again under another generation
  * (SYS_HANDLE); an object lives while a capability names it, in a table or
  * in a queued message, and its entry is the next object's after that.
- * 1024 objects: spaces are few even when blocks are many (docs/m2.md 5),
- * and a slot's share below is an eighth of the table. */
-#define SYS_CAP_SLOTS   65536
-#define SYS_OBJECTS_MAX 1024
-/* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
+ *
+ * How many objects there are at once is no constant: sv's table of them
+ * grows a step at a time as objects are made, the machine's memory asked
+ * at each step and at a Channel for its two queues, and an op that would
+ * make an object the machine has no memory for is SYS_E_FULL (sv/cap.c,
+ * "The objects"). An object's index is below SYS_OBJECT_INDEX_LIMIT, which
+ * bounds the address space sv reserves for the table and the queues.
+ * 1,048,576: an entry is 168 bytes and a Channel's two queues 136 KiB of
+ * the host's memory, so the index space is more Channels than a host this
+ * runs on holds, and the reserve, 128 KiB an index for a queue, is
+ * 128 GiB of sv's addresses that no page backs until a Channel is made
+ * there. */
+#define SYS_CAP_SLOTS          65536
+#define SYS_OBJECT_INDEX_LIMIT 1048576
+/* A slot's share of the objects: those its cells' ops made (MEM_CREATE
  * one, CHANNEL_CREATE two, CELL_FORK one and a named spawn's table one) that
  * are not freed yet, and the Space capabilities its cells hold, below; an
- * op that would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one
- * share do not take the table from the others. Init makes Channels for the cells it wires, each two
+ * op that would pass it is SYS_E_FULL. 128, a count: an object's entry and a Channel's queues are
+ * sv's memory, charged to no slot's share of memory, and the count is what bounds them for a slot,
+ * 8.5 MiB of queues at the most. Init makes Channels for the cells it wires, each two
  * objects of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it
  * passes on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
  * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
  * every cell spawned under it have one share between them, and a program gains nothing by spawning
- * into the slots that are free. A quota and no reservation: the table can still be full when eight
- * slots are at theirs. What sv makes for itself (a cell's binary, its heap's and its binary's
- * store's Space objects, the ports) is charged to no slot; a named spawn's table is the spawner's
- * to have, one a word.
+ * into the slots that are free. A quota and no reservation. What sv makes for itself (a cell's
+ * binary, its heap's and its binary's store's Space objects, the ports) is charged to no slot; a
+ * named spawn's table is the spawner's to have, one a word.
  * A Space's object is sv's, and what pays for it follows the capabilities to it, not the cell
  * that first opened it, so that a cell that hands spaces out to be mapped (sys.fs,
  * docs/file_system.md) is not charged for what its clients hold. Each capability to a space that
@@ -246,7 +256,7 @@
  * and PROGRAM_PUBLISH; sv lends the room while the binder writes it, for one table's. A cell
  * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
  * capability released (struct sys_event). */
-#define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
+#define SYS_OBJECTS_SHARE 128
 
 /* A handle names a slot of the cell's table: the index in bits 0..15, the
  * slot's generation in bits 16..62, bit 63 zero so that a handle is a
@@ -2016,8 +2026,8 @@ _Static_assert(
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(
-    SYS_OBJECTS_SHARE >= 2 && SYS_OBJECTS_SHARE <= SYS_OBJECTS_MAX,
-    "a slot's share of the table holds a Channel and is no more than the table");
+    SYS_OBJECTS_SHARE >= 2 && SYS_OBJECTS_SHARE <= SYS_OBJECT_INDEX_LIMIT,
+    "a slot's share of the objects holds a Channel and is no more than every index");
 _Static_assert(
     SYS_MEMORY_SIZE_MAX % SYS_BLOCK_SIZE == 0 && SYS_MEMORY_SIZE_MAX <= SYS_WINDOW_SIZE,
     "the largest object is whole blocks, and no more than a cell can map");

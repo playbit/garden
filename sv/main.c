@@ -629,6 +629,9 @@ static void give_init(
     }
     uint32_t objects =
         (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
+    _Static_assert(
+        13 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
+        "objects_room answers for init's objects at once");
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
@@ -2007,7 +2010,7 @@ int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
         return SYS_E_INVALID;
     if (object_queue(init_endpoint)->count >= SYS_CHANNEL_DEPTH - 1)
         return SYS_E_BUSY;
-    if (objects_room(cell_share(c)) < 2 || cell_cap_reserve(c, 1) < 0)
+    if (cell_cap_reserve(c, 1) < 0 || !channels_room(cell_share(c)))
         return SYS_E_FULL;
     uint32_t rx, tx;
     object_create_channel(1, c->charged, cell_share(c), &rx, &tx);
@@ -2633,7 +2636,7 @@ static void boot_bare(
     if (sv_cell_count < 2 || sv_cell(0)->state == CELL_FREE || sv_cell(1)->state == CELL_FREE) {
         return;
     }
-    if (objects_room(NULL) < 2) {
+    if (!channels_room(NULL)) {
         sv_die("no room for the boot channel");
     }
     uint32_t e0;
@@ -2933,7 +2936,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_die(
             "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
-    if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
+    if (vm_init() < 0 || objects_init() < 0 || mailbox_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     if (chunk_make(0) < 0) { /* the line's slots, and the next 56 or more */

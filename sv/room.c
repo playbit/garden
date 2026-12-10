@@ -345,10 +345,14 @@ static void say_kib(uint64_t bytes) {
 
 void room_report(void) {
     static const char* const what[ROOM_USES] = {
-        [ROOM_CELL] = "a cell's start",           [ROOM_MEMORY] = "a Memory object",
-        [ROOM_UNIT] = "a unit of the block pool", [ROOM_RAM] = "a unit of a cell's RAM",
-        [ROOM_STACK] = "a data stack's mapping",  [ROOM_TABLE] = "a step of a capability table",
+        [ROOM_CELL] = "a cell's start",
+        [ROOM_MEMORY] = "a Memory object",
+        [ROOM_UNIT] = "a unit of the block pool",
+        [ROOM_RAM] = "a unit of a cell's RAM",
+        [ROOM_STACK] = "a data stack's mapping",
+        [ROOM_TABLE] = "a step of a capability table",
         [ROOM_STORE] = "store record metadata",
+        [ROOM_OBJECTS] = "a step of the object table or a Channel's queues",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {
