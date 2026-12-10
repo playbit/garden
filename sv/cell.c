@@ -1150,7 +1150,7 @@ static uint64_t share_limit(const struct share* share) {
 /* For the report: the most slots one table made, and the steps refused. */
 static struct {
     uint32_t top;
-    uint64_t share; /* steps past their slot's share */
+    uint64_t share; /* steps past their slot's share, or a share it hangs from */
     uint64_t room;  /* steps the machine had no room for */
     uint64_t index; /* reserves of a table at every index there is */
 } cap_tables;
@@ -1179,7 +1179,7 @@ int64_t cell_cap_grow(struct cell* c, uint32_t n) {
     if (cap_table_grow(t) < 0) {
         sv_die("bug: a table below every index did not grow");
     }
-    share->cap_bytes += CAP_STEP_BYTES;
+    share_add(share, SHARE_CAP_BYTES, CAP_STEP_BYTES);
     if (t->top > cap_tables.top) {
         cap_tables.top = t->top;
     }
@@ -1954,7 +1954,7 @@ static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     uint32_t limit =
         a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
     uint64_t bytes;
-    return cell_ram_start_room(blocks, NULL, limit, sv_root_charge(d), &bytes);
+    return cell_ram_start_room(blocks, NULL, NULL, limit, sv_root_charge(d), &bytes);
 }
 
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of
@@ -2616,8 +2616,8 @@ static void cell_drain(struct cell* c) {
  * first touch is refused to the cell (ram_refuse). Its end gives them back. */
 
 static struct {
-    uint64_t starts; /* starts whose blocks would pass their slot's share */
-    uint64_t share;  /* first touches past their slot's share */
+    uint64_t starts; /* starts whose blocks would pass their slot's share or one up its chain */
+    uint64_t share;  /* first touches past their slot's share, or a share it hangs from */
     uint64_t room;   /* first touches the machine had no room for */
     uint64_t host;   /* first touches whose mapping the host refused */
     uint64_t guard;  /* touches of the guard below a native stack */
@@ -2733,9 +2733,12 @@ uint32_t cell_ram_limit(const struct share* share) {
     return share->limit;
 }
 
+static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t bytes);
+
 int64_t cell_ram_start_room(
     uint32_t            blocks,
     const struct share* share,
+    const struct share* above,
     uint32_t            limit,
     uint64_t            startup_charge,
     uint64_t*           bytes) {
@@ -2747,7 +2750,8 @@ int64_t cell_ram_start_room(
      * overflow: the caller's charges are objects' and a blob table's. */
     startup_charge += SV_CELL_RAM;
     if (want > most || startup_charge > most - want
-        || (share != NULL && !cell_share_fits(share, most, want + startup_charge)))
+        || (share != NULL && !share_own_fits(share, most, want + startup_charge))
+        || !share_chain_fits(above, want + startup_charge))
     {
         ram_refusals.starts++;
         return SYS_E_FULL;
@@ -2766,7 +2770,7 @@ static void ram_charge_start(struct cell* c) {
     }
     c->ram_next = ram_unit_after(c->ram_start - 1);
     c->ram_blocks = c->ram_start - SYS_RAM_START_LEAST;
-    cell_share(c)->ram += c->ram_blocks;
+    share_add(cell_share(c), SHARE_RAM, c->ram_blocks);
     ram_promise(c, (uint64_t)c->ram_blocks * SYS_BLOCK_SIZE);
 }
 
@@ -2777,12 +2781,9 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     {
         sv_die("bug: a cell's RAM, stack aliases or table moved off a share that does not hold it");
     }
-    from->ram -= c->ram_blocks;
-    to->ram += c->ram_blocks;
-    from->stack_pages -= c->stack_pages;
-    to->stack_pages += c->stack_pages;
-    from->cap_bytes -= cap_bytes;
-    to->cap_bytes += cap_bytes;
+    share_move(from, to, SHARE_RAM, c->ram_blocks);
+    share_move(from, to, SHARE_STACK_PAGES, c->stack_pages);
+    share_move(from, to, SHARE_CAP_BYTES, cap_bytes);
 }
 
 /* What the units of c past its first block lack of the host's pages,
@@ -2820,7 +2821,7 @@ static void stack_release(struct cell* c, uint32_t pages) {
     }
     room_ram_release(pages * STACK_TABLE_ROOM);
     c->stack_pages -= pages;
-    share->stack_pages -= pages;
+    share_sub(share, SHARE_STACK_PAGES, pages);
 }
 
 /* linux/task-map.h, GARDEN_TASK_UNMAP: the kernel reports only the aliases
@@ -2838,7 +2839,11 @@ static int64_t stack_revoke(struct cell* c, uint64_t va, uint64_t size) {
     return 0;
 }
 
-bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+/* Whether bytes more fit share itself at limit, its cells' idle stack
+ * aliases reclaimed if that makes room. What the shares below it hold
+ * (struct share, below) is in held, and stays: their aliases are theirs
+ * to reclaim, so freeing share's own leaves at least below. */
+static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
     if (bytes > limit) {
         return false;
     }
@@ -2879,6 +2884,21 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
     return false;
 }
 
+/* share's room and its chain's in one check of its own: an alias of
+ * share's freed comes off share_held of share and of each share above
+ * it alike, so that bytes fit both once share_held + bytes is within
+ * the lesser of limit and held + the chain's room (share_chain_left),
+ * both taken before any alias is freed. No chain check after it, which
+ * that one implies, and share's aliases go only to make room for both.
+ * Known limit: a share above that is full frees no alias of the other
+ * shares hanging from it, so that a chain full of theirs refuses. */
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+    uint64_t held = share_held(share);
+    uint64_t above = share_chain_left(share->parent); /* UINT64_MAX for none */
+    uint64_t chain = above > UINT64_MAX - held ? UINT64_MAX : held + above;
+    return share_own_fits(share, chain < limit ? chain : limit, bytes);
+}
+
 /* At c's end, before its pages go: its blocks off its slot's share, and
  * off what sv owes the part of that sum which is this cell's (ram_owed):
  * every unit's promise since the last recount, and before it what the
@@ -2902,7 +2922,7 @@ static void ram_release(struct cell* c) {
         if (share->ram < c->ram_blocks) {
             sv_die("bug: a cell's RAM given back to a share that does not hold it");
         }
-        share->ram -= c->ram_blocks;
+        share_sub(share, SHARE_RAM, c->ram_blocks);
         c->ram_blocks = 0;
     }
     for (uint32_t e = 1; e < CELL_RAM_EXTENTS; e++) {
@@ -2987,6 +3007,9 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
             print_u64(SV_STDERR, share->bytes >> 20);
             print_str(SV_STDERR, " MiB of it its Memory objects'");
         }
+        if (share->parent != NULL) { /* or the chain's (cell_share_fits) */
+            print_str(SV_STDERR, ", or a share it hangs from");
+        }
     }
     print_str(SV_STDERR, "\n");
     c->ram_refused = true;
@@ -3037,7 +3060,9 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     if (!cell_share_fits(share, limit, STACK_ALIAS_CHARGE)) {
         return SYS_E_FULL;
     }
-    uint64_t available = (limit - share_held(share)) / STACK_ALIAS_CHARGE;
+    uint64_t room = limit - share_held(share);
+    uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
+    uint64_t available = (above < room ? above : room) / STACK_ALIAS_CHARGE;
     if (pages > available) {
         pages = available;
     }
@@ -3054,7 +3079,7 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
         return r == TASK_E_NOMEM ? SYS_E_FULL : SYS_E_INVALID;
     }
     c->stack_pages += (uint32_t)pages;
-    share->stack_pages += pages;
+    share_add(share, SHARE_STACK_PAGES, (uint64_t)pages);
     room_ram_promise(pages * STACK_TABLE_ROOM);
     return (int64_t)pages;
 }
@@ -3140,7 +3165,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     }
     c->ram_next = ram_unit_after(u);
     c->ram_blocks += blocks;
-    share->ram += blocks;
+    share_add(share, SHARE_RAM, blocks);
     ram_promise(c, size);
     if (ipa >= SYS_BOOT_END) {
         /* The units since the start's: those below ram_next but its
@@ -3555,7 +3580,7 @@ void cell_report(void) {
         print_u64(SV_STDERR, cap_tables.top);
         print_str(SV_STDERR, " slots; steps refused: ");
         print_u64(SV_STDERR, cap_tables.share);
-        print_str(SV_STDERR, " past a slot's share, ");
+        print_str(SV_STDERR, " past a slot's share or one it hangs from, ");
         print_u64(SV_STDERR, cap_tables.room);
         print_str(SV_STDERR, " the machine had no room for, ");
         print_u64(SV_STDERR, cap_tables.index);
@@ -3569,7 +3594,7 @@ void cell_report(void) {
         print_u64(SV_STDERR, ram_refusals.starts);
         print_str(SV_STDERR, " starts and ");
         print_u64(SV_STDERR, ram_refusals.share);
-        print_str(SV_STDERR, " units past their slot's share, ");
+        print_str(SV_STDERR, " units past their slot's share or one it hangs from, ");
         print_u64(SV_STDERR, ram_refusals.room);
         print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);
