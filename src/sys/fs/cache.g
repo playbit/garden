@@ -4,6 +4,7 @@ type Origin = rec id std.fs.Digest, base buffer 1024 byte
 
 global origins buffer Origin
 global loaded bool
+global receipts int
 
 fn key i int -> std.fs.Digest = {
   var bytes = arr 16 byte
@@ -23,17 +24,22 @@ fn restore -> blobs.Status = {
   if loaded then return blobs.Ok
   var bytes = arr 1064 byte
   loop {
-    let k = key origins.len
+    let k = key receipts
     let n = recordread k 0 bytes[0..0]
     if n == -66 then {
       loaded = true
       return blobs.Ok
     }
     if n < 0 then return blobs.failure n
-    if n <= 40 || n > bytes.len || recordread k 0 bytes[0..n] != n || !blobs.same bytes[0..8] "GRDNLOC1" then return blobs.Integrity
+    if n <= 40 || n > bytes.len || recordread k 0 bytes[0..n] != n then return blobs.Integrity
     var entry = Origin { id = try decode std.fs.Digest bytes[8..40] }
     for b in bytes[40..n] { push entry.base b }
-    push origins entry
+    if blobs.same bytes[0..8] "GRDNLOC1" then push origins entry else if blobs.same bytes[0..8] "GRDNURL1" then {
+      let i = find entry.id
+      if i < 0 then return blobs.Integrity
+      origins[i].base = entry.base
+    } else return blobs.Integrity
+    receipts = receipts + 1
   }
 }
 
@@ -42,9 +48,9 @@ fn remember id std.fs.Digest, base str -> blobs.Status = {
   if ready != blobs.Ok then return ready
   if base.len == 0 || base.len > 1024 then return blobs.Integrity
   let i = find id
-  if i >= 0 then return blobs.Ok
+  if i >= 0 && blobs.same origins[i].base base then return blobs.Ok
   var bytes = arr 1064 byte
-  store bytes 0 (load u64 "GRDNLOC1" 0)
+  store bytes 0 (if i < 0 then load u64 "GRDNLOC1" 0 else load u64 "GRDNURL1" 0)
   store bytes 8 id
   var entry = Origin { id = id }
   for j in 0..base.len {
@@ -59,9 +65,10 @@ fn remember id std.fs.Digest, base str -> blobs.Status = {
     assert recordfinish "" == 0
     return blobs.failure written
   }
-  let saved = recordfinish (key origins.len)
+  let saved = recordfinish (key receipts)
   if saved < 0 then return blobs.failure saved
-  push origins entry
+  if i < 0 then push origins entry else origins[i].base = entry.base
+  receipts = receipts + 1
   blobs.Ok
 }
 

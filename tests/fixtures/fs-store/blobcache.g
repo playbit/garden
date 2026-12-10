@@ -57,6 +57,14 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     assert exported.status == std.fs.Ok
     print "cache: exported " (fs.shared.hex sealed) "\n"
   } else if request.op == CACHE_PREPARE then {
+    -- Exercise an origin change and restore the verified test origin.
+    -- The post-reboot fetch below must reopen the last durable receipt.
+    let i = fs.cache.find id
+    assert i >= 0
+    let base = fs.cache.origins[i].base
+    assert fs.cache.remember id "https://previous.invalid" == fs.blobs.Ok
+    assert fs.blobs.same fs.cache.origins[i].base "https://previous.invalid"
+    assert fs.cache.remember id base == fs.blobs.Ok
     -- Another file descriptor can name the same payload.
     -- Create its ordinary owner, then check both its full digest and bytes
     -- after retiring the independently owned cache manifest.

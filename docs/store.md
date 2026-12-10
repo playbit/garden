@@ -790,7 +790,10 @@ key is SHA-256 of `GRDNLOC1` and the unsigned little-endian 64-bit ordinal.
 The value contains that eight-byte tag, the 32-byte Blob ID and 1–1,024
 bytes of HTTPS read base. A contiguous prefix records evidence from the
 authenticated upload acknowledgment or from verifying both objects at
-the same retained read origin. Its entries survive retirement and reboot.
+the same retained read origin. A later verification at another base appends
+a `GRDNURL1` value with the same ID and base layout. Replay updates that
+ID to the latest verified base. Its original ordinal survives retirement,
+origin changes and reboot.
 [Blob constants in G](file_system.md#blob-constants-in-g)
 
 ### Encrypted retained files (GRDNEBL1)

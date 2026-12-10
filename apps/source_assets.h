@@ -10,6 +10,7 @@ static int64_t                   asset_session, asset_updates;
 static uint64_t                  retired_asset_session;
 static uint64_t                  asset_renew_at;
 static int                       refresh_holds;
+static uint64_t                  refresh_at; /* CLOCK deadline for a refused inventory */
 
 static void retire_asset_session(void) {
     if (asset_session) {
@@ -28,6 +29,7 @@ static int asset_event(const struct sys_event* e) {
             asset_session = (int64_t)e->caps[0];
             asset_renew_at = 0;
             refresh_holds = 1;
+            refresh_at = 0;
             cell_msg_recv(asset_updates, 1);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             if (cell_cap_drop(asset_updates) < 0)
@@ -196,12 +198,13 @@ static int hold_assets(const struct share_assets* assets) {
     return ensure_asset_session() && send_asset_holds(held.entries, held.count, 1);
 }
 
-static void refresh_asset_holds(void) {
+static int refresh_asset_holds(void) {
     static struct share_asset ids[SHARE_PINS_MAX * BLOBS_MAX];
     uint32_t                  count = 0;
-    refresh_holds = 0;
-    if (!asset_session || !graph_begin(&graph))
-        return;
+    if (!graph_begin(&graph)) {
+        graph_end(&graph, 2);
+        return 0;
+    }
     struct kv_cursor c;
     uint8_t          prefix = 'p';
     int64_t          r = kv_seek(graph.s, graph.r1, &c, &prefix, 1);
@@ -213,15 +216,14 @@ static void refresh_asset_holds(void) {
             || closure.assets.count > SHARE_PINS_MAX * BLOBS_MAX - count)
         {
             graph_end(&graph, 2);
-            return;
+            return 0;
         }
         memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
         count += closure.assets.count;
         r = kv_next(graph.s, &c);
     }
     graph_end(&graph, 0);
-    if (!r || r == KV_E_NOTFOUND)
-        (void)send_asset_holds(ids, count, 0);
+    return (!r || r == KV_E_NOTFOUND) && send_asset_holds(ids, count, 0);
 }
 
 /* Whether this instance has the blob id, in the catalog or as a public

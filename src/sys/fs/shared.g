@@ -102,15 +102,18 @@ fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte, public boo
 -- put under way sealed: the blob its put bytes make.
 fn obtain provider ref Provider, id std.fs.Digest, put int -> blobs.Result = {
   var base = buffer 1024 byte
-  let ready = cache.restore ()
-  if ready != blobs.Ok then return blobs.Result { status = ready }
-  let i = cache.find id
-  if i >= 0 then base = cache.origins[i].base
-  if let port = provider.out then {
-    provider.out = Some (clone port)
-    return transfer.fetchpublic (Some port) id base put
+  var selected = Provider { }
+  if put < 0 then {
+    let ready = cache.restore ()
+    if ready != blobs.Ok then return blobs.Result { status = ready }
+    let i = cache.find id
+    if i >= 0 then base = cache.origins[i].base
+    if let port = provider.out then {
+      provider.out = Some (clone port)
+      selected.out = Some port
+    }
   }
-  transfer.fetchpublic None id base put
+  transfer.fetchpublic selected.out id base put
 }
 
 -- The key of the record that marks the blob id as a public one this
