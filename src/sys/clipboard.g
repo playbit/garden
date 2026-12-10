@@ -104,7 +104,7 @@ fn snapshot owner int, gen u32, id u64 -> int = {
 fn release ports ref arr PEERS Port, i int = {
   let native = snapshots[i].native
   snapshots[i] = Snapshot { }
-  enqueue ports HOST std.clipboard.Head { op = std.clipboard.RELEASE, offer = native } 0
+  enqueue ports HOST ({ op = std.clipboard.RELEASE, offer = native }) 0
 }
 
 fn reader slot int, gen u32, rx rchan arr byte, tx wchan Event -> int = {
@@ -200,7 +200,7 @@ fn writecontrols slot int, gen u32, out wchan arr byte -> int = {
       break
     }
     if outboxes[slot].releaseowed != 0 && room slot then {
-      appendcontrol slot Control { h = clipboard.Head { op = clipboard.RELEASE, offer = outboxes[slot].releaseowed } }
+      appendcontrol slot { h = clipboard.Head { op = clipboard.RELEASE, offer = outboxes[slot].releaseowed } }
       outboxes[slot].releaseowed = 0
     }
   }
@@ -210,7 +210,7 @@ fn writecontrols slot int, gen u32, out wchan arr byte -> int = {
 
 fn enqueue ports ref arr PEERS Port, slot int, h std.clipboard.Head, value u64 = {
   if let end = ports[slot].tx then {
-    appendcontrol slot Control { h = h, value = value }
+    appendcontrol slot { h = h, value = value }
     if !outboxes[slot].busy then {
       outboxes[slot].busy = true
       outboxes[slot].worker = Some (spawn coro writecontrols slot ports[slot].gen (clone end))
@@ -364,7 +364,7 @@ fn ready ports ref arr PEERS Port, slot int -> bool = {
 fn flushrelease ports ref arr PEERS Port, slot int = {
   let old = outboxes[slot].releaseowed
   if old != 0 then {
-    if post ports slot std.clipboard.Head { op = std.clipboard.RELEASE, offer = old } 0 then outboxes[slot].releaseowed = 0
+    if post ports slot { op = std.clipboard.RELEASE, offer = old } 0 then outboxes[slot].releaseowed = 0
   }
 }
 

@@ -23,12 +23,12 @@ fn view id int, mw int = {
       visit places[placeat]
     } else choose PageInstances
   }
-  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+  ui.box { row = true, w = ui.FILL, h = ui.FILL } {
     if mw > CARDW + SPACE then {
       picture c
-      ui.rect ui.Box { w = SPACE }
-    } else ui.rect ui.Box { w = ui.FILL }
-    ui.box ui.Box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
+      ui.rect { w = SPACE }
+    } else ui.rect { w = ui.FILL }
+    ui.box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
       if c < 0 then gone id else card c
     }
   }
@@ -43,16 +43,16 @@ fn view id int, mw int = {
 fn picture c int = {
   use std.ui
   if c < 0 then {
-    ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
+    ui.rect { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
     return
   }
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
-    ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
+    ui.show (u32 cell.id) paused { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
     if !paused then showing = cell.id
   } else {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
+    ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
       var t = look.words "The picture of "
       data.add (ref t) cell.label
       ui.text t (if paused then look.GREY else look.WHITE)
@@ -63,7 +63,7 @@ fn picture c int = {
 -- A white card in the picture's place with s centred in it, dim.
 fn placeholder s str = {
   use std.ui
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND } {
+  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND } {
     ui.text s look.GREY
   }
 }
@@ -79,7 +79,7 @@ global showing int = -1
 
 -- The card of a cell that is no row: it ended, or was stopped.
 fn gone id int = {
-  std.ui.rect std.ui.Box { h = 24 }
+  std.ui.rect { h = 24 }
   let t = look.num2 id " is not running."
   var line = look.words "Cell "
   data.add (ref line) t
@@ -94,10 +94,10 @@ fn card c int = {
   toolbar c
   divider ()
   if data.noted == cell.id && data.cellnote.len > 0 then {
-    ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.GREY }
+    ui.box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.GREY }
     divider ()
   }
-  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 12 } {
+  ui.box { w = ui.FILL, padx = 16, pady = 12 } {
     look.kv "CID" (look.num "" cell.id) KEYW look.GREY
     look.kv "Source" cell.label KEYW look.GREY
   }
@@ -125,12 +125,12 @@ fn toolbar c int = {
   let paused = cell.state == data.Paused
   let busy = data.acting == cell.id
   var over = 0
-  ui.box ui.Box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
-    ui.rect ui.Box { w = 4 }
-    ui.box ui.Box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) } {
+  ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
+    ui.rect { w = 4 }
+    ui.box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) } {
       ui.text (state cell.state busy) look.BLACK
     }
-    ui.box ui.Box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
+    ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
     if paused && !cell.role && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
     if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
     if !cell.role && cell.state != data.Stopped then {
@@ -165,7 +165,7 @@ fn tipname k int -> str = if k == 1 then "Show Source" else if k == 2 then "Paus
 -- the name the card shows of the button it is on. True when clicked.
 fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
+  let p = ui.press k { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
     if q.hovered then {
       ui.paint look.PATH
       over = k
@@ -178,7 +178,7 @@ fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
 -- Where a value starts on a line of the card.
 const KEYW int = 76
 
-fn divider = std.ui.rect std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+fn divider = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
 
 -- The node of cell c's program selected, at the thread its label's where
 -- is when it is one: main, stable, a thread by its name, its ref or its
@@ -198,10 +198,9 @@ fn showsource c int = {
 
 -- The capabilities, a row each: the handle, the kind and the rights.
 fn capabilities = {
-  use std.ui
-  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 12 } {
+  std.ui.box { w = std.ui.FILL, padx = 16, pady = 12 } {
     look.title "Capabilities" (-1)
-    ui.rect ui.Box { h = 4 }
+    std.ui.rect { h = 4 }
     tablerow "Handle" "Kind" "Rights" look.GREY
     for k in 0..data.ncaps {
       let cap = data.caps[k]
@@ -212,9 +211,9 @@ fn capabilities = {
 
 fn tablerow a str, b str, r str, color u64 = {
   use std.ui
-  ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center } {
-    ui.box ui.Box { w = 97 } { ui.cut a color ui.Start }
-    ui.box ui.Box { w = 120 } { ui.cut b color ui.Start }
-    ui.box ui.Box { w = ui.FILL } { ui.cut r color ui.Start }
+  ui.box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center } {
+    ui.box { w = 97 } { ui.cut a color ui.Start }
+    ui.box { w = 120 } { ui.cut b color ui.Start }
+    ui.box { w = ui.FILL } { ui.cut r color ui.Start }
   }
 }

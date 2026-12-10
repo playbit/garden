@@ -40,7 +40,7 @@ fn test g ref std.wgpu.Gpu = {
       pattern[i + 3] = byte (255 - y)
     }
   }
-  wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = d.texture } pattern[0..W * H * 4] wgpu.TexelCopyBufferLayout { 0, u32 (W * 4) } wgpu.Extent3D { u32 W, u32 H, 1 }
+  wgpu.queue.writetexture g queue { texture = d.texture } pattern[0..W * H * 4] wgpu.TexelCopyBufferLayout { 0, u32 (W * 4) } wgpu.Extent3D { u32 W, u32 H, 1 }
   if !image.pixels g (ref d) px[0..W * H * 4] then panic "readback: FAILED: the pixels were not read back\n"
   for i in 0..W * H * 4 {
     if px[i] != pattern[i] then {

@@ -45,7 +45,7 @@ fn start keys ref Keys, header str -> GCM = {
   use quic.crypto
   let hash = crypto.aes keys.cipher (arr 16 byte)
   let h = crypto.Field { crypto.paddedword hash 0, crypto.paddedword hash 8 }
-  GCM { h, crypto.absorb crypto.Field { } h header }
+  GCM { h, crypto.absorb { } h header }
 }
 
 fn update g ref GCM, keys ref Keys, pn u64, pos int, body view byte, decrypt bool = {

@@ -15,7 +15,7 @@ fn main = {
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
   let out, inbox = endpoint scene.Msg
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
-  scene.put bytes scene.Node { id = 1, kind = scene.Box, w = 1280, h = 800, color = 0x3C00362F362F362F, flags = scene.NODE_INPUT } ""
+  scene.put bytes { id = 1, kind = scene.Box, w = 1280, h = 800, color = 0x3C00362F362F362F, flags = scene.NODE_INPUT } ""
   var mover = scene.Node { id = 2, kind = scene.Box, order = 1, x = 40, y = 300, w = 120, h = 120, radii = scene.round 24, color = 0x3C003B3334CD2800 }
   scene.put bytes mover ""
   try send out (encode scene.Up { kind = scene.MsgPresent })

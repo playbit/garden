@@ -24,7 +24,7 @@ fn cases = {
   assert log.len == 1
   var falsechange = drafts.fields
   falsechange.kind.stamp = same.stamp
-  submit same resolver.Fact { op = resolver.Change, id = 2, fields = falsechange }
+  submit same { op = resolver.Change, id = 2, fields = falsechange }
   remove (edit 1 1 "Owner") 2
   checkout 7
   absent 2
@@ -32,7 +32,7 @@ fn cases = {
   reset ()
   let unknown = edit 0 1 "A"
   var fields = resolver.Fields { kind = resolver.Value { unknown.stamp, "type" } }
-  submit unknown resolver.Fact { op = resolver.Change, id = 2, fields = fields }
+  submit unknown { op = resolver.Change, id = 2, fields = fields }
   let misplaced = edit 0 2 "B"
   submit misplaced (birth misplaced 3 88 "missing parent" "")
   let cycle = edit 0 3 "C"
@@ -116,11 +116,11 @@ fn operations = {
   assert log.len == 2
   var fields = (get 2).fields
   fields.alias = resolver.Alias { install.stamp, file 6 }
-  submit install resolver.Fact { op = resolver.Change, id = 2, fields = fields }
+  submit install { op = resolver.Change, id = 2, fields = fields }
   checkout 7
   assert work.rejected == 2 && (get 2).fields.alias.target.id == 0
   let partial = edit 1 4 "Owner"
-  submit partial resolver.Fact { op = resolver.Delete, id = 2 }
+  submit partial { op = resolver.Delete, id = 2 }
   checkout 15
   assert work.rejected == 3
   expect 2 1 "Drafts" "folder"

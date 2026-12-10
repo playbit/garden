@@ -72,7 +72,7 @@ fn capacity bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, old ref
     let forwarded = try recv host.inbox
     requests[i] = clipboard.header forwarded
   }
-  for _ in 0..8 { assert clipboard.emit next clipboard.Head { } "earlier reply" }
+  for _ in 0..8 { assert clipboard.emit next { } "earlier reply" }
   let begin = clipboard.Head { op = clipboard.BEGIN, request = 21, offer = 22 }
   clipboardsnapshots.input bus 2 (clipboard.packet begin (encode (u16 0)))
   let signal, started = channel bool 1
@@ -124,7 +124,7 @@ fn cancel bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, owner ref
   let imported = try recv host.inbox
   let active = clipboard.header imported
   assert active.op == clipboard.IMPORT
-  clipboardsnapshots.input bus 0 (clipboard.packet clipboard.Head { op = clipboard.RELEASE, offer = native } "")
+  clipboardsnapshots.input bus 0 (clipboard.packet { op = clipboard.RELEASE, offer = native } "")
   for i in 0..8 {
     var late = pending[i]
     late.op = clipboard.END_DATA
@@ -141,7 +141,7 @@ fn cancel bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, owner ref
     let request = try recv host.inbox
     assert request[0] == clipboard.IMPORT
   }
-  for _ in 0..8 { assert clipboard.emit reader clipboard.Head { } "waiting" }
+  for _ in 0..8 { assert clipboard.emit reader { } "waiting" }
   clipboardsnapshots.input bus 0 ""
   for _ in 0..8 {
     let filler = try recv reader.inbox
@@ -184,7 +184,7 @@ fn main = {
   read (ref bus) (ref host) (ref old) 1 current 12
   publish (ref bus) 2 2 22
   var candidate1 = candidate (ref host)
-  clipboardsnapshots.input (ref bus) 3 (clipboard.packet clipboard.Head { op = clipboard.BEGIN, request = 7, offer = 77 } (encode (u16 1)))
+  clipboardsnapshots.input (ref bus) 3 (clipboard.packet { op = clipboard.BEGIN, request = 7, offer = 77 } (encode (u16 1)))
   result (ref reader) 7 clipboard.LIMIT
   read (ref bus) (ref host) (ref old) 1 current 12
   candidate1.format = 4

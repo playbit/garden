@@ -23,9 +23,9 @@ global draws arr 192 byte
 fn writes step int, bytes view byte = {
   use std.scene
   if step == 0 then {
-    assert scene.list.add draws[0..192] 0 scene.Node { kind = scene.Box, w = 20, h = 20, color = WHITE } "" == 192
-    scene.put bytes scene.Node { id = 1, kind = scene.Canvas, w = 40, h = 40 } ""
-    scene.put bytes scene.Node { id = 2, kind = scene.Box, order = 1, x = 50, w = 40, h = 40, color = WHITE } ""
+    assert scene.list.add draws[0..192] 0 { kind = scene.Box, w = 20, h = 20, color = WHITE } "" == 192
+    scene.put bytes { id = 1, kind = scene.Canvas, w = 40, h = 40 } ""
+    scene.put bytes { id = 2, kind = scene.Box, order = 1, x = 50, w = 40, h = 40, color = WHITE } ""
     assert scene.trylist bytes 1 draws[0..192]
   } else if step == 1 then assert scene.trylist bytes 9 draws[0..192] else if step == 2 then assert scene.trylist bytes 2 draws[0..192] else if step == 3 then {
     let body = scene.LIST_BYTES + 192

@@ -23,11 +23,11 @@ fn main = {
   for f in 0..warm + FRAMES {
     let start = cpuTicks ()
     ui.frame (ref w) {
-      ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER } {
+      ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER } {
         for col in 0..2 {
-          ui.box ui.Box { w = ui.FILL, gap = 4, clip = true } {
+          ui.box { w = ui.FILL, gap = 4, clip = true } {
             ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
-            ui.rect ui.Box { h = 6 }
+            ui.rect { h = 6 }
             for row in 0..ROWS {
               let n = col * ROWS + row
               let message = entry f n

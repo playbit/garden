@@ -94,20 +94,20 @@ fn main = {
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.MsgInfo then panic "surfacepointer: FAILED: opening the scene\n"
-  scene.put bytes scene.Node { id = 1, kind = scene.Box, w = 300, h = 300, color = 0x3C00000000003C00, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 3, kind = scene.Group, order = 1, x = 400, w = 300, h = 300 } ""
-  scene.put bytes scene.Node { id = 4, parent = 3, kind = scene.Group, w = 300, h = 300 } ""
-  scene.put bytes scene.Node { id = 5, parent = 4, kind = scene.Group, w = 300, h = 300, contenth = 900, flags = scene.NODE_SCROLL } ""
-  scene.put bytes scene.Node { id = 6, parent = 5, kind = scene.Box, w = 300, h = 900, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 10, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
-  scene.put bytes scene.Node { id = 11, parent = 10, kind = scene.Group, w = 200, h = 200, contenth = 600, flags = scene.NODE_SCROLL } ""
-  scene.put bytes scene.Node { id = 12, parent = 11, kind = scene.Box, w = 200, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
+  scene.put bytes { id = 1, kind = scene.Box, w = 300, h = 300, color = 0x3C00000000003C00, flags = scene.NODE_INPUT } ""
+  scene.put bytes { id = 3, kind = scene.Group, order = 1, x = 400, w = 300, h = 300 } ""
+  scene.put bytes { id = 4, parent = 3, kind = scene.Group, w = 300, h = 300 } ""
+  scene.put bytes { id = 5, parent = 4, kind = scene.Group, w = 300, h = 300, contenth = 900, flags = scene.NODE_SCROLL } ""
+  scene.put bytes { id = 6, parent = 5, kind = scene.Box, w = 300, h = 900, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
+  scene.put bytes { id = 10, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
+  scene.put bytes { id = 11, parent = 10, kind = scene.Group, w = 200, h = 200, contenth = 600, flags = scene.NODE_SCROLL } ""
+  scene.put bytes { id = 12, parent = 11, kind = scene.Box, w = 200, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
   loop {
     if opens then {
       opens = false
-      scene.put bytes scene.Node { id = 30, kind = scene.Surface, x = 10, y = 400, w = 20, h = 20 } ""
-      scene.put bytes scene.Node { id = 20, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
-      scene.put bytes scene.Node { id = 21, parent = 20, kind = scene.Box, w = 200, h = 200, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
+      scene.put bytes { id = 30, kind = scene.Surface, x = 10, y = 400, w = 20, h = 20 } ""
+      scene.put bytes { id = 20, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
+      scene.put bytes { id = 21, parent = 20, kind = scene.Box, w = 200, h = 200, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
     }
     try send out (encode scene.Up { kind = scene.MsgPresent })
     loop {

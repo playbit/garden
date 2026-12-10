@@ -41,7 +41,7 @@ fn put n std.scene.Node = {
 
 -- A state's record for node id: its color in state s.
 fn look id u32, s u32, color u64 = {
-  if std.scene.store.state 0 std.scene.State { id = id, state = s, fields = std.scene.STATE_COLOR, color = color } != std.scene.NoReason then panic "scenestates: FAILED: a state was refused\n"
+  if std.scene.store.state 0 { id = id, state = s, fields = std.scene.STATE_COLOR, color = color } != std.scene.NoReason then panic "scenestates: FAILED: a state was refused\n"
 }
 
 -- The color node id shows now.
@@ -94,8 +94,8 @@ fn moves = {
 -- pressed shows before hovered, and a box outside the group shows
 -- nothing of it.
 fn owns = {
-  use std.scene std.scene.store
-  put scene.Node { id = 10, kind = scene.Group, flags = scene.NODE_STATES }
+  use std.scene.store std.scene
+  put { id = 10, kind = scene.Group, flags = scene.NODE_STATES }
   var press = box 11 10 0
   press.flags = scene.NODE_INPUT
   put press
@@ -127,7 +127,7 @@ fn comes = {
   put (box 14 10 60)
   look 14 scene.STATE_PRESS D
   assert color 14 == D
-  assert store.state 0 scene.State { id = 14, state = scene.STATE_PRESS } == scene.NoReason
+  assert store.state 0 { id = 14, state = scene.STATE_PRESS } == scene.NoReason
   assert color 14 == A
   look 14 scene.STATE_PRESS D
   assert store.delete 0 14
@@ -147,13 +147,13 @@ fn comes = {
 -- and one moved in is in them. A group that no longer says STATES no
 -- longer has what is beside the node that takes input show its states.
 fn changes = {
-  use std.scene std.scene.store
-  put scene.Node { id = 30, kind = scene.Group, flags = scene.NODE_STATES }
+  use std.scene.store std.scene
+  put { id = 30, kind = scene.Group, flags = scene.NODE_STATES }
   var outer = box 31 30 0
   outer.flags = scene.NODE_INPUT
   put outer
   assert !store.point 0 31 31
-  put scene.Node { id = 32, parent = 30, kind = scene.Group, flags = scene.NODE_STATES }
+  put { id = 32, parent = 30, kind = scene.Group, flags = scene.NODE_STATES }
   var inner = box 33 32 0
   inner.flags = scene.NODE_INPUT
   put inner
@@ -180,9 +180,9 @@ fn changes = {
   assert color 34 == A
   put (box 34 30 20)
   assert color 34 == B
-  put scene.Node { id = 30, kind = scene.Group }
+  put { id = 30, kind = scene.Group }
   assert color 31 == B && color 34 == A
-  put scene.Node { id = 30, kind = scene.Group, flags = scene.NODE_STATES }
+  put { id = 30, kind = scene.Group, flags = scene.NODE_STATES }
   assert color 34 == B
   assert store.point 0 0 0
   print "scenestates: a group that says STATES under a pressed one is not pressed, a look goes with the node it was for, and a node is in a state by where it is in the tree now\n"
@@ -199,7 +199,7 @@ fn changes = {
 -- put's curve.
 fn flows = {
   use std.scene.store std.scene
-  put scene.Node { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
+  put { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
   var button = box 41 40 0
   button.flags = scene.NODE_INPUT
   put button
@@ -216,7 +216,7 @@ fn flows = {
   assert !store.nodes[i].moving && color 42 == B
   assert store.delete 0 41
   assert color 42 == B && !store.point 0 40 0
-  put scene.Node { id = 40, kind = scene.Group }
+  put { id = 40, kind = scene.Group }
   assert color 42 == A && !store.nodes[i].moving
   line.color = C
   put line
@@ -229,7 +229,7 @@ fn flows = {
   assert store.nodes[i].moving && blue == 0 && red > 0.8
   rest ()
   assert color 42 == C
-  put scene.Node { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
+  put { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
   assert color 42 == B
   put button
   assert !store.point 0 41 0 && color 42 == B
@@ -314,9 +314,9 @@ fn quiets = {
   host.mode = host.Mode { w = 400, h = 400, period = 10000000 }
   host.clients[0] = host.Client { used = true, gen = 1 }
   scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
-  put scene.Node { id = 70, kind = scene.Group, x = 300, y = 300, w = 50, h = 50, flags = scene.NODE_INPUT | scene.NODE_QUIET }
-  put scene.Node { id = 71, parent = 70, kind = scene.Box, w = 50, h = 50, color = A }
-  put scene.Node { id = 72, kind = scene.Box, x = 360, y = 300, w = 30, h = 30, color = A, flags = scene.NODE_INPUT }
+  put { id = 70, kind = scene.Group, x = 300, y = 300, w = 50, h = 50, flags = scene.NODE_INPUT | scene.NODE_QUIET }
+  put { id = 71, parent = 70, kind = scene.Box, w = 50, h = 50, color = A }
+  put { id = 72, kind = scene.Box, x = 360, y = 300, w = 30, h = 30, color = A, flags = scene.NODE_INPUT }
   host.compose 1 5000 0 0 true 1 1 1 false
   let under = host.pickframe host.snapshots[1] 310 310 (-1)
   let loud = host.pickframe host.snapshots[1] 370 310 (-1)
@@ -330,10 +330,8 @@ fn quiets = {
 -- is hovered either way; and a frame reads each one's look.
 fn many = {
   use std.scene.store std.scene
-  put scene.Node { id = 100, kind = scene.Group, flags = scene.NODE_STATES }
-  for d in 0..30 {
-    put scene.Node { id = u32 (101 + d), parent = u32 (100 + d), kind = scene.Group }
-  }
+  put { id = 100, kind = scene.Group, flags = scene.NODE_STATES }
+  for d in 0..30 { put { id = u32 (101 + d), parent = u32 (100 + d), kind = scene.Group } }
   for j in 0..3800 {
     var n = box (u32 (200 + j)) 130 0
     n.flags = scene.NODE_INPUT
@@ -359,17 +357,17 @@ fn many = {
 -- reason.
 fn refuses = {
   use std.scene std.scene.store
-  assert store.state 0 scene.State { id = 99, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadId
-  assert store.state 0 scene.State { id = 11, state = 3, fields = scene.STATE_COLOR, color = B } == scene.BadKind
-  assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = 4 } == scene.BadKind
-  assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, reserved = 1 } == scene.BadKind
-  assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = 0x3C007C0000000000 } == scene.BadColor
-  assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, color = B } == scene.BadKind
+  assert store.state 0 { id = 99, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadId
+  assert store.state 0 { id = 11, state = 3, fields = scene.STATE_COLOR, color = B } == scene.BadKind
+  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = 4 } == scene.BadKind
+  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, reserved = 1 } == scene.BadKind
+  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = 0x3C007C0000000000 } == scene.BadColor
+  assert store.state 0 { id = 11, state = scene.STATE_HOVER, color = B } == scene.BadKind
   var loose = scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B }
   loose.source[2] = 1
   assert store.state 0 loose == scene.BadKind
-  assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_SOURCE } == scene.BadSource
-  assert store.state 0 scene.State { id = 10, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadKind
+  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_SOURCE } == scene.BadSource
+  assert store.state 0 { id = 10, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadKind
   var quiet = box 20 0 80
   quiet.flags = scene.NODE_QUIET
   assert store.put 0 quiet "" 0 scene.NoReason == scene.BadKind
@@ -390,7 +388,7 @@ fn clears = {
   assert store.point 0 60 60 && color 60 == C
   store.clearnodes 0
   put n
-  assert store.state 0 scene.State { id = 60, state = scene.STATE_HOVER } == scene.NoReason
+  assert store.state 0 { id = 60, state = scene.STATE_HOVER } == scene.NoReason
   assert !store.point 0 60 60 && color 60 == A
   print "scenestates: a scene emptied keeps no look for the next\n"
 }

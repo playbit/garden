@@ -163,7 +163,7 @@ fn move s ref Session, source Result, parent Result, path str, mode int, request
 
 fn setinfo s ref Session, file Token, patch Patch -> Result = {
   match patch {
-    Kind kind => result (call s Request { op = SETINFO, file = file, path = kind })
+    Kind kind => result (call s { op = SETINFO, file = file, path = kind })
     Alias target => {
       var q = Request { op = SETINFO, file = file, mode = 1 }
       if let to = target then {
@@ -211,18 +211,18 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
   let prepare = Request { op = COPY_PREPARE, destination = parent.file, filesystem = parent.info.filesystem, mode = mode, request = request, path = path[split..path.len] }
   let ready = result (exchange writesession prepare path[0..split])
   if ready.status != Ok || ready.info.file != 0 then return ready
-  var snapshot = call readsession Request { op = COPY_EXPORT, file = source.file, mode = mode, filesystem = source.info.filesystem, expected = ready.file }
+  var snapshot = call readsession { op = COPY_EXPORT, file = source.file, mode = mode, filesystem = source.info.filesystem, expected = ready.file }
   if snapshot.status != Ok then {
-    close writesession ready.file DISCARD RequestId { }
+    close writesession ready.file DISCARD ({ })
     return Result { status = snapshot.status }
   }
-  result (call writesession Request { op = COPY_IMPORT, file = ready.file, request = request, memory = snapshot.memory, count = snapshot.count })
+  result (call writesession { op = COPY_IMPORT, file = ready.file, request = request, memory = snapshot.memory, count = snapshot.count })
 }
 
-fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })
+fn delete s ref Session, file Token, request RequestId -> Result = result (call s { op = DELETE, file = file, request = request })
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
-fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
-fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
+fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset = id })
+fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file = parent })
 
 -- Reverse lookup pins the physical entries representing this blob within the
 -- session grant. Use next and close just as for a directory listing.
@@ -235,14 +235,14 @@ fn refs s ref Session, blob Digest -> Result = {
 -- NEXT returns End or an entry's pinned read handle, FileInfo and exact name
 -- in data[0..count]. The grant root has parent ID zero and an empty name.
 -- Close each entry and the iterator with close(..., 0).
-fn next s ref Session, iterator Token -> Reply = call s Request { op = NEXT, file = iterator }
+fn next s ref Session, iterator Token -> Reply = call s { op = NEXT, file = iterator }
 
 -- Bodyless ancestors have no descriptor. A sealed empty blob has a v1 descriptor.
 fn hasblob info FileInfo -> bool = info.descriptor[0] != 0
 
 fn read s ref Session, file Token, offset int, dest view byte -> Status, int = {
   let n = if dest.len < CHUNK then dest.len else CHUNK
-  var r = call s Request { op = GET, file = file, offset = offset, count = n }
+  var r = call s { op = GET, file = file, offset = offset, count = n }
   if r.count < 0 || r.count > n then return Damaged, 0
   for i in 0..r.count { dest[i] = r.data[i] }
   return r.status, r.count
@@ -259,13 +259,13 @@ fn write s ref Session, file Token, offset int, bytes str -> Status, int = {
 -- Reuse a bounded Memory window for bulk PUTs. Keep its bytes stable
 -- until the reply confirms that the service copied them into its edit.
 fn writememory s ref Session, file Token, offset int, memory cap Memory, count int -> Status, int = {
-  let r = call s Request { op = PUT, file = file, offset = offset, count = count, memory = Some memory }
+  let r = call s { op = PUT, file = file, offset = offset, count = count, memory = Some memory }
   return r.status, r.count
 }
 
-fn info s ref Session, file Token -> Result = result (call s Request { op = INFO, file = file })
-fn close s ref Session, file Token, flags int, request RequestId -> Result = result (call s Request { op = CLOSE, file = file, mode = flags, request = request })
-fn recover s ref Session, request RequestId -> Result = result (call s Request { op = RECOVER, request = request })
+fn info s ref Session, file Token -> Result = result (call s { op = INFO, file = file })
+fn close s ref Session, file Token, flags int, request RequestId -> Result = result (call s { op = CLOSE, file = file, mode = flags, request = request })
+fn recover s ref Session, request RequestId -> Result = result (call s { op = RECOVER, request = request })
 
 -- The whole body of a pinned file, mapped read-only with no copy made: the
 -- store's own blocks, loaded as they are read and shared with every cell
@@ -277,7 +277,7 @@ fn recover s ref Session, request RequestId -> Result = result (call s Request {
 -- block of a mapped body ends the cell where it is read, and so does a
 -- part of it the cell has no object or window left to open.
 fn mapping s ref Session, file Token -> Status, FileInfo, str = {
-  var r = call s Request { op = MAP, file = file }
+  var r = call s { op = MAP, file = file }
   if r.status != Ok then return r.status, r.info, ""
   if let space = r.space then {
     let code, bytes = recordmap space r.count
@@ -292,10 +292,10 @@ fn mapping s ref Session, file Token -> Status, FileInfo, str = {
 -- of valid bytes. At EOF the count is zero and there is no Memory gift.
 fn maprange s ref Session, file Token, offset int, count int -> Reply = {
   if offset < 0 || count <= 0 || count > WINDOW then return Reply { status = Invalid }
-  call s Request { op = MAP, file = file, offset = offset, count = count }
+  call s { op = MAP, file = file, offset = offset, count = count }
 }
 
-fn mappayload s ref Session -> Status, FileInfo, str = mapping s Token { }
+fn mappayload s ref Session -> Status, FileInfo, str = mapping s { }
 
 -- Canonical unencrypted blob descriptor, independent of its local placement.
 type Digest = arr 32 byte
@@ -318,6 +318,6 @@ fn blobinfo length int, created int, modified int, payload Digest -> BlobInfo = 
 type ContentHead = rec assignment Token, blob Digest, descriptor BlobInfo
 
 fn head s ref Session, reader Token, ordinal int -> Status, ContentHead = {
-  let r = call s Request { op = HEAD, file = reader, offset = ordinal }
+  let r = call s { op = HEAD, file = reader, offset = ordinal }
   return r.status, ContentHead { r.info.revision, r.info.blob, r.info.descriptor }
 }

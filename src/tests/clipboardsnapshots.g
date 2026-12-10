@@ -98,7 +98,7 @@ fn replacefull bus ref Bus, host ref std.clipboard.Link, client ref std.clipboar
     input bus 0 (clipboard.packet h "")
     let end = try recv client.inbox
     assert end[0] == clipboard.END_DATA && (clipboard.header end).offer == ids[i]
-    input bus 1 (clipboard.packet clipboard.Head { op = clipboard.RELEASE, offer = ids[i] } "")
+    input bus 1 (clipboard.packet { op = clipboard.RELEASE, offer = ids[i] } "")
     let done = try recv host.inbox
     assert done[0] == clipboard.RELEASE && (clipboard.header done).offer == native
   }
@@ -185,13 +185,13 @@ fn main = {
   input (ref bus) 0 (clipboard.packet h "")
   let completion = try recv client.inbox
   assert completion[0] == clipboard.END_DATA && (clipboard.header completion).offer == first
-  input (ref bus) 1 (clipboard.packet clipboard.Head { op = clipboard.RELEASE, offer = second } "")
+  input (ref bus) 1 (clipboard.packet { op = clipboard.RELEASE, offer = second } "")
   let closed = try recv host.inbox
   assert closed[0] == clipboard.RELEASE && (clipboard.header closed).offer == 102
-  input (ref bus) 1 (clipboard.packet clipboard.Head { op = clipboard.IMPORT, request = 4 } (encode (u64 4)))
+  input (ref bus) 1 (clipboard.packet { op = clipboard.IMPORT, request = 4 } (encode (u64 4)))
   let pending = try recv host.inbox
   let orphan = clipboard.header pending
-  for _ in 0..8 { assert clipboard.emit (ref host) clipboard.Head { } "filler" }
+  for _ in 0..8 { assert clipboard.emit (ref host) { } "filler" }
   let signal, started = channel bool 1
   let retiring = spawn coro retire (clone signal)
   let _ = try recv started

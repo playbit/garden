@@ -44,16 +44,16 @@
 fn waits = {
   use std.ui
   ui.text "waits here" INK
-  ui.box ui.Box { w = 60 } { ui.para "one two three four five six seven" INK }
-  ui.box ui.Box { w = 40, h = 20, color = 91, shadow = 4, shadowcolor = 92, border = 1, bordercolor = 93 } {
-    ui.rect ui.Box { w = 5, h = 5, color = 94 }
+  ui.box { w = 60 } { ui.para "one two three four five six seven" INK }
+  ui.box { w = 40, h = 20, color = 91, shadow = 4, shadowcolor = 92, border = 1, bordercolor = 93 } {
+    ui.rect { w = 5, h = 5, color = 94 }
   }
-  ui.box ui.Box { w = 40, h = 20, color = 95, fade = 0.5 } { }
-  ui.shimmer { ui.rect ui.Box { w = 5, h = 5, color = 97 } }
-  ui.rect ui.Box { w = 5, h = 5, color = 98 }
-  ui.memo 4400 1 ui.Box { } {
+  ui.box { w = 40, h = 20, color = 95, fade = 0.5 } { }
+  ui.shimmer { ui.rect { w = 5, h = 5, color = 97 } }
+  ui.rect { w = 5, h = 5, color = 98 }
+  ui.memo 4400 1 { } {
     keptruns = keptruns + 1
-    ui.rect ui.Box { w = 5, h = 5, color = 89 }
+    ui.rect { w = 5, h = 5, color = 89 }
   }
 }
 
@@ -517,7 +517,7 @@ const INK u64 = 0x3C00000000000000
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 } name
   std.scene.store.make 0
   shares ()
   lists ()
@@ -606,29 +606,29 @@ fn kept -> int = {
 fn view = {
   use std.ui
   if mode == 0 then {
-    ui.box ui.Box { row = true, w = 600, h = 40, gap = 4, pad = 4 } {
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 120, color = 1 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 2 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, minw = 280, color = 3 }
+    ui.box { row = true, w = 600, h = 40, gap = 4, pad = 4 } {
+      ui.rect { w = ui.FILL, h = ui.FILL, maxw = 120, color = 1 }
+      ui.rect { w = ui.FILL, h = ui.FILL, color = 2 }
+      ui.rect { w = ui.FILL, h = ui.FILL, minw = 280, color = 3 }
     }
-    ui.box ui.Box { row = true, w = 600, h = 40, along = ui.Center } {
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 320, color = 4 }
+    ui.box { row = true, w = 600, h = 40, along = ui.Center } {
+      ui.rect { w = ui.FILL, h = ui.FILL, maxw = 320, color = 4 }
     }
-    ui.box ui.Box { row = true, w = 600, h = 40 } {
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 100, color = 5 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 6 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 220, color = 7 }
+    ui.box { row = true, w = 600, h = 40 } {
+      ui.rect { w = ui.FILL, h = ui.FILL, maxw = 100, color = 5 }
+      ui.rect { w = ui.FILL, h = ui.FILL, color = 6 }
+      ui.rect { w = ui.FILL, h = ui.FILL, maxw = 220, color = 7 }
     }
-    ui.box ui.Box { row = true, w = 300, h = 40 } {
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 90, color = 13 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, minw = 250, color = 14 }
-      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 15 }
+    ui.box { row = true, w = 300, h = 40 } {
+      ui.rect { w = ui.FILL, h = ui.FILL, maxw = 90, color = 13 }
+      ui.rect { w = ui.FILL, h = ui.FILL, minw = 250, color = 14 }
+      ui.rect { w = ui.FILL, h = ui.FILL, color = 15 }
     }
-    ui.box ui.Box { row = true, w = 40, h = 600 } {
-      ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
-        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxh = 220, color = 8 }
-        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 9 }
-        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxh = 100, color = 10 }
+    ui.box { row = true, w = 40, h = 600 } {
+      ui.box { w = ui.FILL, h = ui.FILL } {
+        ui.rect { w = ui.FILL, h = ui.FILL, maxh = 220, color = 8 }
+        ui.rect { w = ui.FILL, h = ui.FILL, color = 9 }
+        ui.rect { w = ui.FILL, h = ui.FILL, maxh = 100, color = 10 }
       }
     }
   } else if mode == 1 then {
@@ -637,25 +637,25 @@ fn view = {
     bring = -1
     if again then ui.again ()
     again = false
-    ui.list 1 ui.Box { w = 300, h = 240 } 10000 24 { i =>
+    ui.list 1 { w = 300, h = 240 } 10000 24 { i =>
       described = described + 1
-      ui.box ui.Box { color = u64 (100 + i) } { }
+      ui.box { color = u64 (100 + i) } { }
     }
   } else if mode == 2 then {
-    ui.memo 1 version ui.Box { w = 200 } {
+    ui.memo 1 version { w = 200 } {
       runs = runs + 1
-      ui.press 7 ui.Box { w = 50, h = 20, color = 9, watch = true } { }
+      ui.press 7 { w = 50, h = 20, color = 9, watch = true } { }
       ui.text "kept" INK
     }
   } else if mode == 3 then {
-    ui.rect ui.Box { w = 10, h = above }
+    ui.rect { w = 10, h = above }
     if shown then {
       ui.key 1
-      ui.box ui.Box { w = 100, h = 30, color = 11, curve = std.scene.Linear, duration = 200, entery = 40, exity = 40 } {
-        ui.rect ui.Box { w = 10, h = 10, color = 12 }
+      ui.box { w = 100, h = 30, color = 11, curve = std.scene.Linear, duration = 200, entery = 40, exity = 40 } {
+        ui.rect { w = 10, h = 10, color = 12 }
       }
     }
-    for i in 0..crowd { ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i) } }
+    for i in 0..crowd { ui.rect { w = 1, h = 1, color = u64 (1000 + i) } }
   } else more ()
 }
 
@@ -663,58 +663,58 @@ fn view = {
 fn more = {
   use std.ui std.scene
   if mode == 27 then {
-    ui.box ui.Box { w = 300, pad = 10, gap = 5 } {
-      ui.rect ui.Box { w = 10, h = 2, color = (if menuopen then 53 else 54) }
-      ui.box ui.Box { w = 120, h = 24, color = 40 } {
-        ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, pady = 4, color = 42, radius = 6, square = ui.TOP, shadow = 10, shadowy = 4, shadowcolor = 43 } {
-          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
-          ui.box ui.Box { w = ui.FILL, h = 28, color = 45 } {
-            ui.menu 2 (ref inner) ui.Box { w = 90, pady = 4, color = 46 } {
-              ui.rect ui.Box { w = ui.FILL, h = 28, color = 47 }
+    ui.box { w = 300, pad = 10, gap = 5 } {
+      ui.rect { w = 10, h = 2, color = (if menuopen then 53 else 54) }
+      ui.box { w = 120, h = 24, color = 40 } {
+        ui.menu 1 (ref menuopen) { w = ui.FILL, pady = 4, color = 42, radius = 6, square = ui.TOP, shadow = 10, shadowy = 4, shadowcolor = 43 } {
+          ui.rect { w = ui.FILL, h = 28, color = 44 }
+          ui.box { w = ui.FILL, h = 28, color = 45 } {
+            ui.menu 2 (ref inner) { w = 90, pady = 4, color = 46 } {
+              ui.rect { w = ui.FILL, h = 28, color = 47 }
             }
           }
         }
       }
-      ui.rect ui.Box { w = 120, h = 24, color = 41 }
+      ui.rect { w = 120, h = 24, color = 41 }
     }
   } else if mode == 28 then {
-    ui.memo 3 version ui.Box { w = 200 } {
+    ui.memo 3 version { w = 200 } {
       runs = runs + 1
-      ui.box ui.Box { w = 120, gap = 7, color = 40 } {
-        ui.rect ui.Box { w = 10, h = 10, color = 48 }
-        ui.menu 1 (ref menuopen) ui.Box { w = 150, color = 42 } {
-          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+      ui.box { w = 120, gap = 7, color = 40 } {
+        ui.rect { w = 10, h = 10, color = 48 }
+        ui.menu 1 (ref menuopen) { w = 150, color = 42 } {
+          ui.rect { w = ui.FILL, h = 28, color = 44 }
         }
       }
     }
   } else if mode == 29 then {
-    ui.box ui.Box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = 8 + above, shadowcolor = 51 } {
-      ui.rect ui.Box { w = 200, h = 10, color = 52 }
+    ui.box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = 8 + above, shadowcolor = 51 } {
+      ui.rect { w = 200, h = 10, color = 52 }
     }
   } else if mode == 30 then {
-    ui.box ui.Box { w = 300, gap = 5 } {
+    ui.box { w = 300, gap = 5 } {
       for i in 0..5 {
-        ui.box ui.Box { w = 120, h = 24, color = u64 (70 + i) } {
-          ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, color = 42 } {
-            ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+        ui.box { w = 120, h = 24, color = u64 (70 + i) } {
+          ui.menu 1 (ref menuopen) { w = ui.FILL, color = 42 } {
+            ui.rect { w = ui.FILL, h = 28, color = 44 }
           }
         }
       }
     }
   } else if mode == 31 then {
     ui.key anchorkey
-    ui.box ui.Box { w = 120, h = 24, color = 40 } {
-      ui.menu 1 (ref menuopen) ui.Box { w = 90, color = 42 } {
-        ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
-          ui.menu 2 (ref menuopen) ui.Box { w = 90, color = 42 } {
-            ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
-              ui.menu 3 (ref menuopen) ui.Box { w = 90, color = 42 } {
-                ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
+    ui.box { w = 120, h = 24, color = 40 } {
+      ui.menu 1 (ref menuopen) { w = 90, color = 42 } {
+        ui.box { w = ui.FILL, h = 28, color = 44 } {
+          ui.menu 2 (ref menuopen) { w = 90, color = 42 } {
+            ui.box { w = ui.FILL, h = 28, color = 44 } {
+              ui.menu 3 (ref menuopen) { w = 90, color = 42 } {
+                ui.box { w = ui.FILL, h = 28, color = 44 } {
                   if levels > 3 then {
-                    ui.menu 4 (ref menuopen) ui.Box { w = 90, color = 42 } {
-                      ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
-                        ui.menu 5 (ref menuopen) ui.Box { w = 90, color = 42 } {
-                          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+                    ui.menu 4 (ref menuopen) { w = 90, color = 42 } {
+                      ui.box { w = ui.FILL, h = 28, color = 44 } {
+                        ui.menu 5 (ref menuopen) { w = 90, color = 42 } {
+                          ui.rect { w = ui.FILL, h = 28, color = 44 }
                         }
                       }
                     }
@@ -727,53 +727,51 @@ fn more = {
       }
     }
   } else if mode == 32 then {
-    ui.rect ui.Box { w = 10, h = 7, color = 78 }
-    ui.box ui.Box { w = 200, h = 100, color = 79, scroll = true } {
-      ui.rect ui.Box { w = 10, h = 300 + above, color = 80 }
-      ui.menu 1 (ref menuopen) ui.Box { w = 100, color = 42 } {
-        ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
+    ui.rect { w = 10, h = 7, color = 78 }
+    ui.box { w = 200, h = 100, color = 79, scroll = true } {
+      ui.rect { w = 10, h = 300 + above, color = 80 }
+      ui.menu 1 (ref menuopen) { w = 100, color = 42 } {
+        ui.rect { w = ui.FILL, h = 20, color = 44 }
       }
     }
   } else if mode == 34 then {
-    ui.box ui.Box { w = 120, h = 24, color = 40 } {
-      ui.menu 1 (ref menuopen) ui.Box { w = 100, h = 60, color = 42, scroll = true } {
-        ui.rect ui.Box { w = ui.FILL, h = 200, color = 44 }
-        ui.menu 2 (ref inner) ui.Box { w = 90, color = 46 } {
-          ui.rect ui.Box { w = ui.FILL, h = 28, color = 47 }
-        }
+    ui.box { w = 120, h = 24, color = 40 } {
+      ui.menu 1 (ref menuopen) { w = 100, h = 60, color = 42, scroll = true } {
+        ui.rect { w = ui.FILL, h = 200, color = 44 }
+        ui.menu 2 (ref inner) { w = 90, color = 46 } { ui.rect { w = ui.FILL, h = 28, color = 47 } }
       }
     }
   } else if mode == 33 then {
     if shown then {
       ui.key 1
-      ui.box ui.Box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
-        ui.menu 1 (ref menuopen) ui.Box { w = 80, color = 42 } {
-          ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
+      ui.box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
+        ui.menu 1 (ref menuopen) { w = 80, color = 42 } {
+          ui.rect { w = ui.FILL, h = 20, color = 44 }
         }
       }
     }
   } else if mode == 35 then {
     if shown then {
       ui.key 1
-      ui.box ui.Box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
-        ui.menu 1 (ref menuopen) ui.Box { w = 80, color = 42 } {
-          ui.show 7 false ui.Box { w = 20, h = 20 }
-          ui.menu 2 (ref inner) ui.Box { w = 70, color = 46 } {
-            ui.rect ui.Box { w = ui.FILL, h = 20, color = 47 }
+      ui.box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
+        ui.menu 1 (ref menuopen) { w = 80, color = 42 } {
+          ui.show 7 false { w = 20, h = 20 }
+          ui.menu 2 (ref inner) { w = 70, color = 46 } {
+            ui.rect { w = ui.FILL, h = 20, color = 47 }
           }
         }
       }
     }
   } else if mode == 36 then {
-    let p = ui.press 9 ui.Box { w = 120, h = 24, color = 82 } { _ =>
-      ui.menu 1 (ref menuopen) ui.Box { w = 90, color = 42 } {
-        let row = ui.press 10 ui.Box { w = ui.FILL, h = 20, color = 83 } { _ => }
+    let p = ui.press 9 { w = 120, h = 24, color = 82 } { _ =>
+      ui.menu 1 (ref menuopen) { w = 90, color = 42 } {
+        let row = ui.press 10 { w = ui.FILL, h = 20, color = 83 } { _ => }
         if row.clicked then {
           picked = picked + 1
           menuopen = false
           ui.again ()
         }
-        let idle = ui.press 11 ui.Box { w = ui.FILL, h = 20, color = 84 } { _ => }
+        let idle = ui.press 11 { w = ui.FILL, h = 20, color = 84 } { _ => }
         if idle.clicked then picked = picked + 1
       }
     }
@@ -783,32 +781,30 @@ fn more = {
     }
   } else if mode == 37 then {
     ui.key 1
-    ui.box ui.Box { w = 200, h = 100, clip = inner } {
+    ui.box { w = 200, h = 100, clip = inner } {
       ui.key 2
-      ui.box ui.Box { w = 150, h = 80, clip = true } {
-        ui.rect ui.Box { w = 10, h = 10, color = 87 }
-        if inner then ui.rect ui.Box { w = 10, h = 10, color = 85 }
-        ui.rect ui.Box { w = 10, h = 10, color = 86 }
+      ui.box { w = 150, h = 80, clip = true } {
+        ui.rect { w = 10, h = 10, color = 87 }
+        if inner then ui.rect { w = 10, h = 10, color = 85 }
+        ui.rect { w = 10, h = 10, color = 86 }
       }
     }
-    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+    ui.box { w = 100, h = 20, color = 60 } {
       for m in 0..menus {
-        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) ui.Box { w = 50, color = 42 } {
-          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) { w = 50, color = 42 } {
+          ui.rect { w = ui.FILL, h = 10, color = 43 }
         }
       }
     }
   } else if mode == 38 then {
-    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+    ui.box { w = 100, h = 20, color = 60 } {
       for m in 0..menus {
         if m == 0 && plain then {
           ui.key 1
-          ui.box ui.Box { w = 50, color = 42 } {
-            ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
-          }
+          ui.box { w = 50, color = 42 } { ui.rect { w = ui.FILL, h = 10, color = 43 } }
         } else {
-          ui.menu (m + 1) (ref opens[m]) ui.Box { w = 50, color = 42 } {
-            ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+          ui.menu (m + 1) (ref opens[m]) { w = 50, color = 42 } {
+            ui.rect { w = ui.FILL, h = 10, color = 43 }
           }
         }
       }
@@ -816,185 +812,183 @@ fn more = {
   } else if mode == 39 then {
     if !shown then {
       ui.key 3
-      ui.rect ui.Box { w = 10, h = 10, color = 90 }
+      ui.rect { w = 10, h = 10, color = 90 }
     }
     ui.key 1
-    ui.box ui.Box { w = 200, h = 100, color = 21, curve = (if shown then scene.Linear else scene.NoCurve), duration = 200, exity = 40 } {
+    ui.box { w = 200, h = 100, color = 21, curve = (if shown then scene.Linear else scene.NoCurve), duration = 200, exity = 40 } {
       ui.key 2
-      ui.box ui.Box { w = 150, h = 80, clip = true } {
-        ui.rect ui.Box { w = 10, h = 10, color = 87 }
-        if !inner then ui.rect ui.Box { w = 10, h = 10, color = 86 }
+      ui.box { w = 150, h = 80, clip = true } {
+        ui.rect { w = 10, h = 10, color = 87 }
+        if !inner then ui.rect { w = 10, h = 10, color = 86 }
       }
     }
     ui.key 4
-    ui.box ui.Box { w = 1, h = 1, scroll = wrap, curve = (if wrap then scene.Linear else scene.NoCurve), duration = 200 } {
+    ui.box { w = 1, h = 1, scroll = wrap, curve = (if wrap then scene.Linear else scene.NoCurve), duration = 200 } {
       for i in 0..crowd {
-        ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
+        ui.rect { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
       }
     }
     if odd then {
       ui.key 5
-      ui.rect ui.Box { w = 1, h = 1, color = 91 }
+      ui.rect { w = 1, h = 1, color = 91 }
     }
   } else if mode == 40 then {
     ui.key 1
-    ui.box ui.Box { w = 200, h = 100, clip = inner } {
-      let _ = ui.press 9 ui.Box { w = 120, h = 24, color = 82, hover = (if plain then 0 else 99) } { _ => }
+    ui.box { w = 200, h = 100, clip = inner } {
+      let _ = ui.press 9 { w = 120, h = 24, color = 82, hover = (if plain then 0 else 99) } { _ => }
       ui.key 2
-      ui.box ui.Box { w = 150, h = 50, scroll = true, tail = true } {
-        for i in 0..20 { ui.rect ui.Box { w = 10, h = 10, color = u64 (200 + i) } }
+      ui.box { w = 150, h = 50, scroll = true, tail = true } {
+        for i in 0..20 { ui.rect { w = 10, h = 10, color = u64 (200 + i) } }
       }
     }
-    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+    ui.box { w = 100, h = 20, color = 60 } {
       for m in 0..menus {
-        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) ui.Box { w = 50, color = 42 } {
-          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) { w = 50, color = 42 } {
+          ui.rect { w = ui.FILL, h = 10, color = 43 }
         }
       }
     }
   } else if mode == 41 then {
-    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+    ui.box { w = 100, h = 20, color = 60 } {
       for m in 0..5 {
-        ui.menu (m + 1) (ref opens[m]) ui.Box { w = 50, color = u64 (44 + m) } {
-          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        ui.menu (m + 1) (ref opens[m]) { w = 50, color = u64 (44 + m) } {
+          ui.rect { w = ui.FILL, h = 10, color = 43 }
         }
       }
     }
     ui.key 4
-    ui.box ui.Box { w = 1, h = 1 } {
+    ui.box { w = 1, h = 1 } {
       for i in 0..crowd {
-        ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
+        ui.rect { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
       }
     }
     if odd then {
       ui.key 5
-      ui.rect ui.Box { w = 1, h = 1, color = 91 }
+      ui.rect { w = 1, h = 1, color = 91 }
     }
   } else if mode == 42 then {
-    ui.box ui.Box { w = 100, pad = 4, color = 60, fade = (if odd then 0.25 else 0.5) } {
-      ui.rect ui.Box { w = 10, h = 10, color = 61 }
+    ui.box { w = 100, pad = 4, color = 60, fade = (if odd then 0.25 else 0.5) } {
+      ui.rect { w = 10, h = 10, color = 61 }
     }
-    ui.box ui.Box { w = 100, pad = 4, color = 62 } { ui.rect ui.Box { w = 10, h = 10, color = 63 } }
-    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, square = ui.TOP, color = 64, fade = 0.25 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 65 }
+    ui.box { w = 100, pad = 4, color = 62 } { ui.rect { w = 10, h = 10, color = 63 } }
+    ui.box { w = 100, h = 40, clip = true, radius = 8, square = ui.TOP, color = 64, fade = 0.25 } {
+      ui.rect { w = 10, h = 10, color = 65 }
     }
-    ui.box ui.Box { w = 100, h = 40, scroll = true, radius = 6, color = 66, fade = 1 } {
-      ui.rect ui.Box { w = 10, h = 100, color = 67 }
+    ui.box { w = 100, h = 40, scroll = true, radius = 6, color = 66, fade = 1 } {
+      ui.rect { w = 10, h = 100, color = 67 }
     }
-    ui.box ui.Box { w = 100, h = 40, clip = true, color = 68 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 69 }
+    ui.box { w = 100, h = 40, clip = true, color = 68 } { ui.rect { w = 10, h = 10, color = 69 } }
+    let _ = ui.press 70 { w = 100, h = 20, color = 70, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 71 { w = 100, h = 20, clip = true, color = 71, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 72 { w = 100, h = 20, scroll = true, color = 72, hover = 99, fade = 0.5 } { _ => }
+    ui.box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
+      ui.rect { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
     }
-    let _ = ui.press 70 ui.Box { w = 100, h = 20, color = 70, hover = 99, fade = 0.5 } { _ => }
-    let _ = ui.press 71 ui.Box { w = 100, h = 20, clip = true, color = 71, hover = 99, fade = 0.5 } { _ => }
-    let _ = ui.press 72 ui.Box { w = 100, h = 20, scroll = true, color = 72, hover = 99, fade = 0.5 } { _ => }
-    ui.box ui.Box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
-      ui.rect ui.Box { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
+    let _ = ui.press 94 { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = (if odd then 60 else 40), exity = 20 } { _ =>
+      ui.rect { w = 4, h = 4, color = 95 }
     }
-    let _ = ui.press 94 ui.Box { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = (if odd then 60 else 40), exity = 20 } { _ =>
-      ui.rect ui.Box { w = 4, h = 4, color = 95 }
+    ui.box { w = 100, h = 20, color = 100, curve = scene.EaseOut, duration = 300 } {
+      ui.rect { w = 4, h = 4, color = 101 }
     }
-    ui.box ui.Box { w = 100, h = 20, color = 100, curve = scene.EaseOut, duration = 300 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 101 }
+    let _ = ui.press 102 { w = 100, h = 20, color = 102, hover = 99 } { _ =>
+      ui.rect { w = 4, h = 4, color = 103 }
     }
-    let _ = ui.press 102 ui.Box { w = 100, h = 20, color = 102, hover = 99 } { _ =>
-      ui.rect ui.Box { w = 4, h = 4, color = 103 }
+    ui.box { w = 100, h = 20, scroll = true, color = 104 } {
+      ui.rect { w = 4, h = 40, color = 105 }
     }
-    ui.box ui.Box { w = 100, h = 20, scroll = true, color = 104 } {
-      ui.rect ui.Box { w = 4, h = 40, color = 105 }
+    ui.box { w = 100, h = 20, color = 106, fade = 0.5, enterx = 40, exitx = 40 } {
+      ui.rect { w = 4, h = 4, color = 107 }
     }
-    ui.box ui.Box { w = 100, h = 20, color = 106, fade = 0.5, enterx = 40, exitx = 40 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 107 }
+    ui.box { w = 100, h = 20, color = 108, fade = 0.5, curve = scene.EaseOut, enterx = 40, exitx = 40 } {
+      ui.rect { w = 4, h = 4, color = 109 }
     }
-    ui.box ui.Box { w = 100, h = 20, color = 108, fade = 0.5, curve = scene.EaseOut, enterx = 40, exitx = 40 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 109 }
-    }
-    ui.box ui.Box { w = 100, h = 4 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 112 }
-      ui.box ui.Box { w = 100, h = ui.FILL, clip = true, color = 110, fade = 0.5 } {
-        ui.rect ui.Box { w = 4, h = 4, color = 111 }
+    ui.box { w = 100, h = 4 } {
+      ui.rect { w = 4, h = 4, color = 112 }
+      ui.box { w = 100, h = ui.FILL, clip = true, color = 110, fade = 0.5 } {
+        ui.rect { w = 4, h = 4, color = 111 }
       }
     }
-    ui.box ui.Box { w = 100, h = 4 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 116 }
-      let _ = ui.press 113 ui.Box { w = 100, h = ui.FILL, clip = true, color = 113, hover = 99 } { _ =>
-        ui.rect ui.Box { w = 4, h = 4, color = 114 }
+    ui.box { w = 100, h = 4 } {
+      ui.rect { w = 4, h = 4, color = 116 }
+      let _ = ui.press 113 { w = 100, h = ui.FILL, clip = true, color = 113, hover = 99 } { _ =>
+        ui.rect { w = 4, h = 4, color = 114 }
       }
     }
-    ui.rect ui.Box { w = 100, h = 20, color = 115, curve = scene.EaseOut }
-    ui.box ui.Box { w = 100, h = 20, color = 117, fade = 0.5, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 118 }
+    ui.rect { w = 100, h = 20, color = 115, curve = scene.EaseOut }
+    ui.box { w = 100, h = 20, color = 117, fade = 0.5, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+      ui.rect { w = 4, h = 4, color = 118 }
     }
-    ui.box ui.Box { w = 100, h = 20, clip = true, color = 120, duration = 300 } {
-      ui.rect ui.Box { w = 4, h = 4, color = 121 }
+    ui.box { w = 100, h = 20, clip = true, color = 120, duration = 300 } {
+      ui.rect { w = 4, h = 4, color = 121 }
     }
-    ui.box ui.Box { w = 100, h = 20, clip = true, color = 125, curve = scene.EaseOut } {
-      ui.rect ui.Box { w = 4, h = 4, color = 126 }
+    ui.box { w = 100, h = 20, clip = true, color = 125, curve = scene.EaseOut } {
+      ui.rect { w = 4, h = 4, color = 126 }
     }
-    ui.box ui.Box { row = true, w = 4, h = 10 } {
-      ui.rect ui.Box { w = 4, h = 10, color = 124 }
-      ui.box ui.Box { w = ui.FILL, h = 10, clip = true, color = 122 } {
-        ui.rect ui.Box { w = 4, h = 4, color = 123 }
+    ui.box { row = true, w = 4, h = 10 } {
+      ui.rect { w = 4, h = 10, color = 124 }
+      ui.box { w = ui.FILL, h = 10, clip = true, color = 122 } {
+        ui.rect { w = 4, h = 4, color = 123 }
       }
-      ui.box ui.Box { w = ui.FILL, h = 10, color = 127, fade = 0.5 } {
-        ui.rect ui.Box { w = 4, h = 4, color = 128 }
+      ui.box { w = ui.FILL, h = 10, color = 127, fade = 0.5 } {
+        ui.rect { w = 4, h = 4, color = 128 }
       }
     }
   } else if mode == 45 then {
     ui.image.draw shot 40 30
-    ui.box ui.Box { w = 20, h = 10 } { ui.image.draw shot 20 10 }
+    ui.box { w = 20, h = 10 } { ui.image.draw shot 20 10 }
   } else if mode == 46 then {
     ui.key 1
-    ui.box ui.Box { w = 200, h = 100, clip = inner } { ui.image.draw shot 40 30 }
-    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+    ui.box { w = 200, h = 100, clip = inner } { ui.image.draw shot 40 30 }
+    ui.box { w = 100, h = 20, color = 60 } {
       for m in 0..menus {
-        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) ui.Box { w = 50, color = 42 } {
-          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) { w = 50, color = 42 } {
+          ui.rect { w = ui.FILL, h = 10, color = 43 }
         }
       }
     }
   } else if mode == 44 then {
     ui.text "plain" INK
     if lit then ui.shimmer { waits () } else waits ()
-    ui.rect ui.Box { w = 10, h = 10, color = 96 }
+    ui.rect { w = 10, h = 10, color = 96 }
   } else if mode == 43 then {
-    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 75 }
+    ui.box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
+      ui.rect { w = 10, h = 10, color = 75 }
     }
-    ui.show 7 false ui.Box { w = 20, h = 20, clip = true, radius = 6, fade = 0.5 }
-    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = (if odd then 78 else 0), curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 77 }
+    ui.show 7 false { w = 20, h = 20, clip = true, radius = 6, fade = 0.5 }
+    ui.box { w = 100, h = 40, clip = true, radius = 8, color = (if odd then 78 else 0), curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect { w = 10, h = 10, color = 77 }
     }
-    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 80, curve = scene.EaseOut, duration = 300 } {
-      ui.rect ui.Box { w = 10, h = 100, color = 81 }
+    ui.box { w = 100, h = 40, scroll = true, color = 80, curve = scene.EaseOut, duration = 300 } {
+      ui.rect { w = 10, h = 100, color = 81 }
     }
-    let _ = ui.press 82 ui.Box { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
-      ui.rect ui.Box { w = 10, h = 10, color = 83 }
+    let _ = ui.press 82 { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
+      ui.rect { w = 10, h = 10, color = 83 }
     }
-    let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } { _ =>
-      ui.rect ui.Box { w = 10, h = 100, color = 88 }
+    let _ = ui.press 87 { w = 100, h = 20, scroll = true, color = 87, hover = 99, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } { _ =>
+      ui.rect { w = 10, h = 100, color = 88 }
     }
-    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 92, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
-      ui.rect ui.Box { w = 10, h = 100, color = 93 }
+    ui.box { w = 100, h = 40, scroll = true, color = 92, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect { w = 10, h = 100, color = 93 }
     }
-    ui.box ui.Box { w = 100, h = 40, clip = clipped, scroll = late, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 85 }
+    ui.box { w = 100, h = 40, clip = clipped, scroll = late, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect { w = 10, h = 10, color = 85 }
     }
-    ui.box ui.Box { w = 100, h = (if nofade then 100 else 40), clip = true, radius = 8, color = 76, curve = scene.EaseOut, duration = 300 } {
-      ui.rect ui.Box { w = 10, h = 10, color = 79 }
+    ui.box { w = 100, h = (if nofade then 100 else 40), clip = true, radius = 8, color = 76, curve = scene.EaseOut, duration = 300 } {
+      ui.rect { w = 10, h = 10, color = 79 }
     }
     if late then {
-      ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = 96, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
-        ui.rect ui.Box { w = 10, h = 10, color = 97 }
+      ui.box { w = 100, h = 40, clip = true, radius = 8, color = 96, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+        ui.rect { w = 10, h = 10, color = 97 }
       }
-      ui.box ui.Box { w = 100, h = 40, scroll = true, fade = 0.5, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
-        ui.rect ui.Box { w = 10, h = 100, color = 98 }
+      ui.box { w = 100, h = 40, scroll = true, fade = 0.5, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+        ui.rect { w = 10, h = 100, color = 98 }
       }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
     ui.text label[0..label.len] INK
   } else if mode == 24 then {
-    ui.memo 50 version ui.Box { } {
+    ui.memo 50 version { } {
       runs = runs + 1
       ui.key 5
       ui.text "AAAA" INK
@@ -1005,22 +999,22 @@ fn more = {
     }
   } else if mode == 25 then {
     if before > 0 then ui.text long[0..before] INK
-    ui.memo 51 version ui.Box { } {
+    ui.memo 51 version { } {
       runs = runs + 1
       ui.text long[0..20000] INK
       ui.text long[0..20000] INK
     }
   } else if mode == 26 then {
-    if before == 1 then ui.press 7 ui.Box { } { ui.text "the press says this" INK }
-    if before == 2 then ui.press 7 ui.Box { } { ui.text "the kept block says this" INK }
-    ui.memo 7 version ui.Box { } {
+    if before == 1 then ui.press 7 { } { ui.text "the press says this" INK }
+    if before == 2 then ui.press 7 { } { ui.text "the kept block says this" INK }
+    ui.memo 7 version { } {
       runs = runs + 1
       ui.text "the kept block says this" INK
     }
   } else if mode == 22 then {
     ui.states 77 0
-    ui.press 43 ui.Box { w = 60, h = 20, color = 60 } {
-      ui.memo 44 version ui.Box { } {
+    ui.press 43 { w = 60, h = 20, color = 60 } {
+      ui.memo 44 version { } {
         runs = runs + 1
         ui.text "kept" INK
       }
@@ -1028,145 +1022,139 @@ fn more = {
       ui.states 78 0
     }
   } else if mode == 17 then {
-    ui.press 40 ui.Box { w = 60, h = 20, color = 60 } {
-      ui.memo 41 version ui.Box { } {
+    ui.press 40 { w = 60, h = 20, color = 60 } {
+      ui.memo 41 version { } {
         runs = runs + 1
-        ui.rect ui.Box { w = 10, h = 10, color = 61, hover = 62 }
+        ui.rect { w = 10, h = 10, color = 61, hover = 62 }
       }
     }
   } else if mode == 18 then {
     for row in 0..600 {
-      ui.press (100 + row) ui.Box { w = 60, h = 1, hover = 70 } {
+      ui.press (100 + row) { w = 60, h = 1, hover = 70 } {
         ui.text "x" INK
         ui.states 71 0
       }
     }
   } else if mode == 19 then {
-    ui.press 42 ui.Box { w = 60, h = 20, color = 60 } {
-      for _ in 0..4094 { ui.rect ui.Box { w = 1, h = 1 } }
+    ui.press 42 { w = 60, h = 20, color = 60 } {
+      for _ in 0..4094 { ui.rect { w = 1, h = 1 } }
       ui.text "lost" INK
       ui.states 34 0
     }
   } else if mode == 20 then {
-    ui.press 50 ui.Box { w = 60, h = 20, color = 63 } {
-      ui.rect ui.Box { w = 20, h = 20, hover = 64 }
-    }
-    ui.rect ui.Box { w = 10, h = 10, color = 65, hover = 66 }
+    ui.press 50 { w = 60, h = 20, color = 63 } { ui.rect { w = 20, h = 20, hover = 64 } }
+    ui.rect { w = 10, h = 10, color = 65, hover = 66 }
   } else if mode == 21 then {
-    ui.press 51 ui.Box { w = 60, h = 40, color = 67 } { _ =>
-      ui.press 52 ui.Box { w = 30, h = 20, color = 68, hover = 69 } { }
-      ui.press 53 ui.Box { w = 30, h = 20, color = 72, watch = true } { }
+    ui.press 51 { w = 60, h = 40, color = 67 } { _ =>
+      ui.press 52 { w = 30, h = 20, color = 68, hover = 69 } { }
+      ui.press 53 { w = 30, h = 20, color = 72, watch = true } { }
     }
   } else if mode == 10 then {
-    ui.press 9 ui.Box { row = true, w = 100, h = 24, color = 31, hover = hovers, pressed = presses } {
+    ui.press 9 { row = true, w = 100, h = 24, color = 31, hover = hovers, pressed = presses } {
       ui.icon ui.icons.Circle false
       ui.states 0 1
       ui.text "label" INK
       ui.states 0 34
     }
   } else if mode == 4 then {
-    ui.box ui.Box { w = 100, h = room } {
-      ui.rect ui.Box { w = 10, h = 10 }
-      ui.box ui.Box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = scene.Linear, duration = 200 } {
-        ui.rect ui.Box { w = 10, h = 300, color = 6 }
+    ui.box { w = 100, h = room } {
+      ui.rect { w = 10, h = 10 }
+      ui.box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = scene.Linear, duration = 200 } {
+        ui.rect { w = 10, h = 300, color = 6 }
       }
     }
   } else if mode == 5 then {
     if shown then {
       ui.key 1
-      ui.box ui.Box { w = 100, h = 60, color = 21, curve = scene.Linear, duration = 200, exity = 40 } {
-        ui.box ui.Box { w = 50, h = 30, clip = true } {
-          for i in 0..3 { ui.rect ui.Box { w = 10, h = 10, color = u64 (22 + i) } }
+      ui.box { w = 100, h = 60, color = 21, curve = scene.Linear, duration = 200, exity = 40 } {
+        ui.box { w = 50, h = 30, clip = true } {
+          for i in 0..3 { ui.rect { w = 10, h = 10, color = u64 (22 + i) } }
         }
-        ui.show 7 false ui.Box { w = 20, h = 20 }
+        ui.show 7 false { w = 20, h = 20 }
       }
     }
-    for i in 0..crowd { ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i) } }
+    for i in 0..crowd { ui.rect { w = 1, h = 1, color = u64 (1000 + i) } }
   } else if mode == 6 then {
-    ui.memo 1 version ui.Box { w = 60 } {
+    ui.memo 1 version { w = 60 } {
       runs = runs + 1
       ui.paint 77
       ui.cut "a label longer than sixty units" INK ui.Start
     }
     ui.text "NEXT" INK
   } else if mode == 7 then {
-    ui.memo 1 version ui.Box { w = 200, h = ui.FILL } {
+    ui.memo 1 version { w = 200, h = ui.FILL } {
       runs = runs + 1
       described = 0
-      ui.list 2 ui.Box { w = 200, h = ui.FILL } 10000 24 { i =>
+      ui.list 2 { w = 200, h = ui.FILL } 10000 24 { i =>
         described = described + 1
-        ui.box ui.Box { color = u64 (100 + i) } { }
+        ui.box { color = u64 (100 + i) } { }
       }
     }
   } else if mode == 8 then {
     if grabs then ui.grab ()
     grabs = false
-    ui.memo 1 version ui.Box { w = 200 } {
+    ui.memo 1 version { w = 200 } {
       runs = runs + 1
-      let _ = ui.field 3 (ref typed) typedtext ui.Box { w = 100, h = 20 } INK
+      let _ = ui.field 3 (ref typed) typedtext { w = 100, h = 20 } INK
     }
   } else if mode == 11 then {
-    ui.list 20 ui.Box { w = 300, h = 240 } 1000 100 { i =>
-      ui.box ui.Box { color = u64 (100 + i) } {
+    ui.list 20 { w = 300, h = 240 } 1000 100 { i =>
+      ui.box { color = u64 (100 + i) } {
         if i == 0 then {
-          ui.list 21 ui.Box { w = 100, h = 60 } 3 24 { j =>
-            ui.box ui.Box { color = u64 (50 + j) } { }
-          }
+          ui.list 21 { w = 100, h = 60 } 3 24 { j => ui.box { color = u64 (50 + j) } { } }
         }
       }
     }
   } else if mode == 12 then {
     ui.text long[0..131070] INK
     ui.text long[0..131070] INK
-    ui.memo 1 version ui.Box { w = 60 } { ui.cut "a label longer than sixty units" INK ui.Start }
+    ui.memo 1 version { w = 60 } { ui.cut "a label longer than sixty units" INK ui.Start }
   } else if mode == 13 then {
     if shown then {
       ui.text long[0..131070] INK
       ui.text long[0..131070] INK
     }
-    ui.memo 1 version ui.Box { w = 200 } {
+    ui.memo 1 version { w = 200 } {
       runs = runs + 1
       ui.text "hello world" INK
     }
   } else if mode == 14 then {
-    for _ in 0..crowd { ui.rect ui.Box { w = 1, h = 1 } }
-    ui.memo 1 version ui.Box { w = 200 } {
+    for _ in 0..crowd { ui.rect { w = 1, h = 1 } }
+    ui.memo 1 version { w = 200 } {
       runs = runs + 1
-      for i in 0..10 { ui.rect ui.Box { w = 1, h = 1, color = u64 (60 + i) } }
+      for i in 0..10 { ui.rect { w = 1, h = 1, color = u64 (60 + i) } }
     }
   } else if mode == 15 then {
     for _ in 0..2 {
-      ui.box ui.Box { row = true, w = ui.FILL, h = 1 } {
+      ui.box { row = true, w = ui.FILL, h = 1 } {
         for i in 0..crowd {
-          ui.box ui.Box { w = 1, h = 1, color = u64 (100 + i), clip = true } {
-            ui.rect ui.Box { w = 1, h = 1, color = u64 (900 + i) }
+          ui.box { w = 1, h = 1, color = u64 (100 + i), clip = true } {
+            ui.rect { w = 1, h = 1, color = u64 (900 + i) }
           }
         }
       }
     }
-    ui.memo 1 version ui.Box { w = 200, h = 200 } {
+    ui.memo 1 version { w = 200, h = 200 } {
       runs = runs + 1
-      ui.list 3 ui.Box { w = 200, h = 200 } 1000 20 { i =>
-        ui.box ui.Box { color = u64 (2000 + i) } { }
-      }
+      ui.list 3 { w = 200, h = 200 } 1000 20 { i => ui.box { color = u64 (2000 + i) } { } }
     }
   } else if mode == 16 then {
-    ui.rect ui.Box { w = 200, h = above, color = 5 }
-    ui.memo 2 version ui.Box { w = 200, h = ui.FILL } {
+    ui.rect { w = 200, h = above, color = 5 }
+    ui.memo 2 version { w = 200, h = ui.FILL } {
       runs = runs + 1
       firstrow = -1
-      ui.list 3 ui.Box { w = 200, h = ui.FILL } 1000 20 { i =>
+      ui.list 3 { w = 200, h = ui.FILL } 1000 20 { i =>
         if firstrow < 0 then firstrow = i
-        ui.box ui.Box { color = u64 (2000 + i) } { }
+        ui.box { color = u64 (2000 + i) } { }
       }
     }
   } else {
     described = 0
     if bring >= 0 then ui.rowto bring
     bring = -1
-    ui.list listkey ui.Box { w = 300, h = 240 } rowcount 24 { i =>
+    ui.list listkey { w = 300, h = 240 } rowcount 24 { i =>
       described = described + 1
-      ui.box ui.Box { color = u64 (100 + i) } { }
+      ui.box { color = u64 (100 + i) } { }
     }
   }
 }
