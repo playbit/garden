@@ -3,9 +3,8 @@
 #include "lang/graph_in.h"
 #include "lang/share.h"
 
-#define PIN      'p'
-#define PENDING  'f'
-#define PINS_MAX 16u
+#define PIN     'p'
+#define PENDING 'f'
 
 static void local_key(uint8_t key[33], uint8_t prefix, const uint8_t hash[32]) {
     key[0] = prefix;
@@ -283,8 +282,8 @@ static enum share_result pin(
             pins++;
             r = kv_next(g->s, &c);
         }
-        if (pins >= PINS_MAX) {
-            out_printf(g->err, "source: all %u source pin slots are in use\n", PINS_MAX);
+        if (pins >= SHARE_PINS_MAX) {
+            out_printf(g->err, "source: all %u source pin slots are in use\n", SHARE_PINS_MAX);
             f = -1;
         } else if (r != 0 && r != KV_E_NOTFOUND)
             f = -1;
@@ -299,7 +298,9 @@ static enum share_result pin(
                 received->count * sizeof(struct share_asset))))
         result = SHARE_ERROR;
     if (result == SHARE_OK && inv->assets.count) {
-        if (received || flag == SHARE_PUBLISHED) {
+        if (g->hold_assets && !g->hold_assets(&inv->assets))
+            result = SHARE_ERROR;
+        else if (received || flag == SHARE_PUBLISHED) {
             if (!g->transfer_assets || !g->transfer_assets(&inv->assets, flag == SHARE_PUBLISHED))
                 result = SHARE_ERROR;
         } else if (!g->verify_local_assets || !g->verify_local_assets(&inv->assets)) {

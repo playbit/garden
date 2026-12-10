@@ -91,6 +91,7 @@ struct share_assets;
 struct graph {
     /* Sharing moves the blobs of a closure, or checks this instance has them
      * before a local installation (lang/share.c). */
+    int (*hold_assets)(const struct share_assets*);
     int (*transfer_assets)(const struct share_assets*, int publish);
     int (*verify_local_assets)(const struct share_assets*);
     struct kv*           s;   /* the embedder's, open */

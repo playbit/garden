@@ -8,7 +8,7 @@ fn descriptor -> std.fs.BlobInfo = std.fs.blobinfo (text ()).len 123 456 (sha256
 fn upload inbox rchan Upload = {
   use sys.fs
   var job = try recv inbox
-  var pin = fs.blobs.Pin { sha256 (descriptor ()), descriptor () }
+  var pin = fs.blobs.Pin { sha256 (descriptor ()), descriptor (), false }
   assert fs.transfer.retain (text ()) pin true == fs.blobs.Ok
   let sealed, locator = fs.privateblob.seal (ref job.domain) pin
   assert sealed == fs.blobs.Ok

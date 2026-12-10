@@ -13,7 +13,10 @@ struct share_entry {
     uint8_t  hash[32];
     uint32_t size;
 };
+#define SHARE_PINS_MAX 16u
+
 /* A public blob's Blob ID: SHA-256 of its zero-time GRDNBLB1 descriptor. */
+
 struct share_asset {
     uint8_t id[32];
 };

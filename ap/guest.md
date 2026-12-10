@@ -341,6 +341,6 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 It interrupts a PUT, restarts the provider, and reopens the receipt. A
 fresh signed-out Garden fetches both immutable objects over HTTP/3 from the
 configured base with the AP stopped. The fixture also exercises empty and shared
-payloads, failed verification, and a signed-out upload request while the AP is
+payloads, selected public cache retirement and a verified refetch, failed verification, and a signed-out upload request while the AP is
 reachable. For the file-backed model fixture, repeat the command with
 `--size-mib 1` or `--size-bytes 1048613`.

@@ -165,7 +165,7 @@ fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
 
 fn carrier digest std.fs.Digest, size int -> blobs.Pin = {
   let descriptor = std.fs.blobinfo size 0 0 digest
-  blobs.Pin { sha256 descriptor, descriptor }
+  blobs.Pin { sha256 descriptor, descriptor, false }
 }
 
 -- The provider returns the profile's read base with the descriptor. The
@@ -224,16 +224,41 @@ fn release = { editing = false }
 -- The exclusive fetch slot remains private across hash steps. Adopt it into
 -- the shared publication stage only after the full descriptor verifies.
 fn finishdraft size int, created int, modified int, expected str, live (fn -> bool) -> blobs.Result = {
+  finishstored size created modified expected false "" { live () }
+}
+
+fn finishstored size int, created int, modified int, expected str, cached bool, origin str, live (fn -> bool) -> blobs.Result = {
   if !live () then return blobs.Result { status = blobs.Unavailable }
+  if size == 0 && cached then {
+    let d = std.fs.blobinfo 0 created modified (sha256 "")
+    var pin = blobs.Pin { sha256 d, d, true }
+    if expected.len != 0 && !blobs.same expected pin.id then return blobs.Result { status = blobs.Integrity }
+    if origin.len != 0 then {
+      let saved = cache.remember pin.id origin
+      if saved != blobs.Ok then return blobs.Result { status = saved }
+    }
+    let canonical = shared.legacy pin.id
+    if canonical.status != blobs.Unavailable then return canonical
+    let old = blobs.verify (blobs.storage pin) pin.id
+    if old.status == blobs.Ok then return blobs.Result { blobs.Ok, pin }
+    if old.status != blobs.Unavailable then return old
+    let ready = blobs.begin 0
+    if ready != blobs.Ok then return blobs.Result { status = ready }
+    return blobs.install pin true
+  }
   if size == 0 then {
     let ready = blobs.begin 0
     if ready != blobs.Ok then return blobs.Result { status = ready }
     return blobs.finishchecked created modified true expected
   }
-  let verified, retained = blobs.preparedraft FETCH_SLOT size created modified { live () }
+  let verified, retained = blobs.preparestored FETCH_SLOT size created modified cached { live () }
   if verified.status != blobs.Ok then return verified
   if expected.len != 0 && !blobs.same expected verified.pin.id then return blobs.Result { status = blobs.Integrity }
   if !live () then return blobs.Result { status = blobs.Unavailable }
+  if cached && origin.len != 0 then {
+    let saved = cache.remember verified.pin.id origin
+    if saved != blobs.Ok then return blobs.Result { status = saved }
+  }
   if retained then return verified
   let ready = blobs.adopt FETCH_SLOT size
   if ready != blobs.Ok then return blobs.Result { status = ready }
@@ -243,7 +268,7 @@ fn finishdraft size int, created int, modified int, expected str, live (fn -> bo
 -- A public blob: its descriptor's two times are zero. With put at least
 -- zero nothing is fetched: the draft holds a put's put bytes already, and
 -- the result names the blob they make.
-fn fetchpublic port opt wchan Open, id std.fs.Digest, put int -> blobs.Result = fetchlive port id "" true put {
+fn fetchpublic port opt wchan Open, id std.fs.Digest, base str, put int -> blobs.Result = fetchlive port id base true put {
   true
 }
 
@@ -264,7 +289,8 @@ type Fetched = rec
   status blobs.Status,
   size int,
   created int,
-  modified int
+  modified int,
+  base buffer 1024 byte
 
 -- The seal of a fetched body and of a put's is this one call: its hash
 -- yields, so each place that calls it carries its own copy of the code.
@@ -276,16 +302,21 @@ fn fetch port opt wchan Open, id std.fs.Digest, base str, public bool, put int, 
     } else got.status = blobs.Unavailable
   }
   if got.status != blobs.Ok then return blobs.Result { status = got.status }
-  finishdraft got.size got.created got.modified (if put < 0 then id[0..32] else id[0..0]) {
+  finishstored got.size got.created got.modified (if put < 0 then id[0..32] else id[0..0]) public got.base {
     live ()
   }
 }
 
+-- A profile can move to a new read base. Resolve the descriptor once
+-- there and bind the payload to that answer. Only a full verification
+-- replaces the old receipt.
 fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> Fetched = {
   if !live () then return Fetched { status = blobs.Unavailable }
   var meta = object (clone port) id blobs.HEADER base
+  let retrybase = public && meta.status == blobs.Unavailable && base.len != 0
+  if retrybase then meta = object (clone port) id blobs.HEADER ""
   if meta.status != blobs.Ok then return Fetched { status = meta.status }
-  if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return Fetched { status = blobs.Integrity }
+  if meta.base.len == 0 || !retrybase && base.len != 0 && !blobs.same base meta.base then return Fetched { status = blobs.Integrity }
   var d = arr 64 byte
   if let input = meta.body then {
     let read = receivebody input d.len { pos bytes =>
@@ -312,7 +343,7 @@ fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn ->
       let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
       if appended < 0 then blobs.failure appended else blobs.Ok
     }
-    return Fetched { read, size, load int d 16, load int d 24 }
+    return Fetched { read, size, load int d 16, load int d 24, meta.base }
   }
   Fetched { status = blobs.Unavailable }
 }

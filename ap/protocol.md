@@ -358,7 +358,8 @@ AP checks the whole SHA-256, including the saved prefix, and the length.
 A disk-backed AP can rehash its private staging file at COMMIT. Publish the payload
 before the descriptor. Confirm both are available through the configured
 base before replying RETAINED. A retry after a lost receipt returns the same
-ID.
+ID. RETAINED carries no read URL. A guest records a reacquisition origin
+only after verifying the descriptor and payload there.
 The descriptor has a 64-bit payload length. A provider can return FULL when
 storage is exhausted or BUSY when competing work prevents admission. If the
 connection closes before RETAINED, a later PUT can reuse the provider's

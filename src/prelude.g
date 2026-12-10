@@ -303,6 +303,10 @@ fn recordfinish key str -> int
 -- key, 0 for an empty one, or a negative error.
 fn recordpublish key str -> int
 
+-- Synchronously retire the record and its owned extents. Another live grant
+-- returns Busy. Its key can be sealed again after retirement.
+fn recorddrop key str -> int
+
 -- A capability for another cell to map the record with the 32-byte key
 -- through, with READ and TRANSFER alone, after the record's size, which is
 -- negative for a record kept as extents. With no capability, a negative

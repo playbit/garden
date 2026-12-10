@@ -55,6 +55,7 @@ enum {
     FSHARE_PUT = 38,
     FSHARE_GRANT = 39,
     FSHARE_WRITE = 40,
+    FSHARE_HOLDS = 41,
     FSHARE_RANGE = 42,
     FSHARE_EXPORT_RANGE = 43
 };
