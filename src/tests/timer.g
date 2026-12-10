@@ -1,5 +1,5 @@
 -- tests.timer: a cell's timers (docs/lang.md 4, "Timers"; docs/m3.md 2,
--- "The deadline"): sleep, select's until case across cells, and
+-- "The deadline"): std.time.sleep, select's until case across cells, and
 -- std.timer's set. A sleep wakes no sooner than it said. A set's heap
 -- gives 64 timers started in no order back in theirs and refuses a 65th;
 -- a stopped timer is never due; one that missed turns is due once and
@@ -33,7 +33,7 @@
 
 fn main = {
   let t0 = monotime ()
-  sleep 5ms
+  std.time.sleep 5ms
   assert monotime () - t0 >= 5ms
   print "timer: slept\n"
   heap ()
@@ -96,7 +96,7 @@ fn misses = {
 
 fn feed tx wchan int = {
   loop {
-    sleep 15ms
+    std.time.sleep 15ms
     if !send tx 1 then return
   }
 }
@@ -140,7 +140,7 @@ fn adder asked rchan int, answer wchan int = {
 }
 
 fn nudge d Duration, ask wchan int = {
-  sleep d
+  std.time.sleep d
   try send ask 2
 }
 
@@ -163,7 +163,7 @@ fn rides = {
 type Big = rec bytes arr 3000 byte, n int
 
 fn hoard rx rchan Big, done wchan int = {
-  sleep 20ms
+  std.time.sleep 20ms
   let a = try recv rx
   let b = try recv rx
   try send done (a.n + b.n)
@@ -183,7 +183,7 @@ fn jams = {
 }
 
 fn late d Duration, answer wchan int = {
-  sleep d
+  std.time.sleep d
   if !send answer 1 then return
 }
 

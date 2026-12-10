@@ -1382,8 +1382,8 @@ the end of the ready queue.
 
 The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `spawn prog`, `select` without
-`default`, `for` over a channel and calls that transitively suspend, `sleep`
-among them. A
+`default`, `for` over a channel and calls that transitively suspend,
+`std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and base of its data stacks. Variable-size arguments are
@@ -1697,8 +1697,9 @@ flowchart LR
   reached. A case with it is never ready and the cell waits as if the case
   were not there, so a loop writes one `select` whether or not it has a
   deadline.
-- **`sleep d`.** The prelude's `fn sleep d Duration` is a `select` with only
-  an `until` case, `d` from now: this coroutine waits and the others run.
+- **`std.time.sleep d`.** [`std.time`](../src/std/time.g)'s `sleep` is a
+  `select` with only an `until` case, `d` from now: the calling coroutine
+  waits and the cell's others run.
 - **Many timers.** [`std.timer`](../src/std/timer.g) keeps a set of
   timers, each due once or every period, as a heap in the loop that
   waits for them: the loop waits `until (std.timer.next ts)` beside its
