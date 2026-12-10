@@ -643,6 +643,75 @@ static struct share_field share_field(struct share* share, enum share_count what
     bug("a share's count of no kind");
 }
 
+/* What one of what weighs in share_held, in bytes: n of it are n times
+ * that. objects_charge and queues_charge are linear, and fixed once any
+ * share holds an object: side_bytes grows only before the table's first
+ * step (objects_side_table), and a queue's pages are the host's page
+ * size. The dirty units are not in share_held, and nest in no chain. */
+static uint64_t share_weight(enum share_count what) {
+    switch (what) {
+        case SHARE_BYTES:       return 1;
+        case SHARE_OBJECTS:     return objects_charge(1);
+        case SHARE_QUEUES:      return queues_charge(1);
+        case SHARE_DIRTY_HUGE:
+        case SHARE_DIRTY_SMALL: return 0;
+        case SHARE_CELLS:       return SV_CELL_RAM;
+        case SHARE_RAM:         return SYS_BLOCK_SIZE;
+        case SHARE_CAP_BYTES:   return 1;
+        case SHARE_STACK_PAGES: return STACK_ALIAS_CHARGE;
+    }
+    bug("a share's count of no kind");
+}
+
+/* bytes more, or fewer, in below of first and each share above it.
+ * Bound: SYS_SHARE_DEPTH_MAX shares, past which a chain is sv's bug. */
+static void chain_add(struct share* first, uint64_t bytes) {
+    struct share* s = first;
+    for (uint32_t i = 0; s != NULL; i++, s = s->parent) {
+        if (i == SYS_SHARE_DEPTH_MAX || bytes > UINT64_MAX - s->below) {
+            bug("a share's chain past SYS_SHARE_DEPTH_MAX, or its below past its width");
+        }
+        s->below += bytes;
+    }
+}
+
+/* A share that holds nothing hangs from nothing (sv/cap.h, share_add):
+ * after a count of its, or below, comes down, so that a slot no cell is
+ * charged to keeps no chain for its next start to walk. */
+static void share_unhang_empty(struct share* share) {
+    if (share_held(share) == 0) {
+        share->parent = NULL;
+    }
+}
+
+/* Each share emptied on the way hangs free, the next up read first: the
+ * bytes come off every share of the chain as it was. */
+static void chain_sub(struct share* first, uint64_t bytes) {
+    struct share* s = first;
+    for (uint32_t i = 0; s != NULL; i++) {
+        if (i == SYS_SHARE_DEPTH_MAX || bytes > s->below) {
+            bug("a share's chain past SYS_SHARE_DEPTH_MAX, or its below below zero");
+        }
+        s->below -= bytes;
+        struct share* next = s->parent;
+        share_unhang_empty(s);
+        s = next;
+    }
+}
+
+/* n of what in bytes, for share's chain: 0 for a share that hangs from
+ * none, which asks no weight. */
+static uint64_t chain_bytes(const struct share* share, enum share_count what, uint64_t n) {
+    if (share->parent == NULL || n == 0) {
+        return 0;
+    }
+    uint64_t weight = share_weight(what);
+    if (weight != 0 && n > UINT64_MAX / weight) {
+        bug("a share's count past what its chain can hold");
+    }
+    return n * weight;
+}
+
 void share_add(struct share* share, enum share_count what, uint64_t n) {
     struct share_field f = share_field(share, what);
     if (f.narrow != NULL) {
@@ -650,12 +719,13 @@ void share_add(struct share* share, enum share_count what, uint64_t n) {
             share_bug(f.name, " past its width");
         }
         *f.narrow = (uint32_t)(*f.narrow + n);
-        return;
+    } else {
+        if (n > UINT64_MAX - *f.wide) {
+            share_bug(f.name, " past its width");
+        }
+        *f.wide += n;
     }
-    if (n > UINT64_MAX - *f.wide) {
-        share_bug(f.name, " past its width");
-    }
-    *f.wide += n;
+    chain_add(share->parent, chain_bytes(share, what, n));
 }
 
 void share_sub(struct share* share, enum share_count what, uint64_t n) {
@@ -665,12 +735,14 @@ void share_sub(struct share* share, enum share_count what, uint64_t n) {
             share_bug(f.name, " below zero");
         }
         *f.narrow = (uint32_t)(*f.narrow - n);
-        return;
+    } else {
+        if (n > *f.wide) {
+            share_bug(f.name, " below zero");
+        }
+        *f.wide -= n;
     }
-    if (n > *f.wide) {
-        share_bug(f.name, " below zero");
-    }
-    *f.wide -= n;
+    chain_sub(share->parent, chain_bytes(share, what, n));
+    share_unhang_empty(share);
 }
 
 void share_move(struct share* from, struct share* to, enum share_count what, uint64_t n) {
@@ -683,6 +755,53 @@ void share_limit_set(struct share* share, uint32_t limit) {
         bug("a limit set on no share");
     }
     share->limit = limit;
+}
+
+uint32_t share_depth(const struct share* share) {
+    uint32_t depth = 0;
+    for (const struct share* s = share; s != NULL; s = s->parent) {
+        if (depth == SYS_SHARE_DEPTH_MAX) {
+            bug("a share's chain past SYS_SHARE_DEPTH_MAX");
+        }
+        depth++;
+    }
+    return depth;
+}
+
+void share_parent_set(struct share* share, struct share* parent) {
+    if (share == NULL) {
+        bug("a parent set on no share");
+    }
+    uint32_t depth = 0;
+    for (const struct share* s = parent; s != NULL; s = s->parent) {
+        if (s == share || depth + 1 == SYS_SHARE_DEPTH_MAX) {
+            bug("a share hung under itself, or past SYS_SHARE_DEPTH_MAX");
+        }
+        depth++;
+    }
+    uint64_t held = share_held(share);
+    chain_sub(share->parent, held);
+    share->parent = parent;
+    chain_add(parent, held);
+}
+
+uint64_t share_chain_left(const struct share* first) {
+    uint64_t left = UINT64_MAX;
+    uint32_t i = 0;
+    for (const struct share* s = first; s != NULL; s = s->parent, i++) {
+        if (i == SYS_SHARE_DEPTH_MAX) {
+            bug("a share's chain past SYS_SHARE_DEPTH_MAX");
+        }
+        uint64_t limit = (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE;
+        uint64_t held = share_held(s);
+        uint64_t room = held < limit ? limit - held : 0;
+        left = room < left ? room : left;
+    }
+    return left;
+}
+
+bool share_chain_fits(const struct share* first, uint64_t bytes) {
+    return bytes <= share_chain_left(first);
 }
 
 /* ---- Objects ---------------------------------------------------------- */
@@ -701,8 +820,8 @@ uint64_t objects_charge(uint32_t n) {
 }
 
 /* Whether share, NULL for sv's own, has room for bytes more of what it
- * holds (sv/cap.h, share_held), under its limit. It asks the machine's
- * room nothing. */
+ * holds (sv/cap.h, share_held), under its limit and each limit up its
+ * chain (share_chain_fits). It asks the machine's room nothing. */
 static bool share_fits(const struct share* share, uint64_t bytes) {
     return share == NULL
         || cell_share_fits(share, (uint64_t)cell_ram_limit(share) * SYS_BLOCK_SIZE, bytes);

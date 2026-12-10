@@ -326,7 +326,7 @@ int64_t sv_cell_stop(uint64_t index) {
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
     return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0 || s->queues != 0
-        || s->objects > 1;
+        || s->objects > 1 || s->below != 0;
 }
 
 /* The slot's thread, made at the first start into it (sv/main.c,
@@ -360,8 +360,9 @@ uint64_t sv_root_charge(const struct cell_spawn* d) {
 /* A root (sv/main.c, root_admit and root_install): its slot, room in the
  * slot's share for the objects that come with it, its Cell object and the
  * heap and store its starter paid for (start_objects; the model has no
- * blob table), its RAM, its thread and its image; then its spaces and
- * endpoints, and the Cell object charged to its own slot's share. */
+ * blob table), its RAM, its thread and its image, in the slot's share, a
+ * top (sv/main.c, root_admit); then its spaces and endpoints, and the
+ * Cell object charged to its own slot's share. */
 static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     flags = 0;
@@ -392,7 +393,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (!objects_room(NULL, 1))
         return SYS_E_FULL; /* an entry for its Cell object */
     uint64_t bytes;        /* with the cell, the objects that come to its share */
-    if (cell_ram_start_room(blocks, &c->share, limit, sv_root_charge(d), &bytes) < 0
+    if (cell_ram_start_room(blocks, &c->share, NULL, limit, sv_root_charge(d), &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     int64_t r = slot_thread(c);
@@ -460,7 +461,12 @@ int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
         return index;
     uint64_t bytes; /* with the cell, its Cell object on the spawner's share */
     if (cell_ram_start_room(
-            parent->ram_start, share, cell_ram_limit(share), objects_charge(1), &bytes)
+            parent->ram_start,
+            share,
+            share->parent,
+            cell_ram_limit(share),
+            objects_charge(1),
+            &bytes)
             < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
@@ -1846,6 +1852,15 @@ static void audit(void) {
         CHECK(s->objects == objects[i] && s->queues == queues[i]);
         CHECK(share_held(s) <= (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE);
     }
+    for (uint32_t i = 0; i < CELLS; i++) { /* a share's below is what hangs from it */
+        const struct share* s = &sv_cell(i)->share;
+        uint64_t            below = 0;
+        for (uint32_t j = 0; j < CELLS; j++)
+            if (sv_cell(j)->share.parent == s)
+                below += share_held(&sv_cell(j)->share);
+        CHECK(s->below == below && share_depth(s) <= SYS_SHARE_DEPTH_MAX);
+        CHECK(s->parent == NULL || share_held(s) != 0); /* what holds nothing hangs free */
+    }
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
         if (live(c))
@@ -2039,7 +2054,7 @@ static void world_end(void) {
         const struct share* s = &c->share;
         CHECK(c->state == CELL_FREE && !c->vm_made && m.ngrants[i] == 0);
         CHECK(s->bytes == 0 && s->objects == 0 && s->cells == 0 && s->ram == 0);
-        CHECK(s->cap_bytes == 0 && s->stack_pages == 0);
+        CHECK(s->cap_bytes == 0 && s->stack_pages == 0 && s->below == 0 && s->parent == NULL);
         if (c->ram != NULL)
             CHECK(munmap(c->ram, CELL_RAM_OWN) == 0);
     }
