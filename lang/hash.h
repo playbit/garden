@@ -12,11 +12,12 @@
 /* What is hashed for a code hash is a graph: a node per type, constant,
  * global and persistent root, numbered as its definition, and one per
  * function instance after them, followed by structural boot type nodes. HASH_BYTES_MAX holds every
- * node's body: twice what the tree's text may be, since an instance of a generic function is a body
- * of its own. HASH_UNIT_MAX bounds the definitions of one cycle, whose hashing takes that many
- * rounds over that many members. */
+ * node's body. A body writes nodes without their names: the bodies of all of src/ were a sixth of
+ * its full forms (622,815 bytes for 3,886,645 in 2026-12), so the unit's text leaves room for an
+ * instance of a generic function, a body of its own. HASH_UNIT_MAX bounds the definitions of one
+ * cycle, whose hashing takes that many rounds over that many members. */
 #define HASH_NODES_MAX (DEFS_MAX + GNODES_MAX + TYPES_MAX)
-#define HASH_BYTES_MAX (2u * SRC_MAX)
+#define HASH_BYTES_MAX SRC_MAX
 #define HASH_EDGES_MAX (1u << 19)
 #define HASH_UNIT_MAX  256u
 
