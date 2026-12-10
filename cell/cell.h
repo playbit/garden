@@ -173,7 +173,7 @@ int64_t cell_fork(
  * boot capability, named by word under this cell's name, or NULL for the
  * program's own word or none, reading the count names at names through
  * this cell's store, or NULL and 0. Its Cell handle, WRITE and TRANSFER,
- * or an error, with nothing moved; SYS_E_INVALID for an empty word. */
+ * or an error, with nothing moved. */
 int64_t cell_spawn(
     const struct sys_program_key* key,
     const char*                   word,

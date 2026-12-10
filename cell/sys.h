@@ -1735,8 +1735,8 @@ struct sys_boot_slot {
      * writes not yet committed and no live cell spawned under it
      * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with.
      * SYS_CELL_ANY also passes over a slot whose share lacks room for the
-     * objects that come with the cell, its Cell object and a blob table's,
-     * which a fresh slot has. */
+     * objects that come with the cell, its Cell object, a heap and a store
+     * the caller paid for and a blob table's, which a fresh slot has. */
     #define SYS_CELL_ANY (~SYS_U64(0))
     /* A root's flags. CLIENT: a client of the compositor, for the
      * inspector. REPLICATOR: the replicator, whom the exclusion rule of
