@@ -4166,13 +4166,14 @@ static int64_t built_store(
         uint64_t got = UINT64_MAX, n = meta->size - at;
         if (n > INIT_TRANSFER_SIZE)
             n = INIT_TRANSFER_SIZE;
-        cell_msg_recv(mine, 1);
+        /* The credit follows the send: a pull on a Channel the source cell
+         * has let go of would leave a CLOSED here that nothing takes. The
+         * answer waits in the Channel's one slot until the credit. */
         if (cell_msg_send(mine, &at, sizeof at, NULL, 0, SYS_MSG_NOW) != 0) {
-            if (uncounted(mine) < 0)
-                fail("cancel build piece credit");
             r = INIT_E_BUILD;
             break;
         }
+        cell_msg_recv(mine, 1);
         r = build_await(mine, q->deadline, &got, sizeof got);
         if (r >= 0)
             r = r == sizeof got && got == at ? draft_write(d, build_bytes, n) : INIT_E_BUILD;
