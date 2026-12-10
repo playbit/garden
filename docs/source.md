@@ -944,7 +944,9 @@ sequenceDiagram
   any namespace bindings in G.
 - **The C bootstrap.** In a source slot, init admits the staged
   executables to the ordinary program catalog and directly starts the G
-  root under the label `system`. It gives the root the readiness endpoint
+  root under the reserved label `#system`. Ordinary app starts and retirement
+  exclude `#`, so the heap, default store and descendant table of an app
+  labelled `system` remain its own. Init gives the root the readiness endpoint
   and keeps the Instance, device and boot-space capabilities. Init copies
   current to good on readiness only when the supervisor selected current
   automatically for confirmation. The G root's exit ends init, so the
@@ -972,8 +974,10 @@ the executable code hash for the existing toolchain-specific build cache.
 Its authenticated metadata supplies the supervisor requirement. This slice
 accepts the supervisor in the local build manifest. Init follows the checked
 build edges, verifies each binary and program trailer, and commits the build identities
-to trial. Staging also checks that the image's public asset catalog covers
-each program's blob manifest. Each later boot uses that catalog, the
+to trial. Each published program must fit 1 MiB. The root entry must run
+without external namespace bindings. Ordinary code-hash starts and catalog
+lookups also check a declared supervisor against the running one. Staging
+checks that the image's public asset catalog covers each program's blob manifest. Each later boot uses that catalog, the
 slot and the local byte cache.
 [Local boot recipe](running.md#boot-a-local-g-system)
 

@@ -456,7 +456,8 @@ and global graph beyond today's linked instances.
     sessions, commits and merges. Init can stage a root, activate it and
     fall back. A trusted Mac can build a graph revision through the source
     cell. Init builds on a cache miss and replaces the running cell at its
-    label. A root function written in G remains open. [Source graph](source.md) · [Plan](source_plan.md)
+    label. A local G root boots by its full source hash and starts its children
+    with explicit grants. Converting the packaged desktop remains open. [Source graph](source.md) · [Plan](source_plan.md)
 13. **Accounts, the global source graph and "Add by hash...".**
     Home can publish, fetch and pin a function by source hash through the
     Garden AP. A recipient can build and run the pin with the author

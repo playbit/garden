@@ -607,8 +607,7 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
 static int local_root(const uint8_t source[32], uint8_t program[32]) {
     struct graph* g = &graph;
     char          name[DEF_STR_MAX];
-    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK
-                    && !graph_read_loaded(g, 1) && !run_program(g->ck, g->passes, name, 1, NULL);
+    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK;
     if (ok) {
         struct checker*   ck = g->ck;
         const struct def* f = &ck->defs[ck->root];

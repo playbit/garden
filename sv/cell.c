@@ -4,6 +4,7 @@
  * checked, every op validated, every unknown value rejected. */
 #include "sv/mailbox.h"
 #include "cell/assets.h"
+#include "cell/namespace.h"
 #include "lib/sha256.h"
 #include "sv/cell.h"
 #include "sv/clipboard.h"
@@ -473,43 +474,6 @@ void cell_create(
     write_boot_state(c);
 }
 
-static bool namespace_access(
-    const uint8_t*               binary,
-    uint64_t                     size,
-    uint64_t                     entry,
-    struct sys_namespace_access* access,
-    const char**                 names) {
-    uint32_t declaration;
-    memcpy(&declaration, binary + SYS_BINARY_FLAGS, sizeof declaration);
-    declaration &= ~(uint32_t)SYS_BINARY_ASSETS;
-    *access = (struct sys_namespace_access){ 0 };
-    if (declaration <= SYS_BINARY_ONE_WRITER) {
-        access->reads = access->writes = declaration;
-        return true;
-    }
-    uint64_t ipa = declaration;
-    if (ipa < SYS_CELL_RAM_IPA || ipa % 4 != 0)
-        return false;
-    uint64_t                    off = ipa - SYS_CELL_RAM_IPA;
-    struct sys_namespace_header header;
-    if (off > size || sizeof header > size - off)
-        return false;
-    memcpy(&header, binary + off, sizeof header);
-    off += sizeof header;
-    if (header.count < 2 || header.count > SYS_NAMESPACE_SLOTS || entry >= header.entries) {
-        return false;
-    }
-    uint64_t rows = (uint64_t)header.entries * sizeof *access;
-    uint64_t name_bytes = (header.count - 1) * SYS_NAMESPACE_NAME;
-    if (rows + name_bytes > size - off)
-        return false;
-    if (names)
-        *names = (const char*)(binary + off + rows);
-    memcpy(access, binary + off + entry * sizeof *access, sizeof *access);
-    uint32_t allowed = UINT32_MAX >> (SYS_NAMESPACE_SLOTS - header.count);
-    return !(access->reads & ~allowed) && !(access->writes & ~access->reads);
-}
-
 /* The host's AT_HWCAP, the low 32 bits a binary's ISA word is held to. */
 static uint32_t host_isa;
 
@@ -557,7 +521,7 @@ static uint32_t binary_blocks(
      * it had not: its bytes there are instructions. */
     uint64_t shared;
     memcpy(&shared, binary->host + SYS_BINARY_SHARED, sizeof shared);
-    if (!namespace_access(binary->host, binary_size, 0, &access, NULL) || word < own
+    if (!cell_namespace_access(binary->host, binary_size, 0, &access, NULL) || word < own
         || word > SYS_RAM_BLOCKS_MAX || word * SYS_BLOCK_SIZE - binary_size < SYS_POOL_MIN
         || shared > binary_size)
     {
@@ -624,11 +588,11 @@ void cell_program_load(const char* path) {
  * as well as the selected row before the slot acquires any authority. */
 static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry entry) {
     struct sys_namespace_access main;
-    if (!namespace_access(image, size, 0, &main, NULL)
+    if (!cell_namespace_access(image, size, 0, &main, NULL)
         || (main.writes & 1u) != (uint32_t)entry.one_writer)
         return false;
     struct sys_namespace_access access = main;
-    if (entry.index && !namespace_access(image, size, entry.index, &access, NULL))
+    if (entry.index && !cell_namespace_access(image, size, entry.index, &access, NULL))
         return false;
     return (access.reads & ~1u) == entry.bindings && !(access.writes & ~1u);
 }
@@ -1349,7 +1313,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     }
     struct sys_namespace_access access;
     const struct object*        binary = object_at(c->binary_object);
-    if (!namespace_access(binary->host, c->binary_size, s->a, &access, NULL)
+    if (!cell_namespace_access(binary->host, c->binary_size, s->a, &access, NULL)
         || s->flags != (access.reads & ~1u) || (access.writes & ~1u))
     {
         return SYS_E_INVALID;
@@ -1850,7 +1814,7 @@ static int64_t child_read(
         return p->asset_error ? p->asset_error : SYS_E_RIGHTS;
     struct sys_namespace_access access;
     const char*                 names = NULL;
-    if (!namespace_access(object_at(p->object)->host, p->size, 0, &access, &names))
+    if (!cell_namespace_access(object_at(p->object)->host, p->size, 0, &access, &names))
         return SYS_E_INVALID;
     bool named = p->interface.named || access.reads;
     d->word = named ? p->interface.word : NULL;

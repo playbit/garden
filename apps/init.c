@@ -43,6 +43,7 @@
 
 #include "cell/cell.h"
 #include "cell/boot.h"
+#include "cell/namespace.h"
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
@@ -4288,6 +4289,9 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
         garbage |= removed >= 0; /* compaction can reclaim the rejected row */
         return removed < 0 ? removed : o;
     }
+    if (o >= 0 && memcmp(m->supervisor, no_supervisor, 32)
+        && memcmp(m->supervisor, supervisor_digest, 32))
+        return SYS_E_UNSUPPORTED;
     return o;
 }
 
@@ -4762,7 +4766,9 @@ static int64_t stage_write(struct sys_boot_slot* h) {
 }
 
 /* A source system has the image's public assets at boot, before any filesystem. */
-static int64_t stage_program_image(int64_t o, const uint8_t code[32]) {
+static int64_t stage_program_image(int64_t o, const uint8_t code[32], bool root) {
+    if (objects[o].size > SYS_PROGRAM_SIZE_MAX)
+        return INIT_E_TOOBIG;
     struct sys_mem_info info;
     const uint8_t*      image = cell_mem_map(objects[o].mem, &info);
     uint64_t            size = objects[o].size;
@@ -4774,6 +4780,11 @@ static int64_t stage_program_image(int64_t o, const uint8_t code[32]) {
     memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
     if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, code, 32))
         return INIT_E_BUILD;
+    struct sys_namespace_access access;
+    if (root && !cell_namespace_access(image, size, 0, &access, NULL))
+        return INIT_E_BUILD;
+    if (root && (access.reads & ~1u))
+        return SYS_E_RIGHTS; /* a direct start supplies no external namespace bindings */
     struct cell_asset_manifest manifest;
     return cell_assets(image, size, &manifest) && public_assets(&manifest) ? 0 : INIT_E_ASSETS;
 }
@@ -4811,10 +4822,9 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         int64_t             o = resolve_code(h->programs[i].code, &build);
         if (o < 0)
             return o;
-        if ((!i || memcmp(build.meta.supervisor, no_supervisor, 32))
-            && memcmp(build.meta.supervisor, h->sv_hash, 32))
+        if (!i && !memcmp(build.meta.supervisor, no_supervisor, 32))
             return SYS_E_UNSUPPORTED;
-        r = stage_program_image(o, h->programs[i].code);
+        r = stage_program_image(o, h->programs[i].code, i == 0);
         if (r < 0)
             return r;
         memcpy(h->programs[i].binary, build.meta.binary, 32);
@@ -6148,7 +6158,7 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         0,
         objects[root].mem,
         objects[root].size,
-        "system",
+        "#system", /* START and RETIRE reserve #, including on packaged boots. */
         child,
         0,
         0,
@@ -6159,6 +6169,7 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         SYS_SPACE_OPEN_DEFAULT_STORE);
     if (index < 0)
         fail("cannot start the G system root");
+    SAY("init: started G root\n");
     bool confirmed = false;
     for (;;) {
         const struct sys_event* e = cell_event_wait();

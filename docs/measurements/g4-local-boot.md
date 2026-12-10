@@ -20,3 +20,8 @@ by one million batched NOPs with 1,000 per doorbell. All twenty exited zero.
 
 The source-slot checks run on staging, boot selection and system exit.
 The paired synchronous timing ranges overlap in both series.
+
+The staging and launcher review added a shared executable namespace check.
+One headless hello boot on the same machine at `2ce3c7d6` took 1,169 ns
+per synchronous round trip and 5 ns per batched op. The revised image
+took 1,128 ns and 5 ns respectively. Both cells exited zero.
