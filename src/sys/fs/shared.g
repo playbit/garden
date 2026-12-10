@@ -60,6 +60,8 @@ fn recover client ref Client, assigned Assignment -> std.fs.Status = {
 }
 
 -- One transfer worker owns the blob stream and its data stacks.
+-- Each operation supplies a fresh buffered reply. A closed caller
+-- releases the result and the worker continues with its next request.
 fn worker requests rchan Operation, dest Provider -> int = {
   var provider = dest
   for message in requests {
@@ -77,7 +79,10 @@ fn worker requests rchan Operation, dest Provider -> int = {
         if live a then result.status = status opened.status
       }
     } else result = request op provider
-    if let reply = op.reply then { let _ = send reply result }
+    if let reply = op.reply then select {
+      send reply result => { }
+      default => { }
+    }
   }
   0
 }
@@ -302,26 +307,47 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
 -- Internal worker message. Only an admitted page session issues it.
 const PAGE int = -1
 
--- Try the local grant and the range descriptor under the same lease.
+-- A one-shot lookup on the public root consumes no lease. The worker
+-- can answer a cold metadata lookup directly on the launcher's channel.
+fn resolve id std.fs.Digest, tx wchan std.fs.Reply, client ref Client, ready std.fs.Status = {
+  use std.fs
+  var meta = fs.Reply { status = ready }
+  if ready == fs.Ok then {
+    meta = read id fs.SHARE_GRANT 0 0
+    if meta.status == fs.Missing then meta = ranges.metadata id
+    if meta.status == fs.Missing then {
+      meta.status = fs.Unavailable
+      if let work = client.out then {
+        client.out = Some (clone work)
+        let queued = select {
+          send work Operation { op = fs.SHARE_RANGE, digest = id, reply = Some (clone tx) } => true
+          default => false
+        }
+        if queued then return
+        meta.status = fs.Full
+      }
+    }
+  }
+  select {
+    send tx meta => { }
+    default => { }
+  }
+}
+
 fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.fs.Page, dest Client, ready std.fs.Status, done wchan int -> int = {
   use std.fs
   var client = dest
   var meta = fs.Reply { status = ready }
-  if ready == fs.Ok then {
-    var local = read id fs.SHARE_GRANT 0 0
-    if local.status != fs.Missing then {
-      let _ = send tx local
-      try send done slot
-      return 0
-    }
-    meta = ranges.metadata id
-    if meta.status == fs.Missing then { meta = submit client { op = fs.SHARE_RANGE, digest = id } }
-    if meta.status == fs.Ok && !blobs.same meta.info.descriptor[0..8] "GRDNBLB2" then meta.status = fs.Invalid
-  }
+  if ready == fs.Ok then meta = ranges.metadata id
   let admitted = meta.status == fs.Ok
   let size = load int meta.info.descriptor 8
   let manifest = try decode fs.Digest meta.info.descriptor[32..64]
-  if send tx meta && admitted then for var page in requests {
+  let sent = select {
+    send tx meta => true
+    default => false
+  }
+  drop tx
+  if sent && admitted && size > 0 then for var page in requests {
     if page.offset >= 0 && page.offset < size && page.offset % ranges.CHUNK == 0 then {
       let found, digest, extent = ranges.entry manifest size page.offset
       var cached = fs.PageReply { status = found }

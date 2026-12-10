@@ -718,13 +718,14 @@ sequenceDiagram
 
 An ordinary executable can declare the trusted v2 range ID in a G blob
 constant. Init checks the binary's sorted asset declarations. For an ID
-outside the image catalog it opens one session on the filesystem's public
-root, scoped to that ID. The session returns a complete local grant if
-available. Otherwise it serves the range under the same lease.
-The filesystem authenticates the 64-byte descriptor or reads its verified
-cache entry. Init binds the session's SEND endpoint into the frozen asset
-table and records the length. The runtime reserves addresses before G global
-initializers run. Taking a slice or asking its length needs no payload.
+outside the image catalog it requests a one-shot lookup on the filesystem's
+public root. The lookup returns a complete local grant when available.
+Otherwise the filesystem authenticates the 64-byte range descriptor or reads
+its verified cache entry. No lookup takes a session lease. Only a nonempty v2
+range needs a pager. Init opens one for the declared ID, checks its length
+against the lookup and binds its SEND endpoint into the frozen asset table.
+The runtime reserves addresses before G global initializers run. Taking a
+slice or asking its length needs no payload.
 An empty range needs neither addresses nor a live session.
 
 ```mermaid
@@ -734,8 +735,10 @@ sequenceDiagram
     participant V as Supervisor
     participant F as sys.fs
     participant O as HTTP/3 origin
-    I->>F: Attach pager for declared ID
+    I->>F: Look up declared ID
     F-->>I: Authenticated descriptor
+    I->>F: Attach pager for that ID
+    F-->>I: Confirm descriptor and close reply channel
     I->>V: Bind endpoint and start with frozen table
     C->>V: First load faults, ASSET_PAGE(index, aligned offset)
     V->>F: Offset and fresh one-shot reply channel
@@ -754,8 +757,12 @@ table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
 Each nonempty pager takes one of the eight ordinary filesystem session
-leases until the last table reference closes its SEND endpoint. The
-filesystem, its AP, QUIC and vault boot roles use local assets. G4 staged
+leases until the last table reference closes its SEND endpoint. Init waits
+up to ten seconds per lookup or admission. If it abandons a cold lookup,
+the worker can finish caching the descriptor. The reply belongs only to
+the abandoned lookup. The pager drops its metadata reply endpoint before
+serving offsets. The filesystem, its AP, QUIC and vault boot roles use
+local assets. G4 staged
 system roots continue to admit only image-catalog assets. The permanent named
 program catalog requires complete local grants that survive service restarts.
 
@@ -848,11 +855,11 @@ from it at cold boot, including before the filesystem exists. Such a
 program maps the catalog itself, with no copy. Keep the
 filesystem and its boot dependencies to blobs of the catalog.
 
-For each slot outside the catalog, an ordinary launch opens a public
-filesystem session scoped to the declared ID. A complete local blob yields
+For each slot outside the catalog, an ordinary launch asks the public
+filesystem root about the declared ID. A complete local blob yields
 its record size and a READ Space, as a whole-body [map](#mapping-a-whole-body)
-does. An empty blob needs no backing. For a v2 range the session returns
-the authenticated length and serves [page requests](#first-touch-of-a-public-range).
+does. An empty blob needs no backing. For a nonempty v2 range init opens
+a scoped session to serve [page requests](#first-touch-of-a-public-range).
 Enrollment in the permanent named program catalog uses `SHARE_GRANT` (39)
 on one transient session and requires a complete local grant for each such slot.
 
@@ -885,8 +892,8 @@ A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
-Each session takes one of the filesystem's eight leases. A complete local
-grant releases its scoped session after the reply. A nonempty v2 pager
+Each session takes one of the filesystem's eight leases. Looking up a
+complete local grant or a range descriptor takes none. A nonempty v2 pager
 keeps its lease until the last table referencing it goes away. An ordinary
 start that requires another lease is refused while all eight are occupied.
 A grant's capability is one object of

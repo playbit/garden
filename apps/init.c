@@ -607,9 +607,9 @@ static bool public_assets(const struct cell_asset_manifest* m) {
     return true;
 }
 
-static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager);
+static int64_t fs_session_open(int64_t root, const uint8_t* blob, bool acknowledge, int64_t* pager);
 static int64_t fs_session(int64_t root, const uint8_t* blob) {
-    return fs_session_open(root, blob, NULL);
+    return fs_session_open(root, blob, false, NULL);
 }
 
 /* The Space the public blob id's record is in, sys.fs's answer on session,
@@ -637,10 +637,35 @@ static int64_t bind_object(int64_t table, int64_t object) {
     return r;
 }
 
-/* The places of a manifest's slots, and bound to table what they name: each
- * slot in the image's catalog, else in the Space sys.fs grants for it on a
- * session of this launch alone, so that no late answer reaches another.
- * How many objects, or the error. */
+/* Resolve the declared ID without a lease. Only a nonempty v2 descriptor
+ * needs a live pager. Admission must confirm the same authenticated size. */
+static int64_t resolve_blob(const uint8_t id[32], int64_t* record, bool* paged) {
+    int64_t meta = fs_session_open(blob_fs_root, id, true, NULL);
+    if (meta < 0)
+        return meta;
+    int64_t r = await_service(meta, PAGE_REPLY, record);
+    drop(meta);
+    if (r != 0 || !*record)
+        return r;
+    int64_t pager = 0, length = 0;
+    meta = fs_session_open(blob_fs_root, id, true, &pager);
+    if (meta < 0)
+        return meta;
+    r = await_service(meta, PAGE_REPLY, &length);
+    drop(meta);
+    if (r == 0 && length == *record) {
+        *paged = true;
+        return pager;
+    }
+    if (r > 0)
+        drop(r);
+    drop(pager);
+    return r < 0 ? r : SYS_E_INVALID;
+}
+
+/* Bind each checked slot's catalog, local Space or scoped pager to table.
+ * Every lookup has a reply channel private to this launch. Return the
+ * number of bound objects, or the error. */
 static int64_t place_blobs(
     const struct cell_asset_manifest* m,
     int64_t                           table,
@@ -669,22 +694,9 @@ static int64_t place_blobs(
             r = SYS_E_RIGHTS;
             break;
         }
+        bool paged = false;
         if (remote) {
-            int64_t pager = 0;
-            int64_t meta = fs_session_open(blob_fs_root, id, &pager);
-            if (meta < 0) {
-                r = meta;
-                break;
-            }
-            r = await_service(meta, PAGE_REPLY, &places[i].record);
-            drop(meta);
-            if (r == 0 && places[i].record > 0) {
-                r = bind_object(table, pager);
-                if (r == 0)
-                    places[i].object = CELL_ASSET_PAGER | held++;
-                continue;
-            }
-            drop(pager);
+            r = resolve_blob(id, &places[i].record, &paged);
         } else {
             if (!session) {
                 r = session = fs_session(blob_fs_root, NULL);
@@ -694,7 +706,7 @@ static int64_t place_blobs(
             r = grant_blob(session, id, &places[i].record);
         }
         if (r > 0 && (r = bind_object(table, r)) == 0)
-            places[i].object = held++;
+            places[i].object = (paged ? CELL_ASSET_PAGER : 0) | held++;
     }
     if (session > 0)
         drop(session);
@@ -2400,11 +2412,11 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce a std.fs.Session: one pinned to blob, as the payload's is, or
- * with blob NULL one for public blobs, the source cell's or init's own.
- * The service receives the Attach on the root. The loader receives just
- * the two session directions. */
-static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager) {
+/* An ordinary Attach introduces a pinned or public session. On the public
+ * root an acknowledged blob Attach requests one reply: its grant or size,
+ * or, with a page endpoint, admission to serve that range. */
+static int64_t fs_session_open(
+    int64_t root, const uint8_t* blob, bool acknowledge, int64_t* pager) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -2414,7 +2426,7 @@ static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager
         uint8_t             pinned, blob[32], acknowledge, pad[6];
         int64_t             scope;
         struct sys_cap_slot pages;
-    } attach = { .pinned = blob != NULL };
+    } attach = { .pinned = blob != NULL, .acknowledge = acknowledge };
     if (attach.pinned)
         memcpy(attach.blob, blob, sizeof attach.blob);
     int64_t caps[3] = {
@@ -2430,7 +2442,6 @@ static int64_t fs_session_open(int64_t root, const uint8_t* blob, int64_t* pager
             &caps[2]);
         r = *pager < 0 ? *pager : uncounted(caps[2]);
         attach.pages.tag = 1;
-        attach.acknowledge = 1;
     }
     if (r >= 0)
         r = cell_msg_send(root, &attach, sizeof attach, caps, pager ? 3 : 2, SYS_MSG_NOW);

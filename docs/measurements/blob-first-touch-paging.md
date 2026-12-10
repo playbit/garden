@@ -32,6 +32,9 @@ temporary request, a fresh four-boot run measured 1,545.86 ms cold and
 2.036 ms reboot-cached for chunk 1. The tail took 19.544 ms and 0.114 ms.
 With LRU eviction integrated, chunk 1 took 1,690.25 ms cold and 2.651 ms
 reboot-cached. The tail took 19.478 ms and 0.276 ms respectively.
+After moving descriptor lookup outside session admission, chunk 1 took
+1,519.74 ms cold and 1.347 ms reboot-cached. The tail took 18.797 ms and
+0.127 ms.
 
 ## Synchronous and batched NOPs
 
@@ -52,5 +55,7 @@ and 6 ns batched. The subsequent pager admission fixes measured 1,151 / 1,245 ns
 synchronous and 6 / 6 ns batched in single before/after boots. The paired
 sync ranges overlap. With whole-blob eviction integrated, hello measured
 1,255 / 1,147 ns synchronous and 6 / 6 ns batched before and after
-removing the temporary request. These are Mac guest measurements. There is no
+removing the temporary request. Single boots before and after changing
+descriptor admission measured 1,178 / 1,324 ns synchronous and 5 / 6 ns
+batched while other guest fixtures were running. These are Mac guest measurements. There is no
 Raspberry Pi sample for this change.

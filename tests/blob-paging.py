@@ -28,6 +28,7 @@ def module(path):
 
 
 blob = module(ROOT / "tests/blob-transfer.py")
+whole = module(ROOT / "tools/blobid.py")
 ap = module(ROOT / "tools/sharing/test-ap.py")
 
 
@@ -100,6 +101,7 @@ def check_session_stacks():
 def exercise(host, tmp, public, publication, port, name):
     parts, keys, listing, ident = publish(public, 1)
     other, otherkeys, otherlisting, otherid = publish(public, 2)
+    third, _, _, thirdid = publish(public, 3)
     assert parts[2][3] != other[2][3]
     tree = tmp / "src"
     tree.mkdir()
@@ -107,6 +109,23 @@ def exercise(host, tmp, public, publication, port, name):
     (tree / "std").symlink_to(ROOT / "src/std")
     offsets = [7, CHUNK - 1, CHUNK, 4 * CHUNK + 96]
     readers = {}
+    readers["slowmeta"] = program(tree, tmp, "slowmeta", thirdid, [], third)
+    # These v1 IDs bracket the range ID in the compiler's sorted asset table.
+    remote = hashlib.sha256((public / ident).read_bytes()).digest()
+    local = ["local4", "local0"]
+    assert whole.blob_id(local[0].encode()) < remote < whole.blob_id(local[1].encode())
+    for s in local:
+        localid = whole.base58(whole.blob_id(s.encode()))
+        readers[s] = compile_reader(tree, tmp, s, f'''const A str = blob "{localid}"
+const B str = blob "{ident}"
+fn main = {{
+    let expected = "{s}"
+    assert A.len == expected.len
+    for i in 0..A.len {{ assert A[i] == expected[i] }}
+    assert int B[7] == {parts[0][7]}
+    print "{s} mixed complete\\n"
+}}
+''')
     for prog, indexes in [("edges", offsets), ("together", [2 * CHUNK + 3]),
                           ("cachedread", [CHUNK]), ("missing", [3 * CHUNK + 5])]:
         readers[prog] = program(tree, tmp, prog, ident, indexes, parts)
@@ -304,12 +323,21 @@ fn main = {{
         for line in console.read_text().splitlines():
             if "edges byte" in line:
                 print("cached", line)
-        # Source owns the eighth lease. Keep seven independently launched
-        # pagers alive, then demonstrate refusal and reuse of one lease.
+        # With six pagers plus source, each mixed reader can take the last
+        # lease. Its local grant must succeed in either asset table order.
         leased = []
-        for i in range(7):
+        for i in range(6):
             leased.append(start("lease", f"lease{i}"))
             wait(f"lease ready {4 * CHUNK + 97}", i + 1)
+        for s in local:
+            path = tmp / (s + ".txt")
+            path.write_text(s)
+            assert cli("blob", "put", path).strip() == whole.base58(whole.blob_id(s.encode()))
+            assert "exited with 0" in cli("load", "-w", "5", readers[s])
+            wait(f"{s} mixed complete")
+        print("source and six pagers; mixed local and remote reads finished in both ID orders")
+        leased.append(start("lease", "lease6"))
+        wait(f"lease ready {4 * CHUNK + 97}", 7)
         digest = hashlib.sha256(readers["lease"].read_bytes()).hexdigest()
         full = ap.pong.garden("start", name, digest, "overlimit", check=False)
         assert full.returncode and "the start was refused" in full.stderr, (full.stdout, full.stderr)
@@ -322,9 +350,27 @@ fn main = {{
         path = public / keys[3]
         path.write_bytes(bytes(CHUNK))
         count = ap.count_log(name, b"lease ready")
-        for i in range(2):
-            start("lease", f"idle{i}")
+        idle = []
+        for i in range(6):
+            idle.append(start("lease", f"idle{i}"))
             wait(f"lease ready {4 * CHUNK + 97}", count + i + 1)
+        hold(thirdid)
+        cli("push", readers["slowmeta"])
+        digest = hashlib.sha256(readers["slowmeta"].read_bytes()).hexdigest()
+        timedout = ap.pong.garden("start", name, digest, "slowmeta", check=False)
+        assert timedout.returncode and "the start was refused" in timedout.stderr, timedout
+        held(thirdid)
+        assert "slowmeta started" not in console.read_text()
+        assert "exited with 0" in cli("load", "-w", "5", readers["cachedread"])
+        assert (tmp / "hold-done").read_text() != thirdid
+        print("cold descriptor held; launch expired; cached range started, read and exited; releasing")
+        release()
+        traffic([thirdid])
+        assert "exited with 0" in cli("start", "-w", "5", digest, "retry")
+        wait("slowmeta complete")
+        traffic([])
+        for slot in idle[2:]:
+            cli("stop", "-w", "5", slot)
         hold(keys[3])
         accepted = [start("missing", "bad0")]
         held(keys[3])

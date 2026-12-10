@@ -96,6 +96,8 @@ type PageReply = rec status Status, space opt cap Space
 
 type Page = rec offset int, reply wchan PageReply
 
+-- On the public root an acknowledged payload at scope zero queries one
+-- blob. Supplying pages binds a pager for its authenticated v2 descriptor.
 type Attach = rec
   rx rchan Request,
   tx wchan Reply,

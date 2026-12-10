@@ -396,7 +396,7 @@ python3 tests/blob-paging.py --host "$(ipconfig getifaddr en0)"
 ```
 
 The fixture boots four headless Gardens in turn on one disposable store.
-It builds ordinary G readers containing two independently generated range
+It builds ordinary G readers containing three independently generated range
 IDs. The origin holds the first manifest while the guest prints its length.
 It later holds chunk 2 while two readers park, a cached reader finishes, an unrelated ping completes
 1,000 round trips, and the stopped waiter's slot starts a different reader.
@@ -407,8 +407,13 @@ damaged disk block. A paused waiter checks expiry when a late grant is queued.
 Two same-binary siblings submit different misses with one transfer held. One
 queues and one faults `Full`. Their parent reads its cached chunk before
 the origin releases the held response.
-The offline boot keeps seven readers alive beside the source session,
-refuses an eighth, and admits a replacement after one exits. The corrupt
+With source and six pagers active, two mixed v1/v2 readers each take the
+last lease and read both assets. Their IDs sort in opposite orders.
+The offline boot then keeps seven readers alive beside source, refuses an
+eighth, and admits a replacement after one exits. On the next boot the
+origin holds a cold descriptor through init's launch timeout. A cached
+reader starts, reads and exits while the descriptor is still held. Releasing
+it lets a retry use the verified descriptor with no new GET. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
 The fixture also checks the compiler’s stack report for eight active leases
