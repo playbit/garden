@@ -1,7 +1,7 @@
 -- tests.llmengine: the llm cell's engine (docs/llm_plan.md 4, step 11)
 -- in the llm role's place, against tools/qwen4/q4 on the same prompts. It
--- takes init's grants as sys.llm does, asks init for a session of the
--- model's blob, parses its GGUF, loads the model with sys.llm.engine and
+-- takes init's GPU grant as sys.llm does, parses the GGUF of the model's
+-- blob constant (sys.llm.MODEL), loads the model with sys.llm.engine and
 -- runs each prompt of PROMPTS: its ids in chunks of up to 1,024, then 63
 -- decode steps, each started before the one before it is read back,
 -- greedy, so 64 ids in all, as q4 gen prints them with Q4_CHUNK=1024,
@@ -10,7 +10,7 @@
 -- Exits 0 when every prompt's are q4's.
 -- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 gpu=2 llm=3 \
 --   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/tests/llmengine.g.bin
--- run: llmengine: the blob's first range in <ms> ms, its header parsed in <ms> ms
+-- run: llmengine: the header parsed in <ms> ms
 -- run: llmengine: loaded: <bytes> bytes uploaded in <ms> ms, <MB/s> MB/s; pipelines and buffers in <ms> ms
 -- run: llmengine: <n> ops, <n> a step, digest <64 hex>
 -- run: llmengine: prompt <k>: <n> tokens in <ms> ms, <tok/s> a second; 64 ids in <ms> ms, <tok/s> a second
@@ -19,9 +19,9 @@
 -- run: llmengine: ok
 
 -- The prompts, each a line of ids, and after each the 64 ids q4 gen
--- printed for it: a short chat ask (89 tokens), one with sys.llm.blob in
--- it (1,022), one with most of sys.llm.gguf (2,830), which crosses
--- position 2,050, where attention turns sparse.
+-- printed for it: a short chat ask (89 tokens), one with the cell's
+-- former blob reader in it (1,022), one with most of sys.llm.gguf
+-- (2,830), which crosses position 2,050, where attention turns sparse.
 const PROMPTS str = blob "8CMBJUhT7ox7sABWKANGPBUQAArRtJszYrVTYSGXUtsy"
 
 -- The ids each prompt makes.
@@ -31,39 +31,14 @@ global made arr MAKE u32
 global want arr MAKE u32
 
 fn main = {
-  use sys.llm
-  let _, boot = endpoint llm.Grant
-  var held = llm.Held { }
-  var grants = 0
-  while grants < 2 {
-    var grant = try recv boot
-    if grant.kind == llm.GRANT_GPU then {
-      if let tx = grant.gputx then held.gputx = Some tx
-      if let rx = grant.gpurx then held.gpurx = Some rx
-      grants = grants + 1
-    } else if grant.kind == llm.GRANT_MODEL then {
-      if let tx = grant.asktx then held.asktx = Some tx
-      if let rx = grant.askrx then held.askrx = Some rx
-      grants = grants + 1
-    }
-  }
-  let asks = if let x = held.asktx then x else return fail "no model's Channel"
-  let answers = if let x = held.askrx then x else return fail "no model's Channel"
-  let named, id = std.base58.decode32 llm.BLOB
-  if !named then fail "the model's Blob ID is not base58"
-  if !send asks llm.ModelAsk { blob = id } then fail "init took no ask"
-  let s = try recv answers
+  let _, boot = endpoint sys.llm.Grant
+  var grant = try recv boot
+  while grant.kind != sys.llm.GRANT_GPU { grant = try recv boot }
+  let tx = if let x = grant.gputx then x else return fail "no GPU's Channel"
+  let rx = if let x = grant.gpurx then x else return fail "no GPU's Channel"
   let t0 = monotime ()
-  let status = llm.blob.open s
-  if status != std.fs.Ok then {
-    print "llmengine: FAILED: the blob's first range: status " (u32 status) ", none when init gave no session\n"
-    exit 1
-  }
-  let t1 = monotime ()
-  llm.gguf.parse ()
-  print "llmengine: the blob's first range in " ((t1 - t0) / 1ms) " ms, its header parsed in " ((monotime () - t1) / 1ms) " ms\n"
-  let tx = if let x = held.gputx then x else return fail "no GPU's Channel"
-  let rx = if let x = held.gpurx then x else return fail "no GPU's Channel"
+  sys.llm.gguf.parse ()
+  print "llmengine: the header parsed in " ((monotime () - t0) / 1ms) " ms\n"
   std.wgpu.runon tx rx { g => test g }
 }
 

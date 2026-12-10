@@ -2,23 +2,23 @@
  * object is freed when its last capability is destroyed, its memory and
  * its entry of the table the next object's, and a slot's share
  * (cell/sys.h, SYS_MEMORY_SIZE_MAX) counts only what is not freed. Passes
- * 3 to 5 make and drop more than the share holds at once, 220 MiB of a
- * machine of 2,048:
+ * 3 to 6 make and drop more than the share holds at once, some 880 MiB of
+ * a machine of 2,048:
  *   1. 2,000 objects of 64 KiB, each mapped, found zero, written and
  *      dropped: a freed object's bytes are not the next one's;
  *   2. 16 of 4 MiB the same way, each a mapping of sv's own that goes
  *      back to the host;
- *   3. 2,000 of 1 MiB, 2 GiB through a share of 220 MiB, timed;
- *   4. 2,000 Channels, 272 MiB of queues through it, timed;
- *   5. 300 cells spawned from this binary at entry 1, each saying a byte
- *      and ending, its Cell handle dropped: a megabyte of the share each
- *      while it lives, 300 MiB through it;
- *   6. 20 cells at entry 2, each of which makes two Channels, parks the
+ *   3. 2,000 of 1 MiB, 2 GiB through a share of 880 MiB, timed;
+ *   4. 8,000 Channels, 1,062 MiB of queues through it, timed;
+ *   5. 1,000 cells spawned from this binary at entry 1, each saying a
+ *      byte and ending, its Cell handle dropped: a megabyte of the share
+ *      each while it lives, 1,000 MiB through it;
+ *   6. 120 cells at entry 2, each of which makes two Channels, parks the
  *      RECV end of each in the other's queue with an object of 4 MiB
  *      beside it, and ends: nothing can take either queue, and sv
  *      discards both where the cell ends (docs/mailbox.md 5), or the
- *      slots these cells ran in would be charged 8 MiB each time and the
- *      ninth in one slot refused.
+ *      share these cells are charged to would hold more than 8 MiB for
+ *      each, 960 MiB for the 120, and refuse one before the last.
  *   ./run.sh incognito=1 _build/tests/churn.bin */
 #include "cell/cell.h"
 
@@ -178,7 +178,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     said(" objects of 1 MiB made and dropped, ", 2000, clock_ns() - t0);
     t0 = clock_ns();
-    for (uint64_t i = 0; i < 2000; i++) {
+    for (uint64_t i = 0; i < 8000; i++) {
         int64_t b;
         int64_t a = cell_channel_create(
             1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &b);
@@ -186,11 +186,11 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("CHANNEL_CREATE or a CAP_DROP refused", i);
         }
     }
-    said(" Channels made and dropped, ", 2000, clock_ns() - t0);
-    spawned(1, 300);
-    SAY("churn: 300 cells spawned and ended\n");
-    spawned(2, 20);
-    SAY("churn: 20 cells ended with two Channels parked in each other\n");
+    said(" Channels made and dropped, ", 8000, clock_ns() - t0);
+    spawned(1, 1000);
+    SAY("churn: 1000 cells spawned and ended\n");
+    spawned(2, 120);
+    SAY("churn: 120 cells ended with two Channels parked in each other\n");
     SAY("churn: ok\n");
     cell_exit(0);
 }

@@ -9,7 +9,6 @@
 -- run: until: value 1
 -- run: until: default
 -- run: until: never
--- run: until: sleep
 -- run: until: busy
 -- run: until: ok
 -- select's until case (lang.md 4): a deadline already reached is ready where
@@ -18,8 +17,7 @@
 -- the deadline takes the recv case; three sleepers wake in the order of
 -- their deadlines, not of their starts; select until as a value; with
 -- default nothing waits; the largest reading is a deadline never ready;
--- sleep, the prelude's, is such a select; and a sleeper is woken at a
--- yield of a coroutine that never waits.
+-- and a sleeper is woken at a yield of a coroutine that never waits.
 fn feeder tx wchan int, d Duration = {
   select { until (monotime () + d) => { } }
   try send tx 7
@@ -52,10 +50,6 @@ fn main = {
   print "until: value " picked "\n"
   select { until (monotime () + 1sec) => panic "until: a deadline ahead was ready\n"; default => print "until: default\n" }
   select { until 0x7fffffffffffffff => panic "until: never came\n"; default => print "until: never\n" }
-  let t2 = monotime ()
-  sleep 2ms
-  assert monotime () - t2 >= 2ms
-  print "until: sleep\n"
   let s = spawn coro sleeper (clone tx) 2ms 1
   var woke = 0
   while woke == 0 {

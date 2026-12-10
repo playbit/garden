@@ -1,34 +1,26 @@
--- tests.llmgguf: the model's GGUF header read from its blob in Garden's
--- filesystem with sys.llm.blob and sys.llm.gguf (docs/llm_plan.md, steps
--- 10 and 11). Init's payload grant, fsclient= with fspayload=<Blob ID>,
--- gives the session. This prints the header's numbers, every metadata key
+-- tests.llmgguf: the model's GGUF header read with sys.llm.gguf from its
+-- blob constant, sys.llm.MODEL (docs/llm_plan.md, steps 10 and 11), which
+-- init grants from the store's public blob at its start: a store
+-- without the blob starts no test. This prints the header's numbers, every metadata key
 -- and every tensor, and the values of a few lookups, as
 -- tools/qwen4/gguf-dump.py prints them from the file on the Mac: the two
 -- are the same but for the lines that start with "time:". Each scalar is
 -- read twice, from the parsed key and from the blob at its offset, and
 -- each tensor is looked up by its name.
--- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<Blob ID> _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmgguf.g.bin
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmgguf.g.bin
 -- python3 tools/qwen4/gguf-dump.py <model>.gguf
 -- run: gguf: version 3, <n> keys, <n> tensors, alignment <n>, data at <offset>, blob <bytes> bytes
 -- run: key <name> <type> @<offset> <value>
 -- run: tensor <name> <GGML type> <ndims> <ne0> <ne1> <ne2> <ne3> @<offset> <bytes>
 -- run: lookup <name>: <value>
--- run: time: first range <ms> ms, parse <ms> ms, <n> tensor lookups <us> us, tokens walked <ms> ms
+-- run: time: parse <ms> ms, <n> tensor lookups <us> us, tokens walked <ms> ms
 fn main = {
-  use sys.llm.gguf sys.llm.blob std.fs
-  let _, boot = endpoint fs.Session
-  let s = try recv boot
-  let before = monotime ()
-  let status = blob.open s
-  let opened = monotime ()
-  if status != fs.Ok then {
-    print "llmgguf: the blob's first range: status " (u32 status) "\n"
-    exit 1
-  }
+  use sys.llm.gguf
+  let started = monotime ()
   gguf.parse ()
   let parsed = monotime ()
   let h = gguf.header
-  print "gguf: version " h.version ", " h.keys " keys, " h.tensors " tensors, alignment " h.alignment ", data at " h.data ", blob " (blob.size ()) " bytes\n"
+  print "gguf: version " h.version ", " h.keys " keys, " h.tensors " tensors, alignment " h.alignment ", data at " h.data ", blob " sys.llm.MODEL.len " bytes\n"
   for i in 0..h.keys { printkey (ref gguf.keys[i]) }
   for i in 0..h.tensors { printtensor (ref gguf.tensors[i]) }
   let looking = monotime ()
@@ -41,7 +33,7 @@ fn main = {
   walk "tokenizer.ggml.tokens"
   walk "tokenizer.ggml.merges"
   let walked = monotime ()
-  print "time: first range " ((opened - before) / 1ms) " ms, parse " ((parsed - opened) / 1ms) " ms, " h.tensors " tensor lookups " ((looked - looking) / 1us) " us, tokens walked " ((walked - walking) / 1ms) " ms\n"
+  print "time: parse " ((parsed - started) / 1ms) " ms, " h.tensors " tensor lookups " ((looked - looking) / 1us) " us, tokens walked " ((walked - walking) / 1ms) " ms\n"
 }
 
 -- A key's line: its name, type and offset, then a scalar's value, a
@@ -49,10 +41,11 @@ fn main = {
 -- count. A scalar is read from the blob too, and from its typed lookup
 -- where there is one, and each must be the parsed value.
 fn printkey k ref sys.llm.gguf.Key = {
-  use sys.llm.gguf sys.llm sys.llm.blob
+  use sys.llm.gguf sys.llm
   if k.kind == gguf.STRING then {
     var text = buffer 512 byte
-    escape (ref text) (blob.read k.offset (if k.count < 80 then k.count else 80))
+    let n = if k.count < 80 then k.count else 80
+    escape (ref text) llm.MODEL[k.offset..k.offset + n]
     print "key " k.name " string @" k.offset " " k.count " " text "\n"
     return
   }
@@ -63,19 +56,19 @@ fn printkey k ref sys.llm.gguf.Key = {
   let head = typename k.kind
   match k.kind {
     gguf.UINT32 => {
-      let v = blob.u32at k.offset
+      let v = load u32 llm.MODEL k.offset
       assert u64 v == k.value
       assert try gguf.u32value k.name == v
       print "key " k.name " " head " @" k.offset " " v "\n"
     }
     gguf.INT32 => {
-      let v = blob.i32at k.offset
+      let v = load i32 llm.MODEL k.offset
       assert load u32 (encode v) 0 == u32 k.value
       print "key " k.name " " head " @" k.offset " " v "\n"
     }
     gguf.FLOAT32 => {
-      let v = blob.f32at k.offset
-      let bits = blob.u32at k.offset
+      let v = load f32 llm.MODEL k.offset
+      let bits = load u32 llm.MODEL k.offset
       assert u64 bits == k.value
       assert load u32 (encode (try gguf.f32value k.name)) 0 == bits
       var hex = buffer 8 byte
@@ -83,7 +76,7 @@ fn printkey k ref sys.llm.gguf.Key = {
       print "key " k.name " " head " @" k.offset " " v " 0x" hex "\n"
     }
     gguf.UINT64 => {
-      let v = blob.u64at k.offset
+      let v = load u64 llm.MODEL k.offset
       assert v == k.value && try gguf.u64value k.name == v
       print "key " k.name " " head " @" k.offset " " v "\n"
     }
@@ -113,19 +106,19 @@ fn printtensor t ref sys.llm.gguf.Tensor = {
 -- key of another type, and the first and last elements of the arrays of
 -- numbers the engine and the tokenizer read.
 fn lookups = {
-  use sys.llm.gguf sys.llm sys.llm.blob
+  use sys.llm.gguf sys.llm
   print "lookup qwen4exp.block_count: " (try gguf.u32value "qwen4exp.block_count") "\n"
   print "lookup qwen4exp.rope.freq_base: " (try gguf.f32value "qwen4exp.rope.freq_base") "\n"
-  if let pre = gguf.string "tokenizer.ggml.pre" then print "lookup tokenizer.ggml.pre: " (blob.read pre.offset pre.count) "\n"
+  if let pre = gguf.string "tokenizer.ggml.pre" then print "lookup tokenizer.ggml.pre: " llm.MODEL[pre.offset..pre.offset + pre.count] "\n"
   print "lookup general.alignment: " (if let _ = gguf.u32value "general.alignment" then "present" else "none") "\n"
   print "lookup tokenizer.ggml.eos_token_id as uint64: " (if let _ = gguf.u64value "tokenizer.ggml.eos_token_id" then "present" else "none") "\n"
   if let a = gguf.array "tokenizer.ggml.token_type" then {
     assert a.elemkind == gguf.INT32
-    print "lookup tokenizer.ggml.token_type: " a.count ", first " (blob.i32at a.offset) ", last " (blob.i32at (a.offset + 4 * (a.count - 1))) "\n"
+    print "lookup tokenizer.ggml.token_type: " a.count ", first " (load i32 llm.MODEL a.offset) ", last " (load i32 llm.MODEL (a.offset + 4 * (a.count - 1))) "\n"
   }
   if let a = gguf.array "qwen4exp.ple.head_offsets" then {
     assert a.elemkind == gguf.UINT64
-    print "lookup qwen4exp.ple.head_offsets: " a.count ", first " (blob.u64at a.offset) ", last " (blob.u64at (a.offset + 8 * (a.count - 1))) "\n"
+    print "lookup qwen4exp.ple.head_offsets: " a.count ", first " (load u64 llm.MODEL a.offset) ", last " (load u64 llm.MODEL (a.offset + 8 * (a.count - 1))) "\n"
   }
   if let t = gguf.tensor "output.weight" then print "lookup output.weight: " (ggmlname t.kind) " @" t.offset " " t.size "\n"
   print "lookup no.such.tensor: " (if let _ = gguf.tensor "no.such.tensor" then "present" else "none") "\n"
@@ -134,17 +127,18 @@ fn lookups = {
 -- An array of strings walked as the tokenizer will walk it: its count,
 -- the bytes of all its strings, and its first and last, cut to 80 bytes.
 fn walk name str = {
-  let a = try sys.llm.gguf.array name
-  assert a.elemkind == sys.llm.gguf.STRING && a.count > 0
+  use sys.llm
+  let a = try llm.gguf.array name
+  assert a.elemkind == llm.gguf.STRING && a.count > 0
   var first = buffer 512 byte
   var last = buffer 512 byte
   var p = a.offset
   var total = 0
   for i in 0..a.count {
-    use sys.llm.blob
-    let n = int (blob.u64at p)
-    if i == 0 then escape (ref first) (blob.read (p + 8) (if n < 80 then n else 80))
-    if i == a.count - 1 then escape (ref last) (blob.read (p + 8) (if n < 80 then n else 80))
+    let n = int (load u64 llm.MODEL p)
+    let head = llm.MODEL[p + 8..p + 8 + (if n < 80 then n else 80)]
+    if i == 0 then escape (ref first) head
+    if i == a.count - 1 then escape (ref last) head
     total = total + n
     p = p + 8 + n
   }

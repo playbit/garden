@@ -383,7 +383,7 @@
  * blocks, what the Memory objects they made hold, their data stack aliases,
  * their capability tables past the first step of each (SYS_CAP_SLOTS), and what
  * sv keeps for the objects they made (SYS_CAP_SLOTS, above) stay within the
- * share together, an eighth of the machine or what the start named. A
+ * share together, a half of the machine or what the start named. A
  * MEM_CREATE that would pass it is SYS_E_FULL, as a start is and an op
  * that makes any other object, and a unit
  * of RAM past it is refused. One number for a slot: a program holds a
@@ -471,10 +471,11 @@
  * space_cap_gone), which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
  * holder can still commit it. Half of the least pool, whatever the
- * machine, where the others are an eighth: the largest transaction a
- * program makes, tests/bench's 512 MiB, is 255 huge units and a small
- * one, a slot's whole share is half of what one COMMIT writes at the most
- * (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on the least
+ * machine, where a share of memory is a half of the machine: the largest
+ * transaction a program makes, tests/bench's 512 MiB, is 255 huge units
+ * and a small one, a slot's whole share is half of what one COMMIT writes
+ * at the most (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on
+ * the least
  * pool a program at its share leaves the other half to every other cell.
  * A quota and no reservation: two programs at theirs fill the least
  * pool. A space's dirty blocks and staged discards together must fit one
@@ -1812,7 +1813,7 @@ struct sys_cell_spawn {                /* 448 bytes */
                                        /* for the cell and every cell spawned under it: a       */
                                        /* megabyte a cell, their RAM, their Memory objects,     */
                                        /* stack aliases, capability tables and objects; 0 for   */
-                                       /* the default, an eighth of the machine                 */
+                                       /* the default, a half of the machine                    */
                                        /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). A child is  */
                                        /* on its caller's share                                 */
     uint64_t index;                    /* out: 0 on entry; the new cell's slot */

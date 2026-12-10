@@ -40,7 +40,7 @@ variables:
     |memread|memwrite|map|drop|sendraw
     |encode|store|load|recordmount|recordstage
     |recordedit|recordeditread|recordadopt|recordwrite|recordread|recordhash|recordhashstep|recordfinish|recordpublish|recordgrant|recordmap|sha256
-    |yield|send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
+    |yield|send|recv|clone|channel|endpoint|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)
   # Where a call may begin: not directly after a name, a literal or a
   # closing bracket, where a word is an argument, but after a keyword that
