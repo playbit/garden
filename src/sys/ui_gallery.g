@@ -23,7 +23,8 @@ fn main = {
   var frames = 0
   loop {
     if ui.due () then {
-      ui.frame (ref w) { screen () }
+      let ch = clone w.out
+      ui.frame (ref w) { screen (clone ch) }
       frames = frames + 1
       if frames == 1 then print "gallery: on screen\n"
       if page == IMAGES && made != wanted then {
@@ -78,28 +79,29 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 15
+const PAGES int = 16
 
 -- The Images page's place among them, and the Live page's.
-const IMAGES int = 12
+const IMAGES int = 13
 
-const LIVE int = 14
+const LIVE int = 15
 
 fn pagename i int -> str = match i {
   0 => "Boxes"
-  1 => "Motion"
-  2 => "Sizes"
-  3 => "Presence"
-  4 => "List"
-  5 => "Kept"
-  6 => "States"
-  7 => "Menus"
-  8 => "Scopes"
-  9 => "Fields"
-  10 => "Canvas"
-  11 => "Effects"
-  12 => "Images"
-  13 => "Backdrop"
+  1 => "Text"
+  2 => "Motion"
+  3 => "Sizes"
+  4 => "Presence"
+  5 => "List"
+  6 => "Kept"
+  7 => "States"
+  8 => "Menus"
+  9 => "Scopes"
+  10 => "Fields"
+  11 => "Canvas"
+  12 => "Effects"
+  13 => "Images"
+  14 => "Backdrop"
   _ => "Live"
 }
 
@@ -138,14 +140,27 @@ global chosen int = 0
 -- A shadow's black, at about a third.
 const SHADE u64 = 0x359A000000000000
 
--- The window: the chrome, a title and the pages' names on it, of which a
--- click shows one, and that page on a card.
-fn screen = {
+-- Wrap the tabs when a window has room for another row. At very high
+-- zoom, one horizontally scrolling row leaves room for the page itself.
+global tabwidth arr PAGES int
+
+fn navigation = {
   use std.ui
-  ui.box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 } {
-    ui.box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center } {
-      ui.text "UI Gallery" ONCHROME
-      for i in 0..PAGES {
+  if tabwidth[0] == 0 then { for i in 0..PAGES { tabwidth[i] = 16 + ui.wide (pagename i) } }
+  let compact = ui.winw < 480
+  var first = 0
+  loop {
+    var width = if first == 0 then ui.wide "UI Gallery" + 8 else 0
+    var end = first
+    loop {
+      if end == PAGES then break
+      if !compact && end > first && width + tabwidth[end] > ui.winw - 32 then break
+      width = width + tabwidth[end] + 8
+      end = end + 1
+    }
+    ui.box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, scroll = compact } {
+      if first == 0 then ui.text "UI Gallery" ONCHROME
+      for i in first..end {
         let p = ui.press (100 + i) { row = true, h = 24, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 } {
           ui.text (pagename i) (if i == page then ONCHROME else DIMCHROME)
         }
@@ -155,23 +170,36 @@ fn screen = {
         }
       }
     }
-    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
+    first = end
+    if first == PAGES then break
+  }
+}
+
+-- The window: the chrome, a title and the pages' names on it, of which a
+-- click shows one, and that page on a card.
+fn screen ch wchan std.scene.Msg = {
+  use std.ui
+  ui.box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 } {
+    navigation ()
+    let pad = if page == 1 then textpad () else 24
+    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = pad, gap = 24 } {
       match page {
         0 => boxes ()
-        1 => motion ()
-        2 => sizes ()
-        3 => presence ()
-        4 => rows ()
-        5 => keeps ()
-        6 => states ()
-        7 => menus ()
-        8 => scopes ()
-        9 => fields ()
-        10 => charts ()
-        11 => effects ()
-        12 => images ()
-        13 => backdrops ()
-        14 => lives ()
+        1 => textpage (clone ch)
+        2 => motion ()
+        3 => sizes ()
+        4 => presence ()
+        5 => rows ()
+        6 => keeps ()
+        7 => states ()
+        8 => menus ()
+        9 => scopes ()
+        10 => fields ()
+        11 => charts ()
+        12 => effects ()
+        13 => images ()
+        14 => backdrops ()
+        15 => lives ()
         _ => wrapping ()
       }
     }
@@ -1427,4 +1455,49 @@ fn wrapping = {
   }
   let _ = ui.hinted 705 (ref selectionfield) selectiontext { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "Type after selecting" GREY
   ui.text FONT_SAMPLE INK
+}
+
+-- Opaque grey on the white specimen page.
+const TEXT_LABEL u64 = 0x3C00300030003000
+
+global reflowed bool
+
+fn textpad -> int = if std.ui.winw < 320 then 6 else 24
+
+-- The specimen and script samples share a row when there is room. The
+-- remaining height goes to the reading panes, each with its own scroll.
+fn textpage ch wchan std.scene.Msg = {
+  use std.ui
+  let width = ui.max 1 (ui.winw - 16 - 2 * textpad ())
+  let beside = width >= 650
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, gap = 16 } {
+    ui.box { row = beside, w = ui.FILL, gap = 12 } {
+      let samplewidth = if beside then width / 2 else width
+      ui.box { w = samplewidth } { specimen.show (clone ch) samplewidth INK TEXT_LABEL }
+      ui.box { w = ui.FILL, gap = 4 } {
+        ui.title "Scripts" INK
+        scriptline "Latin" "Le trèfle fleurit au jardin."
+        scriptline "Japanese" "庭に花が咲く。"
+        scriptline "Korean" "정원에 꽃이 핍니다."
+        scriptline "Mixed" "Camélia · 椿 · 동백 🍃"
+      }
+    }
+    ui.box { row = width >= 200, w = ui.FILL, gap = 12, across = (if width >= 200 then ui.Center else ui.Start) } {
+      ui.title "Reading columns" INK
+      if width >= 400 then ui.text "1,150 words per column" TEXT_LABEL
+      if button 738 "Reflow" then {
+        reflowed = !reflowed
+        ui.again ()
+      }
+    }
+    columns.show width ui.FILL reflowed
+  }
+}
+
+fn scriptline label str, sample str = {
+  use std.ui
+  ui.box { row = ui.winw >= 240, w = ui.FILL, gap = (if ui.winw >= 240 then 12 else 2) } {
+    ui.box { w = 68 } { ui.text label TEXT_LABEL }
+    ui.selectable sample INK
+  }
 }

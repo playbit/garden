@@ -328,6 +328,7 @@ PAGES = [
     ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
     ("roll", -24, "backdrop scrolled"),
     ("click", "Live", "live"), ("click", "Next", "live next"), ("click", "Smaller", "live small"),
+    ("click", "Text", "text"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -807,6 +808,61 @@ def font_frames(name, text, out):
         x, y = (round(float(n) * 64) for n in origin.groups())
         for gid, dx, dy in re.findall(r"(\d+)@(-?\d+),(-?\d+)", line):
             placed.append(f"gallery glyph {gid} {x + int(dx)} {y + int(dy)}")
+    point(name, "Text", True)
+    text = rest(name, len(FRAME.findall(text)))
+    tree = capture("showcase", (162,))
+    for sample in ("24 italic", "庭に花が咲く。", "정원에", "꽃이", "핍니다", "Middle measure", "Inside the greenhouse, condensa-",
+                   "Inside the greenhouse, condensation", "Packing the shed"):
+        if sample not in tree:
+            sys.exit(f"ui-gallery: Text is missing {sample!r}")
+    if re.search(r"\b0@-?\d+,", tree):
+        sys.exit("ui-gallery: a Text sample contains a missing glyph with the stock fonts installed")
+
+    def panes(tree):
+        return [tuple(map(int, m)) for m in re.findall(
+            r" group at (\d+),(\d+) (\d+)x(\d+) [^\n]*\[scroll\]$", tree, re.M)]
+
+    # At the standard 1280×800 display, the three panes fill the width
+    # and meet the bottom of the page, each showing at least 20 rows.
+    def desktop(tree, count):
+        page, *columns = panes(tree)
+        px, py, pw, ph = page
+        if (len(columns) != count or columns[0][0] != px or columns[-1][0] + columns[-1][2] != px + pw
+                or any(y + h != py + ph for _, y, _, h in columns)):
+            sys.exit(f"ui-gallery: reading columns do not fill the page: {page}, {columns}")
+        origins = [(float(x), float(y)) for x, y in re.findall(
+            r"glyph-run at (-?[\d.]+),(-?[\d.]+) [^ ]+ visible ", tree)]
+        for x, y, w, h in columns:
+            rows = {gy for gx, gy in origins if x <= gx < x + w and y <= gy < y + h}
+            if len(rows) < 20:
+                sys.exit(f"ui-gallery: only {len(rows)} visible rows in a {w}×{h} pane")
+        return columns
+
+    original = desktop(tree, 3)
+    previous = [0.0] * 4
+    for index, column, label in ((1, "Narrow measure", "narrow"), (2, "Wide measure", "wide")):
+        wheel(name, column, -1200)
+        text = rest(name, len(FRAME.findall(text)))
+        tree = capture(label, ())
+        offsets = [float(m[1]) if (m := SCROLL.search(line)) else 0.0
+                   for line in tree.splitlines() if line.endswith(" [scroll]")]
+        if (len(offsets) != 4 or -offsets[index] < original[index - 1][3] or
+                any(offset != previous[i] for i, offset in enumerate(offsets) if i != index)):
+            sys.exit(f"ui-gallery: scrolling {column} moved the wrong groups: {offsets}")
+        previous = offsets
+    point(name, "Reflow", True)
+    text = rest(name, len(FRAME.findall(text)))
+    if desktop(capture("reflow", ()), 3) == original:
+        sys.exit("ui-gallery: Reflow did not change the reading measures")
+    point(name, "Reflow", True)
+    text = rest(name, len(FRAME.findall(text)))
+    if desktop(garden("tree", "-n", name).stdout, 3) != original:
+        sys.exit("ui-gallery: Reflow did not restore the original measures")
+    garden("input", "-n", name, f"key {META} down", f"key {MINUS} down", f"key {MINUS} up", f"key {META} up")
+    text = rest(name, len(FRAME.findall(text)))
+    desktop(capture("four-columns", ()), 4)
+    garden("input", "-n", name, f"key {META} down", f"key {EQUAL} down", f"key {EQUAL} up", f"key {META} up")
+    text = rest(name, len(FRAME.findall(text)))
     point(name, "Fields", True)
     text = rest(name, len(FRAME.findall(text)))
     point(name, "Type here", True)
@@ -816,7 +872,7 @@ def font_frames(name, text, out):
         garden("input", "-n", name, f"{command} 9 9 0 e697a5e69cace8aa9e")
         text = rest(name, len(FRAME.findall(text)))
         capture(label, (20220, 20758, 37860))
-    if frames[1][1] == frames[2][1]:
+    if frames[-2][1] == frames[-1][1]:
         sys.exit("ui-gallery: committing Japanese did not remove its underline")
     garden("load", "-n", name, "-w", "20", "_build/tests/emoji.g.bin")
     transcript = console(name)
@@ -824,6 +880,33 @@ def font_frames(name, text, out):
         sys.exit("ui-gallery: the font reference program did not complete its mixed line")
     if out is not None:
         (out / "font-shape.log").write_text(transcript + "\n" + "\n".join(placed) + "\n")
+    point(name, "Text", True)
+    text = rest(name, len(FRAME.findall(text)))
+    for step in range(6):
+        garden("input", "-n", name, f"key {META} down", f"key {EQUAL} down", f"key {EQUAL} up", f"key {META} up")
+        text = rest(name, len(FRAME.findall(text)))
+        if step == 1:  # 2×, a short window with two side-by-side panes
+            _, narrow, wide = panes(garden("tree", "-n", name).stdout)
+            if narrow[1] != wide[1] or min(narrow[3], wide[3]) < 128:
+                sys.exit("ui-gallery: reading panes collapsed under the header")
+    tree = capture("compact", ())
+    if SCALE.findall(text)[-1][0] != "4.0":
+        sys.exit("ui-gallery: compact Text check did not reach 4× zoom")
+    # At 320 units wide the upright and italic specimens share a left
+    # edge, as do the two stacked columns, which retain distinct measures.
+    def geometry(kind):
+        return [tuple(map(int, match)) for match in re.findall(
+            rf" {kind} at (\d+),(\d+) (\d+)x(\d+)", tree)]
+    upright, = geometry("canvas")
+    italic, = geometry("outline")
+    _, page, narrow, wide = panes(tree)
+    def title_x(label):
+        return int(re.search(r' glyph-run at (\d+),[^\n]*"' + label + '"$', tree, re.M)[1])
+    if (title_x("Narrow measure") <= title_x("Wide measure") or
+            italic[0] != upright[0] or italic[1] < upright[1] + upright[3] or
+            max(italic[2], upright[2]) > page[2] or narrow[0] != wide[0] or
+            narrow[1] + narrow[3] > wide[1]):
+        sys.exit("ui-gallery: compact Text specimens or columns do not fit")
     return frames
 
 
