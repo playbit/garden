@@ -15,7 +15,7 @@
  * earlier life executed (restart=1): the mounts are made already. */
 /* Manifest inside the verified initramfs, enabled by the runner's boot word. */
 extern uint8_t build_grants[3][32]; /* sv, init, source */
-int            boot_build_port(void);
+int            boot_build_worker(void);
 void           boot_build_check(void);
 void           boot_start(const char** envp, const char* self);
 int            boot_again(void);

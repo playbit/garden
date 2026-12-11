@@ -79,7 +79,7 @@ def main():
         assert MARK.encode() not in new and b"probe: verified" not in new, new
         return out
 
-    def sdk(entry, commit):
+    def at_ref(entry, commit):
         out = garden("build", entry, commit)
         files = list((BUILD / "at" / commit).rglob(entry.split(".")[0] + ".g.bin"))
         assert len(files) == 1, (out, files)
@@ -228,7 +228,7 @@ def main():
             f'const GONE str = blob "{ident(b"no instance was given these bytes")}"\n'
             'fn main = {\n  let out, _ = endpoint int\n  assert GONE.len == 33\n  try send out 1\n}\n')
         garden("src", "import", tree)
-        target = sdk("absent.main", (tree / ".base").read_text().strip())
+        target = at_ref("absent.main", (tree / ".base").read_text().strip())
         interface = target.read_bytes()[-140:]
         assert interface[:8] == b"GRNPRG1\0"
         # G exposes an optional cell. Use the raw ABI to assert the exact
@@ -349,25 +349,33 @@ def main():
             listed = subprocess.check_output([BUILD / "lang", "assets", tree, "probe.main"], text=True)
             assert listed == "".join(f"{i} {base58(b)}\n" for i, b in enumerate(both)), listed
             generated = subprocess.check_output([BUILD / "lang", "build", tree, "gradient.main"])
-            sdk_render = sdk("gradient.main", first)
-            original_sdk = sdk_render.read_bytes()
+            ref_render = at_ref("gradient.main", first)
+            checkout = temp / "checkout"
+            checkout.mkdir()
+            (checkout / "gradient.c").write_bytes(generated)
+            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                            checkout / "gradient.c", checkout], cwd=ROOT, check=True)
+            reference = (checkout / "app.bin").read_bytes()
+            assert ref_render.read_bytes() == reference
             guest_render = Path(garden("src", "build", "gradient.main", first))
-            assert guest_render.read_bytes() == original_sdk, "SDK and in-instance images differ"
-            print(f"SDK and in-instance gradient SHA-256 {hashlib.sha256(original_sdk).hexdigest()}", flush=True)
-            for data in [generated, original_sdk]:
+            assert guest_render.read_bytes() == reference, "checkout and guest images differ"
+            print(f"checkout and guest gradient SHA-256 {hashlib.sha256(reference).hexdigest()}", flush=True)
+            for data in [generated, reference]:
                 assert first_bytes not in data and b"@builtin(vertex_index)" not in data
-            success("load", sdk("other.main", first))
-            app = sdk("probe.main", first)
+            success("load", at_ref("other.main", first))
+            app = at_ref("probe.main", first)
             success("load", app)
             cached = hashlib.sha256(app.read_bytes()).hexdigest()
             candidate = garden("src", "hash", first, "gradient.main").split()[0]
             installed = garden("src", "hash", first, "probe.main").split()[0]
             # A hash is buildable once its verified program has a local pin.
             assert "no verified program pinned" in garden("build", installed, ok=False)
+            success("run", installed)
+            assert garden("src", "status", installed).startswith("on-demand ")
             assert "installed" in garden("src", "add", installed)
             assert "program.g.bin" in garden("build", installed)
             success("run", installed)
-            child = sdk("kid.main", first)
+            child = at_ref("kid.main", first)
             success("load", Path(garden("src", "build", "probe.main", first)))
 
             # The manifest: count 32-byte Blob IDs in bytewise order, then a
@@ -397,7 +405,7 @@ def main():
 
             # A program whose blob the instance lacks is refused cleanly, and
             # the same binary starts after a put, with no rebuild.
-            lost_app = sdk("lost.main", first)
+            lost_app = at_ref("lost.main", first)
             lost_hash = garden("src", "hash", first, "lost.main").split()[0]
             out = refused("load", lost_app)
             assert b"lost: found" not in console.read_bytes()
@@ -426,12 +434,14 @@ def main():
             assert garden("src", "hash", second, "gradient.main") != garden("src", "hash", first, "gradient.main")
             success("run", "probe.main", second)
             revised_render = Path(garden("src", "build", "gradient.main", second))
-            assert revised_render.read_bytes() != original_sdk
+            assert revised_render.read_bytes() != reference
             # A build of the old revision still emits its manifest.
-            assert sdk("gradient.main", first).read_bytes() == original_sdk
+            assert at_ref("gradient.main", first).read_bytes() == reference
             many_blobs(temp, second)
             spawned_readers(temp, second)
             large_blob(temp, second)
+            parent = at_ref("parent.main", first)
+            plain_binary = at_ref("plain.main", first)
             absent, refusal_probe = catalog_refusal(temp, second)
             garden("halt")
 
@@ -441,7 +451,7 @@ def main():
                  "prog1=/garden/" + str(child.relative_to(ROOT)))
             success("load", refusal_probe)
             wait_log("catalog: named spawn returned RIGHTS")
-            success("run", "parent.main", first)
+            success("load", parent)
             wait_log("parent: named child read @")
             success("start", cached, "cold-hit")
             root = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
@@ -454,7 +464,7 @@ def main():
                    "prog0=/garden/" + str(child.relative_to(ROOT)))
             assert "(booted from it)" in garden("roots")
             wait_log("probe: verified")
-            success("run", "parent.main", first)
+            success("load", parent)
             wait_log("parent: named child read @")
             garden("halt")
 
@@ -463,7 +473,7 @@ def main():
             log = wait_log("is not started: required resources unavailable")
             assert MARK not in log and "probe: verified" not in log
             refused("start", cached, "no-filesystem")
-            success("load", sdk("plain.main", first))
+            success("load", plain_binary)
             garden("halt")
             # The filesystem alone serves a start: no source cell is on its path.
             boot(source=False)
@@ -478,12 +488,12 @@ def main():
             assert init and f"sv: cell {init[1]}: exit 1:" in log, log[-4000:]
             assert "required resources unavailable" in log and MARK not in log, log[-4000:]
 
-            boot()
+            boot(compiler=True)
             assert garden("src", "status", installed).startswith("installed ")
             success("run", installed)
             assert "installed locally" in garden("src", "add", candidate)
             assert garden("src", "status", candidate).startswith("installed ")
-            plain = sdk("plain.main", first).read_bytes()
+            plain = plain_binary.read_bytes()
             classify = [BUILD / "garden", "--binary-needs-resources", temp / "tail.bin"]
             # Trailing data that merely contains the magic is not a manifest.
             (temp / "tail.bin").write_bytes(plain + b"GRNAS02\0" + bytes(8))
@@ -502,7 +512,7 @@ def main():
             refused("load", temp / "tail.bin")
             garden("halt")
 
-            render(sdk_render, "SDK and in-instance build")
+            render(ref_render, "checkout and guest build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
                   "filesystem restart, 60 mapped blobs, 8 spawned readers of 16 blobs, a late reader of all 16, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)

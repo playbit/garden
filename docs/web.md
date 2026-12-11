@@ -67,7 +67,7 @@ to start one of those: a binary says what it needs of the CPU
 the hash of its bytes, so the two targets' binaries of one program are
 two binaries. A build's identity for the build port is the hash of the
 SDK it was made with, the compiler's flags among it
-(host/macos/buildport.swift), and that is the key a cache of compiled
+(host/macos/compilerboot.swift), and that is the key a cache of compiled
 code has to carry beside the program's hash: none is kept yet.
 
 ## What sv does on this host
