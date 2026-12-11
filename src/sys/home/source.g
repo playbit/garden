@@ -759,7 +759,7 @@ fn running e int = {
       }
       if state == data.RunFailed then ui.para data.runtext look.GREY
       if state == data.RunBusy then ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
-      if state == data.RunNoService then ui.para "Running needs Garden.app's agent service, which runs beside an instance that garden boot or Garden.app started: this one has none." look.GREY
+      if state == data.RunNoService then ui.para "The local program launcher is offline. On the Mac, run garden agent -n <instance>, then press Run again." look.GREY
     }
   }
 }
