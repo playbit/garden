@@ -1317,7 +1317,8 @@
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 /* A standalone display owner may request its clipboard session once. Send
  * SYS_BOOT_CLIENT_CLIPBOARD as one u32 without attachments. Init returns the
- * private grant inbox to that incarnation on its display boot channel. */
+ * private grant inbox to that incarnation on its display boot channel. On
+ * refusal, CLIENT with that flag carries a negative code and no handles. */
 #define SYS_BOOT_DISPLAY_CLIPBOARD 4
 #define SYS_BOOT_DISPLAY_GPU       2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT      1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
@@ -2109,7 +2110,7 @@ _Static_assert(
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
     sizeof(struct sys_boot_message) == 256 + 8 * sizeof(struct sys_cap_slot),
-    "a boot message is 256 bytes and seven slots");
+    "a boot message is 256 bytes and eight slots");
 _Static_assert(
     offsetof(struct sys_boot_message, display) == 256
         && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot)
