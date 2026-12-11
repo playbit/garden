@@ -708,14 +708,76 @@ def pixel_frames(name, text, out):
     return frames
 
 
-def boot(out, program, pixels=False):
+def selection_frames(name, text, out):
+    """Copy one wrapped paragraph through the compositor, keeping its field focused."""
+    for label in ("Sizes", "Line breaks"):
+        point(name, label, True)
+        text = rest(name, len(FRAME.findall(text)))
+
+    tree = garden("tree", "-n", name).stdout
+    group = re.search(r"^( *)cell/\d+/node/\d+ group at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) [^\n]*\[selectable\]$", tree, re.M)
+    if group is None:
+        sys.exit("ui-gallery: the first paragraph has no selectable group")
+    x, y, width, height = (round(float(v)) for v in group.groups()[1:])
+    first = f"move {x + 1} {y + 5}"
+    last = f"move {x + width - 1} {y + height - 5}"
+    if height < 30:
+        sys.exit("ui-gallery: the narrow paragraph did not wrap")
+    point(name, "Type after selecting", True)
+    garden("input", "-n", name, last)
+    text = rest(name, len(FRAME.findall(text)))
+    garden("input", "-n", name, f"key {A} down", f"key {A} up", f"key {META} down",
+           f"key {A} down", f"key {A} up", f"key {META} up")
+    text = rest(name, len(FRAME.findall(text)))
+    field = re.search(r"box at ([\d.]+),([\d.]+) ([\d.]+)x[\d.]+ [^\n]*\[field-selection\]$", garden("tree", "-n", name).stdout, re.M)
+    if field is None:
+        sys.exit("ui-gallery: Select All did not produce a field selection box")
+    fx, fy, fw = (round(float(v)) for v in field.groups())
+    frames = []
+
+    def capture(label):
+        number, _, _, digest = FRAME.findall(text)[-1]
+        path = BUILD / "frames" / f"{number}.png"
+        if out is not None:
+            shutil.copy(path, out / f"selection-{label}.png")
+        frames.append((label, digest))
+        pixel = png(path)
+        field_highlight = pixel(fx + 1, fy + 1) != pixel(fx + fw + 4, fy + 1)
+        if label != "field" and field_highlight != (label == "before"):
+            sys.exit(f"ui-gallery: unexpected field highlight at {label}")
+        return [pixel(px, py) for py in range(y, y + height) for px in range(x, x + width)]
+
+    before = capture("before")
+    turns = exits(name)
+    garden("input", "-n", name, first, "down left", last, "up left",
+           f"key 29 down {NAMED + META}", f"key {C} down", f"key {C} up", f"key 29 up {NAMED + META}")
+    text = rest(name, len(FRAME.findall(text)))
+    selected = capture("selected")
+    if selected == before or exits(name) != turns:
+        sys.exit("ui-gallery: the selection did not draw or its gallery took a turn")
+    garden("load", "-n", name, "_build/tests/selectionclip.g.bin", "clipboard")
+    settle(name, "selectionclip: copied both rows with their original bytes")
+    garden("input", "-n", name, "key 16 down 233 c3a9", "key 16 up 233")
+    text = rest(name, len(FRAME.findall(text)))
+    if capture("field") != before or '"é"' not in garden("tree", "-n", name).stdout:
+        sys.exit("ui-gallery: typing into the field did not restore the paragraph")
+    return frames
+
+
+def boot(out, program, pixels=False, selection=False):
     name = "uig" + uuid.uuid4().hex[:6]
-    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
-           "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
+    options = ["offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2"]
+    binaries = ["_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin"]
+    if selection:
+        options.extend(["service=0", "buildport=0", "clipboard=3"])
+        binaries.append("_build/apps/clipboard.g.bin")
+    garden("boot", "-n", name, *options, *binaries)
     shown = []
     try:
         garden("load", "-n", name, program, "client")
         text = settle(name, "gallery: on screen")
+        if selection:
+            return selection_frames(name, text, out)
         if pixels:
             return pixel_frames(name, text, out)
         # The pointer is on Move for all three frames, so that they differ by the motion alone.
@@ -868,11 +930,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="copy the first boot's frame at each scale here")
     parser.add_argument("--text-pixels", action="store_true", help="hash six frames of the Device pixels page at rest and half a unit of scroll")
+    parser.add_argument("--text-selection", action="store_true", help="check wrapping, clipboard bytes, field dismissal and selection pixels in two boots")
     parser.add_argument("--whole-layout", help="use a gallery built with synchronous field layout for the second boot")
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
     program = "_build/programs/sys/ui_gallery.g.bin"
+    if args.text_selection:
+        first = boot(args.out, program, selection=True)
+        second = boot(None, program, selection=True)
+        if first != second:
+            sys.exit(f"ui-gallery: selection frames differ between boots: {first} vs {second}")
+        for label, digest in first:
+            print(f"ui-gallery: selection {label}: {digest}")
+        return
     if args.text_pixels:
         first = boot(args.out, program, pixels=True)
         second = boot(None, program, pixels=True)

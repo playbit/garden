@@ -469,6 +469,67 @@ const DOT int = 5
 const DOTS int = 8
 const STUB int = 4
 
+-- Packet offsets and each source-only packet begin at a scalar boundary.
+fn prefix s str, bytes int -> int = {
+  var n = min bytes s.len
+  while n > 0 && n < s.len && s[n] & 192 == 128 { n = n - 1 }
+  n
+}
+
+-- An empty paragraph’s source packet names itself as the first of its row.
+const EMPTY_ROW u32 = 0xFFFFFFFF
+
+-- Source left after a full glyph packet, or bytes omitted at a break.
+fn sources i int, parent u32, x i32, y i32, start int, source str, row u32 = {
+  var pos = 0
+  while pos < source.len {
+    let size = prefix source[pos..source.len] scene.store.TEXT_MAX
+    let key = mix (mix els[i].key 8) (u64 (start + pos))
+    let id = claim key els[i].key
+    if id == 0 || nout == NODES then return
+    let off = placed
+    for b in 0..size { placements[placed + b] = source[pos + b] }
+    placed = placed + size
+    let n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = (if row == EMPTY_ROW then id else row), x = f32 x, y = f32 y, h = f32 els[i].lineheight, em = EM, weight = u32 std.text.variation.ONE, resource = std.text.fontname, flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    let _ = queue id n off size
+    pos = pos + size
+  }
+}
+
+-- One-byte cluster offsets follow the fixed placements. Keep source bytes
+-- in drawing order even across changes of font, skipped spaces and long clusters.
+fn indexedrow i int, parent u32, x i32, y i32, r ref std.text.Run, first int, end int, next int = {
+  var row = u32 0
+  var j = first
+  if first == 0 then sources i parent x y 0 r.source[0..clusterat r first] 0
+  while j < end {
+    let base = clusterat r j
+    let emoji = r.glyphs[j].emoji
+    var k = j + 1
+    while k < end && r.glyphs[k].emoji == emoji && (k - j + 1) * (scene.PLACEMENT + 1) + clusterat r k - base <= scene.store.TEXT_MAX {
+      k = k + 1
+    }
+    let after = clusterat r k
+    let size = prefix r.source[base..after] (scene.store.TEXT_MAX - (k - j) * (scene.PLACEMENT + 1))
+    let id = claim (mix els[i].key (u64 (16 + j))) els[i].key
+    if id == 0 || nout == NODES then return
+    if row == 0 then row = id
+    let off = placed
+    let l, t, w, h = bounded r r.glyphs[first].pen j k els[i].lineheight
+    for g in j..k { placements[placed + g - j] = byte (clusterat r g - base) }
+    placed = placed + k - j
+    for b in 0..size { placements[placed + b] = r.source[base + b] }
+    placed = placed + size
+    var n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if emoji then std.text.noto.name () else std.text.fontname), flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    if els[i].lit && !emoji then n = shimmered n
+    if queue id n off (placed - off) then want i
+    sources i parent x y (base + size) r.source[base + size..after] row
+    j = k
+  }
+  let hidden = clusterat r end
+  sources i parent x y hidden r.source[hidden..clusterat r next] 0
+}
+
 fn emit i int, parent u32, x0 i32, y i32 = {
   if els[i].cut then {
     emitcut i parent x0 y
@@ -479,7 +540,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
   let high = els[i].lineheight
   let x = x0 - i32 els[i].shift
   if els[i].selw > 0 then {
-    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
+    let n = scene.Node { kind = scene.Box, flags = scene.NODE_SELECTABLE, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
   let slot = els[i].off
@@ -494,17 +555,26 @@ fn emit i int, parent u32, x0 i32, y i32 = {
       end = bounds.end
       next = bounds.next
     }
-    var j = s
-    var told = s
-    var rowfirst = u32 0
-    while j < end {
-      let last, upto = packetend r j end told
-      rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
-      j = last
-      told = upto
+    if els[i].indexed then indexedrow i parent x (y + i32 (high * row)) r s end next else {
+      var j = s
+      var told = s
+      var rowfirst = u32 0
+      while j < end {
+        let last, upto = packetend r j end told
+        rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
+        j = last
+        told = upto
+      }
     }
     row = row + 1
     s = next
+  }
+  if els[i].indexed && r.glyphs.len == 0 then sources i parent x y 0 r.source 0
+  if els[i].indexed && els[i].ending != 0 then {
+    let n = int (els[i].ending >> 24)
+    var ending = arr 3 byte
+    for b in 0..n { ending[b] = byte (els[i].ending >> u32 (b * 8) & 255) }
+    sources i parent x (y + i32 (high * max 0 (row - 1))) r.source.len ending[0..n] (if r.glyphs.len == 0 then EMPTY_ROW else 0)
   }
   if els[i].dots > 0 then {
     let p = els[i].parent

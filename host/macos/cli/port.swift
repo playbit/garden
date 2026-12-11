@@ -1297,6 +1297,8 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 1 != 0 { f.append("input") }
         if flags & 2 != 0 { f.append("scroll") }
         if flags & 4 != 0 { f.append("dim") }
+        if kind == 1 && flags & 0x80 != 0 { f.append("selectable") }
+        if kind == 2 && flags & 0x80 != 0 { f.append("field-selection") }
         return f
     }
     // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
@@ -1391,9 +1393,13 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
     let description: String
     var glyphs: [String] = []
     if kind == 6 {
-        guard textSize <= 256, saidSize < textSize, (textSize - saidSize) % 12 == 0 else { throw Failure("invalid glyph-run size") }
+        let indexed = u32(p[(n + 112)..<(n + 116)]) & 0x80 != 0
+        let strideSize = indexed ? 13 : 12
+        guard textSize <= 256, textSize > 0, saidSize <= textSize, indexed || saidSize < textSize,
+              (textSize - saidSize) % strideSize == 0 else { throw Failure("invalid glyph-run size") }
+        let count = (textSize - saidSize) / strideSize
         // The placements, then the said_size bytes the run says (cell/scene.h).
-        glyphs = stride(from: 240, to: 240 + textSize - saidSize, by: 12).map { i in
+        glyphs = stride(from: 240, to: 240 + count * 12, by: 12).map { i in
             "\(u32(p[i..<i+4]))@\(i32(p[i+4..<i+8])),\(i32(p[i+8..<i+12]))"
         }
         description = String(decoding: p[(240 + textSize - saidSize)..<(240 + textSize)], as: UTF8.self)

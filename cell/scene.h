@@ -171,6 +171,11 @@
  * (SCENE_RECORD_NODE_TEXTURE): the whole picture over the whole
  * rectangle, as the program last presented it, and one draw more. */
 #define SCENE_NODE_CANVAS 8
+/* An indexed glyph run has its usual placements, one cluster byte per placement,
+ * then said_size source bytes. A cluster byte is relative to the start of this
+ * packet's source in the selectable group's drawing order. It may equal said_size
+ * when the cluster's text continues in the next packet. A packet with no placements
+ * carries the rest of a long cluster or the original separators between rows. */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -178,12 +183,16 @@ struct scene_placement {
 _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 /* A glyph run may say what is shown there: the last said_size bytes of its
  * payload, after one placement or more, are text in UTF-8. The scene
- * neither draws nor reads them. The inspector's tree gives them
+ * does not draw them. On an unindexed run the inspector's tree gives them
  * (docs/m6.md 6), so that what is on screen can be read as text where the
  * program shaped it. The text is the program's to choose: its own glyphs',
  * or its row's, said by the row's first runs with those after saying
  * nothing, as the UI kit does, so that a row one run can say reads as one
- * line. No one checks the bytes: whoever shows them quotes them. A program
+ * line. Unindexed source is quoted by its display. Indexed source is
+ * checked UTF-8: offsets are nondecreasing scalar boundaries. A source-only
+ * packet names its row_first for a cluster continuation, or zero for bytes
+ * omitted between rows. The compositor selects only a group's own indexed
+ * descendants; an input target, nested selectable group or cell is separate. A program
  * says of a secret what it shows of it. */
 
 /* A box's or a glyph run's paint: what fills it. */
@@ -281,6 +290,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_STATES 0x20
 /* group: its color's alpha is its opacity (below, "Scopes"). */
 #define SCENE_NODE_OPACITY 0x40
+#define SCENE_NODE_SELECTABLE \
+    0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
 
 /* Scopes. A group shows what is under it inside its clip and at its
  * opacity.

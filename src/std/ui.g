@@ -422,6 +422,9 @@ type El = rec
   cut bool,
   markx int,
   markw int,
+  selectable bool,
+  indexed bool,
+  ending u32,
   caretx int,
   caretcolor u64,
   selx int,
@@ -1226,19 +1229,54 @@ fn title s str, color u64 = { let _ = latin.line s color NOWRAP (latin.semibold 
 fn para s str, color u64 = paraheight s color latin.LINE
 
 -- A paragraph with each line lineheight high, at least a line's own.
-fn paraheight s str, color u64, lineheight int = {
+fn paraheight s str, color u64, lineheight int = pararows s color lineheight false
+
+-- A paragraph the compositor can select without waking the program. Inside a
+-- press the paragraph belongs to the button and its press keeps the pointer.
+fn selectable s str, color u64 = {
+  var pos = 0
+  while pos < s.len {
+    let cp, size = std.text.codepoint s pos
+    if cp == 0xFFFFFFFF then {
+      para s color
+      return
+    }
+    pos = pos + size
+  }
+  var p = current
+  while p > 0 {
+    if els[p].press then {
+      para s color
+      return
+    }
+    p = els[p].parent
+  }
+  pararows s color latin.LINE true
+}
+
+fn pararows s str, color u64, lineheight int, selectable bool = {
   var start = 0
-  var many = false
+  var many = selectable
+  if selectable then {
+    enter { w = FILL }
+    if sunk == 0 then els[current].selectable = true
+  }
   loop {
     let end, next = std.text.linebreak.paragraph s start
-    if start == 0 && end != s.len then {
+    if !many && start == 0 && end != s.len then {
       many = true
       enter { w = FILL }
     }
-    if end == start && many then rect { h = max latin.LINE lineheight } else {
+    if end == start && many && !selectable then rect { h = max latin.LINE lineheight } else {
       let i = latin.line s[start..end] color NOWRAP (latin.medium ())
       if i >= 0 then {
         els[i].wrap = true
+        els[i].indexed = selectable
+        if selectable then {
+          var ending = u32 (next - end) << 24
+          for b in end..next { ending = ending | u32 s[b] << u32 ((b - end) * 8) }
+          els[i].ending = ending
+        }
         els[i].lineheight = max latin.LINE lineheight
         els[i].b.w = FILL
       }
@@ -2268,7 +2306,7 @@ fn emit i int = {
   }
   let radii = corners i
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
-  let grouped = els[i].b.clip || els[i].b.scroll
+  let grouped = els[i].b.clip || els[i].b.scroll || els[i].selectable
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
@@ -2411,6 +2449,7 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
   var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = corners i }
+  if els[i].selectable then n.flags = scene.NODE_SELECTABLE
   if els[i].b.scroll then {
     n.flags = n.flags | scene.NODE_SCROLL
     let content = extent i

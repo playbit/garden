@@ -409,9 +409,10 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY)) != 0 then return BadKind
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
-  if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group then return BadKind
+  if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group || r.flags & NODE_SELECTABLE != 0 && r.kind != Group && r.kind != GlyphRun && r.kind != Box then return BadKind
+  if r.kind == Box && r.flags & NODE_SELECTABLE != 0 && (r.flags != NODE_SELECTABLE || r.paint != ColorPaint) then return BadKind
   if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
   if r.textsize != 0 then {
@@ -428,8 +429,26 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
       resource = ri + 1
     }
     if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
-    if r.saidsize >= r.textsize || int (r.textsize - r.saidsize) % PLACEMENT != 0 then return BadText
-    for j in 0..int (r.textsize - r.saidsize) / PLACEMENT {
+    if r.saidsize > r.textsize || r.textsize == 0 then return BadText
+    let indexed = r.flags & NODE_SELECTABLE != 0
+    let count = glyphcount r
+    if count * (if indexed then PLACEMENT + 1 else PLACEMENT) != int (r.textsize - r.saidsize) || !indexed && count == 0 then return BadText
+    if indexed then {
+      let said = payload[int (r.textsize - r.saidsize)..int r.textsize]
+      var b = 0
+      while b < said.len {
+        let cp, size = text.codepoint said b
+        if cp == 0xFFFFFFFF then return BadText
+        b = b + size
+      }
+      var previous = 0
+      for j in 0..count {
+        let offset = int payload[count * PLACEMENT + j]
+        if offset < previous || offset > said.len || offset < said.len && said[offset] & 192 == 128 then return BadText
+        previous = offset
+      }
+    }
+    for j in 0..count {
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
       if color then {
@@ -1852,8 +1871,9 @@ fn glyphshift x float, y float, first str, scale f32 -> float, float = pixelshif
 -- Freeze the first run's shift with the frame: a later put or motion
 -- can change that run by the time the frame is drawn again.
 fn rowshift e Walk, i int, scale f32 -> float, float = {
+  if glyphcount nodes[i].n == 0 then return 0, 0
   let named = nodeof e.slot nodes[i].n.rowfirst
-  let first = if named >= 0 && nodes[named].n.kind == GlyphRun && nodes[named].n.parent == nodes[i].n.parent then named else i
+  let first = if named >= 0 && nodes[named].n.kind == GlyphRun && glyphcount nodes[named].n > 0 && nodes[named].n.parent == nodes[i].n.parent then named else i
   let x = e.ox + float nodes[first].cur[0]
   let y = e.oy + float nodes[first].cur[1]
   glyphshift x y nodes[first].text[0..PLACEMENT] scale
@@ -2625,6 +2645,9 @@ fn hitw i int -> f32 = if nodes[i].n.kind == Text then f32 (int nodes[i].n.texts
 
 fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i].resource - 1].r.cellh else nodes[i].n.h
 
+-- Include selectable groups among the pointer targets of a selection press.
+const PICK_SELECT int = -2
+
 -- The row of frame f a pick at x, y finds, -1 for none: with axis -1 the
 -- topmost row that takes input, else the scroll group a wheel on that
 -- axis moves, 0 for y.
@@ -2676,7 +2699,7 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
     if cut then continue
     if row.embed || layer >= 0 && row.slot != layer then break
     if axis < 0 then {
-      if !row.input then continue
+      if !row.input && !(axis == PICK_SELECT && t.node.kind == Group && t.node.flags & NODE_SELECTABLE != 0) then continue
       best = j
       break
     }
@@ -2872,6 +2895,7 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- more, and the ground and what the painter made the pictures on are
 -- given back by the first such frame after one that had them.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
+  let selected = selection.anchor != selection.head && selection.index f
   let glass = reading f
   var read = 0
   var turn = 0
@@ -2915,6 +2939,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       py = sc.py
     }
     paint.beginat g screen (f32 px / f.scale) (f32 py / f.scale) f.drawrounds[0..f.roundn]
+    var selectedline = 0
     var listrow = ListRow { }
     var inner = pass + 1
     var next = 0
@@ -2937,6 +2962,14 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       let dim = if r.dim then paint.FLAG_DIM else u32 0
       var k = r.clip
       k.round = roundsin k.round outer
+      if selected && r.tree.node.kind == Box && r.tree.node.flags & NODE_SELECTABLE != 0 then {
+        i = i + 1
+        continue
+      }
+      if selected && r.tree.node.kind == GlyphRun && r.tree.node.flags & NODE_SELECTABLE != 0 then {
+        if !paint.room 1 then paint.part g onto
+        selection.paintline i (ref selectedline) k dim f.scale
+      }
       var n = r.tree.node
       var worldx = r.x
       var worldy = r.y
@@ -2965,7 +2998,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
       var x = f32 worldx
       var y = f32 worldy
-      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
+      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then glyphcount n else 1
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
       wet = wgpu.TextureView { }
       if glassy then {
@@ -2999,7 +3032,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       } else if n.kind == Outline then {
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
       } else if n.kind == GlyphRun then {
-        let size = int (n.textsize - n.saidsize)
+        let size = glyphcount n * PLACEMENT
         var gx = worldx
         var gy = worldy
         if listed >= 0 then {
@@ -3009,7 +3042,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           gy = ay
         }
         let run = clipwide k gx gy n.w n.h
-        if run.x0 < run.x1 && run.y0 < run.y1 then {
+        if size > 0 && run.x0 < run.x1 && run.y0 < run.y1 then {
           if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run gx gy n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
             let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
             paint.glyphs.run g run gx gy n.em n.weight (clampalpha n.color) placements dim onto
