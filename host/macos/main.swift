@@ -250,7 +250,9 @@ let bootParentWatch: DispatchSourceProcess? = {
     guard let word = ProcessInfo.processInfo.environment["GARDEN_BOOT_PARENT"] else { return nil }
     func end() -> Never { unlinkClone(); standaloneExit(1) }
     guard let pid = pid_t(word), pid > 1, pid == getppid() else { end() }
-    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+    // Setup owns the SDK directory and disk clone on the main thread.
+    // Finish that handoff before cleanup, even if the CLI exits mid-copy.
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
     watch.setEventHandler { end() }
     watch.setRegistrationHandler { if getppid() != pid { end() } }
     watch.activate()
@@ -1322,6 +1324,10 @@ let vm = vmQueue.sync {
 // fullscreen (WindowDelegate), so that nothing of the run is shown in the
 // window or in the change from it.
 func startVM() {
+    if let owner = bootParentWatch, pid_t(owner.handle) != getppid() {
+        unlinkClone()
+        standaloneExit(1)
+    }
     runLock.withLock { guestRuns = true }
     vmQueue.async {
         vm.start(completionHandler: didStart)
