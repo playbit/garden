@@ -1,4 +1,4 @@
-"""Exercise Source -> private Linux worker and init's cache on two disposable boots."""
+"""Compare guest-built Hello and Home with the pinned Mac helper. Run gmake test-compiler-parity."""
 import argparse
 import hashlib
 import os
@@ -10,16 +10,39 @@ import subprocess
 import tempfile
 import time
 
-from compare import ROOT, BUILD, CASES
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+CASES = {"hello": "tests.hello.main", "home": "sys.home.main"}
 
 
-def exercise(trial):
-    sdk = trial / "sdk"
+def build_references(directory, helper, objects):
+    # The helper's baked include paths are relative to its working directory.
+    (directory / "cell").symlink_to(ROOT / "cell")
+    includes = directory / "lib"
+    includes.mkdir()
+    (includes / "clang").symlink_to(helper.parent / "lib/clang")
+    for header in (ROOT / "lib").glob("*.h"):
+        (includes / header.name).symlink_to(header)
+    for case, program in CASES.items():
+        source = directory / (case + ".c")
+        obj = source.with_suffix(".o")
+        with source.open("wb") as f:
+            subprocess.run([ROOT / "tools/build-app.sh", "--emit", BUILD / "lang", ROOT / "src", program],
+                           cwd=ROOT, stdout=f, check=True)
+        subprocess.run([helper, "cc", "-c", source, "-o", obj], cwd=directory, env={}, check=True)
+        subprocess.run([helper, "link", *objects, obj, "-o", source.with_suffix(".bin")],
+                       cwd=helper.parent, env={}, check=True)
+
+
+def exercise(helper, objects):
     name = "cc" + secrets.token_hex(4)
     socket = BUILD / (name + ".sock")
-    results = Path(tempfile.mkdtemp(prefix="live-", dir=trial))
+    results = Path(tempfile.mkdtemp(prefix="compiler-parity-", dir=BUILD))
     print("Results", results, flush=True)
-    with tempfile.TemporaryDirectory(prefix="cc-profile-", dir=trial) as tmp:
+    references = results / "mac"
+    references.mkdir()
+    build_references(references, helper, objects)
+    with tempfile.TemporaryDirectory(prefix="cc-profile-", dir=results) as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=str(profile))
         image = BUILD / "initramfs.cpio"
@@ -66,7 +89,7 @@ def exercise(trial):
                             data = out.read_bytes()
                             binary = results / (case + ".bin")
                             binary.write_bytes(data)
-                            reference = sdk / "out" / binary.name
+                            reference = references / binary.name
                             if data != reference.read_bytes():
                                 raise RuntimeError(f"{binary} differs from {reference}")
                             if jobs() != before + 1:
@@ -106,6 +129,7 @@ def exercise(trial):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("trial", type=Path)
+    p.add_argument("helper", type=Path)
+    p.add_argument("objects", nargs="+", type=Path)
     args = p.parse_args()
-    exercise(args.trial.resolve())
+    exercise(args.helper.resolve(), [path.resolve() for path in args.objects])

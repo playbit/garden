@@ -98,6 +98,9 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
+Run `gmake test-compiler-parity` on Apple silicon to compare the guest's Hello
+and Home binaries byte-for-byte with the pinned Mac helper and check that
+starting Hello by program hash reuses the cached binary across a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add

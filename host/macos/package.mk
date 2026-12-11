@@ -62,3 +62,7 @@ $(SDK_PROGRAMS:%=$(SDK_REF)/%.bin): %.bin: %.elf
 
 .PHONY: release-sdk
 release-sdk: $(SDK_PROGRAMS:%=$(SDK_REF)/%.bin)
+
+.PHONY: test-compiler-parity
+test-compiler-parity: build $(SDK_HELPER) $(SDK_OBJS) $(SDK_REF)/cell/cell.ld
+	python3 tests/compiler-parity.py $(SDK_HELPER) $(SDK_OBJS)

@@ -27,7 +27,7 @@ $(WORKER_BUILD)/worker.ok: $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOO
 	  -DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_ENABLE_CURL=OFF -DLLVM_ENABLE_PLUGINS=OFF \
 	  -DCLANG_PLUGIN_SUPPORT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
 	  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_APPEND_VC_REV=OFF -DLLVM_ENABLE_BINDINGS=OFF
-	cmake --build $(WORKER_BUILD)/build --parallel 12 --target garden-llvm-linux garden-worker-probe garden-cc-service
+	cmake --build $(WORKER_BUILD)/build --parallel 12 --target garden-llvm-linux garden-cc-service
 	$(LLVM_BIN)/llvm-strip -o $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/build/bin/garden-llvm-linux
 	@$(LLVM_BIN)/llvm-readelf -h -l -d $(WORKER_BUILD)/garden-llvm > $(WORKER_BUILD)/elf.txt
 	@awk '/Machine:.*AArch64/ { arm=1 } /INTERP|NEEDED|DYNAMIC/ { dynamic=1 } END { exit !arm || dynamic }' $(WORKER_BUILD)/elf.txt
