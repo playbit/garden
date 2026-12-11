@@ -246,6 +246,8 @@ fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
     attach caps k 0 (voucher + 1) name out inbox
     minted = minted + 1
     print "gpu: stream " (k + 1) ": made for a cell its client vouches for\n"
+  } else {
+    let _ = std.mailbox.post reply Grant { reason = std.wgpu.GONE_NO_SERVICE }
   }
 }
 
@@ -479,6 +481,8 @@ fn toclients caps ref Caps, ring view byte -> int = {
 
 -- Spin for 50 us after work. A full outgoing ring has no room event.
 -- If both queues are blocked for 10 ms, wait for the client to read.
+-- A client frame can end its stream after this turn's delivery and
+-- close passes. Discard its held reply and send any close with room.
 fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan Boot = {
   let notify, inbox = channel Event 16
   var caps = Caps { notify = notify }
@@ -492,10 +496,10 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
       ready = true
       print "gpu: the ring is mapped and vzrun said hello: " expected " clients\n"
     }
+    var closes = false
     if ready then {
       let to = toclients caps ring
       moved = to + toring caps ring (clone port)
-      var closes = false
       for k in 0..STREAMS {
         if clients[k].used then tell caps k
         if clients[k].closing then closes = true
@@ -522,6 +526,7 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
       start = cpuTicks ()
       continue
     }
+    if closes && !full || held && clients[int frame.stream - 1].ended then continue
     let ticks = cpuTicks () - start
     let used = queue.used (atomic.load u32 ring CELL_HEAD) (atomic.load u32 ring CELL_TAIL)
     let stuck = held && Q - used < 8 + std.wgpu.FRAME_MAX && ticks >= cpuHz () / 100

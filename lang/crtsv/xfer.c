@@ -16,7 +16,7 @@
  * (docs/measurements/lang-a7-actors.md). */
 #define G_COLD static __attribute__((noinline))
 
-static void g_promote(struct g_chan* ch);
+static int g_promote(struct g_chan* ch);
 
 /* Why g_sv_msg did not send, when no close did it: sv has no room for the
  * message and says nothing of when it will (a device's end, or a cell
@@ -60,7 +60,7 @@ static void g_pull_push(int64_t h, uint32_t n) {
  * (then_seq, g_sv_ride); a settling record pulls once the queue was read
  * out. */
 G_COLD void g_sv_pull(struct g_chan* ch) {
-    if (ch->sv_r == 0 || ch->closed_r || ch->settling) {
+    if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
         return;
     }
     uint32_t want = 0;

@@ -1548,7 +1548,8 @@ send still receives its completion after the capability moves.
   for room: its coroutine parks, the supervisor says when a slot is free,
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
-  on closure, a disallowed handle transfer (including the channel’s own
+  on closure, insufficient room to create a channel for a handle in the
+  message, a disallowed handle transfer (including the channel’s own
   handle), an empty payload to a port, a device’s end that has no room
   (a port’s, the clipboard’s, the network’s), where the supervisor tells
   of none, or a send that needs a new pending slot when the cell has used

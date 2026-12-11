@@ -324,11 +324,11 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
     }
-    if (!poll || ch->closed_r) {
+    if (!poll || g_recv_dead(ch)) {
         return 0;
     }
     (void)g_sv_dispatch();
-    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !ch->closed_r && !ch->settling) {
+    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !g_recv_dead(ch) && !ch->settling) {
         g_pull_push(ch->sv_r, 1);
         ch->credits = 1;
         ch->asked = g_rings;
@@ -357,7 +357,7 @@ G_COLD int g_sv_waiting(void) {
         }
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
             const struct g_chan* ch = &g_chans[co->w[k].ch];
-            if (ch->live && ch->sv && (co->w[k].is_send ? co->w[k].seq != 0 : !ch->closed_r)) {
+            if (ch->live && ch->sv && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch))) {
                 return 1;
             }
         }

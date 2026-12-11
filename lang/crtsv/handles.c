@@ -20,13 +20,17 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     }
     if (kind != G_K_CAP) {
         struct g_chan* ch = g_chan_at(*field);
-        if (ch->duplex)
+        if (ch->duplex) {
+            g_refused = G_NO_WAY;
             return 0;
-        if (!ch->sv) {
-            g_promote(ch);
+        }
+        if (!ch->sv && !g_promote(ch)) {
+            g_refused = G_NO_ROOM;
+            return 0;
         }
         int64_t own = kind == G_K_W ? ch->sv_w : ch->sv_r;
         if (own == 0) {
+            g_refused = G_NO_WAY;
             return 0;
         }
         cap = (uint64_t)own;

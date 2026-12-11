@@ -69,7 +69,7 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0
+    if (!rc->sv || rc->sv_r == 0 || g_recv_dead(rc) || rc->count != 0 || rc->recvq != 0
         || rc->then_seq != 0 || !g_moves_quietly(x, rc)
         || cell_event_next() != (const struct sys_event*)0)
     {
@@ -176,7 +176,6 @@ G_COLD int g_sv_msg(
     x.n = 0;
     if (!g_msg_out(ch->tag, src, &x)) {
         g_out_refused(&x);
-        g_refused = G_NO_WAY;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;
@@ -291,7 +290,7 @@ static void g_sv_resend(struct g_chan* ch) {
  * queue's 16 slots have no room for waits for it, as a send would
  * (g_sv_resend). Bound: a value's handles may promote other records, each
  * record once. */
-static void g_promote(struct g_chan* ch) {
+static int g_promote(struct g_chan* ch) {
     static uint64_t      other; /* in RAM: sv writes endpoint 1's handle here */
     const struct g_msgt* m = &g_msgs[ch->tag];
     if (m->size == 0 && m->elem == 0) {
@@ -310,11 +309,10 @@ static void g_promote(struct g_chan* ch) {
         SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         0,
         0);
-    if (w <= 0) {
-        G_FAIL(
-            "channel: sv has no room for a Channel (no room in the machine's memory or in the "
-            "program's share of it)\n");
-    }
+    if (w == SYS_E_FULL)
+        return 0;
+    if (w <= 0)
+        G_FAIL("channel: sv refused to make a Channel\n");
     int64_t r = (int64_t)other;
     if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {
         G_FAIL("channel: sv refused the pull on a new Channel\n");
@@ -358,6 +356,7 @@ static void g_promote(struct g_chan* ch) {
     if (--ch->writers == 0) {
         g_sv_last_w(ch);
     }
+    return 1;
 }
 
 /* send on a record that crosses: 1 true; 0 false (no receiver is left,
