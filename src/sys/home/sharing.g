@@ -8,7 +8,6 @@ type Action = enum#u32 Share#0 | Run#1 | Add#2
 global phase Phase = Closed
 global hasaccount bool
 global action Action = Add
-global localprogram bool
 global generation int
 global statusowed bool
 global polling bool
@@ -43,7 +42,6 @@ fn close = {
 fn start choice Action = {
   close ()
   action = choice
-  localprogram = false
   let _ = std.ui.set (ref field) hashtext ""
   trim root
   trim name
@@ -79,13 +77,13 @@ fn publish hash str, full str = {
   start Share
   data.add (ref root) hash
   for b in full { push name b }
-  proceed ()
+  submit ()
 }
 
-fn proceed = {
-  if (action == Share || !localprogram) && signin.needsupdate then {
+fn account = {
+  if signin.needsupdate then {
     fail signin.UPDATENOTICE
-  } else if (action == Share || !localprogram) && hasaccount && signin.name.len == 0 then {
+  } else if hasaccount && signin.name.len == 0 then {
     phase = SigningIn
     signin.dialog = true
     signin.wish = 1
@@ -94,9 +92,9 @@ fn proceed = {
   } else confirmed ()
 }
 
--- A run can be prepared while signed out. Ask for the account only if
--- Source answers that it needs a peer transfer.
-fn submit = if action == Run then confirmed () else proceed ()
+-- Source can prepare a pin or complete it from the public read origin
+-- while signed out. Ask for the account if Source needs a peer transfer.
+fn submit = if action == Share then account () else confirmed ()
 
 fn confirmed = {
   trim message
@@ -145,7 +143,6 @@ fn validate = {
 }
 
 fn build = {
-  localprogram = true
   if data.runout () then {
     fail "A build is already running. Try again when it finishes."
     return
@@ -198,7 +195,6 @@ fn answer a real.Ask, result int, text str, err str = {
       wantkeys = true
       note (if err.len > 0 then err else "This hash does not identify a runnable function.")
     } else {
-      localprogram = text.len > 0
       for b in text { if name.len < 592 then push name b }
       phase = Confirm
     }
@@ -210,9 +206,8 @@ fn answer a real.Ask, result int, text str, err str = {
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
     if result != 0 then fail (if err.len > 0 then err else "Could not prepare this revision.") else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
-      localprogram = false
       if signin.needsupdate || hasaccount && signin.name.len == 0 then {
-        proceed ()
+        account ()
         return
       }
       phase = Fetching
@@ -259,7 +254,6 @@ fn installed = {
         if row.clicked then {
           trim root
           data.add (ref root) pins[i..i + 64]
-          localprogram = true
           build ()
         }
       }

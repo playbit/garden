@@ -30,7 +30,7 @@ def base58(data):
     return "1" * (len(data) - len(data.lstrip(b"\0"))) + digits
 
 
-def run(host, native):
+def run(host, native, first_action):
     os.umask(0o077)
     tag = secrets.token_hex(3)
     # Short: an instance's sockets are paths, and a worktree's _build is deep.
@@ -184,26 +184,29 @@ def run(host, native):
             label(friend, "Add installs this revision for offline use, then opens it.")
             label(friend, value)
             click(friend, "Cancel")
-        for button in ("Cancel", "Run"):
+        explanation = ("Run this revision and fetch data as needed." if first_action == "Run"
+                       else "Add installs this revision for offline use, then opens it.")
+        for button in ("Cancel", first_action):
             assert pong.src(friend, "status", root).startswith("absent ")
-            click(friend, "Run by hash...")
+            click(friend, first_action + " by hash...")
             if button == "Cancel":
                 for invalid in ("", root, short_hash, "0" + raw[1:], "1" * 33, "2" * 32, "z" * 44):
                     paste(friend, invalid)
                     label(friend, "Enter the full base58 source hash.")
                 assert pong.src(friend, "status", root).startswith("absent ")
             paste(friend, raw)
-            label(friend, "Run this revision and fetch data as needed.")
+            label(friend, explanation)
             label(friend, raw)
             cli(friend, "shot", "-f", str(private / "confirm.png"))
             click(friend, button)
         signin(friend, "bob")
         play("friend.png")
         status = pong.src(friend, "status", root)
-        assert re.match(r'on-demand [1-9]\d* objects [1-9]\d* bytes', status)
+        state = "on-demand" if first_action == "Run" else "installed"
+        assert re.match(state + r' [1-9]\d* objects [1-9]\d* bytes', status)
         print(f"{root}: {status}, cold binary {binary.stat().st_size} bytes", flush=True)
         assert pong.src(friend, "log", "main") == original
-        # Upgrade the same on-demand pin to a complete offline installation.
+        # An Add upgrades an on-demand pin or reuses an existing offline installation.
         deadline = time.monotonic() + 15
         while '"clicked: 10 at ' in cli(friend, "tree"):
             if time.monotonic() >= deadline:
@@ -212,7 +215,10 @@ def run(host, native):
         click(friend, "Source")
         click(friend, "Add by hash...")
         label(friend, "Review")
-        assert raw not in cli(friend, "tree")
+        if first_action == "Run":
+            assert raw not in cli(friend, "tree")
+        else:
+            label(friend, raw)
         paste(friend, raw)
         label(friend, "tests.clicker.main")
         label(friend, "Add installs this revision for offline use, then opens it.")
@@ -275,4 +281,5 @@ if __name__ == "__main__":
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
     args = parser.parse_args()
-    run(args.host, args.native_clipboard)
+    for first_action in ("Run", "Add"):
+        run(args.host, args.native_clipboard, first_action)

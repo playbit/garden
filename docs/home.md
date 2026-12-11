@@ -1245,10 +1245,11 @@ sequenceDiagram
     else Add
         H->>S: Preview pasted hash
         S-->>H: Verified local name or cache miss
-        opt Confirmed cache miss while signed out
-            H->>H: Sign in for the same Add
-        end
         H->>S: Install confirmed hash for offline use
+        opt Publisher needed while signed out
+            H->>H: Sign in for the same Add
+            H->>S: Retry installation
+        end
     end
     S-->>H: Sharing status changed
     H->>S: Read transfer status
