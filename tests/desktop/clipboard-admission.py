@@ -17,8 +17,8 @@ def exercise(name):
     def marker(message, total=1):
         wait(lambda: console.read_text(errors="replace").count(message) == total, message)
 
-    cli("boot", "offscreen=1", "incognito=1", "service=0", "gateway=0", "clipboard=1",
-        "_build/apps/gateway.bin", "_build/apps/clipboard.g.bin")
+    cli("boot", "offscreen=1", "incognito=1", "service=0", "gateway=0", "clipboard=1", "compositor=2",
+        "_build/apps/gateway.bin", "_build/apps/clipboard.g.bin", "_build/tests/displayclip.bin")
     try:
         pushed = cli("push", "_build/tests/clipboardadmission.g.bin").stdout
         binary = re.search(r"garden: (\w+),", pushed).group(1)
@@ -39,6 +39,8 @@ def exercise(name):
             refused = cli("start", binary, "no-port", "clipboard", check=False)
             assert refused.returncode and "refused (-5)" in refused.stderr, refused
         assert cell_records(name) == before
+        cli("load", "_build/tests/hello.bin", "client")
+        marker("displayclip: full session refused without handles")
         cli("stop", "-w", "5", str(before["provider"][0]))
         def start_replacement():
             attempt = cli("start", provider, "new-port", "clipboard", check=False)

@@ -614,6 +614,10 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
       let copies, requests = channel bool 1
       c.copies = Some copies
       c.clipworker = Some (spawn coro publishcopies grant requests)
+    } else {
+      let code = int m.clientincarnation
+      if code >= 0 then host.fail "a clipboard refusal without its error"
+      print "compositor: clipboard session refused (" code ")\n"
     }
     return
   }

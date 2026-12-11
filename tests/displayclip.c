@@ -8,6 +8,11 @@ static void private_handle(int64_t handle, uint32_t rights, int64_t loopback) {
     cell_assert(cell_msg_send(loopback, &marker, sizeof marker, &handle, 1, 0) == SYS_E_RIGHTS);
 }
 
+static void request_clipboard(int64_t control) {
+    const uint32_t request = SYS_BOOT_CLIENT_CLIPBOARD;
+    cell_assert(cell_msg_send(control, &request, sizeof request, NULL, 0, 0) >= 0);
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     int64_t peer;
     int64_t loopback = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &peer);
@@ -17,6 +22,7 @@ void cell_main(const struct sys_boot_info* boot) {
     private_handle(control, SYS_RIGHT_RECV, loopback);
 
     int64_t inbox = 0;
+    bool    wait_for_client = false;
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE) {
@@ -28,9 +34,22 @@ void cell_main(const struct sys_boot_info* boot) {
         memcpy(&m, e->payload, sizeof m);
         if (m.kind == SYS_BOOT_DISPLAY) {
             cell_assert(e->endpoint == (uint64_t)control && (m.flags & SYS_BOOT_DISPLAY_CLIPBOARD));
-            const uint32_t request = SYS_BOOT_CLIENT_CLIPBOARD;
-            cell_assert(cell_msg_send(control, &request, sizeof request, NULL, 0, 0) >= 0);
+            /* The admission test starts a scene client after filling all 14 ports. */
+            wait_for_client = (m.flags & SYS_BOOT_DISPLAY_STAY) != 0;
+            if (!wait_for_client)
+                request_clipboard(control);
+        } else if (m.kind == SYS_BOOT_CLIENT && m.flags == 0 && wait_for_client) {
+            cell_assert(e->endpoint == (uint64_t)control);
+            request_clipboard(control);
         } else if (m.kind == SYS_BOOT_CLIENT && m.flags == SYS_BOOT_CLIENT_CLIPBOARD) {
+            if (wait_for_client) {
+                cell_assert(e->endpoint == (uint64_t)control && !e->ncaps);
+                cell_assert(m.code == SYS_E_FULL && !m.clipboard_grant.tag);
+                cell_event_done();
+                static const char refused[] = "displayclip: full session refused without handles\n";
+                cell_write(refused, sizeof refused - 1);
+                cell_exit(0);
+            }
             if (e->endpoint == (uint64_t)control) {
                 cell_assert(!inbox && e->ncaps == 1 && m.clipboard_grant.tag == 1);
                 inbox = (int64_t)e->caps[0];

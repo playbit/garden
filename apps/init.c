@@ -138,7 +138,9 @@ static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t blob_read_port;
 static int64_t fs_number(const char** cursor);
 static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
-static bool    compositor_clipboard;                /* offered to the current display owner, once */
+static bool    compositor_clipboard; /* offered to the current display owner, once */
+/* While the display boot queue is full: its private receive handle or a negative refusal. */
+static int64_t display_clipboard_reply;
 static uint8_t clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t home_account;                        /* Private Channel to the AP client. */
 static int64_t quic = NONE, quic_client = NONE;
@@ -1944,26 +1946,46 @@ static int64_t offer_clipboard(int64_t boot, int home) {
 
 /* Deliver the ordinary grant through a one-shot inbox created by init. Its only
  * receiver moves onto the current display boot channel without TRANSFER or DUPLICATE. */
-static void grant_display_clipboard(void) {
+static int64_t prepare_display_clipboard(void) {
     if (!clipboard_admin)
-        return;
+        return SYS_E_CLOSED;
     int64_t reader;
     int64_t writer = cell_channel_create(
         1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
     if (writer < 0)
-        return;
-    if (uncounted(reader) >= 0 && offer_clipboard(writer, 0) >= 0) {
-        struct sys_boot_message m = { .kind = SYS_BOOT_CLIENT, .flags = SYS_BOOT_CLIENT_CLIPBOARD };
-        struct sys_attachment   a = {
-            .handle = (uint64_t)reader, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
-        };
-        if (sys_boot_slots(&m, 1) != 1)
-            fail("clipboard grant inbox slot");
-        if (cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0) >= 0)
-            reader = 0;
-    }
-    drop(reader);
+        return writer;
+    int64_t result = uncounted(reader);
+    if (result >= 0)
+        result = offer_clipboard(writer, 0);
     drop(writer);
+    if (result >= 0)
+        return reader;
+    drop(reader);
+    return result;
+}
+
+static void deliver_display_clipboard(void) {
+    int64_t                 reply = display_clipboard_reply;
+    struct sys_boot_message m = {
+        .kind = SYS_BOOT_CLIENT, .flags = SYS_BOOT_CLIENT_CLIPBOARD, .code = reply < 0 ? reply : 0
+    };
+    struct sys_attachment a = {
+        .handle = (uint64_t)reply, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
+    };
+    uint32_t count = reply > 0 ? 1 : 0;
+    if (sys_boot_slots(&m, count) != (int)count)
+        fail("clipboard display reply slot");
+    int64_t result = cell_msg_send_attached(to_display, &m, sizeof m, count ? &a : NULL, count, 0);
+    if (result == SYS_E_FULL)
+        return;
+    if (result < 0 && reply > 0) {
+        drop(reply);
+        display_clipboard_reply = result == SYS_E_CLOSED ? 0 : result;
+        return;
+    }
+    if (result < 0 && result != SYS_E_CLOSED)
+        fail("refusal on the display boot channel");
+    display_clipboard_reply = 0;
 }
 
 static void start_clipboard(void) {
@@ -5716,6 +5738,11 @@ static void exited(const struct sys_boot_message* m) {
         }
         return; /* a cell init did not start, or one whose slot was reused */
     }
+    if (k == display_owner) {
+        if (display_clipboard_reply > 0)
+            drop(display_clipboard_reply);
+        display_clipboard_reply = 0;
+    }
     int recovering = 0;
     if (k == display_owner && m->code != 0 && m->code != SYS_EXIT_STOPPED) {
         retire_desktop(c);
@@ -6296,7 +6323,7 @@ static void lifecycle(const struct sys_event* e) {
             && memcmp(e->payload, &clipboard_request, sizeof clipboard_request) == 0)
         {
             compositor_clipboard = false;
-            grant_display_clipboard();
+            display_clipboard_reply = prepare_display_clipboard();
         }
         /* Only the current compositor's exact, empty boot record acknowledges a frame.
          * It is an ordinary cell: even a malformed reply may carry live handles. */
@@ -6429,10 +6456,21 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         /* Poll while a restart or catalog retry is pending. Between private
          * catalog lookups, let the outer loop take even a new START. */
-        const struct sys_event* e =
-            vault_ending || restarting.retry_at || fs_restarting.deadline || recovery_program_assets
-                ? cell_event_next()
-                : cell_event_wait();
+        const struct sys_event* e;
+        if (vault_ending || restarting.retry_at || fs_restarting.deadline
+            || recovery_program_assets)
+        {
+            e = cell_event_next();
+        } else if (display_clipboard_reply != 0) {
+            /* A full boot queue has no ROOM event. Sleep between attempts unless
+             * another event needs init, including the display incarnation's exit. */
+            int64_t now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+            cell_assert(now >= 0);
+            (void)cell_wait_until((uint64_t)now + 10000000);
+            e = cell_event_next();
+        } else {
+            e = cell_event_wait();
+        }
         if (e) {
             if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
                 request(e, 0, REQUEST_OUTER); /* release the request before a start waits for the
@@ -6447,6 +6485,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 end_vault_client(i);
         restore_fs();
         restore_desktop();
+        if (display_clipboard_reply != 0)
+            deliver_display_clipboard();
         if (recovery_program_assets && !fs_restarting.deadline) {
             uint32_t entry = recovery_program_assets & -recovery_program_assets;
             catalog_assets(entry);
