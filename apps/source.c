@@ -602,22 +602,6 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     return 2;
 }
 
-/* Resolve S independently of the cache lookup by P. share_walk verifies every
- * object by its source hash, even when the editable name has since moved. */
-static int local_root(const uint8_t source[32], uint8_t program[32]) {
-    struct graph* g = &graph;
-    char          name[DEF_STR_MAX];
-    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK;
-    if (ok) {
-        struct checker*   ck = g->ck;
-        const struct def* f = &ck->defs[ck->root];
-        ok = f->supervisor && f->boot == TY_INT;
-        if (ok)
-            memcpy(program, ck->program_hash[ck->root], 32);
-    }
-    return graph_end(g, ok ? 0 : 2);
-}
-
 static int source_build(struct graph* g, const struct source_request* q) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
@@ -871,17 +855,18 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     struct kv*     s = graph.s;
     struct kv_stat before;
     kv_stat(s, &before);
-    uint64_t fetching = peer.fetching;
-    uint32_t previous = peer.objects;
-    uint32_t bytes = peer.bytes;
-    int      ok = share_frame(&peer, frame, size);
+    uint64_t                fetching = peer.fetching;
+    uint32_t                previous = peer.objects;
+    uint32_t                bytes = peer.bytes;
+    enum share_frame_result result = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
         peer.fetching = 0;
         peer.objects = previous;
         peer.bytes = bytes;
-        ok = 0;
+        result = SHARE_INVALID;
     }
-    if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
+    int ok = result != SHARE_INVALID;
+    if (result == SHARE_RECEIVED)
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
     if (fetching && (!peer.fetching || previous != peer.objects || bytes != peer.bytes))
         status_changed();
@@ -952,9 +937,9 @@ static void ap_feed(const uint8_t* bytes, uint32_t size) {
             if (message[0] == AP_READY) {
                 uint8_t root[32];
                 memcpy(root, peer.root, sizeof root);
-                started = cell_ticks();
-                elapsed = 0;
-                if (share_fetch(&peer, started, root))
+                /* A reconnect begins a fresh wire conversation within the
+                 * same Add. Keep the time of its last accepted progress. */
+                if (share_fetch(&peer, cell_ticks(), root))
                     return;
             }
             ap_pending = 0;
@@ -1126,6 +1111,43 @@ static int request_fields(const struct source_request* q) {
 }
 
 #include "apps/source_assets.h"
+
+/* Resolve S independently of the cache lookup by P. share_walk verifies every
+ * object by its source hash, even when the editable name has since moved. */
+static int local_root(const uint8_t source[32], uint8_t program[32]) {
+    struct graph*     g = &graph;
+    char              name[DEF_STR_MAX];
+    enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
+    if (result != SHARE_OK)
+        return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
+    struct checker*   ck = g->ck;
+    const struct def* f = &ck->defs[ck->root];
+    if (!f->supervisor || f->boot != TY_INT)
+        return graph_end(g, INIT_E_BUILD);
+    memcpy(program, ck->program_hash[ck->root], 32);
+    int pending = share_pending_root(g, source);
+    graph_end(g, 0);
+    if (!pending)
+        return 0;
+    if ((peer.fetching || ap_pending) && !memcmp(peer.root, source, sizeof peer.root))
+        return SYS_E_BUSY; /* Add owns the install, including across an AP reconnect. */
+
+    /* The last PACK can be durable even if END never arrived. Finish the
+     * same verified local install as Add before allowing this cache to build. */
+    struct kv_stat before;
+    kv_stat(g->s, &before);
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    result = share_pin(g, source, SHARE_INSTALLED, &closure);
+    install_deadline = 0;
+    if (result == SHARE_MISSING)
+        return INIT_E_NOSOURCE;
+    if (result != SHARE_OK || store_settle(&before) != 0)
+        return INIT_E_SOURCEPIN;
+    if (!memcmp(peer.root, source, sizeof peer.root))
+        fetch_failed = 0;
+    status_changed();
+    return 0;
+}
 
 /* IMPORT's loader: the files of the text (struct source_file each, then
  * the path, the bytes and zeros to 8) made a unit's, each namespace by
@@ -1369,7 +1391,9 @@ static int shared_source(const struct source_request* q) {
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
         enum share_result result = share_walk(g, root, &closure, name);
-        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(&closure.assets)))
+        if (result == SHARE_OK && closure.assets.count)
+            result = verify_local_assets(&closure.assets, 0);
+        if (result == SHARE_OK)
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
@@ -1523,7 +1547,7 @@ static int64_t run(const struct source_request* q) {
         }
         case SOURCE_ADD:
         case SOURCE_PREVIEW: {
-            install_deadline = build_now() + 90 * UINT64_C(1000000000);
+            install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
             int status = shared_source(q);
             install_deadline = 0;
             return status;
@@ -1721,12 +1745,11 @@ void cell_main(const struct sys_boot_info* boot) {
                 int64_t reply = (int64_t)e->caps[0];
                 cell_event_done();
                 uint8_t program[32];
-                int64_t error = INIT_E_BUILD;
                 private_build = 1;
                 diagnostic_size = 0;
-                int status = local_root(source, program);
+                int64_t status = local_root(source, program);
                 private_build = 0;
-                int64_t sent = status ? cell_msg_send(reply, &error, sizeof error, NULL, 0, 0)
+                int64_t sent = status ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
                                       : cell_msg_send(reply, program, sizeof program, NULL, 0, 0);
                 if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                     fail("local source root reply");

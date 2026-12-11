@@ -34,7 +34,6 @@ struct share_inventory {
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
  * verified private tree in g->u. Only a missing object warrants a fetch. */
-enum share_result { SHARE_OK, SHARE_MISSING, SHARE_ERROR };
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
@@ -46,6 +45,7 @@ enum share_result share_pin(
 int share_list_installed(struct graph* g, struct share_inventory* work);
 int share_collect(struct graph* g, struct share_inventory* work, uint32_t* removed);
 int share_pending(struct graph* g, const struct share_inventory* inv);
+int share_pending_root(struct graph* g, const uint8_t root[32]);
 int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, uint32_t size);
 
 enum share_type {
@@ -73,7 +73,10 @@ struct share_peer {
 int share_install_received(struct share_peer* p);
 int share_drop(struct share_peer* p, const uint8_t root[32]);
 int share_fetch(struct share_peer* p, uint64_t id, const uint8_t root[32]);
-int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size);
+/* Accepted receive frames advance this fetch. Serving a request or ignoring
+ * a stale conversation is handled without advancing it. */
+enum share_frame_result { SHARE_INVALID, SHARE_HANDLED, SHARE_RECEIVED };
+enum share_frame_result share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size);
 /* Byte link only. 0xc0 delimits a length-prefixed, escaped frame. */
 #define SHARE_WIRE_MAX (2u + 2u * (2u + SHARE_FRAME))
 struct share_stream {

@@ -4868,8 +4868,12 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     } answer;
     if (r < 0)
         drop(reply);
-    else
-        r = build_await(mine, cell_ticks() + 30 * cell_ticks_per_second(), &answer, sizeof answer);
+    else {
+        /* Allow the source lookup its receipt budget plus time to check
+         * the graph, commit the pin and reply. */
+        uint64_t until = cell_ticks() + (30 + BUILD_RECEIPT_SECONDS) * cell_ticks_per_second();
+        r = build_await(mine, until, &answer, sizeof answer);
+    }
     drop(mine);
     if (r == sizeof answer.error && answer.error < 0)
         return answer.error;

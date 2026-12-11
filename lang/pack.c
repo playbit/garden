@@ -206,10 +206,10 @@ static int unpack(struct share_peer* p, const uint8_t* bytes, uint32_t len) {
     return 1;
 }
 
-int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
+enum share_frame_result share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
     if (size < SHARE_HEADER) {
         p->fetching = p->offering = 0;
-        return 0;
+        return SHARE_INVALID;
     }
     uint64_t id = get64(frame + 2);
     if (!id || size > SHARE_FRAME || frame[0] != 2 || frame[1] < SHARE_GET
@@ -219,36 +219,36 @@ int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
             p->fetching = 0;
         if (p->offering == id)
             p->offering = 0;
-        return 0;
+        return SHARE_INVALID;
     }
     const uint8_t* b = frame + SHARE_HEADER;
     uint32_t       len = size - SHARE_HEADER;
     switch (frame[1]) {
         case SHARE_GET:
             if (len == 32 && offer(p, id, b))
-                return 1;
+                return SHARE_HANDLED;
             if (id == p->offering)
                 p->offering = 0;
-            return 0;
+            return SHARE_INVALID;
         case SHARE_WANT: {
             if (p->offering != id)
-                return 1;
+                return SHARE_HANDLED;
             int ok = pack(p, b, len);
             p->offering = 0;
-            return ok;
+            return ok ? SHARE_HANDLED : SHARE_INVALID;
         }
         case SHARE_ASSETS:
         case SHARE_OFFER:
         case SHARE_PACK:
         case SHARE_END:
         case SHARE_REFUSED: break;
-        default:            return 0;
+        default:            return SHARE_INVALID;
     }
     if (p->fetching != id)
-        return 1; /* stale bytes from a previous link */
+        return SHARE_HANDLED; /* stale bytes from a previous link */
     int ok = 0;
     switch (frame[1]) {
-        case SHARE_REFUSED: p->fetching = 0; return len == 0;
+        case SHARE_REFUSED: p->fetching = 0; return len == 0 ? SHARE_HANDLED : SHARE_INVALID;
         case SHARE_ASSETS:  ok = assets(p, b, len); break;
         case SHARE_OFFER:   ok = inventory(p, b, len); break;
         case SHARE_PACK:    ok = unpack(p, b, len); break;
@@ -262,7 +262,7 @@ int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
     }
     if (!ok)
         p->fetching = 0;
-    return ok;
+    return ok ? SHARE_RECEIVED : SHARE_INVALID;
 }
 
 uint32_t share_encode(const uint8_t* frame, uint32_t size, uint8_t wire[SHARE_WIRE_MAX]) {

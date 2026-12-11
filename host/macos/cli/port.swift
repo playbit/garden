@@ -108,7 +108,7 @@ let profile: String? = {
 }()
 
 // Where the instances' files are: the repository's _build, or the profile.
-let home = standalone ? profile ?? NSHomeDirectory() + "/.garden" : repo + "/_build"
+let home = standalone ? URL(fileURLWithPath: profile ?? NSHomeDirectory() + "/.garden").resolvingSymlinksInPath().path : repo + "/_build"
 
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the
@@ -577,6 +577,7 @@ struct BootResult {
     let us: UInt64 // the second ping's round trip
     let connection: Connection // the one that got the pong, open
     var created: String? = nil // a named instance's store, made for this boot (docs/kvts.md 5)
+    var process: Process? = nil // the CLI owns a temporary preparation VM
 }
 
 // What garden boot starts (docs/m6.md 7): the binaries as cells in order,
@@ -614,7 +615,19 @@ let harnessVariable = "GARDEN_AGENT_HARNESS"
 // boot waits for the pid file, then pings until the gateway answers, since
 // a record sent before the guest opened the port is dropped by the kernel's
 // driver.
-func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {}) throws -> BootResult {
+func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> Void)? = nil,
+          preparation: Bool = false, didSpawnOpen: () -> Void = {}) throws -> BootResult {
+    // Reserve a checkout instance before checking its PID. A hash boot owns
+    // this lock through selection, its nested preparation and the retry.
+    var bootLock: Int32 = -1
+    if !standalone && !preparation {
+        bootLock = open(instance.pidPath + ".lock", O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard bootLock >= 0 else {
+            if errno == EWOULDBLOCK { throw Failure("a boot of \(instance.name) is already in progress") }
+            throw Failure("cannot lock \(instance.name) for boot: \(String(cString: strerror(errno)))")
+        }
+    }
+    defer { if bootLock >= 0 { close(bootLock) } }
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
     let compilerEnv = spec.buildPort ? [] : ["--env", "GARDEN_BUILD_PORT=0"]
     if standalone {
@@ -629,8 +642,12 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
+        let reservation: Int32
+        do { reservation = try reserveProfileBoot(home, .ordinary) }
+        catch { throw Failure("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
+        defer { close(reservation) }
         try? FileManager.default.removeItem(atPath: instance.pidPath)
-        let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
+        let env = ["--env", "GARDEN_PROFILE=" + home] + harnessEnv() + compilerEnv
         return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil, didSpawnOpen: didSpawnOpen)
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
@@ -716,32 +733,9 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
         guard !spec.background, spec.size == nil else { throw Failure("console=1 runs headless") }
         // A local console system can have no gateway. Forward the serial
         // stream until power-off. An explicit selection must have booted.
-        let proc = Process(), serial = Pipe()
-        proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
-        proc.arguments = vm + ["pid=" + instance.pidPath] + vzrunWords
-        if !spec.buildPort {
-            proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BUILD_PORT": "0"]) { _, new in new }
-        }
-        proc.standardOutput = serial
         let root = spec.options.first { $0.hasPrefix("system=") }.map { String($0.dropFirst(7)).lowercased() }
-        var selected = root == nil, started = !spec.binaries.isEmpty
-        var tail = ""
-        try proc.run()
-        while true {
-            let bytes = serial.fileHandleForReading.availableData
-            if bytes.isEmpty { break }
-            FileHandle.standardOutput.write(bytes)
-            if !started {
-                let chunk = tail + String(decoding: bytes, as: UTF8.self)
-                if let root { selected = selected || chunk.contains("sv: boot: the root \(root) in slot ") }
-                started = selected && chunk.contains("init: started G root")
-                tail = String(chunk.suffix(128))
-            }
-        }
-        proc.waitUntilExit()
-        if proc.terminationStatus != 0 { exit(proc.terminationStatus) }
-        if !selected, let root { throw Failure("could not boot the selected root \(root)") }
-        if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
+        try bootConsole(vm + ["pid=" + instance.pidPath] + vzrunWords, root: root,
+                        binaries: !spec.binaries.isEmpty, buildPort: spec.buildPort, prepareMissing: prepareMissing)
         exit(0)
     }
     if !spec.offscreen { vm.append("display=" + (spec.size ?? "1")) }
@@ -760,10 +754,99 @@ func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {})
     // Init grants the UDP endpoint only to the root’s QUIC provider.
     if spec.network { vm.append("network=1") }
     vm += vzrunWords
+    if preparation { return try launchPreparation(instance, vm) }
     argv += ["-a", bundle, "--args"] + vm
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
+}
+
+// The VM writes cell output directly to our stdout. Forward complete
+// supervisor records to the same console and observe only that stream.
+private func runWithBootReport(_ proc: Process, observe: (String) -> Void) throws {
+    var pair = [Int32](repeating: -1, count: 2)
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure("cannot create boot report socket") }
+    let report = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+    let guest = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+    var one: Int32 = 1
+    guard setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+        throw Failure("cannot configure boot report socket")
+    }
+    proc.standardError = guest
+    try proc.run()
+    try guest.close()
+    var pending = Data()
+    while true {
+        let bytes = report.availableData
+        pending.append(bytes)
+        while let end = pending.firstIndex(of: 10) {
+            let line = String(decoding: pending[..<end], as: UTF8.self).trimmingCharacters(in: .newlines)
+            if line == "sv: end of boot report" {
+                guard writeAll(report.fileDescriptor, [1], 1) else { throw Failure("cannot acknowledge boot report") }
+            } else {
+                FileHandle.standardOutput.write(pending[...end])
+                observe(line)
+            }
+            pending.removeSubrange(...end)
+        }
+        if bytes.isEmpty || pending.count > 4096 {
+            FileHandle.standardOutput.write(pending)
+            pending.removeAll()
+        }
+        if bytes.isEmpty { return }
+    }
+}
+
+// A miss is reported by the bootstrap before it runs any stored code. Other
+// boot failures must never trigger preparation or replace a staged trial.
+func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort: Bool,
+                 prepareMissing: (() throws -> Void)?) throws {
+    var prepare = prepareMissing
+    while true {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
+        proc.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        env["GARDEN_BOOT_PARENT"] = String(getpid())
+        if standalone { env["GARDEN_PROFILE"] = home }
+        if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
+        proc.environment = env
+        var selected = root == nil, started = binaries, succeeded = binaries, missing = false
+        var initCell: Substring?
+        if binaries {
+            try proc.run()
+        } else {
+            try runWithBootReport(proc) { line in
+                if let root, line == "sv: boot: system=\(root): no slot holds that root" { missing = true }
+                if line.hasPrefix("sv: boot: the root ") {
+                    selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true
+                    started = false
+                    succeeded = false
+                    initCell = nil
+                }
+                if selected && line.hasPrefix("sv: boot: G root code ") { started = true }
+                if started && initCell == nil && line.hasPrefix("sv: cell ") && line.hasSuffix(" is init: every root capability") {
+                    initCell = line.split(separator: " ")[2]
+                }
+                // G4 init exits with zero only after readiness and a clean
+                // root exit. A stored supervisor can predate the final ack.
+                if let initCell, line.hasPrefix("sv: cell \(initCell): exit 0: exits=") { succeeded = true }
+            }
+        }
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 { exit(proc.terminationStatus) }
+        if !selected, let root {
+            if missing, let onMiss = prepare {
+                prepare = nil
+                try onMiss()
+                continue
+            }
+            throw Failure("could not boot the selected root \(root)")
+        }
+        if !started { throw Failure("could not start G root on the console; packaged roots require an agent port") }
+        if !succeeded { throw Failure("G root exited before readiness or ended unsuccessfully") }
+        return
+    }
 }
 
 // The service's variables for tests, the harness's and its limits'
@@ -789,18 +872,52 @@ func launch(_ instance: Instance, _ argv: [String], created: String?, didSpawnOp
     var status: Int32 = 0
     if waitpid(opener, &status, 0) != opener { throw Failure("waitpid for open failed: \(String(cString: strerror(errno)))") }
     if status != 0 { throw Failure("open could not launch \(bundle): status \(status >> 8)") }
-    var pid: pid_t = 0
+    return try awaitGateway(instance, start: start, created: created)
+}
+
+// A preparation VM is headless and belongs to this command. On a failed
+// start, release its disk. Only issue management requests to its socket.
+func launchPreparation(_ instance: Instance, _ arguments: [String]) throws -> BootResult {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
+    proc.arguments = arguments
+    proc.environment = ProcessInfo.processInfo.environment.merging(["GARDEN_BOOT_PARENT": String(getpid())]) { _, new in new }
+    if standalone { proc.environment?["GARDEN_PROFILE"] = home }
+    if !standalone {
+        guard FileManager.default.createFile(atPath: instance.consolePath, contents: nil) else {
+            throw Failure("cannot create \(instance.consolePath)")
+        }
+        let log = try FileHandle(forWritingTo: URL(fileURLWithPath: instance.consolePath))
+        proc.standardOutput = log
+        proc.standardError = log
+    }
+    let start = DispatchTime.now().uptimeNanoseconds
+    try proc.run()
+    do { return try awaitGateway(instance, start: start, created: nil, process: proc) }
+    catch {
+        if proc.isRunning { proc.terminate() }
+        proc.waitUntilExit()
+        throw error
+    }
+}
+
+private func awaitGateway(_ instance: Instance, start: UInt64, created: String?, process: Process? = nil) throws -> BootResult {
+    var pid = process?.processIdentifier ?? 0
     while DispatchTime.now().uptimeNanoseconds - start < bootReadySeconds * 1_000_000_000 {
         if pid == 0 { pid = readPid(instance) ?? 0 }
-        if pid != 0 && !alive(pid) {
+        let exited = process.map { !$0.isRunning } ?? (pid != 0 && !alive(pid))
+        if exited {
             throw Failure("vzrun exited before the gateway answered; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
         }
         if pid != 0, let fd = try connectSocket(instance) {
             let c = Connection(instance: instance, fd: fd)
-            if try ping(c, timeoutMs: 300) != nil {
+            var owner: pid_t = 0
+            var size = socklen_t(MemoryLayout.size(ofValue: owner))
+            let ours = process == nil || (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &owner, &size) == 0 && owner == pid)
+            if ours, try ping(c, timeoutMs: 300) != nil {
                 let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
                 let us = try ping(c, timeoutMs: 2000) ?? 0
-                return BootResult(pid: pid, ms: ms, us: us, connection: c, created: created)
+                return BootResult(pid: pid, ms: ms, us: us, connection: c, created: created, process: process)
             }
             close(fd)
         } else if DispatchTime.now().uptimeNanoseconds - start >= bootPortSeconds * 1_000_000_000 {
@@ -1546,9 +1663,10 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
 // A hash as garden writes it: 64 hexadecimal digits, whole.
 func hashHex(_ h: ArraySlice<UInt8>) -> String { h.map { String(format: "%02x", $0) }.joined() }
 
+private let base58Alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
+
 // Home copies the full base58 hash, with one '1' for each leading zero byte.
 func hashBase58(_ hash: [UInt8]) -> String {
-    let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
     let zeros = hash.prefix(while: { $0 == 0 }).count
     var digits: [Int] = [] // least significant first
     for byte in hash.dropFirst(zeros) {
@@ -1563,7 +1681,26 @@ func hashBase58(_ hash: [UInt8]) -> String {
             carry /= 58
         }
     }
-    return String(repeating: "1", count: zeros) + String(decoding: digits.reversed().map { alphabet[$0] }, as: UTF8.self)
+    return String(repeating: "1", count: zeros) + String(decoding: digits.reversed().map { base58Alphabet[$0] }, as: UTF8.self)
+}
+
+// Accept the CLI and Home spellings only when they name exactly 32 bytes.
+func bootSourceHash(_ word: String) -> String? {
+    let digits = word.utf8
+    if digits.count == 64 { return (try? parseHash(word)).map { hashHex($0[...]) } }
+    guard (32...44).contains(digits.count) else { return nil }
+    var bytes = [UInt8](repeating: 0, count: 32)
+    for digit in digits {
+        guard var carry = base58Alphabet.firstIndex(of: digit) else { return nil }
+        for i in bytes.indices.reversed() {
+            carry += Int(bytes[i]) * 58
+            bytes[i] = UInt8(truncatingIfNeeded: carry)
+            carry >>= 8
+        }
+        guard carry == 0 else { return nil }
+    }
+    guard bytes.prefix(while: { $0 == 0 }).count == digits.prefix(while: { $0 == base58Alphabet[0] }).count else { return nil }
+    return hashHex(bytes[...])
 }
 
 // Exactly 64 characters, each 0-9, a-f or A-F; anything else is refused.

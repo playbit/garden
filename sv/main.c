@@ -54,6 +54,7 @@ struct cell*    sv_display_holder;
 struct cell*    sv_input_holder;
 struct cell*    sv_init_cell; /* first=<cell> or a root's; NULL for the bare form */
 static bool     build_granted;
+static bool     boot_report;
 static uint32_t init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int      is_init;                    /* PID 1 of the Garden image */
 uint64_t        sv_start_ns;
@@ -63,6 +64,22 @@ _Noreturn void sv_exit(int64_t code) {
         (void)store_flush();        /* no cell is told: the run is over */
     }
     if (linux_getpid() == 1) { /* The DHCP task can report its own failure. */
+        if (boot_report) {
+            /* Power-off can discard outstanding virtio output. The CLI acks
+             * after reading the last record. Bound shutdown if it has gone. */
+            print_str(SV_STDERR, "sv: end of boot report\n");
+            struct linux_pollfd   p = { .fd = SV_STDERR, .events = LINUX_POLLIN };
+            struct linux_timespec timeout = { .sec = 10 };
+            uint8_t               ack = 0;
+            int64_t               n;
+            do { /* Raw ppoll keeps the remaining timeout across EINTR (sv/task.c). */
+                n = linux_ppoll(&p, 1, &timeout);
+                if (n == 1 && (p.revents & LINUX_POLLIN))
+                    n = linux_read(SV_STDERR, &ack, 1);
+            } while (n == -LINUX_EINTR);
+            if (n != 1 || ack != 1)
+                print_str(SV_STDOUT, "sv: boot report was not acknowledged\n");
+        }
         (void)linux_reboot_power_off();
         print_str(SV_STDERR, "sv: reboot(POWER_OFF) returned\n");
     }
@@ -3003,6 +3020,14 @@ static void init_start(uint64_t argc, const char** envp) {
     }
     mount_share(envp);
     mount_dev();
+    const char* report = env_value(envp, "bootreport=");
+    if (report != NULL) {
+        if (argc != 1 || report[0] != '1' || report[1] != 0)
+            sv_die("bootreport=1 requires a system boot");
+        if (!boot_again())
+            port_boot_report();
+        boot_report = true;
+    }
     mount_proc();
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     /* The disk vzrun attaches, or the one store=<path> names on a host

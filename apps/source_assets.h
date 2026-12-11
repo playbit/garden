@@ -191,16 +191,19 @@ static int send_asset_holds(const struct share_asset* assets, uint32_t count, in
 }
 
 static int hold_assets(const struct share_assets* assets) {
-    struct share_assets held = { 0 };
+    if (asset_session || asset_updates) {
+        /* A catalog ID can also have a fetched filesystem receipt. Protect
+         * it before verification, then refresh the committed pin inventory. */
+        refresh_holds = 1;
+        return ensure_asset_session() && send_asset_holds(assets->entries, assets->count, 1);
+    }
+    /* A source-only boot can install a local program using the image catalog. */
     for (uint32_t i = 0; i < assets->count; i++) {
         uint64_t length;
         if (!cell_asset(&catalog, assets->entries[i].id, &length))
-            held.entries[held.count++] = assets->entries[i];
+            return 0;
     }
-    if (!held.count)
-        return 1;
-    refresh_holds = 1;
-    return ensure_asset_session() && send_asset_holds(held.entries, held.count, 1);
+    return 1;
 }
 
 static int refresh_asset_holds(void) {
@@ -231,30 +234,16 @@ static int refresh_asset_holds(void) {
     return (!r || r == KV_E_NOTFOUND) && send_asset_holds(ids, count, 0);
 }
 
-/* Whether this instance has the blob id, in the catalog or as a public
- * blob of the file system's, and its length. No byte of it is read: the
- * file system's receipt says its body was checked when it was kept. */
-static int blob_have(const uint8_t id[32], uint64_t* length) {
-    if (cell_asset(&catalog, id, length))
-        return 1;
+/* Read the filesystem's verified receipt without copying its blob body. */
+static int fs_describe(const uint8_t id[32], uint64_t* length) {
     struct fs_message q = { .op = FSHARE_MAP };
     struct fs_result  r;
     memcpy(q.data, id, 32);
-    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL) || r.status)
-        return 0;
-    *length = get64(r.descriptor + 8);
-    return 1;
-}
-
-/* Installation checks this instance has every blob of the closure before
- * the installed pin is committed. */
-static int verify_local_assets(const struct share_assets* assets) {
-    for (uint32_t i = 0; i < assets->count; i++) {
-        uint64_t length;
-        if (build_now() >= install_deadline || !blob_have(assets->entries[i].id, &length))
-            return 0;
-    }
-    return build_now() < install_deadline;
+    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL))
+        return -1;
+    if (!r.status)
+        *length = get64(r.descriptor + 8);
+    return (int)r.status;
 }
 
 /* A put reaches the file system a piece at a time through this one Memory,
@@ -327,6 +316,38 @@ static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
     return fs_seal(tag, n, id) == FS_OK;
 }
 
+/* A remote install needs a filesystem receipt even when the image can
+ * supply the payload offline. Check the Blob ID returned by the seal. */
+static int retain_catalog_asset(const uint8_t id[32], const uint8_t* bytes, uint64_t length) {
+    uint64_t retained;
+    int      status = fs_describe(id, &retained);
+    if (status != FS_MISSING)
+        return status == FS_OK && retained == length;
+    uint8_t sealed[32];
+    return fs_put(bytes, length, sealed) && !memcmp(id, sealed, 32);
+}
+
+static enum share_result verify_local_assets(const struct share_assets* assets, int retain) {
+    for (uint32_t i = 0; i < assets->count; i++) {
+        if (build_now() >= install_deadline)
+            return SHARE_ERROR;
+        const uint8_t* id = assets->entries[i].id;
+        uint64_t       length;
+        const uint8_t* bytes = cell_asset(&catalog, id, &length);
+        if (bytes && !retain)
+            continue;
+        if (bytes && !ap_link) {
+            if (!retain_catalog_asset(id, bytes, length))
+                return SHARE_ERROR;
+        } else {
+            int status = fs_describe(id, &length);
+            if (status != FS_OK)
+                return status == FS_MISSING ? SHARE_MISSING : SHARE_ERROR;
+        }
+    }
+    return build_now() < install_deadline ? SHARE_OK : SHARE_ERROR;
+}
+
 /* The operator names the public audience explicitly. A source hash alone
  * uploads only the catalog's bytes. */
 static int export_public;
@@ -351,14 +372,27 @@ static int export_asset(struct fs_message* q) {
 static int transfer_assets(const struct share_assets* assets, int publish) {
     if (!ensure_asset_session())
         return 0;
-    install_deadline = build_now() + 90 * UINT64_C(1000000000);
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     int ok = 1;
     for (uint32_t i = 0; ok && i < assets->count; i++) {
         struct fs_message q = { .op = publish ? FSHARE_EXPORT : FSHARE_FETCH };
         struct fs_result  r;
         memcpy(q.data, assets->entries[i].id, 32);
-        ok = build_now() < install_deadline
-          && (publish ? export_asset(&q) : fs_exchange(&q, &r, NULL, NULL) && !r.status);
+        if (build_now() >= install_deadline) {
+            ok = 0;
+        } else if (publish) {
+            ok = export_asset(&q);
+        } else {
+            /* The verified local catalog can supply the retained payload
+             * on a direct link without a route to a blob provider. */
+            uint64_t       length;
+            const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
+            if (bytes && !ap_link) {
+                ok = retain_catalog_asset(q.data, bytes, length);
+            } else {
+                ok = fs_exchange(&q, &r, NULL, NULL) && !r.status;
+            }
+        }
     }
     install_deadline = 0;
     return ok;

@@ -2591,9 +2591,12 @@ static void pong_case(void) {
         !share_frame(&recipient, bad, SHARE_HEADER + 44) && !recipient.fetching,
         "refuse over-limit object");
     need(share_fetch(&recipient, 6, bogus), "fresh request");
-    put64(bad + 2, 6);
     put32(bad + SHARE_HEADER + 40, 2);
-    need(share_frame(&recipient, bad, SHARE_HEADER + 44), "offer missing object");
+    put64(bad + 2, 5);
+    need(
+        share_frame(&recipient, bad, SHARE_HEADER + 44) == SHARE_HANDLED, "ignore stale inventory");
+    put64(bad + 2, 6);
+    need(share_frame(&recipient, bad, SHARE_HEADER + 44) == SHARE_RECEIVED, "offer missing object");
     bad[1] = SHARE_PACK;
     put32(bad + SHARE_HEADER, 2);
     bad[SHARE_HEADER + 4] = KIND_DEF;
