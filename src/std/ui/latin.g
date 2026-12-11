@@ -47,43 +47,42 @@ fn weigh = {
   weighed = true
 }
 
+-- The end of the glyphs shown in a row and where the next row starts.
+type WrappedRow = rec end int, next int
+
+-- Runs are immutable and shared by all elements with the same bytes and
+-- weight. A run keeps the breaks of the last width it was wrapped to.
 type Cached = rec
-  key u64,
+  hash u32,
+  chain int,
   stamp int,
-  shaped int,
-  run std.text.Run
+  run std.text.Run,
+  width int,
+  rowbase int,
+  rows int
 
--- The shaped lines of the last description and of this one: a line is
--- its element's, by its key, and shaped anew only when its text or its
--- weight is another. A line's stamp is the description that came to it
--- last, and shaped the one that shaped it anew in its slot last. visits are the lines of this description in the
--- order it came to them, which is the order begin leaves them in, so
--- that a description that says what the last one said finds each line
--- where it looks first.
+-- The hash buckets hold a line slot plus one; zero ends a chain.
+global buckets arr ELEMENTS int
+
 global generation int
-
 global lines buffer Cached
 global visits buffer int
 
--- Where each line of the last description is now, by the slot it had
--- then: what begin did to lines, for a kept block's texts, which know
--- their lines by those slots (keep). Empty when begin left every line
--- where it was.
+-- Where a kept block's slots from the last description are after begin
+-- collects unused lines. Empty when every slot is still where it was.
 global moved buffer int
 
--- A line shaped anew in its slot leaves the glyphs it had behind in
--- lines' storage, which gives nothing back until lines is made anew
--- (docs/lang.md 3, "Data stacks"). stale is how many glyphs were so
--- left since then, and STALE how many begin lets there be: a megabyte
--- of them, 64 bytes a glyph. A label that changes under its key in a
--- description that is otherwise the last one's, a clock's or a field's,
--- would else grow its cell until it ends.
-global stale int
+-- Keep inactive lines until collecting them pays for copying the live
+-- runs. Charge each line one plus its bytes and glyphs.
+global charged int
+
+global livecost int
+
+-- Space for one row per glyph of a wrapped run. Changing widths reuses
+-- that run’s range. Dead ranges leave with their run in begin.
+global rowtable buffer WrappedRow
 
 const STALE int = 16384
-
--- Where lineof looks first: the line after the one it found last.
-global nextline int
 
 -- The bytes of text a description may say, about what a scene's 4,096
 -- nodes of 21 glyphs can show: a shaped glyph is 64 bytes here, so
@@ -102,49 +101,61 @@ global shapes int
 global emoji std.text.noto.Face
 
 fn begin = {
-  var same = visits.len == lines.len && stale < STALE
-  for j in 0..visits.len { if visits[j] != j then same = false }
   trim moved
-  if !same then {
+  if charged - livecost >= STALE then {
+    for i in 0..buckets.len { buckets[i] = 0 }
     for _ in 0..lines.len { push moved (-1) }
     var live = buffer Cached
+    var keptrows = buffer WrappedRow
     for j in 0..visits.len {
-      moved[visits[j]] = j
-      push live lines[visits[j]]
+      let slot = visits[j]
+      moved[slot] = j
+      let bucket = int (lines[slot].hash % u32 ELEMENTS)
+      lines[slot].chain = buckets[bucket]
+      buckets[bucket] = j + 1
+      if lines[slot].rows > 0 then {
+        let base = lines[slot].rowbase
+        lines[slot].rowbase = keptrows.len
+        for i in base..base + lines[slot].run.glyphs.len { push keptrows rowtable[i] }
+      }
+      push live lines[slot]
     }
     lines = live
-    stale = 0
+    charged = livecost
+    rowtable = keptrows
   }
   trim visits
-  nextline = 0
+  livecost = 0
   said = 0
   textcut = false
   generation = generation + 1
 }
 
--- Line slot is one of this description's.
+-- Count a shared line once among this description's live lines.
 fn visit slot int = {
   if lines[slot].stamp == generation then return
   lines[slot].stamp = generation
+  livecost = livecost + lines[slot].run.source.len + lines[slot].run.glyphs.len + 1
   push visits slot
 }
 
--- The line of the element with key k, -1 for none: the one after the
--- line found last, which it is while a description says its texts in
--- the order the last one did, from wherever the two fell in step (a
--- list scrolled a row, a block that came or went); else wherever it is.
-fn lineof k u64 -> int = {
-  var slot = -1
-  if nextline < lines.len && lines[nextline].key == k then slot = nextline else {
-    for j in 0..lines.len {
-      if lines[j].key == k then {
-        slot = j
-        break
-      }
-    }
+-- FNV-1a of the source bytes, mixed with the normalized font weight.
+fn fingerprint s str, coord int -> u32 = {
+  var h = u64 2166136261
+  for b in s { h = (h ^ u64 b) * 16777619 & 0xFFFFFFFF }
+  u32 ((h ^ u64 (coord + std.text.variation.ONE)) * 16777619 & 0xFFFFFFFF)
+}
+
+-- Confirm both parts of the key, including the bytes on a hash collision.
+fn lineof s str, coord int, h u32 -> int = {
+  var link = buckets[int (h % u32 ELEMENTS)]
+  while link > 0 {
+    let slot = link - 1
+    let c = ref lines[slot]
+    if c.hash == h && c.run.coord == coord && identical s c.run.source then return slot
+    link = c.chain
   }
-  if slot >= 0 then nextline = slot + 1
-  slot
+  -1
 }
 
 fn identical s str, t str -> bool = {
@@ -157,9 +168,8 @@ fn shaperun s str, coord int -> std.text.Run = if emoji.cmap.len > 0 then std.te
 
 -- A line of text s in ink at the weight coord: an element as wide as
 -- the line, or, with a limit, limit where that is less, which wraps it;
--- its index, -1 when the description has no room. Two elements of one
--- description that share a key and say the same share a line; two that
--- differ have a line each, which each finds again while the order holds.
+-- its index, -1 when the description has no room. Equal text at the same
+-- weight shares a run even when it moves to another element.
 -- Past TEXTMAX bytes in the description the line is cut at a character.
 fn line all str, ink u64, limit int, coord int -> int = {
   let i = add TextElement
@@ -171,20 +181,15 @@ fn line all str, ink u64, limit int, coord int -> int = {
   }
   let s = all[0..fits]
   said = said + fits
-  let k = els[i].key
-  var slot = lineof k
-  if slot >= 0 && (lines[slot].run.coord != coord || !identical s lines[slot].run.source) then {
-    if lines[slot].stamp == generation then slot = -1 else {
-      stale = stale + lines[slot].run.glyphs.len + 1
-      lines[slot].run = shaperun s coord
-      lines[slot].shaped = generation
-      shapes = shapes + 1
-    }
-  }
+  let h = fingerprint s coord
+  var slot = lineof s coord h
   if slot < 0 then {
     slot = lines.len
     let run = shaperun s coord
-    push lines Cached { key = k, run = run }
+    let bucket = int (h % u32 ELEMENTS)
+    push lines Cached { hash = h, chain = buckets[bucket], run = run }
+    buckets[bucket] = slot + 1
+    charged = charged + s.len + run.glyphs.len + 1
     shapes = shapes + 1
   }
   visit slot
@@ -205,12 +210,6 @@ fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i
 -- line an element of that description had is one begin kept.
 fn now off int -> int = if moved.len == 0 then off else moved[off]
 
--- Whether the line that had slot off at the last description says
--- something else in this one already: an element of the same key came
--- first and shaped it anew. One that came first and says the same
--- shares the line, which is then still the kept element's.
-fn taken off int -> bool = lines[now off].shaped == generation
-
 -- How many bytes the line that had slot off at the last description
 -- says: what keeping its element takes of the description's text.
 fn keptbytes off int -> int = lines[now off].run.source.len
@@ -218,8 +217,7 @@ fn keptbytes off int -> int = lines[now off].run.source.len
 -- A kept block's text element i, put back as it was: its line, which it
 -- knows by the slot it had at the last description, is one of this
 -- description's too. The caller has seen that the description has room
--- for the block's text (keptbytes) and that no element before the block
--- shaped the line anew (taken).
+-- for the block's text (keptbytes).
 fn keep i int = {
   let slot = now els[i].off
   said = said + lines[slot].run.source.len
@@ -231,38 +229,63 @@ fn keep i int = {
 -- at limit: an empty one is a line's height of nothing.
 fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
-  for j in 0..s.len + 1 {
-    if j == s.len || s[j] == 10 then {
-      if j == start then rect { h = LINE } else { line s[start..j] ink limit coord }
-      start = j + 1
-    }
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    if end == start then rect { h = LINE } else { line s[start..end] ink limit coord }
+    if end == s.len then break
+    start = next
   }
 }
 
 -- How wide s is as a line at the weight coord, in whole units.
 fn width s str, coord int -> int = across (shaperun s coord).advance
 
--- A row can break where both a shaping cluster and an editing grapheme
--- end. A ligature may span graphemes, or a base and its following
--- non-joiner may have distinct shaping clusters inside one grapheme.
-fn wrap r ref std.text.Run, first int, width int -> int, int = {
-  var space = -1
-  var i = first
-  if i >= r.glyphs.len then return i, i
+-- Mark the byte boundaries of a paragraph once for its row walk.
+fn breakmap s str -> buffer byte = {
+  var marks = buffer byte
+  for _ in 0..s.len + 1 { push marks 0 }
+  std.text.linebreaks s marks
+  marks
+}
+
+-- Glyph range first..end is shown, and next starts the following row.
+-- Take the last legal break that fits both a shaping cluster and a
+-- grapheme boundary. A separating ASCII space may hang off the edge.
+-- If an unbreakable run is wider than an empty row, split it at the
+-- last cluster and grapheme boundary that fits, or show one whole.
+fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
+  use std.text
+  if first >= r.glyphs.len then return first, first
+  let origin = r.glyphs[first].pen
+  let room = width * 64 * text.face.units
+  var last = -1
+  var next = -1
   var stop = r.glyphs[first].cluster
+  var i = first
   while i < r.glyphs.len {
     let g = r.glyphs[i]
     var j = i + 1
     while j < r.glyphs.len {
       let offset = r.glyphs[j].cluster
-      while stop < offset { stop = std.text.nextstop r.source stop }
+      while stop < offset { stop = text.nextstop r.source stop }
       if offset != g.cluster && stop == offset then break
       j = j + 1
     }
+    let edge = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
+    let mark = marks[edge]
+    if mark == text.linebreak.MUST then {
+      let cp, _ = text.codepoint r.source g.cluster
+      if text.linebreak.hard cp then return i, j
+    }
     let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
-    if j == i + 1 && r.source[g.cluster] == 32 && i > first then space = i
-    if (right - r.glyphs[first].pen) * SIZE64 > width * 64 * std.text.face.units then {
-      if space >= 0 then return space, space + 1
+    let fits = (right - origin) * SIZE64 <= room
+    let space = i > first && edge == g.cluster + 1 && r.source[g.cluster] == 32
+    if mark != 0 && (fits || space) then {
+      last = if space then i else j
+      next = j
+    }
+    if !fits then {
+      if last >= 0 then return last, next
       if i == first then return j, j
       return i, i
     }
@@ -271,18 +294,34 @@ fn wrap r ref std.text.Run, first int, width int -> int, int = {
   i, i
 }
 
+-- Measure and draw from the same row boundaries. A shared run can be
+-- shown at several widths: each caller asks for its own before use.
+fn rowsfor slot int, width int = {
+  let c = ref lines[slot]
+  if c.run.glyphs.len == 0 || c.rows > 0 && c.width == width then return
+  let r = ref c.run
+  let marks = breakmap r.source
+  if c.rows == 0 then {
+    c.rowbase = rowtable.len
+    for _ in 0..r.glyphs.len { push rowtable WrappedRow { } }
+  }
+  c.rows = 0
+  var first = 0
+  while first < r.glyphs.len {
+    let end, next = wrap r marks first width
+    rowtable[c.rowbase + c.rows] = WrappedRow { end = end, next = next }
+    c.rows = c.rows + 1
+    first = next
+  }
+  c.width = width
+}
+
 fn height i int -> int = {
   let line = els[i].lineheight
   if !els[i].wrap then return line
-  let r = ref lines[els[i].off].run
-  var s = 0
-  var h = 0
-  while s < r.glyphs.len {
-    let _, next = wrap r s els[i].w
-    h = h + line
-    s = next
-  }
-  max line h
+  let slot = els[i].off
+  rowsfor slot els[i].w
+  line * max 1 lines[slot].rows
 }
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
@@ -329,10 +368,12 @@ fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> in
 -- After them it says the bytes of the line from glyph told's cluster to
 -- glyph upto's, for the inspector's tree (cell/scene.h, said_size):
 -- what packetend gave it to say of its row. salt tells the packets of
--- one element's runs apart: its text's and the dots of a cut.
-fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int = {
+-- one element's runs apart: its text's and the dots of a cut. Return
+-- the first packet's id, the baseline origin they share when drawn.
+fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int, rowfirst u32 -> u32 = {
   let id = claim (mix els[i].key (u64 (salt + start))) els[i].key
-  if id == 0 || nout == NODES then return
+  if id == 0 || nout == NODES then return rowfirst
+  let row = if rowfirst == 0 then id else rowfirst
   let first = r.glyphs[start]
   let off = placed
   let l, t, w, h = bounded r pen start end els[i].lineheight
@@ -341,9 +382,10 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
   for b in 0..said { placements[placed + b] = r.source[shown + b] }
   placed = placed + said
-  var node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
+  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
   if els[i].lit && !first.emoji then node = shimmered node
   if queue id node off (placed - off) then want i
+  row
 }
 
 -- The three dots a cut line ends in, at the weight of the line cut last.
@@ -374,15 +416,16 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   }
   var j = 0
   var told = 0
+  var rowfirst = u32 0
   while j < n {
     let last, upto = packetend r j n told
-    packet i parent (x + i32 shift) y r 0 j last 16 told upto
+    rowfirst = packet i parent (x + i32 shift) y r 0 j last 16 told upto rowfirst
     j = last
     told = upto
   }
   if n == r.glyphs.len || fixed dots.advance > room then return
   let end = if n == 0 then 0 else r.glyphs[n - 1].pen + r.glyphs[n - 1].advance
-  packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len
+  let _ = packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len rowfirst
 }
 
 -- The byte of its line that glyph k's cluster starts at, and the
@@ -426,6 +469,67 @@ const DOT int = 5
 const DOTS int = 8
 const STUB int = 4
 
+-- Packet offsets and each source-only packet begin at a scalar boundary.
+fn prefix s str, bytes int -> int = {
+  var n = min bytes s.len
+  while n > 0 && n < s.len && s[n] & 192 == 128 { n = n - 1 }
+  n
+}
+
+-- An empty paragraph’s source packet names itself as the first of its row.
+const EMPTY_ROW u32 = 0xFFFFFFFF
+
+-- Source left after a full glyph packet, or bytes omitted at a break.
+fn sources i int, parent u32, x i32, y i32, start int, source str, row u32 = {
+  var pos = 0
+  while pos < source.len {
+    let size = prefix source[pos..source.len] scene.store.TEXT_MAX
+    let key = mix (mix els[i].key 8) (u64 (start + pos))
+    let id = claim key els[i].key
+    if id == 0 || nout == NODES then return
+    let off = placed
+    for b in 0..size { placements[placed + b] = source[pos + b] }
+    placed = placed + size
+    let n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = (if row == EMPTY_ROW then id else row), x = f32 x, y = f32 y, h = f32 els[i].lineheight, em = EM, weight = u32 std.text.variation.ONE, resource = std.text.fontname, flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    let _ = queue id n off size
+    pos = pos + size
+  }
+}
+
+-- One-byte cluster offsets follow the fixed placements. Keep source bytes
+-- in drawing order even across changes of font, skipped spaces and long clusters.
+fn indexedrow i int, parent u32, x i32, y i32, r ref std.text.Run, first int, end int, next int = {
+  var row = u32 0
+  var j = first
+  if first == 0 then sources i parent x y 0 r.source[0..clusterat r first] 0
+  while j < end {
+    let base = clusterat r j
+    let emoji = r.glyphs[j].emoji
+    var k = j + 1
+    while k < end && r.glyphs[k].emoji == emoji && (k - j + 1) * (scene.PLACEMENT + 1) + clusterat r k - base <= scene.store.TEXT_MAX {
+      k = k + 1
+    }
+    let after = clusterat r k
+    let size = prefix r.source[base..after] (scene.store.TEXT_MAX - (k - j) * (scene.PLACEMENT + 1))
+    let id = claim (mix els[i].key (u64 (16 + j))) els[i].key
+    if id == 0 || nout == NODES then return
+    if row == 0 then row = id
+    let off = placed
+    let l, t, w, h = bounded r r.glyphs[first].pen j k els[i].lineheight
+    for g in j..k { placements[placed + g - j] = byte (clusterat r g - base) }
+    placed = placed + k - j
+    for b in 0..size { placements[placed + b] = r.source[base + b] }
+    placed = placed + size
+    var n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if emoji then std.text.noto.name () else std.text.fontname), flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    if els[i].lit && !emoji then n = shimmered n
+    if queue id n off (placed - off) then want i
+    sources i parent x y (base + size) r.source[base + size..after] row
+    j = k
+  }
+  let hidden = clusterat r end
+  sources i parent x y hidden r.source[hidden..clusterat r next] 0
+}
+
 fn emit i int, parent u32, x0 i32, y i32 = {
   if els[i].cut then {
     emitcut i parent x0 y
@@ -436,29 +540,41 @@ fn emit i int, parent u32, x0 i32, y i32 = {
   let high = els[i].lineheight
   let x = x0 - i32 els[i].shift
   if els[i].selw > 0 then {
-    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
+    let n = scene.Node { kind = scene.Box, flags = scene.NODE_SELECTABLE, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
+  let slot = els[i].off
+  if els[i].wrap then rowsfor slot els[i].w
   var s = 0
   var row = 0
   while s < r.glyphs.len {
     var end = r.glyphs.len
     var next = end
     if els[i].wrap then {
-      let stop, after = wrap r s els[i].w
-      end = stop
-      next = after
+      let bounds = rowtable[lines[slot].rowbase + row]
+      end = bounds.end
+      next = bounds.next
     }
-    var j = s
-    var told = s
-    while j < end {
-      let last, upto = packetend r j end told
-      packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto
-      j = last
-      told = upto
+    if els[i].indexed then indexedrow i parent x (y + i32 (high * row)) r s end next else {
+      var j = s
+      var told = s
+      var rowfirst = u32 0
+      while j < end {
+        let last, upto = packetend r j end told
+        rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
+        j = last
+        told = upto
+      }
     }
     row = row + 1
     s = next
+  }
+  if els[i].indexed && r.glyphs.len == 0 then sources i parent x y 0 r.source 0
+  if els[i].indexed && els[i].ending != 0 then {
+    let n = int (els[i].ending >> 24)
+    var ending = arr 3 byte
+    for b in 0..n { ending[b] = byte (els[i].ending >> u32 (b * 8) & 255) }
+    sources i parent x (y + i32 (high * max 0 (row - 1))) r.source.len ending[0..n] (if r.glyphs.len == 0 then EMPTY_ROW else 0)
   }
   if els[i].dots > 0 then {
     let p = els[i].parent
@@ -468,6 +584,10 @@ fn emit i int, parent u32, x0 i32, y i32 = {
       let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 (d * DOTS + (DOTS - DOT) / 2)), y = f32 (y + i32 ((high - DOT) / 2)), w = f32 DOT, h = f32 DOT, radii = scene.round 2.5, color = els[i].color }
       let _ = queue (claim (mix me (u64 (32 + d))) me) n 0 0
     }
+  }
+  if els[i].markw > 0 then {
+    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].markx), y = f32 (y + i32 high - 1), w = f32 els[i].markw, h = 1, color = els[i].color }
+    let _ = queue (claim (mix me 4) me) n 0 0
   }
   if els[i].caretx > 0 then {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 (els[i].caretx - 1)), y = f32 y, w = 1, h = f32 high, color = els[i].caretcolor }
@@ -505,6 +625,17 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
   }
   els[i].shift = (edit.ed.scrollx + 32) / 64
   if !shown then return
+  if composition.owner != 0 && edit.ed.key == composition.preview.id then {
+    let first, last, after = edit.rowrange t r composition.lo (composition.lo + composition.marked)
+    if first < last || after then {
+      els[i].markx = xof t i a first
+      els[i].markw = max 1 (xof t i a last - els[i].markx + (if after then STUB else 0))
+    }
+  }
+  if edit.headrow () == r then {
+    composition.rowel = i
+    composition.x = xof t i a edit.ed.head - els[i].shift
+  }
   let lo, hi, past = edit.rowsel t r
   if hi > lo || past then {
     let x0 = xof t i a lo
@@ -514,6 +645,17 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
     els[i].caretx = 1 + xof t i a edit.ed.head
     els[i].caretcolor = color
   }
+}
+
+-- point() takes a box-local x in 64ths and applies padding and scroll.
+-- A single line's actual origin also includes its parent's alignment.
+fn fieldpointx owner u64, multi bool, x i32 -> int = {
+  if multi then return int x * 64
+  let id = int (find (mix owner 1))
+  if id == 0 then return int x * 64
+  let group = int (find (mix owner 2))
+  let offset = if group > 0 then sent[group].n.scrollx else f32 0
+  return (int x - sent[id].fieldx + edit.ed.padx) * 64 - edit.ed.scrollx - int (offset * 64)
 }
 
 -- A field with key k, as std.ui.field is: f and its text t in a box as
@@ -545,12 +687,19 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- is as high as the keys of this description left its rows. A
 -- description whose layout gives a field of many lines, or a line that
 -- has the keys or is scrolled, another room than it was described
--- with is run once more (std.ui.describe): of eight such fields in a
+-- with is run again. If the wrapped rows change its height, a third
+-- pass fills the new viewport (std.ui.describe). Of eight such fields in a
 -- description, a ninth having no room known. A line whose box hugs
 -- its text has another room at each key that makes the text wider or
 -- narrower, so it is run twice at each. A kept block
 -- (std.ui.memo) with a field of many lines in it is described at
 -- every description, the field's room being known only after it.
+-- Before layout gives a large field its first width, these rows
+-- are unwrapped paragraphs. A field that hugs its width uses their
+-- glyphs for its intrinsic width. Other fields need only their boxes.
+-- A hugged field takes its rows' height, up to its own maximum.
+-- Measure toward that maximum: measuring a new paragraph can grow
+-- the field and put the next paragraph in view in this same frame.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
@@ -560,11 +709,13 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   var viewheight = winh
   var oldoff = 0
   if multi && sunk == 0 then {
+    let measured = edit.wanted f.id
     let g = int (find (mix (mix els[current].key (u64 1 ^ 0x8000000000000000)) 2))
     if g != 0 && sent[g].shown then {
       oldoff = int (-sent[g].n.scrolly)
       viewheight = int sent[g].n.h
     }
+    if measured.id != 0 then viewheight = measured.height
   }
   edit.bindat f t coord oldoff
   if sunk > 0 then {
@@ -574,6 +725,9 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   }
   let me = current
   let owner = els[me].key
+  if composition.owner == f.id then {
+    if f.flags & FIELD_SECRET != 0 then composition.cancel () else if composition.sourceversion != f.version then composition.apply f t composition.lastmark
+  }
   els[me].drags = true
   edit.ed.padx = padw me
   edit.ed.pady = padh me
@@ -583,6 +737,10 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       cache.shiftframe = edit.frameid
       cache.shift = 0
     }
+    if bb.h == HUG && edit.ed.room > 0 then {
+      let padding = 2 * padh me
+      viewheight = max 0 (bound (edit.ROWS * LINE + padding) bb.minh bb.maxh - padding)
+    }
     edit.ed.scrolly = edit.viewport t (max 0 (oldoff + cache.shift)) viewheight
     if memoat >= 0 then memohot = true
   }
@@ -591,24 +749,55 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     focus = owner
     grabbing = false
   }
+  if pressin.owner == owner && composition.owner == f.id then {
+    composition.bind f coord oldoff viewheight
+    edit.press composition.bytes (fieldpointx owner multi pressin.x) (int pressin.y) pressin.clicks
+    f.anchor = composition.source edit.ed.anchor
+    f.caret = composition.source edit.ed.head
+    f.upstream = edit.ed.upstream
+    edit.drag0 = composition.source edit.drag0
+    edit.drag1 = composition.source edit.drag1
+    edit.dragof = f.id
+    edit.dragversion = f.version
+    edit.unbind (ref composition.preview)
+    composition.cancel ()
+    edit.bindat f t coord oldoff
+    edit.ed.padx = padw me
+    edit.ed.pady = padh me
+    if multi then edit.ed.scrolly = edit.viewport t oldoff viewheight
+    pressin.owner = 0
+  }
   if pressin.owner == owner then {
-    edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks
+    edit.press t (fieldpointx owner multi pressin.x) (int pressin.y) pressin.clicks
     pressin.owner = 0
   }
   if dragin.owner == owner then {
-    edit.drag t (int dragin.x * 64) (int dragin.y)
+    edit.drag t (fieldpointx owner multi dragin.x) (int dragin.y)
     dragin.owner = 0
   }
   if edit.dragging != 0 && edit.dragof == f.id && held != owner then edit.release ()
   var submitted = false
   if focus == owner then {
     fieldkeyed = true
+    if let m = composition.pending then {
+      composition.apply f t m
+      composition.pending = None
+    }
     var q = 0
     var read = true
     while q < keyn {
-      let code = keycodes[q]
-      let mods = keymods[q]
+      let event = keyevents[q]
+      let code = event.logical
+      let mods = event.modifiers
       q = q + 1
+      if composition.owner == f.id then {
+        if code == KEY_ESC && mods == 0 then {
+          composition.cancel ()
+          continue
+        }
+        if event.textsize == 0 && code >= scene.KEY_NAMED && code != edit.KEY_TAB then continue
+        composition.cancel ()
+      }
       if code == KEY_ESC && mods == 0 then {
         used q
         letgo ()
@@ -624,7 +813,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         read = false
         break
       }
-      let what = edit.key t code mods keytimes[q - 1]
+      let what = edit.key t code mods event.text[0..int event.textsize] event.time
       if what == edit.SUBMIT then {
         used q
         waiting = keyn > 0
@@ -633,26 +822,54 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         break
       }
       if what == edit.COPY || what == edit.CUT then {
-        let took = clip what keygestures[q - 1] t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
-        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head keytimes[q - 1] }
+        let took = clip what event.gesture t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
+        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head event.time }
       } else if what == edit.PASTE then {
-        let _ = clip what keygestures[q - 1] ""
+        let _ = clip what event.gesture ""
       }
     }
-    if read then keyn = 0
+    if read then used keyn
   } else {
     edit.ed.anchor = edit.ed.head
     if edit.typingin f.id then edit.settle ()
   }
   let shown = focus == owner
+  if !shown && composition.owner == f.id then composition.cancel ()
+  let marked = shown && composition.owner == f.id
+  if marked then {
+    composition.bind f coord oldoff viewheight
+    edit.reveal composition.bytes
+    fieldrows composition.bytes me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind (ref composition.preview)
+  } else {
+    fieldrows t me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind f
+  }
+  fieldbefore = owner
+  leave ()
+  submitted
+}
+
+-- Describe the bound field. During composition t indexes the marked display.
+fn fieldrows t view byte, me int, owner u64, f ref Field, coord int, bb Box, color u64, hint str, hintcolor u64, multi bool, shown bool, oldoff int, viewheight int = {
+  if shown then {
+    composition.fieldowner = owner
+    composition.fieldel = me
+    composition.rowel = -1
+    composition.fieldid = f.id
+    composition.fieldkind = if f.flags & FIELD_SECRET != 0 then scene.SecretInput else if multi then scene.MultiInput else scene.TextInput
+    composition.x = edit.ed.padx
+    composition.y = edit.ed.pady + edit.headrow () * LINE - edit.ed.scrolly
+  }
   if !multi && (shown || edit.ed.scrollx > 0) then edit.reveal t
   if shown && bb.keyed != 0 then els[me].b.color = bb.keyed
-  if (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len then {
+  let measurebox = (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len
+  if measurebox then {
     wraps[nwraps] = me
     wrapids[nwraps] = f.id
     nwraps = nwraps + 1
   }
-  if multi && boxstyle.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
+  if multi && bb.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
   if multi then {
     if edit.ed.moved then {
       edit.headready t
@@ -661,15 +878,14 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       edit.ed.scrolly = edit.ed.scrolly + exact - offset
       rowto (edit.headrow ())
     }
+    rowview = viewheight
     rowshift = edit.ed.scrolly - oldoff
     edit.laid[edit.ed.slot].shift = rowshift
     let high = LINE
     list 1 { w = FILL, h = FILL } edit.ed.rows high { r =>
-      box { } { rowline t r color hint hintcolor coord shown }
+      box { } {
+        if !measurebox || bb.w == HUG || edit.ed.room > 0 || edit.ed.len <= edit.SLICE then rowline t r color hint hintcolor coord shown
+      }
     }
   } else rowline t 0 color hint hintcolor coord shown
-  edit.unbind f
-  fieldbefore = owner
-  leave ()
-  submitted
 }

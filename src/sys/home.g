@@ -30,7 +30,8 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
     let _ = std.ui.sendasset (clone w.out) (std.ui.font.color NOTO_EMOJI)
-    let app = spawn coro desktop h w
+    let _, copies = channel bool
+    let app = spawn coro desktop h w copies
     assert await app
   }
 }
@@ -45,22 +46,29 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, ui.font.color NOTO_EMOJI }) commands
+  let selected, copies = channel bool 1
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, ui.font.color NOTO_EMOJI, selected }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
-  let app = spawn coro desktop h w
+  let app = spawn coro desktop h w copies
   assert await app
 }
 
 -- Both boot paths run the same UI coroutine. Its parent holds the local
 -- display task for the lifetime of the window.
 -- With the llm cell Home answers its threads with the G model (sys.home.llm).
-fn desktop connection std.gateway.Home, window std.ui.Window = {
+fn desktop connection std.gateway.Home, window std.ui.Window, copies rchan bool = {
   var h = connection
   var w = window
   toggle SOURCEROW
   toggle DATAROW
+  let cliptx, cliprx = channel arr byte
+  var clipport = std.clipboard.Link { out = cliptx, inbox = cliprx }
+  if let endpoint = h.clipboard then {
+    clipport = endpoint
+    clip.available = true
+  }
   if let held = h.gateway then {
     use std.scene
     var g = held
@@ -69,12 +77,6 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
     data.machines[0] = data.Machine { here = true }
     data.add (ref data.machines[0].name) "This instance"
     data.nmachines = 1
-    let cliptx, cliprx = channel arr byte
-    var clipport = std.clipboard.Link { out = cliptx, inbox = cliprx }
-    if let endpoint = h.clipboard then {
-      clipport = endpoint
-      clip.available = true
-    }
     let idle, unused = channel scene.Msg
     var accountout = idle
     var accountin = unused
@@ -112,7 +114,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
     let _ = spawn coro accountreplies llmsource ltx
     let poke, poked = channel int 1
     llm.ends = llm.Ends { out = Some llmout, poke = Some poke }
-    serve w (ref g) accountout rx vaultout krx (ref clipport) llmin poked
+    serve w (ref g) accountout rx vaultout krx (ref clipport) (clone copies) llmin poked
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -124,7 +126,11 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       carry w
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
-    } else std.ui.handle (try recv w.inbox)
+    } else select {
+      recv w.inbox m => std.ui.handle m
+      recv copies _ => clip.selection (ref clipport) (sys.desktop.copied ())
+      recv clipport.inbox packet => clip.reply (ref clipport) packet
+    }
   }
 }
 
@@ -149,7 +155,7 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- that desktop makes see no send.
 -- The G model's coroutines are started in the pass and poke it when they
 -- changed what is shown or queued a request (sys.home.llm).
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, llmin rchan std.scene.Msg, poked rchan int = {
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, copies rchan bool, llmin rchan std.scene.Msg, poked rchan int = {
   var frames = 0
   loop {
     if signin.outgoing.len > 0 then {
@@ -188,6 +194,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
         recv poked _ => { }
         recv inbox reply => signin.reply reply
         recv kept reply => signin.kept reply
+        recv copies _ => clip.selection clipboard (sys.desktop.copied ())
         recv clipboard.inbox packet => clip.reply clipboard packet
       }
     }

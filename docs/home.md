@@ -266,11 +266,22 @@ message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
 through the agent port. With the `llm=` role on the line Home answers
 its threads itself: a coroutine for each waiting thread asks the G
-model of the llm cell, puts the G it gets into the thread's session,
-checks and repairs it, commits it and answers as "G model"
+model of the llm cell. Complete definitions appear in the thread's source
+session during generation. The selected definition or namespace determines
+where they go. With no selection, thread N writes to `app.threadN`.
+Home checks each completed G block and returns compiler diagnostics to the
+model for repair. Its chat reply names the committed namespace or explains
+where generation stopped. If the session already had uncommitted edits,
+Home leaves the updated definitions in that draft. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.
+Home shows when the model is loading, when a request is queued, and when
+it reads the prompt, writes or repairs G, checks a block and commits.
+A follow-up reads definitions from the revision the turn opened. If the
+draft changes during those reads, Home reports the change and stops before
+sending the prompt. Discarding or landing the active thread cancels its
+generation so the next request can start.
 The agent outside then sees no thread waiting, until the llm cell ends.
 
 ```mermaid
@@ -339,8 +350,8 @@ sequenceDiagram
   "Started thread from `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that
   answers without end is cut off (docs/m6.md 3). A name, a summary and
-  an author are each one line: Home refuses one with a control
-  character in it.
+  an author are each one line. Home refuses an ASCII control or a Unicode
+  mandatory line separator in these values and in the agent’s activity.
 - Garden.app's agent service, `garden agent` (docs/m6.md 7), answers:
   `vzrun` starts it when `./run.sh` with no arguments, `garden boot`, or
   the app by itself starts an instance. It finds Claude
@@ -496,8 +507,8 @@ reads. The block is run all the same while a press holds something in
 it, or the pointer is on a press in it that watches it, or a field in
 it has the keys or is to take them,
 when keys wait to be read, when a list asked for rows or a scrolled
-list in it has lost its node, and when it holds rich text, which is
-shaped anew at each description. A block at
+list in it has lost its node, or when its saved text exceeds the bytes
+left in this description. A kept text refers to its immutable run. A block at
 whose end the description had run out of room for text or elements is
 not kept: what it described may be short, and the next description may
 have the room. A function's
@@ -508,6 +519,8 @@ which is where its lines stop.
 **Canvases.** `std.ui.canvas k w h version { ... }` is a rectangle of
 `w` by `h` units that its block draws in, with `std.ui.draw.box` and
 `std.ui.draw.text`, each at a place from the canvas's top left corner.
+All the packets of one `draw.text` call share the first glyph's shift
+to a device pixel, including when the canvas scrolls.
 What it draws is one node and a display list (docs/m4.md 4,
 "Canvases"): a chart of a hundred marks is no hundred elements, is not
 laid out or compared, and is none of the 4096. The block is run when
@@ -717,9 +730,9 @@ millisecond when nothing changed (docs/measurements/home-kit.md).
 **Input.** The kit turns POINTER messages into which key is held and
 which was clicked, and for a press that watches which is under the
 pointer, SCROLLED into a scroll
-box's offset, and KEY messages into characters by a table of the US
-layout (the compositor sends key codes; a held key repeats, and the kit
-takes a repeat as a press). One element has the keys: the field that was last pressed,
+box's offset, and KEY messages into edits and shortcuts. A field inserts
+the event's UTF-8 text in one edit. Shortcuts read the logical key. A held
+key repeats and the kit takes a repeat as a press. One element has the keys: the field that was last pressed,
 or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. Tab typed in a field gives them to the field
 described next, the first after the last, and Shift-Tab to the one
@@ -729,7 +742,7 @@ let them go. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description, and any a field
-left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+left after an Enter (`std.ui.keys`, the pending records in `std.ui.keyevents`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
@@ -804,12 +817,12 @@ design's one size: an em of 13.75 units on a line 16 high, the baseline
 the names in Home's top bar and in its thread menu are titles, and a
 cell's id after the breadcrumb is text. The program
 shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
-glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
+glyph runs. Each packet names the first run of its row, including
+a packet for a different face or the dots of a truncated line. The
+compositor places the start and baseline on device pixels and keeps
+the spacing the program shaped. `std.ui.wide` says how wide a
 line will be, and `widetitle` a title, for a box sized by what it will
 say.
-The thread panel's conversation and composer have a weight of their
-own, which the controls above the composer change from 100 to 900 in
-steps of 100. It starts at the design's 500.
 The bundled Inter face is its optical size 14 and covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
 The kit shapes each supported emoji grapheme with the pinned Noto Color Emoji
@@ -821,14 +834,44 @@ unsupported clusters stay in Inter. Each color glyph has one advance.
 Zero-width formatting characters in Inter keep their source bytes and occupy no
 space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
-The kit reuses the run while its source, element key and normalized weight
-match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
+The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the
+weight and compares the bytes before sharing the run. The same line can move
+under another key or be shown by two elements without shaping again.
+A wrapped line keeps the end of each row and the start of the next at its
+last width. Height and drawing read those same boundaries. Changing the
+width rewrites the same row storage and keeps the glyphs. A wrapped run
+reserves at most one row entry per glyph. Collection releases the entries
+when it releases their run. [Measurements](measurements/ui-text-cache.md)
+
+Shown text and multiline fields
+take the last Unicode 16.0.0 line break that fits at both a shaping-cluster
+and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
+expression, an emoji sequence and text joined by a no-break space stay
+together while they fit. When an unbreakable span is wider than an empty row,
+the kit takes the last cluster and grapheme boundary that fits, or one whole
+cluster if none fits. A separating ASCII space can hang off the edge.
+Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
+A soft hyphen is left unbroken until the kit can draw the discretionary
+hyphen. Mandatory line separators end a paragraph before shaping. CR followed
+by LF is one separator, and a final separator leaves an empty line. The gallery’s Sizes page opens “Line breaks” at three widths.
+[Unicode tables and conformance test](../tools/ui-assets/README.md#unicode-text-properties)
+
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
-of payload at most. The first of a row says the row's text after its
+of payload at most. On ordinary text the first of a row says the row's text after its
 placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
+`std.ui.selectable text color` describes a wrapping paragraph for a left
+drag and Command-C. Each indexed run carries its source and each glyph’s
+cluster offset. Across a wrap the copied text retains the original spaces,
+and across a paragraph boundary it retains the original separator, including
+CR LF. Text inside a pressable belongs to the button. A paragraph containing
+invalid UTF-8 uses ordinary text. The Line breaks gallery page shows the
+same selectable paragraph at three widths. Field selection backgrounds are
+color boxes with the same flag. The compositor hides them while the paragraph
+has a selection, and the field keeps its anchor and caret.
+
 **Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
 edits text that is the program's: bytes in an array of its own, at
 most 65,536 (`std.ui.edit.TEXT`), and beside them a record
@@ -838,6 +881,12 @@ writes the text gives the version another value, and `std.ui.set` does
 the three. The editing is the kit's (`std.ui.edit`): the scene knows
 no field, only the glyph runs, the selection's box and the caret that a
 field's description comes to.
+
+Multiline text supplied by the program keeps its original separator bytes.
+CR, LF, CR LF, vertical tab, form feed, NEL, U+2028 and U+2029 end a row.
+A CR LF pair is one caret step. Deleting a separator joins its paragraphs,
+and undo restores its original bytes. The same paragraph boundaries govern
+Home’s message and composer budgets.
 
 A field is one line, scrolled left and right to keep its caret in
 view, or many (`FIELD_MULTI`): wrapped at its width, 4,096 rows at
@@ -851,18 +900,25 @@ it is shaped or said to the scene, it is not copied or cut, no step
 that undoes it is kept, and a second press takes all of it wherever
 it is.
 
-A field is described for the room the layout gave it. The layout says
-that after the description, so a description whose layout gives a
-field of many lines, or a line that has the keys or is scrolled,
-another room than it was described with is run once more, with that
-room and without the keys the first run read: one frame shows the rows
-of the new width and the line scrolled to its caret. The rooms of eight
-such fields are known in a description. That second run is a field's
-cost when its box changes; the first time a line has the keys or a
-field of many lines is described, and for either again once eight
-other fields were given their rooms since; and for a line whose box
-hugs its text at every key that makes the text wider or narrower: give
-a line a width. A kept block (`std.ui.memo`)
+Marked text belongs to the focused field. The kit lays out the mark in
+place of the selection, or in place of the requested number of preceding
+graphemes when the selection is empty. The program continues to read its
+own bytes. A mark can contain up to 192 UTF-8 bytes. The kit underlines it
+and displays its selection across wrapped rows. A decision replaces the
+range in one undo step. Escape cancels the mark and leaves the field focused.
+Secret fields receive no marks.
+
+If the program calls `std.ui.set` or changes the text and its version while
+a mark is visible, the kit keeps the mark. It lays the same marked text over
+the program’s new selection or caret, applying the preceding-grapheme count
+again there. Undo after a decision restores the program’s replacement text.
+
+A field is described again when layout gives it a new width. If rewrapping
+also changes its height, a third pass fills the measured viewport before
+the first present. A pass uses each key once. The kit remembers the rooms
+of eight fields. A field that hugs its width needs its glyphs to measure
+that width, including on first mount. A single line with a fixed width
+avoids measuring again when a key changes its text width. A kept block (`std.ui.memo`)
 with a field of many lines in it is described at every description.
 What came in is applied in its order, each press and key to the text
 and the scroll as the ones before it left them: a press that follows a
@@ -872,7 +928,9 @@ them, so the press waits for the next frame, which has the scroll the
 keys left.
 
 For a multiline field over 4 KiB, a new version, width or font weight
-starts a paragraph index. The kit wraps the paragraphs in view, including
+starts a paragraph index. On first mount the layout supplies the inner
+height as well as the width. The first frame uses that height for both
+paragraph wrapping and the list of rows it describes. The kit wraps the paragraphs in view, including
 the list's overscan. For each remaining paragraph it divides the byte
 length by the measured mean bytes per row, rounding up. Scrolling into
 an estimate measures that paragraph immediately. When a paragraph above
@@ -933,10 +991,10 @@ flowchart LR
     weight["Weight → normalized Inter coordinate"] --> run
     source["UTF-8 in the program"] --> run["Inter and Noto glyphs with byte clusters"]
     run --> edit["Pointer, caret and selection"]
-    run --> wrap["Wrap by advance"]
+    run --> wrap["Row ends and next starts at the last width"]
     wrap --> packet["GlyphRun nodes by face, with 26.6 origins, the first of a row with its text"]
     packet --> draw["Desktop draws glyph at that coordinate"]
-    weight --> geometry["Glyph outlines cached by face, coordinate and ID"]
+    weight --> geometry["Inter outlines share one texture across sizes"]
     geometry --> draw
     font["Client supplies a COLRv1 font object"] --> miss["Prepare visible glyph on cache miss"]
     miss --> color["Paints and curves cached by font hash and glyph ID"]
@@ -1205,7 +1263,7 @@ shows what the system answers and leaves the rest out:
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |
-| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service (docs/m6.md 3, "Home's Run") |
+| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. The local service builds and launches the program without calling an AI model (docs/m6.md 3, "Home's Run"). If the service was disabled at boot, attach it with `garden agent -n <instance>` |
 | an agent's question as a card with the action and Not now | the message alone: an agent asks in words |
 | what was selected, kept with a message as its context | the message's first words: "About `<full name>`: ", or "About cell `<n>`, `<label>`: ", which is what an agent reads |
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |

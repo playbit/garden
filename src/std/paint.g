@@ -15,20 +15,17 @@
 --     if !std.paint.room n then std.paint.part g view     before n draws the buffer has no room for
 --     std.paint.part g view                     the last part: the frame is on view
 
--- The pipeline's two stages. screen is the target's size in pixels, how
--- many pixels a unit of the scene is, and the frame's rounded clips. An
--- instance is rect, the quad on the target in units, x0, y0, x1, y1,
--- already cut to its clip; box, the shape's own x, y, w, h; its
--- corners' radii, from the top left clockwise; colors, the straight
--- RGBA16Float fill and border; params, the border's width and a
--- shadow's blur; source, the texel at the box's origin and how many
--- texels a unit steps, or, of a box or an outline another pipeline
--- draws, that pipeline's four numbers (shade); limit, the part of the
--- texture the box may read, x0, y0, x1, y1; and kind, which is the draw
--- (box, image, glyph or outline) with the DIM bit, then the rounded
--- clip the draw is inside, 0 for none. Everything is in units but the
--- texels: the fragment stage multiplies by the scale and finds how
--- much of each pixel a shape covers.
+-- The pipeline's two stages. screen gives the target size in pixels,
+-- the pixels per scene unit and the frame's rounded clips. An instance's
+-- rect is the clipped quad on the target, in units. Its box gives the
+-- shape's four original edges in device pixels. For an analytic outline
+-- it gives the origin and extent in units for mapping to the outline.
+-- radii are the corner radii clockwise from top left, colors the straight
+-- RGBA16Float fill and border, and params the border width and shadow
+-- blur in units. source holds the texel at the origin and the texels per
+-- unit, or the four numbers of another pipeline (shade). limit holds the
+-- texture edges the draw may read. kind identifies the box, image, glyph
+-- or outline, its DIM bit and the rounded clips it is inside.
 --
 -- The fragment stage fs is shaded of the instance's fill, ink: shaded
 -- is the pixel of a shape filled with a premultiplied color, which a
@@ -61,7 +58,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "GCGaPhZfVQsQBLkRv3sQRkYzR7GzsXEFqRkETBDUSEvP"
+const SHADER str = blob "C8dKoQXH9z9NHnk7xTiuwp9CPCSxxRmPtyXLrFMX6wT6"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -90,7 +87,8 @@ type Instance = rec
   limy1 f32,
   kind u32,
   round u32,
-  pad arr 2 u32
+  first u32,
+  pad u32
 
 type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
 
@@ -331,7 +329,8 @@ fn clipto k Clip, x f32, y f32, w f32, h f32 -> Clip = Clip { high k.x0 x, high 
 -- A box's shape: its rectangle in units, its corners' radii from the
 -- top left clockwise, and its border, a band of borderw inside its edge.
 -- One with a blur is the shape seen through a Gaussian of that standard
--- deviation in units, a shadow: its fill alone, and no border.
+-- deviation in units, a shadow: its fill alone, and no border. A snapped
+-- box carries its independently rounded edges in pixels.
 type Box = rec
   x f32,
   y f32,
@@ -340,7 +339,24 @@ type Box = rec
   radii arr 4 f32,
   border u64,
   borderw f32,
-  blur f32
+  blur f32,
+  pixels opt Edges
+
+-- Each edge in device pixels, before the viewport clips the quad. A far
+-- edge can be on screen while the opposite edge exceeds binary32 precision.
+type Edges = rec
+  left f32,
+  top f32,
+  right f32,
+  bottom f32
+
+fn edges b Box, scale f32 -> Edges = {
+  if let p = b.pixels then return p
+  Edges { b.x * scale, b.y * scale, f32 ((float b.x + float b.w) * float scale), f32 ((float b.y + float b.h) * float scale) }
+}
+
+-- Intersect the original edges with a clip in units, including margin m.
+fn cut k Clip, p Edges, scale f32, m f32 -> Clip = Clip { high k.x0 (p.left / scale - m), high k.y0 (p.top / scale - m), low k.x1 (p.right / scale + m), low k.y1 (p.bottom / scale + m), k.round }
 
 -- How far a shape's quad reaches past the shape, in pixels: a pixel whose
 -- centre is outside the shape may still be partly covered. Just under
@@ -356,19 +372,20 @@ const REACH f32 = 3.5
 -- clip leaves nothing of it. A blurred shape's reaches REACH of its blur
 -- further, and a pixel more for the pixel's own width, which the shader
 -- adds to the blur.
-fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> bool = {
+fn quad k Clip, shape Box, q Instance, group wgpu.BindGroup -> bool = {
   let m = if q.blur > 0 then REACH * q.blur + (MARGIN + 1) / batch.screen.scale else MARGIN / batch.screen.scale
-  let b = clipto k (x - m) (y - m) (w + 2 * m) (h + 2 * m)
-  if b.x0 >= b.x1 || b.y0 >= b.y1 || w <= 0 || h <= 0 then return false
+  let p = edges shape batch.screen.scale
+  let b = cut k p batch.screen.scale m
+  if b.x0 >= b.x1 || b.y0 >= b.y1 || p.right <= p.left || p.bottom <= p.top then return false
   var v = q
   v.x0 = b.x0
   v.y0 = b.y0
   v.x1 = b.x1
   v.y1 = b.y1
-  v.x = x
-  v.y = y
-  v.w = w
-  v.h = h
+  v.x = p.left
+  v.y = p.top
+  v.w = p.right
+  v.h = p.bottom
   v.round = u32 k.round
   v.fade = batch.fade
   assert batch.pipeline.id == 0 || v.kind & 3 == u32 BoxQuad
@@ -388,7 +405,7 @@ fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> 
 -- A box filled with fill.
 fn box k Clip, b Box, fill u64, dim u32 = {
   if fill >> 48 == 0 && (b.blur > 0 || b.borderw <= 0 || b.border >> 48 == 0) then return
-  let _ = quad k b.x b.y b.w b.h { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, blur = b.blur, kind = u32 BoxQuad | dim } { }
+  let _ = quad k b { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, blur = b.blur, kind = u32 BoxQuad | dim } { }
 }
 
 -- The part of a texture a box shows, in its texels.
@@ -400,7 +417,7 @@ type Source = rec
 
 -- A box filled with the part source of group's texture.
 fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
-  let _ = quad k b.x b.y b.w b.h { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+  let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
 -- The backdrop's two stages. The WGSL is src/std/paint/backdrop.wgsl.
@@ -543,7 +560,7 @@ fn up v f32 -> int = {
 fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, turn int -> wgpu.TextureView = {
   let frame = batch.screen
   if turn == 0 then {
-    let v = clipto k b.x b.y b.w b.h
+    let v = cut k (edges b frame.scale) frame.scale 0
     let x0 = low (high ((v.x0 - batch.ox) * frame.scale) 0) (frame.w - 1)
     let y0 = low (high ((v.y0 - batch.oy) * frame.scale) 0) (frame.h - 1)
     let x1 = high (low ((v.x1 - batch.ox) * frame.scale) frame.w) (x0 + 1)
@@ -582,7 +599,7 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
     batch.numbers[1] = f32 (scratch.ly * scratch.step)
     batch.numbers[2] = 1 / f32 scratch.step
     batch.numbers[3] = 0
-    let _ = quad k b.x b.y b.w b.h { radii = b.radii, fill = tint, border = b.border, borderw = b.borderw, limx1 = w, limy1 = h, kind = u32 BoxQuad } scratch.pair[0].group
+    let _ = quad k b { radii = b.radii, fill = tint, border = b.border, borderw = b.borderw, limx1 = w, limy1 = h, kind = u32 BoxQuad } scratch.pair[0].group
     shade pipe numbers
     return wgpu.TextureView { }
   }
@@ -603,7 +620,7 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
   }
   let w = f32 (scratch.pw * fine)
   let h = f32 (scratch.ph * fine)
-  var q = Instance { x0 = batch.ox, y0 = batch.oy, x1 = batch.ox + w * frame.w / (f32 scratch.w * frame.scale), y1 = batch.oy + h * frame.h / (f32 scratch.h * frame.scale), x = batch.ox, y = batch.oy, w = w / frame.scale, h = h / frame.scale, limx1 = w, limy1 = h, kind = u32 BoxQuad }
+  var q = Instance { x0 = batch.ox, y0 = batch.oy, x1 = batch.ox + w * frame.w / (f32 scratch.w * frame.scale), y1 = batch.oy + h * frame.h / (f32 scratch.h * frame.scale), x = batch.ox * frame.scale, y = batch.oy * frame.scale, w = batch.ox * frame.scale + w, h = batch.oy * frame.scale + h, limx1 = w, limy1 = h, kind = u32 BoxQuad }
   if turn == 1 then {
     q.srcx = f32 (scratch.lx * scratch.step)
     q.srcy = f32 (scratch.ly * scratch.step)
@@ -643,7 +660,7 @@ fn rest g ref wgpu.Gpu = if scratch.w != 0 then {
 -- A glyph of a fixed-cell face, group's atlas, its ink color.
 fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
   let u = f32 (int placed.id * face.cellw)
-  let _ = quad k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
+  let _ = quad k { x = x + f32 placed.x, y = baseline + f32 placed.y, w = f32 face.cellw, h = f32 face.cellh } { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
 }
 
 -- The least an outline's box may be across, in pixels, to be drawn: a
@@ -651,16 +668,16 @@ fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u
 -- step across it leaves what a binary32 holds as the box nears nothing.
 const SPECK f32 = 0.0009765625
 
--- A prepared outline, group's texture, over box from x, y, in ink. Its
+-- A prepared outline at word first of the group's texture, over box from x, y, in ink. Its
 -- quad reaches a pixel past the box, where an edge on the box's side
 -- still covers part of a pixel.
-fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
+fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32, first u32 = {
   if box.w * batch.screen.scale < SPECK || box.h * batch.screen.scale < SPECK then return
   let m = 1 / batch.screen.scale
   let b = clipto k (x + box.x - m) (y + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
   if b.x0 >= b.x1 || b.y0 >= b.y1 then return
   let n = batch.numbers
-  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round }
+  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round, first = first }
   batch.groups[batch.count] = group
   batch.pipes[batch.count] = batch.pipeline
   batch.count = batch.count + 1
@@ -673,6 +690,7 @@ fn room n int -> bool = batch.count + n <= INSTANCES
 -- what the parts before it drew.
 fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   use wgpu.renderpass
+  partnumber = partnumber + 1
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
   let encoder = wgpu.device.createcommandencoder g renderer.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
@@ -717,3 +735,6 @@ fn release g ref wgpu.Gpu, t Texture = {
   wgpu.textureview.release g t.view
   wgpu.texture.release g t.texture
 }
+
+-- The next pass to submit. An outline records the part that last used its rows.
+global partnumber u64 = 1

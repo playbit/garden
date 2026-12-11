@@ -87,12 +87,15 @@ static void rt_tables(struct emitter* em) {
         "#define G_COROUTINES_MAX %u\n"
         "#define G_CHANNELS_MAX %u\n"
         "#define G_CHANNEL_BYTES_MAX %u\n"
+        "#define G_INPUT_STASH_BYTES %s\n"
         "#define G_CHANNEL_VBYTES %u\n"
         "#define G_WAIT_MAX %u\n"
         "\n",
         CO_FRAMES_MAX,
         CO_CHANNELS_MAX,
         CO_CHANNEL_BYTES_MAX,
+        em->inputs_tag ? "((8 + ((sizeof(struct sys_input) + 7) & ~(size_t)7)) * SYS_INPUT_QUEUE)"
+                       : "0",
         CO_CHANNEL_VBYTES,
         em->co->select_max);
     dput(
@@ -202,7 +205,7 @@ static void rt_tables(struct emitter* em) {
         "\n"
         "static struct g_co   g_cos[G_COROUTINES_MAX + 1]; /* index 0 is none */\n"
         "static struct g_chan g_chans[G_CHANNELS_MAX + 1];\n"
-        "static _Alignas(8) uint8_t g_chan_bytes[G_CHANNEL_BYTES_MAX];\n"
+        "static _Alignas(8) uint8_t g_chan_bytes[G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES];\n"
         "static uint32_t      g_co_count;  /* slots ever taken */\n"
         "static int32_t       g_co_free;   /* the free list */\n"
         "static int32_t       g_runq;\n"

@@ -6,7 +6,10 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
 A start by code hash uses init's verified build cache and builds on a miss.
-A start replaces the cell at its label. A local G root boots by its source hash and chooses its children and their grants. The packaged desktop still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start replaces the cell at its label. A G root boots by its source hash and
+chooses its children and their grants. On a local miss, Garden can fetch the
+published revision. The packaged desktop still uses its role line.
+[Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -687,7 +690,7 @@ to the port.
 | operation | what it does |
 |---|---|
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
-| `sessions` | the sessions: each one's name, ref and base |
+| `sessions` | the sessions: each one's name, ref and base, followed by the other parent of a pending merge |
 | `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
 | `list namespace` | its entries in their order: names, kinds, stored source hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
@@ -701,7 +704,7 @@ to the port.
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | the stored source hash, code hash (or `-`) and name of a definition |
+| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
 | `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
@@ -746,6 +749,15 @@ to the port.
   `SOURCE_BLOB_READ`, `garden blob put` and `garden blob read`, keep and
   read a public blob of the instance's file system and touch no session
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
+
+For a streamed edit, `SOURCE_IF_SESSION` on SHOW, LIST, PUT, CHECK or COMMIT requires
+the named session to remain an ordinary draft on the ref in `where`.
+The field `base` holds SHA-256 of the base commit followed by the working
+tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
+session name reads its ref, base, tree and merge parent in one snapshot.
+The source cell compares the ref and digest while serving each guarded
+request. SHOW and LIST read the matched draft. A mismatch returns `SOURCE_CHANGED`.
+A successful PUT returns the tree hash for the next request.
 
 ## 7) The mirror
 
@@ -967,6 +979,39 @@ sequenceDiagram
   function when the program is ported.
 
 ## 9) The binary cache, boot and the way back
+
+On a stopped instance, `garden boot HASH` first boots with `system=HASH`.
+When the bootstrap reports a slot miss, the CLI starts a trusted management
+boot on the same disk and asks G4 to stage the local closure. Only a missing
+source object triggers Add by hash over a configured direct link or the AP.
+Source verifies the received objects and reconstructed bindings in its
+replica-local store. If the link ends after the last complete object and
+before END, a retry can verify the closure and install its pin offline.
+An Add keeps ownership of its installation across AP reconnects. On
+offline recovery, the management filesystem retains any missing public
+catalog payload before Source commits the installed pin.
+The builder checks the requested revision and the
+programs it names there, independently of the authored ref. After staging,
+the CLI halts management and boots the explicit selection. Current and good
+keep their existing selection and attempt counts. [Two-Garden recipe](running.md#boot-a-shared-g-system)
+
+```mermaid
+sequenceDiagram
+    CLI->>Bootstrap: Boot system=HASH
+    alt Slot miss
+        CLI->>Init: Stage HASH on the same disk
+        alt Source closure missing
+            CLI->>Source: Add HASH
+            Source->>Publisher: Request missing source objects
+            Source->>Source: Reconstruct and verify closure
+            CLI->>Init: Stage HASH
+        end
+        Init->>Source: Build missing reachable code with local SDK
+        Init->>Init: Verify builds and commit trial
+        CLI->>Bootstrap: Boot system=HASH
+    end
+    Bootstrap->>Root: Start with readiness grant
+```
 
 For a local G system, `garden stage <source-hash>` asks the trusted source
 cell to walk that immutable closure and check its root. The result names

@@ -207,9 +207,9 @@ fn main = {
 fn keys port ref std.clipboard.Link = {
   use std.ui
   for i in 0..ui.keyn {
-    if ui.keycodes[i] == 47 && ui.keymods[i] == std.scene.MOD_META then {
+    if ui.keyevents[i].logical == 118 && ui.keyevents[i].modifiers == std.scene.MOD_META then {
       let previous = if selected then lease else u64 0
-      enumerate port ui.keygestures[i]
+      enumerate port ui.keyevents[i].gesture
       if previous != 0 && lease != 0 then {
         assert previous != lease && read port previous 3
         assert std.clipboard.emit port { op = std.clipboard.RELEASE, offer = previous } ""
@@ -220,12 +220,12 @@ fn keys port ref std.clipboard.Link = {
         if previous != 0 then print "clipboard-test: independent native snapshots\n"
       }
     }
-    if ui.keycodes[i] == 38 then putlocal port
-    if ui.keycodes[i] == 19 then getlocal port
-    if selected && ui.keycodes[i] == ui.KEY_ENTER then {
+    if ui.keyevents[i].logical == 108 then putlocal port
+    if ui.keyevents[i].logical == 114 then getlocal port
+    if selected && ui.keyevents[i].logical == ui.KEY_ENTER then {
       selected = false
       publish port
     }
   }
-  ui.keyn = 0
+  ui.used ui.keyn
 }

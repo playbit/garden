@@ -105,6 +105,7 @@ what they do.
 | 18 | `DISPLAY_PRESENT` | Display, WRITE | shows a buffer at the next vblank | [The Display](m4.md#51-sv-the-display) |
 | 20 | `INPUT_WRITE` | Input, WRITE | injects input records as a device would | [Live input](m6.md#4-live-input) |
 | 34 | `CLIPBOARD_OPEN` | Clipboard | opens a session channel to the host clipboard | [The desktop clipboard](clipboard.md) |
+| 45 | `INPUT_CARET` | Input, current READ holder | reports field kind, generation and a normalized caret rectangle to the host | [Live input](m6.md#4-live-input) |
 
 ### Cells and the instance
 

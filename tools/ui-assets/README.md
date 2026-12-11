@@ -48,3 +48,31 @@ python3 -m venv /tmp/garden-font
 The generated sfnt SHA-256 is
 `dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71`. The release's
 [SIL OFL 1.1 license](Inter-LICENSE.txt) applies to the embedded font.
+
+## Unicode text properties
+
+`text-properties.py` generates `src/std/text/unicode/data.g` from the
+Unicode 16.0.0 Character Database. It checks the SHA-256 of each input.
+Unpack the release archive and pass the directory containing
+`UnicodeData.txt` to the generator. [Unicode 16.0.0 UCD](https://www.unicode.org/Public/zipped/16.0.0/UCD.zip)
+
+```sh
+python3 tools/ui-assets/text-properties.py /path/to/unpacked/UCD
+_build/lang check src
+```
+
+The table holds shaping, grapheme and line-break properties. For line
+breaking it includes the resolved line-break class, initial and final
+quotation marks, East Asian width F/W/H, and unassigned extended
+pictographs. Hangul LV/LVT classes are computed from the syllable index.
+Garden offers grapheme boundaries within Thai, Lao, Khmer and Myanmar
+words. A discretionary soft hyphen stays invisible and offers no break.
+[UAX #14, revision 53](https://www.unicode.org/reports/tr14/tr14-53.html)
+
+After `gmake`, run `python3 tests/text_line_break.py`. It boots the G
+implementation and compares every UTF-8 byte position with the pinned
+16,672-case fixture. Two Thai boundaries and seven soft-hyphen boundaries
+differ from the default rules. The test names each fixture line and byte
+and checks its tailored result. Both the property data and the original
+annex test file are distributed under the Unicode License V3.
+[LineBreakTest.txt](https://www.unicode.org/Public/16.0.0/ucd/auxiliary/LineBreakTest.txt) · [Unicode License V3](Unicode-LICENSE.txt)

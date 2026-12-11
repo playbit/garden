@@ -2,7 +2,7 @@
 
 A clipboard offer lists items in order. Each item lists its representations in order. A representation has an exact UTF-8 type identifier and either eager bytes or a provider that can produce those bytes. Reading the offer's types never runs a provider. An offer with zero items clears the clipboard. Each item must declare at least one format. An empty representation completes successfully with zero bytes. A provider that has exited returns a failure.
 
-The desktop's clipboard cell owns eager bytes in session RAM. The compositor routes copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
+The desktop's clipboard cell owns eager bytes in session RAM. The compositor publishes the selected bytes of a selectable scene group on Command-C. It routes the other copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
 
 The optional `virt clipboard` grant accepts `READ`, `WRITE`, or both.
 `READ` authorizes native import and reading a representation from that
@@ -36,7 +36,7 @@ sequenceDiagram
 
 The fixed fields, limits and operation numbers are in [cell/clipboard.h](../cell/clipboard.h). One frame is at most 4,000 bytes. It begins with a big-endian 16-bit count of all following bytes and a little-endian 64-bit session chosen by the supervisor. The supervisor removes the session before delivering a packet to a cell. On session close it sends the session alone. Every clipboard packet begins with an operation byte, a 32-bit request, a 64-bit offer, and 16-bit item and format indices, all little endian. The format index is relative to its item.
 
-- **Import.** A physical, non-repeating Command-V in the key Garden window arms a random nonzero 32-bit ticket for one second and records the pasteboard generation. The native input report carries the ticket in `EV_MSC/MSC_SERIAL` immediately before V down. The input port accepts this field and `INPUT_WRITE` requires it to be zero. The focused target supplies the ticket as a little-endian 64-bit body in `IMPORT`, with offer zero. The host consumes it once and checks the key window and generation. A successful import returns the manifest with the request ID and a new offer ID. Its representations are promises, including types unknown to Garden. The adapter checks the original item’s generation at every read. [AppKit pasteboard items](https://developer.apple.com/documentation/appkit/nspasteboarditem)
+- **Import.** A physical, non-repeating Command-V in the key Garden window arms a random nonzero 32-bit ticket for one second and records the pasteboard generation. The native input report carries the ticket in the resolved key record, alongside physical code and logical v. The input port accepts this field and `INPUT_WRITE` requires it to be zero. The focused target supplies the ticket as a little-endian 64-bit body in `IMPORT`, with offer zero. The host consumes it once and checks the key window and generation. A successful import returns the manifest with the request ID and a new offer ID. Its representations are promises, including types unknown to Garden. The adapter checks the original item’s generation at every read. [AppKit pasteboard items](https://developer.apple.com/documentation/appkit/nspasteboarditem)
 - **Publish a manifest.** A nonzero request and offer identify a staged publication. `BEGIN` carries the 16-bit item count. Each `FORMAT` carries a mode byte (0 eager, 1 promised) and the exact type bytes. Eager formats immediately follow their declaration with zero or more nonempty `DATA` chunks and one `END_DATA`. `PUBLISH` commits a fully formed offer. The host answers a Garden publication with `DONE` and a one-byte status. For native publication it registers AppKit data providers in the item's original format order. Destination-based file promises require a separate destination/fulfillment operation and are a follow-up.
 - **Read.** `READ` selects an offer, item, and format. A successful response contains zero or more `DATA` chunks and `END_DATA`. An unsuccessful response is `DONE` with stale, provider gone, too large, denied, or invalid. Native changes are checked before and after retrieving item data. A native data provider uses high-bit request IDs so its reply can arrive while AppKit is waiting. Garden clients use low-half nonzero IDs. Every response identifies its original request, offer, item, and format. An AppKit provider waits up to five seconds for Garden to complete its reply. A timeout leaves that native representation unavailable. The host sends an empty `CANCEL` identifying the original session, request, offer, item and format, so a late reply cannot consume a slot or complete another request. A completed reply wins a concurrent timeout or release. [AppKit data providers](https://developer.apple.com/documentation/appkit/nspasteboarditemdataprovider)
 - **Release.** A session can release an imported snapshot. When AppKit retires a Garden provider the host reports `RELEASE` for its published offer. It also drops imports and in-progress transfers on session close. Already published eager data belongs to the pasteboard.
@@ -49,8 +49,17 @@ A program launched by `garden start HASH LABEL clipboard` or
 `std.clipboard.open`. Add `client` to receive the scene channel too. A
 headless provider keeps its channel, memory and outstanding promises across
 compositor recovery. Init gives a replacement desktop client a new channel.
-Init reserves one port for Home and admits up to 14 other clients. A start
-request with every client port occupied returns `SYS_E_FULL`. The private
+Init reserves one port for Home and admits up to 14 other clients. When Home owns
+the display, its compositor publishes through Home’s port. A standalone compositor
+claims one ordinary port with a four-byte request on its private display boot
+endpoint. Init creates a one-shot inbox for the grant and moves its receive handle
+onto that display endpoint. The display boot handle, the grant inbox and the
+clipboard port cannot be transferred out of that incarnation. Init offers it once
+per display incarnation when the session clipboard is available. If admission
+fails, init sends a CLIENT clipboard reply with the negative error and no
+handles. A full display boot queue delays the reply until the display reads
+or exits. The compositor reports a refusal and keeps drawing. A start request
+with every client port occupied returns `SYS_E_FULL`. The private
 client endpoints stay in the receiving cell. When it closes its port or
 exits, the service retires the reader and returns the slot to init.
 Each port is bound to one client's offer and request numbers. The session
@@ -97,7 +106,7 @@ sequenceDiagram
 
 `python3 tests/desktop/clipboard.py` boots offscreen, where the virtual clipboard device is absent. It publishes eager text, empty bytes and a promise and reads all three locally. A separate provider publishes the same fixture. The test faults the running compositor, then reads all three representations from the restarted client. After the provider exits, its promise reports provider loss and both eager values remain available. A paused reader and an independent reader each verify a 32-format manifest and 100,001-byte eager and promised values. A paused provider can also be replaced while eight reads are outstanding.
 
-`python3 tests/desktop/clipboard-admission.py` fills all 14 ordinary ports in an offscreen instance. Each client reads a service response. Further starts return `SYS_E_FULL` without creating a cell. Init admits a replacement provider while a paused reader holds eight outstanding requests to its predecessor. The reader receives all eight provider-loss replies when it resumes.
+`python3 tests/desktop/clipboard-admission.py` fills all 14 ordinary ports in an offscreen instance. Each client reads a service response. Further starts return `SYS_E_FULL` without creating a cell. The standalone display receives the same refusal on its boot channel, with no grant handles. Init admits a replacement provider while a paused reader holds eight outstanding requests to its predecessor. The reader receives all eight provider-loss replies when it resumes.
 
 `./run.sh _build/tests/clipboardsnapshots.g.bin` exercises the session dispatcher on Garden. Two imports from the same client remain independently readable and private to that client. At the eight-snapshot limit, a new physical paste follows the preceding release and arrives ahead of a subsequent publication. All seven retained snapshots and the replacement remain readable. Client exit releases its snapshots and any native offer that arrives afterward.
 

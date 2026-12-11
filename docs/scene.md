@@ -157,12 +157,56 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Records, instances and the pointer's messages are in floats, and no
-whole units are left. Playbit Engine moved its canvas commands from
-integer pixels to `f32` for the reason that matters here: a slow-moving
-disc stepped by whole pixels. Floats also let a host scale a scene. A
-node is 192 bytes under the ring magic `RIN3`, of which two words are
-spare and zero. A group's opacity has no word of its own: it is its
+Scene records and pointer messages carry fractional scene units.
+The tree and hit testing keep those coordinates. To draw a box the
+compositor rounds its four display edges independently to the nearest
+device pixel. It uses the display origin after adding all parent
+positions and scrolls. Two boxes that meet therefore share a pixel
+edge during motion, even under different parents. It carries the
+display origin and adds each box's extent in binary64 before rounding
+either edge. The painter keeps both endpoints through clipping and
+coverage, so a visible corner or border stays in place even when the
+other edge is millions of units offscreen. A tie rounds toward
+increasing display coordinates.
+
+Root client tiles, groups, embedded cells and canvases round their
+four draw-clip edges by the same rule. A program painting a display
+list rounds its supplied clip the same way. Rounded clips use those
+edges with the original corner radii, limited to half the shorter
+snapped side. The inspector and pointer use the fractional clip and
+its original corners. A canvas or outline can therefore paint a pixel
+where the inspector reports an empty intersection. An opacity group
+includes partially covered outline pixels in its draw bounds.
+
+The inspector picture draws a frozen frame at one pixel per scene
+unit. The frame's display scale determines where its edges snapped.
+Each edge maps separately into the picture's pixels, so a half-unit
+edge on a 2× display remains halfway through a pixel in the picture.
+
+A glyph run's `row_first` names a glyph run with the same parent in
+the same scene. That run's display position plus its first placement
+gives the row's starting x and baseline. The compositor rounds each to
+a device pixel and shifts all the row's glyphs by the same amount,
+including glyphs in later packets. A missing id, another kind of node
+or another parent makes the run use its own first placement. Fixed-cell
+text also starts on a device pixel. A frame keeps its placement when a
+group moves again or its first glyph run changes. Packet origins, the
+row's shift and signed 26.6 glyph offsets are added in binary64 before
+conversion to the painter's binary32 coordinates. A far-off packet
+can therefore draw a glyph on screen at the same position as a packet
+that starts there.
+
+```mermaid
+flowchart LR
+    parent["Parent position and scroll"] --> origin["First placement on the display"]
+    first["Row's first glyph run"] --> origin
+    origin --> shift["Shift to nearest device pixel"]
+    shift --> glyph["Draw each glyph"]
+    packet["Packet position and shaped placement"] --> glyph
+```
+
+A node is 192 bytes under the ring magic `RIN3`, with one spare word
+of zero. A group's opacity has no word of its own: it is its
 color's alpha. A field a node's kind does not name is refused unless it
 is zero, so a client that never knew a field never set it.
 
@@ -180,6 +224,17 @@ bytes holds 3,072 instances.
 A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
+
+Inter glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
+instance passes the first word of its curves and winding bands from
+`std/paint.wgsl` to `coverage` in `std/outline/gpu.wgsl`. Adjacent
+outlines on the same pipeline can then draw in one call, keeping their
+order. The painter reuses an outline at any em size and retains up to
+65 normalized weights of each glyph. New outlines go into consecutive
+rows. At the end of the texture allocation starts again at the top.
+It submits any staged quads that still read rows before replacing them.
+Only the new outline's rows are uploaded.
+[Shared outline measurements](measurements/shared-glyph-outlines.md)
 
 A **texture paint** fills the shape with pixels that something else
 made. Every source is the same paint, so each can be masked by any
@@ -280,7 +335,11 @@ producers.
   picture (3.5). This is the stateless path inside the retained tree: a
   chart, a game board or a code editor's text need no node per mark,
   and the inspector's tree has the canvas and none of its draws. A
-  draw is a box of a color or a run of Inter's glyphs. The list travels
+  draw is a box of a color or a run of Inter's glyphs. In a list,
+  `row_first` names the current line's first glyph draw by its byte
+  offset plus one. Zero or any other offset starts a new line at the
+  draw's first placement. Boxes leave the line alone. Both list painters
+  apply that line's shift through every packet. The list travels
   in the ring, one record of at most 256 KiB, and a client's lists are
   1 MiB together. An object of its own would need a capability, and an
   order with the ring's records that a record has by its place.
@@ -463,12 +522,27 @@ docs/m5.md 4). The content is nodes.
 
 Archipelago's menus on macOS are child windows of this kind.
 
-**A selection of shown text** is the scene's as well, decided and not
-built: a label or a message that a flag says is selectable is selected
-by a drag and copied with no turn of the program, and a system action,
-reading aloud or a dictionary's lookup, takes the text from the scene.
-It needs a node flag and, for each glyph of a run, the byte it stands
-for: a change to the protocol.
+**A selection of shown text** belongs to one `SCENE_NODE_SELECTABLE` group.
+The compositor resolves a left drag against the shown frame, draws a box
+behind each selected row and publishes its bytes on Command-C. Picking a
+button keeps the press in the button. A press outside the group, a key
+sent to a field or replacement of the group’s source clears the selection.
+While the shown-text range is nonempty the compositor omits the boxes the kit
+marked as field-selection backgrounds. The field retains its range and a typed
+character replaces it. A selected hard line break draws a four-unit mark at the end of its row,
+including an empty row. A pending frame can prepare new geometry. The display’s
+acknowledgment retires a range whose source changed. While a surface chain
+is open, only selection within an open surface can copy. Selection and copy
+take no program turn.
+
+```mermaid
+flowchart LR
+  G["Selectable group"] --> P["Indexed glyph runs in drawing order"]
+  P --> R["Row carets and original UTF-8"]
+  D["Pointer drag in the shown frame"] --> R
+  R --> B["Draw boxes behind the selected rows"]
+  R --> C["Publish the byte range on Command-C"]
+```
 
 **Text fields are the program's**, in the kit. A browser's rule holds
 for what a document declares and the engine then owns. A field's text
@@ -506,10 +580,10 @@ has to reach.
 | Undo | In the kit: one list of steps for the window's fields, each step its field's. An undo in a field takes out that field's last step, whichever field had the keys or was edited since. Typing is grouped by pauses of 350 ms. A step is an edit, the bytes it took out and put in, not a copy of the text. A program with its own undo reads those chords before the field does | A step holds runs too |
 | Focus | One field of a window has the keys. It moves by a press, by Tab in the order the fields are described, and by the program's request | The same |
 | Clipboard | The program's: the field hands it the text of a copy or a cut and the ticket of a paste, and the program puts in what the clipboard answers | A second flavor with runs |
-| Composition | Composed text is an event of its own, apart from the keys. Garden's own input method and text replacement send it on hardware, and a host sends it where Garden runs under one. The kit holds the marked range and draws it underlined until the text is decided. A key's record carries the text its key made and the logical key, a host's to decide where there is one and a system key map's where there is none, and chords match the logical key. None of it is built: a key's record is the kernel's key code and the modifiers (`cell/scene.h`), and the field reads characters from a US table. Each host's port is its own work | The same |
+| Composition | The Mac input method sends a mark, a decision or a cancellation independently of keys. The kit draws the mark underlined and commits a decision as one paste. The sender receives the focused field kind and the caret rectangle on its aligned, scrolled row. On the Mac, the field handles editing shortcuts while the input method is active. | The same |
 | Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
 | Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
-| Caret anchor | The kit knows the caret's box and a range's, where a menu is hung for a completion list or floating tools. Not built until one is wanted | A range anchor serves a link's popover |
+| Caret anchor | A focused field sends its local caret box. When a scroll group inside that field moves within the rows already described, the kit sends the moved caret box without describing the field again. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.
@@ -562,8 +636,9 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
 - A keyed block whose version did not change is not run, and its nodes
   stay: `std.ui.memo`. A text in it keeps its shaped line.
 - Text is Inter Variable at the design's one size, shaped in the
-  program and sent as glyph runs: a line is shaped once and kept by
-  its element's key while it says the same
+  program and sent as glyph runs. Elements share a shaped line while its
+  UTF-8 bytes and normalized weight match. A wrapped line keeps its row
+  boundaries at one width
   ([the kit](home.md#5-the-kit-stdui), "Text").
 - A box with a curve is a group of its own in the scene and moves with
   what is in it. It says where it comes in from and goes out to, and
@@ -634,20 +709,12 @@ gallery is the one caller of each.
 
 ## 5) Left out, by name
 
-[The text plan](ui_text_plan.md) covers a key's own text, composed
-text, selecting shown text and text on device pixels.
+[The text plan](ui_text_plan.md) covers the remaining font work.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
-- **Composed text and a key's own text** (3.10, "Composition"): the
-  event, Garden's input method and text replacement, and each host's
-  port.
-- **Selecting shown text** (3.9).
-- **Text on device pixels.** A baseline, a box's bounds and the x where
-  a line's run starts are to be rounded to device pixels, always, and
-  the glyphs' places within the line left as they are. The kit puts
-  them on whole units today, which is that at a whole scale and at
-  rest only.
+- **Other input methods.** Garden’s hardware input method, text replacement and a web composition sender remain open. The Mac sender is described in [the runner](vzrun.md).
+- **Reading aloud and dictionary lookup** for a selection of shown text (3.9).
 - **Undo among several people, and changes of focus as undo steps.** A
   person's undo should take out that person's own edit and leave what
   another typed since. The steps are edits and say whose field they
@@ -692,7 +759,7 @@ Decided by Rasmus on 2026-12-07:
 - A glyph run says text in its payload, after its placements, a word
   of the node record saying how many bytes (`said_size`, docs/m4.md
   5): the inspector's tree reads what is on screen as text. The kit's
-  first run of a row says the row.
+  first run of an ordinary row says the row. The indexed runs of a selectable group say their text in drawing order.
 
 Decided by Rasmus on 2026-12-08:
 
@@ -706,7 +773,7 @@ Decided by Rasmus on 2026-12-08:
 - Shown text is selectable where a flag says so, and the scene holds
   that selection (3.9).
 - Baselines, bounds and the x where a line starts are on device pixels,
-  always, and the glyphs within a line are not (5).
+  always, with the glyphs' shaped spacing preserved (3.2).
 - Text editing lives in the program, in the kit, and not in the scene:
   the text a field shows is in the program's memory already and is the
   result of the program's work (3.9, 3.10).

@@ -107,8 +107,11 @@ int64_t cell_node_put(const struct scene_node* n) {
         return SYS_E_INVALID;
     }
     if (n->kind == SCENE_NODE_GLYPH_RUN) {
-        if (n->said_size >= n->text_size
-            || (n->text_size - n->said_size) % sizeof(struct scene_placement) != 0)
+        const bool   indexed = (n->flags & SCENE_NODE_SELECTABLE) != 0;
+        const size_t stride = sizeof(struct scene_placement) + (indexed ? 1u : 0u);
+        if (n->text_size == 0 || n->said_size > n->text_size
+            || (!indexed && n->said_size == n->text_size)
+            || (n->text_size - n->said_size) % stride != 0)
         {
             return SYS_E_INVALID;
         }

@@ -111,7 +111,7 @@ global tables arr 16385 Row = arr 16385 Row
 -- The bound field's rows. An overflow field uses fresh until unbind.
 global rows view Row
 
-global scratch arr 65536 byte = arr 65536 byte
+global scratch arr composition.DISPLAY_MAX byte = arr composition.DISPLAY_MAX byte
 global fresh arr 4096 Row = arr 4096 Row
 
 -- The background layout budget in bytes for one frame. A single larger
@@ -152,7 +152,11 @@ global laid arr 5 Laid = arr 5 Laid
 -- and the description that told it last: of WANTS fields, the one told
 -- longest ago making way for another. Apart from the rows kept, so
 -- that a field whose rows made way is still laid out for its room.
-type Want = rec id u64, room int, stamp int
+type Want = rec
+  id u64,
+  room int,
+  height int,
+  stamp int
 
 global wants arr 8 Want = arr 8 Want
 global nextid u64 = 0
@@ -168,18 +172,21 @@ fn most a int, b int -> int = if a > b then a else b
 
 -- ---- Positions ----
 
--- Where the paragraph that holds position i of the field starts and ends:
--- after the line feed before i, and at the one at or after it.
-fn parastart t view byte, i int -> int = {
-  var p = i
-  while p > 0 && t[p - 1] != 10 { p = p - 1 }
-  p
-}
+-- A multiline field can contain program-written Unicode separators.
+-- A single line retains its LF boundary for word navigation.
+fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.linebreak.separator t i else if t[i] == 10 then 1 else 0
 
-fn paraend t view byte, i int -> int = {
+-- Start of the paragraph containing i. An offset inside a separator
+-- still belongs to its preceding paragraph.
+fn parastart t view byte, i int -> int = {
+  let text = t[0..ed.len]
   var p = i
-  while p < ed.len && t[p] != 10 { p = p + 1 }
-  p
+  while p > 0 {
+    p = p - 1
+    let n = separator text p
+    if n > 0 && p + n <= i then return p + n
+  }
+  0
 }
 
 -- The position a grapheme after i, and the one a grapheme before it.
@@ -196,7 +203,10 @@ fn nextat t view byte, i int -> int = {
 
 fn prevat t view byte, i int -> int = {
   if i <= 0 then return 0
-  if t[i - 1] == 10 then return i - 1
+  if t[i - 1] == 10 then {
+    if ed.flags & MULTI != 0 && i >= 2 && t[i - 2] == 13 then return i - 2
+    return i - 1
+  }
   let p, _ = std.text.prevstop t[0..i] i
   p
 }
@@ -261,7 +271,7 @@ fn lastword t view byte, p0 int, stop int, on bool -> int, int = {
   var before = -1
   var was = false
   var start = -1
-  while q < f.len && t[q] != 10 && (q < stop || on && was) {
+  while q < f.len && (q < stop || on && was) && separator t[0..f.len] q == 0 {
     let w = inword t q before
     if w && !was && q < stop then start = q
     was = w
@@ -281,7 +291,7 @@ fn wordstart t view byte, i int -> int = {
     let a, _ = lastword t p0 stop false
     if a >= 0 then return a
     if p0 == 0 then return 0
-    stop = p0 - 1
+    stop = prevat t p0
   }
   0
 }
@@ -299,36 +309,6 @@ fn wordat t view byte, i int -> int, int = {
 }
 
 -- ---- Rows ----
--- Where the row that starts at glyph first of run r ends when the room
--- is the field's, and where the next starts: as std.ui.latin.wrap, a row
--- breaks at its last space, which it does not show, else where a
--- shaping cluster and a grapheme both end.
-fn wrap r ref std.text.Run, first int -> int, int = {
-  var space = -1
-  var i = first
-  if i >= r.glyphs.len then return i, i
-  var stop = r.glyphs[first].cluster
-  while i < r.glyphs.len {
-    let g = r.glyphs[i]
-    var j = i + 1
-    while j < r.glyphs.len {
-      let offset = r.glyphs[j].cluster
-      while stop < offset { stop = std.text.nextstop r.source stop }
-      if offset != g.cluster && stop == offset then break
-      j = j + 1
-    }
-    let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
-    if j == i + 1 && r.source[g.cluster] == 32 && i > first then space = i
-    if (right - r.glyphs[first].pen) * EM64 > ed.room * std.text.face.units then {
-      if space >= 0 then return space, space + 1
-      if i == first then return j, j
-      return i, i
-    }
-    i = j
-  }
-  i, i
-}
-
 -- The rows of the n bytes of scratch, paragraphs of the field's text, into
 -- fresh, their places from scratch's start: how many, -1 when they are
 -- more than fresh holds.
@@ -336,17 +316,17 @@ fn wrapped n int -> int = {
   var count = 0
   var a = 0
   while true {
-    var b = a
-    while b < n && scratch[b] != 10 { b = b + 1 }
+    let b, after = std.text.linebreak.paragraph scratch[0..n] a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == fresh.len then return -1
       fresh[count] = Row { u32 a, u32 b, false }
       count = count + 1
     } else {
       var r = shaped scratch[a..b]
+      let marks = latin.breakmap r.source
       var first = 0
       while first < r.glyphs.len {
-        let end, next = wrap r first
+        let end, next = latin.wrap r marks first (ed.room / 64)
         if count == fresh.len then return -1
         let begin = a + r.glyphs[first].cluster
         let to = if end >= r.glyphs.len then b else a + r.glyphs[end].cluster
@@ -356,7 +336,7 @@ fn wrapped n int -> int = {
       }
     }
     if b >= n then break
-    a = b + 1
+    a = after
   }
   count
 }
@@ -415,17 +395,16 @@ fn holds s str -> bool = {
   true
 }
 
--- Whether the field takes s for its bytes lo..hi: s is text the field
--- holds and the text stays within the field's limit, the length of
--- the program's array.
+-- Whether replacing lo..hi with s fits the program's array. New input
+-- also passes holds. Undo can restore bytes the program supplied.
 fn takes lo int, hi int, s str -> bool = {
   let f = ref ed
   let length = f.len - (hi - lo) + s.len
-  (length <= f.limit || s.len == 0) && length <= TEXT && holds s
+  (length <= f.limit || s.len == 0) && length <= TEXT
 }
 
 -- Start with one estimate per paragraph. For a short field the ordinary
--- layout already fits one slice. Without a width it only finds line feeds.
+-- layout already fits one slice. Without a width it only finds paragraph boundaries.
 fn startrows t view byte = {
   let cache = ref laid[ed.slot]
   cache.pending = 0
@@ -444,13 +423,13 @@ fn startrows t view byte = {
       wraps t
       return
     }
-    let end = paraend t start
+    let end, next = std.text.linebreak.paragraph t[0..ed.len] start
     let pending = end > start
     rows[ed.rows] = Row { u32 start, u32 end, pending }
     if pending then cache.pending = cache.pending + 1
     ed.rows = ed.rows + 1
     if end == ed.len then break
-    start = end + 1
+    start = next
   }
 }
 
@@ -468,7 +447,8 @@ fn placed t view byte, p RowPlace -> int = {
   let pos = least ed.len p.pos
   let first = rowof pos false
   if p.within == 0 then return first
-  least (rowof (paraend t pos) true) (first + p.within)
+  let end, _ = std.text.linebreak.paragraph t[0..ed.len] pos
+  least (rowof end true) (first + p.within)
 }
 
 -- Replace the estimates for one paragraph with its exact rows. Return
@@ -651,6 +631,8 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- line has one row, all of its text, a line feed its program wrote
 -- into it too. What a shorter text leaves after its end is erased, and
 -- the paragraphs where they were laid out.
+-- An edit can join an existing CR to an LF brought beside it. Include
+-- both sides of that join when replacing the affected paragraph rows.
 fn splice t view byte, lo int, hi int, s str -> bool = {
   let f = ref ed
   assert lo >= 0 && lo <= hi && hi <= f.len
@@ -658,8 +640,11 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   if !takes lo hi s then return false
   edits = edits + 1
   if dragof == ed.key then dragging = 0
-  let p0 = parastart t lo
-  let oldend = paraend t hi
+  let cr = f.flags & MULTI != 0 && lo > 0 && t[lo - 1] == 13
+  let lf = hi < f.len && t[hi] == 10
+  let p0 = parastart t (if cr then lo - 1 else lo)
+  let joins = lf && (if s.len > 0 then s[s.len - 1] == 13 else cr)
+  let oldend, _ = std.text.linebreak.paragraph t[0..f.len] (if joins then hi + 1 else hi)
   let delta = s.len - (hi - lo)
   let n = oldend + delta - p0
   for i in p0..lo { scratch[i - p0] = t[i] }
@@ -727,7 +712,10 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
 fn snap t view byte, p int -> int = {
   let f = ref ed
   if p <= 0 || p >= f.len then return p
-  if t[p] < 128 && t[p - 1] < 128 then return p
+  if t[p] < 128 && t[p - 1] < 128 then {
+    if f.flags & MULTI != 0 && t[p - 1] == 13 && t[p] == 10 then return p + 1
+    return p
+  }
   var q = p
   while q > 0 && p - q < 3 && t[q] & 192 == 128 { q = q - 1 }
   let e = nextat t (prevat t q)
@@ -836,7 +824,7 @@ fn typingin key u64 -> bool = typing && steps > 0 && undo[steps - 1].key == key
 -- what was put in, at a grapheme's edge (snap).
 fn edit t view byte, lo int, hi int, s str, typed bool, time u64 -> bool = {
   let f = ref ed
-  if !takes lo hi s then return false
+  if !takes lo hi s || !holds s then return false
   let anchor0 = f.anchor
   let head0 = f.head
   let out = hi - lo
@@ -1056,36 +1044,33 @@ fn rowedge t view byte, end bool, extend bool = {
 
 -- ---- Keys ----
 
--- The kernel's key codes a field reads.
-const KEY_ESC u32 = 1
+-- The logical keys a field reads.
+const KEY_ESC u32 = scene.KEY_NAMED + 1
 
-const KEY_BACKSPACE u32 = 14
-const KEY_TAB u32 = 15
-const KEY_ENTER u32 = 28
-const KEY_KPENTER u32 = 96
-const KEY_HOME u32 = 102
-const KEY_UP u32 = 103
-const KEY_LEFT u32 = 105
-const KEY_RIGHT u32 = 106
-const KEY_END u32 = 107
-const KEY_DOWN u32 = 108
-const KEY_DELETE u32 = 111
-const KEY_A u32 = 30
-const KEY_B u32 = 48
-const KEY_C u32 = 46
-const KEY_D u32 = 32
-const KEY_E u32 = 18
-const KEY_F u32 = 33
-const KEY_H u32 = 35
-const KEY_K u32 = 37
-const KEY_N u32 = 49
-const KEY_P u32 = 25
-const KEY_V u32 = 47
-const KEY_X u32 = 45
-const KEY_Z u32 = 44
-
--- One byte as text.
-global one arr 1 byte = arr 1 byte
+const KEY_BACKSPACE u32 = scene.KEY_NAMED + 14
+const KEY_TAB u32 = scene.KEY_NAMED + 15
+const KEY_ENTER u32 = scene.KEY_NAMED + 28
+const KEY_KPENTER u32 = scene.KEY_NAMED + 96
+const KEY_HOME u32 = scene.KEY_NAMED + 102
+const KEY_UP u32 = scene.KEY_NAMED + 103
+const KEY_LEFT u32 = scene.KEY_NAMED + 105
+const KEY_RIGHT u32 = scene.KEY_NAMED + 106
+const KEY_END u32 = scene.KEY_NAMED + 107
+const KEY_DOWN u32 = scene.KEY_NAMED + 108
+const KEY_DELETE u32 = scene.KEY_NAMED + 111
+const KEY_A u32 = 97
+const KEY_B u32 = 98
+const KEY_C u32 = 99
+const KEY_D u32 = 100
+const KEY_E u32 = 101
+const KEY_F u32 = 102
+const KEY_H u32 = 104
+const KEY_K u32 = 107
+const KEY_N u32 = 110
+const KEY_P u32 = 112
+const KEY_V u32 = 118
+const KEY_X u32 = 120
+const KEY_Z u32 = 122
 
 -- The field's selection deleted, or with none what a deletion's key
 -- reaches from the head to position p: a step of its own.
@@ -1123,9 +1108,9 @@ fn delete t view byte, p int, time u64 -> int = {
 --     Shift-Enter             a line feed in a multi-line field
 --     Cmd-Enter               a submit
 --     Ctrl-B, F, P, N         Left, Right, Up, Down
-fn key t view byte, code u32, mods u32, time u64 -> int = {
+fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
   let f = ref ed
-  var c = code
+  var c = logical
   var m = mods
   if m == CTRL then {
     match c {
@@ -1244,14 +1229,10 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
     reveal t
     return CHANGED
   }
-  let ch = character c m
-  if ch == 0 then return PASS
-  one[0] = ch
+  if text.len == 0 then return PASS
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
-  let went = edit t lo hi one[0..1] true time
-  one[0] = 0
-  if !went then return QUIET
+  if !edit t lo hi text true time then return QUIET
   reveal t
   CHANGED
 }
@@ -1265,7 +1246,11 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
 -- one text. It is a step of its own. False, and nothing changed, when
 -- s is not text the field holds, whatever of it the field has room
 -- for. The bytes are erased from where they were gathered.
-fn paste t view byte, s str, time u64 -> bool = {
+fn paste t view byte, s str, time u64 -> bool = pasteat t s time (least ed.anchor ed.head) (most ed.anchor ed.head)
+
+-- A decision can replace graphemes before the caret. Keep the source selection
+-- in the undo record even when it differs from the replacement range.
+fn pasteat t view byte, s str, time u64, lo int, hi int -> bool = {
   let f = ref ed
   if s.len > TEXT then return false
   var n = 0
@@ -1278,8 +1263,6 @@ fn paste t view byte, s str, time u64 -> bool = {
     erasebytes pasted[0..n]
     return false
   }
-  let lo = least f.anchor f.head
-  let hi = most f.anchor f.head
   var fits = least n (most 0 (f.limit - (f.len - (hi - lo))))
   while fits > 0 && fits < n && pasted[fits] & 0xC0 == 0x80 { fits = fits - 1 }
   if fits == 0 && (lo == hi || n > 0) then {
@@ -1418,14 +1401,15 @@ fn selectall t view byte = {
 
 -- What the selection covers of row r: positions a to b of the text,
 -- b no more than a for nothing, and whether it goes on past the row's
--- line feed, which is drawn as a STUB after the row's end.
-fn rowsel t view byte, r int -> int, int, bool = {
+-- mandatory separator, which is drawn as a STUB after the row's end.
+fn rowsel t view byte, r int -> int, int, bool = rowrange t r (least ed.anchor ed.head) (most ed.anchor ed.head)
+
+-- Clip a selected or marked range to this row, including its separator.
+fn rowrange t view byte, r int, lo int, hi int -> int, int, bool = {
   let f = ref ed
   let row = rows[r]
-  let lo = least f.anchor f.head
-  let hi = most f.anchor f.head
   if lo == hi || hi <= int row.start || lo > int row.end then return 0, 0, false
-  let past = hi > int row.end && int row.end < f.len && t[int row.end] == 10
+  let past = hi > int row.end && int row.end < f.len && separator t[0..f.len] (int row.end) != 0
   most lo (int row.start), least hi (int row.end), past
 }
 
@@ -1446,15 +1430,16 @@ fn bind f ref Field, t view byte, coord int = bindat f t coord 0
 
 -- Bind at the current scroll offset. Before replacing row breaks, keep
 -- the source byte at the top of the view for the new layout.
-fn bindat f ref Field, t view byte, coord int, off int = {
+fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len TEXT)
+
+-- The marked display may exceed a full source field by the size of one mark.
+fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = {
   if f.id == 0 then {
     nextid = nextid + 1
     f.id = nextid
   }
-  let limit = least t.len TEXT
   let n = most 0 (least f.len limit)
   ed = Editing { key = f.id, flags = f.flags, version = f.version, len = n, limit = limit, anchor = most 0 (least f.anchor n), head = most 0 (least f.caret n), upstream = f.upstream, goal = f.goal - 1, scrollx = f.scrollx, coord = coord }
-  let want = wanted ed.key
   ed.room = want * 64
   if ed.flags & MULTI == 0 then {
     rows = tables[KEPT * ROWS..KEPT * ROWS + 1]
@@ -1514,7 +1499,7 @@ fn unbind f ref Field = {
 -- description has for it, its rows laid out for that and a line kept
 -- on its caret within it. Whether that is another than the field was
 -- described with.
-fn roomed id u64, room int -> bool = {
+fn roomed id u64, room int, height int -> bool = {
   var s = -1
   for k in 0..WANTS { if wants[k].id == id then s = k }
   if s < 0 then {
@@ -1523,14 +1508,15 @@ fn roomed id u64, room int -> bool = {
     wants[s] = Want { id = id }
   }
   wants[s].stamp = describing
-  let other = wants[s].room != room
+  let other = wants[s].room != room || wants[s].height != height
   wants[s].room = room
+  wants[s].height = height
   other
 }
 
 -- The room the layout last gave field id (roomed), 0 for one it was
 -- not told of.
-fn wanted id u64 -> int = {
-  for k in 0..WANTS { if wants[k].id == id then return wants[k].room }
-  0
+fn wanted id u64 -> Want = {
+  for k in 0..WANTS { if wants[k].id == id then return wants[k] }
+  Want { }
 }

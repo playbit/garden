@@ -91,8 +91,9 @@ enum space_access space_load(struct cell* c, uint64_t ipa);
 /* The rest of the line that says why the access at ipa ended cell c, for
  * SPACE_ACCESS_NO_UNIT, SPACE_ACCESS_UNREADABLE and SPACE_ACCESS_LIMIT:
  * the block, the space and, for the first, what holds the pool's units of
- * the block's kind, for the last, what the slot's cells hold dirty. */
-void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
+ * the block's kind, for the last, what the slot's cells hold dirty. Returns
+ * the short reason for the retained cell log. */
+const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them

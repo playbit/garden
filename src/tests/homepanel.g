@@ -1,4 +1,4 @@
--- Multiline history must leave room for the chip, weight controls and
+-- Multiline history must leave room for the chip and
 -- the two actions in Home's signed-out dialog.
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
 -- Line-heavy and face-switch-heavy bubbles draw on different budgets.
@@ -16,6 +16,20 @@ fn main = {
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell
   data.ncells = 1
+  data.add (ref data.cells[0].label) "replacement"
+  data.add (ref data.machines[0].name) "here"
+  data.cells[0].incarnation = 2
+  for inc in 1..3 {
+    home.selinc = u64 inc
+    ui.describe { panel.composer () }
+    var chip = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && data.same latin.lines[e.off].run.source "replacement on here" then chip = true
+    }
+    assert chip == (inc == 2)
+  }
+  print "homepanel: a reused cell slot supplied no context chip for its old page\n"
   signin.dialog = true
   signin.error = signin.Missing
   assert data.post 0 data.Agent 0 "Agent" "Earlier"
@@ -54,7 +68,7 @@ fn main = {
   print "homepanel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
   latin.emoji = text.noto.open home.NOTO_EMOJI
-  assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245 (latin.medium ())).nodes == 1
+  assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
   var mixed = buffer byte
@@ -171,6 +185,7 @@ fn main = {
   assert faces == 1 && waves == 2
   print "homepanel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
   waits ()
+  separators ()
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and
@@ -204,6 +219,15 @@ fn waits = {
   assert shimmers () == 0
   assert data.post t data.Person 0 "Anne" "Fix it"
   assert shimmers () == 1 && samestr waited "Waiting for agent..."
+  assert data.post t data.Note 0 "G model" "8096 tokens of G written"
+  assert data.waiting t == 1
+  let failure = "The G model did not answer: the conversation has more tokens than the context's 8192"
+  assert data.post t data.Note 0 "Home" failure
+  assert data.waiting t == 1
+  assert data.post t data.Note 0 "G model" failure
+  assert data.waiting t == 0 && shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Try again"
+  assert data.waiting t == 1 && shimmers () == 1
   data.agent = buffer 64 byte
   assert shimmers () == 0
   data.live = false
@@ -261,4 +285,38 @@ fn samestr a buffer 512 byte, b str -> bool = {
   if a.len != b.len then return false
   for i in 0..b.len { if a[i] != b[i] then return false }
   true
+}
+
+-- The predictor and the actual text call count physical paragraphs
+-- alike, including the empty one after a final separator. In the full
+-- history, dropping an older message preserves room for the composer.
+fn separators = {
+  use sys.home sys.home.data std.ui sys.home.answers
+  assert answers.oneline "日本語"
+  assert !answers.oneline "ab"
+  assert !answers.oneline "a b"
+  assert !answers.oneline "a b"
+  var note = buffer byte
+  for _ in 0..1200 { for b in " " { push note b } }
+  let predicted = home.panel.textcost note 240
+  assert predicted.elements == 1201 && predicted.nodes == 0
+  ui.describe {
+    let start = ui.count
+    ui.latin.paragraph note 0 240 (ui.latin.medium ())
+    assert ui.count - start == predicted.elements
+  }
+  let thread = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  for _ in 0..4 { assert data.post thread data.Note 0 "" note }
+  home.current = thread
+  assert ui.set (ref home.draft) home.drafttext "A\nB\r\ńC ́Dcomposer"
+  let cost = home.panel.draftcost 240
+  assert cost.elements == 12
+  ui.describe { home.panel.view 280 }
+  var found = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.TextElement && ui.latin.identical ui.latin.lines[e.off].run.source "composer" then found = true
+  }
+  assert found && ui.lost == 0
 }

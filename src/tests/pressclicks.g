@@ -59,8 +59,6 @@ global rich std.ui.Field
 global richtext arr 256 byte = arr 256 byte
 global latinfield u32
 
-const KEY_X u32 = 45
-
 fn main = {
   use std.ui
   var name = arr 32 byte
@@ -92,12 +90,12 @@ fn main = {
   frame ()
   clicks = 0
   for _ in 0..63 { click button }
-  key KEY_X
+  pressx ()
   click button
   for _ in 0..70 { if ui.changed then frame () }
   print "pressclicks: 63 clicks, x, a click: " clicks " clicked, held " (ui.held != 0) ", due " ui.changed "\n"
   assert clicks == 63 && ui.held == 0 && !ui.changed
-  for _ in 0..127 { key KEY_X }
+  for _ in 0..127 { pressx () }
   click button
   for _ in 0..8 { if ui.changed then frame () }
   print "pressclicks: 127 keys, then a click: held " (ui.held != 0) ", due " ui.changed "\n"
@@ -111,19 +109,19 @@ fn fields = {
   restart ()
   click fielda
   click fieldb
-  key KEY_X
+  pressx ()
   settle ()
   say "clicks on A and B, then x"
   assert latin.identical atext[0..a.len] "" && latin.identical btext[0..b.len] "x"
   restart ()
   click fielda
-  key KEY_X
+  pressx ()
   click fieldb
   settle ()
   say "a click on A, x, a click on B"
   assert latin.identical atext[0..a.len] "x" && latin.identical btext[0..b.len] ""
   restart ()
-  key KEY_X
+  pressx ()
   click fielda
   settle ()
   say "x, then a click on A"
@@ -132,14 +130,14 @@ fn fields = {
   click fielda
   settle ()
   pointer fieldb scene.PointerDown
-  key KEY_X
+  pressx ()
   pointer fieldb scene.PointerUp
   settle ()
   say "A has the keys, then a press on B, x, its release"
   assert latin.identical atext[0..a.len] "" && latin.identical btext[0..b.len] "x"
   restart ()
   click fielda
-  key KEY_X
+  pressx ()
   pointer fieldb scene.PointerDown
   settle ()
   say "a click on A, x, a press on B held"
@@ -149,7 +147,7 @@ fn fields = {
   restart ()
   click fielda
   settle ()
-  for _ in 0..70 { key KEY_X }
+  for _ in 0..70 { pressx () }
   settle ()
   print "pressclicks: A has the keys, then 70 x: A has " a.len "\n"
   assert a.len == 70
@@ -255,7 +253,12 @@ fn click node u32 = {
 }
 
 fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
-fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown })
+
+fn pressx = {
+  var k = std.scene.Key { kind = std.scene.MsgKey, code = 45, value = std.scene.KeyDown, logical = 120, textsize = 1 }
+  k.text[0] = 120
+  std.ui.handle (encode k)
+}
 
 -- A description of the window, and what it sent worked out: the nodes of
 -- the button and the fields are the boxes as wide as each, and a row's

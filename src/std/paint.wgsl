@@ -48,9 +48,11 @@ fn inside(lo: vec2f, hi: vec2f, r: f32) -> f32 {
     let b = clamp(sqrt(max((r - lo.y) * (r + lo.y), 0.0)), lo.x, hi.x);
     return (hi.y - lo.y) * (a - lo.x) + under(a, b, r) - lo.y * (b - a);
 }
-fn cover(p: vec2f, half: vec2f, radii: vec4f) -> f32 {
-    let lo = max(p - vec2f(0.5), -half);
-    let hi = min(p + vec2f(0.5), half);
+// Edges relative to the pixel centre retain coverage at either end of a wide box.
+fn cover(edges: vec4f, radii: vec4f) -> f32 {
+    let half = (edges.zw - edges.xy) * 0.5;
+    let lo = max(vec2f(-0.5), edges.xy);
+    let hi = min(vec2f(0.5), edges.zw);
     if (hi.x <= lo.x || hi.y <= lo.y) {
         return 0.0;
     }
@@ -64,7 +66,7 @@ fn cover(p: vec2f, half: vec2f, radii: vec4f) -> f32 {
             continue;
         }
         let s = vec2f(select(-1.0, 1.0, i == 1u || i == 2u), select(-1.0, 1.0, i >= 2u));
-        let c = s * (half - vec2f(r));
+        let c = select(edges.xy, edges.zw, s > vec2f(0.0)) - s * r;
         let u = (lo - c) * s;
         let v = (hi - c) * s;
         let near = max(min(u, v), vec2f(0.0));
@@ -113,14 +115,15 @@ fn notch(a: f32, d: f32, r: f32, s: f32, k: f32) -> f32 {
     }
     return sum * k * 0.1410473959;
 }
-fn blurred(p: vec2f, half: vec2f, radii: vec4f, sigma: f32) -> f32 {
+fn blurred(edges: vec4f, radii: vec4f, sigma: f32) -> f32 {
+    let half = (edges.zw - edges.xy) * 0.5;
     let s = sqrt(sigma * sigma + 0.0833333333);
     let k = 0.7071067812 / s;
     let r = min(radii, vec4f(min(half.x, half.y)));
-    let left = half.x + p.x;
-    let right = half.x - p.x;
-    let top = half.y + p.y;
-    let bottom = half.y - p.y;
+    let left = -edges.x;
+    let right = edges.z;
+    let top = -edges.y;
+    let bottom = edges.w;
     var v = 0.25 * (erf(left * k) + erf(right * k)) * (erf(top * k) + erf(bottom * k));
     if (r.x > 0.0) {
         v -= notch(left, top, r.x, s, k) + notch(top, left, r.x, s, k);
@@ -178,14 +181,13 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
     var v = fill;
     if (kind == 3u) {
         let step = 1.0 / (scale * q.box.zw);
-        v = fill * coverage(0u, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
+        v = fill * coverage(q.kind.z, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
     } else if (kind == 0u && q.params.y > 0.0) {
-        let half = q.box.zw * 0.5 * scale;
-        v = fill * blurred(pos - (q.box.xy * scale + half), half, q.radii * scale, q.params.y * scale);
+        v = fill * blurred(q.box - pos.xyxy, q.radii * scale, q.params.y * scale);
     } else {
         var paint = fill;
         if (kind != 0u) {
-            let at = q.source.xy + (unit - q.box.xy) * q.source.zw;
+            let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
             let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);
             let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);
             var sum = vec4f(0.0);
@@ -206,13 +208,12 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
             paint = sum / (wx * wy);
             if (kind == 2u) { paint = fill * paint.a; }
         }
-        let half = q.box.zw * 0.5 * scale;
-        let p = pos - (q.box.xy * scale + half);
-        let cov = cover(p, half, q.radii * scale);
+        let edges = q.box - pos.xyxy;
+        let cov = cover(edges, q.radii * scale);
         let width = q.params.x * scale;
         var inner = cov;
         if (width > 0.0) {
-            inner = min(cov, cover(p, half - vec2f(width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
+            inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
         }
         let edge = premultiply(vec4f(unpack2x16float(q.colors.z), unpack2x16float(q.colors.w)));
         v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
@@ -220,8 +221,7 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
     var inside = q.kind.y;
     for (var j = 0u; j < 2u && inside != 0u; j++) {
         let c = screen.rounds[(inside & 255u) - 1u];
-        let half = (c.rect.zw - c.rect.xy) * 0.5 * scale;
-        v *= cover(pos - (c.rect.xy * scale + half), half, c.radii * scale);
+        v *= cover(c.rect * scale - pos.xyxy, c.radii * scale);
         inside = inside >> 8u;
     }
     v *= 1.0 - q.params.z;

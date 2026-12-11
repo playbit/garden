@@ -60,9 +60,12 @@ const INSIDE byte = 16
 -- A control token: its id and its text.
 type Control = rec id i32, text buffer CONTROL_LEN byte
 
--- A code point of the run of text being split: its value, where it starts
--- in run, and its flags.
-type Cp = rec c u32, off u32, f byte
+-- A code point and the offset of its successor in the normalized text.
+type Cp = rec c u32, next int, f byte
+
+-- BPE keeps a 24-byte symbol and up to two 40-byte heap pairs per byte of
+-- one word. At 256 KiB their backing is at most 26 MiB, plus stack mappings.
+const WORD_BYTES int = 262144
 
 -- A symbol of the word being merged: its token and its neighbors' places,
 -- -1 and the word's length past its ends. A symbol merged into the one
@@ -128,13 +131,12 @@ global ranges arr unicode.COUNT u32
 -- A merge's two texts as bytes, while load reads it.
 global halves arr MERGE_LEN byte
 
--- encode's work: the run of text's code points and its bytes as words are
+-- encode's work: the run's normalized UTF-8 bytes as words are
 -- cut from it; the control token found at each byte of the text, -1 for
 -- none and -2 inside one; and the symbols and pairs of the word being
 -- merged, the pairs a heap of npairs, by rank and then place.
-global cps buffer Cp
-
 global run buffer byte
+
 global marks buffer int
 global syms buffer Sym
 global pairs buffer Pair
@@ -199,10 +201,11 @@ fn load = {
 -- Appends the tokens of text to out. With special, control tokens written
 -- as text are those tokens; without, a control token's text is text like
 -- any other.
-fn encode text str, special bool, out ref buffer i32 = {
+fn encode text str, special bool, out ref buffer i32 -> bool = {
   if !special || !cut text then return split text out
   var p = 0
   while p < text.len {
+    if out.len >= ops.MAX_CTX then return false
     let k = marks[p]
     if k >= 0 then {
       push out controls[k].id
@@ -210,10 +213,11 @@ fn encode text str, special bool, out ref buffer i32 = {
     } else {
       var q = p + 1
       while q < text.len && marks[q] == -1 { q = q + 1 }
-      split text[p..q] out
+      if !split text[p..q] out then return false
       p = q
     }
   }
+  true
 }
 
 -- A token's bytes, a slice of the table that holds until the next load;
@@ -404,71 +408,84 @@ fn clear p int, len int -> bool = {
 -- it: its code points, each byte that starts no UTF-8 sequence U+FFFD, are
 -- cut into words as tok.c's run_tokens cuts them, and each word is made
 -- tokens.
-fn split text str, out ref buffer i32 = {
-  trim cps
+fn split text str, out ref buffer i32 -> bool = {
   trim run
   var i = 0
   while i < text.len {
     let c, next = utf8 text i
-    push cps Cp { c = c, off = u32 run.len, f = flags c }
     put c
     i = next
   }
-  let n = cps.len
-  push cps Cp { c = 0xffffffff, off = u32 run.len, f = 0 }
+  let bytes = run[0..run.len]
   var pos = 0
-  while pos < n {
-    let start = pos
-    pos = wordend pos n
-    word run[int cps[start].off..int cps[pos].off] out
+  while pos < bytes.len {
+    let end = wordend bytes pos
+    if out.len >= ops.MAX_CTX || end - pos > WORD_BYTES then return false
+    word bytes[pos..end] out
+    pos = end
   }
+  true
 }
 
--- Where the word that starts at code point start of the n of cps ends:
--- the pre-tokenizer's regex an alternative at a time, in its order: a
--- contraction, letters after an optional other code point, a number,
--- other code points after an optional space and before newlines, then
--- white space to its last newline, to before its last code point when
--- something follows, or whole. A code point that none takes is a word of
--- its own.
-fn wordend start int, n int -> int = {
-  let c = cps[start].c
-  let f = cps[start].f
+-- At end of input the sentinel belongs to no Unicode class.
+fn point text str, i int -> Cp = {
+  if i == text.len then return Cp { c = 0xffffffff, next = i }
+  let c, next = utf8 text i
+  Cp { c, next, flags c }
+}
+
+-- Read the regex alternatives in order, keeping only their lookahead.
+-- Offsets are in the normalized UTF-8 text, so the word goes straight to BPE.
+fn wordend text str, start int -> int = {
+  let first = point text start
+  let second = point text first.next
   let letters = unicode.LETTER | unicode.MARK
-  let classed = unicode.SPACE | unicode.LETTER | unicode.MARK | unicode.NUMBER
-  if c == 39 && start + 1 < n then {
-    let c1 = lower cps[start + 1].c
-    let c2 = if start + 2 < n then lower cps[start + 2].c else 0
-    if c1 == 115 || c1 == 116 || c1 == 109 || c1 == 100 then return start + 2
-    if c1 == 114 && c2 == 101 || c1 == 118 && c2 == 101 || c1 == 108 && c2 == 108 then return start + 3
+  let classed = unicode.SPACE | letters | unicode.NUMBER
+  if first.c == 39 then {
+    let c1 = lower second.c
+    if c1 == 115 || c1 == 116 || c1 == 109 || c1 == 100 then return second.next
+    let third = point text second.next
+    let c2 = lower third.c
+    if c1 == 114 && c2 == 101 || c1 == 118 && c2 == 101 || c1 == 108 && c2 == 108 then return third.next
   }
-  var pos = start
-  if c != 13 && c != 10 && f & unicode.NUMBER == 0 && (f | cps[start + 1].f) & letters != 0 then {
-    pos = pos + 1
-    while cps[pos].f & letters != 0 { pos = pos + 1 }
-    return pos
-  }
-  if f & unicode.NUMBER != 0 then return start + 1
-  var g = if c == 32 then cps[start + 1].f else f
-  if g & classed == 0 && f & INSIDE != 0 then {
-    if c == 32 then pos = pos + 1
-    while g & classed == 0 && g & INSIDE != 0 {
-      pos = pos + 1
-      g = cps[pos].f
+  var pos = first.next
+  var current = second
+  if first.c != 13 && first.c != 10 && first.f & unicode.NUMBER == 0 && (first.f | second.f) & letters != 0 then {
+    while current.f & letters != 0 {
+      pos = current.next
+      current = point text pos
     }
-    while cps[pos].c == 13 || cps[pos].c == 10 { pos = pos + 1 }
     return pos
   }
-  var spaces = 0
-  var newline = 0
-  while cps[start + spaces].f & unicode.SPACE != 0 {
-    if cps[start + spaces].c == 13 || cps[start + spaces].c == 10 then newline = start + spaces + 1
-    spaces = spaces + 1
+  if first.f & unicode.NUMBER != 0 then return pos
+  if first.c != 32 then {
+    pos = start
+    current = first
   }
-  if newline > 0 then return newline
-  if spaces > 1 && start + spaces < n then return start + spaces - 1
-  if spaces > 0 then return start + spaces
-  start + 1
+  if current.f & classed == 0 && first.f & INSIDE != 0 then {
+    while current.f & classed == 0 && current.f & INSIDE != 0 {
+      pos = current.next
+      current = point text pos
+    }
+    while current.c == 13 || current.c == 10 {
+      pos = current.next
+      current = point text pos
+    }
+    return pos
+  }
+  pos = start
+  current = first
+  var previous = start
+  var newline = start
+  while current.f & unicode.SPACE != 0 {
+    previous = pos
+    pos = current.next
+    if current.c == 13 || current.c == 10 then newline = pos
+    current = point text pos
+  }
+  if newline > start then return newline
+  if previous > start && pos < text.len then return previous
+  if pos > start then pos else first.next
 }
 
 fn lower c u32 -> u32 = if c >= 65 && c <= 90 then c + 32 else c

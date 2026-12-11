@@ -1,0 +1,1 @@
+../../../tools/ui-assets/Unicode-LICENSE.txt

@@ -34,9 +34,10 @@ static void say(const struct cell* c, const char* what) {
 
 /* Save exactly what is flushed to stdout. Zero the unused bytes before
  * they can be read by the Instance inspector, including after slot reuse. */
-static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size) {
+static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size, bool diagnostic) {
     struct sys_log_chunk* chunk = &c->log[c->log_past++ % SYS_LOG_CHUNKS];
-    *chunk = (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size };
+    *chunk =
+        (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size, .diagnostic = diagnostic };
     memcpy(chunk->text, bytes, size);
 }
 
@@ -45,7 +46,7 @@ static void log_reason(struct cell* c, const char* reason) {
     uint32_t n = 0;
     while (n < sizeof c->log[0].text && reason[n] != 0)
         n++;
-    log_chunk(c, (const uint8_t*)reason, n);
+    log_chunk(c, (const uint8_t*)reason, n, true);
 }
 
 /* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
@@ -56,7 +57,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         c->line[c->line_len++] = bytes[i];
         if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
-            log_chunk(c, c->line, c->line_len);
+            log_chunk(c, c->line, c->line_len, false);
             int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
             c->line_len = 0;
             if (r < 0) {
@@ -70,7 +71,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
 /* What the cell printed of a line so far, before sv prints about it. */
 static void cell_out_flush(struct cell* c) {
     if (c->line_len != 0) {
-        log_chunk(c, c->line, c->line_len);
+        log_chunk(c, c->line, c->line_len, false);
         (void)write_all(SV_STDOUT, c->line, c->line_len);
         c->line_len = 0;
     }
@@ -1528,6 +1529,32 @@ static int64_t op_display_present(struct cell* c, const struct sys_slot* s) {
     return (int64_t)display_present((uint32_t)s->b);
 }
 
+/* The sole Input reader can describe the focus, without injecting input.
+ * Check IEEE 754 bits in integer registers. Both signs of zero are valid. */
+static int64_t op_input_caret(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0)
+        return SYS_E_INVALID;
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INPUT);
+    if (k == NULL)
+        return SYS_E_INVALID;
+    if ((k->rights & SYS_RIGHT_READ) == 0 || c != sv_input_holder)
+        return SYS_E_RIGHTS;
+    struct sys_input_caret report;
+    if (!cell_in_ram(c, s->b, sizeof report))
+        return SYS_E_BOUNDS;
+    memcpy(&report, cell_ram_at(c, s->b), sizeof report);
+    if (report.field > 3 || (report.field != 0 && report.generation == 0))
+        return SYS_E_INVALID;
+    uint32_t coordinates[4];
+    memcpy(coordinates, &report.x, sizeof coordinates);
+    for (uint32_t i = 0; i < 4; i++) {
+        if (coordinates[i] > 0x3f800000u && coordinates[i] != 0x80000000u)
+            return SYS_E_INVALID;
+    }
+    input_caret(&report);
+    return 0;
+}
+
 /* INPUT_WRITE (docs/m6.md 4): c records at b, each checked whole before
  * any is taken, so that a bad one refuses them all; then each in order,
  * stamped with the clock, a move setting the pointer and the rest taking
@@ -1546,12 +1573,14 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->b, s->c * sizeof(struct sys_input))) {
         return SYS_E_BOUNDS;
     }
-    struct sys_input           records[SYS_INPUT_WRITE_MAX];
+    static struct sys_input    records[SYS_INPUT_WRITE_MAX]; /* the sv lock serializes writes */
     const struct display_mode* mode = display_mode();
     memcpy(records, cell_ram_at(c, s->b), s->c * sizeof records[0]); /* a copy: untrusted */
     for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
         const struct sys_input* r = &records[i];
-        if (r->paste_ticket != 0 || r->time_ns != 0) {
+        if (r->paste_ticket != 0 || r->time_ns != 0
+            || (r->kind == SYS_INPUT_COMPOSITION ? !input_mark_valid(r) : !input_key_valid(r)))
+        {
             return SYS_E_INVALID;
         }
         switch (r->kind) {
@@ -1574,6 +1603,7 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
                     return SYS_E_INVALID;
                 }
                 break;
+            case SYS_INPUT_COMPOSITION: break;
             case SYS_INPUT_KEY:
                 if (r->code == 0 || r->code > 0x2ff || r->value < 0 || r->value > 2) {
                     return SYS_E_INVALID;
@@ -2476,6 +2506,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);
         case SYS_OP_INSTANCE_HALT:    return op_instance_halt(c, s);
+        case SYS_OP_INPUT_CARET:      return op_input_caret(c, s);
         case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
         case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
         case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);
@@ -3022,6 +3053,7 @@ int cell_ram_writable(const struct cell* c, uint64_t ipa, uint64_t len) {
  * reported address. The other cells continue. */
 static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why);
     say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
     print_hex(SV_STDERR, e->addr);
     print_str(SV_STDERR, ": ");
@@ -3242,7 +3274,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
             say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
             print_hex(SV_STDERR, e->addr);
             print_str(SV_STDERR, ": ");
-            space_access_say(c, e->addr, r);
+            log_reason(c, space_access_say(c, e->addr, r));
             cell_finish(c, SYS_EXIT_FAULTED, 1);
             return;
         case SPACE_ACCESS_DEAD: break;
@@ -3317,7 +3349,11 @@ static void cell_run(struct cell* c) {
             /* A kick can precede the doorbell even after the cell has
              * advanced head. Only a doorbell authorizes a new drain. */
             break;
-        case VM_EXIT_FAILED: cell_finish(c, SYS_EXIT_FAULTED, 1); break;
+        case VM_EXIT_FAILED:
+            cell_out_flush(c);
+            log_reason(c, "Cell task ended unexpectedly");
+            cell_finish(c, SYS_EXIT_FAULTED, 1);
+            break;
     }
 }
 

@@ -171,7 +171,8 @@ fn screen = {
         11 => effects ()
         12 => images ()
         13 => backdrops ()
-        _ => lives ()
+        14 => lives ()
+        _ => wrapping ()
       }
     }
   }
@@ -311,6 +312,10 @@ fn tool icon std.ui.icons.Icon, held bool = {
 -- sleeps.
 fn motion = {
   use std.ui std.scene
+  if pixelgrid then {
+    devicepixels ()
+    return
+  }
   heading "Curves"
   let p = ui.press 200 { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 } {
     ui.text "Move" CARD
@@ -342,6 +347,41 @@ fn motion = {
   }
   heading "Size, corners and color"
   ui.rect { w = (if moved then 240 else 64), h = 64, color = (if moved then RED else BLUE), radius = (if moved then 32 else 6), curve = scene.Spring, duration = 500, bounce = 0.25 }
+  if button 207 "Device pixels" then {
+    pixelgrid = true
+    ui.again ()
+  }
+}
+
+global pixelgrid bool
+
+-- A long line crosses packet boundaries. The neighbouring rectangles
+-- start on odd units, so at fractional scale their shared edges move
+-- to the same device pixel as the group scrolls.
+fn devicepixels = {
+  use std.ui
+  if button 208 "Back to curves" then {
+    pixelgrid = false
+    ui.again ()
+  }
+  heading "Text and edges on device pixels"
+  ui.box { w = 480, h = 99, scroll = true, color = BUBBLE, padx = 5, pady = 3, gap = 5 } {
+    ui.text "Scroll this row" INK
+    for j in 0..6 {
+      ui.key j
+      ui.box { gap = 3 } {
+        let line = "One line across several packets, with the same glyph spacing."
+        if j % 2 == 0 then ui.text line INK else ui.canvas 209 450 16 0 {
+          let _ = ui.draw.text 0 0 line INK
+        }
+        ui.box { row = true } {
+          ui.rect { w = 31, h = 7, color = RED }
+          ui.rect { w = 47, h = 7, color = BLUE }
+          ui.rect { w = 19, h = 7, color = RED }
+        }
+      }
+    }
+  }
 }
 
 -- A black pill with said on it, keyed k: true when clicked.
@@ -390,7 +430,13 @@ fn sizes = {
   ui.box { row = true, w = 600, h = 40, pad = 4, along = ui.End, color = BUBBLE, radius = 6 } {
     share { w = ui.FILL, h = ui.FILL, maxw = 320, color = INK } "320"
   }
-  heading "As wide as the text, up to 200"
+  ui.box { row = true, gap = 12, across = ui.Center } {
+    heading "As wide as the text, up to 200"
+    if button 704 "Line breaks" then {
+      page = PAGES
+      ui.again ()
+    }
+  }
   ui.box { row = true, w = 600, gap = 12 } {
     bubble "Short"
     bubble "A little longer"
@@ -1349,5 +1395,33 @@ fn fields = {
       ui.again ()
     }
   }
+  if note.len == notetext.len then ui.text "64 KiB limit reached" GREY
   if sent.len > 0 then bubble sent
+}
+
+global selectionfield std.ui.Field
+global selectiontext arr 128 byte
+
+-- Sizes opens this page of the same text wrapping as its available
+-- width changes. Addresses, punctuation and glued text exercise the
+-- default opportunities and prohibitions of Unicode line breaking.
+fn wrapping = {
+  use std.ui
+  heading "Line breaks"
+  for i in 0..3 {
+    let width = match i {
+      0 => 180
+      1 => 288
+      _ => 420
+    }
+    ui.box { row = true, gap = 12 } {
+      ui.box { w = 44 } { ui.text (number width) GREY }
+      ui.box { w = width, pad = 8, gap = 8, color = BUBBLE, radius = 6 } {
+        ui.selectable "Follow the well-marked path—east of the gate." INK
+        ui.para "garden/projects/text/layout/rows" INK
+        ui.para "Total ($12,345.67) for 24 seats. Family 👨‍👩‍👧." INK
+      }
+    }
+  }
+  let _ = ui.hinted 705 (ref selectionfield) selectiontext { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "Type after selecting" GREY
 }

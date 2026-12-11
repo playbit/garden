@@ -6,7 +6,7 @@
 -- run: scene: a frame has no room for a group's rounded clip: drawn without
 -- run: scene: a frame has no room for a group's picture: drawn without
 -- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip
--- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, whose picture for two other boxes was no wider for a box under the group at none, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
+-- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, whose picture for two other boxes was no wider for a box under the group at none, one at one and a half pixels a unit was 60 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, a picture whose group is itself inside two clips in it losing those two's corners, one that draws nothing had no picture and kept its own corners and those two's for the pointer, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames, and the box of one that clips was picked in none of the <n> its width was under zero in
@@ -81,12 +81,10 @@ fn eight k int, first int = {
   }
 }
 
--- A picture's pixels are its bounds' in units times the scale, each
--- product rounded to a binary32: two boxes one binary32 step wide, one
--- over the other under a group at a half, are a picture a pixel wide
--- at two pixels a unit, and at one and a half and at three, where both
--- edges round to one whole number, none: a picture no pixel wide is
--- a texture the device refuses. A group at opacity 0 shows nothing and
+-- Two very narrow boxes overlap under a group at a half. Their
+-- display edges round to different pixels at 2x and to the same pixel
+-- at 1.5x and 3x. Only the 2x group needs a picture one pixel wide.
+-- A group at opacity 0 shows nothing and
 -- has no picture either, nor has a group under it, whatever its own
 -- opacity, two groups down too, nor one over it for what is under the
 -- group at 0, which a picture that group has for other things is no
@@ -98,8 +96,8 @@ fn eight k int, first int = {
 fn slivers = {
   use std.scene
   assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
-  assert putin 1 { id = 2, parent = 1, kind = scene.Box, x = 3.3333333, y = 4, w = 0.00000024, h = 10, color = WHITE }
-  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 3.3333333, y = 6, w = 0.00000024, h = 10, color = WHITE }
+  assert putin 1 { id = 2, parent = 1, kind = scene.Box, x = 3.2499998, y = 4, w = 0.00000048, h = 10, color = WHITE }
+  assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 3.2499998, y = 6, w = 0.00000048, h = 10, color = WHITE }
   placedat 1 40 2
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].pw == 1
   placedat 1 41 1.5
@@ -151,7 +149,7 @@ fn slivers = {
   assert putin 1 { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
   assert putin 1 { id = 1, kind = scene.Group, x = 3.3, flags = scene.NODE_OPACITY, color = HALF }
   placedat 1 45 1.5
-  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].px == 4 && frame.scopes[0].pw == 61 && frame.scopes[0].py == 0 && frame.scopes[0].ph == 45
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].px == 5 && frame.scopes[0].pw == 60 && frame.scopes[0].py == 0 && frame.scopes[0].ph == 45
   assert putin 1 { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   assert putin 1 { id = 4, parent = 1, kind = scene.Surface, order = 2, x = 5, y = 5, w = 40, h = 40 }
   assert putin 1 { id = 5, parent = 4, kind = scene.Box, w = 40, h = 40, color = WHITE }
@@ -159,7 +157,7 @@ fn slivers = {
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].end <= frame.above && frame.rows.len > frame.above
   for j in frame.above..frame.rows.len { assert frame.rows[j].fade == 0 }
   assert frame.rows[frame.rows.len - 1].tree.node.id == 5
-  print "scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, whose picture for two other boxes was no wider for a box under the group at none, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade\n"
+  print "scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, whose picture for two other boxes was no wider for a box under the group at none, one at one and a half pixels a unit was 60 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade\n"
 }
 
 -- What the store does where nothing needs to be drawn to say it, in
@@ -296,11 +294,11 @@ fn edges = {
   placed 4 12
   assert putin 4 { id = 2, parent = 1, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
   placed 4 13
-  assert frame.rows[1].x == 80 && frame.rows[1].y == 80
+  assert frame.rows[1].tree.x == 80 && frame.rows[1].tree.y == 80
   assert putin 4 { id = 2, parent = 1, kind = scene.Box, x = 40, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
   placed 4 14
   placed 4 44
-  assert frame.rows[1].x > 84 && frame.rows[1].x < 86
+  assert frame.rows[1].tree.x > 84 && frame.rows[1].tree.x < 86
   cleared ()
   print "scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box " left " millionths, and a node a put gave another parent was there at once\n"
   unclipped ()

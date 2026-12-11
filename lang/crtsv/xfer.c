@@ -194,7 +194,10 @@ G_RT int64_t g_events_open(uint32_t tag, int64_t stash) {
     if (stash != 0) {
         ch->cap = stash;
         ch->room = (uint32_t)(stash * g_entry(ch->elem));
-        ch->off = g_arena_take(ch->room);
+        if (ch->room != G_INPUT_STASH_BYTES) {
+            G_FAIL("input: unexpected event stash size\n");
+        }
+        ch->off = G_CHANNEL_BYTES_MAX; /* reserved beyond the general channel arena */
     }
     return i;
 }

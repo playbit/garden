@@ -15,7 +15,7 @@
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
 #   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
 #                            root file system (macOS only, see below)
-#   _build/loader.cpio       sv as /init alone: the root file system of a
+#   _build/loader.cpio       sv and the source preparation programs for a
 #                            Garden.app that runs by itself
 #   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
@@ -611,7 +611,7 @@ SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads sv/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c lib/sha256.c
+SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c sv/keymap.c lib/sha256.c
 SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
     sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
@@ -785,7 +785,7 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
-test-host: $(B)/paste-shortcut.ok
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
@@ -819,7 +819,7 @@ test-mirror-root-macos: $(B)/test-mirror-root
 CLI_ASSET_HEADERS := cell/assets.h cell/sys.h
 CLI_ASSET_FLAGS := -import-objc-header cell/assets.h -Xcc -I.
 
-$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) tests/macos/mirror-root.swift $(CLI_ASSET_HEADERS)
+$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) host/macos/profileboot.swift tests/macos/mirror-root.swift $(CLI_ASSET_HEADERS)
 	@mkdir -p $(B)
 	@swiftc -D GARDEN_MIRROR_TEST -warnings-as-errors $(CLI_ASSET_FLAGS) $(filter %.swift,$^) -o $@
 
@@ -827,6 +827,12 @@ $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swi
 	@mkdir -p $(B)
 	@swiftc -warnings-as-errors $^ -o $(B)/paste-shortcut
 	@$(B)/paste-shortcut
+	@touch $@
+
+$(B)/composition.ok: host/macos/composition.swift tests/macos/marked-input.swift
+	@mkdir -p $(B)
+	@swiftc -warnings-as-errors $^ -o $(B)/test-composition
+	@$(B)/test-composition
 	@touch $@
 
 # linux/build.sh makes the two prebuilts. Cache the verified archive by
@@ -874,11 +880,11 @@ $(B)/initramfs.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-laun
 	} > $(B)/initramfs.list
 	@_build/linux/gen_init_cpio $(B)/initramfs.list > $@
 
-# The loader: the initramfs of a Garden.app that runs by itself, which
-# host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
-# and nothing to run: with no image on the line sv boots the root the
-# disk's boot space holds, whose sv it executes when that is not itself.
-$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
+# The packaged loader can prepare a source root on the profile disk even
+# after all three slots have been replaced. Use the normal init path so
+# preparation and the selected root open the same executable cache.
+LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
+$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -888,6 +894,8 @@ $(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launche
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /init $(B)/sv 0755 0 0"; \
+	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
+	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
 	} > $(B)/loader.list
 	@_build/linux/gen_init_cpio $(B)/loader.list > $@
 
@@ -965,11 +973,11 @@ $(B)/ClipboardTest.app.ok: $(B)/Garden.app.ok tests/macos/clipboard-window.swift
 	@touch $@
 
 # garden (docs/m6.md 7), host/macos/cli/: it needs no entitlement.
-$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) $(CLI_ASSET_HEADERS) Makefile
+$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) host/macos/profileboot.swift $(CLI_ASSET_HEADERS) Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN)
-	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) host/macos/cli/*.swift -o $@
+	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) $(filter %.swift,$^) -o $@
 
 # Garden.app builds programs with its own optimized compiler (docs/vzrun.md 9).
 # host/macos/package.sh checks its output against the repository build.

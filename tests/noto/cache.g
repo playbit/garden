@@ -62,7 +62,7 @@ fn pressure g ref std.wgpu.Gpu, f ref std.paint.emoji.Font, bytes str, fonts ref
 fn draw g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, row ref std.scene.store.Placed = {
   use std.paint
   let n = ref row.tree.node
-  paint.emoji.draw g fonts row.resource n.resource (paint.clipto row.clip row.x row.y n.w n.h) row.x row.y n.em (std.scene.store.clampalpha n.color) row.tree.text[0..int n.textsize] 0 sys.desktop.gpu.targets[1].view
+  paint.emoji.draw g fonts row.resource n.resource (paint.clipto row.clip row.tree.x row.tree.y n.w n.h) (float row.tree.x) (float row.tree.y) n.em (std.scene.store.clampalpha n.color) row.tree.text[0..int n.textsize] 0 sys.desktop.gpu.targets[1].view
 }
 
 -- Read back a reference tile in linear Display P3.
@@ -71,7 +71,7 @@ fn reference g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 by
   let fractional = gid == 37 || gid >= 43 && gid <= 53
   let offset = if scrolled then 16000000 else 0
   let node = scene.Node { kind = scene.GlyphRun, resource = name, w = f32 (50 + offset), h = f32 (48 + offset), em = (if fractional then 20 else 32), color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 name, clip = std.paint.Clip { 0,0,50,48,0 }, x = f32 (-offset), y = f32 (-offset) }
+  var row = store.Placed { tree = store.TreeNode { node = node, x = f32 (-offset), y = f32 (-offset) }, resource = store.resourceof 0 name, clip = std.paint.Clip { 0,0,50,48,0 } }
   let fraction = if fractional then 8 else 0
   store row.tree.text 0 scene.Placement { id = gid, x = i32 ((6+offset)*64+fraction), y = i32 ((34+offset)*64+fraction) }
   std.paint.begin g std.paint.Screen { 96,64,1 } norounds[0..0]
@@ -168,7 +168,7 @@ fn main = std.wgpu.runsurface { g _ =>
       let accepted = store.put 0 node packet 0 scene.NoReason
       if accepted != scene.NoReason then print "glyph run refused " (u32 accepted) "\n"
       assert accepted == scene.NoReason
-      var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 hash, x = f32 (j*48), clip = std.paint.Clip { 0,0,96,64,0 } }
+      var row = store.Placed { tree = store.TreeNode { node = node, x = f32 (j*48) }, resource = store.resourceof 0 hash, clip = std.paint.Clip { 0,0,96,64,0 } }
       store row.tree.text 0 scene.Placement { id = 37, x = 0, y = 48*64 }
       if pass == 0 then {
         store row.tree.text 0 scene.Placement { id = 37, x = -200*64, y = 48*64 }

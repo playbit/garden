@@ -52,6 +52,7 @@ static const struct builtin builtins[] = {
     { "std.display.frames",
       "-> rchan T",
       SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
+    { "std.input.caret", "cap Input, u32, u32, f32, f32, f32, f32 -> bool", SB_NONE },
     { "std.input.events",
       "-> rchan T",
       SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */

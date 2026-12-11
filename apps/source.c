@@ -602,22 +602,6 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     return 2;
 }
 
-/* Resolve S independently of the cache lookup by P. share_walk verifies every
- * object by its source hash, even when the editable name has since moved. */
-static int local_root(const uint8_t source[32], uint8_t program[32]) {
-    struct graph* g = &graph;
-    char          name[DEF_STR_MAX];
-    int           ok = graph_begin(g) && share_walk(g, source, &closure, name) == SHARE_OK;
-    if (ok) {
-        struct checker*   ck = g->ck;
-        const struct def* f = &ck->defs[ck->root];
-        ok = f->supervisor && f->boot == TY_INT;
-        if (ok)
-            memcpy(program, ck->program_hash[ck->root], 32);
-    }
-    return graph_end(g, ok ? 0 : 2);
-}
-
 static int source_build(struct graph* g, const struct source_request* q) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
@@ -870,17 +854,18 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     struct kv*     s = graph.s;
     struct kv_stat before;
     kv_stat(s, &before);
-    uint64_t fetching = peer.fetching;
-    uint32_t previous = peer.objects;
-    uint32_t bytes = peer.bytes;
-    int      ok = share_frame(&peer, frame, size);
+    uint64_t                fetching = peer.fetching;
+    uint32_t                previous = peer.objects;
+    uint32_t                bytes = peer.bytes;
+    enum share_frame_result result = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
         peer.fetching = 0;
         peer.objects = previous;
         peer.bytes = bytes;
-        ok = 0;
+        result = SHARE_INVALID;
     }
-    if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
+    int ok = result != SHARE_INVALID;
+    if (result == SHARE_RECEIVED)
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
     if (fetching && (!peer.fetching || previous != peer.objects || bytes != peer.bytes))
         status_changed();
@@ -951,9 +936,9 @@ static void ap_feed(const uint8_t* bytes, uint32_t size) {
             if (message[0] == AP_READY) {
                 uint8_t root[32];
                 memcpy(root, peer.root, sizeof root);
-                started = cell_ticks();
-                elapsed = 0;
-                if (share_fetch(&peer, started, root))
+                /* A reconnect begins a fresh wire conversation within the
+                 * same Add. Keep the time of its last accepted progress. */
+                if (share_fetch(&peer, cell_ticks(), root))
                     return;
             }
             ap_pending = 0;
@@ -1058,7 +1043,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_FIND] = F_WHERE | F_NAME,
     [SOURCE_CHECK] = F_WHERE,
     [SOURCE_BUILD] = F_WHERE | F_NAME,
-    [SOURCE_HASH] = F_WHERE | F_NAME,
+    [SOURCE_HASH] = F_WHERE | F_NAME0,
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
     [SOURCE_EXPORT] = F_WHERE,
@@ -1104,12 +1089,23 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
+    if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
+        || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
+    {
+        flags |= SOURCE_IF_SESSION;
+    }
+    if (q->flags & SOURCE_IF_SESSION) {
+        if (q->flags & SOURCE_IF_ROOT)
+            return 0;
+        u |= F_SESSION | F_WHERE;
+    }
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
-    int has_session =
-        (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
+    int has_session = (u & F_SESSION) != 0 || (q->kind == SOURCE_SESSIONS && q->session[0])
+                   || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base)
+        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION)) != 0)
+               == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -1125,6 +1121,43 @@ static int request_fields(const struct source_request* q) {
 }
 
 #include "apps/source_assets.h"
+
+/* Resolve S independently of the cache lookup by P. share_walk verifies every
+ * object by its source hash, even when the editable name has since moved. */
+static int local_root(const uint8_t source[32], uint8_t program[32]) {
+    struct graph*     g = &graph;
+    char              name[DEF_STR_MAX];
+    enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
+    if (result != SHARE_OK)
+        return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
+    struct checker*   ck = g->ck;
+    const struct def* f = &ck->defs[ck->root];
+    if (!f->supervisor || f->boot != TY_INT)
+        return graph_end(g, INIT_E_BUILD);
+    memcpy(program, ck->program_hash[ck->root], 32);
+    int pending = share_pending_root(g, source);
+    graph_end(g, 0);
+    if (!pending)
+        return 0;
+    if ((peer.fetching || ap_pending) && !memcmp(peer.root, source, sizeof peer.root))
+        return SYS_E_BUSY; /* Add owns the install, including across an AP reconnect. */
+
+    /* The last PACK can be durable even if END never arrived. Finish the
+     * same verified local install as Add before allowing this cache to build. */
+    struct kv_stat before;
+    kv_stat(g->s, &before);
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    result = share_pin(g, source, SHARE_INSTALLED, &closure);
+    install_deadline = 0;
+    if (result == SHARE_MISSING)
+        return INIT_E_NOSOURCE;
+    if (result != SHARE_OK || store_settle(&before) != 0)
+        return INIT_E_SOURCEPIN;
+    if (!memcmp(peer.root, source, sizeof peer.root))
+        fetch_failed = 0;
+    status_changed();
+    return 0;
+}
 
 /* IMPORT's loader: the files of the text (struct source_file each, then
  * the path, the bytes and zeros to 8) made a unit's, each namespace by
@@ -1368,7 +1401,9 @@ static int shared_source(const struct source_request* q) {
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
         enum share_result result = share_walk(g, root, &closure, name);
-        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(&closure.assets)))
+        if (result == SHARE_OK && closure.assets.count)
+            result = verify_local_assets(&closure.assets, 0);
+        if (result == SHARE_OK)
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
@@ -1471,6 +1506,39 @@ static int64_t run(const struct source_request* q) {
         out_put(&sink_err, "source: a text, and no transfer object from the gateway\n");
         return SYS_E_INVALID;
     }
+    /* The source cell serves one request at a time. No session edit can
+     * interleave between this comparison and the operation below. */
+    if ((q->flags & SOURCE_IF_SESSION) || (q->kind == SOURCE_SESSIONS && q->session[0])) {
+        struct session s;
+        int            named = graph_session_snapshot(g, q->session, &s);
+        if (named < 0)
+            return 2;
+        if (!named) {
+            out_printf(g->err, "No source session is named %s.\n", q->session);
+            return SOURCE_CHANGED;
+        }
+        if (q->kind == SOURCE_SESSIONS) {
+            char base[65], root[65], other[65];
+            graph_hex(s.base, base);
+            graph_hex(s.root, root);
+            graph_hex(s.other, other);
+            out_printf(g->out, "%s %s %s %s\n", s.ref, base, root, other);
+            return 0;
+        }
+        uint8_t revision[64], digest[32];
+        memcpy(revision, s.base, 32);
+        memcpy(revision + 32, s.root, 32);
+        sha256(revision, sizeof revision, digest);
+        if (strcmp(s.ref, q->where) || memcmp(digest, q->base, sizeof digest)
+            || !zero(s.other, sizeof s.other))
+        {
+            out_put(
+                g->err,
+                "The source session no longer matches the expected ref, base and draft tree.\n");
+            return SOURCE_CHANGED;
+        }
+    }
+    const char* read_at = q->flags & SOURCE_IF_SESSION ? q->session : q->where;
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
@@ -1500,11 +1568,11 @@ static int64_t run(const struct source_request* q) {
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
-        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_SHOW:      return graph_show(g, read_at, q->name, q->columns);
+        case SOURCE_LIST:      return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
         case SOURCE_BUILD:     return source_build(g, q);
-        case SOURCE_CHECK:     return graph_check(g, q->where);
+        case SOURCE_CHECK:     return graph_check(g, read_at);
         case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
         case SOURCE_LOG:       return graph_log(g, q->where);
         case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
@@ -1522,7 +1590,7 @@ static int64_t run(const struct source_request* q) {
         }
         case SOURCE_ADD:
         case SOURCE_PREVIEW: {
-            install_deadline = build_now() + 90 * UINT64_C(1000000000);
+            install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
             int status = shared_source(q);
             install_deadline = 0;
             return status;
@@ -1720,12 +1788,11 @@ void cell_main(const struct sys_boot_info* boot) {
                 int64_t reply = (int64_t)e->caps[0];
                 cell_event_done();
                 uint8_t program[32];
-                int64_t error = INIT_E_BUILD;
                 private_build = 1;
                 diagnostic_size = 0;
-                int status = local_root(source, program);
+                int64_t status = local_root(source, program);
                 private_build = 0;
-                int64_t sent = status ? cell_msg_send(reply, &error, sizeof error, NULL, 0, 0)
+                int64_t sent = status ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
                                       : cell_msg_send(reply, program, sizeof program, NULL, 0, 0);
                 if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                     fail("local source root reply");

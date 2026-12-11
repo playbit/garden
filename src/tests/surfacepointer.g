@@ -139,7 +139,7 @@ fn main = {
           let k = try decode scene.Key m
           if k.value == scene.KeyDown then heard KEYDOWN (int k.node) (int k.code)
           if k.value == scene.KeyUp then heard KEYUP (int k.node) (int k.code)
-          if k.value == scene.KeyDown && k.code == 48 then opens = true
+          if k.value == scene.KeyDown && k.logical == 98 then opens = true
         }
       }
     }

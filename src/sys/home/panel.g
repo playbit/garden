@@ -2,15 +2,11 @@
 -- chrome: the current thread's conversation, and the composer, with the
 -- chip of what is selected above the field.
 
-global weight int = std.ui.latin.MEDIUM
-global coord int
-
 -- The panel, w wide: what is in it is laid out for any w of 280 or more.
 -- Its parts are keyed, since the refusal's line comes and goes before
 -- the composer, whose field keeps the keys.
 fn view w int = {
   use std.ui
-  coord = std.text.variation.coord weight
   data.wantthreads ()
   ui.box { w = w, h = ui.FILL, color = look.CHROME } {
     ui.key 2
@@ -51,8 +47,7 @@ fn conversation room int = {
   ui.box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
     var answered = -1
     for m in 0..data.messages.len {
-      let who = data.messages[m].who
-      if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
+      if data.messages[m].thread == t && data.answers m then answered = m
     }
     let working = data.activity[t].len > 0
     let over = data.concluded t
@@ -96,7 +91,11 @@ fn startnote t int -> int = {
 
 -- A message that waits, as the conversation says it: for the agent
 -- named, or for none.
-fn unanswered -> str = if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+fn unanswered -> str = {
+  if llm.on && !llm.loaded then return "Loading model..."
+  if llm.on && !llm.running current then return "Queued for the G model..."
+  if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+}
 
 -- The first note m once an agent answered or works: where the thread
 -- started and, when one is named, the agent that answers it.
@@ -133,28 +132,26 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
 -- and only as many whole messages as the element and scene budgets can show.
--- The history notice, activity and refusal take two elements each. The
--- composer needs up to 18 with its weight row, its selection chip and a
--- field of one row, and what its field takes beyond that is counted
--- from its text (draftcost). Keep
--- another 18 for the sign-in dialog, including its error and both buttons,
--- so opening it doesn't change which messages are shown.
+-- Reserve 42 elements and scene nodes for the history notice, activity,
+-- refusal, composer with its chip, and sign-in dialog with both actions.
+-- The dialog's secret field can draw a node for each visible dot. Keep
+-- the reserve even when the dialog is closed so opening it keeps the
+-- same history. Count the draft's additional rows separately (draftcost).
 -- What a message costs is its text's, shaped and wrapped as it is drawn
 -- (messagecost). The sharing dialog's installed list needs three elements
 -- per pin line.
 fn shownfrom t int, panelwidth int -> int = {
-  use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
-  let remaining = 6 + 18 + 18
-  var elements = ui.ELEMENTS - ui.count - remaining
-  var nodes = ui.NODES - chromenodes () - remaining
+  let remaining = 42
+  var elements = std.ui.ELEMENTS - std.ui.count - remaining
+  var nodes = std.ui.NODES - chromenodes () - remaining
   if !data.concluded t then {
     let c = draftcost (panelwidth - 24)
     elements = elements - c.elements
     nodes = nodes - c.nodes
   }
-  if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth (ui.latin.medium ())).nodes - (textcost data.agent panelwidth (ui.latin.medium ())).nodes
-  if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth (ui.latin.medium ())).nodes
+  if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth).nodes - (textcost data.agent panelwidth).nodes
+  if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth).nodes
   if sharing.phase == sharing.Entry then {
     var i = 0
     while i < sharing.pins.len {
@@ -220,10 +217,11 @@ fn elementpackets i int -> int = {
   let r = ref latin.lines[e.off].run
   if e.cut && latin.across r.advance > e.w then return packets r 0 r.glyphs.len + 1
   if e.cut || !e.wrap then return packets r 0 r.glyphs.len
+  let marks = latin.breakmap r.source
   var nodes = 0
   var row = 0
   while row < r.glyphs.len {
-    let end, next = latin.wrap r row e.w
+    let end, next = latin.wrap r marks row e.w
     nodes = nodes + packets r row end
     row = next
   }
@@ -252,104 +250,100 @@ fn packets r ref std.text.Run, start int, end int -> int = {
 -- and after them; and a packet for each run of one face on a row, the
 -- selection's box on each further row and the list's group. Every row
 -- is counted, though the list describes only those near its view. Kept
--- while the text, the room and the weight are the same, as the
+-- while the text and the room are the same, as the
 -- messages' costs are.
 global countedtext buffer DRAFT byte
 
-global countedcoord int
 global countedroom int
 global counted Cost
 
 fn draftcost room int -> Cost = {
   use std.ui.latin
   let s = drafttext[0..draft.len]
-  if countedcoord == coord && countedroom == room && latin.identical s countedtext then return counted
+  if countedroom == room && latin.identical s countedtext then return counted
   trim countedtext
   for b in s { push countedtext b }
-  countedcoord = coord
   countedroom = room
   var rows = 0
   var nodes = 0
   var start = 0
-  for i in 0..s.len + 1 {
-    if i == s.len || s[i] == 10 then {
-      var run = latin.shaperun s[start..i] coord
-      if run.glyphs.len == 0 then rows = rows + 1
-      var row = 0
-      while row < run.glyphs.len {
-        let end, next = latin.wrap (ref run) row room
-        nodes = nodes + packets (ref run) row end
-        rows = rows + 1
-        row = next
-      }
-      start = i + 1
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    var run = latin.shaperun s[start..end] (latin.medium ())
+    let marks = latin.breakmap run.source
+    if run.glyphs.len == 0 then rows = rows + 1
+    var row = 0
+    while row < run.glyphs.len {
+      let stop, after = latin.wrap (ref run) marks row room
+      nodes = nodes + packets (ref run) row stop
+      rows = rows + 1
+      row = after
     }
+    if end == s.len then break
+    start = next
   }
   counted = Cost { 2 * rows + 2, nodes + rows }
   counted
 }
 
--- What text costs drawn as paragraphs width wide at the weight coord: an
+-- What text costs drawn as Medium paragraphs width wide: an
 -- element a line, an empty one too, and a packet per run of one face on
 -- each row a line wraps to.
-fn textcost text str, width int, coord int -> Cost = {
+fn textcost text str, width int -> Cost = {
   var elements = 0
   var nodes = 0
   var start = 0
-  for i in 0..text.len + 1 {
-    if i == text.len || text[i] == 10 then {
-      elements = elements + 1
-      if i > start then {
-        var run = std.ui.latin.shaperun text[start..i] coord
-        var row = 0
-        while row < run.glyphs.len {
-          let end, next = std.ui.latin.wrap (ref run) row width
-          nodes = nodes + packets (ref run) row end
-          row = next
-        }
+  loop {
+    let end, next = std.text.linebreak.paragraph text start
+    elements = elements + 1
+    if end > start then {
+      use std.ui.latin
+      var run = latin.shaperun text[start..end] (latin.medium ())
+      let marks = latin.breakmap run.source
+      var row = 0
+      while row < run.glyphs.len {
+        let stop, after = latin.wrap (ref run) marks row width
+        nodes = nodes + packets (ref run) row stop
+        row = after
       }
-      start = i + 1
     }
+    if end == text.len then break
+    start = next
   }
   Cost { elements, nodes }
 }
 
 -- Text bodies are append-only. Replacing a message gives it a new offset.
--- Reuse its cost while its text, wrap width and Inter weight match.
+-- Reuse its cost while its text and wrap width match.
 type Cost = rec elements int, nodes int
 
-type MessageCost = rec
-  offset int,
-  width int,
-  coord int,
-  cost Cost
+type MessageCost = rec offset int, width int, cost Cost
 
 global costs arr data.MESSAGES_MAX MessageCost
 
 -- What message m costs in the conversation: a bubble its two boxes, its
--- fill and its text width wide at the panel's weight; a card at most nine
+-- fill and its text width wide in Medium; a card at most nine
 -- elements and eight nodes besides its text, width wide; a note its box
 -- and its text, room wide.
 fn messagecost m int, width int, room int -> Cost = {
   let saved = ref costs[m]
   let offset = data.messages[m].offset
-  if saved.offset == offset && saved.width == width && saved.coord == coord then return saved.cost
+  if saved.offset == offset && saved.width == width then return saved.cost
   let who = data.messages[m].who
   let text = data.text m
   var cost = Cost { }
   if who == data.Person || who == data.Agent then {
-    let c = textcost text width coord
+    let c = textcost text width
     cost = Cost { c.elements + 2, c.nodes + 1 }
   } else if who == data.Card then {
-    let c = textcost text width (std.ui.latin.medium ())
+    let c = textcost text width
     cost = Cost { c.elements + 9, c.nodes + 8 }
   } else {
-    let c = textcost text room (std.ui.latin.medium ())
+    let c = textcost text room
     cost = Cost { c.elements + 1, c.nodes }
   }
   saved.offset = offset
   saved.width = width
-  saved.coord = coord
   saved.cost = cost
   cost
 }
@@ -429,19 +423,9 @@ fn composer = {
   }
   ui.box { w = ui.FILL, padx = 16 } {
     ui.box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND } {
-      ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center } {
-        ui.text (look.num "Weight " weight) look.BLACK
-        if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
-          weight = weight - 100
-          ui.again ()
-        }
-        if look.darkbutton 2 "+" false && weight < std.text.variation.MAX then {
-          weight = weight + 100
-          ui.again ()
-        }
-      }
-      if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-      let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { what gesture text =>
+      let row = if selected == PageCell then cell.selectedrow () else -1
+      if !nochip && (selected == PageNode || row >= 0) then chip row
+      let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY (ui.latin.medium ()) { what gesture text =>
         if what == ui.edit.PASTE then clip.draftpaste gesture
         what != ui.edit.PASTE && clip.publish text
       }
@@ -453,11 +437,11 @@ fn composer = {
             data.addtext (ref about) "About "
             data.addtext (ref about) full
             data.addtext (ref about) ": "
-          } else if !nochip && selected == PageCell && data.cellindex selcell >= 0 then {
+          } else if !nochip && row >= 0 then {
             let cell = look.num "About cell " selcell
             data.addtext (ref about) cell
             data.addtext (ref about) ", "
-            data.addtext (ref about) data.cells[data.cellindex selcell].label
+            data.addtext (ref about) data.cells[row].label
             data.addtext (ref about) ": "
           }
           let q = data.say current drafttext[0..draft.len] about
@@ -478,7 +462,7 @@ fn composer = {
 -- What is selected, on dark grey: the node's icon and path, or the
 -- cell's label and machine, cut where it does not fit; the cross at the
 -- right end takes it off the composer.
-fn chip = {
+fn chip row int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
     var name = buffer 64 byte
@@ -487,13 +471,10 @@ fn chip = {
       ui.icon (look.kindicon data.entries[e].kind) true
       name = look.path (data.fullname e)
     } else {
-      let c = data.cellindex selcell
       ui.icon ui.icons.Circle true
-      if c >= 0 then {
-        data.add (ref name) data.cells[c].label
-        data.add (ref name) " on "
-        data.add (ref name) data.machines[data.cells[c].machine].name
-      }
+      data.add (ref name) data.cells[row].label
+      data.add (ref name) " on "
+      data.add (ref name) data.machines[data.cells[row].machine].name
     }
     ui.cut name look.ONCHROME ui.Start
     ui.press 1 { w = look.ICON, h = look.ICON } { p =>

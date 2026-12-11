@@ -50,7 +50,8 @@ global heard buffer 1024 byte = buffer 1024 byte
 global grabs int = 0
 
 global hide bool = false
-global hinting bool = false
+global hinting bool
+global centered bool = false
 global redescribe bool = false
 global nwide int = 200
 global many bool = false
@@ -79,16 +80,16 @@ const GREY u64 = 0x3C00380038003800
 const SHIFT u32 = std.scene.MOD_SHIFT
 const META u32 = std.scene.MOD_META
 const MS u64 = 1000000
-const KEY_A u32 = 30
-const KEY_B u32 = 48
-const KEY_C u32 = 46
-const KEY_D u32 = 32
-const KEY_E u32 = 18
-const KEY_F u32 = 33
-const KEY_V u32 = 47
-const KEY_X u32 = 45
-const KEY_Z u32 = 44
-const KEY_TAB u32 = 15
+const KEY_A u32 = 97
+const KEY_B u32 = 98
+const KEY_C u32 = 99
+const KEY_D u32 = 100
+const KEY_E u32 = 101
+const KEY_F u32 = 102
+const KEY_V u32 = 118
+const KEY_X u32 = 120
+const KEY_Z u32 = 122
+const KEY_TAB u32 = std.scene.KEY_NAMED + 15
 
 fn main = {
   var name = arr 32 byte
@@ -96,6 +97,7 @@ fn main = {
   std.scene.store.make 0
   coord = std.ui.latin.medium ()
   keys ()
+  compositions ()
   submitting ()
   clipboard ()
   nodes ()
@@ -105,6 +107,7 @@ fn main = {
   steps ()
   pointer ()
   costs ()
+  mounted ()
 }
 
 -- The window: the button, then the fields in the order Tab takes them.
@@ -118,14 +121,20 @@ fn view = {
   let k = ui.keys ()
   if k > 0 then {
     read = read + k
-    lastread = ui.keycodes[k - 1]
+    lastread = ui.keyevents[k - 1].logical
     if !leaves then ui.used k
   }
   let p = ui.press 9 { w = 50, h = 20, color = 9 } { _ => }
   if p.clicked then clicks = clicks + 1
   if !hide then {
     take 1
-    let sent = ui.latin.field 1 (ref a) atext { w = 150, h = 24, padx = 4, color = 11 } INK "hint" GREY coord { what gesture text =>
+    var style = ui.Box { w = 150, h = 24, padx = 4, color = 11 }
+    if centered then {
+      style.h = 64
+      style.across = ui.Center
+      style.along = ui.Center
+    }
+    let sent = ui.latin.field 1 (ref a) atext style INK "hint" GREY coord { what gesture text =>
       if what == ui.edit.PASTE then { let _ = ui.paste (ref a) atext board[0..board.len] }
       clipped what gesture text
     }
@@ -195,8 +204,10 @@ fn clipped what int, gesture u32, text str -> bool = {
 }
 
 -- A description of the window, each record taken by the scene.
-fn frame = {
-  std.ui.describe { view () }
+fn frame = present { view () }
+
+fn present body (fn) = {
+  std.ui.describe { body () }
   std.ui.changes { remove id node payload =>
     if remove then {
       if !std.scene.store.delete 0 id then panic "uifields: FAILED: the scene has no node to delete\n"
@@ -240,17 +251,22 @@ fn fresh = {
 -- A key as the compositor sends it, with its modifiers and gesture.
 fn key code u32, mods u32 = chord code mods 0
 
-fn chord code u32, mods u32, gesture u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown, modifiers = mods, gesture = gesture })
+fn chord logical u32, mods u32, gesture u32 = {
+  var letter = arr 1 byte
+  if mods == 0 && logical >= 32 && logical < 127 then {
+    letter[0] = byte logical
+    event 0 logical mods gesture letter[0..1]
+  } else event 0 logical mods gesture ""
+}
+
+fn event physical u32, logical u32, mods u32, gesture u32, text str = {
+  var k = std.scene.Key { kind = std.scene.MsgKey, code = physical, value = std.scene.KeyDown, modifiers = mods, gesture = gesture, logical = logical, textsize = u32 text.len }
+  for i in 0..text.len { k.text[i] = text[i] }
+  std.ui.handle (encode k)
+}
 
 -- The keys of s: its letters, digits and spaces.
-fn typed s str = {
-  for i in 0..s.len {
-    var code = u32 0
-    for q in 2..58 { if std.ui.character (u32 q) 0 == s[i] then code = u32 q }
-    assert code != 0
-    key code 0
-  }
-}
+fn typed s str = { for i in 0..s.len { event 0 (u32 s[i]) 0 0 s[i..i + 1] } }
 
 -- The left button down, moved while held, or up on a node, x units
 -- into it, at a time by the pointer's clock.
@@ -367,7 +383,7 @@ fn xof s str, i int -> int = {
 -- chord that is no field's is the program's only while no field has
 -- the keys.
 fn keys = {
-  use std.ui
+  use std.ui std.scene
   frame ()
   assert ui.focus == 0 && (boxof 11).id != 0 && (boxof 12).id != 0 && (boxof 13).id != 0 && (boxof 14).id != 0
   key KEY_X 0
@@ -454,6 +470,15 @@ fn keys = {
   key KEY_F META
   settle ()
   assert has 12 && read == 4 && b.len == 2
+  event 16 233 scene.MOD_ALT 0 "é"
+  settle ()
+  assert same btext b.len "xxé"
+  event 21 KEY_Z META 0 ""
+  settle ()
+  assert same btext b.len "xx"
+  event 13 61 (scene.MOD_CTRL | scene.MOD_ALT) 0 "123456789012345678901234567890é"
+  settle ()
+  assert same btext b.len "xx123456789012345678901234567890é"
   fresh ()
   print "uifields: no field had the keys until a press on one, a press on a button left them where they were, grab gave them and letgo took them, Escape let them go with the keys after it the program's, Tab and Shift-Tab went round the fields described, a field described no more let the keys go to the program, and a chord that is no field's went to no one while a field had them\n"
 }
@@ -687,7 +712,7 @@ fn rowsof f ref std.ui.Field, t view byte -> int, int = {
 -- and gave another version, is laid out anew though it is as long as
 -- the one before.
 fn grows = {
-  use std.ui
+  use std.ui std.scene
   frame ()
   assert (boxof 14).h == 40 && (boxof 14).w == 200
   let _ = ui.set (ref n) ntext "1\n2\n3"
@@ -703,6 +728,25 @@ fn grows = {
   frame ()
   let end = scrollof (clipof (boxof 14)).id
   assert end.scrolly == -24 && hears end.id 5 "6x" INK
+  let one, bar = boxes end.id 1 16
+  let report = ui.composition.caret ()
+  assert one == 1 && report.x == end.x + bar.x && report.y == end.y + end.scrolly + bar.y
+  let tx, rx = channel scene.Msg 4
+  var window = ui.Window { out = tx, inbox = rx }
+  ui.present (ref window)
+  let _ = try recv window.inbox
+  let initial = try decode scene.Up (try recv window.inbox)
+  assert initial.kind == scene.MsgCaret && initial.caret.y == report.y
+  ui.changed = false
+  ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = end.id, scrollx = 0, scrolly = end.scrolly + 1 })
+  let moved = select {
+    recv window.inbox msg => (try decode scene.Up msg).caret
+    default => scene.Caret { }
+  }
+  assert !ui.changed && moved.node == report.node && moved.generation == report.generation && moved.x == report.x && moved.y == report.y + 1
+  ui.inflight = false
+  trim ui.caretout
+  ui.toldcaret = None
   key ui.KEY_UP META
   frame ()
   assert (scrollof (clipof (boxof 14)).id).scrolly == 0
@@ -1084,4 +1128,187 @@ fn costs = {
   }
   fresh ()
   print "uifields: a letter typed into a line of 40 bytes and the window described after it took " (line / 1000) " us, and into a field of many lines that holds 1,000 bytes " (many / 1000) " us, where a description of the window after nothing changed takes " (idle / 1000) " us\n"
+}
+
+-- The first description of a populated field, before it has a scene node.
+-- The last paragraph starts below the list's overscan.
+-- The first narrow-glyph paragraph predicts too few rows for the
+-- four wide-glyph paragraphs. The first present must reach the bottom.
+fn mounted = {
+  use std.ui std.ui.edit
+  var text = arr 65536 byte
+  for i in 0..text.len {
+    text[i] = if i < 800 && i % 80 == 79 then 10 else if i % 8 == 7 then 32 else 97
+  }
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = text.len }
+  ui.winh = 800
+  present { let _ = ui.field 987 (ref f) text { w = 400, h = 80, color = 987 } INK }
+  let cache = edit.laid[edit.ed.slot]
+  assert cache.id == f.id && cache.pending > 0 && cache.measuredbytes > 0 && cache.measuredbytes <= 790
+  assert ui.nlists == 1 && ui.lists[0].last == 14
+  let group = scrollof (clipof (boxof 987)).id
+  let first = edit.rows[0]
+  assert hears group.id 0 text[int first.start..int first.end] INK
+  var growing = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  for i in 0..4500 { text[i] = if i % 900 == 899 then 10 else 97 }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, maxh = 480, color = 988 } INK }
+  let tall = scrollof (clipof (boxof 988)).id
+  let bottom = edit.rows[29]
+  assert tall.h == 480 && hears tall.id 29 text[int bottom.start..int bottom.end] INK
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 80, color = 988 } INK }
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 480, color = 988 } INK }
+  assert hears (scrollof (clipof (boxof 988)).id).id 29 text[int bottom.start..int bottom.end] INK
+  for i in 0..4604 { text[i] = if i < 1800 then 105 else if (i - 1800) % 701 == 0 then 10 else 87 }
+  var mixed = ui.Field { flags = ui.FIELD_MULTI, len = 4604 }
+  ui.winh = 1440
+  present { let _ = ui.field 990 (ref mixed) text { w = 240, maxh = 1440, color = 990 } INK }
+  let mixedbox = scrollof (clipof (boxof 990)).id
+  let mixedrow = edit.rows[89]
+  assert mixedbox.h == 1440 && !mixedrow.pending && hears mixedbox.id 89 text[int mixedrow.start..int mixedrow.end] INK
+  present {
+    let _ = ui.field 990 (ref mixed) text { w = 240, minh = 480, maxh = 80, color = 990 } INK
+  }
+  let minimum = scrollof (clipof (boxof 990)).id
+  let lowrow = edit.rows[29]
+  assert minimum.h == 480 && hears minimum.id 29 text[int lowrow.start..int lowrow.end] INK
+  var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
+  let hug = boxof 989
+  let one = edit.rows[0]
+  assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
+  print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
+}
+
+-- Exercise the same message and frame paths as a remote input method.
+fn compose action std.scene.MarkAction, text str, start u32, end u32, before u32 = {
+  let report = std.ui.composition.caret ()
+  var m = std.scene.Composition { kind = std.scene.MsgComposition, node = report.node, generation = report.generation, action = action, start = start, end = end, before = before, textsize = u32 text.len }
+  for i in 0..text.len { m.text[i] = text[i] }
+  std.ui.handle (encode m)
+  frame ()
+}
+
+fn compositions = {
+  use std.ui std.ui.composition std.scene
+  fresh ()
+  assert ui.set (ref a) atext "a👩‍🚀"
+  grabs = 1
+  frame ()
+  let report = composition.caret ()
+  assert report.node == (boxof 11).id && report.field == scene.TextInput
+  let clip = (clipof (boxof 11)).id
+  compose scene.Mark "e" 1 1 1
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "ae" INK
+  let under, bar = boxes clip (f32 (xof "ae" 2 - xof "ae" 1)) 1
+  assert under == 1 && int bar.x == 4 + xof "ae" 1
+  compose scene.Mark "ee" 0 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aee" INK && (selected clip).id != 0
+  compose scene.Mark "é" 2 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aé" INK
+  compose scene.Decide "é" 0 0 0
+  assert same atext a.len "aé"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "a👩‍🚀"
+  a.anchor = a.len
+  a.caret = a.len
+  compose scene.Mark "x" 1 1 1
+  key ui.KEY_ESC 0
+  frame ()
+  assert has 11 && same atext a.len "a👩‍🚀" && hears clip 0 "a👩‍🚀" INK
+  assert ui.set (ref a) atext "abcd"
+  a.caret = 1
+  a.anchor = 1
+  centered = true
+  frame ()
+  compose scene.Mark "XX" 2 2 0
+  let _, shownhead = boxes clip 1 16
+  let startx = int shownhead.x - xof "aXXbcd" 3
+  assert startx > 4
+  click (boxof 11).id (startx + xof "aXXbcd" 5) (3000 * MS)
+  settle ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3 && composition.owner == 0
+  centered = false
+  compose scene.Decide "Q\r\nW" 0 0 2
+  assert same atext a.len "aQWd"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3
+  compose scene.Mark "o" 1 1 1
+  compose scene.Mark "ö" 2 2 0
+  let beforewrite = composition.caret ()
+  assert ui.set (ref a) atext "new👩‍🚀"
+  frame ()
+  let afterwrite = composition.caret ()
+  assert same atext a.len "new👩‍🚀" && hears clip 0 "newö" INK && afterwrite.generation == beforewrite.generation
+  compose scene.Decide "ö" 0 0 0
+  assert same atext a.len "newö"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "new👩‍🚀"
+  compose scene.Mark "z" 1 1 0
+  assert ui.set (ref a) atext "second"
+  a.anchor = 1
+  a.caret = 4
+  frame ()
+  assert hears clip 0 "sznd" INK && same atext a.len "second"
+  compose scene.CancelMark "" 0 0 0
+  assert hears clip 0 "second" INK && same atext a.len "second"
+  assert ui.set (ref n) ntext "one\nTAIL"
+  n.caret = 3
+  n.anchor = 3
+  grabs = 4
+  frame ()
+  compose scene.Mark "X\nY" 3 3 1
+  assert same ntext n.len "one\nTAIL" && same composition.bytes composition.preview.len "onX\nY\nTAIL"
+  let multi = composition.caret ()
+  assert multi.field == scene.MultiInput && multi.y == 20
+  var bars = 0
+  for i in 0..ui.count { if ui.els[i].markw > 0 then bars = bars + 1 }
+  assert bars == 2 && composition.source 6 == 4
+  compose scene.CancelMark "" 0 0 0
+  assert same ntext n.len "one\nTAIL" && composition.owner == 0
+  assert ui.set (ref n) ntext "abc"
+  n.caret = 0
+  n.anchor = 0
+  frame ()
+  compose scene.Mark "\n\n\n\n\n\n\n\n\n\n" 10 10 0
+  let lastrow = composition.caret ()
+  let fieldbox = boxof 14
+  assert (scrollof (clipof fieldbox).id).scrolly < 0
+  var press = scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = fieldbox.id, button = scene.BUTTON_LEFT, x = lastrow.x + f32 (xof "abc" 3) + 1, y = lastrow.y + 4, time = 4000 * MS }
+  ui.handle (encode press)
+  press.what = scene.PointerUp
+  ui.handle (encode press)
+  settle ()
+  assert same ntext n.len "abc" && n.caret == 3 && n.anchor == 3 && composition.owner == 0
+  grabs = 3
+  frame ()
+  assert (composition.caret ()).field == scene.SecretInput
+  compose scene.Mark "never" 0 0 0
+  compose scene.Decide "never" 0 0 0
+  assert c.len == 0 && composition.owner == 0
+  centered = true
+  grabs = 1
+  assert ui.set (ref a) atext "abc"
+  frame ()
+  let one, centeredbar = boxes clip 1 16
+  let aligned = composition.caret ()
+  assert one == 1 && centeredbar.x > 4 + f32 (xof "abc" 3) && centeredbar.y == 24
+  assert aligned.x == centeredbar.x && aligned.y == centeredbar.y
+  compose scene.Mark "xy" 0 2 0
+  let selection = selected clip
+  let head = composition.caret ()
+  assert selection.id != 0 && head.x == selection.x + selection.w && head.y == selection.y
+  compose scene.CancelMark "" 0 0 0
+  assert ui.set (ref a) atext "WWWWWWWWWWWWWWWWWWWWWWWW"
+  frame ()
+  let visible, right = boxes clip 1 16
+  let scrolled = composition.caret ()
+  assert a.scrollx > 0 && visible == 1 && scrolled.x == right.x && scrolled.y == right.y
+  centered = false
+  fresh ()
+  print "uifields: marked updates left the source untouched, decided one grapheme in one undo step, underlined two rows, cancelled on Escape and stayed out of a secret\n"
 }

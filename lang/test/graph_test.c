@@ -1172,11 +1172,10 @@ static void kept_reads(void) {
     if (other + 1 < count) {
         struct session s;
         memset(&s, 0, sizeof s);
-        need(graph_begin(&ga) && graph_session_get(&ga, sess, &s) == 1, "%s reads", sess);
-        graph_end(&ga, 0);
+        need(graph_session_snapshot(&ga, sess, &s) == 1, "%s reads", sess);
         struct session moved = s;
         memcpy(moved.root, roots[other], 32);
-        read_counted(READ_LIST, sess, "", 0, fresh, 1); /* graph_begin above dropped it */
+        read_counted(READ_LIST, sess, "", 0, fresh, 0); /* the session guard kept the tree */
         need(ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0, "%s is kept", sess);
         need(graph_session_put(&ga, &moved), "%s moves to %s's root", sess, where[other]);
         for (uint32_t n = 0; n < NS_N; n++) {
@@ -2591,9 +2590,12 @@ static void pong_case(void) {
         !share_frame(&recipient, bad, SHARE_HEADER + 44) && !recipient.fetching,
         "refuse over-limit object");
     need(share_fetch(&recipient, 6, bogus), "fresh request");
-    put64(bad + 2, 6);
     put32(bad + SHARE_HEADER + 40, 2);
-    need(share_frame(&recipient, bad, SHARE_HEADER + 44), "offer missing object");
+    put64(bad + 2, 5);
+    need(
+        share_frame(&recipient, bad, SHARE_HEADER + 44) == SHARE_HANDLED, "ignore stale inventory");
+    put64(bad + 2, 6);
+    need(share_frame(&recipient, bad, SHARE_HEADER + 44) == SHARE_RECEIVED, "offer missing object");
     bad[1] = SHARE_PACK;
     put32(bad + SHARE_HEADER, 2);
     bad[SHARE_HEADER + 4] = KIND_DEF;

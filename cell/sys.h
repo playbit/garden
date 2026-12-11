@@ -1123,6 +1123,10 @@
 #define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
 #define SYS_BOOT_PROGRAMS_MAX    8
 #define SYS_BOOT_PROGRAM_SHIFT   8 /* WORDS flags, one bit per catalog image needing slots */
+/* INPUT_CARET(a = Input READ, b = IPA of sys_input_caret, c..f = 0):
+ * the current holder reports its focused field and normalized caret only.
+ * A machine without a native input method accepts the report locally. */
+#define SYS_OP_INPUT_CARET 45
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1327,10 +1331,15 @@
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
-#define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
-#define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
-#define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang  */
-                                /* CELL_READY                                          */
+/* A standalone display owner may request its clipboard session once. Send
+ * SYS_BOOT_CLIENT_CLIPBOARD as one u32 without attachments. Init returns the
+ * private grant inbox to that incarnation on its display boot channel. On
+ * refusal, CLIENT with that flag carries a negative code and no handles. */
+#define SYS_BOOT_DISPLAY_CLIPBOARD 4
+#define SYS_BOOT_DISPLAY_GPU       2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
+#define SYS_BOOT_EXITED_FAULT      1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
+#define SYS_BOOT_EXITED_START      2 /* EXITED: the cell ended in its start: it never rang  */
+                                     /* CELL_READY                                          */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
@@ -1408,6 +1417,12 @@
 #define SYS_BUTTON_LEFT   1
 #define SYS_BUTTON_MIDDLE 2
 #define SYS_BUTTON_RIGHT  3
+
+#define SYS_INPUT_COMPOSITION 5 /* code: action; mark_generation, before, start/end and UTF-8 */
+#define SYS_INPUT_MARK        0
+#define SYS_INPUT_DECIDE      1
+#define SYS_INPUT_CANCEL      2
+#define SYS_MARK_TEXT_MAX     192u /* one mark fits one ordered input and one scene message */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -1727,13 +1742,14 @@ struct sys_boot_message {
      * Channel with both rights have no slot, since no program in the
      * language receives one yet: they go beside the payload with no tag
      * set. */
-    struct sys_cap_slot display;  /* DISPLAY */
-    struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
-    struct sys_cap_slot send;     /* CLIENT */
-    struct sys_cap_slot recv;     /* CLIENT */
-    struct sys_cap_slot gpu_send; /* GPU_CELL */
-    struct sys_cap_slot gpu_recv; /* GPU_CELL */
+    struct sys_cap_slot display;         /* DISPLAY */
+    struct sys_cap_slot input;           /* INPUT */
+    struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot send;            /* CLIENT */
+    struct sys_cap_slot recv;            /* CLIENT */
+    struct sys_cap_slot gpu_send;        /* GPU_CELL */
+    struct sys_cap_slot gpu_recv;        /* GPU_CELL */
+    struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: init-created grant inbox */
 };
 
 /* The slots of the n capabilities that go with a boot message tagged, by
@@ -1751,6 +1767,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         return 0;
     }
     if (m->kind == SYS_BOOT_CLIENT || m->kind == SYS_BOOT_GPU_CELL) {
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_CLIPBOARD && n == 1) {
+            m->clipboard_grant.tag = 1;
+            return 1;
+        }
         if (n != 2) {
             return -1;
         }
@@ -1885,14 +1905,36 @@ struct sys_cell_spawn {                /* 448 bytes */
                                        /* empty for the program's own word, or none           */
 };
 
-/* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
-struct sys_input { /* 32 bytes */
+    /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
+    #define SYS_KEY_TEXT_MAX 32u       /* one host key's UTF-8 bytes, counted and never split */
+    #define SYS_KEY_NAMED    0x110000u /* unidentified, or plus a KEY_* code for a named key */
+struct sys_input {                     /* 240 bytes */
     uint32_t kind;
     uint32_t code;
     int32_t  value;
-    int32_t  x, y;         /* the pointer, in the display's pixels, with every record */
-    uint32_t paste_ticket; /* one physical Paste, from the input port only; 0 otherwise */
-    uint64_t time_ns;      /* when sv read it, CLOCK_MONOTONIC */
+    int32_t  x, y; /* the pointer, in the display's pixels, with every record */
+    union {
+        uint32_t paste_ticket;    /* one physical Paste, from the input port only */
+        uint32_t mark_generation; /* composition: 0 for scripts, otherwise the holder's session */
+    };
+    uint64_t time_ns; /* when sv read it, CLOCK_MONOTONIC */
+    union {
+        uint32_t logical; /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
+        uint32_t before;  /* composition: whole graphemes before the caret */
+    };
+    uint32_t text_size; /* counted UTF-8 for a key down, repeat or composition */
+    union {
+        uint8_t text[SYS_KEY_TEXT_MAX]; /* key text retains its 32-byte limit */
+        uint8_t mark[SYS_MARK_TEXT_MAX];
+    };
+    uint32_t start, end; /* selected byte boundaries inside the mark, zero on other input */
+};
+
+/* Native candidate placement. The four IEEE 754 values range from 0 to 1,
+ * in display coordinates measured from the top left. No surrounding text. */
+struct sys_input_caret {
+    uint32_t generation, field; /* 0 none, 1 line, 2 multiline, 3 secret */
+    float    x, y, w, h;
 };
 
     /* What INSTANCE_INSPECT writes (docs/m6.md 6). */
@@ -1954,7 +1996,7 @@ struct sys_log_chunk {
     uint64_t time_ns; /* wall clock when flushed */
     uint32_t size;
     uint8_t  text[256];
-    uint32_t reserved;
+    uint32_t diagnostic; /* 1 for a complete supervisor message, 0 for stdout */
 };
 _Static_assert(
     sizeof(struct sys_log_header) == 16 && sizeof(struct sys_log_chunk) == 272,
@@ -2092,12 +2134,14 @@ _Static_assert(
     "pager messages match std.fs.Page and PageReply");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
-    sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),
-    "a boot message is 256 bytes and seven slots");
+    sizeof(struct sys_boot_message) == 256 + 8 * sizeof(struct sys_cap_slot),
+    "a boot message is 256 bytes and eight slots");
 _Static_assert(
     offsetof(struct sys_boot_message, display) == 256
-        && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot),
-    "the slots where the language lays out seven opt handles after the 256 bytes");
+        && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot)
+        && offsetof(struct sys_boot_message, clipboard_grant)
+               == 256 + 7 * sizeof(struct sys_cap_slot),
+    "the slots where the language lays out eight opt handles after the 256 bytes");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
@@ -2120,7 +2164,8 @@ _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection 
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
 _Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection is 32 bytes");
 _Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pages");
-_Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
+_Static_assert(sizeof(struct sys_input) == 240, "an input record fits one cell message");
+_Static_assert(sizeof(struct sys_input_caret) == 24, "the input port returns one caret record");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(
     __builtin_offsetof(struct sys_ring, slots) == SYS_RING_HEADER_SIZE,

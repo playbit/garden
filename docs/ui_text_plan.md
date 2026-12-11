@@ -12,18 +12,17 @@ docs of what it changed. The last one removes the file (AGENTS.md 3.12).
 ## What this covers
 
 Ten steps take the text decisions of 2026-12-08 from decided to built.
-Nine need no choice, and one is built only if a measurement asks for it.
-T1 measured the kit on `main` at `2f391cba` on 2026-12-10, the
-commit this plan was last checked against. [Its three tables](measurements/ui-text.md)
-give T2 its baseline and call for both halves of T4.
+T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
+The [three tables](measurements/ui-text.md) gave T2 its baseline and
+identified the two costs addressed by T4. This plan was last checked
+against `533a41e7` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
-section 5 lists as left out what is planned here: a key's own text,
-composed text, selecting shown text and text on device pixels. The steps
-are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
-which its measurement entries and pull requests cite.
+section 3.9 describes selecting shown text in the compositor. The remaining
+step adds a chain of font faces. The steps are named
+T1 to T10 to distinguish them from the steps that built the scene.
 
 Three things the egui study asked for came with kit fields and are not
 steps here:
@@ -32,8 +31,8 @@ steps here:
   wrote the text.
 - One undo list for the window's fields, 64 steps, each step its
   field's.
-- The shaped run of each row of a field, kept by the row's key while it
-  says the same (`std.ui.latin.line`), and the row breaks of four fields
+- The shaped run of each row of a field, shared by its bytes and
+  normalized weight (`std.ui.latin.line`), and the row breaks of four fields
   of many lines (`std.ui.edit.laid`).
 
 Each step follows AGENTS.md: one concern a change, a measurement entry
@@ -70,12 +69,9 @@ blob storage.
 | 15 | Whether Inter and the emoji face move to blob storage too | Inter stays in the image, since it is needed before the file system is ready. The emoji face moves to blob storage | T10 |
 | 16 | The 21 glyphs of Noto CJK that are over the outline bounds | Left out for now. The bounds stay, and those glyphs draw as the glyph the face lacks | T10 |
 
-Choice 1 was checked against the store's walk and draw at `f2028350`
-after it was decided, and it holds. The draw can find a row's first run
-by its id among the run's siblings. That run's x and first placement
-give the line's start, and the same placement gives the baseline. On
-`main` the store still finds a node by its id and keeps a parent's
-children as a list, which is what that takes.
+T5 built choice 1 into the scene. Shown-text selection uses each
+packet's `row_first` to identify the runs of a row.
+[Display coordinates](scene.md#32-one-draw-vocabulary-in-floats)
 
 ## The order
 
@@ -87,7 +83,7 @@ flowchart LR
   subgraph kit["The kit: no protocol change"]
     T1["T1 Measure"] --> T2["T2 Slices"]
     T3["T3 Line breaking"]
-    T1 -. if it shows a cost .-> T4["T4 Keep more"]
+    T1 --> T4["T4 Share runs and row breaks"]
   end
   subgraph protocol["The protocol: one reviewed change each"]
     T5["T5 Device pixels"] --> T8["T8 Selection"]
@@ -106,8 +102,8 @@ change to blob mapping, which T10's map of the face builds on, is on
 `main` since
 [playbit/garden#108](https://github.com/playbit/garden/pull/108) of
 2026-12-09. The scene's last parts, a canvas that shows a texture and
-the backdrop, are on `main` too, and took neither the node flag T8
-names nor a reserved word of a node, of which T5 takes one of two.
+the backdrop, are on `main` too. T5
+used one reserved word of a node for the row's first run.
 
 ## The steps
 
@@ -118,264 +114,14 @@ unless marked as a guess.
 | --- | --- | --- | --- | --- |
 | [T1, measured](measurements/ui-text.md) | Measure the kit's text: the shaper by stage, lines shaped again, wrap walks | Nothing. The rows of `ui-fields.md` are its baseline | Timers in `tests.uiedit` and `tests.uifields`, or a benchmark beside them, and one measurement entry | None |
 | [T2, built](measurements/ui-text-slices.md) | Large multiline fields lay out the visible paragraphs first | Whole-field layout on set, resize or change of weight | See [the kit](home.md#5-the-kit-stdui) | None |
-| T3 | Row breaks by Unicode's line breaking algorithm | The last-space rule in `std.ui.latin.wrap` and `std.ui.edit.wrap` | About 300 lines of G and a wider property table | None |
-| T4 | Keep more shaped work, only what T1 shows to cost | `std.ui.latin.lineof`'s lookup by key, and shown text's two wrap walks | About 100 and 40 lines of G | None |
-| T5 | Text on device pixels | "A node may sit between pixels", for baselines, bounds and line starts | Tens of lines in the store's draw and `std.paint.glyphs.run` | `cell/scene.h`: wording, and one word of a glyph run that names its row's first run |
-| T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
-| T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
-| T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
-| T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
+| [T3, built](../tools/ui-assets/README.md#unicode-text-properties) | Unicode 16.0.0 line breaking for shown text and fields | The two last-space wraps | See [the kit](home.md#5-the-kit-stdui) and [the conformance test](../tests/text_line_break.py) | None |
+| [T4, built](measurements/ui-text-cache.md) | Share shaped lines by their bytes and weight. Keep each line’s breaks at its last width | Element-key lookup and two wrap walks per description | See [the kit](home.md#5-the-kit-stdui) | None |
+| [T5, built](scene.md#32-one-draw-vocabulary-in-floats) | Snap box edges and row origins to display pixels | Fractional box edges and baselines | The compositor rounds each box edge and the row's first baseline origin | `scene_node.row_first` names a sibling glyph run or the first draw of a canvas line |
+| [T6, built](m5.md#52-cellsceneh) | Keys carry physical code, logical key and counted UTF-8 | The two client US tables | See [input](m5.md#3-the-input-object-and-its-event) | `sys_input` and `scene_msg_key` |
+| [T7, built](home.md#5-the-kit-stdui) | Marked text, grapheme replacement and the focused caret rectangle | Direct text entry during composition | [Mac input method](vzrun.md) | A scene message each way and the Input caret report |
+| [T8, built](scene.md#39-what-the-scene-does-without-the-program) | Select and copy shown text in one paragraph group | Plain display-only paragraphs at opt-in sites | See [the kit](home.md#5-the-kit-stdui) and [clipboard sessions](clipboard.md#garden-clients) | A selectable group and indexed glyph runs |
+| T9, built | Glyph outlines in one texture | Per-glyph textures | [The painter](scene.md#33-shape-coverage-paint) and [the comparison](measurements/shared-glyph-outlines.md) | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T3. Row breaks by Unicode's line breaking algorithm
-
-A row breaks where UAX #14 allows, and the last such place that fits is
-taken.
-
-- **Replaces.** The rule both wraps share: break at the row's last
-  space, else where a shaping cluster and a grapheme both end. It is one
-  function written twice, in `std.ui.latin` and `std.ui.edit`.
-- **Adds.** A line break class for each code point, beside the grapheme
-  class in `std.text.unicode` and from the same generator,
-  `tools/ui-assets/text-properties.py`. The annex's rules as one pass
-  over a paragraph in `std.text`, marking each byte a row may break
-  before. Both wraps keep the last marked byte that fits.
-- **Brings.** Breaks after hyphens and dashes and after the slashes of
-  an address. None inside a number with its signs, before closing
-  punctuation, inside an emoji sequence or at a no-break space.
-- **Done when.** A host script holds Garden's breaks to the annex's test
-  file at the version chosen, as `tests/text_shape.py` holds its glyphs
-  to HarfBuzz, and every line that fails is named with the rule left
-  out. The gallery has a page of wrapped text whose frame is hashed,
-  with screenshots before and after.
-- **Left out.** Soft hyphens are not break places yet: one that is taken
-  needs a hyphen drawn that the text does not have. Thai, Lao, Khmer and
-  Burmese break at grapheme edges. Hyphenation by language and CSS's
-  strictness levels are not built. A double click's word edges stay the
-  engine's own (`wordy`).
-- **Unsure.** The rules read more than the class: East Asian width and
-  the kind of a quotation mark, from memory of the annex and not checked
-  against it. Read the annex at the version chosen. Unicode's licence is
-  in `tools/ui-assets/` for the property table: check that it covers the
-  annex's test file before the file goes in the tree.
-
-### T4. Keep more shaped work, only what T1 shows to cost
-
-Build both halves. [T1](measurements/ui-text.md) measured the rows shaped
-again after an Enter and the two wrap walks of an unchanged paragraph.
-
-- **Lines found by what they say.** `std.ui.latin.lineof` finds a shaped
-  line by its element's key, so a line that moved under another key is
-  shaped again: the rows in view under an inserted row, and `para`'s
-  lines after an inserted line. A hash of the bytes and the weight finds
-  it instead, and the byte comparison the kit already does confirms it.
-  About 100 lines of G.
-- **Why it waits.** A field describes only its rows in view, so an Enter
-  shapes those rows and no more. By `ui-fields.md`, a letter into a
-  field of 1,000 bytes and its window's description take 56 to 63 µs
-  together.
-- **Row breaks kept for shown text.** A wrapped text is broken into rows
-  twice a description. A list of break positions beside its run, good
-  for one width, makes that once a change. About 40 lines.
-- **Done when.** On T1's scripted session the count of lines shaped
-  again falls to the lines whose text changed, and every frame hashes as
-  before.
-
-### T5. Text on device pixels
-
-Baselines, a box's bounds and the x where a line starts are on device
-pixels, always. The glyphs within a line are not.
-
-- **Replaces.** The protocol's sentence that a node may sit between
-  pixels and is drawn by how much of each pixel it covers, for those
-  three. The kit puts them on whole units today, which is device pixels
-  only at a whole scale and at rest.
-- **Adds.** Rounding in the compositor's draw, where a node's place on
-  the display and the scale are both known. A box's edges go to the
-  nearest pixel, each edge by itself, so that neighbours still touch. A
-  run's baseline goes to the nearest pixel row. A line's start goes to
-  the nearest pixel column, and every glyph of the line moves by that
-  amount. `std.scene.store.snap` is the function, used for the
-  scrollbar's thumb today.
-- **A row's runs.** A glyph run names the first run of its row in one
-  word of `struct scene_node`'s `reserved`, and the kit's `packet` fills
-  it. The draw finds that run by its id among the run's siblings. It
-  takes the line's start from that run's x and first placement and the
-  baseline from the same placement, and moves every run of the row by
-  the one amount.
-- **A name it cannot use.** A run whose word names no glyph run of its
-  own parent is its own row's first. The word is a cell's and is checked
-  as any other.
-- **Follows.** Text in a scroll or a motion moves by whole pixels.
-- **Done when.** Screenshots before and after at 1×, 1.5× and 2×, at
-  rest and scrolled by half a unit. At 1.5× a line of 60 glyphs sent as
-  three runs gives the same pixels as the line drawn as one run. Frames
-  at 1× and 2× at rest hash as before, since the kit already puts
-  baselines and line starts on whole units: a hash that differs is a
-  finding. A measurement entry against `ui-baseline.md`, since the
-  compositor's turn changes.
-- **Protocol.** The sentence in `cell/scene.h` and the word of
-  `reserved`, flagged for human review.
-- **Unsure.** How rounding composes under a moving group at a scale that
-  is not whole. Rounded from the display's origin, two blocks can move a
-  pixel against each other during a motion. Rounded from the parent's
-  rounded origin they keep their distance, but boxes of two groups that
-  touch can part by a pixel. Screenshots at 1.5× settle it.
-
-### T6. A key carries its text and its logical key
-
-A key's record says the text the key made and which key it is on the
-person's layout. A host decides both where there is one, and a system
-key map where there is none.
-
-- **Replaces.** Characters read from a US table in each program:
-  `std.ui.character` in the kit and `cell_key_char` in `cell/keymap.c`.
-  Both go. The table becomes the system key map, used where no host gave
-  the text.
-- **The path.** A key crosses two records of 32 bytes: `struct
-  sys_input`, from the host through sv to the Input's holder, and
-  `struct scene_msg_key`, from the compositor to the client. Both grow
-  by the text and the logical key. Scripted input writes the same
-  record, so a test can send a key with its text.
-- **One record, not two.** sv's queue drops its oldest record when it is
-  full. A key and its text sent as two records could be parted there.
-- **Chords** match the logical key, as egui's do: with a Dvorak layout
-  Cmd-Z is the key that types z.
-- **Done when.** With a layout that is not US on the Mac, a gallery
-  field takes the character each key types and Cmd-Z undoes. The web
-  host fills the same fields. A scripted test types é with one key. With
-  no text from a host, the system key map gives what the US table gives
-  today. The run is a boot with a window: an offscreen run never reads
-  the input port.
-- **Size.** Not sized: neither host's key path is read. The places are
-  sv's input port, the Mac runner, the web host, the compositor's
-  forward, the kit's field and the two tables.
-- **Protocol.** `cell/sys.h` is the ABI and `cell/scene.h` the scene's
-  protocol. Both are flagged for human review.
-- **Unsure.** The text's form. Playbit Engine's `PBSysKeyboardEvent`
-  holds 8 code points. A field's text is UTF-8, so bytes and a length
-  would need no conversion. One key can make more than one code point.
-
-### T7. Composed text
-
-Text being composed reaches a field as an event of its own, apart from
-keys, and the field says back where its caret is.
-
-- **Adds, to the focus.** The marked text, the selected part of it,
-  whether it is decided, and how many graphemes before the caret it
-  takes the place of.
-- **Adds, from the client.** While a field has the keys: the caret's box
-  and what the field is, so that a host places its candidates there and
-  composes nothing into a secret.
-- **The sender reads nothing** of the field in version 1. It has the
-  caret's box and what it sent itself.
-- **In the kit.** The kit holds the marked text in a buffer of its own,
-  for the one field that has the keys, and draws it underlined in its
-  row. The program's bytes hold only decided text, so a program that
-  reads its text at each description needs to know nothing of composing.
-  Decided text goes in as a paste does, as one undo step. About 150
-  lines of G before the splice.
-- **The splice.** Layout reads the field's text with the marked text in
-  place of what it replaces: the selection, or the graphemes before the
-  caret that the event names. `std.ui.edit.wraps` lays out a field of
-  many lines from a scratch copy already, and the splice goes there.
-  Rows after it then count bytes the program's array does not have, and
-  each place that maps a row to bytes takes that offset. Not sized.
-- **Its first sender** is the Mac runner, with marked text and the
-  decided text only. Without a sender the message has no caller
-  (AGENTS.md 2.2). Scripted input sends it for the test.
-- **Done when.** On the Mac a Japanese or a pinyin input method composes
-  in a gallery field with its candidates at the caret. A scripted test
-  composes, changes the marked text twice and decides: the program's
-  bytes are as they were until it decides, then hold the decided text,
-  and one undo takes it out. A decided text that takes the place of one
-  grapheme takes out a whole emoji sequence. Escape in the middle leaves
-  the text as it was. A secret gets none. Until T10's face is in, the
-  marked text of a Japanese or a pinyin input method draws as missing
-  glyphs, and a dead key, ´ then e, checks the drawing with Inter alone.
-- **Protocol.** Two messages in `cell/scene.h`. The marked text has to
-  fit one: a channel's value across cells is 240 bytes at most
-  (`docs/cells_plan.md`), so the bound is near 200 bytes unless a Memory
-  object carries more.
-- **Unsure.** What a program's write to the text does while a
-  composition is in flight. The simplest is that the marked text is
-  dropped, and the sender then has to be told.
-- **After T6.** Decided text and a key's text enter a field the same
-  way.
-
-### T8. Selecting shown text
-
-Text that is only shown is selected by a drag and copied where the
-program set a flag on it. The scene holds the selection, and the program
-has no turn.
-
-- **Adds, to the protocol.** A flag on a group: `0x80` is the next free
-  bit after `SCENE_NODE_OPACITY`. For each glyph of a run in a flagged
-  group, the byte it stands for in what the run says.
-- **Its reach.** A selection stays within one flagged group, so a
-  paragraph's rows select as one and two labels do not. The rows are
-  known from T5: each run names its row's first run.
-- **Adds, to the compositor.** The selection by press and drag, its
-  boxes drawn behind the glyphs, and the copy chord answered with the
-  selected text. About 300 lines of G.
-- **Inside something pressable** a press is the pressable's, and flagged
-  text there is not selected.
-- **Its end.** A press outside it, or any key that goes to a field but
-  the copy chord. A field's selection and the scene's then never both
-  show.
-- **Adds, to the kit.** `selectable` on a text, and `packet` writing
-  each glyph's byte. About 40 lines. Its first caller is a gallery page.
-- **Done when.** A scripted drag across two rows of a flagged paragraph
-  and the copy chord put those rows' text on the clipboard, joined as
-  the text has it. The program's count of descriptions did not move.
-  Text with no flag is not selected, nor is flagged text in a button. A
-  key typed into a field ends the selection. Screenshots before and
-  after.
-- **After T5,** for the word that names a row's first run.
-- **Left out.** System actions on the selection: reading aloud and a
-  dictionary's lookup.
-- **Unsure.** How the compositor writes the clipboard. By
-  `docs/clipboard.md` a clipboard channel is a client's: init gives Home
-  one and a started program its own, and the compositor only routes the
-  copy chord to the client that has the keys. In a boot with Home, Home
-  is the compositor and holds a channel (`src/sys/home/clip.g`). The
-  standalone compositor holds none, so it is given one or copies
-  nothing. `cell/clipboard.h` is not read. What sits between two rows, a
-  space, a line feed or nothing, is not in what the rows say today. A
-  run holds fewer glyphs when each has a byte more: 256 bytes hold 19
-  placements of 13 bytes where they hold 21 of 12, before what the run
-  says.
-
-### T9. Glyph outlines in one texture
-
-An experiment comes first and decides which text goes round the shared
-texture. The build follows it.
-
-- **Replaces.** `std.paint.glyphs` keeps two instances of a glyph, each
-  with a texture and a bind group of its own. A third weight gives up
-  the older, and a part's draw is split at each change of glyph.
-- **The experiment.** Three texts: a screen of Home at rest, a few
-  digits at 200 units an em, and the wave of `tests.textwave`. Three
-  paths: a texture a glyph as today, the shared texture with its entries
-  kept, and outlines written to a place that is rewritten each frame and
-  never kept. Counted in draws, bytes uploaded a frame and time a frame,
-  in one measurement entry.
-- **The build.** An entry's texture becomes a starting word in one
-  shared outline texture. The shader's `coverage` and
-  `std.outline.prepare` already take a starting word, and the painter
-  passes 0. It needs an allocator that gives room back by age, partial
-  texture writes, and a bound on how many weights of a glyph are kept.
-  About 150 lines of G and a few of WGSL. The shader is the file
-  `src/std/outline/gpu.wgsl`, named by a blob constant, so a change to
-  it gives that constant a new ID (`lang blob`).
-- **Done when.** Home at rest draws its text in fewer draws, with both
-  counts in the entry. Its frames hash as before, since the same curves
-  are drawn: a hash that differs is a finding. The wave is no slower
-  than `docs/measurements/textwave.md` has it. The entry is against
-  `ui-baseline.md`.
-- **Unsure.** What the draws cost today. The text benchmark's frame of
-  2,312 glyphs took the compositor 6.28 ms with its readback, and how
-  much of that is draw calls is not measured.
 
 ### T10. A chain of faces
 
@@ -423,21 +169,13 @@ list that has it.
   first read and gives every cell that maps it the same pages. Loading
   by the page and giving a mapping back before the cell ends are its
   named debts (`docs/file_system.md`, "Mapping a whole body").
-- **Not by a blob constant.** Since
-  [playbit/garden#122](https://github.com/playbit/garden/pull/122) a
-  blob constant that the image lacks is mapped from the store's blocks
-  too, with no copy, and since
-  [playbit/garden#138](https://github.com/playbit/garden/pull/138) a
-  cell maps it where it first uses the constant, so a program that
-  never reads the face would map nothing. But init still asks `sys.fs`
-  for each such constant at every start of a program that reaches it,
-  a round trip a constant on one of the filesystem's eight session
-  leases, and does not start a program when the instance lacks one of
-  its blobs (`start_binary` in `apps/init.c`). A constant in `std.text`
-  would keep every program of the kit from starting on an instance that
-  has not fetched the face. So the face is mapped at first need by the
-  program's own call, as choice 13 has it, and the emoji face the same
-  way.
+- **Blob constants at startup.** Init looks up each declared asset outside
+  the image catalog when the program starts. It can return a complete local
+  grant or attach a pager for a trusted v2 public range ID. The latter
+  checks the descriptor at startup and fetches verified 2 MiB chunks on
+  first touch. Each nonempty pager takes one of the filesystem’s eight
+  session leases. T10 revisits choices 13 and 14 with Rasmus before choosing
+  how to supply the face. [First touch of a public range](file_system.md#first-touch-of-a-public-range)
 - **What the map asks of a caller.** By this file's layout, a line of
   Japanese touches 8 of the face's 18 blocks, which is 16 MiB of pool
   that is shared, charged to no cell and given back under pressure.
@@ -483,11 +221,11 @@ list that has it.
   `sys.fs` also reads a public blob by range (`SHARE_RANGE`): at most
   2 MiB a call, by a range ID its publisher made with
   `SHARE_EXPORT_RANGE`, each chunk fetched and checked as it is asked
-  for, the blob never whole on the instance. A map takes a whole blob
-  (`SHARE_GRANT`), so the choices stand as decided: the face is fetched
-  whole and mapped. A range read answers with a copy in a Memory object,
-  not with the store's blocks, so it would serve only a design that
-  copies what it reads of the face.
+  for. Since [#171](https://github.com/playbit/garden/pull/171), a program
+  can also map a declared range ID through its asset table. This path
+  returns read-only pages on first touch and needs no filesystem channel
+  in the program. The existing whole-body fetch and map remain the choices
+  to confirm with Rasmus at T10.
 - **The emoji face moves to blob storage** and is mapped the same way
   (choice 15). Today only Home declares it and sends it to the
   compositor, and `tests.emoji` and `tests.homepanel` open Home's
@@ -558,12 +296,10 @@ list that has it.
 - **The cache.** `std.paint.glyphs` has a slot for each of Inter's 284
   glyph IDs. T9's texture holds the glyphs in use and gives room back by
   age, so 65,535 glyphs set no size there.
-- **Not read.** Whether a program that Home starts holds a channel to
-  `sys.fs`. In `src/` only tests call `std.fs.pin`. If a program holds
-  none, giving it one changes a cell's authority, and the PR asks for
-  human review (AGENTS.md 3.9). Who but the source cell may send
-  `SHARE_FETCH`. How many tuples a glyph has in `gvar`: `std.text.gvar`
-  was written for Inter's two.
+- **Checked against init.** An ordinary Home-started program gets its scene
+  channel and the requested clipboard and vault grants in `program_boot`.
+  It has no channel to `sys.fs`. The operator can select a filesystem
+  client with `fsclient=`. Ask Rasmus before changing a program's grants.
 
 ## Left out, by name
 

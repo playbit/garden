@@ -304,6 +304,7 @@ void sv_queue_left(uint32_t endpoint) {
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     CHECK(c->state == CELL_DONE && !c->exit_owed && c->exit_code == code);
     CHECK((fault != 0) == (code == SYS_EXIT_FAULTED));
+    CHECK(c->line_len == 0);
 }
 
 int64_t sv_cell_stop(uint64_t index) {
@@ -862,6 +863,11 @@ uint64_t display_frame(uint64_t* when_ns) {
 
 static int32_t pointer[2];
 
+static struct sys_input_caret last_caret;
+void                          input_caret(const struct sys_input_caret* r) {
+    last_caret = *r;
+}
+
 void input_holder_gone(const struct cell* c) {
     (void)c;
 }
@@ -876,7 +882,10 @@ void input_pointer(int32_t* x, int32_t* y) {
     *y = pointer[1];
 }
 
-void input_inject(const struct sys_input* r) {
+static struct input_keys input_modifiers;
+
+void input_inject(struct sys_input* r) {
+    input_key_resolve(r, &input_modifiers);
     if (sv_input_holder != NULL)
         cell_input(sv_input_holder, r);
 }
@@ -1048,10 +1057,11 @@ enum space_access space_load(struct cell* c, uint64_t ipa) {
     return SPACE_ACCESS_DEAD;
 }
 
-void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
+const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
     (void)c;
     (void)ipa;
     (void)why;
+    return "Space access failed";
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
@@ -2037,6 +2047,7 @@ static void world_make(void) {
     m.hash = UINT64_C(14695981039346656037);
     frames = 0;
     pointer[0] = pointer[1] = 0;
+    input_modifiers = (struct input_keys){ 0 };
     for (uint32_t i = 0; i < CELLS; i++) {
         struct cell* c = &slots[i].cell;
         memset(c, 0, sizeof *c);
@@ -3643,7 +3654,39 @@ static void blob_table_bound(void) {
     CHECK(m.objects[space].kind == 0);
 }
 
+/* Only the current reader speaks for the focus. The writer can send a
+ * scripted mark but cannot pretend it came from a native session. */
+static void caret_rights(void) {
+    uint32_t               object = made(object_create_input());
+    struct cell*           a = sv_cell(0);
+    struct cell*           b = sv_cell(1);
+    int64_t                writer = give(a, object, SYS_RIGHT_WRITE);
+    int64_t                reader = give(b, object, SYS_RIGHT_READ);
+    struct sys_input_caret caret = { .generation = 7, .field = 2, .x = 0.5f };
+    m.scratch = 0;
+    struct sys_slot q = {
+        .op = SYS_OP_INPUT_CARET, .a = (uint64_t)writer, .b = put(a, &caret, sizeof caret)
+    };
+    CHECK(mail_op(0, q) == SYS_E_RIGHTS);
+    q.a = (uint64_t)reader;
+    q.b = put(b, &caret, sizeof caret);
+    CHECK(mail_op(1, q) == 0 && last_caret.generation == 7 && last_caret.x == 0.5f);
+    caret.h = -0.5f;
+    q.b = put(b, &caret, sizeof caret);
+    CHECK(mail_op(1, q) == SYS_E_INVALID);
+    q.b = SYS_WINDOW_IPA;
+    CHECK(mail_op(1, q) == SYS_E_BOUNDS);
+    struct sys_input r = { .kind = SYS_INPUT_COMPOSITION, .mark_generation = 7 };
+    q = (struct sys_slot){
+        .op = SYS_OP_INPUT_WRITE, .a = (uint64_t)writer, .b = put(a, &r, sizeof r), .c = 1
+    };
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)reader }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)writer }) == 0);
+}
+
 static void mailbox_trace(void) {
+    caret_rights();
     memset(&mail, 0, sizeof mail);
     for (uint32_t i = SENDERS; i < CELLS; i++)
         cell_wake(boot_cell(i));
@@ -3948,6 +3991,16 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     pull_if_sent();
     room_waiters();
     space_charge_follows();
+    /* A task can disappear between doorbells with an unterminated line. */
+    struct cell* c = sv_cell(1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(c, "tail", 4), .b = 4 }) == 4);
+    uint64_t past = c->log_past;
+    vm_reap(&c->vm);
+    (void)mail_step(1);
+    CHECK(c->exit_code == SYS_EXIT_FAULTED && c->log_past == past + 2);
+    const struct sys_log_chunk* tail = &c->log[past % SYS_LOG_CHUNKS];
+    CHECK(!tail->diagnostic && tail->size == 4 && memcmp(tail->text, "tail", 4) == 0);
+    CHECK(c->log[(past + 1) % SYS_LOG_CHUNKS].diagnostic);
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {
@@ -4034,6 +4087,75 @@ static void stream(uint32_t seed, uint8_t* bytes, size_t size) {
     }
 }
 
+static void key_records(void) {
+    struct sys_input k = {
+        .kind = SYS_INPUT_KEY,
+        .code = 18,
+        .value = 1,
+        .logical = 0xe9,
+        .text_size = 2,
+        .text = { 0xc3, 0xa9 }
+    };
+    struct input_keys mods = { 0 };
+    CHECK(input_key_valid(&k));
+    input_key_resolve(&k, &mods);
+    CHECK(k.text_size == 2 && k.text[1] == 0xa9);
+    k.text_size = 1;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 2;
+    k.text[0] = 0xc0;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 3;
+    memcpy(k.text, "\xed\xa0\x80", 3);
+    CHECK(!input_key_valid(&k));
+    k.text_size = 4;
+    memcpy(k.text, "\xf4\x90\x80\x80", 4);
+    CHECK(!input_key_valid(&k));
+    memset(k.text, 'a', sizeof k.text);
+    k.text_size = SYS_KEY_TEXT_MAX;
+    CHECK(input_key_valid(&k));
+    k.text_size++;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 0;
+    k.logical = 0;
+    input_key_resolve(&k, &mods);
+    CHECK(k.logical == 'e' && k.text_size == 1 && k.text[0] == 'e');
+    k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = 42, .value = 1 };
+    input_key_resolve(&k, &mods);
+    k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = 12, .value = 1 };
+    input_key_resolve(&k, &mods);
+    CHECK(k.logical == '_' && k.text_size == 1 && k.text[0] == '_');
+    k.value = 0;
+    CHECK(!input_key_valid(&k));
+    /* Two remapped positions hold left Control. A raw key after one goes up
+     * still sees the chord; after the other goes up, it types. */
+    mods = (struct input_keys){ 0 };
+    for (uint32_t code = 57; code <= 58; code++) {
+        k = (struct sys_input){
+            .kind = SYS_INPUT_KEY, .code = code, .value = 1, .logical = SYS_KEY_NAMED + 29
+        };
+        input_key_resolve(&k, &mods);
+        k.value = 2;
+        input_key_resolve(&k, &mods);
+    }
+    for (uint32_t code = 57; code <= 58; code++) {
+        k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = code, .value = 0 };
+        input_key_resolve(&k, &mods);
+        CHECK(k.logical == SYS_KEY_NAMED + 29);
+        k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = 18, .value = 1 };
+        input_key_resolve(&k, &mods);
+        CHECK(k.logical == 'e' && k.text_size == code - 57);
+    }
+    /* Physical Control acting as Caps Lock cannot suppress a raw letter. */
+    k = (struct sys_input){
+        .kind = SYS_INPUT_KEY, .code = 29, .value = 1, .logical = SYS_KEY_NAMED + 58
+    };
+    input_key_resolve(&k, &mods);
+    k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = 18, .value = 1 };
+    input_key_resolve(&k, &mods);
+    CHECK(k.text_size == 1 && k.text[0] == 'e');
+}
+
 int main(int argc, char** argv) {
     static uint8_t seeded[STREAM];
     if (argc == 3 && strcmp(argv[1], "seeds") == 0) { /* the streams as a fuzzer's first corpus */
@@ -4062,6 +4184,30 @@ int main(int argc, char** argv) {
         printf("ringtest: %s: %016" PRIx64 "\n", argv[1], run(bytes, size, 0));
         return 0;
     }
+    key_records();
+    struct sys_input mark = {
+        .kind = SYS_INPUT_COMPOSITION,
+        .code = SYS_INPUT_MARK,
+        .before = 1,
+        .text_size = 4,
+        .end = 4,
+        .mark = { 0xf0, 0x9f, 0x98, 0x80 }
+    };
+    CHECK(input_mark_valid(&mark));
+    mark.start = 1;
+    CHECK(!input_mark_valid(&mark));
+    mark.start = 0;
+    mark.end = 3;
+    CHECK(!input_mark_valid(&mark));
+    memset(mark.mark, 'a', sizeof mark.mark);
+    mark.end = mark.text_size = SYS_MARK_TEXT_MAX;
+    CHECK(input_mark_valid(&mark));
+    mark.text_size++;
+    CHECK(!input_mark_valid(&mark));
+    mark = (struct sys_input){ .kind = SYS_INPUT_COMPOSITION, .code = SYS_INPUT_CANCEL };
+    CHECK(input_mark_valid(&mark));
+    mark.before = 1;
+    CHECK(!input_mark_valid(&mark));
     host_quiet = true;
     uint64_t all = UINT64_C(14695981039346656037);
     for (uint32_t seed = 1; seed <= SEEDS; seed++) {

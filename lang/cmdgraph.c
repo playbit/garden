@@ -60,7 +60,7 @@ static int usage(void) {
         "       lang graph store merge ref where [session] | conflicts session\n"
         "       lang graph store show where name [columns] | list where [namespace] | find where "
         "name\n"
-        "       lang graph store check where | hash where name | log where | diff where where\n"
+        "       lang graph store check where | hash where [name] | log where | diff where where\n"
         "       lang graph store export where dir [--source] | apps ref\n",
         stderr);
     return 2;
@@ -133,8 +133,8 @@ static int operation(struct graph* g, int argc, char** argv) {
         return graph_find(g, argv[1], argv[2]);
     } else if (strcmp(op, "check") == 0 && argc == 2) {
         return graph_check(g, argv[1]);
-    } else if (strcmp(op, "hash") == 0 && argc == 3) {
-        return graph_hash(g, argv[1], argv[2]);
+    } else if (strcmp(op, "hash") == 0 && (argc == 2 || argc == 3)) {
+        return graph_hash(g, argv[1], argc == 3 ? argv[2] : "");
     } else if (strcmp(op, "log") == 0 && argc == 2) {
         return graph_log(g, argv[1]);
     } else if (strcmp(op, "diff") == 0 && argc == 3) {

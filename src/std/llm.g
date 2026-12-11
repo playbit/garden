@@ -17,7 +17,7 @@ const TOKENS_MAX u32 = 8192
 -- A text record's flag: the first piece of a message.
 const FIRST u32 = 1
 
-type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5
+type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5 | Cancel#6 | Ready#7
 type Role = enum#u32 System#1 | User#2 | Assistant#3
 
 -- How an answer ended: the model ended it, it reached its tokens, it was
@@ -49,7 +49,8 @@ type TextRecord = rec
   flags u32,
   bytes arr TEXT_MAX byte
 
--- struct llm_done: then, with Failed, why.
+-- struct llm_done: then, with Failed, why. On context exhaustion
+-- prompttokens saturates at 1,048,576 and is a lower bound.
 type Outcome = rec
   status Status,
   prompttokens u32,
@@ -81,6 +82,9 @@ fn text c ref Client, id u32, role Role, t str -> bool = {
 
 -- The conversation is whole: the Go record.
 fn complete c ref Client, id u32 -> bool = send c.out (encode Header { magic = MAGIC, kind = u32 Go, id = id })
+
+-- Stop an ask. Pieces already on the channel still carry its old id.
+fn cancel c ref Client, id u32 -> bool = send c.out (encode Header { magic = MAGIC, kind = u32 Cancel, id = id })
 
 -- A record's header, when the bytes are one record whole.
 fn header m str -> opt Header = {

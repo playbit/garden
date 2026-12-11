@@ -421,3 +421,30 @@ fn bounds id int, coord int -> int, int, int, int = {
   }
   b.xmin, b.ymin, b.xmax, b.ymax
 }
+
+-- Mark each byte before which a row may break: zero for prohibited, one
+-- for an opportunity, linebreak.MUST for a forced break (including end).
+fn linebreaks s str, marks view byte = {
+  assert marks.len > s.len
+  for i in 0..s.len { marks[i] = 0 }
+  marks[s.len] = linebreak.MUST
+  if s.len == 0 then return
+  var reader = linebreak.Reader { head = linebreak.scalar s 0 }
+  var history = linebreak.History { left = linebreak.Token { kind = linebreak.EDGE } }
+  linebreak.pushleft (ref history) (linebreak.take s (ref reader))
+  var cur = linebreak.take s (ref reader)
+  var ahead = linebreak.take s (ref reader)
+  var grapheme = 0
+  while cur.kind != linebreak.EDGE {
+    let next = linebreak.take s (ref reader)
+    var mark = linebreak.boundary (ref history) cur ahead next.kind
+    if mark != 0 && history.left.southeast && cur.southeast then {
+      while grapheme < cur.start { grapheme = nextstop s grapheme }
+      if grapheme != cur.start then mark = 0
+    }
+    marks[cur.start] = mark
+    linebreak.pushleft (ref history) cur
+    cur = ahead
+    ahead = next
+  }
+}

@@ -55,7 +55,7 @@ struct init_home_control {
     uint8_t             header[offsetof(struct sys_boot_message, display)];
     struct sys_cap_slot control;
     struct sys_cap_slot ready;
-    struct sys_cap_slot unused[5];
+    struct sys_cap_slot unused[6];
 };
 _Static_assert(
     sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
@@ -139,19 +139,21 @@ _Static_assert(
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
-#define INIT_E_RETIRING (-38) /* retirement recorded; this label waits for completion */
-#define INIT_E_COMPILER (-36) /* no trusted source and SDK pair on this boot */
-#define INIT_E_BUILD    (-37) /* the checked build failed; diagnostic in the console */
-#define INIT_E_ASSETS   (-35) /* START: required executable resources could not be verified */
-#define INIT_E_NOBINARY (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
-                              /* pin; ACTIVATE: no slot holds the root */
-#define INIT_E_TOOBIG (-33)   /* PUSH: a total of more than INIT_BINARY_MAX bytes; STAGE: a */
-                              /* binary larger than its region of the slot; START: a built */
-                              /* binary of more than BUILD_BINARY_MAX bytes (cell/build.h) */
-#define INIT_E_ROLE (-34)     /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
-                              /* compositor, the gateway, the replicator, the GPU's cell, the */
-                              /* source cell or the home, or for a pause init itself: what */
-                              /* runs the system is neither stopped nor paused through it */
+#define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
+#define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
+#define INIT_E_RETIRING  (-38) /* retirement recorded; this label waits for completion */
+#define INIT_E_COMPILER  (-36) /* no trusted source and SDK pair on this boot */
+#define INIT_E_BUILD     (-37) /* the checked build failed; diagnostic in the console */
+#define INIT_E_ASSETS    (-35) /* START: required executable resources could not be verified */
+#define INIT_E_NOBINARY  (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
+                               /* pin; ACTIVATE: no slot holds the root */
+#define INIT_E_TOOBIG (-33)    /* PUSH: a total of more than INIT_BINARY_MAX bytes; STAGE: a */
+                               /* binary larger than its region of the slot; START: a built */
+                               /* binary of more than BUILD_BINARY_MAX bytes (cell/build.h) */
+#define INIT_E_ROLE (-34)      /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
+                               /* compositor, the gateway, the replicator, the GPU's cell, the */
+                               /* source cell or the home, or for a pause init itself: what */
+                               /* runs the system is neither stopped nor paused through it */
 
 /* The largest binary the cache holds, 160 blocks. The cache keeps a
  * binary in a Space of its own (docs/store.md, "The binary cache"), whose

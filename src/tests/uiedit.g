@@ -65,6 +65,9 @@ fn main = {
   presses ()
   scrolls ()
   lines ()
+  linebreak ()
+  separators ()
+  largeseparators ()
   manyrows ()
   costs ()
   slices ()
@@ -104,7 +107,7 @@ fn says t view byte, s str -> bool = {
 fn sel a int, h int -> bool = std.ui.edit.ed.anchor == a && std.ui.edit.ed.head == h
 
 -- What a key with its modifiers came to in the field worked on.
-fn key t view byte, code u32, mods u32 -> int = std.ui.edit.key t code mods 0
+fn key t view byte, code u32, mods u32 -> int = std.ui.edit.key t code mods "" 0
 
 -- Whether a key changed the text or the selection.
 fn went t view byte, code u32, mods u32 -> bool = key t code mods == std.ui.edit.CHANGED
@@ -115,9 +118,7 @@ fn went t view byte, code u32, mods u32 -> bool = key t code mods == std.ui.edit
 fn typed t view byte, s str, now u64, gap u64 -> u64 = {
   var time = now
   for i in 0..s.len {
-    var code = u32 0
-    for c in 2..58 { if std.ui.character (u32 c) 0 == s[i] then code = u32 c }
-    assert code != 0 && std.ui.edit.key t code 0 time == std.ui.edit.CHANGED
+    assert std.ui.edit.key t (u32 s[i]) 0 s[i..i + 1] time == std.ui.edit.CHANGED
     time = time + gap
   }
   time
@@ -205,7 +206,7 @@ fn deletes = {
   let _ = typed text "abc" 0 0
   assert went text edit.KEY_LEFT SHIFT && went text edit.KEY_LEFT SHIFT && sel 3 1
   let _ = typed text "x" 0 0
-  assert says text "ax" && sel 2 2 && text[2] == 0 && edit.one[0] == 0
+  assert says text "ax" && sel 2 2 && text[2] == 0
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE ALT && says text ""
   edit.unbind (ref line)
   begin (ref line) text "abc def ghi"
@@ -343,7 +344,7 @@ fn limits = {
   assert edit.ed.limit == 8
   assert edit.paste tight "abc" 0 && says tight "one xyab" && sel 8 8
   assert edit.paste tight "c" 0 && says tight "one xyab" && sel 8 8
-  assert key tight 45 0 == edit.QUIET && says tight "one xyab" && edit.one[0] == 0
+  assert edit.key tight edit.KEY_X 0 "x" 0 == edit.QUIET && says tight "one xyab"
   assert went tight edit.KEY_BACKSPACE 0 && says tight "one xya"
   assert edit.paste tight "é" 0 && says tight "one xya" && sel 7 7
   assert edit.paste tight "zé" 0 && says tight "one xyaz" && sel 8 8
@@ -442,7 +443,7 @@ fn undoes = {
   assert edit.paste text "" 0 && edit.paste text "\r" 0 && edit.steps == before
   assert edit.paste text "pq" 0 && edit.steps == before + 1 && went text edit.KEY_Z META && says text "yabc"
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE 0
-  assert edit.key text 45 0 (1000 * MS) == edit.CHANGED && edit.key text 45 0 (500 * MS) == edit.CHANGED && edit.key text 45 0 (510 * MS) == edit.CHANGED && says text "xxx"
+  assert edit.key text edit.KEY_X 0 "x" (1000 * MS) == edit.CHANGED && edit.key text edit.KEY_X 0 "x" (500 * MS) == edit.CHANGED && edit.key text edit.KEY_X 0 "x" (510 * MS) == edit.CHANGED && says text "xxx"
   assert went text edit.KEY_Z META && says text "x" && went text edit.KEY_Z (META | SHIFT) && says text "xxx"
   let kept = edit.steps
   place (ref line) text 1 2
@@ -759,7 +760,7 @@ fn roomy f ref std.ui.Field, t view byte, room int = {
   use std.ui.edit
   edit.bind f t coord
   edit.unbind f
-  let _ = edit.roomed f.id room
+  let _ = edit.roomed f.id room 0
 }
 
 -- Row r of the field of many lines worked on.
@@ -920,18 +921,18 @@ fn manyrows = {
   edit.bind (ref note) page coord
   assert edit.ed.rows == 4
   edit.unbind (ref note)
-  assert edit.roomed note.id 200 && !edit.roomed note.id 200
+  assert edit.roomed note.id 200 0 && !edit.roomed note.id 200 0
   edit.bind (ref note) page coord
   assert edit.ed.rows == 1 && edit.ed.room == 200 * 64
   edit.unbind (ref note)
-  assert !edit.roomed note.id 200 && edit.wanted 987654 == 0
+  assert !edit.roomed note.id 200 0 && (edit.wanted 987654).room == 0
   for n in 0..4 {
     edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
     assert went pages[n * 256..n * 256 + 256] edit.KEY_A META && edit.paste pages[n * 256..n * 256 + 256] "aaaa bbbb cccc dddd" 0
     edit.unbind (ref notes[n])
-    assert edit.roomed notes[n].id 60
+    assert edit.roomed notes[n].id 60 0
   }
-  assert edit.roomed note.id 60
+  assert edit.roomed note.id 60 0
   for _ in 0..2 {
     for n in 0..5 {
       ui.describing = ui.describing + 1
@@ -939,12 +940,12 @@ fn manyrows = {
         edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
         assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
         edit.unbind (ref notes[n])
-        assert !edit.roomed notes[n].id 60
+        assert !edit.roomed notes[n].id 60 0
       } else {
         edit.bind (ref note) page coord
         assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
         edit.unbind (ref note)
-        assert !edit.roomed note.id 60
+        assert !edit.roomed note.id 60 0
       }
     }
   }
@@ -958,7 +959,7 @@ fn keytime t view byte -> int = {
   for n in 0..8 {
     use std.ui.edit
     let t0 = cpuTicks ()
-    let what = edit.key t edit.KEY_A 0 0
+    let what = edit.key t edit.KEY_A 0 "a" 0
     let ns = (cpuTicks () - t0) * 1000000000 / cpuHz ()
     assert what == edit.CHANGED && went t edit.KEY_BACKSPACE 0
     if n == 0 || ns < least then least = ns
@@ -1067,7 +1068,7 @@ fn slices = {
   }
   assert cache.pending == 0
   edit.unbind (ref tome)
-  assert edit.roomed tome.id 1
+  assert edit.roomed tome.id 1 0
   edit.bind (ref tome) bytes coord
   let end = edit.viewport bytes (edit.ed.rows * edit.LINE - 80) 80
   let tail = edit.rows[edit.ROWS - 1]
@@ -1146,8 +1147,8 @@ fn positions = {
   let cache = ref edit.laid[edit.ed.slot]
   let pending = cache.pending
   assert pending > 0 && edit.rows[0].pending
-  assert edit.key bytes edit.KEY_C edit.META 0 == edit.COPY
-  assert edit.key bytes 999 0 0 == edit.PASS
+  assert edit.key bytes edit.KEY_C edit.META "" 0 == edit.COPY
+  assert edit.key bytes 999 0 "" 0 == edit.PASS
   assert cache.pending == pending && edit.ed.scrolly == off
   edit.unbind (ref f)
   f.version = f.version + 1
@@ -1170,12 +1171,12 @@ fn positions = {
   edit.bindat (ref f) bytes coord near
   assert edit.viewport bytes near 80 == near
   edit.unbind (ref f)
-  assert edit.roomed f.id 1000
+  assert edit.roomed f.id 1000 0
   edit.bind (ref f) bytes coord
   let nearend = 94 * edit.LINE + 7
   assert edit.viewport bytes nearend 80 == nearend && edit.ed.rows == 100
   edit.unbind (ref f)
-  assert edit.roomed f.id 400
+  assert edit.roomed f.id 400 0
   f.len = 4159
   f.version = f.version + 1
   edit.bind (ref f) bytes coord
@@ -1189,4 +1190,98 @@ fn positions = {
   assert edit.rows[restored / edit.LINE].start == 49 * 80 && restored % edit.LINE == 7
   edit.unbind (ref f)
   print "uiedit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset\n"
+}
+
+-- A field uses the same allowed boundary as a drawn paragraph when
+-- its width has room for the hyphen and one more character.
+fn linebreak = {
+  use std.ui std.ui.edit
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 32 byte
+  let value = "well-known"
+  assert ui.set (ref f) bytes value
+  var run = ui.latin.shaperun value coord
+  let width = ui.latin.across (std.text.caretx (ref run) 6)
+  roomy (ref f) bytes width
+  edit.bind (ref f) bytes coord
+  assert edit.ed.rows >= 2 && edit.rows[0].end == 5 && edit.rows[1].start == 5
+  edit.unbind (ref f)
+}
+
+-- Program-written hard separators occupy bytes between rows. CR LF is one
+-- caret step, including when editing creates or splits that pair.
+fn separators = {
+  use std.ui.edit std.ui
+  let sample = "A\nB\r\ńC ́DE\n"
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 80 byte
+  assert ui.set (ref f) bytes sample
+  roomy (ref f) bytes 400
+  f.caret = 4
+  edit.bind (ref f) bytes coord
+  assert edit.ed.rows == 6 && edit.ed.head == 5
+  assert edit.rows[0].start == 0 && edit.rows[0].end == 1
+  assert edit.rows[1].start == 2 && edit.rows[1].end == 3
+  assert edit.rows[2].start == 5 && edit.rows[2].end == 8
+  assert edit.rows[3].start == 11 && edit.rows[3].end == 14
+  assert edit.rows[4].start == 16 && edit.rows[4].end == 17
+  assert edit.rows[5].start == 18 && edit.rows[5].end == 18
+  for i in 0..5 {
+    let stop = int edit.rows[i].end
+    let next = int edit.rows[i + 1].start
+    assert edit.nextat bytes stop == next && edit.prevat bytes next == stop
+    edit.ed.anchor = stop
+    edit.ed.head = next
+    let lo, hi, past = edit.rowsel bytes i
+    assert lo == stop && hi == stop && past
+  }
+  assert edit.snap bytes 9 == 11 && edit.snap bytes 12 == 13
+  assert edit.edit bytes 3 5 "" false 0
+  assert edit.ed.rows == 5 && edit.undoes bytes false && edit.ed.rows == 6
+  assert ui.latin.identical bytes[0..edit.ed.len] sample
+  assert !edit.paste bytes " " 0 && !edit.paste bytes "" 0
+  edit.unbind (ref f)
+  assert ui.set (ref f) bytes "A\rX\nB"
+  edit.bind (ref f) bytes coord
+  assert edit.edit bytes 2 3 "" false 0
+  assert edit.ed.rows == 2 && edit.rows[0].end == 1 && edit.rows[1].start == 3
+  assert edit.undoes bytes false && edit.ed.rows == 3 && edit.rows[1].start == 2 && edit.rows[1].end == 3
+  assert edit.undoes bytes true && edit.ed.rows == 2
+  edit.unbind (ref f)
+}
+
+-- A direct write with mixed separators follows exactly the same row
+-- boundaries as synchronous wrapping once the slices settle.
+fn largeseparators = {
+  use std.ui.edit std.ui
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 8192 byte
+  let line = "garden path between two rows of trees\nA\r\ńB ́C"
+  for _ in 0..120 {
+    for b in line {
+      bytes[f.len] = b
+      f.len = f.len + 1
+    }
+  }
+  assert f.len > edit.SLICE
+  ui.describing = ui.describing + 1
+  roomy (ref f) bytes 70
+  edit.bind (ref f) bytes coord
+  let cache = ref edit.laid[edit.ed.slot]
+  assert cache.pending == 480 && edit.ed.rows == 481
+  for _ in 0..8 {
+    edit.frameid = edit.frameid + 1
+    edit.framebudget = edit.SLICE
+    let _ = edit.viewport bytes 0 80
+    if cache.pending == 0 then break
+  }
+  assert cache.pending == 0 && edit.ed.rows > 481
+  var sliced = buffer edit.Row
+  for i in 0..edit.ed.rows { push sliced edit.rows[i] }
+  edit.wraps bytes
+  assert sliced.len == edit.ed.rows
+  for i in 0..edit.ed.rows {
+    assert sliced[i].start == edit.rows[i].start && sliced[i].end == edit.rows[i].end
+  }
+  edit.unbind (ref f)
 }

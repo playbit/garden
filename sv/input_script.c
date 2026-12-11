@@ -88,6 +88,54 @@ static int64_t number(const uint8_t* w, uint64_t n, uint32_t line) {
     return negative ? -v : v;
 }
 
+/* The optional key text is hex so spaces and multi-scalar strings use
+ * exactly the same spelling in an input= file and on the CLI. */
+static uint8_t nibble(uint8_t c, uint32_t line) {
+    if (c >= '0' && c <= '9')
+        return (uint8_t)(c - '0');
+    if (c >= 'a' && c <= 'f')
+        return (uint8_t)(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F')
+        return (uint8_t)(c - 'A' + 10);
+    bad(line, "key text must be hexadecimal UTF-8 bytes");
+    return 0;
+}
+
+/* mark|decide START END BEFORE [UTF8_HEX], or cancel. The native generation
+ * is reserved to window input; scripts always address the current focus. */
+static void composition(
+    struct sys_input* r,
+    const uint8_t*    s,
+    uint64_t          end,
+    uint64_t*         i,
+    uint32_t          line,
+    uint32_t          action) {
+    r->kind = SYS_INPUT_COMPOSITION;
+    r->code = action;
+    if (action == SYS_INPUT_CANCEL)
+        return;
+    const uint8_t* w;
+    uint32_t       values[3];
+    for (uint32_t k = 0; k < 3; k++) {
+        uint64_t n = word(s, end, i, &w);
+        int64_t  v = number(w, n, line);
+        if (v < 0 || (uint64_t)v > UINT32_MAX)
+            bad(line, "negative or large composition offset");
+        values[k] = (uint32_t)v;
+    }
+    r->start = values[0];
+    r->end = values[1];
+    r->before = values[2];
+    uint64_t n = word(s, end, i, &w);
+    if (n > 2 * SYS_MARK_TEXT_MAX || (n & 1))
+        bad(line, "composition text is at most 192 hex byte pairs");
+    r->text_size = (uint32_t)(n / 2);
+    for (uint32_t k = 0; k < r->text_size; k++)
+        r->mark[k] = (uint8_t)((nibble(w[2 * k], line) << 4) | nibble(w[2 * k + 1], line));
+    if (!input_mark_valid(r))
+        bad(line, "invalid UTF-8 text or selection in composition");
+}
+
 /* One line into events[count]. */
 static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
     uint64_t       i = 0;
@@ -144,6 +192,17 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
         }
         e->r.code = dx != 0 ? 1 : 0;
         e->r.value = (int32_t)(dx != 0 ? dx : dy);
+    } else if (word_is(w, n, "mark") || word_is(w, n, "decide") || word_is(w, n, "cancel")) {
+        composition(
+            &e->r,
+            s,
+            end,
+            &i,
+            line,
+            word_is(w, n, "mark") ? SYS_INPUT_MARK
+            : word_is(w, n, "decide")
+                ? SYS_INPUT_DECIDE
+                : SYS_INPUT_CANCEL);
     } else if (word_is(w, n, "key")) {
         e->r.kind = SYS_INPUT_KEY;
         const uint8_t* a;
@@ -162,6 +221,22 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
                 : 3;
         if (e->r.value == 3) {
             bad(line, "a key goes down, up or repeat");
+        }
+        an = word(s, end, &i, &a);
+        if (an != 0) {
+            int64_t logical = number(a, an, line);
+            if (logical < 1 || logical > SYS_KEY_NAMED + 0x2ff)
+                bad(line, "a logical key is a Unicode scalar or a named key");
+            e->r.logical = (uint32_t)logical;
+            an = word(s, end, &i, &a);
+            if (an > 2 * SYS_KEY_TEXT_MAX || (an & 1))
+                bad(line, "key text is at most 32 hex byte pairs");
+            e->r.text_size = (uint32_t)(an / 2);
+            for (uint32_t k = 0; k < e->r.text_size; k++)
+                e->r.text[k] =
+                    (uint8_t)((nibble(a[2 * k], line) << 4) | nibble(a[2 * k + 1], line));
+            if (!input_key_valid(&e->r))
+                bad(line, "invalid logical key or UTF-8 key text");
         }
     } else {
         bad(line, "not move, down, up, wheel or key");

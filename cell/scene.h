@@ -171,6 +171,11 @@
  * (SCENE_RECORD_NODE_TEXTURE): the whole picture over the whole
  * rectangle, as the program last presented it, and one draw more. */
 #define SCENE_NODE_CANVAS 8
+/* An indexed glyph run has its usual placements, one cluster byte per placement,
+ * then said_size source bytes. A cluster byte is relative to the start of this
+ * packet's source in the selectable group's drawing order. It may equal said_size
+ * when the cluster's text continues in the next packet. A packet with no placements
+ * carries the rest of a long cluster or the original separators between rows. */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -178,12 +183,16 @@ struct scene_placement {
 _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 /* A glyph run may say what is shown there: the last said_size bytes of its
  * payload, after one placement or more, are text in UTF-8. The scene
- * neither draws nor reads them. The inspector's tree gives them
+ * does not draw them. On an unindexed run the inspector's tree gives them
  * (docs/m6.md 6), so that what is on screen can be read as text where the
  * program shaped it. The text is the program's to choose: its own glyphs',
  * or its row's, said by the row's first runs with those after saying
  * nothing, as the UI kit does, so that a row one run can say reads as one
- * line. No one checks the bytes: whoever shows them quotes them. A program
+ * line. Unindexed source is quoted by its display. Indexed source is
+ * checked UTF-8: offsets are nondecreasing scalar boundaries. A source-only
+ * packet names its row_first for a cluster continuation, or zero for bytes
+ * omitted between rows. The compositor selects only a group's own indexed
+ * descendants; an input target, nested selectable group or cell is separate. A program
  * says of a secret what it shows of it. */
 
 /* A box's or a glyph run's paint: what fills it. */
@@ -281,6 +290,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_STATES 0x20
 /* group: its color's alpha is its opacity (below, "Scopes"). */
 #define SCENE_NODE_OPACITY 0x40
+#define SCENE_NODE_SELECTABLE \
+    0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
 
 /* Scopes. A group shows what is under it inside its clip and at its
  * opacity.
@@ -395,9 +406,15 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 
 /* Positions and sizes are binary32 numbers of scene units, y down. Every
  * one must be finite and within SCENE_UNIT_MAX, and a size, a radius or
- * a width not below zero. A
- * unit is as many pixels as the display's scale says, so a node may sit
- * between pixels: the compositor draws how much of each pixel it covers.
+ * a width not below zero. For drawing, each edge of a box goes to the
+ * nearest device pixel on the display, after the parent's position and
+ * scroll. GROUP, CELL and CANVAS draw clips use the same rounded edges.
+ * Text's first baseline origin goes to the nearest pixel, its
+ * other glyphs moved by exactly the same amount. For a glyph run the
+ * first placement of row_first gives that origin. It names a glyph run
+ * of the same parent in this scene, or the run uses its own placement.
+ * Ties go toward increasing display coordinates. The tree and hit
+ * testing keep the positions in units.
  *
  * Wire colors are straight, linear-light extended Display P3. Four binary16
  * words in RGBA memory order give 0xAAAABBBBGGGGRRRR on little endian.
@@ -442,7 +459,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* 0 for a box with an edge */
     uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
     uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
-    uint32_t reserved[2];  /* zero */
+    uint32_t row_first; /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
+    uint32_t reserved;  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -603,10 +621,13 @@ struct scene_state {    /* 40 bytes */
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
  * A run is placements alone: its said_size is zero, a draw being in no
- * record of the tree. The compositor keeps a copy: the record's bytes
- * are the client's again once it has read them. An empty list, size 0,
- * is no draws. A canvas's delete, or a put of it as another kind, takes
- * its list.
+ * record of the tree. Its row_first names its line's first glyph draw
+ * by its byte offset in this list plus one. A draw starts a new line
+ * unless it names the current line's first draw. Zero always starts a
+ * line. A box leaves the current line alone. The compositor keeps a
+ * copy: the record's bytes are the client's again once it has read
+ * them. An empty list, size 0, is no draws. A canvas's delete, or a
+ * put of it as another kind, takes its list.
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and
@@ -748,7 +769,9 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * client that stands on its end or has a credit out there, or by a
  * Channel with room. A GPU with no reply slot is dropped with a line. A
  * client that ends closes its stream. */
-#define SCENE_MSG_GPU 14
+#define SCENE_MSG_GPU         14
+#define SCENE_MSG_COMPOSITION 15 /* compositor to focused client: mark, decide, or cancel */
+#define SCENE_MSG_CARET       16 /* focused client to compositor: input kind and local caret box */
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
@@ -763,13 +786,23 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * the home does not show hears none until it is shown; GPU with the
  * Channel its answer goes on, SEND, in the reply slot. The rest is
  * zero. */
-#define SCENE_KEYS_HOME 0xFFFFFFFF
+#define SCENE_KEYS_HOME    0xFFFFFFFF
+#define SCENE_NO_INPUT     0u
+#define SCENE_TEXT_INPUT   1u
+#define SCENE_MULTI_INPUT  2u
+#define SCENE_SECRET_INPUT 3u
+struct scene_caret {
+    uint32_t node, generation, field;
+    float    x, y, w, h; /* local to node, in scene units */
+};
+
 struct scene_msg_client {
     uint32_t              kind;
     uint32_t              cell;     /* KEYS */
     struct scene_resource resource; /* RESOURCE; RELEASE, its hash */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
     struct sys_cap_slot   reply;    /* GPU: the Channel the answer goes on, SEND, tagged */
+    struct scene_caret    caret;    /* CARET: the currently focused field */
 };
 
 /* The INFO reply, the compositor's first message to a client; and, sent
@@ -826,7 +859,7 @@ struct scene_msg_pointer { /* 40 bytes */
 #define SCENE_MOD_ALT   4
 #define SCENE_MOD_META  8
 
-struct scene_msg_key {     /* 32 bytes */
+struct scene_msg_key {     /* 72 bytes */
     uint32_t kind;         /* SCENE_MSG_KEY */
     uint32_t node;         /* the focus */
     uint32_t code;         /* the kernel's KEY_* */
@@ -834,6 +867,23 @@ struct scene_msg_key {     /* 32 bytes */
     uint32_t modifiers;    /* SCENE_MOD_* */
     uint32_t paste_ticket; /* native clipboard ticket, delivered to the focus with its key */
     uint64_t time_ns;
+    uint32_t logical; /* same layout character or named key as in sys_input */
+    uint32_t text_size;
+    uint8_t  text[SYS_KEY_TEXT_MAX];
+};
+
+/* The native input method sees only the caret box and its own composition.
+ * node and generation identify the field that accepted this composition.
+ * start and end select UTF-8 byte boundaries in text. before counts whole
+ * graphemes to replace before a collapsed caret. The message fits one value. */
+#define SCENE_MARK_TEXT_MAX 192u
+#define SCENE_MARK          0u
+#define SCENE_DECIDE        1u
+#define SCENE_CANCEL_MARK   2u
+struct scene_msg_composition {
+    uint32_t kind, node, generation, action;
+    uint32_t start, end, before, text_size;
+    uint8_t  text[SCENE_MARK_TEXT_MAX];
 };
 
 struct scene_msg_scrolled {      /* 16 bytes */
@@ -893,13 +943,14 @@ struct scene_msg_refused {
 union scene_reply {
     uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, or, */
                    /* to a client that follows its tile's size, an unasked _INFO     */
-    struct scene_msg_info     info;
-    struct scene_msg_frame    frame;
-    struct scene_msg_refused  refused;
-    struct scene_msg_pointer  pointer;
-    struct scene_msg_key      key;
-    struct scene_msg_scrolled scrolled;
-    struct scene_msg_ended    ended;
+    struct scene_msg_info        info;
+    struct scene_msg_frame       frame;
+    struct scene_msg_refused     refused;
+    struct scene_msg_pointer     pointer;
+    struct scene_msg_key         key;
+    struct scene_msg_composition composition;
+    struct scene_msg_scrolled    scrolled;
+    struct scene_msg_ended       ended;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -930,11 +981,6 @@ void     cell_scene_follow_size(void);
 /* The runtime's font (cell/font.c), sent as a resource the first time: the
  * hash text nodes name, 32 bytes. After cell_scene_open. */
 const uint8_t* cell_font(void);
-/* The character of a key for a US layout (cell/keymap.c): letters, digits,
- * the punctuation of the main block and the space, shifted when SHIFT is
- * among the modifiers; 0 for any other key or modifier. */
-char cell_key_char(uint32_t code, uint32_t modifiers);
-
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
 _Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
@@ -945,12 +991,15 @@ _Static_assert(sizeof(struct scene_texture) == 20, "a canvas's texture is 20 byt
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(
-    sizeof(struct scene_msg_client) == 112 && offsetof(struct scene_msg_client, object) == 80
-        && offsetof(struct scene_msg_client, reply) == 96,
-    "a client's message is a kind, a resource and the two slots after them");
+    sizeof(struct scene_msg_client) == 144 && offsetof(struct scene_msg_client, object) == 80
+        && offsetof(struct scene_msg_client, reply) == 96
+        && offsetof(struct scene_msg_client, caret) == 112,
+    "client message keeps its object and reply slots before the caret");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
-_Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
+_Static_assert(sizeof(struct scene_msg_key) == 72, "a key message is 72 bytes");
+_Static_assert(sizeof(struct scene_msg_composition) == 224, "a composition fits one message");
+_Static_assert(sizeof(struct scene_caret) == 28, "a caret description is 28 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_msg_ended) == 8, "an ended message is 8 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
