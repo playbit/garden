@@ -545,14 +545,16 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- is as high as the keys of this description left its rows. A
 -- description whose layout gives a field of many lines, or a line that
 -- has the keys or is scrolled, another room than it was described
--- with is run once more (std.ui.describe): of eight such fields in a
+-- with is run again. If the wrapped rows change its height, a third
+-- pass fills the new viewport (std.ui.describe). Of eight such fields in a
 -- description, a ninth having no room known. A line whose box hugs
 -- its text has another room at each key that makes the text wider or
 -- narrower, so it is run twice at each. A kept block
 -- (std.ui.memo) with a field of many lines in it is described at
 -- every description, the field's room being known only after it.
 -- Before layout gives a large field its first width, these rows
--- are unwrapped paragraphs. Their boxes suffice to size the list.
+-- are unwrapped paragraphs. A field that hugs its width uses their
+-- glyphs for its intrinsic width. Other fields need only their boxes.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
@@ -563,12 +565,12 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   var oldoff = 0
   if multi && sunk == 0 then {
     let measured = edit.wanted f.id
-    if measured.id != 0 then viewheight = measured.height
     let g = int (find (mix (mix els[current].key (u64 1 ^ 0x8000000000000000)) 2))
     if g != 0 && sent[g].shown then {
       oldoff = int (-sent[g].n.scrolly)
       viewheight = int sent[g].n.h
     }
+    if measured.id != 0 then viewheight = measured.height
   }
   edit.bindat f t coord oldoff
   if sunk > 0 then {
@@ -672,7 +674,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     let high = LINE
     list 1 { w = FILL, h = FILL } edit.ed.rows high { r =>
       box { } {
-        if !measurebox || edit.ed.room > 0 || edit.ed.len <= edit.SLICE then rowline t r color hint hintcolor coord shown
+        if !measurebox || bb.w == HUG || edit.ed.room > 0 || edit.ed.len <= edit.SLICE then rowline t r color hint hintcolor coord shown
       }
     }
   } else rowline t 0 color hint hintcolor coord shown

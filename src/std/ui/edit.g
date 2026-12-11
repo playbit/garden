@@ -1527,7 +1527,7 @@ fn roomed id u64, room int, height int -> bool = {
     wants[s] = Want { id = id }
   }
   wants[s].stamp = describing
-  let other = wants[s].room != room
+  let other = wants[s].room != room || wants[s].height != height
   wants[s].room = room
   wants[s].height = height
   other

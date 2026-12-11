@@ -196,8 +196,10 @@ fn clipped what int, gesture u32, text str -> bool = {
 }
 
 -- A description of the window, each record taken by the scene.
-fn frame = {
-  std.ui.describe { view () }
+fn frame = present { view () }
+
+fn present body (fn) = {
+  std.ui.describe { body () }
   std.ui.changes { remove id node payload =>
     if remove then {
       if !std.scene.store.delete 0 id then panic "uifields: FAILED: the scene has no node to delete\n"
@@ -1090,16 +1092,35 @@ fn costs = {
 -- The first description of a populated field, before it has a scene node.
 -- The last paragraph starts below the list's overscan.
 fn mounted = {
-  use std.ui
+  use std.ui std.ui.edit
   var text = arr 65536 byte
   for i in 0..text.len {
     text[i] = if i < 800 && i % 80 == 79 then 10 else if i % 8 == 7 then 32 else 97
   }
   var f = ui.Field { flags = ui.FIELD_MULTI, len = text.len }
   ui.winh = 800
-  ui.describe { let _ = ui.field 987 (ref f) text { w = 400, h = 80 } INK }
-  let cache = ui.edit.laid[ui.edit.ed.slot]
+  present { let _ = ui.field 987 (ref f) text { w = 400, h = 80, color = 987 } INK }
+  let cache = edit.laid[edit.ed.slot]
   assert cache.id == f.id && cache.pending > 0 && cache.measuredbytes > 0 && cache.measuredbytes <= 790
   assert ui.nlists == 1 && ui.lists[0].last == 14
+  let group = scrollof (clipof (boxof 987)).id
+  let first = edit.rows[0]
+  assert hears group.id 0 text[int first.start..int first.end] INK
+  var growing = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  for i in 0..4500 { text[i] = if i % 900 == 899 then 10 else 97 }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, maxh = 480, color = 988 } INK }
+  let tall = scrollof (clipof (boxof 988)).id
+  let bottom = edit.rows[29]
+  assert tall.h == 480 && hears tall.id 29 text[int bottom.start..int bottom.end] INK
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 80, color = 988 } INK }
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 480, color = 988 } INK }
+  assert hears (scrollof (clipof (boxof 988)).id).id 29 text[int bottom.start..int bottom.end] INK
+  var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
+  let hug = boxof 989
+  let one = edit.rows[0]
+  assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
   print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
 }

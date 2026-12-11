@@ -789,7 +789,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   let g = int (find (mix els[current].key 2))
   if g != 0 && sent[g].shown then {
     off = int (-sent[g].n.scrolly)
-    view = int sent[g].n.h
+    if height < 0 then view = int sent[g].n.h
   }
   off = max 0 (off + shift)
   if wantrow >= 0 then {
@@ -2774,6 +2774,7 @@ fn present w ref Window = {
   inflight = true
 }
 
+-- A new field gets its width, then the height of its wrapped rows.
 fn describe body (fn) = {
   edit.frameid = edit.frameid + 1
   edit.framebudget = edit.SLICE
@@ -2785,7 +2786,7 @@ fn describe body (fn) = {
   drawend = 0
   drawlost = false
   keysread = false
-  for pass in 0..2 {
+  for pass in 0..3 {
     for _ in 0..4 {
       begin ()
       t0 = cpuTicks ()
@@ -2811,7 +2812,7 @@ fn describe body (fn) = {
       if edit.roomed wrapids[q] (els[i].w - 2 * padw i) (max 0 (els[i].h - 2 * padh i)) then rewrap = true
     }
     if !rewrap then break
-    if pass == 1 then changed = true else if !waiting then keyn = 0
+    if pass == 2 then changed = true else if !waiting then keyn = 0
   }
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"
