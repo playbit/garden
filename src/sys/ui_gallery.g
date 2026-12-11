@@ -1456,29 +1456,38 @@ fn wrapping = {
   ui.text FONT_SAMPLE INK
 }
 
--- Text at reading and display sizes, followed by the same prose set to
--- two different measures. Each measure scrolls independently.
 -- Opaque grey on the white specimen page.
 const TEXT_LABEL u64 = 0x3C00300030003000
 
+global reflowed bool
+
+-- The specimen and script samples share a row when there is room. The
+-- remaining height goes to the reading panes, each with its own scroll.
 fn textpage ch wchan std.scene.Msg = {
   use std.ui
-  let width = ui.max 1 (ui.min 700 (ui.winw - 64))
-  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, across = ui.Center } {
-    ui.box { w = width, gap = 24 } {
-      specimen.show (clone ch) width INK TEXT_LABEL
-      ui.box { w = ui.FILL, gap = 8 } {
+  let width = ui.max 1 (ui.winw - 64)
+  let beside = width >= 650
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, gap = 16 } {
+    ui.box { row = beside, w = ui.FILL, gap = 12 } {
+      let samplewidth = if beside then width / 2 else width
+      ui.box { w = samplewidth } { specimen.show (clone ch) samplewidth INK TEXT_LABEL }
+      ui.box { w = ui.FILL, gap = 4 } {
         ui.title "Scripts" INK
         scriptline "Latin" "Le trèfle fleurit au jardin."
         scriptline "Japanese" "庭に花が咲く。"
         scriptline "Korean" "정원에 꽃이 핍니다."
         scriptline "Mixed" "Camélia · 椿 · 동백 🍃"
       }
-      ui.box { w = ui.FILL, gap = 8 } {
-        ui.title "Discretionary hyphens" INK
-        columns.show width
+    }
+    ui.box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+      ui.title "Reading columns" INK
+      if width >= 400 then ui.text "1,150 words per column" TEXT_LABEL
+      if button 738 "Reflow" then {
+        reflowed = !reflowed
+        ui.again ()
       }
     }
+    columns.show width ui.FILL reflowed
   }
 }
 
