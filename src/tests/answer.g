@@ -3,8 +3,8 @@
 -- to answer on, which arrived as a capability and is a channel of this
 -- cell from then; the square goes back on it and the handle drops with the
 -- request at the end of the turn. The channel is the asking cell's word:
--- a send on it that is false, since nobody receives there or its queue is
--- full, is an answer not given, and the cell goes on. The loop ends when
+-- a send on it that is false, since nobody receives there, is an answer
+-- not given, and the cell goes on. The loop ends when
 -- the asking cell has exited, since its end closes the boot Channel's
 -- direction. Exit 0.
 -- ./run.sh _build/tests/ask.g.bin _build/tests/answer.g.bin
