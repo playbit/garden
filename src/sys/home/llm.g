@@ -750,6 +750,7 @@ type Stream = rec
   comments int,
   fence byte,
   width int,
+  margin int,
   foreign bool,
   definition bool,
   code bool
@@ -762,6 +763,24 @@ fn declaration line str -> bool = {
   data.same word "fn" || data.same word "const" || data.same word "type" || data.same word "persist" || data.same word "global" || data.same word "raw" || data.same word "scrub"
 }
 
+-- The fence may open on a list marker. Its closing line has only the
+-- delimiter. A quoted line starts with '>' and stays in chat.
+fn fenceoffset line str -> int = {
+  var i = 0
+  while i < line.len {
+    var e = i
+    if line[i] == 45 || line[i] == 43 || line[i] == 42 then e = i + 1 else {
+      while e < line.len && e - i < 9 && line[e] >= 48 && line[e] <= 57 { e = e + 1 }
+      if e == i || e == line.len || line[e] != 46 && line[e] != 41 then break
+      e = e + 1
+    }
+    if e == line.len || line[e] != 32 && line[e] != 9 then break
+    i = e + 1
+    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+  }
+  i
+}
+
 fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
   while p.line < a.len {
     let first = p.line
@@ -771,32 +790,46 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
     p.line = if e < a.len then e + 1 else e
     var left = first
     var right = e
-    while left < right && (a[left] == 32 || a[left] == 9) { left = left + 1 }
+    var indent = 0
+    while left < right && (a[left] == 32 || a[left] == 9) {
+      indent = indent + (if a[left] == 9 then 4 - indent % 4 else 1)
+      left = left + 1
+    }
     while right > left && (a[right - 1] == 32 || a[right - 1] == 9 || a[right - 1] == 13) {
       right = right - 1
     }
     let line = a[left..right]
+    if p.margin > 0 && line.len > 0 && indent < p.margin then {
+      p.width = 0
+      p.margin = 0
+      p.foreign = false
+    }
     let old = p.start
     var width = 0
-    if line.len >= 3 && (line[0] == 96 || line[0] == 126) then {
-      while width < line.len && line[width] == line[0] { width = width + 1 }
+    let mark = fenceoffset line
+    let fence = line[mark..line.len]
+    if fence.len >= 3 && (fence[0] == 96 || fence[0] == 126) then {
+      while width < fence.len && fence[width] == fence[0] { width = width + 1 }
     }
-    if width >= 3 && p.width == 0 then {
-      p.fence = line[0]
+    if width >= 3 && p.width == 0 && indent <= 3 then {
+      p.fence = fence[0]
       p.width = width
-      var tag = width
+      var tag = mark + width
       while tag < line.len && (line[tag] == 32 || line[tag] == 9) { tag = tag + 1 }
       var end = tag
       while end < line.len && line[end] != 32 && line[end] != 9 { end = end + 1 }
-      let g = data.same line[tag..end] "g" || data.same line[tag..end] "G"
-      p.foreign = tag < line.len && !g
+      p.margin = if mark > 0 then indent + mark else 0
+      let nested = mark > 0
+      let g = !nested && (data.same line[tag..end] "g" || data.same line[tag..end] "G")
+      p.foreign = nested || tag < line.len && !g
       p.code = p.code || g
       p.start = if g then p.line else -1
       p.comments = -1
       p.definition = false
       if old >= 0 && first > old then return old, first - old
-    } else if p.width > 0 && width >= p.width && width == line.len && line[0] == p.fence then {
+    } else if p.width > 0 && width >= p.width && width == fence.len && fence[0] == p.fence && mark == 0 && indent <= p.margin + 3 then {
       p.width = 0
+      p.margin = 0
       p.foreign = false
       p.start = -1
       p.comments = -1
@@ -804,7 +837,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       if old >= 0 && first > old then return old, first - old
     } else if p.foreign then {
       continue
-    } else if (left == first || !p.definition) && declaration line then {
+    } else if (left == first || p.width > 0 && !p.definition) && declaration line then {
       let start = if p.comments >= 0 then p.comments else first
       let split = p.definition
       if split || old < 0 then p.start = start

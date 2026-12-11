@@ -106,9 +106,13 @@ fn cancelledop = {
 fn explanationfences = {
   use sys.home.llm
   var p = llm.Stream { start = -1, comments = -1 }
-  let s = "See this example:\n````text\n42\n```\nfn bogus = 0\n````\n```\n42\n```\n"
+  let s = "See this example:\n````text\n42\n    ````\n- ````\n> ````\n```\nfn bogus = 0\n````\n```\n42\n```\n"
   let _, size = llm.nextdefinition (ref p) s true true
   assert size == 0 && !p.code
+  var list = llm.Stream { start = -1, comments = -1 }
+  let example = "- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
+  let _, listed = llm.nextdefinition (ref list) example true true
+  assert listed == 0 && !list.code
   var q = llm.Stream { start = -1, comments = -1 }
   let mixed = "~~~text\nfn wrong = 0\n~~~\n```g\tapp\nfn right = 1\n```"
   let _, incomplete = llm.nextdefinition (ref q) mixed[0..mixed.len - 1] false false
