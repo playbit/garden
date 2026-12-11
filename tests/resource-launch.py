@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start programs with blob constants through the SDK, source build and program catalog."""
+"""Start programs with blob constants through guest builds, cached binaries and the program catalog."""
 import hashlib
 import re
 from pathlib import Path
@@ -76,7 +76,9 @@ def main():
                     + ''.join(f'  assert digest[{i}] == {b}\n' for i, b in enumerate(hashlib.sha256(FONT.read_bytes()).digest()))
                     + '  print "tag revision " TAG "\\n"\n'
                     + '  let one = TAG[0] == 111\n  let expected = if one then "one" else "two"\n'
-                    + '  for i in 0..3 { assert TAG[i] == expected[i] }\n  exit (if one then 1 else 2)\n}\n')
+                    + '  for i in 0..3 { assert TAG[i] == expected[i] }\n'
+                    # Leave a window for a churn child to exit during the probe.
+                    + '  std.time.sleep 100ms\n  exit (if one then 1 else 2)\n}\n')
 
             probe(b"one")
             (src / "stock.g").write_text(f'const FONT str = {stockfont}\n'
@@ -124,6 +126,10 @@ def main():
             stockparent = next((BUILD / "at" / first).rglob("stockparent.g.bin"))
             garden("build", "churn.main", first)
             churn = next((BUILD / "at" / first).rglob("churn.g.bin"))
+            garden("build", "parent.main", first)
+            parent = next((BUILD / "at" / first).rglob("parent.g.bin"))
+            garden("build", "stock.main", first)
+            stock = next((BUILD / "at" / first).rglob("stock.g.bin"))
             garden("build", "kid.main", first)
             kid = next((BUILD / "at" / first).rglob("kid.g.bin"))
             # New bytes are a new id: a second revision, while the cached
@@ -136,7 +142,7 @@ def main():
             ran("start", binary, "cached-one", expect=1)
             garden("halt")
             boot("prog0=/garden/" + str(kid.relative_to(ROOT)))
-            ran("run", "parent.main", first)
+            ran("load", parent)
             # Prior occupants' EXITED notices can arrive after START for a reused slot.
             # Observe the guest launch itself, from its named start until that slot's next exit.
             console = BUILD / (instance + ".console")
@@ -175,8 +181,7 @@ def main():
             garden("halt")
             # Source with no filesystem has the catalog's blobs alone.
             boot(filesystem=False)
-            ran("run", "stock.main", first)
-            stock = next((BUILD / "at" / first).rglob("stock.g.bin"))
+            ran("load", stock)
             assert "refused" in garden("start", binary, "denied", ok=False)
             garden("halt")
             garden("boot", "offscreen=1", "buildport=0", "service=0", "gateway=0",
@@ -187,7 +192,7 @@ def main():
             catalog_run("_build/tests/progreader.g.bin", stock.relative_to(ROOT))
             catalog_run("_build/tests/progreader.g.bin", "_build/tests/progspawn.g.bin", needs_init=False)
             print("Blob constants: full Noto from the catalog, empty and 3-byte blobs put, initializer, two revisions, "
-                  "direct cache, independent source build, same-binary and separate-program spawn, service recovery, "
+                  "direct cache, explicit source build, same-binary and separate-program spawn, service recovery, "
                   "no filesystem and bare public catalog passed.")
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", instance], cwd=ROOT, capture_output=True, timeout=120)

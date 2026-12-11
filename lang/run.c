@@ -149,8 +149,7 @@ static int roots(struct checker* ck, const char* name) {
 /* The definition and what it reaches checked, then its two hashes.
  * The stacks and coroutine passes are not run: a hash does not say that
  * the program builds. */
-int run_hash(
-    struct checker* ck, char* after, const char* name, const uint8_t* source, struct out* out) {
+static int check_hash_root(struct checker* ck, const char* name) {
     if (!roots(ck, name)) {
         return 2;
     }
@@ -161,6 +160,21 @@ int run_hash(
     }
     check_structural(ck);
     ck->root = root;
+    return 0;
+}
+
+int run_code_hash(struct checker* ck, char* after, const char* name, uint8_t digest[32]) {
+    int status = check_hash_root(ck, name);
+    return status ? status
+                  : hash_code((struct hasher*)(void*)after, ck, ck->root, digest) != HASH_OK;
+}
+
+int run_hash(
+    struct checker* ck, char* after, const char* name, const uint8_t* source, struct out* out) {
+    int status = check_hash_root(ck, name);
+    if (status)
+        return status;
+    uint32_t root = ck->root;
     return hash_print((struct hasher*)(void*)after, ck, root, name, source, out) != 0 ? 2 : 0;
 }
 

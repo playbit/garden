@@ -14,6 +14,7 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtsv/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
+| Native guest compiler | CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's `build-target/aarch64-linux` directory, or supply an equivalent CMake toolchain with `TOOLCHAIN`. The first image build compiles the pinned LLVM sources. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
@@ -97,6 +98,9 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
+Run `gmake test-compiler-parity` on Apple silicon to compare the guest's Hello
+and Home binaries byte-for-byte with the pinned Mac helper and check that
+starting Hello by program hash reuses the cached binary across a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
@@ -371,9 +375,8 @@ neither.
 Run `python3 tests/resource-start.py` on a Mac with a visible
 display for the launch acceptance test. Leave each gradient window visible
 until it exits. The test puts the gradient shader, and its `gradient.main`
-passes the blob constant to `tests.gpugradient.render`. `garden build`
-(SDK) and `garden src build` (in-instance compiler) produce the same
-executable. It renders that executable and one built after a put of a
+passes the blob constant to `tests.gpugradient.render`. The test compares the guest’s ref-qualified and explicit builds with an
+independent checkout build of the same executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
@@ -385,7 +388,7 @@ boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.
 
 Run `python3 tests/resource-launch.py` to exercise launches
-from the SDK, in-instance compiler, binary cache and program catalog with
+from the guest compiler, binary cache and program catalog with
 the full Noto font, an empty blob and a 3-byte blob.
 
 ### Verified public range reads
