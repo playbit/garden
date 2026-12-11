@@ -3337,7 +3337,10 @@ fn pointer p scene.Pointer = {
     if hover == owner then hover = 0
     changed = true
   } else if p.what == scene.PointerDown && left then {
-    clicks = scene.clickcount (lastdown == owner) clicks p.time lasttime (p.x - lastx) (p.y - lasty)
+    let dx = p.x - lastx
+    let dy = p.y - lasty
+    let near = dx >= -scene.CLICKNEAR && dx <= scene.CLICKNEAR && dy >= -scene.CLICKNEAR && dy <= scene.CLICKNEAR
+    clicks = if lastdown == owner && p.time >= lasttime && p.time - lasttime <= scene.CLICKTIME && near then min 3 (clicks + 1) else 1
     lastdown = owner
     lasttime = p.time
     lastx = p.x

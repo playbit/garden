@@ -338,13 +338,6 @@ fn wordspan s str, i int -> int, int = {
   a, b
 }
 
--- Keep the entire initially pressed unit selected when a drag crosses
--- back over it, including when the hit is a caret on its near edge.
-fn dragrange first int, end int, lo int, hi int -> int, int = {
-  if lo < first then return end, lo
-  first, if hi > end then hi else end
-}
-
 -- A chain is walked for an extended grapheme. An explicit emoji presentation
 -- and an emoji ligature request the color glyph when that face has it.
 type Fonts = rec order buffer 3 FontKind, color noto.Face

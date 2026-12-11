@@ -26,6 +26,12 @@ fn glyphpoint bytepos int -> f32, f32 = {
   0, 0
 }
 
+fn firstspan line int, lo int, hi int -> float, float = {
+  var cursor = std.scene.selection.lines[line].first
+  let a, b = std.scene.selection.span line lo hi (ref cursor)
+  a, b
+}
+
 fn granular group int = {
   use std.scene.selection
   let x, y = glyphpoint 10
@@ -50,17 +56,16 @@ fn granular group int = {
   assert selection.anchor == selection.head
 }
 
--- Source offsets increase while these glyphs run from right to left.
--- Clicking the leftmost glyph still takes the word at its source byte.
-fn backwards -> arr 42 byte = {
-  var letter = arr 42 byte
-  store letter 4 (i32 1280)
+-- The source word bc occupies two disjoint intervals of the row.
+fn reordered -> arr 56 byte = {
+  var letter = arr 56 byte
+  store letter 4 (i32 1920)
   store letter 16 (i32 640)
-  letter[37] = 1
-  letter[38] = 2
-  letter[39] = 97
-  letter[40] = 32
-  letter[41] = 98
+  store letter 40 (i32 1280)
+  for i in 0..4 {
+    letter[48 + i] = byte i
+    letter[52 + i] = "a bc"[i]
+  }
   letter
 }
 
@@ -106,7 +111,7 @@ fn main = {
           let l = selection.lines[line]
           let next = selection.stops[selection.lines[line + 1].first].offset
           if next > l.after && selection.source[l.after] == 32 then {
-            let left, right = selection.span line l.after next
+            let left, right = firstspan line l.after next
             assert left == right
             soft = true
           }
@@ -134,11 +139,11 @@ fn main = {
         record.text[bytepos] = old
       }
       if groups == 3 then {
-        let left, right = selection.span 0 0 1
+        let left, right = firstspan 0 0 1
         assert right - left == 4
-        let cr, lf = selection.span 1 1 3
+        let cr, lf = firstspan 1 1 3
         assert lf - cr == 4
-        let a, b = selection.span 0 1 3
+        let a, b = firstspan 0 1 3
         assert a == b
       }
       if groups == 2 then {
@@ -176,8 +181,8 @@ fn main = {
   let ok = scene.NoReason
   assert store.put 0 { id = 503, kind = scene.Surface, w = 64, h = 20 } "" 0 ok == ok
   assert store.put 0 { id = 504, parent = 503, kind = scene.Group, flags = scene.NODE_SELECTABLE, w = 64, h = 20 } "" 0 ok == ok
-  let letter = backwards ()
-  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 30, h = 16, textsize = 42, saidsize = 3 } letter 0 ok == ok
+  let letter = reordered ()
+  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 40, h = 16, textsize = 56, saidsize = 4 } letter 0 ok == ok
   store.open (ref shown) 3 1 1 1
   store.place (ref shown) 0 { x1 = 600, y1 = 600 } 0
   shown.above = shown.rows.len
@@ -188,7 +193,15 @@ fn main = {
   assert hit >= shown.above && shown.rows[hit].tree.node.id == 504
   assert selection.start (ref shown) hit edge edge 1
   assert selection.start (ref shown) hit edge edge 2
-  assert same (selection.bytes ()) "b"
+  assert same (selection.bytes ()) "bc"
+  var stop = selection.lines[0].first
+  let first, middle = selection.span 0 2 4 (ref stop)
+  let third, end = selection.span 0 2 4 (ref stop)
+  assert third - first == 20 && end - first == 30
+  let second, last = firstspan 0 0 1
+  assert middle - first == 10 && last - second == 10 && second - first == 30
+  let caret, _ = selection.hit (f32 last) edge
+  assert caret == 1
   selection.move (ref shown) 60 15
   assert selection.permitted (ref shown) true
   store.endsurface (store.node 0 503)

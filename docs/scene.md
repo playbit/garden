@@ -547,7 +547,9 @@ The compositor resolves a left drag against the shown frame, draws a box
 behind each selected row and publishes its bytes on Command-C. A double-click
 selects a word and a triple-click selects its source paragraph, including the
 hard break. A drag holds the initial word or paragraph and includes whole
-units on either side as the pointer moves across it. Picking a
+units on either side as the pointer moves across it. Highlight boxes follow
+the displayed glyph positions, including separate intervals on the same
+row. Copy preserves source byte order. Picking a
 button keeps the press in the button. A press outside the group, a key
 sent to a field or replacement of the group’s source clears the selection.
 While the shown-text range is nonempty the compositor omits the boxes the kit

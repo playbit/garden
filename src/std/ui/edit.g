@@ -1337,9 +1337,13 @@ fn drag t view byte, x int, y int = {
     a = pa
     b = pb
   }
-  let anchor, head = std.text.dragrange drag0 drag1 a b
-  f.anchor = anchor
-  f.head = head
+  if a < drag0 then {
+    f.anchor = drag1
+    f.head = a
+  } else {
+    f.anchor = drag0
+    f.head = most drag1 b
+  }
   f.upstream = false
   f.goal = -1
   reveal t

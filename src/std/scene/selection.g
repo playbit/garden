@@ -2,13 +2,18 @@
 -- Source offsets are prefix sums of that group's indexed runs in drawing order.
 -- Omitted separators advance the stream without adding a caret to the row.
 
-type Stop = rec offset int, x f32, drawn float
+type Stop = rec
+  offset int,
+  x f32,
+  after i32,
+  drawn float
 
 type Line = rec
   packet int,
   row u32,
   parent u32,
   first int,
+  sourcefirst int,
   end int,
   after int,
   right f32,
@@ -52,6 +57,41 @@ fn clear = {
   anchor = 0
   head = 0
 }
+
+-- Logical byte intervals travel with their stops. Most rows are already
+-- in physical order. Heap-sort a reordered row in place with bounded work.
+fn visual l ref Line = {
+  l.sourcefirst = stops[l.first].offset
+  var ordered = true
+  for i in l.first..l.end {
+    let end = if i + 1 < l.end then stops[i + 1].offset else l.after
+    stops[i].after = i32 end
+    if i > l.first && stops[i].drawn < stops[i - 1].drawn then ordered = false
+  }
+  if ordered then return
+  var count = l.end - l.first
+  var root = count / 2
+  while count > 1 {
+    if root > 0 then root = root - 1 else {
+      count = count - 1
+      let tmp = stops[l.first]
+      stops[l.first] = stops[l.first + count]
+      stops[l.first + count] = tmp
+    }
+    var parent = root
+    let held = stops[l.first + parent]
+    while parent * 2 + 1 < count {
+      var child = parent * 2 + 1
+      if child + 1 < count && later stops[l.first + child + 1] stops[l.first + child] then child = child + 1
+      if !later stops[l.first + child] held then break
+      stops[l.first + parent] = stops[l.first + child]
+      parent = child
+    }
+    stops[l.first + parent] = held
+  }
+}
+
+fn later a Stop, b Stop -> bool = a.drawn > b.drawn || a.drawn == b.drawn && a.offset > b.offset
 
 -- The source and carets of the selected group in this exact frame. Never
 -- include text in an embedded scene, a press target or a nested selection.
@@ -108,19 +148,20 @@ fn index f ref store.Frame -> bool = {
         push lines Line { packet = i, row = row, parent = n.parent, first = stops.len, after = base, top = r.tree.y, bottom = r.tree.y + n.h, drawtop = r.y, drawbottom = r.y + float n.h }
       }
       let l = ref lines[lines.len - 1]
-      if empty then push stops Stop { base, r.tree.x, r.x }
+      let basefirst = stops.len
+      if empty then push stops Stop { offset = base, x = r.tree.x, drawn = r.x }
       for g in 0..count {
         let offset = base + int r.tree.text[count * PLACEMENT + g]
         if stops.len == l.first || stops[stops.len - 1].offset != offset then {
           let dx = load i32 r.tree.text (g * PLACEMENT + 4)
-          push stops Stop { offset, r.tree.x + f32 dx / 64, r.x + float dx / 64 }
+          push stops Stop { offset = offset, x = r.tree.x + f32 dx / 64, drawn = r.x + float dx / 64 }
         }
       }
       l.end = stops.len
-      l.drawright = r.x + float n.w
+      if l.first == basefirst || r.x + float n.w > l.drawright then l.drawright = r.x + float n.w
       if r.y < l.drawtop then l.drawtop = r.y
       if r.y + float n.h > l.drawbottom then l.drawbottom = r.y + float n.h
-      l.right = r.tree.x + n.w
+      if l.first == basefirst || r.tree.x + n.w > l.right then l.right = r.tree.x + n.w
       if r.tree.y < l.top then l.top = r.tree.y
       if r.tree.y + n.h > l.bottom then l.bottom = r.tree.y + n.h
     }
@@ -129,6 +170,7 @@ fn index f ref store.Frame -> bool = {
   if changed || sourcelen >= 0 && size != sourcelen then trim lines
   if lines.len == 0 then return false
   if sourcelen < 0 then sourcelen = size
+  for i in 0..lines.len { visual (ref lines[i]) }
   true
 }
 
@@ -145,8 +187,6 @@ fn permitted f ref store.Frame, chain bool -> bool = {
 
 -- Return the nearest caret and the cluster under the pointer. A word
 -- press on the right half of its final glyph still belongs to that word.
--- Until a stop is left of x, keep the leftmost one. Source offsets
--- are ordered, but a sender can place the glyphs in either direction.
 fn hit x f32, y f32 -> int, int = {
   let py = if y < top then top else if y > bottom then bottom else y
   if py < lines[0].top then return 0, 0
@@ -163,16 +203,11 @@ fn hit x f32, y f32 -> int, int = {
   }
   let l = lines[line]
   var under = stops[l.first].offset
-  var left = stops[l.first].x
-  var best = l.after
+  var best = int stops[l.end - 1].after
   var dx = if x < l.right then l.right - x else x - l.right
   for i in l.first..l.end {
     let q = stops[i]
-    let nearer = if left > x then q.x < left else q.x <= x && q.x >= left
-    if nearer then {
-      under = q.offset
-      left = q.x
-    }
+    if q.x <= x then under = q.offset
     let d = if x < q.x then q.x - x else x - q.x
     if d < dx then {
       dx = d
@@ -201,7 +236,11 @@ fn start f ref store.Frame, j int, x f32, y f32, time u64 -> bool = {
   let r = ref f.rows[j]
   if r.input || r.tree.node.kind != Group || r.tree.node.flags & NODE_SELECTABLE == 0 then return false
   let same = owner == r.slot && node == r.tree.node.id && lifetime == r.lifetime
-  let count = clickcount same clicks time presstime (x - pressx) (y - pressy)
+  let dx = x - pressx
+  let dy = y - pressy
+  let near = dx >= -CLICKNEAR && dx <= CLICKNEAR && dy >= -CLICKNEAR && dy <= CLICKNEAR
+  let again = same && near && time >= presstime && time - presstime <= CLICKTIME
+  let count = if !again then 1 else if clicks < 3 then clicks + 1 else 3
   clear ()
   clicks = count
   presstime = time
@@ -226,13 +265,17 @@ fn start f ref store.Frame, j int, x f32, y f32, time u64 -> bool = {
 fn move f ref store.Frame, x f32, y f32 = {
   if !dragging || !index f then return
   let a, b = range x y
-  let fixed, moving = text.dragrange presslo presshi a b
-  anchor = fixed
-  head = moving
+  if a < presslo then {
+    anchor = presshi
+    head = a
+  } else {
+    anchor = presslo
+    head = if b > presshi then b else presshi
+  }
 }
 
 -- The drawing loop maintains its own line cursor through each scope pass.
-fn paintline i int, cursor ref int, k paint.Clip, dim u32, scale f32 = {
+fn paintline g ref wgpu.Gpu, onto wgpu.TextureView, i int, cursor ref int, k paint.Clip, dim u32, scale f32, target f32 = {
   var line = copy cursor
   while line < lines.len && lines[line].packet < i { line = line + 1 }
   cursor = line
@@ -241,34 +284,48 @@ fn paintline i int, cursor ref int, k paint.Clip, dim u32, scale f32 = {
   cursor = line + 1
   let lo = if anchor < head then anchor else head
   let hi = if anchor > head then anchor else head
-  let left, right = span line lo hi
-  if right > left then {
-    let edges = paint.Edges { f32 (store.pixel left scale), f32 (store.pixel l.drawtop scale), f32 (store.pixel right scale), f32 (store.pixel l.drawbottom scale) }
-    paint.box k { x = edges.left / scale, y = edges.top / scale, w = (edges.right - edges.left) / scale, h = (edges.bottom - edges.top) / scale, pixels = Some edges } 0x3C003B0039003500 dim
+  var stop = l.first
+  while stop <= l.end {
+    let left, right = span line lo hi (ref stop)
+    if right <= left then continue
+    let x = float (store.pixel left scale) / float scale
+    let y = float (store.pixel l.drawtop scale) / float scale
+    let x1 = float (store.pixel right scale) / float scale
+    let y1 = float (store.pixel l.drawbottom scale) / float scale
+    let edges = paint.Edges { f32 (x * float target), f32 (y * float target), f32 (x1 * float target), f32 (y1 * float target) }
+    if !paint.room 1 then paint.part g onto
+    paint.box k { x = f32 x, y = f32 y, w = f32 (x1 - x), h = f32 (y1 - y), pixels = Some edges } 0x3C003B0039003500 dim
   }
 }
 
--- A selected hard break occupies the same four-unit stub as a field's newline.
-fn span line int, lo int, hi int -> float, float = {
+-- One continuous visual interval of the selected source, moving cursor
+-- on to the next. The hard break has its own four-unit cell at the end.
+fn span line int, lo int, hi int, cursor ref int -> float, float = {
   let l = lines[line]
-  let end = if line + 1 < lines.len then stops[lines[line + 1].first].offset else sourcelen
-  if hi <= stops[l.first].offset || lo >= end then return 0, 0
-  var newline = false
+  let end = if line + 1 < lines.len then lines[line + 1].sourcefirst else sourcelen
+  if hi <= l.sourcefirst || lo >= end then {
+    cursor = l.end + 1
+    return 0, 0
+  }
+  var left = float 0
+  var right = float 0
+  var active = false
+  while copy cursor < l.end {
+    let i = copy cursor
+    let q = stops[i]
+    if int q.after > lo && q.offset < hi && int q.after > q.offset then {
+      if !active then left = q.drawn
+      active = true
+      right = if i + 1 < l.end then stops[i + 1].drawn else l.drawright
+    } else if active then return left, right
+    cursor = i + 1
+  }
+  cursor = l.end + 1
   if end > l.after && hi > l.after then {
     let begin, after = text.linebreak.paragraph source[l.after..end] 0
-    newline = after > begin && l.after + begin < hi && l.after + after > lo
+    if after > begin && l.after + begin < hi && l.after + after > lo then return (if active then left else l.drawright), l.drawright + 4
   }
-  var left = if lo >= l.after then l.drawright else stops[l.first].drawn
-  var right = l.drawright
-  for s in l.first..l.end {
-    let q = stops[s]
-    if lo < l.after && q.offset <= lo then left = q.drawn
-    if q.offset >= hi then {
-      right = q.drawn
-      break
-    }
-  }
-  left, if newline then l.drawright + 4 else right
+  left, right
 }
 
 fn bytes -> str = {
