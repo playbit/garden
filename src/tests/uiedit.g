@@ -759,7 +759,7 @@ fn roomy f ref std.ui.Field, t view byte, room int = {
   use std.ui.edit
   edit.bind f t coord
   edit.unbind f
-  let _ = edit.roomed f.id room
+  let _ = edit.roomed f.id room 0
 }
 
 -- Row r of the field of many lines worked on.
@@ -920,18 +920,18 @@ fn manyrows = {
   edit.bind (ref note) page coord
   assert edit.ed.rows == 4
   edit.unbind (ref note)
-  assert edit.roomed note.id 200 && !edit.roomed note.id 200
+  assert edit.roomed note.id 200 0 && !edit.roomed note.id 200 0
   edit.bind (ref note) page coord
   assert edit.ed.rows == 1 && edit.ed.room == 200 * 64
   edit.unbind (ref note)
-  assert !edit.roomed note.id 200 && edit.wanted 987654 == 0
+  assert !edit.roomed note.id 200 0 && (edit.wanted 987654).room == 0
   for n in 0..4 {
     edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
     assert went pages[n * 256..n * 256 + 256] edit.KEY_A META && edit.paste pages[n * 256..n * 256 + 256] "aaaa bbbb cccc dddd" 0
     edit.unbind (ref notes[n])
-    assert edit.roomed notes[n].id 60
+    assert edit.roomed notes[n].id 60 0
   }
-  assert edit.roomed note.id 60
+  assert edit.roomed note.id 60 0
   for _ in 0..2 {
     for n in 0..5 {
       ui.describing = ui.describing + 1
@@ -939,12 +939,12 @@ fn manyrows = {
         edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
         assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
         edit.unbind (ref notes[n])
-        assert !edit.roomed notes[n].id 60
+        assert !edit.roomed notes[n].id 60 0
       } else {
         edit.bind (ref note) page coord
         assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
         edit.unbind (ref note)
-        assert !edit.roomed note.id 60
+        assert !edit.roomed note.id 60 0
       }
     }
   }
@@ -1067,7 +1067,7 @@ fn slices = {
   }
   assert cache.pending == 0
   edit.unbind (ref tome)
-  assert edit.roomed tome.id 1
+  assert edit.roomed tome.id 1 0
   edit.bind (ref tome) bytes coord
   let end = edit.viewport bytes (edit.ed.rows * edit.LINE - 80) 80
   let tail = edit.rows[edit.ROWS - 1]
@@ -1170,12 +1170,12 @@ fn positions = {
   edit.bindat (ref f) bytes coord near
   assert edit.viewport bytes near 80 == near
   edit.unbind (ref f)
-  assert edit.roomed f.id 1000
+  assert edit.roomed f.id 1000 0
   edit.bind (ref f) bytes coord
   let nearend = 94 * edit.LINE + 7
   assert edit.viewport bytes nearend 80 == nearend && edit.ed.rows == 100
   edit.unbind (ref f)
-  assert edit.roomed f.id 400
+  assert edit.roomed f.id 400 0
   f.len = 4159
   f.version = f.version + 1
   edit.bind (ref f) bytes coord

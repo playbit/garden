@@ -105,6 +105,7 @@ fn main = {
   steps ()
   pointer ()
   costs ()
+  mounted ()
 }
 
 -- The window: the button, then the fields in the order Tab takes them.
@@ -195,8 +196,10 @@ fn clipped what int, gesture u32, text str -> bool = {
 }
 
 -- A description of the window, each record taken by the scene.
-fn frame = {
-  std.ui.describe { view () }
+fn frame = present { view () }
+
+fn present body (fn) = {
+  std.ui.describe { body () }
   std.ui.changes { remove id node payload =>
     if remove then {
       if !std.scene.store.delete 0 id then panic "uifields: FAILED: the scene has no node to delete\n"
@@ -1084,4 +1087,55 @@ fn costs = {
   }
   fresh ()
   print "uifields: a letter typed into a line of 40 bytes and the window described after it took " (line / 1000) " us, and into a field of many lines that holds 1,000 bytes " (many / 1000) " us, where a description of the window after nothing changed takes " (idle / 1000) " us\n"
+}
+
+-- The first description of a populated field, before it has a scene node.
+-- The last paragraph starts below the list's overscan.
+-- The first narrow-glyph paragraph predicts too few rows for the
+-- four wide-glyph paragraphs. The first present must reach the bottom.
+fn mounted = {
+  use std.ui std.ui.edit
+  var text = arr 65536 byte
+  for i in 0..text.len {
+    text[i] = if i < 800 && i % 80 == 79 then 10 else if i % 8 == 7 then 32 else 97
+  }
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = text.len }
+  ui.winh = 800
+  present { let _ = ui.field 987 (ref f) text { w = 400, h = 80, color = 987 } INK }
+  let cache = edit.laid[edit.ed.slot]
+  assert cache.id == f.id && cache.pending > 0 && cache.measuredbytes > 0 && cache.measuredbytes <= 790
+  assert ui.nlists == 1 && ui.lists[0].last == 14
+  let group = scrollof (clipof (boxof 987)).id
+  let first = edit.rows[0]
+  assert hears group.id 0 text[int first.start..int first.end] INK
+  var growing = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  for i in 0..4500 { text[i] = if i % 900 == 899 then 10 else 97 }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, maxh = 480, color = 988 } INK }
+  let tall = scrollof (clipof (boxof 988)).id
+  let bottom = edit.rows[29]
+  assert tall.h == 480 && hears tall.id 29 text[int bottom.start..int bottom.end] INK
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 80, color = 988 } INK }
+  present { }
+  present { let _ = ui.field 988 (ref growing) text { w = 240, h = 480, color = 988 } INK }
+  assert hears (scrollof (clipof (boxof 988)).id).id 29 text[int bottom.start..int bottom.end] INK
+  for i in 0..4604 { text[i] = if i < 1800 then 105 else if (i - 1800) % 701 == 0 then 10 else 87 }
+  var mixed = ui.Field { flags = ui.FIELD_MULTI, len = 4604 }
+  ui.winh = 1440
+  present { let _ = ui.field 990 (ref mixed) text { w = 240, maxh = 1440, color = 990 } INK }
+  let mixedbox = scrollof (clipof (boxof 990)).id
+  let mixedrow = edit.rows[89]
+  assert mixedbox.h == 1440 && !mixedrow.pending && hears mixedbox.id 89 text[int mixedrow.start..int mixedrow.end] INK
+  present {
+    let _ = ui.field 990 (ref mixed) text { w = 240, minh = 480, maxh = 80, color = 990 } INK
+  }
+  let minimum = scrollof (clipof (boxof 990)).id
+  let lowrow = edit.rows[29]
+  assert minimum.h == 480 && hears minimum.id 29 text[int lowrow.start..int lowrow.end] INK
+  var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
+  present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
+  let hug = boxof 989
+  let one = edit.rows[0]
+  assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
+  print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
 }

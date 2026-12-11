@@ -755,6 +755,9 @@ global rowwish int = 0
 -- Offset adjustment for the next list when rows above its view change height.
 global rowshift int = 0
 
+-- A field knows its list's inner height before its first scene node exists.
+global rowview int = -1
+
 -- The next list described is scrolled, as little as shows it, to have
 -- row i in view: a row picked by a key or from elsewhere, which may be
 -- far from the rows the list last described.
@@ -766,6 +769,8 @@ fn rowto i int = { wantrow = i }
 -- was ever laid out.
 fn rows k int, b Box, asked int, rowh int -> int, int = {
   let shift = rowshift
+  let height = rowview
+  rowview = -1
   rowshift = 0
   if rowh < 1 then panic "ui: FAILED: a list's rows are at least a unit high\n"
   var bb = b
@@ -780,11 +785,11 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   let n = min asked (max 0 ((LONGEST - 2 * pad) / rowh))
   if n < asked then cutrows = cutrows + asked - n
   var off = 0
-  var view = winh
+  var view = if height >= 0 then height else winh
   let g = int (find (mix els[current].key 2))
   if g != 0 && sent[g].shown then {
     off = int (-sent[g].n.scrolly)
-    view = int sent[g].n.h
+    if height < 0 then view = int sent[g].n.h
   }
   off = max 0 (off + shift)
   if wantrow >= 0 then {
@@ -2769,6 +2774,7 @@ fn present w ref Window = {
   inflight = true
 }
 
+-- A new field gets its width, then the height of its wrapped rows.
 fn describe body (fn) = {
   edit.frameid = edit.frameid + 1
   edit.framebudget = edit.SLICE
@@ -2780,7 +2786,7 @@ fn describe body (fn) = {
   drawend = 0
   drawlost = false
   keysread = false
-  for pass in 0..2 {
+  for pass in 0..3 {
     for _ in 0..4 {
       begin ()
       t0 = cpuTicks ()
@@ -2802,10 +2808,11 @@ fn describe body (fn) = {
     layout ()
     var rewrap = false
     for q in 0..nwraps {
-      if edit.roomed wrapids[q] (els[wraps[q]].w - 2 * padw wraps[q]) then rewrap = true
+      let i = wraps[q]
+      if edit.roomed wrapids[q] (els[i].w - 2 * padw i) (max 0 (els[i].h - 2 * padh i)) then rewrap = true
     }
     if !rewrap then break
-    if pass == 1 then changed = true else if !waiting then keyn = 0
+    if pass == 2 then changed = true else if !waiting then keyn = 0
   }
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"

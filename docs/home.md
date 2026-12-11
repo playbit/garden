@@ -851,18 +851,12 @@ it is shaped or said to the scene, it is not copied or cut, no step
 that undoes it is kept, and a second press takes all of it wherever
 it is.
 
-A field is described for the room the layout gave it. The layout says
-that after the description, so a description whose layout gives a
-field of many lines, or a line that has the keys or is scrolled,
-another room than it was described with is run once more, with that
-room and without the keys the first run read: one frame shows the rows
-of the new width and the line scrolled to its caret. The rooms of eight
-such fields are known in a description. That second run is a field's
-cost when its box changes; the first time a line has the keys or a
-field of many lines is described, and for either again once eight
-other fields were given their rooms since; and for a line whose box
-hugs its text at every key that makes the text wider or narrower: give
-a line a width. A kept block (`std.ui.memo`)
+A field is described again when layout gives it a new width. If rewrapping
+also changes its height, a third pass fills the measured viewport before
+the first present. A pass uses each key once. The kit remembers the rooms
+of eight fields. A field that hugs its width needs its glyphs to measure
+that width, including on first mount. A single line with a fixed width
+avoids measuring again when a key changes its text width. A kept block (`std.ui.memo`)
 with a field of many lines in it is described at every description.
 What came in is applied in its order, each press and key to the text
 and the scroll as the ones before it left them: a press that follows a
@@ -872,7 +866,9 @@ them, so the press waits for the next frame, which has the scroll the
 keys left.
 
 For a multiline field over 4 KiB, a new version, width or font weight
-starts a paragraph index. The kit wraps the paragraphs in view, including
+starts a paragraph index. On first mount the layout supplies the inner
+height as well as the width. The first frame uses that height for both
+paragraph wrapping and the list of rows it describes. The kit wraps the paragraphs in view, including
 the list's overscan. For each remaining paragraph it divides the byte
 length by the measured mean bytes per row, rounding up. Scrolling into
 an estimate measures that paragraph immediately. When a paragraph above
