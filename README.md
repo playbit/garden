@@ -30,19 +30,25 @@ source and data with you when you change machines. [Project design](docs/project
 ## Project status
 
 Garden boots on Apple silicon in a Linux VM under Virtualization.framework. Home and
-the compositor draw through WebGPU, and cells can keep state across reboots. The web
-host runs the same supervisor and cells in a browser with WebGPU and WebAssembly
-JSPI. The browser demo starts with Garden’s source graph and gives each page load a
-fresh disk. [Try Garden in your browser](https://playbit.garden/garden/)
+the compositor draw through WebGPU. You can edit a G program, restart it under
+the same label and keep its persistent heap and store. A small local system can
+also boot from the source hash of its G root function.
+[Boot a local G system](docs/running.md#boot-a-local-g-system)
 
-Two instances on one Mac can synchronize their source graphs and their programs’
-tree stores with `garden link`. Gardens signed in to separate accounts can also
-share a program by hash through a configured access point. Once the recipient has
-fetched and pinned the source, it can build and run the program with the author
+The web host runs aarch64 Garden cells in Chromium with WebGPU and WebAssembly
+JSPI. The browser demo opens Home with Garden’s source graph on a fresh disk.
+Changes last until you reload or power off.
+[Try Garden in your browser](https://playbit.garden/garden/)
+
+Two instances on one Mac running the replicator can synchronize their source
+graphs and matching program stores with `garden link`. A configured access point
+lets instances on the same Playbit account sync vault items marked for that
+account. People on separate accounts can use it to share a program by hash.
+Once you fetch and pin the source, you can build and run it with the author
 offline. Builds use a compiler on a trusted Mac. [Sharing a program](docs/sharing.md)
 
-Account-wide sync across machines, automatically restarting a cell with edited code,
-and booting on a Raspberry Pi 5 are planned.
+Syncing an account’s full source index across machines and booting on a
+Raspberry Pi 5 are planned.
 [Milestones](docs/project.md#6-milestones-after-m0)
 
 ## Build and run
@@ -52,14 +58,19 @@ installed, run these commands from the checkout. Use matching Homebrew versions 
 LLVM and LLD.
 
 ```sh
-brew install llvm lld make gnu-sed
+brew install llvm lld make
 gmake
 ./run.sh
 ```
 
-`./run.sh` opens Home and leaves the instance running. On the first boot, import the
-checkout’s G sources into that instance. You can then select **Source → main** in
-Home or inspect a definition from the shell.
+`./run.sh` opens Home with the filesystem and leaves the instance running.
+Home uses the on-device model for chat when its weights are in the store.
+On a fresh disk, Home uses Claude Code if it’s installed on the Mac.
+[Running the model locally](docs/llm_plan.md#trying-it)
+
+On the first boot from a checkout, import the G sources into that instance.
+You can then select **Source → main** in Home or inspect a definition from
+the shell.
 
 ```sh
 _build/garden src import src
@@ -113,6 +124,7 @@ C app, or `tools/build-app.sh tests.hello.main` to rebuild one G program.
 | [docs/project.md](docs/project.md) | the vision, the architecture, the decisions and the milestones |
 | [docs/source.md](docs/source.md) | the source graph, boot by hash and apps |
 | [G primer](docs/lang-primer.md) · [language spec](docs/lang.md) | writing a G program and looking up the full rules |
+| [Home and the UI kit](docs/home.md) · [The scene](docs/scene.md) | building an app interface and drawing it on the desktop |
 | [Access point protocol](ap/protocol.md) · [Garden client](ap/guest.md) | the open wire protocol, interoperability vectors and client integration |
 | [docs/store.md](docs/store.md) | what is on the disk, byte for byte |
 | [docs/concurrency.md](docs/concurrency.md) | many cores, and what keeps cells and data movable between machines |
