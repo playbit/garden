@@ -114,8 +114,11 @@ final class BuildPort {
     let root, kernel, initrd, snapshot, sdk, backend: URL
     let fingerprint: Data
     private let cacheKey: Data
-    private var connection: Int32 = -1 // VM queue only
-    private var session: UInt64 = 0
+    private let lifecycle = NSLock()
+    private let workers = DispatchGroup()
+    private var stopped = false
+    private var connection: Int32 = -1
+    private var session: UInt64 = 0 // VM queue only
 
     static func prepare(kernel: URL, initrd: URL, line: String) -> BuildPort? {
         guard buildLine(line) else { return nil }
@@ -197,6 +200,9 @@ final class BuildPort {
     // Replace both socket ends between guest opens. A worker from the last
     // life can finish only on its own (now closed) stream.
     func freshAttachment() -> VZSerialPortAttachment? {
+        lifecycle.lock()
+        defer { lifecycle.unlock() }
+        guard !stopped else { return nil }
         session &+= 1
         if connection >= 0 {
             shutdown(connection, SHUT_RDWR)
@@ -210,15 +216,33 @@ final class BuildPort {
         return VZFileHandleSerialPortAttachment(fileHandleForReading: handle, fileHandleForWriting: handle)
     }
     func open(_ port: VZVirtioConsolePort) {
+        lifecycle.lock()
+        defer { lifecycle.unlock() }
+        guard !stopped else { return }
         let fd = dup(connection)
         guard fd >= 0 else { port.attachment = nil; return }
         let life = session
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async(group: workers) {
             self.serve(fd)
             vmQueue.async {
                 if self.session == life { port.attachment = nil }
             }
         }
+    }
+
+    // Closing the stream wakes both idle readers and the compiler's poll.
+    // Let the worker kill its group and reap the backend before removing its SDK.
+    func stop() {
+        lifecycle.withLock {
+            stopped = true
+            if connection >= 0 {
+                shutdown(connection, SHUT_RDWR)
+                close(connection)
+                connection = -1
+            }
+        }
+        workers.wait()
+        try? fm.removeItem(at: root)
     }
 
     private func serve(_ fd: Int32) {

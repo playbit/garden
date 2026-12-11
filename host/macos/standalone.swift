@@ -180,7 +180,7 @@ func standaloneRelease() {
     standaloneProfile = nil
 }
 func standaloneExit(_ status: Int32) -> Never {
-    if let root = buildPort?.root { try? FileManager.default.removeItem(at: root) }
+    buildPort?.stop()
     standaloneGuard.lock()
     if let home = standaloneProfile { unlink(home + "/garden.pid") }
     standaloneGuard.unlock()
