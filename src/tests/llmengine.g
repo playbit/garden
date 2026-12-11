@@ -60,25 +60,76 @@ fn test g ref std.wgpu.Gpu = {
     line = line + 1
     if m != MAKE then fail "a prompt without q4's 64 ids"
     if !generate g line n then wrong = wrong + 1
+    engine.releasehistory g
+    assert engine.capacity == 0
   }
   if !engine.quiet g then wrong = wrong + 1
   if wrong != 0 then {
     print "llmengine: " wrong " prompts not q4's\n"
     exit 1
   }
+  lastpool g
   print "llmengine: ok\n"
+}
+
+-- Only the final pool has a positive score. Exercise the real selector at
+-- the last context position without prefilling a million tokens or binding
+-- a full KV cache. The other 511 picks tie and must be in index order.
+fn lastpool g ref std.wgpu.Gpu = {
+  use sys.llm.engine std.wgpu sys.llm sys.llm.ops std.wgpu.queue std.wgpu.computepass
+  use std.wgpu.buffer std.wgpu.device
+  let last = ops.MAX_CTX / 4 - 1
+  let bytes = u64 ((last + 1) * 128 * 4)
+  let usage = wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_DST
+  let keys = device.createbuffer g engine.dev wgpu.BufferDescriptor { bytes, usage }
+  let norm = device.createbuffer g engine.dev wgpu.BufferDescriptor { 512, usage }
+  let group = engine.group g norm 512 keys bytes engine.unusedkv 4
+  let one = encode (f32 1.0)
+  queue.writebuffer g engine.queue keys (u64 ((last * 128 + 64) * 4)) one
+  queue.writebuffer g engine.queue norm 256 one
+  var query = arr 2048 byte
+  store query[0..2048] 256 (f32 1.0)
+  queue.writebuffer g engine.queue engine.act 0 query[0..2048]
+  queue.writebuffer g engine.queue engine.ints 4 (encode (u32 (ops.MAX_CTX - 1)))
+  let params = ops.Params { op = ops.OP_IDX_SEL, f0 = ops.RMS_EPS, f1 = ops.ROPE_BASE }
+  queue.writebuffer g engine.queue engine.params 0 (encode params)
+  let enc = device.createcommandencoder g engine.dev
+  let pass = wgpu.commandencoder.begincomputepass g enc
+  computepass.setpipeline g pass engine.pipelines[ops.PL_MAIN]
+  var offset = arr 1 u32
+  computepass.setbindgroupwith g pass 0 group offset[0..1]
+  computepass.dispatchworkgroups g pass 1 1 1
+  computepass.end g pass
+  let read = device.createbuffer g engine.dev wgpu.BufferDescriptor { 2048, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST }
+  wgpu.commandencoder.copybuffertobuffer g enc engine.ints 256 read 0 2048
+  let commands = wgpu.commandencoder.finish g enc
+  queue.submit g engine.queue commands
+  var result = arr 2048 byte
+  try buffer.mapasync g read wgpu.MAP_READ 0 2048 result[0..2048]
+  assert load u32 result[0..2048] 0 == u32 last
+  for i in 1..512 { assert load u32 result[0..2048] (4 * i) == u32 (i - 1) }
+  buffer.unmap g read
+  buffer.release g read
+  wgpu.commandbuffer.release g commands
+  computepass.release g pass
+  wgpu.commandencoder.release g enc
+  wgpu.bindgroup.release g group
+  buffer.release g norm
+  buffer.release g keys
+  assert engine.quiet g
+  print "llmengine: selected the last pool at position " (ops.MAX_CTX - 1) "\n"
 }
 
 -- The prompt of n tokens in the history, prefilled and decoded: MAKE ids,
 -- printed and compared with want; whether they are q4's.
 fn generate g ref std.wgpu.Gpu, k int, n int -> bool = {
   use sys.llm.engine
-  engine.reset g
+  if !engine.reset g (n + MAKE) then return false
   let t0 = monotime ()
   var i = 0
   var x = u32 0
   while i < n {
-    let c = if n - i < sys.llm.ops.TC then n - i else sys.llm.ops.TC
+    let c = sys.llm.ops.chunksize i (n - i)
     x = engine.prefill g i c
     i = i + c
   }

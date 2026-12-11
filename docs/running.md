@@ -1122,10 +1122,10 @@ _build/garden halt -n llmstore
 `tests.llmengine` runs the model in the cell, in the llm role's place:
 init grants it the gpu cell and the model's blob constant. It loads
 the model with `sys.llm.engine`, about 30 s on an M5 Max, prints the
-SHA-256 of its op list, which
-`Q4_OPS=<file>` makes q4 write for `shasum -a 256`, and runs the three
+SHA-256 of its op list and runs the three
 prompts of `src/tests/llmengine.ids`, each a line of ids and a line of the
-64 ids q4 made from them, which it compares. It exits 0 when all are q4's.
+64 ids q4 made from them, which it compares. It also scores synthetic pooled
+keys at the final context position and checks all 512 selected indices.
 Run nothing else on the GPU meanwhile: q4 and the cell each hold 33.5 GB.
 
 ```sh
@@ -1142,8 +1142,12 @@ A prompt's line is `tools/qwen4/q4 tok <file> < <text>`, and q4's answer
 Home's grants, the cell's Channel among them. It sends three asks at once,
 which the cell answers in turn: a short one of Home's kind, one of 2,724
 tokens whose message spans three Text records, and the short one with
-max_tokens 8. It prints each answer's text and its Done. `serve.py` (`tools/qwen4`)
-gives the same text and counts for the same conversations.
+max_tokens 8. It cancels six batches of four queued asks before loading completes,
+exercises replacement of two asks, then requests one token
+from a conversation longer than 8,192 tokens. It fills the context with one token
+per digit, submits an 8 MiB word, checks both refusals and gets a token
+from the next ask. It prints each
+answer's text and its Done.
 
 ```sh
 _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
@@ -1152,6 +1156,19 @@ _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=
 _build/garden console -n llmstore -l 100 | grep llmask
 _build/garden halt -n llmstore
 ```
+
+To exercise Home's streaming and repair loop without model weights, boot
+Home with `tests.homestream` as the llm cell, import the source tree and
+submit a request from an unselected new thread. During the fixture's open
+fence, `garden src show thread-2-work app.thread2.helper` reads its first
+definition. The fixture then sends a type error and waits for cancellation.
+The repair should commit `app.thread2.main` to the thread and leave a short
+reply in chat. Follow up with `inspect the code` to verify the model receives
+the current body of main. Use the new thread's number in both names.
+For the cancellation case, submit `hold for discard`, discard that thread
+after its helper appears, and submit a new request from main. The fixture
+reports cancellation and answers the new thread while the helper stays
+in the discarded thread's draft.
 
 ### Paired filesystem sync
 

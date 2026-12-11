@@ -248,6 +248,8 @@ type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | Sourc
 
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
+const SOURCE_IF_SESSION u32 = 64
+const SOURCE_CHANGED int = 5
 
 -- An operation on the source graph, its fields as cell/source.h says
 -- each kind uses them, those it does not use empty: false for a word or
@@ -258,8 +260,11 @@ fn source g ref Gateway, kind SourceOp, flags u32, session str, where str, name 
 -- source with a SHOW's width, the columns its text is laid out at, 20 to
 -- 400, or 0 for the canonical form; 0 for every other kind. A text past
 -- TEXT_MAX goes on in the messages after the first, 4000 bytes each.
-fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32 -> bool = {
-  var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns }
+fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32 -> bool = sourceat g kind flags session where name other text columns (arr 32 byte)
+
+-- With SOURCE_IF_SESSION, base is the draft digest from cell/source.h and where its ref.
+fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32, base arr 32 byte -> bool = {
+  var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
   if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 || text.len > LONG_TEXT_MAX then return false
   for i in 0..session.len { a.session[i] = session[i] }
   for i in 0..where.len { a.where[i] = where[i] }

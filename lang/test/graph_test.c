@@ -1172,11 +1172,10 @@ static void kept_reads(void) {
     if (other + 1 < count) {
         struct session s;
         memset(&s, 0, sizeof s);
-        need(graph_begin(&ga) && graph_session_get(&ga, sess, &s) == 1, "%s reads", sess);
-        graph_end(&ga, 0);
+        need(graph_session_snapshot(&ga, sess, &s) == 1, "%s reads", sess);
         struct session moved = s;
         memcpy(moved.root, roots[other], 32);
-        read_counted(READ_LIST, sess, "", 0, fresh, 1); /* graph_begin above dropped it */
+        read_counted(READ_LIST, sess, "", 0, fresh, 0); /* the session guard kept the tree */
         need(ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0, "%s is kept", sess);
         need(graph_session_put(&ga, &moved), "%s moves to %s's root", sess, where[other]);
         for (uint32_t n = 0; n < NS_N; n++) {

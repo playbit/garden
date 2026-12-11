@@ -14,11 +14,13 @@
 
 #define LLM_MAGIC 0x314d4c47u /* "GLM1" */
 
-#define LLM_ASK   1u
-#define LLM_TEXT  2u
-#define LLM_GO    3u
-#define LLM_PIECE 4u
-#define LLM_DONE  5u
+#define LLM_ASK    1u
+#define LLM_TEXT   2u
+#define LLM_GO     3u
+#define LLM_PIECE  4u
+#define LLM_DONE   5u
+#define LLM_CANCEL 6u /* no payload; abandon this ask without a DONE */
+#define LLM_READY  7u /* id zero, no payload; the loaded engine can run asks */
 
 #define LLM_SYSTEM    1u
 #define LLM_USER      2u
@@ -43,7 +45,8 @@ struct llm_text {
     uint32_t role, flags;
 };
 #define LLM_TEXT_FIRST 1u
-/* DONE: then, with LLM_FAILED, why, in a line */
+/* DONE: then, with LLM_FAILED, why, in a line. On context exhaustion
+ * prompt_tokens saturates at 1,048,576 and is a lower bound. */
 struct llm_done {
     uint32_t status, prompt_tokens, tokens, reserved;
     uint64_t prompt_us, answer_us;
@@ -68,9 +71,9 @@ struct llm_grant {
 #define LLM_GRANT_GPU    2
 
 #define LLM_RECORD_MAX 4000u /* SYS_MSG_MAX: a record is one message on a client's Channel */
-/* A conversation's text in all: q4's context of 8,192 tokens at 32 bytes a token. */
-#define LLM_CONVERSATION_MAX 0x40000u
-#define LLM_MESSAGES_MAX     64u
+/* A conversation's text in all: 8 bytes per position at the 1 Mi-token context limit. */
+#define LLM_CONVERSATION_MAX 0x800000u
+#define LLM_MESSAGES_MAX     8192u
 /* Asks a client may have out, each conversation held in the cell until
  * the engine has answered it: 4 times LLM_CONVERSATION_MAX. */
 #define LLM_ASKS_MAX   4u

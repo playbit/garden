@@ -266,11 +266,22 @@ message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
 through the agent port. With the `llm=` role on the line Home answers
 its threads itself: a coroutine for each waiting thread asks the G
-model of the llm cell, puts the G it gets into the thread's session,
-checks and repairs it, commits it and answers as "G model"
+model of the llm cell. Complete definitions appear in the thread's source
+session during generation. The selected definition or namespace determines
+where they go. With no selection, thread N writes to `app.threadN`.
+Home checks each completed G block and returns compiler diagnostics to the
+model for repair. Its chat reply names the committed namespace or explains
+where generation stopped. If the session already had uncommitted edits,
+Home leaves the updated definitions in that draft. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.
+Home shows when the model is loading, when a request is queued, and when
+it reads the prompt, writes or repairs G, checks a block and commits.
+A follow-up reads definitions from the revision the turn opened. If the
+draft changes during those reads, Home reports the change and stops before
+sending the prompt. Discarding or landing the active thread cancels its
+generation so the next request can start.
 The agent outside then sees no thread waiting, until the llm cell ends.
 
 ```mermaid
@@ -1229,7 +1240,7 @@ shows what the system answers and leaves the rest out:
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |
-| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service (docs/m6.md 3, "Home's Run") |
+| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. The local service builds and launches the program without calling an AI model (docs/m6.md 3, "Home's Run"). If the service was disabled at boot, attach it with `garden agent -n <instance>` |
 | an agent's question as a card with the action and Not now | the message alone: an agent asks in words |
 | what was selected, kept with a message as its context | the message's first words: "About `<full name>`: ", or "About cell `<n>`, `<label>`: ", which is what an agent reads |
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |

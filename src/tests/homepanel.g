@@ -219,6 +219,15 @@ fn waits = {
   assert shimmers () == 0
   assert data.post t data.Person 0 "Anne" "Fix it"
   assert shimmers () == 1 && samestr waited "Waiting for agent..."
+  assert data.post t data.Note 0 "G model" "8096 tokens of G written"
+  assert data.waiting t == 1
+  let failure = "The G model did not answer: the conversation has more tokens than the context's 8192"
+  assert data.post t data.Note 0 "Home" failure
+  assert data.waiting t == 1
+  assert data.post t data.Note 0 "G model" failure
+  assert data.waiting t == 0 && shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Try again"
+  assert data.waiting t == 1 && shimmers () == 1
   data.agent = buffer 64 byte
   assert shimmers () == 0
   data.live = false

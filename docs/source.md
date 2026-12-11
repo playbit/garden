@@ -690,7 +690,7 @@ to the port.
 | operation | what it does |
 |---|---|
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
-| `sessions` | the sessions: each one's name, ref and base |
+| `sessions` | the sessions: each one's name, ref and base, followed by the other parent of a pending merge |
 | `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
 | `list namespace` | its entries in their order: names, kinds, stored source hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
@@ -704,7 +704,7 @@ to the port.
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | the stored source hash, code hash (or `-`) and name of a definition |
+| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
 | `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
@@ -749,6 +749,15 @@ to the port.
   `SOURCE_BLOB_READ`, `garden blob put` and `garden blob read`, keep and
   read a public blob of the instance's file system and touch no session
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
+
+For a streamed edit, `SOURCE_IF_SESSION` on SHOW, LIST, PUT, CHECK or COMMIT requires
+the named session to remain an ordinary draft on the ref in `where`.
+The field `base` holds SHA-256 of the base commit followed by the working
+tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
+session name reads its ref, base, tree and merge parent in one snapshot.
+The source cell compares the ref and digest while serving each guarded
+request. SHOW and LIST read the matched draft. A mismatch returns `SOURCE_CHANGED`.
+A successful PUT returns the tree hash for the next request.
 
 ## 7) The mirror
 

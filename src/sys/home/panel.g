@@ -47,8 +47,7 @@ fn conversation room int = {
   ui.box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
     var answered = -1
     for m in 0..data.messages.len {
-      let who = data.messages[m].who
-      if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
+      if data.messages[m].thread == t && data.answers m then answered = m
     }
     let working = data.activity[t].len > 0
     let over = data.concluded t
@@ -92,7 +91,11 @@ fn startnote t int -> int = {
 
 -- A message that waits, as the conversation says it: for the agent
 -- named, or for none.
-fn unanswered -> str = if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+fn unanswered -> str = {
+  if llm.on && !llm.loaded then return "Loading model..."
+  if llm.on && !llm.running current then return "Queued for the G model..."
+  if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+}
 
 -- The first note m once an agent answered or works: where the thread
 -- started and, when one is named, the agent that answers it.

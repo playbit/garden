@@ -14,7 +14,7 @@
 -- globals.
 
 -- The shaders, src/sys/llm/qwen4.wgsl.
-const QWEN4 str = blob "FBUxZUgQYKRt4E2v7TtFWY21QT7oqH8mHRN3tyFvHTpu"
+const QWEN4 str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 
 global dev std.wgpu.Device
 global queue std.wgpu.Queue
@@ -23,7 +23,12 @@ global table arr 4 std.wgpu.Buffer
 global act std.wgpu.Buffer
 global ints std.wgpu.Buffer
 global states std.wgpu.Buffer
-global kv std.wgpu.Buffer
+global unusedkv std.wgpu.Buffer
+global kv arr 10 std.wgpu.Buffer
+global pools arr 10 std.wgpu.Buffer
+global layout std.wgpu.BindGroupLayout
+global capacity int
+global bindinglimit u64
 global deltas std.wgpu.Buffer
 global params std.wgpu.Buffer
 global reads arr 2 std.wgpu.Buffer
@@ -32,7 +37,9 @@ global pipelines arr 42 std.wgpu.ComputePipeline
 
 -- The token history: the id at each position, little-endian u32s, which
 -- prefill reads; the caller writes it (settoken).
-global seq arr 32768 byte
+const SEQ_BYTES int = ops.MAX_CTX * 4
+
+global seq arr SEQ_BYTES byte
 
 -- Where a run of Q6_K blocks is repacked before its write, and the run's
 -- d values.
@@ -70,6 +77,8 @@ fn loadmodel g ref std.wgpu.Gpu -> bool = {
   queue = wgpu.device.getqueue g dev
   ops.place ()
   let limits = wgpu.device.limits g dev
+  bindinglimit = limits.maxstoragebufferbindingsize
+  if limits.maxbuffersize < bindinglimit then bindinglimit = limits.maxbuffersize
   for l in 0..ops.N_LAYER + 1 {
     if u64 ops.sizes[l] > limits.maxstoragebufferbindingsize then return no "a selection larger than a binding"
   }
@@ -165,7 +174,7 @@ fn build g ref std.wgpu.Gpu = {
   act = device.createbuffer g dev wgpu.BufferDescriptor { u64 (ops.A_SIZE * 4), shared + wgpu.BUFFER_COPY_SRC }
   ints = device.createbuffer g dev wgpu.BufferDescriptor { u64 (ops.I_SIZE * 4), shared + wgpu.BUFFER_COPY_SRC }
   states = device.createbuffer g dev wgpu.BufferDescriptor { u64 (ops.S_SIZE * 4), shared }
-  kv = device.createbuffer g dev wgpu.BufferDescriptor { u64 ops.KV_BYTES, shared + wgpu.BUFFER_COPY_SRC }
+  unusedkv = device.createbuffer g dev wgpu.BufferDescriptor { 4, shared }
   deltas = device.createbuffer g dev wgpu.BufferDescriptor { u64 ops.D_BYTES, shared }
   for i in 0..2 {
     reads[i] = device.createbuffer g dev wgpu.BufferDescriptor { u64 READ_I, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST }
@@ -178,7 +187,7 @@ fn build g ref std.wgpu.Gpu = {
   entries[0] = wgpu.BindGroupLayoutEntry { binding = 0, visibility = wgpu.STAGE_COMPUTE, buffer = wgpu.BINDING_UNIFORM, dynamicoffset = true, minbindingsize = 256 }
   entries[1].buffer = wgpu.BINDING_READ_ONLY_STORAGE
   entries[6].buffer = wgpu.BINDING_READ_ONLY_STORAGE
-  let layout = device.createbindgrouplayout g dev entries[0..8]
+  layout = device.createbindgrouplayout g dev entries[0..8]
   var layouts = arr 1 wgpu.BindGroupLayout
   layouts[0] = layout
   let pl = device.createpipelinelayout g dev layouts[0..1]
@@ -186,55 +195,92 @@ fn build g ref std.wgpu.Gpu = {
     let name = ops.plname i
     if name.len > 0 then pipelines[i] = device.createcomputepipelinewith g dev pl module name
   }
-  for l in 0..ops.N_LAYER + 1 { groups[l] = group g layout weights[l] (u64 ops.sizes[l]) }
+  for l in 0..ops.N_LAYER + 1 {
+    if l == ops.N_LAYER || ops.recurrent[l] then groups[l] = group g weights[l] (u64 ops.sizes[l]) states (u64 (ops.S_SIZE * 4)) unusedkv 4
+  }
   for k in 0..ops.PLE_GROUPS {
-    groups[ops.WSEL_PLE + k] = group g layout table[k] (u64 ops.plebytes[k])
+    groups[ops.WSEL_PLE + k] = group g table[k] (u64 ops.plebytes[k]) states (u64 (ops.S_SIZE * 4)) unusedkv 4
   }
   wgpu.pipelinelayout.release g pl
-  wgpu.bindgrouplayout.release g layout
   wgpu.shadermodule.release g module
 }
 
 -- A bind group of the layout with w bound as W and W4.
-fn group g ref std.wgpu.Gpu, layout std.wgpu.BindGroupLayout, w std.wgpu.Buffer, size u64 -> std.wgpu.BindGroup = {
+fn group g ref std.wgpu.Gpu, w std.wgpu.Buffer, size u64, state std.wgpu.Buffer, statebytes u64, cache std.wgpu.Buffer, cachebytes u64 -> std.wgpu.BindGroup = {
   use std.wgpu
   var e = arr 8 wgpu.BindGroupEntry
   e[0] = wgpu.BindGroupEntry { binding = 0, buffer = params, size = 256 }
   e[1] = wgpu.BindGroupEntry { binding = 1, buffer = w, size = size }
   e[2] = wgpu.BindGroupEntry { binding = 2, buffer = act, size = u64 (ops.A_SIZE * 4) }
   e[3] = wgpu.BindGroupEntry { binding = 3, buffer = ints, size = u64 (ops.I_SIZE * 4) }
-  e[4] = wgpu.BindGroupEntry { binding = 4, buffer = states, size = u64 (ops.S_SIZE * 4) }
-  e[5] = wgpu.BindGroupEntry { binding = 5, buffer = kv, size = u64 ops.KV_BYTES }
+  e[4] = wgpu.BindGroupEntry { binding = 4, buffer = state, size = statebytes }
+  e[5] = wgpu.BindGroupEntry { binding = 5, buffer = cache, size = cachebytes }
   e[6] = wgpu.BindGroupEntry { binding = 6, buffer = w, size = size }
   e[7] = wgpu.BindGroupEntry { binding = 7, buffer = deltas, size = u64 ops.D_BYTES }
   wgpu.device.createbindgroup g dev layout e[0..8]
 }
 
--- Clears what a sequence carries from token to token: the DeltaNet and
--- convolution states, the PLE history and QSA's keys (q4.c, reset_state).
--- The KV cells and the pooled keys are written before they are read.
-fn reset g ref std.wgpu.Gpu = {
-  use std.wgpu.commandencoder std.wgpu
+-- Bind histories for this request in chunks of TC positions. A million positions
+-- require 2 GiB of KV per attention layer, beyond a single binding for all ten.
+-- A new sequence overwrites its KV, four-key ring and completed pools before use.
+fn reset g ref std.wgpu.Gpu, positions int -> bool = {
+  use std.wgpu
+  if positions < 1 || positions > ops.MAX_CTX then return false
+  let n = (positions + ops.TC - 1) / ops.TC * ops.TC
+  let cachebytes = u64 n * u64 ops.KV_TOKEN_BYTES
+  let statebytes = u64 ((ops.S_POOL + n / 4 * 128) * 4)
+  if cachebytes > bindinglimit || statebytes > bindinglimit then return false
+  if n != capacity then {
+    releasehistory g
+    var k = 0
+    for l in 0..ops.N_LAYER {
+      if ops.recurrent[l] then continue
+      kv[k] = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { cachebytes, wgpu.BUFFER_STORAGE }
+      pools[k] = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { statebytes, wgpu.BUFFER_STORAGE }
+      groups[l] = group g weights[l] (u64 ops.sizes[l]) pools[k] statebytes kv[k] cachebytes
+      k = k + 1
+    }
+    capacity = n
+  }
   let encoder = wgpu.device.createcommandencoder g dev
-  commandencoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
-  commandencoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
-  let commands = commandencoder.finish g encoder
+  wgpu.commandencoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
+  wgpu.commandencoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
+  let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g queue commands
   wgpu.commandbuffer.release g commands
-  commandencoder.release g encoder
+  wgpu.commandencoder.release g encoder
+  let ok = wgpu.queue.onsubmittedworkdone g queue
+  if quiet g && ok then return true
+  releasehistory g
+  false
+}
+
+fn releasehistory g ref std.wgpu.Gpu = {
+  use std.wgpu
+  if capacity == 0 then return
+  var k = 0
+  for l in 0..ops.N_LAYER {
+    if ops.recurrent[l] then continue
+    wgpu.bindgroup.release g groups[l]
+    wgpu.buffer.release g kv[k]
+    wgpu.buffer.release g pools[k]
+    k = k + 1
+  }
+  capacity = 0
+  wgpu.flush g
 }
 
 -- The token at position i of the history.
-fn settoken i int, t u32 = store seq[0..32768] (4 * i) t
+fn settoken i int, t u32 = store seq[0..SEQ_BYTES] (4 * i) t
 
-fn token i int -> u32 = load u32 seq[0..32768] (4 * i)
+fn token i int -> u32 = load u32 seq[0..SEQ_BYTES] (4 * i)
 
 -- Positions i0 to i0 + nt of the history in one chunk, nt at most TC; the
 -- token after them, the greedy choice of the last's logits (q4.c,
 -- step_chunk).
 fn prefill g ref std.wgpu.Gpu, i0 int, nt int -> u32 = {
   use std.wgpu.queue std.wgpu
-  if nt < 1 || nt > ops.TC || i0 + nt > ops.MAX_CTX then fail "a chunk outside the context" i0
+  if nt < 1 || nt > ops.TC || i0 < 0 || i0 + nt > capacity then fail "a chunk outside the context" i0
   var head = arr 12 byte
   store head[0..12] 4 (u32 i0)
   store head[0..12] 8 (u32 nt)
@@ -261,7 +307,7 @@ fn prefill g ref std.wgpu.Gpu, i0 int, nt int -> u32 = {
 -- enc_dec and submit_a, on one command buffer).
 fn start g ref std.wgpu.Gpu, pos int = {
   use std.wgpu
-  if pos < 0 || pos >= ops.MAX_CTX then fail "a step outside the context" pos
+  if pos < 0 || pos >= capacity then fail "a step outside the context" pos
   var w = arr 4 byte
   store w[0..4] 0 (u32 pos)
   wgpu.queue.writebuffer g queue ints (u64 (ops.I_POS * 4)) w[0..4]
