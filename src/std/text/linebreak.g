@@ -25,6 +25,26 @@ fn mandatory k u32 -> bool = k == unicode.data.BK || k == unicode.data.CR || k =
 -- Whether this scalar ends a hard line (CR LF together end one).
 fn hard cp u32 -> bool = mandatory (unicode.properties cp >> 18 & 63)
 
+-- The paragraph at start ends before a mandatory separator. Drop CR LF
+-- together, and leave an empty paragraph after a final separator.
+fn paragraph s str, start int -> int, int = {
+  var i = start
+  while i < s.len {
+    let c = s[i]
+    if c >= 14 && c < 128 then {
+      i = i + 1
+    } else {
+      let cp, n = codepoint s i
+      if hard cp then {
+        let end = i + n
+        return i, if cp == 13 && end < s.len && s[end] == 10 then end + 1 else end
+      }
+      i = i + n
+    }
+  }
+  i, i
+}
+
 fn scalar s str, pos int -> Token = {
   use unicode.data
   if pos == s.len then return Token { kind = EDGE, start = pos, end = pos }

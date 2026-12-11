@@ -231,11 +231,11 @@ fn keep i int = {
 -- at limit: an empty one is a line's height of nothing.
 fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
-  for j in 0..s.len + 1 {
-    if j == s.len || s[j] == 10 then {
-      if j == start then rect { h = LINE } else { line s[start..j] ink limit coord }
-      start = j + 1
-    }
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    if end == start then rect { h = LINE } else { line s[start..end] ink limit coord }
+    if end == s.len then break
+    start = next
   }
 }
 

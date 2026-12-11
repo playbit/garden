@@ -1228,27 +1228,29 @@ fn title s str, color u64 = { let _ = latin.line s color NOWRAP (latin.semibold 
 
 -- A paragraph as wide as its parent lets it be. Unicode gives the
 -- opportunities to wrap, with a grapheme split for an over-wide word.
--- A "\n" in it starts another line.
+-- A mandatory Unicode separator starts another line.
 fn para s str, color u64 = paraheight s color latin.LINE
 
 -- A paragraph with each line lineheight high, at least a line's own.
 fn paraheight s str, color u64, lineheight int = {
   var start = 0
   var many = false
-  for j in 0..s.len { if s[j] == 10 then many = true }
-  if many then enter { w = FILL }
-  for j in 0..s.len + 1 {
-    if j == s.len || s[j] == 10 then {
-      if j == start && many then rect { h = max latin.LINE lineheight } else {
-        let i = latin.line s[start..j] color NOWRAP (latin.medium ())
-        if i >= 0 then {
-          els[i].wrap = true
-          els[i].lineheight = max latin.LINE lineheight
-          els[i].b.w = FILL
-        }
-      }
-      start = j + 1
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    if start == 0 && end != s.len then {
+      many = true
+      enter { w = FILL }
     }
+    if end == start && many then rect { h = max latin.LINE lineheight } else {
+      let i = latin.line s[start..end] color NOWRAP (latin.medium ())
+      if i >= 0 then {
+        els[i].wrap = true
+        els[i].lineheight = max latin.LINE lineheight
+        els[i].b.w = FILL
+      }
+    }
+    if end == s.len then break
+    start = next
   }
   if many then leave ()
 }
