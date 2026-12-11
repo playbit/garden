@@ -196,16 +196,20 @@ fn keptword sample str, inside int = {
 -- A leading mark on the next line keeps its own byte and the last
 -- separator leaves one empty line, as a final LF does.
 fn hardlines = {
-  use std.ui
+  use std.ui std.ui.latin
   let sample = "W ́X\r\nW"
+  var shaped = std.text.shape sample 0
+  let marks = latin.breakmap sample
+  let stop, next = latin.wrap (ref shaped) marks 0 500
+  assert shaped.glyphs[stop].cluster == 1 && shaped.glyphs[next].cluster == 4
   let end, after = std.text.linebreak.paragraph sample 0
   assert end == 1 && after == 4
   ui.describe { ui.box { w = 1 } { ui.para sample 0 } }
   var n = 0
   for i in 0..ui.count {
     if ui.els[i].kind != ui.TextElement then continue
-    let run = ref ui.latin.lines[ui.els[i].off].run
-    if n == 1 then assert ui.latin.identical run.source "́X" else assert ui.latin.identical run.source "W"
+    let run = ref latin.lines[ui.els[i].off].run
+    if n == 1 then assert latin.identical run.source "́X" else assert latin.identical run.source "W"
     n = n + 1
   }
   assert n == 3

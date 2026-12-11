@@ -62,6 +62,7 @@ fn reorder marks ref buffer Mark = {
 -- composites can instead use the face's separate base and acute glyphs.
 -- Ignorable scalars keep their place, including class-zero normalization
 -- barriers. Lookup matching decides whether it may cross a join control.
+-- A mark after a mandatory separator starts the next paragraph.
 fn nominal s str, out ref buffer Positioned = {
   let space = try truetype.glyph inter.FONT face 32
   var marks = buffer Mark
@@ -91,6 +92,7 @@ fn nominal s str, out ref buffer Positioned = {
     while b < s.len && s[b] >= 128 {
       let mark, size = codepoint s b
       if unicode.properties mark & unicode.MARK == 0 && mark != 0x200D then break
+      if linebreak.mandatory (flags >> 18 & 63) then break
       b = b + size
       append marks (alias mark)
     }

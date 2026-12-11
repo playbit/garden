@@ -859,6 +859,12 @@ the three. The editing is the kit's (`std.ui.edit`): the scene knows
 no field, only the glyph runs, the selection's box and the caret that a
 field's description comes to.
 
+Multiline text supplied by the program keeps its original separator bytes.
+CR, LF, CR LF, vertical tab, form feed, NEL, U+2028 and U+2029 end a row.
+A CR LF pair is one caret step. Deleting a separator joins its paragraphs,
+and undo restores its original bytes. The same paragraph boundaries govern
+Home’s message and composer budgets.
+
 A field is one line, scrolled left and right to keep its caret in
 view, or many (`FIELD_MULTI`): wrapped at its width, 4,096 rows at
 most, as high as its box says or as its rows within the box's `minh`
