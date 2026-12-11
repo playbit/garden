@@ -60,6 +60,8 @@ fn test g ref std.wgpu.Gpu = {
     line = line + 1
     if m != MAKE then fail "a prompt without q4's 64 ids"
     if !generate g line n then wrong = wrong + 1
+    engine.releasehistory g
+    assert engine.capacity == 0
   }
   if !engine.quiet g then wrong = wrong + 1
   if wrong != 0 then {

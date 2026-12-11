@@ -28,6 +28,8 @@ const LINES int = 110
 const LINE str = ": the gpu cell relays each client's frames to vzrun, which runs them on Dawn.\n"
 const QUESTION str = "Add a function lines that counts the lines of the notes above in a str."
 
+-- Fill every slot and cancel before the engine is loaded. More than a
+-- channel of old Go records must leave all four slots available.
 fn main = {
   use std.llm
   readywithbacklog ()
@@ -39,6 +41,14 @@ fn main = {
   if !std.gateway.optionalgrants boot (ref h) then fail "a grant of Home's that is none"
   let link = if let l = h.llm then l else return fail "no Channel to the llm cell: llm= on the line"
   var c = llm.Client { out = clone link.out }
+  for round in 0..6 {
+    for i in 0..4 {
+      let id = u32 (100 + round * 4 + i)
+      try llm.ask (ref c) id 1
+      try llm.complete (ref c) id
+    }
+    for i in 0..4 { try llm.cancel (ref c) (u32 (100 + round * 4 + i)) }
+  }
   if !llm.ask (ref c) 1 64 || !llm.text (ref c) 1 llm.System SYSTEM || !llm.text (ref c) 1 llm.User SHORT || !llm.complete (ref c) 1 then fail "the first ask"
   var long = buffer byte
   for b in "Here are notes on the GPU:\n\n" { push long b }

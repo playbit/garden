@@ -256,16 +256,18 @@ fn reset g ref std.wgpu.Gpu, positions int -> bool = {
 }
 
 fn releasehistory g ref std.wgpu.Gpu = {
+  use std.wgpu
   if capacity == 0 then return
   var k = 0
   for l in 0..ops.N_LAYER {
     if ops.recurrent[l] then continue
-    std.wgpu.bindgroup.release g groups[l]
-    std.wgpu.buffer.release g kv[k]
-    std.wgpu.buffer.release g pools[k]
+    wgpu.bindgroup.release g groups[l]
+    wgpu.buffer.release g kv[k]
+    wgpu.buffer.release g pools[k]
     k = k + 1
   }
   capacity = 0
+  wgpu.flush g
 }
 
 -- The token at position i of the history.

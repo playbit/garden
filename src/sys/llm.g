@@ -41,17 +41,15 @@ type Grant = rec
   gputx opt wchan std.wgpu.Note,
   gpurx opt rchan std.wgpu.Note
 
--- An ask out: the client's id and this cell's number for it (serial);
--- its max_tokens; whether its Go came (ready) and the engine has it; its
--- conversation's bytes and messages so far. A refused ask keeps its place
+-- A place holds the client's id, reply budget and conversation. Serial
+-- is zero during assembly and gives ready asks their Go order. A refused ask keeps its place
 -- until its Go, so that its records are passed over and not taken for a
 -- new ask's.
 type Out = rec
   used bool,
   refused bool,
-  ready bool,
   client u32,
-  serial u32,
+  serial u64,
   maxtokens u32,
   bytes int,
   messages int
@@ -62,11 +60,10 @@ type Message = rec role u32, start int, len int
 
 -- An ask the engine runs: its place, its serial, and a clone of the end
 -- the client is sent its answer on.
-type Job = rec place int, serial u32, out wchan std.scene.Msg
+type Job = rec place int, serial u64, out wchan std.scene.Msg
 
--- The ends this cell sends on: the client's, and the engine's queue of
--- asks.
-type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job, notice opt task int
+-- The client receives replies, and the engine receives a wake on Go.
+type Links = rec client opt wchan std.scene.Msg, queue opt wchan int, notice opt task int
 
 global outs arr ASKS Out
 
@@ -75,13 +72,13 @@ const MESSAGE_SLOTS int = ASKS * MESSAGES_MAX
 
 global texts arr TEXT_BYTES byte
 global messages arr MESSAGE_SLOTS Message
-global serial u32
+global serial u64
 global links Links
 global loaded bool
 
 -- The coroutines that read the client and run the engine, and the
--- engine's end of its queue of asks until the engine starts (jobs).
-type Tasks = rec reader opt task int, engine opt task int, jobs opt rchan Job
+-- engine's wake channel until the engine starts (jobs).
+type Tasks = rec reader opt task int, engine opt task int, jobs opt rchan int
 
 -- The grants on the boot endpoint, and the client's records. Each client's
 -- records come on a channel of their own, so that a new client's grant
@@ -90,7 +87,7 @@ fn main = {
   let _, boot = endpoint Grant
   let _, unasked = channel std.scene.Msg 16
   var clientrx = unasked
-  let queue, jobs = channel Job 16
+  let queue, jobs = channel int 1
   var tasks = Tasks { jobs = Some jobs }
   let l = ref links
   l.queue = Some queue
@@ -142,30 +139,29 @@ fn sendready out wchan std.scene.Msg -> int = {
 -- conversation; a Go hands it to the engine, behind the asks before it.
 -- What is not a record of a client's is passed over, and so is what comes
 -- for an ask after its Go. An ask asked again before its Go is forgotten
--- at once; one asked again after it is ended without its Done, and its
--- place freed when the engine comes to it (release).
+-- at once; one asked again after its Go is invalidated by serial, so its
+-- place is immediately available.
 fn asked l ref Links, m str = {
   use std.llm
   let h = if let x = llm.header m then x else return
   var i = place h.id
   if h.kind == u32 llm.Cancel then {
-    if m.len == 16 && i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }
+    if m.len == 16 && i >= 0 then outs[i] = Out { }
     return
   }
   if h.kind == u32 llm.Ask then {
     if m.len != 24 then return
-    if i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }
+    if i >= 0 then outs[i] = Out { }
     let free = freeplace ()
     if free < 0 then return answer l h.id llm.Busy "this client has 4 asks out"
-    serial = serial + 1
-    outs[free] = Out { used = true, client = h.id, serial = serial, maxtokens = load u32 m 16 }
+    outs[free] = Out { used = true, client = h.id, maxtokens = load u32 m 16 }
     if outs[free].maxtokens == 0 || outs[free].maxtokens > llm.TOKENS_MAX then {
       outs[free].refused = true
       return answer l h.id llm.Failed "max_tokens is 1 to 8192"
     }
     return
   }
-  if i < 0 || outs[i].ready then return
+  if i < 0 || outs[i].serial != 0 then return
   if outs[i].refused then {
     if h.kind == u32 llm.Go then outs[i] = Out { }
     return
@@ -193,22 +189,35 @@ fn asked l ref Links, m str = {
     return
   }
   if h.kind != u32 llm.Go then return
-  if let end = l.client then if let q = l.queue then {
-    let out = clone end
-    l.client = Some end
-    let queue = clone q
+  if let q = l.queue then {
+    let wake = clone q
     l.queue = Some q
-    outs[i].ready = true
-    if !send queue Job { i, outs[i].serial, out } then outs[i] = Out { }
+    serial = serial + 1
+    outs[i].serial = serial
+    select {
+      send wake 1 => { }
+      default => { }
+    }
   }
 }
 
--- The place of the client's ask id, any u32 the client chose; -1 when
--- there is none. An ask asked again after its Go is no longer the id's.
-fn place id u32 -> int = {
+-- Go order lives in the admission slots. A wake covers every ready slot,
+-- including when the client cancelled and reused a slot before the engine ran.
+fn nextjob l ref Links -> opt Job = {
+  var k = -1
   for i in 0..ASKS {
-    if outs[i].used && outs[i].client == id && !(outs[i].ready && outs[i].refused) then return i
+    if outs[i].serial != 0 && (k < 0 || outs[i].serial < outs[k].serial) then k = i
   }
+  if k >= 0 then if let client = l.client then {
+    let out = clone client
+    l.client = Some client
+    return Some Job { k, outs[k].serial, out }
+  }
+  None
+}
+
+fn place id u32 -> int = {
+  for i in 0..ASKS { if outs[i].used && outs[i].client == id then return i }
   -1
 }
 
@@ -244,12 +253,12 @@ fn done id u32, fields std.llm.Outcome, why str -> arr byte = {
 -- bounds check (sys.llm.gguf, sys.llm.tok). A conversation is made tokens by a coroutine of its own
 -- (render), outside the GPU's block, in which the tokenizer's growing
 -- tables could not shrink.
-fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job -> int = {
+fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan int -> int = {
   let t0 = monotime ()
   gguf.parse ()
   tok.load ()
   print "sys.llm: the model's header read and its tokenizer made in " ((monotime () - t0) / 1ms) " ms\n"
-  let tx, asks = channel int 1
+  let tx, asks = channel u64 1
   let counts, rx = channel int 1
   let renderer = spawn coro render asks counts
   var p = Pipe { tx, rx }
@@ -259,7 +268,13 @@ fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job ->
       loaded = true
       readyclient (ref links)
       print "sys.llm: the model loaded in " ((monotime () - t1) / 1ms) " ms: " engine.uploaded " bytes, " (engine.uploaded / (engine.uploadns / 1000 + 1)) " MB/s\n"
-      for job in jobs { run g job (ref p) }
+      for _ in jobs {
+        loop {
+          let job = if let j = nextjob (ref links) then j else break
+          run g job (ref p)
+          engine.releasehistory g
+        }
+      }
     }
   }
   drop renderer
@@ -278,22 +293,25 @@ fn quit why str = {
 
 -- Whether the ask of a job, at its place with its serial, is still the
 -- client's: not ended, replaced or asked again.
-fn mine k int, serial u32 -> bool = outs[k].used && outs[k].serial == serial && !outs[k].refused
+fn mine k int, serial u64 -> bool = outs[k].used && outs[k].serial == serial && !outs[k].refused
 
--- A job's place freed when it still holds the job's ask: one asked again
--- after its Go, which nothing else frees, or one whose client took no
--- record. A place a new ask took meanwhile is its own.
-fn release k int, serial u32 = {
+-- A job can finish sending after its slot has been reused. Free it only
+-- while the serial still identifies this ask.
+fn release k int, serial u64 = {
   if outs[k].used && outs[k].serial == serial then outs[k] = Out { }
 }
 
 -- The ends of render's: a place to make tokens of, and their count.
-type Pipe = rec asks wchan int, counts rchan int
+type Pipe = rec asks wchan u64, counts rchan int
 
 -- Each ask's conversation whose place comes made tokens: their count, -1
 -- for a role that is none of std.llm's (sys.llm.chat).
-fn render asks rchan int, counts wchan int -> int = {
-  for k in asks { if !send counts (tokens k) then return 0 }
+fn render asks rchan u64, counts wchan int -> int = {
+  for id in asks {
+    var n = -1
+    for k in 0..ASKS { if mine k id then n = tokens k }
+    if !send counts n then return 0
+  }
   0
 }
 
@@ -331,7 +349,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   if !mine j.place j.serial then return release j.place j.serial
   let k = j.place
   let id = outs[k].client
-  if !send p.asks k then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
+  if !send p.asks j.serial then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
   let n = if let x = recv p.counts then x else -1
   if !mine k j.serial then return release k j.serial
   if n == -2 then return finish (ref j) llm.Failed "one tokenizer word exceeds 256 KiB" 0 0 0 0
@@ -340,6 +358,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   let t0 = monotime ()
   let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
   if !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0 0 0
+  if !mine k j.serial then return
   var i = 0
   var x = u32 0
   while i < n {
@@ -394,5 +413,5 @@ fn finish j ref Job, status std.llm.Status, why str, prompttokens int, tokens in
   if !mine j.place j.serial then return release j.place j.serial
   let fields = std.llm.Outcome { status = status, prompttokens = u32 prompttokens, tokens = u32 tokens, promptus = u64 promptus, answerus = u64 answerus }
   let _ = send j.out (done outs[j.place].client fields why)
-  outs[j.place] = Out { }
+  release j.place j.serial
 }

@@ -1100,7 +1100,8 @@ A prompt's line is `tools/qwen4/q4 tok <file> < <text>`, and q4's answer
 Home's grants, the cell's Channel among them. It sends three asks at once,
 which the cell answers in turn: a short one of Home's kind, one of 2,724
 tokens whose message spans three Text records, and the short one with
-max_tokens 8. It exercises replacement of two asks, then requests one token
+max_tokens 8. It cancels six batches of four queued asks before loading completes,
+exercises replacement of two asks, then requests one token
 from a conversation longer than 8,192 tokens. It fills the context with one token
 per digit, submits an 8 MiB word, checks both refusals and gets a token
 from the next ask. It prints each
