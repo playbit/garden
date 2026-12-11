@@ -579,6 +579,9 @@ do {
         let client = rest.count != words.count
         let c = try connect(instance)
         defer { close(c.fd) }
+        if words.count == 1, let hash = try? parseHash(words[0]) {
+            try fetchSource(c, hashHex(hash[...]), peer: nil, onDemand: true)
+        }
         let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
         say("garden: " + r.build.line)
         say("garden: " + r.start.line)
@@ -591,9 +594,17 @@ do {
     case "blob":
         // garden blob put <file>, - for standard input: the bytes kept as a public
         // blob, their Blob ID printed; garden blob read <id>: its bytes on standard output.
-        guard rest.count == 2, rest[0] == "put" || rest[0] == "read" else { throw Failure("garden blob put <file> | garden blob read <id>") }
+        guard rest.count == 2, ["put", "read", "export-range"].contains(rest[0]) else { throw Failure("garden blob put <file> | garden blob read <id> | garden blob export-range <id>") }
         if rest[0] == "put" {
             try withConnection(instance) { c in say(try blobPutFile(c, rest[1]).id) }
+        } else if rest[0] == "export-range" {
+            try withConnection(instance) { c in
+                var out = [UInt8](), err = [UInt8]()
+                let status = try sourceRequest(c, SourceRequest(kind: SOURCE_EXPORT_RANGE, at: rest[1]),
+                                               out: { out += $0 }, err: { err += $0 })
+                try blobStatus(c, "export-range", status, err)
+                FileHandle.standardOutput.write(Data(out))
+            }
         } else {
             try withConnection(instance) { c in try blobRead(c, rest[1]) { FileHandle.standardOutput.write(Data($0)) } }
         }

@@ -641,7 +641,7 @@ static void give_init(
     bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
     bool source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
     int  build = 0;
-    if (boot_build_port() && !boot_root_source()) {
+    if (boot_build_worker() && !boot_root_source()) {
         uint8_t digest[32];
         sha256(object_at(c->binary_object)->host, c->binary_size, digest);
         if (!memcmp(digest, build_grants[1], sizeof digest))

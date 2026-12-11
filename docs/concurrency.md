@@ -226,10 +226,15 @@ flowchart LR
   a hypercell.
 - **A queue is on one machine.** The receiving end of a Channel can move
   to another machine. It is not held on two.
-- **No room is a wait, never a failure.** Not yet so: a send past a
-  queue's 16 slots is refused, and a `select` send case that is not
-  ready is not woken when it would be
-  ([mailbox.md](mailbox.md#13-decisions) decision 14).
+- **No room is a wait, never a failure.** A `send` past a queue's 16
+  slots parks until `sv` says there is room
+  ([mailbox.md](mailbox.md#3-sending-depth-pending-sends-taken)). Not yet
+  so in four places: a `select` send case that is not ready is not woken
+  when it would be, `sendraw` never waits, a send toward a device's
+  end that has no room is `false`
+  ([mailbox.md](mailbox.md#13-decisions) decision 14), and so is a send
+  that needs a new pending slot when the cell has used all 128
+  (mailbox.md 3, "A pending send is bounded").
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

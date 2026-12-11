@@ -6,7 +6,7 @@
  * which the cell presents at once, or after the frame it waits for. A key
  * ends a phase. With tests/hello beside it, the same under load.
  *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
- * _build/tests/inputbench.bin _build/apps/gpu.bin */
+ * _build/tests/inputbench.bin _build/apps/gpu.g.bin */
 #include "cell/cell.h"
 #include "tests/bench_color.h"
 

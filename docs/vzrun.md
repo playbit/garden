@@ -220,11 +220,9 @@ or for USB.
   link's, `vzrun`, for one started through the link, as `run.sh` with
   explicit binaries starts it; beside it in
   `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
-  it is in, with `_build/garden` a link to it; and `lang`, the app
-  language's compiler built at `-O2` from the same sources as
-  `_build/lang`. Garden.app uses it to build programs (section 9). The bundle's identifier
+  it is in, with `_build/garden` a link to it. The bundle's identifier
   is `playbit.garden`, and its icon is `host/macos/Garden.icon`. `make`
-  signs `garden` and `lang` ad hoc, then the bundle with the
+  signs `garden` ad hoc, then the bundle with the
   virtualization entitlement, which is
   enough on the Mac that built it. This bundle is a repository's: it
   holds the programs, `vzrun` in it runs when given a kernel, an
@@ -626,11 +624,10 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, plus the management binaries for preparing a source boot |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
 | `bootstrap/` | the supervisor and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
-| `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
 | `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
 
 - **The disk** is a store whose boot space holds a root, current and
@@ -647,20 +644,11 @@ none, whatever the Finder shows for it.
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
-- **The SDK** builds a G function offline. `garden run HASH client` exports
-  the installed pin, then the bundle's `lang` emits C for its entry point.
-  `Resources/sdk/build-app.sh` runs `MacOS/garden-llvm` with the SDK's
-  Clang builtin headers. The helper compiles C to an AArch64 ELF object
-  using the cell flags from make. LLD's ELF linker combines it with the
-  SDK runtime and writes the flat cell binary. The packaged `cell.ld`
-  asserts that `_start` is at the address the supervisor expects.
-  [Pinned Mac package](../deps/llvm/package) · [Source build](../deps/llvm/package.mk)
-- Packaging builds the runtime, Home, clipboard, QUIC and AP roles, and
-  persistent counter with the pinned upstream tools. For each it checks
-  the ELF's `_start` with nm and compares objcopy’s output with a raw
-  link of the same objects. It stages the release roles on the disk and
-  rebuilds Home and the counter through the copied SDK. Both binaries
-  must match their references byte for byte before signing.
+- **The guest compiler** builds G offline using the Linux helper and SDK
+  inside the initramfs. `garden run HASH client` can fetch the pinned source
+  on demand before building it. The Mac provisions a cache key to verified boots.
+  Packaging compares the guest’s Home and counter binaries with independent
+  release builds before signing. [Build and cache protocol](source-build.md)
 - **The loader.** With no binary on the line, `sv` boots the selected disk
   root and executes its supervisor when the digest differs. The loader
   also carries the signed management programs for preparing a missing
@@ -687,8 +675,8 @@ none, whatever the Finder shows for it.
   start the `garden` beside it in the bundle, `garden agent`, with its
   lines in `<profile>/garden.agent.log`, and end it at its exit. It
   answers Garden Home's threads with Claude Code, found by the person's
-  login shell's PATH, and runs what Home's Run asks for, building with
-  the SDK; with no Claude Code, Home says that no agent is connected,
+  login shell's PATH, and runs what Home's Run asks for, building through
+  Source; with no Claude Code, Home says that no agent is connected,
   and a thread that waits gets a note that says why. Nothing is set up
   by the person.
 - **A skill for agents outside**: the bundle holds one, a directory of
@@ -740,9 +728,9 @@ none, whatever the Finder shows for it.
   packaged twice with one toolchain has one version. What an app brings
   speaks
   to what a disk's root holds: the kernel, the loader and `vzrun` to
-  the root's `sv`; a program the app's SDK builds to that `sv` and to
+  the root's `sv`; a program the guest builds to that `sv` and to
   the root's cells and stores; the app's `garden` to the root's gateway
-  and source cell; the app's `lang` to the tree the disk's graph holds.
+  and Source, which reads the graph on the disk.
   Nothing brings a disk's root to a newer one yet, so an app is known
   to go only with the root it was made beside, and a person has an
   app's system only on that app's disk: a disk that an app of another
@@ -756,7 +744,7 @@ none, whatever the Finder shows for it.
   matters for what a disk holds that the root does not name: a root
   the person activated themself, which then meets another kernel,
   loader or `vzrun`; and what programs stored and the source in the
-  graph, which a program of the newer SDK and the newer `lang` then
+  graph, which the newer Source and guest toolchain then
   read, where the store's contract (docs/store.md) is what holds a
   stored format. A profile's `disk.version` is the version of
   the app that unpacked its disk, not the root the disk boots now,
@@ -838,7 +826,7 @@ none, whatever the Finder shows for it.
   the G source files at `main`'s head into a new directory, which takes
   the place of `<profile>/src` whole,
   so that no link a person put in the last one is written through, and
-  runs the SDK's `build-app.sh` on it, which writes the binary into
+  asks Source for the binary at that same tree and writes it into
   `<profile>/_build/programs/rsms/pong.g.bin`. Builds at a ref, session
   or commit read only G source. A blob constant's bytes are not read by a
   build. Init gets them by Blob ID at launch. System cells and tests keep their
@@ -851,7 +839,7 @@ none, whatever the Finder shows for it.
   never reaches `main`: the graph refuses the commit with the
   compiler's diagnostics (docs/source.md 6), and the tree's check holds
   every `main` to what a build of it refuses. A build fails, then, for
-  a program `main` does not hold, with `lang`'s line, or when the bundle is incomplete. `garden_apps` lists the app index of `main`'s head
+  a program `main` does not hold, with Source’s diagnostic, or when the bundle is incomplete. `garden_apps` lists the app index of `main`'s head
   through `garden src apps`: each record's program, the namespace's
   `main` when that main's code hash is the one in the record, and
   whether its binary is built in the profile.
@@ -888,9 +876,11 @@ flowchart LR
   A -- "garden_build rsms.pong.main" --> E["export of main's head"]
   G --> E
   E --> T["(profile)/src"]
-  T --> L["the bundle's lang build"]
-  L --> C["garden-llvm: Clang compiles#59; LLD links the SDK runtime#59;<br/>cell.ld checks _start and LLD writes the flat cell"]
-  C --> B["(profile)/_build/programs/rsms/pong.g.bin"]
+  E --> S["Source checks G and asks init for the cached binary"]
+  S -- "miss" --> W["guest Clang and LLD"]
+  W --> I1["init verifies and stores the binary"]
+  I1 --> B["(profile)/_build/programs/rsms/pong.g.bin"]
+  S -- "cache hit" --> B
   B -- "garden_load, client" --> I["init starts the verified binary"]
 ```
 
@@ -900,6 +890,6 @@ device. The Dawn package they link was built for the Mac that made it,
 27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
 nothing here says the app runs on 27.0 or 27.1.
 
-Garden.app can build a pinned program with its bundled Mac compiler.
+Garden.app builds pinned programs through Source and the guest LLVM worker.
 Updating a person's existing disk to a newer packaged root still requires
 the backup-and-replace flow. [Compiler qualification](measurements/bundled-compiler.md)

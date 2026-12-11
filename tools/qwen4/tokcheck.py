@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The lines tests.llmtok prints in Garden (src/tests/llmtok.g), from q4's tokenizer (tok.c) on the
+"""The lines tests.llm_tok prints in Garden (src/tests/llm_tok.g), from q4's tokenizer (tok.c) on the
 Mac: the vocabulary's numbers, its control tokens, some pieces, each corpus text's tokens with
 control tokens off (q4 tok -nospecial) and on (q4 tok), the text put back together from the first's
 pieces, and each conversation of the corpus as sys.llm.chat makes it tokens. The two outputs
 are the same but for the lines that start with "time:".
 
-    python3 tools/qwen4/tokcheck.py <model>.gguf src/tests/llmtok/corpus.txt [q4]
+    python3 tools/qwen4/tokcheck.py <model>.gguf src/tests/llm_tok/corpus.txt [q4]
 
 A conversation is the run of records labeled "chatN <role>": its tokens are the template's control
 tokens by id and q4 tok -nospecial of the text between them, as sys.llm.chat makes them. For

@@ -204,13 +204,13 @@ static void hash_self(void) {
 
 uint8_t build_grants[3][SHA256_SIZE];
 
-int boot_build_port(void) {
-    const char* value = word("buildport=");
+int boot_build_worker(void) {
+    const char* value = word("buildworker=");
     return value && value[0] == '1' && value[1] == 0;
 }
 
 void boot_build_check(void) {
-    if (!boot_build_port())
+    if (!boot_build_worker())
         return;
     int64_t fd = linux_openat(LINUX_AT_FDCWD, "/build-grants", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     if (fd < 0 || linux_read(fd, build_grants, sizeof build_grants) != sizeof build_grants
@@ -578,7 +578,7 @@ void boot_root_choose(void) {
         print_str(SV_STDERR, "sv: boot: this sv was executed for the slot, whose sv is another\n");
         power_off("an executed sv that is not the slot's");
     }
-    if (boot_build_port())
+    if (boot_build_worker())
         power_off("another supervisor requires a VM without the build port");
     /* The selected OS may predate deferred DHCP. It can also boot another
      * root in this VM. Leave address acquisition to the initial image. */

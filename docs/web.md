@@ -39,8 +39,8 @@ Then, in a browser with WebGPU and JSPI:
 ```
 http://localhost:8099/?run=hello
 http://localhost:8099/?run=text.g
-http://localhost:8099/?run=apps/gpu,gpugradient.g&words=gpu=0&display=640x400
-http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
+http://localhost:8099/?run=apps/gpu.g,gpu_gradient.g&words=gpu=0&display=640x400
+http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu.g,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
 ```
 
 `run` names the binaries of the line, `words` are `sv`'s, and `display`
@@ -48,9 +48,9 @@ makes the canvas. [cdp-run.mjs](../host/web/cdp-run.mjs) drives a
 headless Chromium through the same URLs and prints the console.
 
 One app for the web target is `GARDEN_BUILD=_build/web tools/build-app.sh <app>`,
-then `host/web/mkcpio.sh`. It packs the built C cells with source in
-`apps/` or `tests/`, G cells under those two build directories, and
-binaries under `_build/web/programs/`. A program of a namespace of one's own is
+then `host/web/mkcpio.sh`. It packs the built cells and fixtures from
+the current build list, plus binaries placed in `_build/web/programs/`.
+A program of a namespace of one's own is
 then `run=programs/<namespace>/<name>.g`. The packer also writes
 `resource-programs` beside the image. The page uses these executable
 manifest entries to start init when a cell or catalog program has blob slots.
@@ -67,7 +67,7 @@ to start one of those: a binary says what it needs of the CPU
 the hash of its bytes, so the two targets' binaries of one program are
 two binaries. A build's identity for the build port is the hash of the
 SDK it was made with, the compiler's flags among it
-(host/macos/buildport.swift), and that is the key a cache of compiled
+(host/macos/compilerboot.swift), and that is the key a cache of compiled
 code has to carry beside the program's hash: none is kept yet.
 
 ## What sv does on this host
@@ -149,10 +149,10 @@ the fault's syndrome in the signal frame, which the launcher reads.
 
 Run the web reader fixture with `python3 tests/web/blob-objects.py OBJECTS`.
 Serve that new directory from a separate HTTPS origin supporting HTTP/3 and
-cross-origin GET. Open the web host with `run=webblob.g,apps/source,apps/gateway`,
+cross-origin GET. Open the web host with `run=web_blob.g,apps/source,apps/gateway`,
 `words=fs=0 source=1 gateway=2` and `blobReadBase` set to the fixture
 directory's HTTPS URL. Enable gzip at the origin to exercise verification
-of decoded bytes. Look for `webblob: verified` on the guest console and
+of decoded bytes. Look for `web_blob: verified` on the guest console and
 `h3` on the browser's object requests.
 
 ## Not there

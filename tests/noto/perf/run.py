@@ -109,7 +109,7 @@ def boot(share, label, client, version, owner=None, capture=False):
         with disk.open("wb") as file:
             file.truncate(256 << 20)
     roles = "compositor=0 gpu=2"
-    bins = "/garden/owner.bin /garden/feed.bin /garden/gpu.bin"
+    bins = "/garden/owner.bin /garden/feed.bin /garden/gpu.g.bin"
     options = []
     if client == "hold":
         instance = "paint-" + uuid.uuid4().hex[:8]
@@ -179,7 +179,7 @@ def measure(trials):
             (share/"_build/frames").mkdir(parents=True)
             shutil.copyfile(OUT/"origin/fs.g.bin", share/"origin.bin")
             shutil.copyfile(OUT/"origin/done.bin", share/"done.bin")
-            for role in ("gpu", "init", "gateway"):
+            for role in ("gpu.g", "init", "gateway"):
                 shutil.copyfile(BUILD/f"apps/{role}.bin", share/f"{role}.bin")
             modes = list(MODES)
             for mode in modes[trial % len(modes):] + modes[:trial % len(modes)]:

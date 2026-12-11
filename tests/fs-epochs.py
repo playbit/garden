@@ -20,7 +20,7 @@ def boot_disk(disk, phase, marker, *, service, cut=False):
     until = time.monotonic() + 10
     while True:
         try:
-            log = fs_local.boot(disk, f"fsids={phase}-{phase}", program="fsepochread",
+            log = fs_local.boot(disk, f"fsids={phase}-{phase}", program="fs_epoch_read",
                                 service=service, cut=marker if cut else None)
             break
         except RuntimeError as error:
@@ -37,7 +37,7 @@ def build_owner(tree, out):
     out.mkdir()
     generated = out / "owner.c"
     with generated.open("wb") as output:
-        subprocess.run([BUILD / "lang", "build", tree, "tests.fsepochmount.main"],
+        subprocess.run([BUILD / "lang", "build", tree, "tests.fs_epoch_mount.main"],
                        stdout=output, check=True)
     subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", generated, out],
                    cwd=ROOT, check=True)
@@ -45,7 +45,7 @@ def build_owner(tree, out):
 
 
 def add_power_cuts(tree):
-    path = tree / "sys/fs/epocharchive.g"
+    path = tree / "sys/fs/epoch_archive.g"
     source = path.read_text()
     anchor = "  let committed = if sync then cache.finish (key slot) else cache.publish (key slot)"
     assert source.count(anchor) == 1
@@ -65,7 +65,7 @@ def main():
         tmp = Path(temp)
         tree = tmp / "src"
         shutil.copytree(ROOT / "src", tree)
-        shutil.copyfile(ROOT / "tests/fixtures/fsepochmount.g", tree / "tests/fsepochmount.g")
+        shutil.copyfile(ROOT / "tests/fixtures/fs_epoch_mount.g", tree / "tests/fs_epoch_mount.g")
         boot = partial(boot_disk, service=build_owner(tree, tmp / "owner"))
         genesis = tmp / "genesis.img"
         with genesis.open("wb") as out:

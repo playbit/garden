@@ -120,17 +120,17 @@ fn possession fsid arr 16 byte, account std.vault.FsAccount, writer str, recipie
 type Pending = rec
   live bool,
   account std.vault.FsAccount,
-  context std.fswrap.Context,
+  context std.fs_wrap.Context,
   digest std.fs.Digest
 
 fn sealchallenge fsid arr 16 byte, ownerkey str, account std.vault.FsAccount, e ref Enrollment, pending ref Pending, wrapped view byte -> bool = {
   if pending.live || ownerkey.len != 1952 || !blobs.same e.account account.id then return false
   let subject = credential fsid account.id e.writer e.recipient
   if !std.quic.ed25519.verify account.verifier (std.vault.fsproof std.vault.Device account.id subject) e.certificate then return false
-  var ctx = std.fswrap.Context { fsid, sha256 ownerkey, subject, std.fswrap.ENROLL_NONCE }
+  var ctx = std.fs_wrap.Context { fsid, sha256 ownerkey, subject, std.fs_wrap.ENROLL_NONCE }
   var nonce = arr 32 byte
   var coins = arr 64 byte
-  let sent = randombytes nonce && randombytes coins && std.fswrap.sealchallenge e.recipient ctx coins nonce wrapped
+  let sent = randombytes nonce && randombytes coins && std.fs_wrap.sealchallenge e.recipient ctx coins nonce wrapped
   if sent then pending = Pending { true, account, ctx, challenge fsid account.id e.writer e.recipient ownerkey nonce }
   erasebytes coins
   erasebytes nonce
@@ -148,7 +148,7 @@ fn answerchallenge state ref State, keeper ref std.vault.Link, writer str, recip
   if status != vault.Ok then return status
   if !blobs.same account.id e.account then return vault.Invalid
   let subject = credential state.fs account.id e.writer e.recipient
-  var ctx = std.fswrap.Context { state.fs, sha256 state.owner, subject, std.fswrap.ENROLL_NONCE }
+  var ctx = std.fs_wrap.Context { state.fs, sha256 state.owner, subject, std.fs_wrap.ENROLL_NONCE }
   let opened, nonce = vault.fschallenge keeper recipient ctx wrapped
   if opened != vault.Ok then return opened
   let digest = challenge state.fs account.id e.writer e.recipient state.owner nonce
@@ -238,9 +238,9 @@ fn author fsid arr 16 byte, id std.fs.Digest, mount std.fs.Epoch -> std.fs.Epoch
 -- the closing decision without the next epoch's roster or working keys.
 fn policy state ref State, signed str, close str, next ref Policy, event ref buffer byte -> std.fs.Status = {
   use std.fs
-  if signed.len != RECORD + SIG || close.len % 56 != 0 || close.len / 56 > epochwire.STATEMENTS || !state.pinned then return fs.Invalid
+  if signed.len != RECORD + SIG || close.len % 56 != 0 || close.len / 56 > epoch_wire.STATEMENTS || !state.pinned then return fs.Invalid
   let r = try decode Record signed[0..RECORD]
-  if r.magic != load u64 "GRDNPOL1" 0 || !blobs.same r.fs state.fs || !blobs.same r.fs filesystem || !blobs.same r.close (sha256 close) || r.number == 0 || r.number > u64 (epochwire.CLOSES + 1) then return fs.Damaged
+  if r.magic != load u64 "GRDNPOL1" 0 || !blobs.same r.fs state.fs || !blobs.same r.fs filesystem || !blobs.same r.close (sha256 close) || r.number == 0 || r.number > u64 (epoch_wire.CLOSES + 1) then return fs.Damaged
   let head = sha256 signed[0..RECORD]
   if !std.mldsa.verify state.owner (std.vault.fsdomain std.vault.OwnerKey) head signed[RECORD..signed.len] then return fs.Denied
   let i = int r.number - 1
@@ -265,9 +265,9 @@ fn policy state ref State, signed str, close str, next ref Policy, event ref buf
     return fs.Conflict
   }
   if i > 0 then {
-    event = epochwire.close r.previous epochs.Close { head, keys }
+    event = epoch_wire.close r.previous epochs.Close { head, keys }
   } else {
-    event = epochwire.founding head
+    event = epoch_wire.founding head
   }
   next = if i < state.count then state.history[i] else Policy { head = head, record = r, closed = keys }
   fs.Ok
@@ -280,7 +280,7 @@ fn install state ref State, next ref Policy -> std.fs.Status = {
   if state.forked then return fs.Conflict
   let i = int next.record.number - 1
   if i >= 0 && i < state.count then return if blobs.same next.head state.history[i].head then fs.Ok else fs.Conflict
-  if i != state.count || i > epochwire.CLOSES || !blobs.same state.fs next.record.fs || i > 0 && !blobs.same state.history[i - 1].head next.record.previous then return fs.Stale
+  if i != state.count || i > epoch_wire.CLOSES || !blobs.same state.fs next.record.fs || i > 0 && !blobs.same state.history[i - 1].head next.record.previous then return fs.Stale
   state.history[state.count] = copy next
   state.count = state.count + 1
   fs.Ok
@@ -353,7 +353,7 @@ fn importkey state ref State, head std.fs.Digest, id std.fs.Digest, vault ref st
   if state.forked || i < 0 then return std.vault.Invalid
   let p = ref state.history[i]
   if i == state.count - 1 && slot state state.floor >= 0 && p.complete && device p id < 0 then return std.vault.Invalid
-  var ctx = std.fswrap.Context { state.fs, head, id, std.fswrap.EPOCH_SECRET }
+  var ctx = std.fs_wrap.Context { state.fs, head, id, std.fs_wrap.EPOCH_SECRET }
   std.vault.fsimport vault recipient epochname ctx wrapped p.record.commitment
 }
 
@@ -374,7 +374,7 @@ type Statement = rec
   group std.fs.Digest
 
 const STATEMENT int = 168
-const GROUP_BODY_MAX int = 16 + epochwire.MEMBER_FACTS * 32 + epochwire.BYTES - 96
+const GROUP_BODY_MAX int = 16 + epoch_wire.MEMBER_FACTS * 32 + epoch_wire.BYTES - 96
 
 -- Positive values select a same-filesystem copy's source ID.
 const IMPORT int = -1
@@ -513,8 +513,8 @@ fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, gra
       if !selected then return fs.Denied
     }
     var found = false
-    for n in 0..epocharchive.saves.len {
-      let earlier = ref epocharchive.saves[n]
+    for n in 0..epoch_archive.saves.len {
+      let earlier = ref epoch_archive.saves[n]
       if !epochs.same k earlier.key then continue
       let e = slot state earlier.epoch
       if e < 0 || e > i || e + 1 < state.count && !epochs.contains state.history[e + 1].closed k || !resolver.same s.edit.context[j] earlier.edit.stamp then return fs.Denied
@@ -545,13 +545,13 @@ fn editoffset body str, copied bool -> int = {
   if body.len < begin + 64 || copied && load int body 0 <= 0 then return -1
   let objects = load int body begin
   let start = begin + 8
-  if objects < 0 || objects > epochwire.MEMBER_FACTS || body.len - start < objects * 32 + 56 then return -1
+  if objects < 0 || objects > epoch_wire.MEMBER_FACTS || body.len - start < objects * 32 + 56 then return -1
   for i in 0..objects {
     let pos = start + i * 32
     if blobs.same body[pos..pos + 32] (arr 32 byte) then return -1
   }
   let tail = start + objects * 32
-  if body.len - tail > epochwire.BYTES - 96 then -1 else tail
+  if body.len - tail > epoch_wire.BYTES - 96 then -1 else tail
 }
 
 -- The local evidence decoder interns alias domains. Keep its temporary
@@ -578,14 +578,14 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let source = if copied then load int body 0 else if imported then IMPORT else 0
   let objects = load int body (if copied then 8 else 0)
   let tail = body[start..body.len]
-  let e = try decode epochwire.Edit tail[0..56]
+  let e = try decode epoch_wire.Edit tail[0..56]
   let prefix = author h.fs h.device h.mount
-  if e.facts > u32 epochwire.MEMBER_FACTS || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] || e.stamp.seq != h.sequence then return fs.Denied
-  let eh = epochwire.Header { load u64 "GRDNEPC1" 0, h.fs, 2, h.head, digest }
+  if e.facts > u32 epoch_wire.MEMBER_FACTS || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] || e.stamp.seq != h.sequence then return fs.Denied
+  let eh = epoch_wire.Header { load u64 "GRDNEPC1" 0, h.fs, 2, h.head, digest }
   var saves = buffer epochs.Save
   var facts = buffer resolver.Fact
   let domains = publication.domains
-  let decoded = epochwire.unpack eh tail saves facts
+  let decoded = epoch_wire.unpack eh tail saves facts
   var result = fs.Damaged
   if decoded then {
     var assigned = 0

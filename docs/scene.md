@@ -454,7 +454,7 @@ run's own would cross each row at its own place and pace.
 `std.ui.shimmer` is the kit's block for it, with Home's lines that wait
 for an agent as its callers.
 [The catalog](../src/std/fx.g) ·
-[Its pixels, and when a display ticks](../src/tests/scenefx.g) ·
+[Its pixels, and when a display ticks](../src/tests/scene_fx.g) ·
 [What a shimmer costs](measurements/ui-effects.md)
 
 Left for the entry that needs it: the tick an effect ends at, which a
@@ -496,7 +496,7 @@ scene's cell.
 `std.ui.Box.backdrop` is the kit's field for it. The gallery's
 Backdrop page is its caller: the design has none.
 [The painter's turns](../src/std/paint.g) ·
-[Its pixels, against the Gaussian](../src/tests/scenebackdrop.g) ·
+[Its pixels, against the Gaussian](../src/tests/scene_backdrop.g) ·
 [What glass costs](measurements/ui-backdrop.md)
 
 Left for the caller that needs it: a blur that moves by a curve; the
@@ -544,7 +544,12 @@ Archipelago's menus on macOS are child windows of this kind.
 
 **A selection of shown text** belongs to one `SCENE_NODE_SELECTABLE` group.
 The compositor resolves a left drag against the shown frame, draws a box
-behind each selected row and publishes its bytes on Command-C. Picking a
+behind each selected row and publishes its bytes on Command-C. A double-click
+selects a word and a triple-click selects its source paragraph, including the
+hard break. A drag holds the initial word or paragraph and includes whole
+units on either side as the pointer moves across it. Highlight boxes follow
+the displayed glyph positions, including separate intervals on the same
+row. Copy preserves source byte order. Picking a
 button keeps the press in the button. A press outside the group, a key
 sent to a field or replacement of the group’s source clears the selection.
 While the shown-text range is nonempty the compositor omits the boxes the kit

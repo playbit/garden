@@ -917,8 +917,11 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.start.envelope T` | `opt rchan T` | Init’s marked service-grant channel when one was supplied. The standard service openers read it as `std.gateway.Boot`. A program can also declare its own `endpoint T` for starts that use its protocol. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
-| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle the supervisor will not carry returns `false`. |
+| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle the supervisor will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative supervisor status identifies a refusal. |
+| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a duplex Mailbox and open a local writer and reader of byte messages. Dropping both releases the endpoint. The two directions cannot be forwarded. |
+| `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
+| `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with the supervisor. The value moves on success and is dropped on refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
 | `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
@@ -1127,7 +1130,7 @@ cell may be variable-size. Crossing a cell boundary imposes further rules.
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, and `cell`. `task`, `cap Any` and raw `cap Channel` and `cap Mailbox` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, `cap Mailbox`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
 
 For a record containing slices, visit the fixed fields in declaration order,
@@ -1517,7 +1520,9 @@ A channel stays local until a handle crosses in a message, `spawn cell` or
 runtime then creates supervisor endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through the supervisor. A cell holds one capability per side regardless of
-its local holder count. Passing the last holder transfers its capability.
+its local holder count. If the supervisor runs out of room transferring
+a previously buffered value or a spawn argument, the cell ends with a
+capacity error. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
@@ -1541,14 +1546,26 @@ send still receives its completion after the capability moves.
   cell ends, drops or transfers its last read end first, those messages are
   lost even though the sender saw completion.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
-  and pending sends together occupy at most 16 slots. Another send returns
-  `false`. Closure, a disallowed handle transfer (including the channel’s
-  own handle) or an empty payload to a port can also give `false`. `try send`
-  ends the sender with the reason.
+  and pending sends together occupy at most 16 slots. Another send waits
+  for room: its coroutine parks, the supervisor says when a slot is free,
+  and the cell’s parked senders send in the order they parked. A sender
+  canceled while it waits for room has sent nothing. `send` gives `false`
+  on closure, insufficient room to create a channel for a handle in the
+  message, a disallowed handle transfer (including the channel’s own
+  handle), an empty payload to a port, a device’s end that has no room
+  (a port’s, the clipboard’s, the network’s), where the supervisor tells
+  of none, or a send that needs a new pending slot when the cell has used
+  all 128. A pending `sendraw` counts even after it returns. A pending send
+  or a wait for room can also outlive a canceled coroutine.
+  `try send` ends the sender with the reason. A sender that must
+  not wait for its peer, as a service that tells a client, writes the send
+  as a `select` case beside a `default`: it goes only if it completes at
+  once.
 - **Select.** A cross-cell send case tries `SYS_MSG_NOW` immediately. There
-  is no wakeup when sending becomes possible. A blocking select waits on its
-  other cases. A receive case with `default` polls the completion queue and
-  issues a receive request if needed.
+  is no wakeup when sending becomes possible: room in a queue is not a
+  receiver that is ready. A blocking select waits on its other cases. A
+  receive case with `default` polls the completion queue and issues a
+  receive request if needed.
 - **A send and the receive after it.** A send whose next step is a
   `recv` on a local `rchan` of fixed-size values rides with that receive:
   the statement after the send begins with the `recv`, reading only

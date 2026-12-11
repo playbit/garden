@@ -230,7 +230,7 @@ fn keep i int = {
 fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
   loop {
-    let end, next = std.text.linebreak.paragraph s start
+    let end, next = std.text.line_break.paragraph s start
     if end == start then rect { h = LINE } else { line s[start..end] ink limit coord }
     if end == s.len then break
     start = next
@@ -273,9 +273,9 @@ fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
     }
     let edge = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
     let mark = marks[edge]
-    if mark == text.linebreak.MUST then {
+    if mark == text.line_break.MUST then {
       let cp, _ = text.codepoint r.source g.cluster
-      if text.linebreak.hard cp then return i, j
+      if text.line_break.hard cp then return i, j
     }
     let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
     let fits = (right - origin) * SIZE64 <= room

@@ -92,7 +92,7 @@ fn nominal s str, out ref buffer Positioned = {
     while b < s.len && s[b] >= 128 {
       let mark, size = codepoint s b
       if unicode.properties mark & unicode.MARK == 0 && mark != 0x200D then break
-      if linebreak.mandatory (flags >> 18 & 63) then break
+      if line_break.mandatory (flags >> 18 & 63) then break
       b = b + size
       append marks (alias mark)
     }

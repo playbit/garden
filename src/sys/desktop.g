@@ -16,11 +16,12 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
     var caps = Caps { display = d, boot = boot, ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
-    if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
+    if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.g.bin"
     if let grants = local then {
       var ui = grants
       caps.copies = Some (clone ui.copies)
       host.home = 0
+      host.own = 0
       host.seen = 1
       host.clients[0] = host.Client { used = true, cell = first.cell, gen = 1 }
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
@@ -548,13 +549,12 @@ fn add s ref Stat, v int = {
 
 fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 
--- A pointer, key or scroll message to client k, never a wait: a full
--- queue loses it, counted.
+-- A pointer, key or scroll message to client k, never a wait
+-- (std.scene.host.offer): a full queue loses it, counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
   inputsent = inputsent + 1
   if let t = c.peers.txs[k] then {
-    if !send t bytes then inputlost = inputlost + 1
-    c.peers.txs[k] = Some t
+    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
   } else inputlost = inputlost + 1
 }
 
@@ -1220,15 +1220,15 @@ fn input c ref Caps, r InputRecord = {
     if r.value != 0 then {
       let frame = ref host.snapshots[host.visible]
       if selection.owner >= 0 then host.dirty = true
-      selection.clear ()
       if buttonsheld == 0 && grab.slot < 0 && r.code == scene.BUTTON_LEFT then {
         let j = scene.store.pick frame.frame pointerx pointery scene.store.PICK_SELECT
-        if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery then {
+        if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery r.time then {
           host.dirty = true
           buttonsheld = buttonsheld | u32 1 << r.code
           return
         }
       }
+      selection.clear ()
       buttonsheld = buttonsheld | u32 1 << r.code
       let free = grab.slot < 0
       if free then {

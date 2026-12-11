@@ -1,4 +1,4 @@
-/* Companion to tests/sliceroots.py. Inspect sliceobject's committed header,
+/* Companion to tests/sliceroots.py. Inspect slice_object's committed header,
  * then exercise malformed entry and object extents on the disposable store. */
 #include "cell/cell.h"
 

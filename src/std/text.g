@@ -257,6 +257,87 @@ fn shape s str, coord int -> Run = {
   Run { s, glyphs[0..count], pen, coord }
 }
 
+-- The paragraph containing byte i, including its mandatory separator. A
+-- caret at the end of a terminated paragraph is in the next paragraph.
+fn paragraphstart s str, i int -> int = {
+  var p = i
+  while p > 0 {
+    p = p - 1
+    let n = line_break.separator s p
+    if n > 0 && p + n <= i then return p + n
+  }
+  0
+}
+
+fn paragraphspan s str, i int -> int, int = {
+  let a = paragraphstart s i
+  var b = i
+  while b < s.len {
+    let n = line_break.separator s b
+    if n > 0 then return a, b + n
+    b = b + 1
+  }
+  a, b
+}
+
+-- Word navigation and pointer selection use the same grapheme classification.
+fn wordy cp u32 -> bool = {
+  if cp < 128 then return cp >= 48 && cp <= 57 || cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122 || cp == 95
+  if cp < 0xC0 || cp == 0xD7 || cp == 0xF7 then return false
+  if cp >= 0x2000 && cp <= 0x206F || cp >= 0x3000 && cp <= 0x303F || cp == 0xFEFF then return false
+  unicode.properties cp & unicode.PICTOGRAPH == 0
+}
+
+fn inword t str, i int, before int -> bool = {
+  if i < 0 || i >= t.len then return false
+  let cp, n = codepoint t i
+  if wordy cp then return true
+  if cp != 39 && cp != 46 && cp != 0x2019 then return false
+  if i == 0 || i + n >= t.len || before == -1 then return false
+  let after, _ = codepoint t (i + n)
+  var b = before
+  if b < 0 then {
+    let prev, _ = prevstop t i
+    b = prev
+  }
+  let last, _ = codepoint t b
+  wordy after && wordy last
+}
+
+-- Scan forward once so long runs of regional indicators stay linear.
+fn lastword t str, p0 int, stop int, on bool, multi bool -> int, int = {
+  var q = p0
+  var before = -1
+  var was = false
+  var start = -1
+  while q < t.len && (q < stop || on && was) {
+    let next = nextstop t q
+    let hard = if multi then line_break.separator t q != 0 else t[q] == 10
+    let w = !hard && inword t q before
+    if on && q < stop && next >= stop && !w then return q, next
+    if hard then break
+    if w && !was && q < stop then start = q
+    was = w
+    if q >= stop && !w then return start, q
+    before = q
+    q = next
+  }
+  start, q
+}
+
+-- Field hits are grapheme edges. A scene packet may point inside a
+-- cluster, so accept a local non-word hit only at a known boundary.
+fn wordspan s str, i int -> int, int = {
+  if i == s.len then return i, i
+  if !inword s i (-2) then {
+    if i == 0 then return i, nextstop s i
+    let prev = pointbefore s i
+    if prev >= 0 && settled s prev i then return i, nextstop s i
+  }
+  let a, b = lastword s (paragraphstart s i) (i + 1) true true
+  a, b
+}
+
 -- A chain is walked for an extended grapheme. An explicit emoji presentation
 -- and an emoji ligature request the color glyph when that face has it.
 type Fonts = rec order buffer 3 FontKind, color noto.Face
@@ -488,27 +569,27 @@ fn bounds id int, coord int -> int, int, int, int = {
 }
 
 -- Mark each byte before which a row may break: zero for prohibited, one
--- for an opportunity, linebreak.MUST for a forced break (including end).
+-- for an opportunity, line_break.MUST for a forced break (including end).
 fn linebreaks s str, marks view byte = {
   assert marks.len > s.len
   for i in 0..s.len { marks[i] = 0 }
-  marks[s.len] = linebreak.MUST
+  marks[s.len] = line_break.MUST
   if s.len == 0 then return
-  var reader = linebreak.Reader { head = linebreak.scalar s 0 }
-  var history = linebreak.History { left = linebreak.Token { kind = linebreak.EDGE } }
-  linebreak.pushleft (ref history) (linebreak.take s (ref reader))
-  var cur = linebreak.take s (ref reader)
-  var ahead = linebreak.take s (ref reader)
+  var reader = line_break.Reader { head = line_break.scalar s 0 }
+  var history = line_break.History { left = line_break.Token { kind = line_break.EDGE } }
+  line_break.pushleft (ref history) (line_break.take s (ref reader))
+  var cur = line_break.take s (ref reader)
+  var ahead = line_break.take s (ref reader)
   var grapheme = 0
-  while cur.kind != linebreak.EDGE {
-    let next = linebreak.take s (ref reader)
-    var mark = linebreak.boundary (ref history) cur ahead next.kind
+  while cur.kind != line_break.EDGE {
+    let next = line_break.take s (ref reader)
+    var mark = line_break.boundary (ref history) cur ahead next.kind
     if mark != 0 && history.left.southeast && cur.southeast then {
       while grapheme < cur.start { grapheme = nextstop s grapheme }
       if grapheme != cur.start then mark = 0
     }
     marks[cur.start] = mark
-    linebreak.pushleft (ref history) cur
+    line_break.pushleft (ref history) cur
     cur = ahead
     ahead = next
   }

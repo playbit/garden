@@ -40,7 +40,7 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     const struct g_msgt* m = &g_msgs[ch->tag];
     int64_t              n = (int64_t)e->size;
-    int                  ok = g_msg_ok(ch->tag, e->payload, n);
+    int                  ok = !(ch->strict && ch->malformed) && g_msg_ok(ch->tag, e->payload, n);
     if (ok) {
         g_msg_in(ch->tag, (void*)(uintptr_t)e->payload, &x, 0);
         ok = x.i == x.n;
@@ -76,6 +76,10 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     if (!ok) {
         g_xfer_retire(&x);
         g_malformed++;
+        ch->malformed = 1;
+        if (ch->strict) {
+            g_chan_closed(ch, &ch->recvq, &ch->recvq_tail);
+        }
         g_sv_pull(ch);
         return 1;
     }
@@ -274,6 +278,16 @@ G_COLD int g_sv_dispatch(void) {
             cell_event_done();
             continue;
         }
+        if (e->kind == SYS_EVENT_ROOM) {
+            /* Released first: the sends below ring, and sv has the entry
+             * for what they bring. */
+            struct g_chan* ch = g_sv_record(e->endpoint, 0);
+            cell_event_done();
+            if (ch != (struct g_chan*)0) {
+                g_sv_resend(ch);
+            }
+            continue;
+        }
         if (e->kind == SYS_EVENT_MESSAGE) {
             if (!g_sv_message(e)) {
                 return 1;
@@ -310,11 +324,11 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
     }
-    if (!poll || ch->closed_r) {
+    if (!poll || g_recv_dead(ch)) {
         return 0;
     }
     (void)g_sv_dispatch();
-    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !ch->closed_r && !ch->settling) {
+    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !g_recv_dead(ch) && !ch->settling) {
         g_pull_push(ch->sv_r, 1);
         ch->credits = 1;
         ch->asked = g_rings;
@@ -329,8 +343,9 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
 }
 
 /* Whether a coroutine waits on something only sv can bring: a receive on
- * a record that crosses and is not closed, a send sv holds pending, or a
- * spawn's cell's start, which comes whatever this cell does. */
+ * a record that crosses and is not closed, a send sv holds pending or one
+ * that waits for room (G_SEQ_ROOM), or a spawn's cell's start, which comes
+ * whatever this cell does. */
 G_COLD int g_sv_waiting(void) {
     if (g_spawns != 0) {
         return 1;
@@ -342,7 +357,7 @@ G_COLD int g_sv_waiting(void) {
         }
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
             const struct g_chan* ch = &g_chans[co->w[k].ch];
-            if (ch->live && ch->sv && (co->w[k].is_send ? co->w[k].seq != 0 : !ch->closed_r)) {
+            if (ch->live && ch->sv && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch))) {
                 return 1;
             }
         }

@@ -98,7 +98,7 @@ def run(host, native, network, public_account, dual):
         setup = [] if builtin else ["apsetup=1"]
         roles += setup
         apps = ["_build/apps/" + f + ".bin" for f in
-                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g", "vault.g")]
+                ("home.g", "gateway", "source", "gpu.g", "quicprovider.g", "gardenap.g", "clipboard.g", "vault.g")]
         if network:
             # This image holds eth0 down until the test writes to the control socket.
             store = private / "store.img"
@@ -122,7 +122,7 @@ def run(host, native, network, public_account, dual):
             cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *setup, "system=" + staged)
         else:
             if vault_exit:
-                apps[-1] = "_build/tests/vaultend.g.bin"
+                apps[-1] = "_build/tests/vault_end.g.bin"
             if dual and not vault_exit:
                 roles += ["fs=8", "replicator=9"]
                 apps += ["_build/apps/fs.g.bin", "_build/apps/replicator.bin"]
@@ -312,7 +312,7 @@ def run(host, native, network, public_account, dual):
         paste()  # a Command-V outside an account field never requests the clipboard
         saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
-            "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
+            "source=_build/apps/source.bin", "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
             "vault=_build/apps/vault.g.bin", *(["fs=_build/apps/fs.g.bin",
             "replicator=_build/apps/replicator.bin"] if dual else []))).group(1)
@@ -542,7 +542,7 @@ def run(host, native, network, public_account, dual):
         with socket.socket(socket.AF_UNIX) as port9:
             port9.connect(str(pong.BUILD / (name + ".vault")))
             port9.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
-        adapter.wait_log(name, b"vaultend: ended on its unlock source's word")
+        adapter.wait_log(name, b"vault_end: ended on its unlock source's word")
         click("alice")
         click("Sign out")
         label("Reopen Garden to check your", starts=True)

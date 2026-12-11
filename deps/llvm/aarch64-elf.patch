@@ -21,6 +21,24 @@
    switch (Triple.getArch()) {
    default:
      return createDefaultTargetCodeGenInfo(CGM);
+--- a/clang/lib/CodeGen/CGBuiltin.cpp
++++ b/clang/lib/CodeGen/CGBuiltin.cpp
+@@ -76,4 +76,6 @@
+                                         ReturnValueSlot ReturnValue,
+                                         llvm::Triple::ArchType Arch) {
++  if (Arch != llvm::Triple::aarch64)
++    llvm::report_fatal_error("Garden requires AArch64 builtins");
+   // When compiling in HipStdPar mode we have to be conservative in rejecting
+   // target specific features in the FE, and defer the possible error to the
+--- a/clang/lib/Sema/SemaChecking.cpp
++++ b/clang/lib/Sema/SemaChecking.cpp
+@@ -2191,4 +2191,6 @@
+ bool Sema::CheckTSBuiltinFunctionCall(const TargetInfo &TI, unsigned BuiltinID,
+                                       CallExpr *TheCall) {
++  if (TI.getTriple().getArch() != llvm::Triple::aarch64)
++    llvm::report_fatal_error("Garden requires AArch64 builtins");
+   switch (TI.getTriple().getArch()) {
+   default:
 --- a/lld/ELF/Driver.cpp
 +++ b/lld/ELF/Driver.cpp
 @@ -233,6 +233,10 @@

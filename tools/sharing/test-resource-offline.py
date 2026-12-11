@@ -67,6 +67,49 @@ for w in windows where w[kCGWindowOwnerPID as String] as? Int == pid && w[kCGWin
     subprocess.run(["screencapture", "-x", "-o", "-l", window, path], check=True)
 
 
+def boot_resource(live, name, role, online=True, fs="fs.g.bin", program=None, display=False, fsclient=False, compositor=False):
+    cells = ["gateway.bin", "source.bin"]
+    roles = ["service=0", "gateway=0", "source=1"]
+    if fs:
+        roles += ["fs=2"]
+        cells += [fs]
+    if online:
+        mac = adapter.guest_mac(role)
+        roles += [f"quic={len(cells)}", f"gardenap={len(cells) + 1}", "apsetup=1", "mac=" + mac]
+        cells += ["quicprovider.g.bin", "gardenap.g.bin"]
+    if online or fs == "fscreate.g.bin":
+        roles += [f"vault={len(cells)}"]
+        cells += ["vault.g.bin"]
+    if fs == "fscreate.g.bin":
+        roles += ["fsids=45000-45999"]
+    if display:
+        roles += ["display=640x400", "background=1", f"gpu={len(cells)}"]
+        cells += ["gpu.g.bin"]
+    else:
+        roles += ["offscreen=1"]
+    if program and not display:
+        role = "fsclient" if fsclient else "compositor"
+        roles += [f"{role}={len(cells)}"]
+    if compositor:
+        roles += [f"compositor={len(cells)}", f"gpu={len(cells) + 1}"]
+        cells += ["compositor.g.bin", "gpu.g.bin"]
+    binaries = ["_build/apps/" + cell for cell in cells]
+    if program:
+        binaries.append(program.relative_to(repo))
+    adapter.boot_guest(live, name, *roles, *binaries)
+
+
+def profile_resource(name, actor, enroll, host, port, private, publication):
+    args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
+            host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+    if enroll:
+        args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
+    marker = b"Garden AP enrolled" if enroll else b"Garden AP profile unlocked"
+    count = adapter.count_log(name, marker)
+    subprocess.run(args, check=True, timeout=25, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
+    adapter.wait_log(name, marker, count=count + 1)
+
+
 def run(host, private, evidence, offscreen):
     tag = secrets.token_hex(3)
     author, friend = "ra" + tag, "rb" + tag
@@ -80,7 +123,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     tree = private / "src"
     shutil.copytree(repo / "src", tree, ignore=shutil.ignore_patterns(".base", "tests"))
     (tree / "tests").mkdir()
-    for program in ("framebuffer.g", "gpugradient.g"):
+    for program in ("framebuffer.g", "gpu_gradient.g"):
         shutil.copy2(repo / "src/tests" / program, tree / "tests" / program)
     for name in ("gradient.g", "plain.g"):
         shutil.copy2(fixture / name, tree / name)
@@ -134,43 +177,11 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         '    if event.kind == sys.Key && event.code == 42 && event.value == 1 then {\n'
         '      bodies.main ()\n      exit 0\n    }\n  }\n  assert false\n}\n')
 
-    def boot(name, online=True, fs="fs.g.bin", program=None, display=False, fsclient=False):
-        cells = ["gateway.bin", "source.bin"]
-        roles = ["service=0", "gateway=0", "source=1", "buildport=0"]
-        if fs:
-            roles += ["fs=2"]
-            cells += [fs]
-        if online:
-            mac = adapter.guest_mac("author" if name == author else "recipient")
-            roles += [f"quic={len(cells)}", f"gardenap={len(cells) + 1}", "apsetup=1", "mac=" + mac]
-            cells += ["quicprovider.g.bin", "gardenap.g.bin"]
-        if online or fs == "fscreate.g.bin":
-            roles += [f"vault={len(cells)}"]
-            cells += ["vault.g.bin"]
-        if fs == "fscreate.g.bin":
-            roles += ["fsids=45000-45999"]
-        if display:
-            roles += ["display=640x400", "background=1", f"gpu={len(cells)}"]
-            cells += ["gpu.bin"]
-        else:
-            roles += ["offscreen=1"]
-        if program and not display:
-            role = "fsclient" if fsclient else "compositor"
-            roles += [f"{role}={len(cells)}"]
-        binaries = ["_build/apps/" + cell for cell in cells]
-        if program:
-            binaries.append(program.relative_to(repo))
-        adapter.boot_guest(live, name, *roles, *binaries)
+    def boot(name, **options):
+        boot_resource(live, name, "author" if name == author else "recipient", **options)
 
     def profile(name, actor, enroll):
-        args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
-                host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
-        if enroll:
-            args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
-        marker = b"Garden AP enrolled" if enroll else b"Garden AP profile unlocked"
-        count = adapter.count_log(name, marker)
-        subprocess.run(args, check=True, timeout=25, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
-        adapter.wait_log(name, marker, count=count + 1)
+        profile_resource(name, actor, enroll, host, port, private, publication)
 
     def halt(name):
         pong.garden("halt", name)
@@ -367,8 +378,8 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 capture(friend, evidence)
             adapter.wait_log(friend, b"sv: cell 4: exit 0:", 90)
             log = (build / f"{friend}.console").read_text()
-            assert "then 1200 frames in" in log and "gpugradient: ok" in log
-            print("\n".join(s for s in log.splitlines() if "gpugradient:" in s or "cell 4: exit 0:" in s))
+            assert "then 1200 frames in" in log and "gpu_gradient: ok" in log
+            print("\n".join(s for s in log.splitlines() if "gpu_gradient:" in s or "cell 4: exit 0:" in s))
             halt(friend)
         boot(friend, online=False, program=build / "pins" / held / "program.g.bin")
         adapter.wait_log(friend, b"waiting to read after collection")
@@ -395,5 +406,5 @@ if __name__ == "__main__":
     display.add_argument("--capture", type=Path, help="PNG of the offline recipient's GPU window")
     args = parser.parse_args()
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="garden-resource-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="garden-resource-") as tmp:
         run(args.host, Path(tmp), args.capture, args.offscreen)

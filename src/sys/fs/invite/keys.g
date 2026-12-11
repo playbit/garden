@@ -4,14 +4,14 @@ const PREFIX int = 8 + membership.journal.WRAP + 4
 
 const FRAME int = membership.box.HEADER + 32 + 8 + membership.journal.POLICY_MAX + membership.journal.WRAP + membership.journal.CIPHER_MAX
 const DIR_FRAME int = membership.box.HEADER + 32 + evidence.LIMIT
-const INVENTORY_FRAME int = membership.box.HEADER + 16 + membership.SIG + 4 + epochwire.STATEMENTS * history.FRAME_BYTES
-const MAX int = PREFIX + 4 + INVENTORY_FRAME + (epochwire.CLOSES + 1) * (8 + DIR_FRAME + FRAME)
+const INVENTORY_FRAME int = membership.box.HEADER + 16 + membership.SIG + 4 + epoch_wire.STATEMENTS * history.FRAME_BYTES
+const MAX int = PREFIX + 4 + INVENTORY_FRAME + (epoch_wire.CLOSES + 1) * (8 + DIR_FRAME + FRAME)
 
-fn context fsid arr 16 byte, floor std.fs.Digest, id std.fs.Digest -> std.fswrap.Context = {
+fn context fsid arr 16 byte, floor std.fs.Digest, id std.fs.Digest -> std.fs_wrap.Context = {
   var domain = buffer byte
   membership.append domain "garden.fs.reader.delivery.v3"
   membership.append domain floor
-  std.fswrap.Context { fsid, sha256 domain, id, std.fswrap.ENROLL_NONCE }
+  std.fs_wrap.Context { fsid, sha256 domain, id, std.fs_wrap.ENROLL_NONCE }
 }
 
 fn loadrecord key std.fs.Digest, limit int, out ref buffer byte -> bool = {
@@ -52,7 +52,7 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, self membership.journal.S
   var nonce = arr 32 byte
   var coins = arr 64 byte
   var wrap = arr journal.WRAP byte
-  let ok = randombytes nonce && randombytes coins && std.fswrap.sealchallenge reader.entry.recipient ctx coins nonce wrap
+  let ok = randombytes nonce && randombytes coins && std.fs_wrap.sealchallenge reader.entry.recipient ctx coins nonce wrap
   erasebytes coins
   var frames = buffer byte
   var inventory = buffer byte
@@ -71,17 +71,17 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, self membership.journal.S
 -- The owner authenticates the exact encrypted epoch chain and the ordered
 -- group frames selected for this recipient. The nonce envelope alone proves
 -- no sender identity: anyone with the recipient's public key can create one.
-fn inventorydigest ctx ref std.fswrap.Context, wrap str, frames str, inventory str -> std.fs.Digest = {
+fn inventorydigest ctx ref std.fs_wrap.Context, wrap str, frames str, inventory str -> std.fs.Digest = {
   var transcript = buffer byte
   membership.append transcript "garden.fs.reader.inventory.v1"
-  membership.append transcript (std.fswrap.binding ctx)
+  membership.append transcript (std.fs_wrap.binding ctx)
   membership.append transcript (sha256 wrap)
   membership.append transcript (sha256 frames)
   membership.append transcript (sha256 inventory)
   sha256 transcript
 }
 
-fn sealinventory keeper ref std.vault.Link, self membership.journal.Subject, ctx ref std.fswrap.Context, floor std.fs.Digest, nonce std.fs.Digest, wrap str, frames str, items slice history.Item, out ref buffer byte -> bool = {
+fn sealinventory keeper ref std.vault.Link, self membership.journal.Subject, ctx ref std.fs_wrap.Context, floor std.fs.Digest, nonce std.fs.Digest, wrap str, frames str, items slice history.Item, out ref buffer byte -> bool = {
   use membership.box std.vault
   var inventory = buffer byte
   membership.append inventory (encode (u32 items.len))
@@ -118,7 +118,7 @@ fn epochsfor keeper ref std.vault.Link, reader membership.Device, owner std.fs.D
     let offset = 16 + 48 * n + journal.WRAP
     let length = int (load u32 cache 12)
     if n < 1 || n > membership.DEVICES || length < box.HEADER + 17 || length > journal.CIPHER_MAX || cache.len != offset + length then return false
-    var ctx = std.fswrap.Context { fsid, epoch, reader.id, std.fswrap.EPOCH_SECRET }
+    var ctx = std.fs_wrap.Context { fsid, epoch, reader.id, std.fs_wrap.EPOCH_SECRET }
     let status, wrap = vault.fsenvelope keeper epoch reader.entry.recipient ctx
     if status != vault.Ok || wrap.len != journal.WRAP then return false
     var plain = buffer byte
@@ -198,7 +198,7 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
   var inventory = history.Inventory { }
   if !history.decodeinventory listed[0..end] length inventory then return fs.Damaged
   while pos < sealed.len {
-    if parts.len == epochwire.CLOSES + 1 || sealed.len - pos < 4 then return fs.Damaged
+    if parts.len == epoch_wire.CLOSES + 1 || sealed.len - pos < 4 then return fs.Damaged
     var directory = buffer byte
     pos = readframe sealed pos DIR_FRAME nonce fsid floor directory
     if pos < 0 then return fs.Denied

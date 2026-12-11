@@ -64,9 +64,6 @@ cp host/macos/Garden.entitlements "$entitlements"
 # virtualization and app ID entitlements. The notary service takes only code signed
 # with the hardened runtime and a timestamp of Apple's.
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden"
-codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden-llvm"
-codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/app-backend"
-codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/lang"
 codesign --force --options runtime --timestamp --sign "$identity" \
   --entitlements "$entitlements" "$app"
 codesign --verify --strict --deep "$app"

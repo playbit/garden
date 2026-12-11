@@ -11,7 +11,7 @@
 -- whose graph has src/ (garden src import src on an earlier boot of it):
 -- _build/garden boot offscreen=1 compositor=0 gateway=1 source=2 home=3
 -- gpu=4 _build/apps/compositor.g.bin _build/apps/gateway.bin
--- _build/apps/source.bin _build/tests/reach.g.bin _build/apps/gpu.bin
+-- _build/apps/source.bin _build/tests/reach.g.bin _build/apps/gpu.g.bin
 -- run: reach: a home, with a Channel to the gateway
 -- run: reach: cell <index> <label>, <state>        one a cell
 -- run: reach: <n> cells

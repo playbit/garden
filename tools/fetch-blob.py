@@ -62,7 +62,7 @@ if cache is None and os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
     cache = Path.home() / "ci" / "blobs"
 with TemporaryDirectory(dir=target.parent) as staging:
     output = Path(staging) / "blob"
-    if cache and url.startswith("https://blob.playbit.app/"):
+    if cache and url.startswith(("https://blob.playbit.app/", "https://blob.garden/")):
         blob = cached_blob(Path(cache), url, expected)
         if sys.platform == "darwin":
             # APFS clones share blocks but workspace edits cannot change the cache.

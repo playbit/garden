@@ -3,8 +3,7 @@
 # _build/release/Garden.app: a copy of the bundle make built, with what a
 # repository otherwise gives vzrun in its Contents/Resources: the kernel,
 # the loader, and the first disk with its version (host/macos/standalone.swift
-# says what each is); and what a repository gives the build of a program,
-# the SDK. Signed ad hoc, so it runs on this Mac as it is;
+# says what each is). The loader carries the guest compiler and SDK. Signed ad hoc, so it runs on this Mac as it is;
 # host/macos/notarize.sh signs it for other Macs. Run by hand, after a make.
 # The last run's app is removed first, and this one is made in
 # _build/release/part and moved into place last, when every step and
@@ -30,7 +29,7 @@ garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
   _build/apps/init.bin _build/apps/gateway.bin \
-  _build/apps/source.bin _build/apps/gpu.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
+  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
@@ -53,8 +52,10 @@ ditto $bundle "$part/Garden.app"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 mkdir -p "$res/bootstrap/apps"
-cp _build/sv "$res/bootstrap/sv"
-cp _build/apps/init.bin "$res/bootstrap/apps/init.bin"
+# Stage the trusted roles from the same sealed loader the bundle will boot.
+tar -xOf "$res/initramfs.cpio" init > "$res/bootstrap/sv"
+tar -xOf "$res/initramfs.cpio" garden/_build/apps/init.bin > "$res/bootstrap/apps/init.bin"
+tar -xOf "$res/initramfs.cpio" garden/_build/apps/source.bin > "$part/source.bin"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
 # Ship the notices for the fonts and Unicode data in the disk's source graph.
 mkdir -p "$res/licenses"
@@ -68,17 +69,29 @@ cp tools/ui-assets/colr/LICENSE "$res/licenses/NotoColorEmoji-LICENSE.txt"
 rm -f _build/package.store.img
 cp -R src "$part/src"
 rm -f "$part/src/.base"
+trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
+$garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
+$garden src -n package-check import "$part/src" >/dev/null
+# Compare the compiler in the shipping guest with the independent release ELF builds.
+for pair in "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
+  set -- $pair
+  built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
+  cmp "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
+done
+$garden halt -n package-check >/dev/null
+# Only the destination profile can authenticate its compiled-program cache.
+rm -f "$part/src/.base"
 trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/package.store.img' EXIT
 $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null
 # Boot the new init with the old AP roles before asking it to stage the
 # combined root. Its last known good root stays bootable during the upgrade.
 stage_root() {
-  staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin "$@")
+  staged=$($garden stage -n package sv="$res/bootstrap/sv" init="$res/bootstrap/apps/init.bin" "$@")
   root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
   [ -n "$root" ] || _err "garden stage named no root: $staged"
 }
-set -- gateway=_build/apps/gateway.bin source=_build/apps/source.bin gpu=_build/apps/gpu.bin \
+set -- gateway=_build/apps/gateway.bin source="$part/source.bin" gpu=$ref/apps/gpu.g.bin \
   home=$ref/apps/home.g.bin quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin \
   clipboard=$ref/apps/clipboard.g.bin vault=$ref/apps/vault.g.bin
 stage_root "$@"
@@ -106,43 +119,11 @@ mv _build/package.store.img "$part/disk.img"
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
-# Keep the SDK's paths relative to its own directory, as in make's record.
-sdk=$res/sdk
-mkdir -p "$sdk"
-cp tools/build-app.sh "$sdk/build-app.sh"
-cp "$ref/app.env" "$sdk/app.env"
-cp "$ref/garden-llvm" "$part/Garden.app/Contents/MacOS/garden-llvm"
 cp "$ref"/licenses/*.txt "$res/licenses/"
-. "$sdk/app.env"
-for f in $APP_OBJS; do
-  mkdir -p "$sdk/${f%/*}"
-  cp "$ref/$f" "$sdk/$f"
-done
-# Copy the Garden and builtin headers reached by the generated C, keeping
-# the builtin headers at Clang's relative resource path.
-mkdir -p "$sdk/cell"
-cp "$ref/cell/cell.ld" "$sdk/cell/cell.ld"
-for f in $(cat "$ref/headers"); do
-  dest=${f#"$ref"/}
-  mkdir -p "$sdk/${dest%/*}"
-  cp "$f" "$sdk/$dest"
-done
-# Compare the installed tools and copied SDK against make's pinned ELF builds.
-mkdir -p "$part/check/include"
-echo '#error the SDK read a header from the caller environment' > "$part/check/include/stdint.h"
-for p in sys.home.main tests.counter.main; do
-  top=${p%%.*}
-  if [ "$top" = sys ]; then top=apps; fi
-  n=${p#*.}
-  n=${n%.main}
-  built=$(CPATH="$PWD/$part/check/include" PATH=/usr/bin:/bin "$sdk/build-app.sh" "$p" "$part/src" "$part/check/$top") || _err "the SDK does not build $p"
-  cmp -s "$built" "$ref/$top/$n.g.bin" || _err "the SDK builds $p unlike make, which built $ref/$top/$n.g.bin"
-done
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there
 # why when it fails, which is then said.
-codesign --force --sign - "$part/Garden.app/Contents/MacOS/garden-llvm"
 codesign --force --sign - --entitlements host/macos/Garden.entitlements "$part/Garden.app" 2> "$part/codesign.err" \
   || { cat "$part/codesign.err" >&2; _err "codesign could not sign $part/Garden.app"; }
 codesign --verify --strict --deep "$part/Garden.app"

@@ -38,7 +38,7 @@ fn createshadermodule g ref Gpu, device Device, code str -> ShaderModule = {
 -- DeviceCreateComputePipelineTransfer, WGPUComputePipelineDescriptorTransfer
 -- and the entry point's name: the pipeline of module's entrypoint, with
 -- the layout "auto", which Dawn derives from the shader and
--- std.wgpu.computepipeline.getbindgrouplayout gives.
+-- std.wgpu.compute_pipeline.getbindgrouplayout gives.
 fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint str -> ComputePipeline = createcomputepipelinewith g device PipelineLayout { 0 } module entrypoint
 
 -- createcomputepipeline with layout, one createpipelinelayout made, which

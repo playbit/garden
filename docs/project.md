@@ -462,7 +462,8 @@ and global graph beyond today's linked instances.
 13. **Accounts, the global source graph and "Add by hash...".**
     Home can publish, fetch and pin a function by source hash through the
     Garden AP. A recipient can build and run the pin with the author
-    offline. The [sharing plan](sharing_plan.md) tracks release qualification.
+    offline. For an ordinary app, Home and the CLI can run the source hash with
+    first-touch reads of public ranges. Add retains every chunk for offline use. The [sharing plan](sharing_plan.md) tracks release qualification.
     The [vault](vault.md) keeps the account key, signs its proofs and gives
     ordinary programs compartments under their data labels. Its
     [plan](vault_plan.md) covers a password on hardware and sync.

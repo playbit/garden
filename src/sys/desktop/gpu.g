@@ -159,7 +159,7 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
   }
   paint.part g view
   if tosurface then {
-    wgpu.textureview.release g view
+    wgpu.texture_view.release g view
     wgpu.surface.present g scene.surface
     wgpu.texture.release g texture
   }

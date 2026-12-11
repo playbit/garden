@@ -1,12 +1,13 @@
 -- The hash belongs to this dialog. Neither a branch notification nor an
 -- account reply resolves the selected name again. A generation also keeps
 -- a late preview or transfer status out of a subsequently opened dialog.
-type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Adding#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
+type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
+
+type Action = enum#u32 Share#0 | Run#1 | Add#2
 
 global phase Phase = Closed
 global hasaccount bool
-global author bool
-global localprogram bool
+global action Action = Add
 global generation int
 global statusowed bool
 global polling bool
@@ -30,7 +31,7 @@ fn note s str = {
 }
 
 fn close = {
-  signin.pasting = false
+  sign_in.pasting = false
   generation = generation + 1
   phase = Closed
   polling = false
@@ -38,10 +39,9 @@ fn close = {
   std.ui.again ()
 }
 
-fn start publishrequest bool = {
+fn start choice Action = {
   close ()
-  author = publishrequest
-  localprogram = false
+  action = choice
   let _ = std.ui.set (ref field) hashtext ""
   trim root
   trim name
@@ -61,56 +61,65 @@ fn ask kind real.RequestKind -> bool = {
   false
 }
 
-fn addbutton = if look.button 99999 "Add by hash..." false then {
-  start false
+fn enter choice Action = {
+  start choice
   phase = Entry
   wantkeys = true
-  if !real.queue real.AskInstalled generation "" "" "" then note "Installed programs could not be read."
+  if choice == Add && !real.queue real.AskInstalled generation "" "" "" then note "Installed programs could not be read."
+}
+
+fn hashbuttons = std.ui.box { row = true, gap = 6 } {
+  if look.button 99998 "Run by hash..." false then enter Run
+  if look.button 99999 "Add by hash..." false then enter Add
 }
 
 fn publish hash str, full str = {
-  start true
+  start Share
   data.add (ref root) hash
   for b in full { push name b }
-  proceed ()
+  submit ()
 }
 
-fn proceed = {
-  if (author || !localprogram) && signin.needsupdate then {
-    fail signin.UPDATENOTICE
-  } else if (author || !localprogram) && hasaccount && signin.name.len == 0 then {
+fn account = {
+  if sign_in.needsupdate then {
+    fail sign_in.UPDATENOTICE
+  } else if hasaccount && sign_in.name.len == 0 then {
     phase = SigningIn
-    signin.dialog = true
-    signin.wish = 1
+    sign_in.dialog = true
+    sign_in.wish = 1
     std.ui.letgo ()
     std.ui.again ()
   } else confirmed ()
 }
 
+-- Source can prepare a pin or complete it from the public read origin
+-- while signed out. Ask for the account if Source needs a peer transfer.
+fn submit = if action == Share then account () else confirmed ()
+
 fn confirmed = {
   trim message
-  if author then {
+  if action == Share then {
     phase = Publishing
     if !ask real.AskShare then return
   } else {
-    phase = Adding
-    if !ask real.AskAdd then return
+    phase = Preparing
+    if !ask (if action == Run then real.AskStatus else real.AskAdd) then return
   }
   std.ui.again ()
 }
 
 -- What the clipboard gave takes the place of what the field held, and
 -- is checked as Enter in it would be: a text the field does not take
--- (sys.home.signin.insert) leaves it empty.
-fn paste text str = if phase == Entry && signin.pasting then {
-  signin.pasting = false
+-- (sys.home.sign_in.insert) leaves it empty.
+fn paste text str = if phase == Entry && sign_in.pasting then {
+  sign_in.pasting = false
   let _ = std.ui.set (ref field) hashtext ""
-  signin.insert (ref field) hashtext text true
+  sign_in.insert (ref field) hashtext text true
   validate ()
 }
 
 fn validate = {
-  signin.pasting = false
+  sign_in.pasting = false
   trim root
   trim name
   if let hash = look.parsehash hashtext[0..field.len] then root = hash else {
@@ -118,8 +127,13 @@ fn validate = {
     std.ui.again ()
     return
   }
-  phase = Checking
   trim message
+  if action == Run then {
+    phase = Confirm
+    std.ui.again ()
+    return
+  }
+  phase = Checking
   if !real.queue real.AskPreview generation "" root "" then {
     phase = Entry
     wantkeys = true
@@ -129,7 +143,6 @@ fn validate = {
 }
 
 fn build = {
-  localprogram = true
   if data.runout () then {
     fail "A build is already running. Try again when it finishes."
     return
@@ -142,10 +155,10 @@ fn build = {
 fn watching -> bool = phase == Fetching || phase == Connecting || phase == Shared
 
 fn advance = {
-  if signin.needsupdate && watching () then fail signin.UPDATENOTICE
-  if phase == SigningIn && signin.dialog && signin.name.len > 0 && !signin.pending then signin.close ()
-  if phase == SigningIn && !signin.dialog then {
-    if signin.name.len == 0 then fail "Sign in was cancelled." else confirmed ()
+  if sign_in.needsupdate && watching () then fail sign_in.UPDATENOTICE
+  if phase == SigningIn && sign_in.dialog && sign_in.name.len > 0 && !sign_in.pending then sign_in.close ()
+  if phase == SigningIn && !sign_in.dialog then {
+    if sign_in.name.len == 0 then fail "Sign in was cancelled." else confirmed ()
   }
   if statusowed && watching () && !polling then {
     statusowed = false
@@ -182,15 +195,19 @@ fn answer a real.Ask, result int, text str, err str = {
       wantkeys = true
       note (if err.len > 0 then err else "This hash does not identify a runnable function.")
     } else {
-      localprogram = text.len > 0
       for b in text { if name.len < 592 then push name b }
       phase = Confirm
     }
-  } else if a.kind == real.AskAdd && phase == Adding then {
-    if result != 0 then fail (if err.len > 0 then err else "Could not install this program.") else if real.starts text "installed locally" then build () else if real.starts text "fetching" then {
-      localprogram = false
-      if hasaccount && signin.name.len == 0 then {
-        proceed ()
+  } else if a.kind == real.AskStatus && phase == Preparing && action == Run then {
+    if result != 0 then {
+      fail (if err.len > 0 then err else "Could not check this revision.")
+    } else if real.starts text "installed " then build () else {
+      let _ = ask real.AskOnDemand
+    }
+  } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
+    if result != 0 then fail (if err.len > 0 then err else "Could not prepare this revision.") else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
+      if sign_in.needsupdate || hasaccount && sign_in.name.len == 0 then {
+        account ()
         return
       }
       phase = Fetching
@@ -208,7 +225,7 @@ fn answer a real.Ask, result int, text str, err str = {
     } else fail "Hash copied. Unable to serve it. Check your connection and retry."
   } else if a.kind == real.AskStatus && phase == Fetching then {
     polling = false
-    if result == 0 && real.starts text "installed " then {
+    if result == 0 && (real.starts text "installed " || action == Run && real.starts text "on-demand ") then {
       note text[0..real.lineend text 0]
       build ()
     } else if result == 0 && real.starts text "fetching " then {
@@ -237,7 +254,6 @@ fn installed = {
         if row.clicked then {
           trim root
           data.add (ref root) pins[i..i + 64]
-          localprogram = true
           build ()
         }
       }
@@ -263,7 +279,7 @@ fn view = {
   }
   ui.press 752 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
     ui.box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
-      ui.text (if author then "Share program" else "Add by hash") look.BLACK
+      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else "Add by hash") look.BLACK
       if phase == Entry then {
         if wantkeys then {
           ui.grab ()
@@ -279,23 +295,23 @@ fn view = {
         if root.len == 64 then ui.para (look.sourcehash root) look.GREY
       }
       if phase == Checking then ui.text "Checking local source..." look.BLACK
-      if phase == Confirm then ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
+      if phase == Entry || phase == Confirm then ui.para (if action == Run then "Run this revision and fetch data as needed." else "Add installs this revision for offline use, then opens it.") look.BLACK
       if phase == Publishing then ui.text "Publishing..." look.BLACK
       if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
       if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
-      if phase == Adding then ui.text "Installing verified source..." look.BLACK
-      if phase == Building then ui.text "Building and opening the installed program..." look.BLACK
+      if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.BLACK
+      if phase == Building then ui.text "Building and opening the program..." look.BLACK
       if message.len > 0 then ui.para message look.BLACK
       ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
         if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
           if look.button 753 "Cancel" false then close ()
         } else if look.button 757 "Close" false then close ()
         if phase == Entry && look.button 754 "Review" true then validate ()
-        if phase == Confirm && look.button 755 "Add" true then proceed ()
+        if phase == Confirm && look.button 755 (if action == Run then "Run" else "Add") true then submit ()
         if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
           polling = false
           generation = generation + 1
-          proceed ()
+          submit ()
         }
       }
       if phase == Entry then installed ()

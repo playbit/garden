@@ -340,6 +340,9 @@ void cap_drop(struct cap_table* t, struct cap* c) {
     if (c->charged) {
         bug("cap_drop of a slot whose charge was not given back"); /* cap_uncharge first */
     }
+    if (c->room) {
+        bug("cap_drop of a slot that waits for room"); /* sv/mailbox.c, waiter_forget, first */
+    }
     /* The next allocation of this slot gets the table's next generation.
      * The builtin, which the compiler writes inline, since sv is built
      * with -fno-builtin and a call costs a drop a few percent. */
@@ -1021,6 +1024,9 @@ static void queue_open(struct object* e) {
         bug("a kept queue that the count of them does not hold");
     }
     queues_kept--;
+    if (q->room_slot != 0) {
+        bug("a kept queue that a slot still waits for room at"); /* its SEND kept the pair */
+    }
     q->head = 0;
     q->count = 0;
 }

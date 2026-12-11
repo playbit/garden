@@ -21,4 +21,8 @@ if flags[i + 1] != "-":
 del flags[i:i + 2]
 if any(os.path.isabs(s) for s in flags):
     sys.exit(f"absolute build path in installed compiler flags: {flags}")
-Path("cc1.inc").write_text("".join(f"{json.dumps(s)},\n" for s in flags))
+output = Path("cc1.inc")
+contents = "".join(f"{json.dumps(s)},\n" for s in flags)
+# A service-only rebuild should not trigger the compiler's full LTO link.
+if not output.exists() or output.read_text() != contents:
+    output.write_text(contents)

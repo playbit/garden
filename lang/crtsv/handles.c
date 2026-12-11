@@ -20,11 +20,17 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     }
     if (kind != G_K_CAP) {
         struct g_chan* ch = g_chan_at(*field);
-        if (!ch->sv) {
-            g_promote(ch);
+        if (ch->duplex) {
+            g_refused = G_NO_WAY;
+            return 0;
+        }
+        if (!ch->sv && !g_promote(ch)) {
+            g_refused = G_NO_ROOM;
+            return 0;
         }
         int64_t own = kind == G_K_W ? ch->sv_w : ch->sv_r;
         if (own == 0) {
+            g_refused = G_NO_WAY;
             return 0;
         }
         cap = (uint64_t)own;
@@ -72,6 +78,19 @@ G_RT int g_msg_out(uint32_t tag, void* p, struct g_xfer* x) {
     return 1;
 }
 
+/* The record's capability with SEND has left the cell: sv tells of no
+ * room for it now (cell/sys.h, SYS_MSG_ROOM), so the senders parked for
+ * room are told false, as a close tells them. Bound: the parked senders. */
+static void g_sv_room_gone(struct g_chan* ch) {
+    int32_t next = 0;
+    for (int32_t n = ch->sendq; n != 0; n = next) {
+        next = g_node(n)->next; /* a fire takes the node off the queue */
+        if (g_node(n)->seq == G_SEQ_ROOM) {
+            g_fire(n, -2);
+        }
+    }
+}
+
 /* sv has the message: each handle left its holder. The record lets go of
  * the capability it gave away whole, and its count falls as a drop's
  * does; the sender's field is no handle from here. */
@@ -86,6 +105,7 @@ static void g_out_sent(struct g_xfer* x) {
                 if (ch->sv_w == moved) {
                     ch->sv_w = 0;
                     ch->closed_w = 1;
+                    g_sv_room_gone(ch);
                 }
                 if (ch->sv_r == moved) {
                     g_settled(ch);
@@ -194,8 +214,10 @@ static void g_stash_drop(struct g_chan* ch) {
  * sides are gone. */
 G_COLD void g_sv_last_w(struct g_chan* ch) {
     if (ch->sv_w != 0) {
-        g_sv_drop((uint64_t)ch->sv_w);
+        if (ch->sv_w != ch->sv_r)
+            g_sv_drop((uint64_t)ch->sv_w);
         ch->sv_w = 0;
+        g_sv_room_gone(ch);
     }
     if (ch->readers == 0) {
         ch->live = 0;
@@ -208,7 +230,8 @@ G_COLD void g_sv_last_r(struct g_chan* ch) {
     ch->credits = 0;
     ch->then_seq = 0;
     if (ch->sv_r != 0) {
-        g_sv_drop((uint64_t)ch->sv_r);
+        if (ch->sv_r != ch->sv_w)
+            g_sv_drop((uint64_t)ch->sv_r);
         ch->sv_r = 0;
     }
     if (ch->writers == 0) {

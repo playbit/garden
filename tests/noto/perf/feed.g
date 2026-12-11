@@ -1,4 +1,4 @@
--- This client uses the same lines and two Inter weights as tests.textfeed.
+-- This client uses the same lines and two Inter weights as tests.text_feed.
 global hold bool
 global facename arr 32 byte
 
@@ -21,14 +21,14 @@ fn main mode int, frames int, changed bool = {
   for f in 0..frames {
     let start = cpuTicks ()
     ui.frame (ref w) {
-      ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, color = tests.textfeed.PAPER } {
+      ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, color = tests.text_feed.PAPER } {
         for col in 0..2 {
           ui.box ui.Box { w = ui.FILL, gap = 4, clip = true } {
-            ui.latin.line (if col == 0 then "Build activity" else "Test results") tests.textfeed.INK ui.NOWRAP bold
+            ui.latin.line (if col == 0 then "Build activity" else "Test results") tests.text_feed.INK ui.NOWRAP bold
             ui.rect ui.Box { h = 6 }
-            for row in 0..tests.textfeed.ROWS {
-              let n = col * tests.textfeed.ROWS + row
-              let text = tests.textfeed.entry f n
+            for row in 0..tests.text_feed.ROWS {
+              let n = col * tests.text_feed.ROWS + row
+              let text = tests.text_feed.entry f n
               var line = buffer 128 byte
               if mode == 0 || n >= 4 then push line 42 else if n == 3 then {
                 let cp = if mode == 2 then 0x1F600 + f else 0x1F600
@@ -44,7 +44,7 @@ fn main mode int, frames int, changed bool = {
               push line 32
               for b in text { push line b }
               let strong = (n + f / 24) % 5 == 0
-              ui.latin.line line (if strong then tests.textfeed.EMPHASIS else tests.textfeed.INK) ui.NOWRAP (if strong then bold else regular)
+              ui.latin.line line (if strong then tests.text_feed.EMPHASIS else tests.text_feed.INK) ui.NOWRAP (if strong then bold else regular)
             }
           }
         }

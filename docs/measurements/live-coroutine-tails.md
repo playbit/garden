@@ -87,7 +87,7 @@ pressure revocations made the live-prefix request fail. After retirement
 the kernel removed all 6,145 aliases and the sibling again obtained
 190 MiB.
 
-Run `./run.sh incognito=1 _build/tests/cocache.g.bin` for the workload,
-`./run.sh incognito=1 _build/tests/coshare.g.bin` for the sibling
-protocol, and `./run.sh incognito=1 _build/tests/cotail.g.bin` for the
+Run `./run.sh incognito=1 _build/tests/co_cache.g.bin` for the workload,
+`./run.sh incognito=1 _build/tests/co_share.g.bin` for the sibling
+protocol, and `./run.sh incognito=1 _build/tests/co_tail.g.bin` for the
 same-cell and scope-handoff regressions.

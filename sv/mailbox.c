@@ -8,6 +8,8 @@
 #include "sv/udp.h"
 
 static void revision_forget(struct cell* c, struct cap* k);
+static void waiter_forget(struct cell* c, struct cap* k);
+static void waiters_tell(uint32_t e);
 
 /* The Display's frame buffers leave c's window region, when their grants end: when the cell ends,
  * and when its last capability to the Display with WRITE leaves its table, as a Memory object's
@@ -258,6 +260,7 @@ static void cap_detach(struct cell* c, struct cap* k) {
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
     } else if (kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_SEND) != 0) {
         sends_forget(c, (uint64_t)cap_handle(&c->caps, k), k->object);
+        waiter_forget(c, k); /* the ROOM it waits for goes with it */
     } else if (kind == SYS_OBJ_MEMORY && k->mapped_ipa != 0) {
         /* A large grant can already be revoked, and task exit revokes all. */
         if (!k->unmapped && c->vm_made
@@ -478,6 +481,7 @@ void mailbox_discard(void) {
             }
             queue_pop(q);
         }
+        waiters_tell(e);  /* a send again is SYS_E_CLOSED: nothing is left to wait for */
         sv_queue_left(e); /* init's boot queue: what sv owed it goes with its messages */
     }
     while (unbound_count != 0) { /* Bound: SYS_ASSET_TABLES_MAX */
@@ -698,6 +702,154 @@ static void note_push(const struct message* m, uint32_t kind) {
     deliver_and_wake(k);
 }
 
+/* ---- Room at a full queue (docs/mailbox.md 3) --------------------------
+ *
+ * A send that finds every slot of the peer's queue used is refused, and
+ * one that asked (SYS_MSG_ROOM) is told when to send again: its slot
+ * waits at that queue (struct queue, room_slot) until a message leaves it
+ * or its direction closes, when every waiter is owed a ROOM and waits no
+ * longer. Nothing is held for the sender meanwhile: no message, no
+ * capability, no place in the queue. A waiter is one of its cell's
+ * pending sends, so the notes it turns into have their room in the ring
+ * (struct cell, notes), and a slot waits once however many of its sends
+ * ask. */
+
+/* The slot at a place in a queue's list: one of k's that waits. */
+static struct cap* waiter_at(struct cell* k, uint32_t slot) {
+    struct cap* w = &k->caps.slots[slot];
+    if (slot == 0 || slot >= k->caps.top || w->generation == 0 || !w->room) {
+        sv_die("bug: a queue's list of waiters names a slot that does not wait for room");
+    }
+    return w;
+}
+
+/* c's send through ep found every slot of q used and asked to be told:
+ * the slot waits, after those that came before, unless it waits already.
+ * SYS_E_AGAIN, or SYS_E_FULL if a new wait would exceed SYS_SENDS_PENDING_MAX. */
+static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
+    if (q->count != SYS_CHANNEL_DEPTH) {
+        sv_die("bug: a slot waits for room at a queue that has some");
+    }
+    if (ep->room) {
+        return SYS_E_AGAIN;
+    }
+    if (c->pending == SYS_SENDS_PENDING_MAX) {
+        return SYS_E_FULL;
+    }
+    uint32_t slot = (uint32_t)(ep - c->caps.slots);
+    ep->room = true;
+    ep->room_cell = 0;
+    ep->room_slot = 0;
+    if (q->room_slot == 0) {
+        q->room_cell = c->index;
+        q->room_slot = slot;
+    } else {
+        struct cap* last = waiter_at(sv_cell(q->room_last_cell), q->room_last_slot);
+        last->room_cell = c->index;
+        last->room_slot = slot;
+    }
+    q->room_last_cell = c->index;
+    q->room_last_slot = slot;
+    c->pending++;
+    return SYS_E_AGAIN;
+}
+
+/* k is owed the ROOM its slot waited for, which named handle: a note
+ * among its TAKEN and CLOSED, in the order they arose, and one of its
+ * pending sends until it is on the CQ (deliver_note). A cell that has
+ * ended is owed no event (cell_finish): its slots are about to go, and
+ * what its end delivers to others may take from the queue first. */
+static void waiter_note(struct cell* k, uint64_t handle) {
+    if (k->pending == 0) {
+        sv_die("bug: a slot waited for room in a cell with no send pending");
+    }
+    if (k->state != CELL_RUNNABLE && k->state != CELL_WAITING) {
+        return;
+    }
+    if (k->note_count == SYS_SENDS_PENDING_MAX) {
+        sv_die("bug: a cell owed more notes than it has sends pending");
+    }
+    struct cell_note* n = &k->notes[(k->note_head + k->note_count) % SYS_SENDS_PENDING_MAX];
+    n->kind = SYS_EVENT_ROOM;
+    n->handle = handle;
+    n->seq = 0;
+    k->note_count++;
+    deliver_and_wake(k);
+}
+
+/* A message left the queue of endpoint e, or its direction closed: every
+ * slot that waits there is owed its ROOM, the first to wait first, and
+ * waits no longer. All of them, since the event says to send again and no
+ * more: one told alone that did not send would leave the rest waiting
+ * beside a free slot. Each waiter leaves the list before its cell is
+ * told, so the list is whole at every delivery. Bound: the capabilities
+ * with SEND on the peer, one waiter each at most. */
+static void waiters_tell(uint32_t e) {
+    struct queue* q = object_queue(e);
+    uint32_t      senders = object_at(object_at(e)->peer)->senders;
+    for (uint32_t n = 0; q->room_slot != 0; n++) {
+        if (n == senders) {
+            sv_die("bug: more slots wait for room at a queue than hold SEND on its peer");
+        }
+        struct cell* k = sv_cell(q->room_cell);
+        struct cap*  w = waiter_at(k, q->room_slot);
+        q->room_cell = w->room_cell;
+        q->room_slot = w->room_slot;
+        w->room = false;
+        w->room_cell = 0;
+        w->room_slot = 0;
+        waiter_note(k, (uint64_t)cap_handle(&k->caps, w));
+    }
+    q->room_cell = 0;
+    q->room_last_cell = 0;
+    q->room_last_slot = 0;
+}
+
+/* The slot k leaves c's table while it waits for room: it leaves the list
+ * of its peer's queue, and c's pending sends, and no ROOM comes for it.
+ * Bound: the list, as waiters_tell's. */
+static void waiter_forget(struct cell* c, struct cap* k) {
+    if (!k->room) {
+        return;
+    }
+    struct object* sending = object_at(k->object);
+    struct queue*  q = object_queue(sending->peer);
+    uint32_t       slot = (uint32_t)(k - c->caps.slots);
+    struct cap*    before = NULL;
+    uint32_t       before_cell = 0;
+    uint32_t       before_slot = 0;
+    uint32_t       cell = q->room_cell;
+    uint32_t       at = q->room_slot;
+    for (uint32_t n = 0; cell != c->index || at != slot; n++) {
+        if (at == 0 || n == sending->senders) {
+            sv_die("bug: a slot that waits for room is on no list of its peer's queue");
+        }
+        before = waiter_at(sv_cell(cell), at);
+        before_cell = cell;
+        before_slot = at;
+        cell = before->room_cell;
+        at = before->room_slot;
+    }
+    if (before == NULL) {
+        q->room_cell = k->room_cell;
+        q->room_slot = k->room_slot;
+    } else {
+        before->room_cell = k->room_cell;
+        before->room_slot = k->room_slot;
+    }
+    if (k->room_slot == 0) { /* it was the last: the one before it is, or none */
+        q->room_last_cell = before_cell;
+        q->room_last_slot = before_slot;
+    }
+    k->room = false;
+    k->room_cell = 0;
+    k->room_slot = 0;
+    if (c->pending == 0) {
+        sv_die("bug: a slot waited for room in a cell with no send pending");
+    }
+    c->pending--;
+}
+
 /* A device accepted, or discarded on disconnect, the oldest pending
  * message at its end of a channel. Device messages carry no capabilities. */
 void cell_device_complete(struct queue* q, uint32_t kind) {
@@ -753,6 +905,7 @@ static void queue_take(uint32_t e, uint32_t taker_index) {
         }
     }
     sv_queue_left(e);
+    waiters_tell(e); /* after sv's own, ahead of any cell's for the slot: then they ask again */
     if (!q->count)
         tell_if_closed(o); /* the last queued message can be taken after the last SEND drop */
 }
@@ -911,8 +1064,8 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
     return 0;
 }
 
-/* The oldest TAKEN or CLOSED the cell is owed for a send (docs/mailbox.md
- * 3): the send is no longer pending once the note is on the CQ. */
+/* The oldest TAKEN, CLOSED or ROOM the cell is owed for a send
+ * (docs/mailbox.md 3). Posting it releases one pending slot. */
 static int deliver_note(struct cell* c, struct sys_event* e) {
     if (c->note_count == 0) {
         return 0;
@@ -1468,9 +1621,11 @@ static uint32_t offer_paid(
  * The result says whether the send completed at once or is pending:
  * Decision 3 of docs/mailbox.md 13, at once when taken during the send or
  * into the buffer, pending until its message enters the buffer; and
- * Decision 14, a full queue is SYS_E_FULL, no ROOM event. */
+ * Decision 14, a full queue is a refusal, SYS_E_FULL, or SYS_E_AGAIN and
+ * a ROOM event for a send that asked (waiter_add). */
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 || (s->flags & ~(uint32_t)SYS_MSG_NOW) != 0) {
+    const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
+    if (s->f != 0 || (s->flags & ~flags) != 0 || s->flags == flags) {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1516,7 +1671,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     struct message* m = queue_push(
         q, payload, s->c, caps, (uint32_t)n, c->index, c->incarnation, s->a);
     if (m == NULL) {
-        return SYS_E_FULL;
+        return (s->flags & SYS_MSG_ROOM) != 0 ? waiter_add(c, ep, q) : SYS_E_FULL;
     }
     uint64_t seq = m->seq;
     uint32_t cost = offer_paid(c, m, sent, caps, n, peer);

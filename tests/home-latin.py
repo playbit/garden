@@ -537,7 +537,7 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     name = "latin-" + uuid4().hex[:8]
     home = Home(ROOT / "_build", False)
-    apps = ["home.g", "gateway", "source", "gpu", "clipboard.g"]
+    apps = ["home.g", "gateway", "source", "gpu.g", "clipboard.g"]
     origin = "_build/installed-blobs/fs.g.bin"
     if not (ROOT / origin).is_file():
         sys.exit("home-latin: prepare the offline font origin (docs/running.md, Installed ranges with an offline origin)")

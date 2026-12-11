@@ -5,6 +5,8 @@ game or app. Home and the compositor are programs on that substrate. Keep a
 change that serves only one of them in that program.
 
 - **Writing an app?** Write new apps in G. Start with the [G primer](docs/lang-primer.md).
+  Use snake_case for multiword namespace components and their file or
+  directory names, as in `std.wgpu.command_encoder`.
   Use `_build/lang` to read by name with `list src <namespace>`,
   `show src <definition>` and `find src <name>`.
 - **Changing Garden itself?** Start with the relevant milestone and acceptance
@@ -107,6 +109,10 @@ Garden should have as few "moving parts" as possible, where each part combines w
    code in the PR description.
 7. Diagram mechanisms in design docs and PRs with Mermaid. Keep diagrams
    current and use `#59;` for a semicolon in an edge label.
+   When a sketch would help explain how the parts work together, share a
+   whiteboard-style illustration in the conversation as you start the work.
+   Walk one concrete example through the parts and label what passes between them.
+   Update the drawing as the design changes and include it in the PR description.
 8. Keep run logs, dumps and screenshots out of commits unless requested.
    Check the staged diff. Put measured results in their own measurement
    entry and other run results in the PR.

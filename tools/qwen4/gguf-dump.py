@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A GGUF file's header as tests.llmgguf prints it from the model's blob in
-Garden (src/tests/llmgguf.g, docs/running.md): the header's numbers, every
+"""A GGUF file's header as tests.llm_gguf prints it from the model's blob in
+Garden (src/tests/llm_gguf.g, docs/running.md): the header's numbers, every
 metadata key, every tensor, and the same lookups. The two outputs are the
 same but for the lines that start with "time:".
 

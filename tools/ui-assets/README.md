@@ -49,6 +49,20 @@ The generated sfnt SHA-256 is
 `dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71`. The release's
 [SIL OFL 1.1 license](Inter-LICENSE.txt) applies to the embedded font.
 
+The gallery’s “In bloom” outline uses the regular-weight italic from the
+same release and licence. To reproduce its 2,164-byte subset from
+`InterVariable-Italic.ttf` (SHA-256
+`d6f1f6a172d9e588438db9f986fd5cfad7b30f644374080a8a9d4d91e344586f`),
+run HarfBuzz 15.2.0 from the repository root.
+
+```sh
+hb-subset /path/to/InterVariable-Italic.ttf --text='In bloom' \
+    --variations='opsz=14,wght=400' --no-hinting -o src/sys/ui_gallery/italic.ttf
+```
+
+Its SHA-256 is
+`93893007b6312ff74089b34fd3f0fbf475b1bf918aebf1b4a055c00d1eb70f9d`.
+
 ## Unicode text properties
 
 `text-properties.py` generates `src/std/text/unicode/data.g` from the

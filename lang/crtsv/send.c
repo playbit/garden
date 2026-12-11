@@ -69,7 +69,7 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0
+    if (!rc->sv || rc->sv_r == 0 || g_recv_dead(rc) || rc->count != 0 || rc->recvq != 0
         || rc->then_seq != 0 || !g_moves_quietly(x, rc)
         || cell_event_next() != (const struct sys_event*)0)
     {
@@ -138,10 +138,13 @@ static int64_t g_sv_ride(
  * (the copy goes with the handle fields zeroed), its handles as the
  * message's capabilities. 1 sent, *seq 0 when it completed at once, else
  * the seq its TAKEN or CLOSED names; 0 not sent, g_refused saying why when
- * no close did it; 3 not now, with SYS_MSG_NOW. Decision: nothing a peer
- * can bring about ends the cell here. Every slot of the queue used is
- * false (G_NO_ROOM), since sv has no event for room and the queue's depth
- * and fill are the other side's choice (docs/mailbox.md 3); a refusal of
+ * no close did it; 2 every slot of the queue is used and, asked with
+ * SYS_MSG_ROOM, sv says when to send again (SYS_EVENT_ROOM, g_sv_resend);
+ * 3 not now, with SYS_MSG_NOW. Decision: nothing a peer can bring about
+ * ends the cell here. A full queue is a wait, since its depth and fill
+ * are the other side's choice (docs/mailbox.md 3); a refusal for room sv
+ * tells nothing more of is false (G_NO_ROOM): a device's end, or a cell
+ * with SYS_SENDS_PENDING_MAX sends pending; a refusal of
  * the capability closes a record whose capability arrived, which is then
  * no endpoint with SEND; a refusal of a message with handles, or of an
  * empty one, is false (G_NO_WAY): sv carries no handle of a channel
@@ -173,7 +176,6 @@ G_COLD int g_sv_msg(
     x.n = 0;
     if (!g_msg_out(ch->tag, src, &x)) {
         g_out_refused(&x);
-        g_refused = G_NO_WAY;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;
@@ -210,6 +212,9 @@ G_COLD int g_sv_msg(
         ch->closed_w = 1;
         return 0;
     }
+    if (r == SYS_E_AGAIN) {
+        return 2;
+    }
     if (r == SYS_E_FULL) {
         g_refused = G_NO_ROOM;
         return (flags & SYS_MSG_NOW) != 0 ? 3 : 0;
@@ -227,6 +232,47 @@ G_COLD int g_sv_msg(
     G_FAIL("send: refused by sv\n");
 }
 
+/* The senders parked on the record for room (their wait's seq is
+ * G_SEQ_ROOM), each sent again in the order they parked: woken to true,
+ * or to false with the reason kept (g_send_resume) when sv refuses the
+ * value or the direction has closed, or left parked on the seq of a send
+ * that is pending now; until one finds every slot used still, which sv
+ * tells of again, the rest behind it. Called when sv says there is room
+ * (SYS_EVENT_ROOM) and for the senders a promotion finds parked. The
+ * coroutine stays parked throughout, its value where it left it. One
+ * canceled is woken and leaves the queue at its own turn (g_task_drop,
+ * g_chan_resume), which may come after this: it is passed over, and has
+ * sent nothing. A node waits for no room while it is sent, and what
+ * follows it is read after: a value's handle may be the record's own
+ * capability on its way out, which wakes those that wait
+ * (g_sv_room_gone). Bound: the parked senders. */
+static void g_sv_resend(struct g_chan* ch) {
+    int64_t seq = 0;
+    int32_t next = 0;
+    for (int32_t n = ch->sendq; n != 0; n = next) {
+        struct g_wait* wn = g_node(n);
+        if (wn->seq != G_SEQ_ROOM || g_cos[n / (int32_t)G_WAIT_MAX].canceled) {
+            next = wn->next;
+            continue; /* parked on a send sv holds pending, or canceled and yet to leave */
+        }
+        wn->seq = 0;
+        int sent = g_sv_msg(ch, wn->data, wn->size, SYS_MSG_ROOM, &seq, 0);
+        next = wn->next; /* before a fire takes the node off the queue */
+        if (sent == 2) {
+            wn->seq = G_SEQ_ROOM;
+            return;
+        }
+        if (sent != 1) {
+            g_cos[n / (int32_t)G_WAIT_MAX].refused = g_refused;
+            g_fire(n, -3);
+        } else if (seq == 0) {
+            g_fire(n, n % (int32_t)G_WAIT_MAX);
+        } else {
+            wn->seq = seq;
+        }
+    }
+}
+
 /* A record becomes a Channel of sv, at the first handle of it that leaves
  * the cell: its depth the buffer's count, SEND on one endpoint and RECV
  * on the other, the cell counted on it before anything is sent. What the
@@ -240,10 +286,11 @@ G_COLD int g_sv_msg(
  * value sv will not carry (it holds a handle of this very channel) is
  * dropped and counted: its sender was told true when it was buffered, as
  * the sender of any value nobody comes to receive was. A parked sender
- * whose value sv refuses, for that or since all 16 slots are the
- * buffer's, is told false with the reason. Bound: a value's handles may
- * promote other records, each record once. */
-static void g_promote(struct g_chan* ch) {
+ * whose value sv refuses is told false with the reason, and one the
+ * queue's 16 slots have no room for waits for it, as a send would
+ * (g_sv_resend). Bound: a value's handles may promote other records, each
+ * record once. */
+static int g_promote(struct g_chan* ch) {
     static uint64_t      other; /* in RAM: sv writes endpoint 1's handle here */
     const struct g_msgt* m = &g_msgs[ch->tag];
     if (m->size == 0 && m->elem == 0) {
@@ -262,11 +309,10 @@ static void g_promote(struct g_chan* ch) {
         SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         0,
         0);
-    if (w <= 0) {
-        G_FAIL(
-            "channel: sv has no room for a Channel (no room in the machine's memory or in the "
-            "program's share of it)\n");
-    }
+    if (w == SYS_E_FULL)
+        return 0;
+    if (w <= 0)
+        G_FAIL("channel: sv refused to make a Channel\n");
     int64_t r = (int64_t)other;
     if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {
         G_FAIL("channel: sv refused the pull on a new Channel\n");
@@ -280,9 +326,14 @@ static void g_promote(struct g_chan* ch) {
     int64_t size = 0;
     int64_t seq = 0;
     for (uint8_t* p = g_buf_first(ch, &size); p != (uint8_t*)0; p = g_buf_first(ch, &size)) {
-        if (receivers && (g_sv_msg(ch, p, size, 0, &seq, 0) != 1 || seq != 0)) {
-            g_msg_drop(ch->tag, p);
-            g_untaken++;
+        if (receivers) {
+            int sent = g_sv_msg(ch, p, size, 0, &seq, 0);
+            if (sent != 1)
+                g_require_xfer_room();
+            if (sent != 1 || seq != 0) {
+                g_msg_drop(ch->tag, p);
+                g_untaken++;
+            }
         }
         g_buf_pop(ch); /* Bound: the buffer's values */
     }
@@ -290,21 +341,16 @@ static void g_promote(struct g_chan* ch) {
     int32_t tail = 0;
     for (int32_t n = g_q_pop(&ch->sendq, &ch->sendq_tail); n != 0;
          n = g_q_pop(&ch->sendq, &ch->sendq_tail)) { /* Bound: the parked senders */
-        struct g_wait* wn = g_node(n);
         if (g_cos[n / (int32_t)G_WAIT_MAX].status == G_WAIT_SELECT) {
             g_fire(n, -2);
-        } else if (g_sv_msg(ch, wn->data, wn->size, 0, &seq, 0) != 1) {
-            g_cos[n / (int32_t)G_WAIT_MAX].refused = g_refused;
-            g_fire(n, -3); /* false, for the reason kept (g_send_resume) */
-        } else if (seq == 0) {
-            g_fire(n, n % (int32_t)G_WAIT_MAX);
         } else {
-            wn->seq = seq;
+            g_node(n)->seq = G_SEQ_ROOM; /* sent below, in the order they parked */
             g_q_push(&head, &tail, n);
         }
     }
     ch->sendq = head;
     ch->sendq_tail = tail;
+    g_sv_resend(ch);
     ch->room = 0; /* the buffer goes back to the arena; a stash comes with a need */
     ch->cap = 0;
     if (--ch->readers != 0) {
@@ -315,12 +361,14 @@ static void g_promote(struct g_chan* ch) {
     if (--ch->writers == 0) {
         g_sv_last_w(ch);
     }
+    return 1;
 }
 
 /* send on a record that crosses: 1 true; 0 false (no receiver is left,
- * the queue has no slot, sv will not carry the value's handles there, or
- * canceled where it would wait), the coroutine's refused saying which
- * when it is not a close; 2 parked on the seq of a pending send. With
+ * sv has no room it tells of, sv will not carry the value's handles
+ * there, or canceled where it would wait), the coroutine's refused saying
+ * which when it is not a close; 2 parked, on the seq of a pending send or
+ * for room at a queue with every slot used (G_SEQ_ROOM, g_sv_resend). With
  * next, the rchan the coroutine receives from next, the send may ride
  * with that receive's WAIT (g_sv_then): the cell sleeps in the send,
  * and the receive finds its credit asked for and its message on the
@@ -328,11 +376,13 @@ static void g_promote(struct g_chan* ch) {
 G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int64_t next) {
     struct g_co* me = &g_cos[g_current];
     int64_t      seq = 0;
-    if (g_sv_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : 0, &seq, next) != 1) {
+    int sent = g_sv_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM, &seq, next);
+    if (sent == 2) {
+        seq = G_SEQ_ROOM;
+    } else if (sent != 1) {
         me->refused = g_refused;
         return 0;
-    }
-    if (seq == 0) {
+    } else if (seq == 0) {
         return 1;
     }
     me->nwait = 0;
@@ -342,6 +392,15 @@ G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int6
     return 2;
 }
 
+/* Post at most one message. sv may keep it pending until a peer receives.
+ * No coroutine parks on its completion. A local rendezvous needs a reader. */
+G_RT int g_chan_post(int64_t h, void* src, int64_t size) {
+    struct g_chan* ch = g_chan_at(h);
+    int64_t        seq = 0;
+    return ch->sv ? g_sv_msg(ch, src, size, 0, &seq, 0) == 1
+                  : ch->readers && g_chan_send_now(ch, src, size);
+}
+
 /* recv on a record that crosses: 1 Some, from the stash; 0 None (sv said
  * no sender is left and the stash is drained, or canceled where it would
  * wait); 2 parked, with a credit pulled for it. */
@@ -349,7 +408,7 @@ G_COLD int g_sv_recv(struct g_chan* ch, int64_t h, void* dst) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
     }
-    if (ch->closed_r || g_cos[g_current].canceled) {
+    if (g_recv_dead(ch) || g_cos[g_current].canceled) {
         return 0;
     }
     g_cos[g_current].nwait = 0;
@@ -450,8 +509,9 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
  * itself (1); or a channel's sending handle (2), which goes as a typed
  * message's does (g_out_one, g_out_sent) and is dropped where nothing was
  * sent, since its binding is dead either way. 1 sent, at once or pending
- * (nobody waits on its TAKEN); 0 when the peer's queue is full, its
- * direction closed, a device write failed, an empty message met a port,
+ * (nobody waits on its TAKEN); 0 when the peer's queue is full, a new
+ * pending send would exceed the cell's limit, the direction closed,
+ * a device write failed, an empty message met a port,
  * or sv will not carry the channel's handle on this channel: it is this
  * channel's own, it arrived without the right to pass on, or this
  * channel's far end takes no handle, as a port's, the clipboard's and a

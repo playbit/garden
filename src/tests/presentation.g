@@ -1,7 +1,7 @@
 -- Switch modes on one window and read the same clear color back from each
 -- drawable. With no window, or a second client while the first owns it,
 -- the surface, modes and headroom are absent.
--- ./run.sh display=800x600 gpu=0 _build/apps/gpu.bin _build/tests/presentation.g.bin
+-- ./run.sh display=800x600 gpu=0 _build/apps/gpu.g.bin _build/tests/presentation.g.bin
 fn main = std.wgpu.runsurface { g surface =>
   if let s = surface then {
     use std.wgpu
@@ -61,10 +61,10 @@ fn sample g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.Device, 
   let encoder = wgpu.device.createcommandencoder g device
   var colors = arr 1 wgpu.RenderPassColorAttachment
   colors[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 2.0, 0.5, 0.25, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder colors[0..1]
-  wgpu.renderpass.end g pass
-  wgpu.commandencoder.copytexturetobuffer g encoder { texture = texture } wgpu.TexelCopyBufferInfo { out, 0, 256, 1 } wgpu.Extent3D { 1, 1, 1 }
-  let commands = wgpu.commandencoder.finish g encoder
+  let pass = wgpu.command_encoder.beginrenderpass g encoder colors[0..1]
+  wgpu.render_pass.end g pass
+  wgpu.command_encoder.copytexturetobuffer g encoder { texture = texture } wgpu.TexelCopyBufferInfo { out, 0, 256, 1 } wgpu.Extent3D { 1, 1, 1 }
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g queue commands
   wgpu.surface.present g surface
   var bytes = arr 8 byte
@@ -72,10 +72,10 @@ fn sample g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.Device, 
   if mode == wgpu.SdrSrgb then assert load u32 bytes 0 == 0xFFFF8040 else assert load u64 bytes 0 == 0x3C00340038004000
   wgpu.buffer.unmap g out
   wgpu.buffer.release g out
-  wgpu.commandbuffer.release g commands
-  wgpu.renderpass.release g pass
-  wgpu.commandencoder.release g encoder
-  wgpu.textureview.release g view
+  wgpu.command_buffer.release g commands
+  wgpu.render_pass.release g pass
+  wgpu.command_encoder.release g encoder
+  wgpu.texture_view.release g view
   wgpu.texture.release g texture
   wgpu.queue.release g queue
 }

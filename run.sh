@@ -13,7 +13,7 @@ elif [ $# -eq 0 ]; then
   # Home's threads with it, and on a store without it init starts no llm
   # cell and the agent service answers (docs/llm_plan.md).
   exec _build/garden boot home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
-    _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.bin _build/apps/clipboard.g.bin \
+    _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin \
     _build/apps/fs.g.bin _build/apps/llm.g.bin
 fi
 

@@ -167,7 +167,7 @@ def run(host, cuts):
     print("The AP client reaches no signing, curve or SHA-512 function; the vault does", flush=True)
     relay, port = adapter.start_relay(private, host, "0")
     g = Garden(private, host, port, "_build/apps/vault.g.bin")
-    ending = Garden(private, host, port, "_build/tests/vaultend.g.bin")
+    ending = Garden(private, host, port, "_build/tests/vault_end.g.bin")
     spoiled = Garden(private, host, port, "_build/apps/vault.g.bin")
     # A compartment goes by its client's path: the stand-in and the AP client take turns at one.
     spoiled.client = "_build/" + spoiled.name + ".client.bin"
@@ -247,10 +247,10 @@ def run(host, cuts):
         with socket.socket(socket.AF_UNIX) as port9:
             port9.connect(str(BUILD / (ending.name + ".vault")))
             port9.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
-        adapter.wait_log(ending.name, b"vaultend: ended on its unlock source's word")
+        adapter.wait_log(ending.name, b"vault_end: ended on its unlock source's word")
         adapter.wait_log(ending.name, b"was the vault: its items stay sealed until the next boot")
         cells = pong.garden("cells", ending.name).stdout
-        assert "gardenap" in cells and "vaultend" not in cells, cells
+        assert "gardenap" in cells and "vault_end" not in cells, cells
         assert ending.joined() == "alice"  # its resume token still admits it
         ending.halt()
         assert ending.reopen() == "alice"

@@ -174,12 +174,13 @@ fn most a int, b int -> int = if a > b then a else b
 
 -- A multiline field can contain program-written Unicode separators.
 -- A single line retains its LF boundary for word navigation.
-fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.linebreak.separator t i else if t[i] == 10 then 1 else 0
+fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.line_break.separator t i else if t[i] == 10 then 1 else 0
 
 -- Start of the paragraph containing i. An offset inside a separator
 -- still belongs to its preceding paragraph.
 fn parastart t view byte, i int -> int = {
   let text = t[0..ed.len]
+  if ed.flags & MULTI != 0 then return std.text.paragraphstart text i
   var p = i
   while p > 0 {
     p = p - 1
@@ -211,36 +212,6 @@ fn prevat t view byte, i int -> int = {
   p
 }
 
--- Whether the code point at byte b of the field, n bytes of it, is part
--- of a word: a letter, a digit or the low line of ASCII, and any code
--- point from U+00C0 on that is not a space, a punctuation mark of the
--- general or the CJK block, or a pictograph. An approximation of UAX
--- #29's words with an alphanumeric, which std.text has no table for.
-fn wordy cp u32 -> bool = {
-  if cp < 128 then return cp >= 48 && cp <= 57 || cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122 || cp == 95
-  if cp < 0xC0 || cp == 0xD7 || cp == 0xF7 then return false
-  if cp >= 0x2000 && cp <= 0x206F || cp >= 0x3000 && cp <= 0x303F || cp == 0xFEFF then return false
-  std.text.unicode.properties cp & std.text.unicode.PICTOGRAPH == 0
-}
-
--- Whether the grapheme at position i of the field is of a word: wordy, or
--- an apostrophe or a full stop with a wordy code point on both sides.
--- before is where the grapheme before it starts, -1 for none and -2
--- for not known, which is then found: a walk says it, so that a row of
--- full stops is not a walk of the row for each.
-fn inword t view byte, i int, before int -> bool = {
-  let f = ref ed
-  if i < 0 || i >= f.len then return false
-  let cp, n = std.text.codepoint t[0..f.len] i
-  if wordy cp then return true
-  if cp != 39 && cp != 46 && cp != 0x2019 then return false
-  if i == 0 || i + n >= f.len || before == -1 then return false
-  let after, _ = std.text.codepoint t[0..f.len] (i + n)
-  let b = if before >= 0 then before else prevat t i
-  let last, _ = std.text.codepoint t[0..f.len] b
-  wordy after && wordy last
-}
-
 -- The end of the word that ends first after i, the text's end for none:
 -- what is between is passed over. A secret field's text is one word,
 -- so that no move says where its words are.
@@ -248,38 +219,15 @@ fn wordend t view byte, i int -> int = {
   if ed.flags & SECRET != 0 then return ed.len
   var p = i
   var before = -2
-  while p < ed.len && !inword t p before {
+  while p < ed.len && !std.text.inword t[0..ed.len] p before {
     before = p
     p = nextat t p
   }
-  while p < ed.len && inword t p before {
+  while p < ed.len && std.text.inword t[0..ed.len] p before {
     before = p
     p = nextat t p
   }
   p
-}
-
--- The start of the last word that starts at p0 or after it and before
--- stop in the field, p0 being a paragraph's start, -1 for none; and,
--- when on is asked, where that word ends, the paragraph's end at most.
--- One walk of the paragraph forward: the grapheme before a position is
--- found from the paragraph's start, so a walk back would be a walk of
--- the paragraph for each of its steps.
-fn lastword t view byte, p0 int, stop int, on bool -> int, int = {
-  let f = ref ed
-  var q = p0
-  var before = -1
-  var was = false
-  var start = -1
-  while q < f.len && (q < stop || on && was) && separator t[0..f.len] q == 0 {
-    let w = inword t q before
-    if w && !was && q < stop then start = q
-    was = w
-    if q >= stop && !w then return start, q
-    before = q
-    q = nextat t q
-  }
-  start, q
 }
 
 -- The start of the word that starts last before i, 0 for none.
@@ -288,7 +236,7 @@ fn wordstart t view byte, i int -> int = {
   var stop = i
   while stop > 0 {
     let p0 = parastart t stop
-    let a, _ = lastword t p0 stop false
+    let a, _ = std.text.lastword t[0..ed.len] p0 stop false (ed.flags & MULTI != 0)
     if a >= 0 then return a
     if p0 == 0 then return 0
     stop = prevat t p0
@@ -300,11 +248,7 @@ fn wordstart t view byte, i int -> int = {
 -- end; where i is in none, the one grapheme at i.
 fn wordat t view byte, i int -> int, int = {
   if ed.flags & SECRET != 0 then return 0, ed.len
-  if !inword t i (-2) then {
-    let n = nextat t i
-    return i, n
-  }
-  let a, b = lastword t (parastart t i) (nextat t i) true
+  let a, b = std.text.wordspan t[0..ed.len] i
   a, b
 }
 
@@ -316,7 +260,7 @@ fn wrapped n int -> int = {
   var count = 0
   var a = 0
   while true {
-    let b, after = std.text.linebreak.paragraph scratch[0..n] a
+    let b, after = std.text.line_break.paragraph scratch[0..n] a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == fresh.len then return -1
       fresh[count] = Row { u32 a, u32 b, false }
@@ -423,7 +367,7 @@ fn startrows t view byte = {
       wraps t
       return
     }
-    let end, next = std.text.linebreak.paragraph t[0..ed.len] start
+    let end, next = std.text.line_break.paragraph t[0..ed.len] start
     let pending = end > start
     rows[ed.rows] = Row { u32 start, u32 end, pending }
     if pending then cache.pending = cache.pending + 1
@@ -447,7 +391,7 @@ fn placed t view byte, p RowPlace -> int = {
   let pos = least ed.len p.pos
   let first = rowof pos false
   if p.within == 0 then return first
-  let end, _ = std.text.linebreak.paragraph t[0..ed.len] pos
+  let end, _ = std.text.line_break.paragraph t[0..ed.len] pos
   least (rowof end true) (first + p.within)
 }
 
@@ -644,7 +588,7 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   let lf = hi < f.len && t[hi] == 10
   let p0 = parastart t (if cr then lo - 1 else lo)
   let joins = lf && (if s.len > 0 then s[s.len - 1] == 13 else cr)
-  let oldend, _ = std.text.linebreak.paragraph t[0..f.len] (if joins then hi + 1 else hi)
+  let oldend, _ = std.text.line_break.paragraph t[0..f.len] (if joins then hi + 1 else hi)
   let delta = s.len - (hi - lo)
   let n = oldend + delta - p0
   for i in p0..lo { scratch[i - p0] = t[i] }
@@ -1283,7 +1227,7 @@ global pasted arr 65536 byte = arr 65536 byte
 -- ---- The pointer ----
 
 -- What a drag selects by, which the press that began it says: 1 a
--- grapheme, 2 a word, 3 all; the selection that press made; and the
+-- grapheme, 2 a word, 3 a paragraph; the selection that press made; and the
 -- field it was on. 0 when no press is held, and from when the field's
 -- text became another (splice): the press's positions were of the text
 -- as it was.
@@ -1319,22 +1263,38 @@ fn wordunder t view byte, r int, p int, under int -> int, int = {
     let a, b = wordat t under
     return a, b
   }
+  let start = int rows[r].start
+  if rows[r].start == rows[r].end then return p, p
+  if p == start then {
+    let a, b = wordat t p
+    return a, b
+  }
   let a = wordstart t p
-  if a < int rows[r].start || !inword t a (-2) then return p, p
+  if !std.text.inword t[0..ed.len] a (-2) then return p, p
   let b = wordend t a
-  a, least b p
+  if b <= start then return p, p
+  a, b
+}
+
+-- A soft row belongs to its source paragraph even at its right edge.
+fn paragraphunder t view byte, r int, p int, under int -> int, int = {
+  if ed.flags & MULTI == 0 then return 0, ed.len
+  let bytepos = if under >= 0 then under else if p == ed.len then p else int rows[r].start
+  let a, b = std.text.paragraphspan t[0..ed.len] bytepos
+  a, b
 }
 
 -- A press on the field at x, y of its box, the clicks'th in a row: one
--- click is a caret; two the word; three all of it.
+-- click is a caret; two the word; three the paragraph.
 fn press t view byte, x int, y int, clicks int = {
   let f = ref ed
   let r, p, under = point t x y
   settle ()
   f.goal = -1
   if clicks >= 3 then {
-    f.anchor = 0
-    f.head = f.len
+    let a, b = paragraphunder t r p under
+    f.anchor = a
+    f.head = b
     f.upstream = false
   } else if clicks == 2 then {
     let a, b = wordunder t r p under
@@ -1358,13 +1318,13 @@ fn press t view byte, x int, y int, clicks int = {
 -- held: the selection from the press's to the edge nearest the pointer,
 -- so that a hand that moves by less than half a glyph selects nothing;
 -- after a second press, to the word under the pointer. After a third
--- all of it stays selected. A text its program wrote since the press
+-- the drag extends by paragraphs. A text its program wrote since the press
 -- (another version) ends the drag, the press's positions being of the
 -- text as it was.
 fn drag t view byte, x int, y int = {
   let f = ref ed
   if dragof == ed.key && ed.version != dragversion then dragging = 0
-  if dragging == 0 || dragging == 3 || dragof != ed.key then return
+  if dragging == 0 || dragof != ed.key then return
   let r, p, under = point t x y
   var a = p
   var b = p
@@ -1372,13 +1332,17 @@ fn drag t view byte, x int, y int = {
     let wa, wb = wordunder t r p under
     a = wa
     b = wb
+  } else if dragging == 3 then {
+    let pa, pb = paragraphunder t r p under
+    a = pa
+    b = pb
   }
-  if b >= drag1 then {
-    f.anchor = drag0
-    f.head = b
-  } else {
+  if a < drag0 then {
     f.anchor = drag1
     f.head = a
+  } else {
+    f.anchor = drag0
+    f.head = most drag1 b
   }
   f.upstream = false
   f.goal = -1

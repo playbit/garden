@@ -1,5 +1,5 @@
 -- The same two submissions to an offscreen texture and a window drawable.
--- ./run.sh display=800x600 incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin
+-- ./run.sh display=800x600 incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
 
 fn main = std.wgpu.runsurface { g surface =>
   use std.wgpu std.paint
@@ -46,8 +46,8 @@ fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.
   paint.part g view
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 64, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let enc = wgpu.device.createcommandencoder g paint.renderer.device
-  wgpu.commandencoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
-  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.command_encoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
+  let cmd = wgpu.command_encoder.finish g enc
   wgpu.queue.submit g paint.renderer.queue cmd
   var px = arr 64 byte
   assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 64 px
@@ -56,9 +56,9 @@ fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.
   assert load u64 px 40 == 0x3C00000000004000 && load u64 px 48 == 0
   wgpu.buffer.unmap g buf
   wgpu.buffer.release g buf
-  wgpu.commandbuffer.release g cmd
-  wgpu.commandencoder.release g enc
-  wgpu.textureview.release g view
+  wgpu.command_buffer.release g cmd
+  wgpu.command_encoder.release g enc
+  wgpu.texture_view.release g view
 }
 
 -- Sample alpha on a transparent target. Both instances use the same texture
@@ -144,16 +144,16 @@ fn magnifier g ref std.wgpu.Gpu = {
   snapshot g target buf pixels
   checkbows pixels
   wgpu.buffer.release g buf
-  wgpu.textureview.release g view
+  wgpu.texture_view.release g view
   texture.release g target
-  wgpu.bindgroup.release g shape.group
-  wgpu.textureview.release g shape.view
+  wgpu.bind_group.release g shape.group
+  wgpu.texture_view.release g shape.view
   texture.release g shape.texture
-  wgpu.bindgroup.release g second.group
-  wgpu.textureview.release g second.view
+  wgpu.bind_group.release g second.group
+  wgpu.texture_view.release g second.view
   texture.release g second.texture
-  wgpu.bindgroup.release g resource.group
-  wgpu.textureview.release g resource.view
+  wgpu.bind_group.release g resource.group
+  wgpu.texture_view.release g resource.view
   texture.release g resource.texture
 }
 
@@ -235,8 +235,8 @@ fn diagonals g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
   }
   paint.part g view
   for t in shapes {
-    wgpu.bindgroup.release g t.group
-    wgpu.textureview.release g t.view
+    wgpu.bind_group.release g t.group
+    wgpu.texture_view.release g t.view
     wgpu.texture.release g t.texture
   }
 }
@@ -244,13 +244,13 @@ fn diagonals g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
 fn snapshot g ref std.wgpu.Gpu, target std.wgpu.Texture, buf std.wgpu.Buffer, pixels view byte = {
   use std.wgpu
   let enc = wgpu.device.createcommandencoder g std.paint.renderer.device
-  wgpu.commandencoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } wgpu.Extent3D { 96, 64, 1 }
-  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.command_encoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } wgpu.Extent3D { 96, 64, 1 }
+  let cmd = wgpu.command_encoder.finish g enc
   wgpu.queue.submit g std.paint.renderer.queue cmd
   assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 49152 pixels
   wgpu.buffer.unmap g buf
-  wgpu.commandbuffer.release g cmd
-  wgpu.commandencoder.release g enc
+  wgpu.command_buffer.release g cmd
+  wgpu.command_encoder.release g enc
 }
 
 -- Opposing bow-tie edges, both parameterized in ascending y. The last
@@ -328,8 +328,8 @@ fn bows g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
   }
   paint.part g view
   for t in shapes {
-    wgpu.bindgroup.release g t.group
-    wgpu.textureview.release g t.view
+    wgpu.bind_group.release g t.group
+    wgpu.texture_view.release g t.view
     wgpu.texture.release g t.texture
   }
 }
@@ -770,7 +770,7 @@ fn boxes g ref std.wgpu.Gpu = {
   print "canvas: a source narrower than a texel read that texel, not the next\n"
   paint.release g atlas
   wgpu.buffer.release g buf
-  wgpu.textureview.release g view
+  wgpu.texture_view.release g view
   wgpu.texture.release g target
 }
 
@@ -961,6 +961,6 @@ fn shadows g ref std.wgpu.Gpu = {
   assert middle >> 48 > 0x33F0 && middle >> 48 <= 0x3400 && middle & 0xFFFF > 0x33F0 && middle & 0xFFFF <= 0x3400 && middle >> 16 & 0xFFFFFFFF == 0 && far == 0
   print "canvas: 12 shadows within " (int (worst[0] * 100000)) " hundred-thousandths of the Gaussian's integral for a blur of a pixel or more, " (int (worst[1] * 100000)) " for half a pixel and " (int (worst[2] * 100000)) " for a quarter; a clip cut one, and one of a quarter red was a quarter red\n"
   wgpu.buffer.release g buf
-  wgpu.textureview.release g view
+  wgpu.texture_view.release g view
   wgpu.texture.release g target
 }

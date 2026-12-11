@@ -3,7 +3,7 @@
 -- place to tune a detail, and a test whose frames are hashed. A
 -- compositor client:
 --   ./run.sh incognito=1 compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin
---     _build/programs/sys/ui_gallery.g.bin _build/apps/gpu.bin
+--     _build/programs/sys/ui_gallery.g.bin _build/apps/gpu.g.bin
 -- python3 tests/ui-gallery.py boots it twice, steps the display's scale
 -- from a half to four and says whether each frame's hash is the same in
 -- both boots; then it opens the Motion page, moves it, and hashes each
@@ -23,7 +23,8 @@ fn main = {
   var frames = 0
   loop {
     if ui.due () then {
-      ui.frame (ref w) { screen () }
+      let ch = clone w.out
+      ui.frame (ref w) { screen (clone ch) }
       frames = frames + 1
       if frames == 1 then print "gallery: on screen\n"
       if page == IMAGES && made != wanted then {
@@ -78,28 +79,31 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 15
+const PAGES int = 16
+
+global menuview int = 0
 
 -- The Images page's place among them, and the Live page's.
-const IMAGES int = 12
+const IMAGES int = 13
 
-const LIVE int = 14
+const LIVE int = 15
 
 fn pagename i int -> str = match i {
   0 => "Boxes"
-  1 => "Motion"
-  2 => "Sizes"
-  3 => "Presence"
-  4 => "List"
-  5 => "Kept"
-  6 => "States"
-  7 => "Menus"
-  8 => "Scopes"
-  9 => "Fields"
-  10 => "Canvas"
-  11 => "Effects"
-  12 => "Images"
-  13 => "Backdrop"
+  1 => "Text"
+  2 => "Motion"
+  3 => "Sizes"
+  4 => "Presence"
+  5 => "List"
+  6 => "Memo"
+  7 => "States"
+  8 => "Menus"
+  9 => "Scopes"
+  10 => "Fields"
+  11 => "Canvas"
+  12 => "Effects"
+  13 => "Images"
+  14 => "Backdrop"
   _ => "Live"
 }
 
@@ -113,13 +117,12 @@ global drawer bool = false
 -- The List page: how many rows the last description ran its block for.
 global described int = 0
 
--- The Kept page: how many times each block was described, the version
--- each is kept by, and how many times the window was asked to be
--- described again.
+-- The Memo page: each block's run count and version, and the number
+-- of clicks on Rebuild window.
 global runs arr 3 int = arr 3 int
 
 global versions arr 3 u64 = arr 3 u64
-global asked int = 0
+global rebuilds int = 0
 
 -- The States page: how many times its button was clicked, and how many
 -- times the page was described.
@@ -138,15 +141,26 @@ global chosen int = 0
 -- A shadow's black, at about a third.
 const SHADE u64 = 0x359A000000000000
 
--- The window: the chrome, a title and the pages' names on it, of which a
--- click shows one, and that page on a card.
-fn screen = {
+-- The window: the section menu on the left and the page on a card.
+fn screen ch wchan std.scene.Msg = {
   use std.ui
-  ui.box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 } {
-    ui.box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center } {
-      ui.text "UI Gallery" ONCHROME
+  let outerpad = 8
+  let gap = 8
+  let rowh = 24
+  let menugap = 4
+  let menuh = (PAGES + 1) * rowh + PAGES * menugap
+  let scrollmenu = ui.winh < menuh + 2 * outerpad
+  let revealpage = scrollmenu && menuview != ui.winh
+  menuview = ui.winh
+  ui.box { row = true, w = ui.FILL, h = ui.FILL, color = CHROME, pad = outerpad, gap = gap } {
+    let menu = ui.count
+    ui.box { w = ui.HUG, h = ui.FILL, gap = menugap, scroll = scrollmenu } {
+      ui.box { row = true, w = ui.FILL, h = rowh, padx = 8, across = ui.Center } {
+        ui.text "UI Gallery" ONCHROME
+      }
       for i in 0..PAGES {
-        let p = ui.press (100 + i) { row = true, h = 24, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 } {
+        let p = ui.press (100 + i) { row = true, w = ui.FILL, h = rowh, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 } {
+          if revealpage && i == page then ui.reveal ()
           ui.text (pagename i) (if i == page then ONCHROME else DIMCHROME)
         }
         if p.clicked && page != i then {
@@ -155,24 +169,46 @@ fn screen = {
         }
       }
     }
-    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      match page {
-        0 => boxes ()
-        1 => motion ()
-        2 => sizes ()
-        3 => presence ()
-        4 => rows ()
-        5 => keeps ()
-        6 => states ()
-        7 => menus ()
-        8 => scopes ()
-        9 => fields ()
-        10 => charts ()
-        11 => effects ()
-        12 => images ()
-        13 => backdrops ()
-        14 => lives ()
-        _ => wrapping ()
+    var pad = 24
+    var pagewidth = 0
+    if page == 1 || page == 6 then {
+      ui.widths true
+      let cardwidth = ui.winw - 2 * outerpad - gap - ui.els[menu].w
+      if page == 1 && cardwidth < 320 then pad = 6
+      pagewidth = ui.max 1 (cardwidth - 2 * pad)
+    }
+    ui.key (100 + page)
+    let viewport = ui.count
+    ui.box { row = true, w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, clip = true } {
+      let content = ui.count
+      ui.box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 24, scroll = page == 0 || page == 6 } {
+        match page {
+          0 => boxes ()
+          1 => textpage (clone ch) pagewidth
+          2 => motion ()
+          3 => sizes ()
+          4 => presence ()
+          5 => rows ()
+          6 => memos pagewidth
+          7 => states ()
+          8 => menus ()
+          9 => scopes ()
+          10 => fields ()
+          11 => charts ()
+          12 => effects ()
+          13 => images ()
+          14 => backdrops ()
+          15 => lives ()
+          _ => wrapping ()
+        }
+      }
+      if page != 1 then {
+        ui.widths true
+        let width = ui.els[content].hw
+        if width > ui.els[content].w then {
+          ui.els[content].b.minw = width
+          ui.els[viewport].b.scroll = true
+        }
       }
     }
   }
@@ -537,23 +573,23 @@ fn rows = {
   }
 }
 
--- Kept (docs/scene.md 3.11): three blocks, each kept by a version. A
--- block says how many times it was described: Change raises its
--- version, which describes it once more, and describing the window
--- again, by its button or by the pointer coming over a button, runs
--- none of them.
-fn keeps = {
+-- Memo (docs/scene.md 3.11): three blocks reused across descriptions.
+-- Changing one version runs that block again.
+fn memos width int = {
   use std.ui
-  heading "Kept by a version"
+  heading "Memoized blocks"
+  ui.box { w = width } {
+    ui.para "Rebuilding the window reuses blocks whose versions stay the same. Change a block's version to run it again." INK
+  }
   ui.box { row = true, gap = 16 } {
     for k in 0..3 {
       ui.box { gap = 8 } {
         ui.memo k versions[k] { w = 180, h = 72, pad = 12, gap = 6, color = BUBBLE, radius = 6 } {
           runs[k] = runs[k] + 1
-          ui.text "described" GREY
+          ui.text "Times this block ran" INK
           ui.text (number runs[k]) INK
         }
-        if button (310 + k) "Change" then {
+        if button (310 + k) "Change version" then {
           versions[k] = versions[k] + 1
           ui.again ()
         }
@@ -561,12 +597,12 @@ fn keeps = {
     }
   }
   ui.box { row = true, gap = 8, across = ui.Center } {
-    if button 320 "Describe the window" then {
-      asked = asked + 1
+    if button 320 "Rebuild window" then {
+      rebuilds = rebuilds + 1
       ui.again ()
     }
-    ui.text (number asked) INK
-    ui.text "times asked" GREY
+    ui.text "Rebuild button clicks" INK
+    ui.text (number rebuilds) INK
   }
 }
 
@@ -956,7 +992,7 @@ fn images_painter grant std.wgpu.Grant, ch wchan std.scene.Msg, todo rchan Ask, 
         let h = if a.small then PH / 2 else PH
         if !canvas.made || int canvas.shared.width != w then {
           if canvas.made then {
-            wgpu.textureview.release gpu canvas.view
+            wgpu.texture_view.release gpu canvas.view
             wgpu.texture.release gpu canvas.shared.texture
           }
           let made = wgpu.shared.make gpu p.target.device (u32 w) (u32 h)
@@ -1012,13 +1048,13 @@ fn painteron g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue -> Pa
   for f in 0..2 {
     targets[0] = wgpu.ColorTargetState { format = (if f == 0 then wgpu.FORMAT_RGBA8UNORM else wgpu.FORMAT_RGBA16FLOAT), writemask = wgpu.COLOR_WRITE_ALL }
     pipelines[f] = device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
-    groups[f] = device.createbindgroup g dev (wgpu.renderpipeline.getbindgrouplayout g pipelines[f] 0) entries[0..1]
+    groups[f] = device.createbindgroup g dev (wgpu.render_pipeline.getbindgrouplayout g pipelines[f] 0) entries[0..1]
   }
   Painter { true, queue, pipelines[0], groups[0], pipelines[1], groups[1], uniform, std.ui.image.drawn g dev queue PW PH }
 }
 
 -- The page's image number n drawn by the shader into p's texture and
--- read back into px: the bytes fill makes (tests.gpuask compares
+-- read back into px: the bytes fill makes (tests.gpu_ask compares
 -- them). False when the pixels did not come back.
 fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
   render g p false p.target.view n PW PH
@@ -1028,21 +1064,21 @@ fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
 -- Image number n of w by h pixels drawn by the shader into view: a
 -- view of p's own texture, or, with live, of a shared one.
 fn render g ref std.wgpu.Gpu, p ref Painter, live bool, view std.wgpu.TextureView, n int, w int, h int = {
-  use std.wgpu std.wgpu.renderpass
+  use std.wgpu std.wgpu.render_pass
   wgpu.queue.writebuffer g p.queue p.uniform 0 (encode Step { u32 n, u32 w, u32 h, 0 })
   let encoder = wgpu.device.createcommandencoder g p.target.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  renderpass.setpipeline g pass (if live then p.livepipeline else p.pipeline)
-  renderpass.setbindgroup g pass 0 (if live then p.livegroup else p.group)
-  renderpass.draw g pass 3 1 0 0
-  renderpass.end g pass
-  let commands = wgpu.commandencoder.finish g encoder
+  let pass = wgpu.command_encoder.beginrenderpass g encoder attachments[0..1]
+  render_pass.setpipeline g pass (if live then p.livepipeline else p.pipeline)
+  render_pass.setbindgroup g pass 0 (if live then p.livegroup else p.group)
+  render_pass.draw g pass 3 1 0 0
+  render_pass.end g pass
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g p.queue commands
-  wgpu.commandbuffer.release g commands
-  renderpass.release g pass
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  render_pass.release g pass
+  wgpu.command_encoder.release g encoder
 }
 
 -- The image the painter made and sent is the page's from here, after
@@ -1427,4 +1463,46 @@ fn wrapping = {
   }
   let _ = ui.hinted 705 (ref selectionfield) selectiontext { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "Type after selecting" GREY
   ui.text FONT_SAMPLE INK
+}
+
+-- Opaque grey on the white specimen page.
+const TEXT_LABEL u64 = 0x3C00300030003000
+
+global reflowed bool
+
+-- The specimen and script samples share a row when there is room. The
+-- remaining height goes to the reading panes, each with its own scroll.
+fn textpage ch wchan std.scene.Msg, width int = {
+  use std.ui
+  let beside = width >= 650
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, gap = 16 } {
+    ui.box { row = beside, w = ui.FILL, gap = 12 } {
+      let samplewidth = if beside then width / 2 else width
+      ui.box { w = samplewidth } { specimen.show (clone ch) samplewidth INK TEXT_LABEL }
+      ui.box { w = ui.FILL, gap = 4 } {
+        ui.title "Scripts" INK
+        scriptline width "Latin" "Le trèfle fleurit au jardin."
+        scriptline width "Japanese" "庭に花が咲く。"
+        scriptline width "Korean" "정원에 꽃이 핍니다."
+        scriptline width "Mixed" "Camélia · 椿 · 동백 🍃"
+      }
+    }
+    ui.box { row = width >= 200, w = ui.FILL, gap = 12, across = (if width >= 200 then ui.Center else ui.Start) } {
+      ui.title "Reading columns" INK
+      if width >= 400 then ui.text "1,150 words per column" TEXT_LABEL
+      if button 738 "Reflow" then {
+        reflowed = !reflowed
+        ui.again ()
+      }
+    }
+    columns.show width ui.FILL reflowed
+  }
+}
+
+fn scriptline width int, label str, sample str = {
+  use std.ui
+  ui.box { row = width >= 240, w = ui.FILL, gap = (if width >= 240 then 12 else 2) } {
+    ui.box { w = ui.min 68 width } { ui.text label TEXT_LABEL }
+    ui.selectable sample INK
+  }
 }

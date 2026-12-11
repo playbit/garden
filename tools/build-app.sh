@@ -22,20 +22,6 @@
 # The script requires a fresh build record when the Makefile, compiler
 # or runtime sources, or compiler test inputs change.
 #
-# A Garden.app that runs by itself has no repository (docs/vzrun.md 9).
-# There this script is its SDK's, Contents/Resources/sdk/build-app.sh,
-# beside the record make wrote for the SDK, app.env, and what a build
-# reads, each at its path in a repository: the runtime's objects, its
-# linker script and the headers a program's C includes. It is given the
-# source tree and the directory the binary goes to, and builds a program,
-# with the bundle's lang:
-#
-#   <sdk>/build-app.sh tests.hello.main <tree> <dir>   writes <dir>/hello.g.bin
-#
-# The release record names the bundle's pinned LLVM helper. Its ELF linker
-# checks _start in the SDK's linker script and writes the flat binary.
-# The repository SDK uses make's development record.
-#
 # Safe to run several at once, for one app too: the steps write to a
 # directory of the run's own and the binary is renamed into place.
 set -eu
@@ -61,6 +47,7 @@ program_paths() {
       boot["sys.fs.invite.delivery"] = "fsdelivery"
       boot["sys.fs.invite.removal"] = "fsremoval"
       boot["sys.fs.peer"] = "fspeer"
+      boot["sys.gpu"] = "gpu"
       boot["sys.clipboard"] = "clipboard"
       boot["sys.compositor"] = "compositor"
       boot["sys.ap"] = "gardenap"
@@ -108,125 +95,86 @@ if [ "$#" -eq 4 ] && [ "$1" = --emit ]; then
 fi
 
 usage="apps/<name>.c, tests/<name>.c or a program, <namespace>.main"
-pinned=
-if [ "$#" -eq 4 ] && [ "$1" = --pinned ]; then
-  pinned=1
-  shift
-fi
-case $# in
-1) sdk= ;;
-3) sdk="$(cd "$(dirname "$0")" && pwd)" ;;
-*) die "usage: $0 <$usage>, or in a Garden.app's SDK $0 <program> <tree> <directory>" ;;
-esac
-if [ -n "$pinned" ]; then
-  # The source owner supplies the verified G entry point. Only the SDK
-  # sees it, as one compiler argument. The artifact name is chosen here.
-  case "$1" in
-  '' | *[!A-Za-z0-9_.]* | .* | *. | *..*) die "invalid pinned function name" ;;
+[ "$#" -eq 1 ] || die "usage: $0 <$usage>"
+case "$1" in
+apps/source.c)
+  die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
+  ;;
+apps/*.c | tests/*.c)
+  dir=${1%%/*}
+  name=${1#*/}
+  name=${name%.c}
+  case "$name" in
+  '' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
   esac
-  name=program
+  program=
+  source=$1
+  binary=$b/$dir/$name.bin
+  ;;
+*.main)
   program=$1
-  binary=program.g.bin
-else
-  case "$1" in
-  apps/source.c)
-    die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
-    ;;
-  apps/*.c | tests/*.c)
-    dir=${1%%/*}
-    name=${1#*/}
-    name=${name%.c}
-    case "$name" in
-    '' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
-    esac
-    program=
-    source=$1
-    binary=$b/$dir/$name.bin
-    ;;
-  *.main)
-    program=$1
-    ns=${program%.main}
-    # G namespace components are lower-case words. Check before using them in paths.
-    case "$ns" in
-    '' | *[!a-z0-9_.]* | [!a-z]* | *. | *..* | *.[0-9_]*) die "$1: invalid G namespace" ;;
-    esac
-    name=${ns##*.}
-    ;;
-  *) name= ;;
+  ns=${program%.main}
+  # G namespace components are lower-case words. Check before using them in paths.
+  case "$ns" in
+  '' | *[!a-z0-9_.]* | [!a-z]* | *. | *..* | *.[0-9_]*) die "$1: invalid G namespace" ;;
   esac
-fi
+  name=${ns##*.}
+  ;;
+*) name= ;;
+esac
 [ -n "$name" ] || die "$1: not $usage"
 
-APP_FLAT_LD=
-if [ -z "$sdk" ]; then
-  cd "$(dirname "$0")/.."
-  [ -n "$program" ] || [ -f "$source" ] || die "$source: no such file"
+cd "$(dirname "$0")/.."
+[ -n "$program" ] || [ -f "$source" ] || die "$source: no such file"
 
-  # The record and what it names. The whole build writes the record last
-  # (Makefile), so nothing it built is newer than the record; and it says in
-  # _build/app.since when it began, so that no source it built from is newer
-  # than that: a source saved while the build ran, after its object was
-  # made, is newer than the build's beginning and older than its end.
-  record=$b/app.env
-  since=$b/app.since
-  [ -f "$record" ] && [ -f "$since" ] || die "no $record, which the whole build writes: run make once"
-  . "./$record"
-  [ -x "$APP_BACKEND" ] || die "no $APP_BACKEND: run make"
-  tree=$APP_SRC
-  work=$b
-  for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
-    command -v "$tool" > /dev/null || die "$tool not found (AGENTS.md section 5: brew install llvm lld)"
-  done
-  if [ -n "$program" ]; then
-    [ -x "$APP_LANG" ] || die "no $APP_LANG, the app language's compiler: run make once"
-  fi
-  for object in $APP_OBJS; do
-    [ -f "$object" ] || die "no $object, of the cell runtime: run make once"
-  done
-  # A directory is looked at with its files: a file that left it or was
-  # renamed in it changes no file's time. Not the files of an editor or of
-  # the Finder, whose names begin with a dot.
-  cure="run make, or make $record, which builds the compiler, the runtime and their tests and no app"
-  for input in $APP_WATCH; do
-    [ -e "$input" ] || die "$input is missing from the sources named by $record: $cure"
-  done
-  newer="$(find "$APP_BACKEND" "$APP_LANG" $APP_OBJS -newer "$record" 2> /dev/null | head -n 1)"
-  [ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
-  newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
-  [ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
-  # Init starts a program only with the bytes of the blob ids it names, from
-  # the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
-  # files changed, a program that names the new id starts only on an image
-  # the whole build made since, which also checks that a constant holds the
-  # id. Both the catalog and the image it is packed into must be newer: a
-  # build that failed later may have written the catalog alone, and
-  # host/web/mkcpio.sh packs the web image from the catalog there is. The
-  # image is make's initramfs, or the web target's garden.cpio. With none of
-  # them there is no image yet to be behind.
-  for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
-    [ -f "$made" ] || continue
-    newer="$(find $SYSTEM_ASSETS tools/system-ranges.txt -newer "$made" 2> /dev/null | head -n 1)"
-    [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which builds the catalog and the image again"
-  done
-else
-  # By itself. The tree and the directory are made whole paths before the
-  # script enters the SDK, whose record names what it holds from there.
-  [ -f "$sdk/app.env" ] || die "no $sdk/app.env: $0 <program> <tree> <directory> is a Garden.app's SDK's (docs/vzrun.md 9), and in a repository $0 <app>"
-  [ -n "$program" ] || die "$1: by itself an app is a program, <namespace>.main"
-  [ -n "$2" ] && [ -n "$3" ] || die "the tree and the directory are each a path, not an empty word"
-  tree="$(cd "$2" 2> /dev/null && pwd)" || die "$2: no such directory"
-  case "$3" in
-  /*) work=$3 ;;
-  *) work=$PWD/$3 ;;
-  esac
-  cd "$sdk"
-  . ./app.env
-  [ -x "$APP_LANG" ] || die "no $sdk/$APP_LANG, the app language's compiler: this Garden.app is not whole"
-  # Made once nothing above refused, so that a refusal leaves nothing.
-  mkdir -p "$work" || die "$work: cannot make the directory"
+# The record and what it names. The whole build writes the record last
+# (Makefile), so nothing it built is newer than the record; and it says in
+# _build/app.since when it began, so that no source it built from is newer
+# than that: a source saved while the build ran, after its object was
+# made, is newer than the build's beginning and older than its end.
+record=$b/app.env
+since=$b/app.since
+[ -f "$record" ] && [ -f "$since" ] || die "no $record, which the whole build writes: run make once"
+. "./$record"
+[ -x "$APP_BACKEND" ] || die "no $APP_BACKEND: run make"
+tree=$APP_SRC
+work=$b
+for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
+  command -v "$tool" > /dev/null || die "$tool not found (AGENTS.md section 5: brew install llvm lld)"
+done
+if [ -n "$program" ]; then
+  [ -x "$APP_LANG" ] || die "no $APP_LANG, the app language's compiler: run make once"
 fi
+for object in $APP_OBJS; do
+  [ -f "$object" ] || die "no $object, of the cell runtime: run make once"
+done
+# A directory is looked at with its files: a file that left it or was
+# renamed in it changes no file's time. Not the files of an editor or of
+# the Finder, whose names begin with a dot.
+cure="run make, or make $record, which builds the compiler, the runtime and their tests and no app"
+for input in $APP_WATCH; do
+  [ -e "$input" ] || die "$input is missing from the sources named by $record: $cure"
+done
+newer="$(find "$APP_BACKEND" "$APP_LANG" $APP_OBJS -newer "$record" 2> /dev/null | head -n 1)"
+[ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
+newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
+[ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
+# Init starts a program only with the bytes of the blob ids it names, from
+# the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
+# files changed, a program that names the new id starts only on an image
+# the whole build made since, which also checks that a constant holds the
+# id. Both the catalog and the image it is packed into must be newer: a
+# build that failed later may have written the catalog alone, and
+# host/web/mkcpio.sh packs the web image from the catalog there is. The
+# image is make's initramfs, or the web target's garden.cpio. With none of
+# them there is no image yet to be behind.
+for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
+  [ -f "$made" ] || continue
+  newer="$(find $SYSTEM_ASSETS tools/system-ranges.txt -newer "$made" 2> /dev/null | head -n 1)"
+  [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which builds the catalog and the image again"
+done
 
-if [ -n "$program" ] && [ -z "$pinned" ]; then
+if [ -n "$program" ]; then
   paths=$(program_paths "$APP_LANG" "$tree")
   path=$(printf '%s\n' "$paths" | awk -v prog="$program" '$1 == prog { print $2 }')
   if [ -z "$path" ]; then
@@ -235,7 +183,6 @@ if [ -n "$program" ] && [ -z "$pinned" ]; then
   fi
   binary=$b/$path
 fi
-if [ -n "$sdk" ]; then binary=$work/${binary##*/}; fi
 
 tmp="$(mktemp -d "$work/build-app.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -245,7 +192,6 @@ if [ -n "$program" ]; then
   source=$tmp/$name.g.c
   emit "$APP_LANG" "$tree" "$program" > "$source"
 fi
-if [ -n "$sdk" ]; then record=app.env; fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
 if [ -z "$program" ]; then
@@ -257,8 +203,6 @@ fi
 # a binary newer than that for done. This binary is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make
 # would not see: without the executable make links and copies again.
-if [ -z "$sdk" ]; then
-  elf=$b/elf_app/${binary#"$b"/}
-  rm -f "${elf%.bin}.elf"
-fi
+elf=$b/elf_app/${binary#"$b"/}
+rm -f "${elf%.bin}.elf"
 echo "$binary"

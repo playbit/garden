@@ -16,13 +16,26 @@
  * (docs/measurements/lang-a7-actors.md). */
 #define G_COLD static __attribute__((noinline))
 
-static void g_promote(struct g_chan* ch);
+static int g_promote(struct g_chan* ch);
 
-/* Why g_sv_msg did not send, when no close did it: every slot of the queue
- * is used, or sv will not carry these handles on this channel. A failed
- * try names it (lang/cco.c try_fail). */
+/* Why g_sv_msg did not send, when no close did it: sv has no room for the
+ * message and says nothing of when it will (a device's end, or a cell
+ * with as many sends pending as it may have), or sv will not carry these
+ * handles on this channel. A failed try names it (lang/cco.c try_fail). */
 enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
+
+/* A spawn or a value already accepted into a channel buffer cannot
+ * return a send refusal to its caller. Report an allocation failure. */
+static void g_require_xfer_room(void) {
+    if (g_refused == G_NO_ROOM)
+        G_FAIL("channel: sv has no room to transfer the channel value\n");
+}
+
+/* The seq of a wait whose send found every slot of the queue used and
+ * waits for sv's word of room (SYS_EVENT_ROOM): no seq of sv's, which
+ * count up from 1. */
+enum { G_SEQ_ROOM = -1 };
 
 /* A negative handle is a capability sv refused the cell in an event, SYS_E_FULL in
  * its place (cell/sys.h, SYS_EVENT_MESSAGE): none to drop. */
@@ -54,7 +67,7 @@ static void g_pull_push(int64_t h, uint32_t n) {
  * (then_seq, g_sv_ride); a settling record pulls once the queue was read
  * out. */
 G_COLD void g_sv_pull(struct g_chan* ch) {
-    if (ch->sv_r == 0 || ch->closed_r || ch->settling) {
+    if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
         return;
     }
     uint32_t want = 0;

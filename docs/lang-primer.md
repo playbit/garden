@@ -3,9 +3,11 @@
 `src/a/b.g` is namespace `a.b`; its `fn main` is the program `a.b.main`,
 one cell. Learn G and its libraries from the tree: `_build/lang list src
 std.ui` (the window kit; its top comment is its manual), `_build/lang show
-src <name>`, `src/prelude.g`, and `src/tests`: `uidemo` (window),
-`pingpong` (coroutines), `actors` (cells), `counter` (persistence).
+src <name>`, `src/prelude.g`, and `src/tests`: `ui_demo` (window),
+`ping_pong` (coroutines), `actors` (cells), `counter` (persistence).
 
+- Use snake_case for multiword namespace components. For example,
+  `src/std/wgpu/command_encoder.g` defines `std.wgpu.command_encoder`.
 - Write `if c then { … }` and `} else {` on one line.
 - Calls are `f x y`; write `f (g x) (-1)`. No recursion or closures.
 - `const N int = 5`; `Rect { 2, 3 }` builds a variant.

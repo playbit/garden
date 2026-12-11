@@ -36,7 +36,7 @@ the hardware virtualization needed to start Garden.
    operator-provisioned profile can exercise the transport during development.
    The friend must be able to use their ordinary account through Home.
 4. Show progress while Garden fetches, verifies and pins the missing source,
-   builds the exact function with its bundled SDK and opens Clicker. Click a
+   builds the exact function through Source and the guest compiler and opens Clicker. Click a
    rectangle and see the author's colour and the updated “clicked” line.
    Stock Clicker runs for about four seconds. Let the friend reopen the pin.
 5. Record the pasted hash, the recipient's initial cache miss, a nonzero

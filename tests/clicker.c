@@ -6,7 +6,7 @@
  * It presents once per frame for four seconds of the display's period,
  * 240 frames at 60 Hz, 480 at 120, then exits.
  *   ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
- * _build/apps/compositor.g.bin _build/tests/clicker.bin _build/apps/gpu.bin */
+ * _build/apps/compositor.g.bin _build/tests/clicker.bin _build/apps/gpu.g.bin */
 #include "cell/cell.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)

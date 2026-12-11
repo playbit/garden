@@ -1,4 +1,4 @@
-# Source build for maintainers. Only llvm-package depends on it.
+# LLVM source builds for the maintainers of the Mac and Linux packages.
 LLVM_RELEASE := 23.1.6
 LLVM_SHA256 := d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da
 LLVM_ARCHIVE := llvm-project-$(LLVM_RELEASE).src.tar.xz
