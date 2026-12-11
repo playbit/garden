@@ -32,6 +32,22 @@ static void say(const struct cell* c, const char* what) {
     print_str(SV_STDERR, what);
 }
 
+/* Save exactly what is flushed to stdout. Zero the unused bytes before
+ * they can be read by the Instance inspector, including after slot reuse. */
+static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size) {
+    struct sys_log_chunk* chunk = &c->log[c->log_past++ % SYS_LOG_CHUNKS];
+    *chunk = (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size };
+    memcpy(chunk->text, bytes, size);
+}
+
+/* Supervisor diagnostics are trusted strings, bounded here by a chunk. */
+static void log_reason(struct cell* c, const char* reason) {
+    uint32_t n = 0;
+    while (n < sizeof c->log[0].text && reason[n] != 0)
+        n++;
+    log_chunk(c, (const uint8_t*)reason, n);
+}
+
 /* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
  * cell's buffer until a newline, or until the buffer is full, so that the
  * lines of cells on other threads do not interleave with a line a cell
@@ -40,6 +56,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         c->line[c->line_len++] = bytes[i];
         if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
+            log_chunk(c, c->line, c->line_len);
             int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
             c->line_len = 0;
             if (r < 0) {
@@ -53,6 +70,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
 /* What the cell printed of a line so far, before sv prints about it. */
 static void cell_out_flush(struct cell* c) {
     if (c->line_len != 0) {
+        log_chunk(c, c->line, c->line_len);
         (void)write_all(SV_STDOUT, c->line, c->line_len);
         c->line_len = 0;
     }
@@ -62,6 +80,7 @@ static void cell_out_flush(struct cell* c) {
  * Its own thread stops the task before releasing any of its grants. */
 void cell_dead(struct cell* c, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why);
     say(c, "terminated: ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
@@ -343,6 +362,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         sv_die("bug: a cell in a slot that was not made, or made with another index");
     }
+    c->log_past = 0;
     c->incarnation++; /* a Cell capability to the last cell here is inert now */
     if (c->incarnation == 0) {
         sv_die("bug: a slot's incarnation went round to 0, which names any cell (CELL_STOP)");
@@ -374,6 +394,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->note_head = 0;
     c->note_count = 0;
     c->assets = 0;
+    c->page_reply = 0;
     c->client = 0;
     c->exit_count = 0;
     c->exit_code = 0;
@@ -864,6 +885,7 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     struct sys_fault f;
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
     cell_out_flush(c);
+    log_reason(c, esr_class_name(f.esr));
     print_fault(c, &f);
     cell_finish(c, SYS_EXIT_FAULTED, 1);
     return 0;
@@ -1051,7 +1073,7 @@ static bool lend_kick(struct cell* c) {
  * finds runnable again at its next turn (lend_turn). A paused cell stays
  * in WAIT, its events on its queue, until it is resumed (cell_pause). */
 void cell_wake_if_waiting(struct cell* k) {
-    if (k->state != CELL_WAITING || k->paused || k->cq_head == k->ring->cq_tail) {
+    if (k->state != CELL_WAITING || k->paused || k->page_reply || k->cq_head == k->ring->cq_tail) {
         return;
     }
     sv_cell_state_set(k, CELL_RUNNABLE);
@@ -1625,11 +1647,18 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     return 0;
 }
 
-/* The object a blob table may have bound, which a cell of the program
- * then opens with READ: a Space the binder reads, or the image's catalog. */
+/* A cell opens a bound Space or catalog with READ. A pager stays behind
+ * ASSET_PAGE and its binder sponsors the one-shot reply channels. */
 static int64_t bindable(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
     if (!k) {
+        k = cap_lookup(&c->caps, handle, SYS_OBJ_CHANNEL);
+        if (k) {
+            const struct object* pager = object_at(k->object);
+            if (!(k->rights & SYS_RIGHT_SEND) || pager->owner != c->charged)
+                return SYS_E_RIGHTS;
+            return pager->depth ? (int64_t)k->object : SYS_E_INVALID;
+        }
         k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
         if (!k || k->object != system_assets)
             return SYS_E_INVALID;
@@ -1680,6 +1709,8 @@ static int64_t op_asset_open(struct cell* c, const struct sys_slot* s) {
     int64_t object = object_bound(k->object, s->b);
     if (object < 0)
         return object;
+    if (object_at((uint32_t)object)->kind == SYS_OBJ_CHANNEL)
+        return SYS_E_RIGHTS; /* usable only through ASSET_PAGE */
     if (cell_cap_reserve(c, 1) < 0)
         return SYS_E_FULL;
     return cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ);
@@ -2123,10 +2154,36 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     return cell_pause(k, s->c == SYS_PAUSE);
 }
 
+/* Snapshot the most recent console output while holding the same lock as WRITE. */
+static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, uint64_t size) {
+    if (index >= sv_cell_count || incarnation == 0)
+        return SYS_E_INVALID;
+    const struct cell* target = sv_cell(index);
+    if (target->incarnation != incarnation)
+        return SYS_E_INVALID;
+    uint64_t              past = target->log_past;
+    uint64_t              count = past < SYS_LOG_CHUNKS ? past : SYS_LOG_CHUNKS;
+    struct sys_log_header h = {
+        .past = past,
+        .status = target->state == CELL_DONE || target->state == CELL_FREE
+                    ? target->exit_code
+                    : SYS_LOG_LIVE
+    };
+    uint64_t bytes = sizeof h + count * sizeof target->log[0];
+    if (size < bytes)
+        return SYS_E_FULL;
+    memcpy(dst, &h, sizeof h);
+    for (uint64_t i = 0; i < count; i++) {
+        const struct sys_log_chunk* chunk = &target->log[(past - count + i) % SYS_LOG_CHUNKS];
+        memcpy(dst + sizeof h + i * sizeof *chunk, chunk, sizeof *chunk);
+    }
+    return (int64_t)bytes;
+}
+
 /* INSTANCE_INSPECT (docs/m6.md 6): the records of what d names, into the cell's
  * buffer at b, by the Instance's holder of READ. */
 static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 && s->d != SYS_INSPECT_CAPS) {
+    if (s->f != 0 && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG) {
         return SYS_E_INVALID;
     }
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
@@ -2141,6 +2198,7 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     }
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
+        case SYS_INSPECT_LOG:     return inspect_log(s->e, s->f, dst, s->c);
         case SYS_INSPECT_CELLS:   return inspect_cells(s->e, dst, s->c);
         case SYS_INSPECT_CAPS:    return inspect_caps(s->e, s->f, dst, s->c);
         case SYS_INSPECT_SPACES:  return inspect_spaces(s->e, dst, s->c);
@@ -2323,9 +2381,28 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
     return got == (int64_t)s->b ? 0 : SYS_E_IO;
 }
 
+/* Only an opted-in store reservation refusal can request cleanup. One
+ * batch before each retry and at most 16 batches (1,024 walk steps, the
+ * maximum dirty blocks in one commit) bound the work of one caller. */
+static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
+    uint64_t idle = 0;
+    for (uint32_t batch = 0;; batch++) {
+        int64_t r;
+        switch (s->op) {
+            case SYS_OP_SPACE_CREATE: r = space_op_create(c, s); break;
+            case SYS_OP_SPACE_GROW:   r = space_op_grow(c, s); break;
+            case SYS_OP_COMMIT:       r = space_op_commit(c, s); break;
+            default:                  sv_die("bug: unexpected disk admission op");
+        }
+        if (r != SYS_E_DISK_FULL || batch == 16 || !sv_reclaim_batch(&idle))
+            return r;
+    }
+}
+
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
-    if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
-        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
+    if (s->flags != 0 && s->op != SYS_OP_SPACE_CREATE && s->op != SYS_OP_SPACE_GROW
+        && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND && s->op != SYS_OP_MSG_RECV
+        && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -2384,7 +2461,9 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
         case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
-        case SYS_OP_SPACE_CREATE:     return space_op_create(c, s);
+        case SYS_OP_SPACE_CREATE:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_COMMIT:           return disk_admission(c, s);
         case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
         case SYS_OP_STACK_MAP:
         case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);
@@ -2392,8 +2471,6 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_SPACE_MAP:        return space_op_map(c, s);
         case SYS_OP_SPACE_DISCARD:    return space_op_discard(c, s);
         case SYS_OP_SPACE_PREPARE:    return space_op_prepare(c, s);
-        case SYS_OP_SPACE_GROW:       return space_op_grow(c, s);
-        case SYS_OP_COMMIT:           return space_op_commit(c, s);
         case SYS_OP_DISPLAY_INFO:     return op_display_info(c, s);
         case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);
@@ -2958,6 +3035,7 @@ static const char ram_past_share[] = "past its slot's share of ";
  * its saved context. A second uncommitted RAM fault ends the task here. */
 static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why == ram_past_share ? "Cell memory limit reached" : why);
     say(c, e->is_write ? "refused a store to " : "refused a load from ");
     print_hex(SV_STDERR, e->addr);
     print_str(SV_STDERR, ": ");
@@ -3181,15 +3259,16 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
  * (op_leaving), which a doorbell serves and a fault's call does not. */
 static bool fault_op(struct cell* c, const struct sys_slot* s) {
     switch (s->op) {
-        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_OPEN:    return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_PREPARE: return s->b == SYS_RIGHT_READ;
         case SYS_OP_SPACE_MAP:
         case SYS_OP_SPACE_GROW:
         case SYS_OP_WRITE:
         case SYS_OP_PANIC:
         case SYS_OP_STACK_MAP:
-        case SYS_OP_STACK_UNMAP: return true;
-        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
-        default:                 return false;
+        case SYS_OP_STACK_UNMAP:   return true;
+        case SYS_OP_CAP_DROP:      return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                   return false;
     }
 }
 
@@ -3198,6 +3277,10 @@ static bool fault_op(struct cell* c, const struct sys_slot* s) {
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
+    if (s.op == SYS_OP_ASSET_PAGE) {
+        slot->result = mailbox_page_request(c, &s);
+        return;
+    }
     if (!fault_op(c, &s)) {
         slot->result = SYS_E_INVALID;
         return;
@@ -3273,7 +3356,9 @@ static void cell_ended(struct cell* c) {
  * sleeps on, as on any free slot (cell_ended, which keeps the slot when
  * the EXITED is owed). */
 static void cell_turn(struct cell* c) {
-    if (c->parked) {
+    if (c->page_reply) {
+        mailbox_page_finish(c);
+    } else if (c->parked) {
         c->parked = 0; /* before the drain: its WAIT may park the cell again */
         /* The WAIT is at the tail unless the head moved since, which
          * the stopped cell cannot do but an op of that drain can for

@@ -23,7 +23,7 @@ type Operation = rec
   count int,
   digest std.fs.Digest,
   memory opt cap Memory,
-  reply wchan std.fs.Reply,
+  reply opt wchan std.fs.Reply,
   assigned opt Assignment
 
 type Client = rec out opt wchan Operation
@@ -33,36 +33,44 @@ type Client = rec out opt wchan Operation
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  let digest = try decode fs.Digest q.data[0..32]
   if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
-    var local = read q
+    var local = read digest q.op q.offset q.count
     if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
   }
   if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
-  if let port = client.out then {
-    client.out = Some (clone port)
-    let reply, result = channel fs.Reply 1
-    let digest = try decode fs.Digest q.data[0..32]
-    if send port Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, reply, None } then if let r = recv result then return r
-  }
-  fs.Reply { status = fs.Unavailable }
+  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None }
 }
 
-fn recover client ref Client, assigned Assignment -> std.fs.Status = {
+fn submit client ref Client, request Operation -> std.fs.Reply = {
   if let port = client.out then {
     client.out = Some (clone port)
     let reply, result = channel std.fs.Reply 1
-    if send port Operation { reply = reply, assigned = Some assigned } then if let r = recv result then return r.status
+    var op = request
+    op.reply = Some reply
+    if send port op then if let r = recv result then return r
   }
-  std.fs.Unavailable
+  std.fs.Reply { status = std.fs.Unavailable }
+}
+
+fn recover client ref Client, assigned Assignment -> std.fs.Status = {
+  let result = submit client { assigned = Some assigned }
+  result.status
 }
 
 -- One transfer worker owns the blob stream and its data stacks.
+-- Each operation supplies a fresh buffered reply. A closed caller
+-- releases the result and the worker continues with its next request.
 fn worker requests rchan Operation, dest Provider -> int = {
   var provider = dest
   for message in requests {
     var op = message
-    let reply = clone op.reply
+    if op.op == PAGE then {
+      var verified = ranges.read op.digest op.offset 1 provider true
+      finishpage op.digest op.offset verified
+      continue
+    }
     var result = std.fs.Reply { status = std.fs.Denied }
     if let assigned = op.assigned then {
       var a = assigned
@@ -71,7 +79,10 @@ fn worker requests rchan Operation, dest Provider -> int = {
         if live a then result.status = status opened.status
       }
     } else result = request op provider
-    let _ = send reply result
+    if let reply = op.reply then select {
+      send reply result => { }
+      default => { }
+    }
   }
   0
 }
@@ -166,22 +177,30 @@ fn described id std.fs.Digest -> std.fs.Status, std.fs.FileInfo, bool = {
   fs.Ok, fs.FileInfo { blob = id, descriptor = descriptor }, cached
 }
 
--- SHARE_MAP and SHARE_GRANT read a public blob this instance has, by its
--- Blob ID in q.data, and wait for no transfer: the cache record exists only after the body
+-- SHARE_MAP and SHARE_GRANT read a public blob this instance has by ID
+-- and wait for no transfer: the cache record exists only after the body
 -- was checked and sealed, and the store checks each block a cell
 -- reads. SHARE_MAP answers the blob's descriptor and a copy of the q.count
 -- bytes at q.offset, at most a WINDOW, or the descriptor alone for a count
 -- of zero. SHARE_GRANT answers with the Space the blob's record is in, as
 -- a whole-body MAP does (mapbody), for the caller to hand to the cell that
 -- maps it.
-fn read q ref std.fs.Request -> std.fs.Reply = {
+fn read id std.fs.Digest, op int, offset int, count int -> std.fs.Reply = {
   use std.fs
-  let id = try decode fs.Digest q.data[0..32]
   let found, info, cached = described id
   if found != fs.Ok then return fs.Reply { status = found }
-  if q.op == fs.SHARE_GRANT then return mapbody info (if cached then blobs.cachekey id else id)
-  if q.count == 0 then return fs.Reply { info = info }
-  mapbytes info q.offset q.count cached
+  if op == fs.SHARE_GRANT then {
+    let reply = mapbody info (if cached then blobs.cachekey id else id)
+    if cached && reply.status == fs.Ok then cache.touch id
+    return reply
+  }
+  if count == 0 then {
+    if cached then cache.touch id
+    return fs.Reply { info = info }
+  }
+  let reply = mapbytes info offset count cached
+  if cached && reply.status == fs.Ok then cache.touch id
+  reply
 }
 
 -- The put under way ends with nothing kept, and the draft is free again.
@@ -224,7 +243,7 @@ fn piece q ref Operation -> std.fs.Reply = {
       p = end
     }
   }
-  if code == 0 then code = recordedit transfer.FETCH_SLOT (blobs.HEADER + q.offset) putwindow[0..q.count]
+  if code == 0 then code = cache.edit transfer.FETCH_SLOT (blobs.HEADER + q.offset) putwindow[0..q.count]
   if code < 0 then {
     abandon ()
     return fs.Reply { status = (if code == -2 then fs.Invalid else status (blobs.failure code)) }
@@ -243,7 +262,7 @@ fn piece q ref Operation -> std.fs.Reply = {
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
-  if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider
+  if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider false
   var id = q.digest
   var kept = fs.Missing
   var sealing = -1
@@ -271,14 +290,146 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     if q.op == fs.SHARE_EXPORT_RANGE then {
       let result = ranges.publish pin provider
       cache.upload = None
+      if cached && result.status == fs.Ok then cache.touch id
       return result
     }
     let sent = put pin provider (arr 16 byte)
     cache.upload = None
     if sent != blobs.Ok then return fs.Reply { status = status sent }
   }
+  if cached then cache.touch id
   if kept == fs.Missing then {
     print "fs: verified public blob " (load int info.descriptor 8) " bytes " (hex id) "\n"
   }
   fs.Reply { info = info }
+}
+
+-- Internal worker message. Only an admitted page session issues it.
+const PAGE int = -1
+
+-- A one-shot lookup on the public root consumes no lease. The worker
+-- can answer a cold metadata lookup directly on the launcher's channel.
+fn resolve id std.fs.Digest, tx wchan std.fs.Reply, client ref Client, ready std.fs.Status = {
+  use std.fs
+  var meta = fs.Reply { status = ready }
+  if ready == fs.Ok then {
+    meta = read id fs.SHARE_GRANT 0 0
+    if meta.status == fs.Missing then meta = ranges.metadata id
+    if meta.status == fs.Missing then {
+      meta.status = fs.Unavailable
+      if let work = client.out then {
+        client.out = Some (clone work)
+        let queued = select {
+          send work Operation { op = fs.SHARE_RANGE, digest = id, reply = Some (clone tx) } => true
+          default => false
+        }
+        if queued then return
+        meta.status = fs.Full
+      }
+    }
+  }
+  select {
+    send tx meta => { }
+    default => { }
+  }
+}
+
+fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.fs.Page, dest Client, ready std.fs.Status, done wchan int -> int = {
+  use std.fs
+  var client = dest
+  var meta = fs.Reply { status = ready }
+  if ready == fs.Ok then meta = ranges.metadata id
+  let admitted = meta.status == fs.Ok
+  let size = load int meta.info.descriptor 8
+  let manifest = try decode fs.Digest meta.info.descriptor[32..64]
+  let sent = select {
+    send tx meta => true
+    default => false
+  }
+  drop tx
+  if sent && admitted && size > 0 then for var page in requests {
+    if page.offset >= 0 && page.offset < size && page.offset % ranges.CHUNK == 0 then {
+      let found, digest, extent = ranges.entry manifest size page.offset
+      var cached = fs.PageReply { status = found }
+      if found == fs.Ok then cached = grantpage (ranges.key digest) extent
+      if cached.status == fs.Missing then queuepage id page.offset (clone page.reply) client else answerpage (clone page.reply) cached
+    } else {
+      answerpage (clone page.reply) { status = fs.Invalid }
+    }
+  }
+  try send done slot
+  0
+}
+
+-- The session keeps receiving while the worker is suspended. Even a failed
+-- transfer answers everyone who joined it, then the next touch can retry.
+type Waiter = rec
+  active bool,
+  id std.fs.Digest,
+  offset int,
+  reply opt wchan std.fs.PageReply
+
+-- Each retained reply occupies a G channel record. Four pending misses
+-- leave room in the 64-record runtime for all eight sessions, incoming
+-- attachments and the provider's transfer and completion channels.
+global waiters arr 4 Waiter
+
+fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client ref Client = {
+  use std.fs
+  var free = -1
+  var fetching = false
+  for i in 0..waiters.len {
+    if waiters[i].active then {
+      if waiters[i].offset == offset && blobs.same waiters[i].id id then fetching = true
+    } else free = i
+  }
+  if free < 0 then {
+    answerpage (clone answer) { status = fs.Full }
+    return
+  }
+  waiters[free] = Waiter { true, id, offset, Some answer }
+  if fetching then return
+  var failed = fs.Reply { status = fs.Unavailable }
+  if let work = client.out then {
+    client.out = Some (clone work)
+    let queued = select {
+      send work Operation { op = PAGE, offset = offset, digest = id } => true
+      default => false
+    }
+    if queued then return
+    failed.status = fs.Full
+  }
+  finishpage id offset failed
+}
+
+fn finishpage id std.fs.Digest, offset int, found ref std.fs.Reply = {
+  for i in 0..waiters.len {
+    let w = ref waiters[i]
+    if !w.active || w.offset != offset || !blobs.same w.id id then continue
+    if let reply = w.reply then {
+      var answer = std.fs.PageReply { status = found.status }
+      if found.status == std.fs.Ok then answer = grantpage found.info.blob found.count
+      w.active = false
+      w.reply = None
+      answerpage reply answer
+    }
+  }
+}
+
+fn grantpage k std.fs.Digest, extent int -> std.fs.PageReply = {
+  use std.fs
+  let n, space = recordgrant k
+  if n == -66 then return fs.PageReply { status = fs.Missing }
+  if n < 0 then return fs.PageReply { status = status (blobs.failure n) }
+  if n != extent then return fs.PageReply { status = fs.Damaged }
+  fs.PageReply { space = space }
+}
+
+-- The fault owns a fresh depth-one reply. A closed or full endpoint takes
+-- no resources and cannot keep the transfer worker waiting.
+fn answerpage reply wchan std.fs.PageReply, answer std.fs.PageReply = {
+  select {
+    send reply answer => { }
+    default => { }
+  }
 }

@@ -87,6 +87,7 @@ static const struct builtin builtins[] = {
     { "recordhashstep", "int, str, int, int, view byte -> int", SB_NONE },
     { "recordfinish", "str -> int", SB_NONE },
     { "recordpublish", "str -> int", SB_NONE },
+    { "recordretry", "int -> int", SB_NONE },
     { "recorddrop", "str -> int", SB_NONE },
     { "recordgrant", "str -> int, opt cap Space", SB_NONE },
     { "recordmap", "cap Space, int -> int, str", SB_NONE },

@@ -2338,13 +2338,10 @@ static void on_tick(void) {
  * a long walk goes on flush by flush with no cell running. With the lock,
  * which it lets go of between steps. */
 #define WALK_STEPS 64
-static void walk(void) {
-    uint64_t idle = 0;
+/* Return true when the batch limit cut the scan short. Carry the count of
+ * consecutive idle steps across batches so an all-held list ends the scan. */
+static bool walk_batch(uint32_t limit, uint64_t* idle) {
     uint32_t work = 0;
-    /* Permit one whole pass even when the sole unheld record is behind
-     * more than WALK_STEPS batches of held records. Productive work
-     * schedules a flush, whose end continues any unfinished pass. */
-    uint32_t limit = WALK_STEPS + store_space_end() / OSTORE_STEP_RECORDS + 1;
     for (uint32_t k = 0; k < limit && work < WALK_STEPS; k++) {
         if (k != 0) {
             sv_unlock();
@@ -2352,18 +2349,25 @@ static void walk(void) {
         }
         int64_t r = store_step();
         if (r < 0) {
-            return;
+            return false;
         }
         if (r == 0) {
-            if (++idle > store_dying() / OSTORE_STEP_RECORDS) {
-                return; /* every record looked at is held, or none is left */
+            if (++*idle > store_dying() / OSTORE_STEP_RECORDS) {
+                return false; /* every record looked at is held, or none is left */
             }
             continue;
         }
-        idle = 0;
+        *idle = 0;
         work++;
         sv_flush_due();
     }
+    return true;
+}
+
+static void walk(void) {
+    /* Background walks may look past a full table of held records. */
+    uint64_t idle = 0;
+    (void)walk_batch(WALK_STEPS + store_space_end() / OSTORE_STEP_RECORDS + 1, &idle);
 }
 
 /* The walk at the store's open, before any cell has a capability: nothing
@@ -2499,6 +2503,20 @@ uint64_t sv_flush_wait(void) {
         sv_lock();
     }
     return target;
+}
+
+/* A refused disk admission advances one bounded batch. A flush can also
+ * have finished walking the victim with its releases still pending. Retry
+ * the original slot after a partial scan or a flush, rechecking its handles. */
+bool sv_reclaim_batch(uint64_t* idle) {
+    uint64_t before = store_flushed();
+    bool     more = false;
+    if (store_dying()) {
+        cell_handoff_off();
+        more = walk_batch(WALK_STEPS, idle);
+    }
+    uint64_t after = sv_flush_wait();
+    return more || after > before;
 }
 
 void sv_flush_later(struct cell* c) {

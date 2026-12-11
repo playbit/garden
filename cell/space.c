@@ -27,8 +27,23 @@ struct grow_run {
 static struct grow_run runs[CELL_RUNS_MAX];
 static uint32_t        run_count;
 
+/* Enabled for one synchronous record primitive. Only its caller can
+ * reclaim from this owner's inventory and repeat the refused operation. */
+static uint32_t disk_report;
+static bool     refused_grow;
+bool            cell_space_grow_refused(void) {
+    return refused_grow;
+}
+int64_t cell_record_retry(int64_t enable) {
+    int64_t prior = disk_report != 0;
+    refused_grow = false;
+    disk_report = enable ? SYS_REPORT_DISK_FULL : 0;
+    return prior;
+}
+
 int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64_t id[2]) {
-    return hcall(SYS_OP_SPACE_CREATE, blocks, flags, IPA(id), (uint64_t)owner, 0, 0);
+    return hcall_flags(
+        SYS_OP_SPACE_CREATE, disk_report, blocks, flags, IPA(id), (uint64_t)owner, 0, 0);
 }
 
 int64_t cell_space_prepare(const void* block) {
@@ -40,7 +55,9 @@ int64_t cell_space_open(int64_t owner, const uint64_t id[2]) {
 }
 
 int64_t cell_space_grow(int64_t handle, uint64_t blocks) {
-    return hcall(SYS_OP_SPACE_GROW, (uint64_t)handle, blocks, 0, 0, 0, 0);
+    int64_t r = hcall_flags(SYS_OP_SPACE_GROW, disk_report, (uint64_t)handle, blocks, 0, 0, 0, 0);
+    refused_grow = r == SYS_E_DISK_FULL;
+    return r;
 }
 
 int64_t cell_space_discard(int64_t handle, const struct sys_block_range* ranges, uint32_t count) {
@@ -48,7 +65,7 @@ int64_t cell_space_discard(int64_t handle, const struct sys_block_range* ranges,
 }
 
 int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags) {
-    return hcall_flags(SYS_OP_COMMIT, flags, IPA(handles), count, 0, 0, 0, 0);
+    return hcall_flags(SYS_OP_COMMIT, flags | disk_report, IPA(handles), count, 0, 0, 0, 0);
 }
 
 /* The first slot of the first free run of count slots, or SYS_SPACE_SLOTS. */
@@ -359,6 +376,8 @@ int64_t cell_space_fault(uint64_t far, uint32_t write) {
 /* ---- A body of many spaces side by side (cell/cell.h, cell_space_extents) ---- */
 
 struct extent_run {
+    const uint8_t*  range_id; /* a scoped pager instead of local extent ids */
+    uint64_t        length;
     int64_t         owner;
     const uint64_t* ids;    /* two words an extent */
     uint64_t        one[2]; /* the id of a body of one space */
@@ -411,6 +430,26 @@ int64_t cell_space_extents(
     return 0;
 }
 
+int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+    if (!length || object >= SYS_ASSET_OBJECTS_MAX)
+        return SYS_E_INVALID;
+    uint64_t blocks = 1 + (length - 1) / SYS_BLOCK_SIZE;
+    if (extent_run_count == CELL_EXTENT_RUNS_MAX || blocks > SYS_EXTENT_BLOCKS - extent_next)
+        return SYS_E_FULL;
+    extent_runs[extent_run_count] = (struct extent_run){
+        .range_id = id,
+        .length = length,
+        .owner = (int64_t)object,
+        .first = extent_next,
+        .blocks = blocks,
+        .each = 1
+    };
+    *va = SYS_EXTENT_VA + extent_next * SYS_BLOCK_SIZE;
+    extent_next += blocks;
+    extent_run_count++;
+    return 0;
+}
+
 static void extent_close_oldest(void) {
     cell_assert(extent_count != 0);
     cell_assert(cell_cap_drop(extents_open[extent_oldest].handle) == 0); /* and its windows */
@@ -438,10 +477,14 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     if (extent_count == CELL_EXTENTS_OPEN_MAX) {
         extent_close_oldest();
     }
-    int64_t h = cell_space_open(r->owner, r->ids + 2 * index);
-    while (h == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+    int64_t h;
+    for (;;) { /* Bound: CELL_EXTENTS_OPEN_MAX. Keep two neighbors for a split load. */
+        h = r->range_id
+              ? hcall(SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
+              : cell_space_open(r->owner, r->ids + 2 * index);
+        if (h != SYS_E_FULL || extent_count <= 1)
+            break;
         extent_close_oldest();
-        h = cell_space_open(r->owner, r->ids + 2 * index);
     }
     if (h < 0) {
         return h;
@@ -489,6 +532,28 @@ static void extent_refused(uint64_t index, int64_t r) {
     cell_write(line, n);
 }
 
+static void page_refused(const struct extent_run* r, uint64_t offset, int64_t result) {
+    static const char digits[] = "0123456789abcdef";
+    char              line[144] = "cell: remote blob ";
+    uint64_t          n = sizeof("cell: remote blob ") - 1;
+    for (unsigned i = 0; i < 32; i++) {
+        line[n++] = digits[r->range_id[i] >> 4];
+        line[n++] = digits[r->range_id[i] & 15];
+    }
+    memcpy(line + n, " offset ", 8);
+    n += 8;
+    n += put_dec(line + n, offset);
+    const char* cause =
+        result == SYS_ASSET_PAGE_DAMAGED || result == SYS_E_IO ? " Damaged"
+        : result == SYS_E_FULL || result == SYS_ASSET_PAGE_FULL
+            ? " Full"
+            : " Unavailable";
+    while (*cause)
+        line[n++] = *cause++;
+    line[n++] = '\n';
+    cell_write(line, n);
+}
+
 static int extent_is_open(uint64_t run, uint64_t index) {
     for (uint32_t i = 0; i < extent_count; i++) { /* Bound: CELL_EXTENTS_OPEN_MAX */
         const struct extent_open* o = &extents_open[(extent_oldest + i) % CELL_EXTENTS_OPEN_MAX];
@@ -511,13 +576,28 @@ int64_t cell_extent_fault(uint64_t far, uint32_t write) {
         if (block < r->first || block - r->first >= r->blocks) {
             continue;
         }
+        uint64_t offset = far - (SYS_EXTENT_VA + r->first * SYS_BLOCK_SIZE);
+        if (r->range_id && (write || offset >= r->length))
+            return 1;
         uint64_t index = (block - r->first) / r->each;
         if (!extent_is_open(i, index)) {
             int64_t opened = extent_open(i, index);
             if (opened < 0) {
-                extent_refused(index, opened);
+                if (r->range_id)
+                    page_refused(r, offset, opened);
+                else
+                    extent_refused(index, opened);
                 return 1;
             }
+        }
+        /* Linux arm64 UAPI asm/sigcontext.h: sigreturn restores the saved
+         * PC. Retry only after sv has installed the verified read mapping. */
+        if (r->range_id) {
+            int64_t loaded = hcall(
+                SYS_OP_SPACE_PREPARE, far & ~(SYS_BLOCK_SIZE - 1), SYS_RIGHT_READ, 0, 0, 0, 0);
+            if (loaded < 0)
+                page_refused(r, offset, loaded);
+            return loaded < 0;
         }
         break;
     }

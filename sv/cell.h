@@ -199,6 +199,10 @@ struct cell {
     uint32_t line_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
+    /* Chronological console chunks through log_past, retained until fresh_state. */
+    uint64_t             log_past;
+    struct sys_log_chunk log[SYS_LOG_CHUNKS];
+
     /* Pending sends (docs/mailbox.md 3): how many, counting the TAKEN and
      * CLOSED notes they produced that are not on the CQ yet, and those
      * notes in the order they arose. */
@@ -209,6 +213,7 @@ struct cell {
                            /* same (docs/mailbox.md 3) */
     uint32_t send_done;    /* the latest MSG_SEND of this doorbell completed at once: */
                            /* a MSG_RECV with SYS_RECV_IF_SENT pulls (docs/mailbox.md 4) */
+    int64_t  page_reply;   /* private counted RECV until the fault resolves or the cell ends */
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
                            /* again, the one drain no doorbell starts (cell_turn) */

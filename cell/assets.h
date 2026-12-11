@@ -57,13 +57,12 @@ static inline int cell_asset_catalog_read(
  * cell opens them by number
  * (SYS_OP_ASSET_OPEN) and copies no byte of a blob. */
 #define CELL_ASSET_TABLE_MAGIC "GRNBLT1"
-#define CELL_ASSET_EMPTY       UINT64_MAX
+/* With this bit set, object indexes a scoped pager and record is byte length. */
+#define CELL_ASSET_PAGER (UINT64_C(1) << 63)
+#define CELL_ASSET_EMPTY UINT64_MAX
 struct cell_asset_place {
-    int64_t record;  /* the size of the store record the blob is in, as sys.fs */
-                     /* grants it and cell_record_map takes it, or 0           */
-    uint64_t object; /* which bound object holds the blob: its record's Space, */
-                     /* or with record 0 a catalog that has its id;            */
-                     /* CELL_ASSET_EMPTY for a blob of no bytes, in no object  */
+    int64_t  record; /* record size for a Space, byte length for a pager, zero otherwise */
+    uint64_t object; /* bound Space, catalog, tagged pager index, or CELL_ASSET_EMPTY */
 };
 _Static_assert(sizeof(struct cell_asset_place) == 16, "a blob table's place: two 64-bit words");
 /* The least bytes of a Memory of count slots: a blob table's, and a

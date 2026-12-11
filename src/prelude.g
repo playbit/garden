@@ -307,6 +307,10 @@ fn recordpublish key str -> int
 -- returns Busy. Its key can be sealed again after retirement.
 fn recorddrop key str -> int
 
+-- Preserve a record primitive on a disk reservation refusal (-9) while enabled.
+-- Restore the returned mode before yielding.
+fn recordretry enable int -> int
+
 -- A capability for another cell to map the record with the 32-byte key
 -- through, with READ and TRANSFER alone, after the record's size, which is
 -- negative for a record kept as extents. With no capability, a negative

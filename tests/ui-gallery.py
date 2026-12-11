@@ -2,7 +2,7 @@
 """Hash sys.ui_gallery's frames at every display scale and its pages at rest, in two boots.
 
 From the repository root after gmake:
-    python3 tests/ui-gallery.py [--out DIR]
+    python3 tests/ui-gallery.py [--out DIR] [--whole-layout GALLERY_BIN]
 
 Each boot is a disposable offscreen instance with the standalone
 compositor and the gallery as its client. First the Motion page: a click
@@ -50,7 +50,8 @@ on the page's own clipboard, which it shows, End and a click on Paste
 put them in again after the caret, three letters typed into the secret
 field count as three bytes and are no text of the tree, and a click on
 "Give it the keys" gives them to the field of many lines, where two
-letters and Enter send a note and leave the field empty; and Canvas,
+letters and Enter send a note and leave the field empty. Filling it with
+64 KiB shows the same rows from its first populated frame to rest. Then Canvas,
 whose chart the tree has as one canvas and none of its marks or labels:
 the page says the chart was drawn once, a click on New data draws it
 again, and a click on Move moves the canvas 120 units by a curve and
@@ -296,7 +297,7 @@ PAGES = [
     ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
     ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
-    ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
+    ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
     ("click", "Move back", None), ("point", "Move", "canvas back"),
     ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
@@ -315,17 +316,19 @@ FIELDS = {
     "fields pasted": (["HELLOHELLO", "HELLO"], ["10", "0"]),
     "fields secret": (["HELLOHELLO", "HELLO"], ["10", "3"]),
     "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
+    "large field": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
 }
 GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
 HINT = '"Write a note. Enter sends it."'
 
 
 def fields(name, said):
-    """What the tree must say at the frame `said` of the Fields page: the secret's letters are no text of it, and the field of many lines shows its hint, as it is empty at each."""
+    """Check the labels, byte counts and first row of the note at each Fields frame."""
     tree = garden("tree", "-n", name).stdout
     texts, numbers = GIVEN.findall(tree), counts(name)
-    if [texts, numbers] != list(FIELDS[said]) or HINT not in tree:
-        sys.exit(f"ui-gallery: FAILED: at {said} the tree has the texts {texts} and the counts {numbers}, not {FIELDS[said]}, or no hint in the field of many lines:\n{tree[-2500:]}")
+    row = '"The garden path turns at the gate and runs"' if said == "large field" else HINT
+    if [texts, numbers] != list(FIELDS[said]) or row not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} expected {FIELDS[said]} and {row}, got {texts} and {numbers}:\n{tree[-2500:]}")
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
@@ -609,18 +612,28 @@ def exits(name):
     return int(found[2])
 
 
-def boot(out):
+def boot(out, program):
     name = "uig" + uuid.uuid4().hex[:6]
     garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
     shown = []
     try:
-        garden("load", "-n", name, "_build/programs/sys/ui_gallery.g.bin", "client")
+        garden("load", "-n", name, program, "client")
         text = settle(name, "gallery: on screen")
         # The pointer is on Move for all three frames, so that they differ by the motion alone.
         steps = [("click" if label else "point", label or "Move", said) for said, label in ((None, "Motion"), ("motion", None), ("moved", "Move"), ("back", "Move"))]
         for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
-            if what == "wheel":
+            if said == "large field":
+                # Record both button states before release. Every frame showing
+                # the populated field must agree with the one at rest.
+                point(name, label, False)
+                text = rest(name, len(FRAME.findall(text)))
+                hover = FRAME.findall(text)[-1][3]
+                garden("input", "-n", name, "down left")
+                text = rest(name, len(FRAME.findall(text)))
+                pressed = FRAME.findall(text)[-1][3]
+                garden("input", "-n", name, "up left")
+            elif what == "wheel":
                 wheel(name, "A row of the list", label)
             elif what == "roll":
                 # The third row: the first is under the bar of glass, which takes the pointer where it is.
@@ -683,6 +696,12 @@ def boot(out):
                 continue
             before = len(FRAME.findall(text))
             text = rest(name, before)
+            if said == "large field":
+                hashes = [frame[3] for frame in FRAME.findall(text)[before:]]
+                settled = hashes[-1]
+                first = next((i for i, h in enumerate(hashes) if h not in (hover, pressed)), len(hashes))
+                if first == len(hashes) or any(h != settled for h in hashes[first:]):
+                    sys.exit(f"ui-gallery: FAILED: large field changed between its first populated frame and rest: {hashes}")
             if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
                 sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
             if said == "effects answered" and lit(name):
@@ -752,11 +771,13 @@ def boot(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="copy the first boot's frame at each scale here")
+    parser.add_argument("--whole-layout", help="use a gallery built with synchronous field layout for the second boot")
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
-    first = boot(args.out)
-    second = boot(None)
+    program = "_build/programs/sys/ui_gallery.g.bin"
+    first = boot(args.out, program)
+    second = boot(None, args.whole_layout or program)
     same = True
     for (scale, a), (_, b) in zip(first, second):
         mark = "the same" if a == b else f"DIFFERS: {b}"

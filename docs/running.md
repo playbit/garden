@@ -136,7 +136,10 @@ diagnosis](vzrun.md#8-the-time-port).
 ## Choose a run
 
 Run `./run.sh` to open Garden Home in a window. It boots init, Home, the gateway,
-the source owner and the GPU cell through `_build/garden boot`. The
+the source owner, the GPU cell, the clipboard, the filesystem and the llm
+cell through `_build/garden boot`. The llm cell answers Home's threads with
+the G model when the store holds it ([put it once](llm_plan.md#trying-it)).
+On a store without it init starts no llm cell, and the
 [agent service](m6.md#7-garden-on-the-mac) uses Claude Code on the Mac to
 answer Home's threads. Use `_build/garden halt` to stop the instance.
 
@@ -425,6 +428,41 @@ The cold metadata comprised a 64-byte descriptor and a 160-byte manifest.
 After the overlap, the stopped disk contained markers for 0, 1 and 4.
 The offline read in chunk 2 returned `Unavailable`.
 
+### First-touch public blob paging
+
+Use the same AP test peer and guest-reachable host address as for verified
+public range reads. From the Garden checkout run
+
+```sh
+gmake
+python3 tests/blob-paging.py --host "$(ipconfig getifaddr en0)"
+```
+
+The fixture boots four headless Gardens in turn on one disposable store.
+It builds ordinary G readers containing three independently generated range
+IDs. The origin holds the first manifest while the guest prints its length.
+It later holds chunk 2 while two readers park, a cached reader finishes, an unrelated ping completes
+1,000 round trips, and the stopped waiter's slot starts a different reader.
+Only then does the fixture release the chunk. It checks byte values, GET
+keys and body lengths, records cold and reboot-cached load costs, and checks
+the guest fault records for an offline miss, a corrupt shared response and a
+damaged disk block. A paused waiter checks expiry when a late grant is queued.
+Two same-binary siblings submit different misses with one transfer held. One
+queues and one faults `Full`. Their parent reads its cached chunk before
+the origin releases the held response.
+With source and six pagers active, two mixed v1/v2 readers each take the
+last lease and read both assets. Their IDs sort in opposite orders.
+The offline boot then keeps seven readers alive beside source, refuses an
+eighth, and admits a replacement after one exits. On the next boot the
+origin holds a cold descriptor through init's launch timeout. A cached
+reader starts, reads and exits while the descriptor is still held. Releasing
+it lets a retry use the verified descriptor with no new GET. The corrupt
+response stays open while four readers wait, a fifth faults `Full` and
+an unrelated ping finishes. The four admitted readers then report `Damaged`.
+The fixture also checks the compiler’s stack report for eight active leases
+with each mix of ordinary and pager sessions that includes a pager, the
+browser reader, the transfer worker and the vault watcher.
+
 ### Install a program with blob constants offline
 
 Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.
@@ -571,7 +609,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
 | Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that an ordinary raw child remains watched as it becomes a tree, and links two journals. Both converge while the private backup stays outside discovery. |
 | Global blob retention | Run the [local provider and two-store guest acceptance](../ap/guest.md#retained-blob-acceptance) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
-| Retained public blob eviction | Build Garden and `gmake _build/storeverify`. Set `GARDEN_AP_FIXTURE` to the executable built by `go test -c` in a garden-ap/3 checkout. Run `python3 tests/blob-transfer.py --host IP` with the Mac IPv4 address reachable from its VMs. The harness provisions disposable accounts, an AP and a separate HTTP/3 read origin. It compares free pages across retirement, reboots, truncates the served payload and retries with the original bytes. |
+| Retained public blob eviction | [Drop, re-fetch and reclaim under disk pressure](#local-blob-cache-eviction). |
 | Persistent G object fields | After `gmake` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fsresolver.g.bin`. Look for `fsresolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fsresolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
@@ -988,6 +1026,45 @@ guests seed the original revision and verify the recovered receipts and bytes.
 A two-boot record test checks the adoption length and retries recovery after
 mapping windows become available. The quota guest checks that repeated discards
 leave the archive KV frontier and transaction number unchanged.
+
+### Local blob cache eviction
+
+Build the disposable provider in a garden-ap/3 checkout. The run below used
+`f18003b2`. Run the remaining commands from Garden on Apple silicon. Set
+`GARDEN_TEST_HOST` to the Mac's IPv4 address reachable from its Garden VMs.
+
+```sh
+(cd /path/to/garden-ap && go test -c -o /tmp/garden-ap-fixture .)
+export GARDEN_AP_FIXTURE=/tmp/garden-ap-fixture
+export OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+gmake -j12 all _build/storeverify
+python3 tests/blob-transfer.py --cache drop --host "$GARDEN_TEST_HOST"
+python3 tests/blob-transfer.py --cache pressure --host "$GARDEN_TEST_HOST"
+```
+
+The first fixture uses a separate HTTP/3 origin, stops the publisher and AP,
+and checks the reclaimed page count and the rebooted miss. It truncates the
+served payload and retries after restoring it. The second fetches two blobs
+of 12 MiB + 17 bytes and fills a disposable 256 MiB store to its admission
+limit. Three copies exercise a 1 MiB file write with the oldest candidate
+unpinned, pinned, and with both pinned. A fourth copy writes and verifies
+a 15 MiB file that requires both victims. A fifth fetches another blob
+under pressure. Each case verifies the stopped store and the surviving bytes
+after reboot. Omit `--cache` for the complete retained-transfer suite.
+Run `python3 tests/resource-start.py` to check two simultaneous CLI blob
+streams, including release of one reader’s grant on disconnect. To check an
+existing packaged root, build the pre-streaming revision in a separate checkout
+and pass its build directory to the mixed-version fixture:
+
+```sh
+git worktree add --detach ../garden-blob-base dfa35877
+gmake -C ../garden-blob-base -j12
+python3 tests/blob-read-versions.py ../garden-blob-base/_build
+```
+
+The older runner writes the blobs and stages its own supervisor, init, gateway,
+Source and filesystem on a disposable disk. Both runners boot that root by
+hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 
 ### A model's GGUF in a store
 

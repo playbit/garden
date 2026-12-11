@@ -42,10 +42,11 @@ static struct {
 } memory[OBJECT + 4];
 static int64_t  open_error, map_error; /* what the next open or record map answers, if not 0 */
 static uint32_t opens;
-static jmp_buf  exited;
-static int64_t  exit_code;
-static uint8_t  record_bytes[8];
-void*           cell_mem_map(int64_t handle, struct sys_mem_info* info) {
+static const uint8_t* pager_id;
+static jmp_buf        exited;
+static int64_t        exit_code;
+static uint8_t        record_bytes[8];
+void*                 cell_mem_map(int64_t handle, struct sys_mem_info* info) {
     *info = (struct sys_mem_info){ .size = memory[handle].size, .rights = memory[handle].rights };
     return memory[handle].bytes;
 }
@@ -53,6 +54,11 @@ int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint6
     CHECK(op == SYS_OP_ASSET_OPEN && a == TABLE && b < 4 && !(c | d | e | f));
     opens++;
     return open_error ? open_error : OBJECT + (int64_t)b;
+}
+int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+    CHECK(object == 2 && id == pager_id && length == 4097);
+    *va = SYS_EXTENT_VA;
+    return 0;
 }
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes) {
     CHECK(space >= OBJECT);
@@ -303,6 +309,17 @@ static void placed(void) {
     memory[TABLE].size = least;
     opens = 0;
     CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 1 && bytes[2] == first + 5);
+    free(table);
+
+    struct cell_asset_place remote[ENTRIES];
+    memcpy(remote, twice, sizeof remote);
+    remote[2] = (struct cell_asset_place){ .record = 4097, .object = CELL_ASSET_PAGER | 2 };
+    pager_id = slots[2].blob;
+    table = table_make(least, ENTRIES, remote);
+    memory[TABLE].bytes = table;
+    opens = 0;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 1);
+    CHECK((uintptr_t)bytes[2] == SYS_EXTENT_VA && length[2] == 4097);
     free(table);
     free(catalog);
 }

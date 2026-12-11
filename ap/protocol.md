@@ -374,7 +374,7 @@ name, port and trust anchor. It seals the bytes first and synchronously
 commits the pending job before connecting. Unlocking the same account on
 reboot reopens the local pin and retries. Only a matching RETAINED over
 that authenticated stream permits the uploader to commit the receipt and
-release its upload pin. Other local obligations still hold. Step 1 retains
-sealed records permanently, so this fixture releases the logical pin and
-leaves physical reclamation to the local filesystem owner. The remote copy
-remains independently fetchable while the publisher is offline.
+release its upload pin. Other local obligations still hold. The filesystem
+can retire an unheld public cache record under disk pressure. It keeps the
+Blob ID and verified read base, and can fetch both objects while the
+publisher and AP are offline. [Local retention](../docs/file_system.md#sharing-and-retention)

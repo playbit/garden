@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -47,6 +48,19 @@ func TestResourceOrigin(t *testing.T) {
 	defer listener.Close()
 	files := http.StripPrefix("/objects/", http.FileServer(http.Dir(public)))
 	handle := func(w http.ResponseWriter, r *http.Request) {
+		// A held response has no completed byte count yet. Record its arrival
+		// separately when the paging fixture needs to prove event order.
+		if f, err := os.OpenFile(filepath.Join(dir, "read-starts"), os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			_, err = fmt.Fprintln(f, r.URL.Path)
+			closeErr := f.Close()
+			if err != nil || closeErr != nil {
+				t.Errorf("record request arrival: write %v, close %v", err, closeErr)
+				return
+			}
+		} else if !os.IsNotExist(err) {
+			t.Error(err)
+			return
+		}
 		if _, err := os.Stat(filepath.Join(dir, "read-log")); err == nil {
 			counter := &countedResponse{ResponseWriter: w}
 			w = counter
@@ -125,7 +139,13 @@ func TestResourceOrigin(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	server := http3.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}, Handler: http.HandlerFunc(handle)}
+	// The fixture owns release of a held body, including across a guest
+	// fault deadline. Keep the QUIC idle timer from ending that wait.
+	server := http3.Server{
+		TLSConfig:  &tls.Config{Certificates: []tls.Certificate{cert}},
+		QUICConfig: &quic.Config{KeepAlivePeriod: 2 * time.Second},
+		Handler:    http.HandlerFunc(handle),
+	}
 	fmt.Println(listener.LocalAddr())
 	t.Fatal(server.Serve(listener))
 }

@@ -527,6 +527,8 @@
 #define SYS_COMMIT_SYNC 0x1
 /* Retire only Spaces held solely by the submitted handle. */
 #define SYS_COMMIT_UNHELD 0x2
+/* CREATE, GROW and COMMIT can distinguish a disk reservation refusal. */
+#define SYS_REPORT_DISK_FULL 0x4
 
 /* ---- Data stacks and the page pool ----------------------------------- */
 
@@ -860,9 +862,10 @@
                                    /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                    /* e = for CELLS and SPACES the index to      */
                                    /* start from, for CAPS the cell's index, for */
-                                   /* DISPLAY a rectangle; f = for CAPS the slot */
-                                   /* to start from, else 0. As many whole       */
-                                   /* records as fit, in the order of their      */
+                                   /* DISPLAY a rectangle, for LOG a cell. For   */
+                                   /* CAPS, f is the first slot. For LOG, f is   */
+                                   /* the exact incarnation. Else zero. As many  */
+                                   /* whole records as fit, in the order of their*/
                                    /* indices (docs/m6.md 6). result = their     */
                                    /* count, for CELLS, CAPS and SPACES 0 when   */
                                    /* there is none from where the page starts,  */
@@ -891,7 +894,8 @@
                                    /* rectangle not within the display or with a  */
                                    /* side of 0, SYS_E_FULL for a buffer the rows */
                                    /* do not fit.                                 */
-#define SYS_OP_TIME 24             /* a = 0, or the IPA of a struct sys_zone that  */
+#define SYS_INSPECT_LOG 5          /* sys_log_header and stdout chunks below     */
+#define SYS_OP_TIME     24         /* a = 0, or the IPA of a struct sys_zone that  */
                                    /* sv fills with the time zone in force then.   */
                                    /* result = the wall clock in ns since          */
                                    /* 1970-01-01 UTC (docs/time.md): the kernel's  */
@@ -1042,9 +1046,10 @@
 #define SYS_OP_RANDOM  33
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 
-/* Prepare the live writable window at the block-aligned VA in a. A
- * successful call holds the block dirty under the caller's normal quota
- * until commit or last close; FULL or IO is recoverable without a fault. */
+/* Prepare the mapped window at the block-aligned VA in a, c..f = 0.
+ * With b = 0 make it writable and hold the dirty block under the caller's
+ * quota until commit or last close. With b = READ, load it for a read,
+ * also from the fault slot. Both return FULL or IO on a failed fill. */
 #define SYS_OP_SPACE_PREPARE 37
 
 /* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length
@@ -1067,16 +1072,14 @@
  * are read from when they are not all in the image's catalog.
  * ASSETS_BIND(a = Instance WRITE, b = the Memory of a blob table being
  * written, WRITE and its only capability, c = IPA of d handles, 1 to
- * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
- * catalog with READ; e = f = 0) binds the objects to the Memory after those
- * bound to it already, in that order: 0, and sv holds each for as long as
- * the Memory lives, so that a binder can drop each handle as it binds it
- * and hold one at a time. The handles stay the
- * caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects
- * are fixed, and the share that takes it pays one object for each
- * (SYS_CAP_SLOTS); until then none does, and sv lends the room for
- * SYS_ASSET_OBJECTS_MAX of them across the tables being written.
- * SYS_E_INVALID for a handle that names neither, a list outside RAM or one
+ * SYS_ASSET_OBJECTS_MAX of them, each a Space or the image's catalog with
+ * READ, or a buffered pager endpoint with SEND charged to the binder; e = f = 0) binds the objects
+ * to the Memory after those bound to it already, in that order: 0, and sv holds each for as long as
+ * the Memory lives, so that a binder can drop each handle as it binds it and hold one at a time.
+ * The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects are
+ * fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until then none
+ * does, and sv lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables being written.
+ * SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside RAM or one
  * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
  * without WRITE, with another capability or sv's own, or a handle without
  * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room
@@ -1084,10 +1087,21 @@
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
- * handle without READ, SYS_E_FULL with no room for the capability. A cell
+ * handle without READ or a pager endpoint, SYS_E_FULL with no room for a capability. A cell
  * opens what its start needs of boot->assets, each once. */
-#define SYS_OP_ASSETS_BIND       42
-#define SYS_OP_ASSET_OPEN        43
+#define SYS_OP_ASSETS_BIND 42
+#define SYS_OP_ASSET_OPEN  43
+/* Fault slot only. a indexes a bound SEND endpoint scoped to one asset,
+ * b is its block-aligned byte offset. sv sends a sys_asset_page with a
+ * fresh reply capability and parks this cell for at most 30 seconds.
+ * Result: a read-only Space, an sv error, or -(256 + filesystem status).
+ * The reply never enters the interrupted program's completion queue. */
+#define SYS_OP_ASSET_PAGE     44
+#define SYS_ASSET_PAGE_STATUS 256
+/* Encoded std.fs.Status values that distinguish terminal read faults. */
+#define SYS_ASSET_PAGE_FULL      (-SYS_ASSET_PAGE_STATUS - 4)
+#define SYS_ASSET_PAGE_DAMAGED   (-SYS_ASSET_PAGE_STATUS - 7)
+#define SYS_ASSET_PAGE_WAIT_NS   SYS_U64(30000000000)
 #define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
 #define SYS_BOOT_PROGRAM_REQUEST 25        /* path: sys_program_key; one SEND-only reply */
 #define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
@@ -1407,6 +1421,7 @@
 #define SYS_E_CLOSED (-8)      /* MSG_SEND: no RECV on the peer endpoint      */
                                /* exists; MSG_RECV: no SEND on the peer and    */
                                /* the queue is empty (docs/mailbox.md 2)       */
+#define SYS_E_DISK_FULL (-9)   /* store admission refused with SYS_REPORT_DISK_FULL */
 
 #ifndef __ASSEMBLER__
 
@@ -1658,6 +1673,10 @@ _Static_assert(sizeof(struct sys_attachment) == 16, "a handle and two 32-bit fie
  * word, 0 from a sender, where the receiver in the language finds its
  * handle. A message's capabilities go in the order of their slots, and
  * as many as the slots tagged. */
+struct sys_asset_page {
+    uint64_t offset;
+    uint64_t reply; /* place of the attached SEND endpoint */
+};
 struct sys_cap_slot {
     uint8_t  tag;
     uint8_t  pad[7];
@@ -1903,6 +1922,25 @@ struct sys_inspect_cell { /* 256 bytes */
     uint64_t limit;       /* bytes it may hold */
 };
 
+    /* SYS_INSPECT_LOG: e = cell index, f = exact nonzero incarnation. A snapshot
+     * begins with the header followed by the most recent chunks, oldest first.
+     * Result = bytes or SYS_E_FULL when the entire snapshot does not fit. */
+    #define SYS_LOG_CHUNKS 32
+    #define SYS_LOG_LIVE   256 /* exit codes are 0..255 or SYS_EXIT_* */
+struct sys_log_header {
+    uint64_t past;   /* number of chunks written since this incarnation started */
+    int64_t  status; /* SYS_LOG_LIVE or exit code */
+};
+struct sys_log_chunk {
+    uint64_t time_ns; /* wall clock when flushed */
+    uint32_t size;
+    uint8_t  text[256];
+    uint32_t reserved;
+};
+_Static_assert(
+    sizeof(struct sys_log_header) == 16 && sizeof(struct sys_log_chunk) == 272,
+    "log snapshot wire layout");
+
 struct sys_inspect_cap { /* 48 bytes */
     uint32_t slot;
     uint32_t kind;   /* SYS_OBJ_* */
@@ -2019,6 +2057,14 @@ _Static_assert(
     "the fault slot is aligned and separate from boot info");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_ended) == 16, "ENDED's payload is 16 bytes");
+struct sys_asset_page_reply {
+    uint32_t            status;
+    uint32_t            pad;
+    struct sys_cap_slot space;
+};
+_Static_assert(
+    sizeof(struct sys_asset_page) == 16 && sizeof(struct sys_asset_page_reply) == 24,
+    "pager messages match std.fs.Page and PageReply");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
     sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),

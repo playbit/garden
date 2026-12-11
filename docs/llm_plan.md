@@ -74,22 +74,18 @@ Each step builds and runs before the next. Commit per step.
 
 ### Trying it
 
-Seed a store with a copy of `src`, never the checkout's own (the import
-writes `.base` back), and with the model's public blob
-([put](running.md#a-models-gguf-in-a-store)), then boot Home
-with the role. The cell loads the model in 25 to 45 s; an ask waits for
-it. On a store without the blob init starts no llm cell, and the outside
-agent answers Home's threads.
+`./run.sh` starts the llm cell beside Home. On a store without the
+model's public blob init starts none, and the agent service answers
+Home's threads. So put the model once into the store `./run.sh` boots,
+and boot again, since init starts the cell at boot. The cell loads the
+model in 25 to 45 s; an ask waits for it.
 
 ```sh
-_build/garden boot -n gm offscreen=1 service=0 fs=0 gateway=1 source=2 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
-_build/garden src -n gm import <copy of src>
-_build/garden blob put -n gm <the model's GGUF>
-_build/garden halt -n gm
-_build/garden boot -n gm incognito=1 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
-  _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.bin \
-  _build/apps/clipboard.g.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
+./run.sh
+_build/garden src import src
+_build/garden blob put <the model's GGUF>
+_build/garden halt
+./run.sh
 ```
 
 Select a namespace in Home and write a request. Through the bridge, on
@@ -179,6 +175,7 @@ flowchart LR
 | 13 | On main again | Done. Rebased on main after #107 to #112: the shader and the tests' data are blob constants in the image's catalog, init's sessions are `fs_session(root, blob)` (pinned to a blob, or the source cell's with none), and `TIMELESS` stays without the save pins. A pinned session no longer checks the whole blob before its first range (#108), so the model loads in 33 to 34 s at 970 to 1,023 MB/s. `tests.llmgguf` and `tests.llmtok` give q4's lines, `tests.llmengine` q4's ids, `tests.llmask` five answers, each once, two of them to asks asked again before and after their Go, and Home answers a request in `std.math` with a `clamp` that checks and is committed. |
 | 14 | A public blob | Done. Merged main after #128, which puts and reads a public blob a piece at a time: `garden blob put` put the model in a new 64 GiB store in 285 s, about 116 MB/s, with the Blob ID the zero-time seal had, and `garden fs put`, `std.fs.TIMELESS`, the agent port's file records and the gateway's filesystem root (`SYS_BOOT_FS`) are deleted. The cell names the blob in base58 (`std.base58.decode32`). On that store `tests.llmgguf` and `tests.llmtok` give the Mac's lines, `tests.llmengine` q4's ids and `tests.llmask` its answers, and Home answers two requests in one thread, each checked and committed. The load took 39 to 49 s on the new store and 45 s on the old one in the same hour, with the Mac busier than at step 13. |
 | 15 | The model a blob constant | Done. `sys.llm.MODEL` is `const MODEL str = blob "F5xu…"`: the cell maps its 33.5 GB (#132, #138), and `sys.llm.gguf`, `sys.llm.tok` and `sys.llm.engine` read the header, the vocabulary and the weights where they lie. Gone with their docs: the model's grant (`LLM_GRANT_MODEL`, `struct llm_model_ask` and `struct llm_model`; `struct llm_grant` is 72 bytes), init's `llm_model` and the session of `sys.fs` it gave, `prepare`, `sys.llm.blob` and `std.base58.decode32`. A store without the blob refuses the llm cell at launch, and init, which ended the run when sv refused the role, leaves it gone: Home starts with no Channel to it and its threads wait for the outside agent. `tests.llmgguf` and `tests.llmtok` give the Mac's lines in about a second of the cell's time where the session took 28 to 30 s, `tests.llmengine` q4's ids and `tests.llmask` its answers, and Home answers a request in `std.math` with a `clamp` that checks and is committed. `tests.llmengine` loads the model in 27 to 33 s, where `main` took 46 to 62 s booted in turn, with 551,000 fewer exits, and in 25 to 27 s once rebased onto #138 and #143 ([measurement](measurements/llm-model-mapped.md)). |
+| 16 | By default | Done. `./run.sh` starts `fs=` and `llm=` with Home, so Home's threads go to the G model on a store that holds it, and to the agent service on one that does not. |
 
 What is not decided yet:
 

@@ -262,9 +262,9 @@ fn writeat i int, offset int, bytes str -> std.fs.Reply = {
     var code = 0
     if !f.spilled then {
       f.spilled = true
-      if f.size != 0 then code = recordedit i blobs.HEADER stages[i][0..f.size]
+      if f.size != 0 then code = cache.edit i blobs.HEADER stages[i][0..f.size]
     }
-    if code >= 0 then code = recordedit i (blobs.HEADER + offset) bytes
+    if code >= 0 then code = cache.edit i (blobs.HEADER + offset) bytes
     if code < 0 then {
       f.writeerror = status (blobs.failure code)
       return fs.Reply { status = f.writeerror }
@@ -806,8 +806,8 @@ fn releasehandles owner int = {
   }
 }
 
--- The source cell's session carries only the public share operations. It
--- attaches with scope 0 and no payload, and any other attach is Invalid.
+-- The source cell's ordinary session carries only public share operations
+-- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -828,7 +828,10 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if found.status == blobs.Unavailable then {
       found = blobs.descriptor (blobs.cachekey port.blob) port.blob
       cached = found.status == blobs.Ok
-      if cached then cache.readers[slot] = Some port.blob
+      if cached then {
+        leases[slot].payload = Some port.blob
+        cache.touch port.blob
+      }
     }
     ready = status found.status
     info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
@@ -863,7 +866,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     trim prefix
     if !send port.tx reply || keeper.retired then break
   }
-  cache.readers[slot] = None
+  leases[slot].payload = None
   releasehandles owner
   try send done slot
   0
@@ -885,7 +888,8 @@ type Lease = rec
   owner int,
   bound bool,
   retired bool,
-  selection std.fs.Digest
+  selection std.fs.Digest,
+  payload opt std.fs.Digest
 
 global leases arr SESSIONS Lease
 
@@ -935,6 +939,11 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
 }
 
 fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
+  let lookup = if a.pages then false else source && a.payload && a.scope == 0 && a.acknowledge
+  if lookup then {
+    shared.resolve a.blob (clone a.tx) (ref table.provider) mounted
+    return
+  }
   var slot = -1
   for i in 0..SESSIONS {
     if leases[i].owner == 0 then {
@@ -956,13 +965,19 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       dest.out = Some (clone port)
       table.provider.out = Some port
     }
-    var keeper = membership.journal.Gate { owner = table.count }
-    if let gate = table.gate.out then {
-      keeper.out = Some (clone gate)
-      table.gate.out = Some gate
-    }
     leases[slot] = Lease { owner = table.count }
-    table.workers[slot] = Some (spawn coro serve slot table.count a mounted dest keeper source notify)
+    var opening = a
+    if let pages = opening.pages then {
+      let ready = if source && opening.payload && opening.scope == 0 then mounted else std.fs.Denied
+      table.workers[slot] = Some (spawn coro shared.pages slot opening.blob (clone opening.tx) pages dest ready notify)
+    } else {
+      var keeper = membership.journal.Gate { owner = table.count }
+      if let gate = table.gate.out then {
+        keeper.out = Some (clone gate)
+        table.gate.out = Some gate
+      }
+      table.workers[slot] = Some (spawn coro serve slot table.count opening mounted dest keeper source notify)
+    }
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }

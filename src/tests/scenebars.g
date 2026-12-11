@@ -51,6 +51,7 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- own corner. While a put's curve moves the radii the rail is where
 -- the clip's corners are shown: five ticks of 10 ms into a tenth of a
 -- second from 40 to none they are 20.
+-- A shorter listing puts the same zero offsets as before the wheel.
 fn geometry = {
   use std.scene.store std.scene
   let i = group 336 0 1008 0
@@ -71,7 +72,10 @@ fn geometry = {
   assert (store.rail i 0 false 1).span == 317
   r = store.rail i 1 false 1
   assert r.start == 4 && r.span == 81 && r.thumb == 27
+  store.scrollto i 0 (-672)
+  store.scrollto i 1 (-200)
   let _ = group 336 0 336 0
+  assert store.nodes[i].cur[store.SY] == 0 && store.nodes[i].cur[store.SX] == 0
   assert (store.rail i 0 false 1).span == 0
   let _ = group 6 0 60 0
   assert (store.rail i 0 false 1).span == 0 && (store.rail i 0 true 1).span == 0

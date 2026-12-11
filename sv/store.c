@@ -552,6 +552,10 @@ int64_t store_space_find(const uint64_t id[2]) {
     return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
 }
 
+bool store_owned_create_room(void) {
+    return st.free_pages >= st.reserve + st.owed + OSTORE_OWED_OWNED;
+}
+
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
@@ -749,7 +753,7 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     return rec - 2;
 }
 
-int64_t store_space_grow(uint32_t space, uint64_t blocks) {
+int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags) {
     locked();
     require_store();
     const struct ostore_record* r = space_record(
@@ -765,7 +769,7 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
         size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
     }
     if (size == OSTORE_E_FULL) {
-        return SYS_E_FULL; /* no room above the reserve: the flush's pages, a taller tree's nodes */
+        return flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
     }
     if (size < 0) {
         sv_die("store: a grow the core refused");
