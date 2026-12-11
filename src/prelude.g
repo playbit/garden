@@ -240,7 +240,8 @@ fn map m cap Memory -> opt view byte
 -- handle, passed bare, which moves, so that the message brings the place
 -- its answer goes to. False when the direction is closed, the peer's
 -- queue is full, a device write failed, a port was sent an empty message
--- or sv will not carry the handle.
+-- or sv will not carry the handle. Also false when a new pending send
+-- would exceed the cell's limit.
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 
 -- The bytes of a flat value without handles, copied: the inverse of decode.

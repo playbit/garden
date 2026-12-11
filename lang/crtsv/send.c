@@ -496,8 +496,9 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
  * itself (1); or a channel's sending handle (2), which goes as a typed
  * message's does (g_out_one, g_out_sent) and is dropped where nothing was
  * sent, since its binding is dead either way. 1 sent, at once or pending
- * (nobody waits on its TAKEN); 0 when the peer's queue is full, its
- * direction closed, a device write failed, an empty message met a port,
+ * (nobody waits on its TAKEN); 0 when the peer's queue is full, a new
+ * pending send would exceed the cell's limit, the direction closed,
+ * a device write failed, an empty message met a port,
  * or sv will not carry the channel's handle on this channel: it is this
  * channel's own, it arrived without the right to pass on, or this
  * channel's far end takes no handle, as a port's, the clipboard's and a
