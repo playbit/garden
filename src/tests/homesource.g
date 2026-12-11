@@ -116,6 +116,8 @@ fn explanationfences = {
   assert !llm.declaration "global variable not initialized" false
   assert llm.declaration "global count int -- Requests handled" false
   assert llm.declaration "global place @Point" false
+  assert llm.declaration "global count int;" false && llm.declaration "global place Point;" false
+  assert llm.declaration "global count int--note" false && llm.declaration "global count int align\t16" false
   var inferred = llm.Stream { start = -1, comments = -1 }
   let untagged = "```\nfn main = {}\n```"
   let pos, count = llm.nextdefinition (ref inferred) untagged true true

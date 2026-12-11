@@ -826,7 +826,11 @@ fn storagetype tail str -> bool = {
     if tail[end] == 46 then leaf = end + 1
     end = end + 1
   }
-  if leaf >= end || end < tail.len && tail[end] != 32 && tail[end] != 9 && tail[end] != 61 then return false
+  if leaf >= end then return false
+  var k = end
+  while k < tail.len && (tail[k] == 32 || tail[k] == 9) { k = k + 1 }
+  let rest = tail[k..tail.len]
+  if rest.len > 0 && rest[0] == 58 then return false
   if tail[leaf] >= 65 && tail[leaf] <= 90 then return true
   for kind in 0..2 {
     let types = if kind == 0 then "int byte float bool i8 i16 i32 u16 u32 u64 f32 cell str" else "view slice ref link opt packed cap wchan rchan task prog obj opened arr buffer"
@@ -834,11 +838,12 @@ fn storagetype tail str -> bool = {
     while i < types.len {
       let next = real.wordend types i
       if data.same tail[0..end] types[i..next] then {
-        var k = end
-        while k < tail.len && (tail[k] == 32 || tail[k] == 9) { k = k + 1 }
-        let rest = tail[k..tail.len]
         if kind == 1 then return rest.len > 0
-        return rest.len == 0 || rest[0] == 61 || real.starts rest "--" || real.starts rest "align " || real.starts rest "section " || real.starts rest "in "
+        if rest.len == 0 || rest[0] == 61 || rest[0] == 59 || real.starts rest "--" then return true
+        var nextword = 0
+        while nextword < rest.len && source.inword rest nextword { nextword = nextword + 1 }
+        let attribute = rest[0..nextword]
+        return data.same attribute "align" || data.same attribute "section" || data.same attribute "in"
       }
       i = next + 1
     }
