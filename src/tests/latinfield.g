@@ -71,10 +71,12 @@ fn main = {
   assert text.caretx marked 1 == marked.advance / 2
   assert text.hitbyte marked (marked.advance / 2) == 1
   var spaced = text.shape "A ́W" 0
-  let end, next = latin.wrap spaced 0 14
-  let rowend, rownext = latin.wrap spaced next 14
+  let marks = latin.breakmap spaced.source
+  let end, next = latin.wrap spaced marks 0 14
+  let rowend, rownext = latin.wrap spaced marks next 14
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
   wrapgrapheme ()
+  breakplaces ()
 }
 
 -- Replicate the last narrow line under the scene host and probe its four
@@ -145,14 +147,46 @@ fn stops = {
 fn wrapgrapheme = {
   use std.ui.latin std.text
   var empty = text.shape "" 0
-  let emptyend, emptynext = latin.wrap empty 0 12
+  let emptyend, emptynext = latin.wrap empty (latin.breakmap empty.source) 0 12
   assert emptyend == 0 && emptynext == 0
   let s = "x‌⃗W"
   var r = text.shape s 0
   assert r.glyphs[1].cluster == 1 && text.nextstop s 0 == 7
-  let end, next = latin.wrap r 0 12
+  let end, next = latin.wrap r (latin.breakmap r.source) 0 12
   assert end == 3 && next == 3 && r.glyphs[next].cluster == 7
   var arrow = text.shape "->‌⃗W" 0
-  let last, after = latin.wrap arrow 0 14
+  let last, after = latin.wrap arrow (latin.breakmap arrow.source) 0 14
   assert last == 3 && after == 3 && arrow.glyphs[after].cluster == 8
+}
+
+-- Use the last legal opportunity when part of the next word would fit.
+-- An over-wide word still advances at a whole grapheme.
+fn breakplaces = {
+  breakat "well-known" 5
+  breakat "garden/field" 7
+  breakat "name—value" 7
+  keptword "Use ($12,345.67)" 15
+  keptword "Use 24 seats" 8
+  var long = std.text.shape "ẂWW" 0
+  let end, next = std.ui.latin.wrap (ref long) (std.ui.latin.breakmap long.source) 0 1
+  assert end == next && long.glyphs[next].cluster == std.text.nextstop long.source 0
+}
+
+fn breakat sample str, edge int = {
+  use std.ui.latin
+  var run = std.text.shape sample 0
+  let width = latin.across (std.text.caretx (ref run) (edge + 1))
+  let end, next = latin.wrap (ref run) (latin.breakmap sample) 0 width
+  assert end == next && run.glyphs[next].cluster == edge
+}
+
+-- Only the space after "Use" is a legal break before inside. The
+-- separator is absent from the first row and the next row begins
+-- with the intact amount or the pair joined by a no-break space.
+fn keptword sample str, inside int = {
+  use std.ui.latin
+  var run = std.text.shape sample 0
+  let width = latin.across (std.text.caretx (ref run) inside)
+  let end, next = latin.wrap (ref run) (latin.breakmap sample) 0 width
+  assert run.glyphs[end].cluster == 3 && run.glyphs[next].cluster == 4
 }

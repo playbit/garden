@@ -65,6 +65,7 @@ fn main = {
   presses ()
   scrolls ()
   lines ()
+  linebreak ()
   manyrows ()
   costs ()
   slices ()
@@ -1189,4 +1190,20 @@ fn positions = {
   assert edit.rows[restored / edit.LINE].start == 49 * 80 && restored % edit.LINE == 7
   edit.unbind (ref f)
   print "uiedit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset\n"
+}
+
+-- A field uses the same allowed boundary as a drawn paragraph when
+-- its width has room for the hyphen and one more character.
+fn linebreak = {
+  use std.ui std.ui.edit
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 32 byte
+  let value = "well-known"
+  assert ui.set (ref f) bytes value
+  var run = ui.latin.shaperun value coord
+  let width = ui.latin.across (std.text.caretx (ref run) 6)
+  roomy (ref f) bytes width
+  edit.bind (ref f) bytes coord
+  assert edit.ed.rows >= 2 && edit.rows[0].end == 5 && edit.rows[1].start == 5
+  edit.unbind (ref f)
 }

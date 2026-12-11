@@ -171,7 +171,8 @@ fn screen = {
         11 => effects ()
         12 => images ()
         13 => backdrops ()
-        _ => lives ()
+        14 => lives ()
+        _ => wrapping ()
       }
     }
   }
@@ -390,7 +391,13 @@ fn sizes = {
   ui.box { row = true, w = 600, h = 40, pad = 4, along = ui.End, color = BUBBLE, radius = 6 } {
     share { w = ui.FILL, h = ui.FILL, maxw = 320, color = INK } "320"
   }
-  heading "As wide as the text, up to 200"
+  ui.box { row = true, gap = 12, across = ui.Center } {
+    heading "As wide as the text, up to 200"
+    if button 704 "Line breaks" then {
+      page = PAGES
+      ui.again ()
+    }
+  }
   ui.box { row = true, w = 600, gap = 12 } {
     bubble "Short"
     bubble "A little longer"
@@ -1351,4 +1358,27 @@ fn fields = {
   }
   if note.len == notetext.len then ui.text "64 KiB limit reached" GREY
   if sent.len > 0 then bubble sent
+}
+
+-- Sizes opens this page of the same text wrapping as its available
+-- width changes. Addresses, punctuation and glued text exercise the
+-- default opportunities and prohibitions of Unicode line breaking.
+fn wrapping = {
+  heading "Line breaks"
+  for i in 0..3 {
+    use std.ui
+    let width = match i {
+      0 => 180
+      1 => 288
+      _ => 420
+    }
+    ui.box { row = true, gap = 12 } {
+      ui.box { w = 44 } { ui.text (number width) GREY }
+      ui.box { w = width, pad = 8, gap = 8, color = BUBBLE, radius = 6 } {
+        ui.para "Follow the well-marked path—east of the gate." INK
+        ui.para "garden/projects/text/layout/rows" INK
+        ui.para "Total ($12,345.67) for 24 seats. Family 👨‍👩‍👧." INK
+      }
+    }
+  }
 }

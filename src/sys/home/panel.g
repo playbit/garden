@@ -220,10 +220,11 @@ fn elementpackets i int -> int = {
   let r = ref latin.lines[e.off].run
   if e.cut && latin.across r.advance > e.w then return packets r 0 r.glyphs.len + 1
   if e.cut || !e.wrap then return packets r 0 r.glyphs.len
+  let marks = latin.breakmap r.source
   var nodes = 0
   var row = 0
   while row < r.glyphs.len {
-    let end, next = latin.wrap r row e.w
+    let end, next = latin.wrap r marks row e.w
     nodes = nodes + packets r row end
     row = next
   }
@@ -274,10 +275,11 @@ fn draftcost room int -> Cost = {
   for i in 0..s.len + 1 {
     if i == s.len || s[i] == 10 then {
       var run = latin.shaperun s[start..i] coord
+      let marks = latin.breakmap run.source
       if run.glyphs.len == 0 then rows = rows + 1
       var row = 0
       while row < run.glyphs.len {
-        let end, next = latin.wrap (ref run) row room
+        let end, next = latin.wrap (ref run) marks row room
         nodes = nodes + packets (ref run) row end
         rows = rows + 1
         row = next
@@ -301,9 +303,10 @@ fn textcost text str, width int, coord int -> Cost = {
       elements = elements + 1
       if i > start then {
         var run = std.ui.latin.shaperun text[start..i] coord
+        let marks = std.ui.latin.breakmap run.source
         var row = 0
         while row < run.glyphs.len {
-          let end, next = std.ui.latin.wrap (ref run) row width
+          let end, next = std.ui.latin.wrap (ref run) marks row width
           nodes = nodes + packets (ref run) row end
           row = next
         }

@@ -820,28 +820,28 @@ const LINES int = 200
 const HANG int = 24
 
 -- A line of text in rows at most width wide, shaped and wrapped as the
--- kit wraps a paragraph (std.ui.latin.wrap): at the last space a row
--- holds, or where it ends when it holds none, each row after the first
+-- kit wraps a paragraph (std.ui.latin.wrap), each row after the first
 -- indented HANG past the line's own indent by a box, its leading spaces
 -- dropped. lang laid the text out for this width already (real.fitto),
 -- so a line that fits is one row, and only what lang cannot break, a
 -- long string or name, a call's arguments, comes here longer.
 fn codeline s str, base int, width int, lead int, uses view str, home str = {
-  use std.ui
-  var run = ui.latin.shaperun s (ui.latin.medium ())
+  use std.ui.latin std.ui
+  var run = latin.shaperun s (latin.medium ())
+  let marks = latin.breakmap run.source
   let n = run.glyphs.len
-  let hang = look.min (ui.latin.across (std.text.caretx (ref run) lead) + HANG) (width / 2)
+  let hang = look.min (latin.across (std.text.caretx (ref run) lead) + HANG) (width / 2)
   var g = 0
   loop {
     let room = if g == 0 then width else width - hang
-    let stop, _ = ui.latin.wrap (ref run) g room
+    let stop, next = latin.wrap (ref run) marks g room
     let a = if g < n then run.glyphs[g].cluster else s.len
     let b = if stop < n then run.glyphs[stop].cluster else s.len
     ui.box { row = true, h = LINEHEIGHT, across = ui.Center } {
       if g > 0 then ui.rect { w = hang }
       codepiece s a b base uses home
     }
-    g = stop
+    g = next
     while g < n && s[run.glyphs[g].cluster] == 32 { g = g + 1 }
     if g >= n then break
   }

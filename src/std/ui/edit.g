@@ -303,36 +303,6 @@ fn wordat t view byte, i int -> int, int = {
 }
 
 -- ---- Rows ----
--- Where the row that starts at glyph first of run r ends when the room
--- is the field's, and where the next starts: as std.ui.latin.wrap, a row
--- breaks at its last space, which it does not show, else where a
--- shaping cluster and a grapheme both end.
-fn wrap r ref std.text.Run, first int -> int, int = {
-  var space = -1
-  var i = first
-  if i >= r.glyphs.len then return i, i
-  var stop = r.glyphs[first].cluster
-  while i < r.glyphs.len {
-    let g = r.glyphs[i]
-    var j = i + 1
-    while j < r.glyphs.len {
-      let offset = r.glyphs[j].cluster
-      while stop < offset { stop = std.text.nextstop r.source stop }
-      if offset != g.cluster && stop == offset then break
-      j = j + 1
-    }
-    let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
-    if j == i + 1 && r.source[g.cluster] == 32 && i > first then space = i
-    if (right - r.glyphs[first].pen) * EM64 > ed.room * std.text.face.units then {
-      if space >= 0 then return space, space + 1
-      if i == first then return j, j
-      return i, i
-    }
-    i = j
-  }
-  i, i
-}
-
 -- The rows of the n bytes of scratch, paragraphs of the field's text, into
 -- fresh, their places from scratch's start: how many, -1 when they are
 -- more than fresh holds.
@@ -348,9 +318,10 @@ fn wrapped n int -> int = {
       count = count + 1
     } else {
       var r = shaped scratch[a..b]
+      let marks = latin.breakmap r.source
       var first = 0
       while first < r.glyphs.len {
-        let end, next = wrap r first
+        let end, next = latin.wrap r marks first (ed.room / 64)
         if count == fresh.len then return -1
         let begin = a + r.glyphs[first].cluster
         let to = if end >= r.glyphs.len then b else a + r.glyphs[end].cluster

@@ -242,27 +242,52 @@ fn paragraph s str, ink u64, limit int, coord int = {
 -- How wide s is as a line at the weight coord, in whole units.
 fn width s str, coord int -> int = across (shaperun s coord).advance
 
--- A row can break where both a shaping cluster and an editing grapheme
--- end. A ligature may span graphemes, or a base and its following
--- non-joiner may have distinct shaping clusters inside one grapheme.
-fn wrap r ref std.text.Run, first int, width int -> int, int = {
-  var space = -1
-  var i = first
-  if i >= r.glyphs.len then return i, i
+-- Mark the byte boundaries of a paragraph once for its row walk.
+fn breakmap s str -> buffer byte = {
+  var marks = buffer byte
+  for _ in 0..s.len + 1 { push marks 0 }
+  std.text.linebreaks s marks
+  marks
+}
+
+-- Glyph range first..end is shown, and next starts the following row.
+-- Take the last legal break that fits both a shaping cluster and a
+-- grapheme boundary. A separating ASCII space may hang off the edge.
+-- If an unbreakable run is wider than an empty row, split it at the
+-- last cluster and grapheme boundary that fits, or show one whole.
+fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
+  use std.text
+  if first >= r.glyphs.len then return first, first
+  let origin = r.glyphs[first].pen
+  let room = width * 64 * text.face.units
+  var last = -1
+  var next = -1
   var stop = r.glyphs[first].cluster
+  var i = first
   while i < r.glyphs.len {
     let g = r.glyphs[i]
     var j = i + 1
     while j < r.glyphs.len {
       let offset = r.glyphs[j].cluster
-      while stop < offset { stop = std.text.nextstop r.source stop }
+      while stop < offset { stop = text.nextstop r.source stop }
       if offset != g.cluster && stop == offset then break
       j = j + 1
     }
+    let edge = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
+    let mark = marks[edge]
+    if mark == text.linebreak.MUST then {
+      let cp, _ = text.codepoint r.source g.cluster
+      if text.linebreak.hard cp then return i, j
+    }
     let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
-    if j == i + 1 && r.source[g.cluster] == 32 && i > first then space = i
-    if (right - r.glyphs[first].pen) * SIZE64 > width * 64 * std.text.face.units then {
-      if space >= 0 then return space, space + 1
+    let fits = (right - origin) * SIZE64 <= room
+    let space = i > first && edge == g.cluster + 1 && r.source[g.cluster] == 32
+    if mark != 0 && (fits || space) then {
+      last = if space then i else j
+      next = j
+    }
+    if !fits then {
+      if last >= 0 then return last, next
       if i == first then return j, j
       return i, i
     }
@@ -275,10 +300,11 @@ fn height i int -> int = {
   let line = els[i].lineheight
   if !els[i].wrap then return line
   let r = ref lines[els[i].off].run
+  let marks = breakmap r.source
   var s = 0
   var h = 0
   while s < r.glyphs.len {
-    let _, next = wrap r s els[i].w
+    let _, next = wrap r marks s els[i].w
     h = h + line
     s = next
   }
@@ -439,13 +465,14 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
+  let marks = if els[i].wrap then breakmap r.source else buffer byte
   var s = 0
   var row = 0
   while s < r.glyphs.len {
     var end = r.glyphs.len
     var next = end
     if els[i].wrap then {
-      let stop, after = wrap r s els[i].w
+      let stop, after = wrap r marks s els[i].w
       end = stop
       next = after
     }

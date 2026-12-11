@@ -1226,8 +1226,8 @@ fn text s str, color u64 = { let _ = latin.line s color NOWRAP (latin.medium ())
 -- A line of text in color in the weight of a title.
 fn title s str, color u64 = { let _ = latin.line s color NOWRAP (latin.semibold ()) }
 
--- A paragraph: text as wide as its parent lets it be, wrapped at spaces
--- to that width, a word longer than a line broken where the line ends.
+-- A paragraph as wide as its parent lets it be. Unicode gives the
+-- opportunities to wrap, with a grapheme split for an over-wide word.
 -- A "\n" in it starts another line.
 fn para s str, color u64 = paraheight s color latin.LINE
 

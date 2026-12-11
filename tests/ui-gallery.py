@@ -284,7 +284,7 @@ def counts(name):
 
 # The library's pages after Motion: what is done, and the name the frame it rests at is hashed under, None for none.
 PAGES = [
-    ("click", "Sizes", "sizes"),
+    ("click", "Sizes", "sizes"), ("click", "Line breaks", "line breaks"),
     ("click", "Presence", None), ("point", "Open", "drawer in"), ("click", "Open", "drawer out"), ("click", "Close", "drawer back"),
     ("click", "Remove the first", "chips"),
     ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("thumb", None, "list bar"), ("drag", 200, "list dragged"),

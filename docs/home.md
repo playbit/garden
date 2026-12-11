@@ -822,7 +822,18 @@ Zero-width formatting characters in Inter keep their source bytes and occupy no
 space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
 The kit reuses the run while its source, element key and normalized weight
-match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
+match. Resizing a paragraph rewraps that run. Shown text and multiline fields
+take the last Unicode 16.0.0 line break that fits at both a shaping-cluster
+and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
+expression, an emoji sequence and text joined by a no-break space stay
+together while they fit. When an unbreakable span is wider than an empty row,
+the kit takes the last cluster and grapheme boundary that fits, or one whole
+cluster if none fits. A separating ASCII space can hang off the edge.
+Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
+A soft hyphen is left unbroken until the kit can draw the discretionary
+hyphen. The gallery’s Sizes page opens “Line breaks” at three widths.
+[Unicode tables and conformance test](../tools/ui-assets/README.md#unicode-text-properties)
+
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
 of payload at most. The first of a row says the row's text after its
 placements, and the rest are placements alone (docs/m4.md 5), so the
