@@ -1830,6 +1830,7 @@ type Sent = rec
   rowfirst int,
   rowlast int,
   rowpad int,
+  fieldx int,
   drags bool,
   listed bool,
   version u64,
@@ -2309,7 +2310,13 @@ fn emit i int = {
     if moves then motion i (ref n)
     let id = claim (mix me 1) me
     if queue id n 0 0 then want i
-    if id != 0 then sent[int id].drags = els[i].drags
+    if id != 0 then {
+      sent[int id].drags = els[i].drags
+      if els[i].drags && i + 1 < count && els[i + 1].parent == i && els[i + 1].kind == TextElement then {
+        let line = ref els[i + 1]
+        sent[int id].fieldx = line.x - els[i].x - line.shift
+      }
+    }
   }
   if els[i].shows then {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
@@ -2752,7 +2759,10 @@ fn frame w ref Window, body (fn) = {
   present w
 }
 
-global toldcaret opt scene.Caret = None
+global toldcaret opt scene.Caret
+
+-- Hold a sender only while the window has a focused field.
+global caretout buffer 1 wchan scene.Msg
 
 fn present w ref Window = {
   try send w.out (encode scene.Up { kind = scene.MsgPresent })
@@ -2766,6 +2776,7 @@ fn present w ref Window = {
   if caret.node != 0 || was then {
     try send w.out (encode scene.Up { kind = scene.MsgCaret, caret = caret })
     toldcaret = Some caret
+    if caret.node == 0 then trim caretout else if caretout.len == 0 then push caretout (clone w.out)
   }
 }
 
@@ -3219,6 +3230,8 @@ fn handle m scene.Msg = {
       scene.MsgScrolled => {
         let s = try decode scene.Scrolled m
         if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
+          let old = ref sent[int s.node].n
+          composition.scrolled s.node (s.scrollx - old.scrollx) (s.scrolly - old.scrolly)
           sent[int s.node].n.scrollx = s.scrollx
           sent[int s.node].n.scrolly = s.scrolly
           if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {

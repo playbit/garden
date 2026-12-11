@@ -557,7 +557,7 @@ has to reach.
 | Composition | The Mac input method sends a mark, a decision or a cancellation independently of keys. The kit draws the mark underlined and commits a decision as one paste. The sender receives the focused field kind and the caret rectangle on its aligned, scrolled row. On the Mac, the field handles editing shortcuts while the input method is active. | The same |
 | Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
 | Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
-| Caret anchor | A focused field sends its local caret box. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
+| Caret anchor | A focused field sends its local caret box. When a scroll group inside that field moves within the rows already described, the kit sends the moved caret box without describing the field again. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.

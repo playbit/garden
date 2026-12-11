@@ -945,7 +945,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
-| `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 32-byte `sys_input` layout. |
+| `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |
 
 `std.display.frames` and `std.input.events` each require one type per program and return handles to
 a cell-lifetime channel initialized before entry. Overflow drops the oldest
