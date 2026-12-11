@@ -975,8 +975,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 values[1],
                 values[1]);
         } else if (strcmp(bi->name, "std.mailbox.padded") == 0) {
-            em->padded = true;
-            eline(em, "%s = g_sv_padded(g_chan_at(*%s), %s);", out, values[0], values[1]);
+            uint32_t reader = type_through(em->ck, ntype(em, args));
+            if (ty(em, ty(em, reader)->a)->kind == TY_REC) {
+                em->padded = true;
+                eline(em, "%s = g_sv_padded(g_chan_at(*%s), %s);", out, values[0], values[1]);
+            } else {
+                eline(em, "%s = 0;", out);
+            }
         } else if (strcmp(bi->name, "std.mailbox.valid") == 0) {
             eline(em, "g_chan_at(*%s)->strict = 1;", values[0]);
             eline(em, "%s = !g_chan_at(*%s)->malformed;", out, values[0]);

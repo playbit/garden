@@ -39,8 +39,10 @@ fn main = {
   let proceed, byteinput = channel arr byte 1
   var local = input
   assert !std.mailbox.padded local 24
-  let ack, heard = channel int 1
+  let ack, replies = channel int 1
+  var heard = replies
   let _ = try spawn cell receiver local byteinput ack
+  assert !std.mailbox.padded heard 4
   assert try recv heard == 0
   let grant, accepted = channel int
   try sendraw tx (encode Prefix { value = 17, tag = 1 }) grant
