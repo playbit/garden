@@ -333,9 +333,12 @@ static int verify_local_assets(const struct share_assets* assets, int retain) {
             return 0;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        const uint8_t* bytes = cell_asset(&catalog, id, &length);
-        if (bytes && !retain)
+        if (!retain) {
+            if (!blob_have(id, &length))
+                return 0;
             continue;
+        }
+        const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !ap_link) {
             if (!retain_catalog_asset(id, bytes, length))
                 return 0;
