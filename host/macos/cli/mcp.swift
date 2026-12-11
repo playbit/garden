@@ -232,8 +232,8 @@ let tools: [Tool] = [
              + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
              + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote. "
-             + "Give an installed program’s full source hash alone to build its verified entry point.",
-         properties: ["app": prop("string", "An installed program’s full source hash, or " + (standalone ? "<namespace>.main, a program of the source graph"
+             + "For a program installed or previously fetched on demand, give its full source hash alone to build its verified entry point.",
+         properties: ["app": prop("string", "The full source hash of a program installed or previously fetched on demand, or " + (standalone ? "<namespace>.main, a program of the source graph"
                                   : "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
                                   + "<namespace>.main, a program of src/")),
                       "where": prop("string", "a ref or a session of the instance's source graph to build the program at"
@@ -247,7 +247,7 @@ let tools: [Tool] = [
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
              + "its lines with garden_console, and end it with garden_stop. Run again at the same ref or session to replace the cell "
              + "at its label and keep its committed state.",
-         properties: ["program": prop("string", "<namespace>.main or an installed program’s full source hash"),
+         properties: ["program": prop("string", "<namespace>.main or the full source hash of a program installed or previously fetched on demand"),
                       "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
