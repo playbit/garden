@@ -116,6 +116,7 @@ int run_find_program(
     int (*expired)(void));
 int run_tree(struct checker* ck, char* passes, struct out* out, struct apps* apps);
 int run_apps(struct checker* ck, char* passes, struct apps* apps);
+int run_code_hash(struct checker* ck, char* after, const char* name, uint8_t digest[32]);
 int run_hash(
     struct checker* ck, char* passes, const char* name, const uint8_t* source, struct out* out);
 

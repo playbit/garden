@@ -1660,8 +1660,8 @@ static int64_t        build_jobs;
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
 
-/* Consume the runner's entire private preface before moving the port.
- * The host waits for our acknowledgement before sending public INFO. */
+/* Consume the guest worker's private preface before moving the port.
+ * The worker waits for our acknowledgement before sending public INFO. */
 static int receive_build_grant(void) {
     struct build_grant grant;
     uint32_t           at = 0;
@@ -1737,6 +1737,7 @@ static void start_source(void) {
                 memcpy(m.path, digest, 32);
                 int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
                 pair_or_fail(&build_jobs, &jobs);
+                cell_msg_recv(build_jobs, 1);
                 int64_t reader = writer < 0 ? writer : cell_cap_clone(writer, SYS_RIGHT_READ);
                 build_bytes = reader < 0 ? NULL : cell_mem_map(reader, NULL);
                 if (!build_bytes)
@@ -4397,6 +4398,49 @@ static int64_t built_store(
     return r;
 }
 
+static int64_t store_build(
+    int64_t mine, const struct build_request* q, const uint8_t key[COMPILED_KEY]) {
+    int64_t             r;
+    struct build_result built = { 0 };
+    uint8_t             digest[32];
+    r = build_await(mine, q->deadline, &built, sizeof built);
+    if (r >= (int64_t)sizeof r && r <= (int64_t)sizeof build_failure) {
+        memcpy(&build_failure, &built, (size_t)r);
+        diagnostic_size = (uint32_t)r - sizeof r;
+        r = build_failure.status < 0 ? build_failure.status : INIT_E_BUILD;
+    } else if (r >= 0 && r != sizeof built) {
+        r = INIT_E_BUILD;
+    }
+    uint32_t n = r < 0 ? 0 : metadata_size(&built.meta);
+    if (r >= 0)
+        r = n ? 0 : INIT_E_BUILD;
+    if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
+        r = INIT_E_TOOBIG; /* more than a build's result carries */
+    if (r == 0 && memcmp(&q->identity, &built.identity, sizeof q->identity))
+        r = INIT_E_BUILD;
+    for (uint32_t i = 0; r == 0 && i < built.meta.count; i++)
+        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
+            r = INIT_E_BUILD;
+    /* The executable is the cache's binary under its own hash, and the row
+     * is what names it for P and T. */
+    if (r == 0)
+        r = built_store(mine, q, &built.meta, digest);
+    if (r < 0)
+        return r;
+    static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];
+    memcpy(row + BUILD_TAG_SIZE, &built.meta, sizeof built.meta);
+    memcpy(row + BUILD_TAG_SIZE + sizeof built.meta, built.edges, n - sizeof built.meta);
+    binding_tag(key, row + BUILD_TAG_SIZE, n, row);
+    /* Until its row is there nothing names the binary but this: a write at
+     * the cap collects. */
+    const uint8_t* asked = held;
+    held = digest;
+    r = cache_write(key, COMPILED_KEY, row, BUILD_TAG_SIZE + n);
+    held = asked;
+    garbage |= r >= 0;
+    return r;
+}
+
 static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
     struct build_request q = { 0 };
     if (staging)
@@ -4414,44 +4458,8 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
         drop(reply_end);
         return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
     }
-    struct build_result built = { 0 };
-    uint8_t             digest[32];
-    r = build_await(mine, q.deadline, &built, sizeof built);
-    if (r >= (int64_t)sizeof r && r <= (int64_t)sizeof build_failure) {
-        memcpy(&build_failure, &built, (size_t)r);
-        diagnostic_size = (uint32_t)r - sizeof r;
-        r = build_failure.status < 0 ? build_failure.status : INIT_E_BUILD;
-    } else if (r >= 0 && r != sizeof built) {
-        r = INIT_E_BUILD;
-    }
-    uint32_t n = r < 0 ? 0 : metadata_size(&built.meta);
-    if (r >= 0)
-        r = n ? 0 : INIT_E_BUILD;
-    if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
-        r = INIT_E_TOOBIG; /* more than a build's result carries */
-    if (r == 0 && memcmp(&q.identity, &built.identity, sizeof q.identity))
-        r = INIT_E_BUILD;
-    for (uint32_t i = 0; r == 0 && i < built.meta.count; i++)
-        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
-            r = INIT_E_BUILD;
-    /* The executable is the cache's binary under its own hash, and the row
-     * is what names it for P and T. */
-    if (r == 0)
-        r = built_store(mine, &q, &built.meta, digest);
+    r = store_build(mine, &q, key);
     drop(mine);
-    if (r < 0)
-        return r;
-    static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];
-    memcpy(row + BUILD_TAG_SIZE, &built.meta, sizeof built.meta);
-    memcpy(row + BUILD_TAG_SIZE + sizeof built.meta, built.edges, n - sizeof built.meta);
-    binding_tag(key, row + BUILD_TAG_SIZE, n, row);
-    /* Until its row is there nothing names the binary but this: a write at
-     * the cap collects. */
-    const uint8_t* asked = held;
-    held = digest;
-    r = cache_write(key, COMPILED_KEY, row, BUILD_TAG_SIZE + n);
-    held = asked;
-    garbage |= r >= 0;
     return r;
 }
 
@@ -4485,9 +4493,6 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
         garbage |= removed >= 0; /* compaction can reclaim the rejected row */
         return removed < 0 ? removed : o;
     }
-    if (o >= 0 && memcmp(m->supervisor, no_supervisor, 32)
-        && memcmp(m->supervisor, supervisor_digest, 32))
-        return SYS_E_UNSUPPORTED;
     return o;
 }
 
@@ -4497,10 +4502,14 @@ static int64_t resolve_code(const uint8_t hash[32], struct build_result* result)
     uint8_t key[COMPILED_KEY];
     compiled_key(key, hash, active_toolchain);
     int64_t o = compiled_object(key, result);
-    if (o != INIT_E_NOBINARY)
-        return o;
-    int64_t r = build_on_miss(key);
-    return r < 0 ? r : compiled_object(key, result);
+    if (o == INIT_E_NOBINARY) {
+        int64_t r = build_on_miss(key);
+        o = r < 0 ? r : compiled_object(key, result);
+    }
+    if (o >= 0 && memcmp(result->meta.supervisor, no_supervisor, 32)
+        && memcmp(result->meta.supervisor, supervisor_digest, 32))
+        return SYS_E_UNSUPPORTED;
+    return o;
 }
 
 /* The binaries that the compiled rows of this toolchain name, marked: a
@@ -6276,7 +6285,59 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     return 1;
 }
 
+/* Source has selected a program in a named snapshot. A hit returns a
+ * read-only copy. On a miss keep this cache key held through admission and
+ * acknowledge only after the authenticated row is committed. */
+static int export_request(const struct sys_event* e) {
+    if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
+        return 0;
+    if (e->size != 32 || e->ncaps != 1)
+        fail("invalid private cache lookup");
+    struct build_request q = { 0 };
+    memcpy(q.identity.program, e->payload, 32);
+    memcpy(q.identity.toolchain, active_toolchain, 32);
+    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    int64_t reply = (int64_t)e->caps[0];
+    cell_event_done();
+    cell_msg_recv(build_jobs, 1);
+    int64_t             r, cap = 0;
+    struct build_result built;
+    uint8_t             key[COMPILED_KEY];
+    held = q.identity.program;
+    compiled_key(key, held, active_toolchain);
+    int64_t o = compiled_object(key, &built);
+    if (o == INIT_E_NOBINARY) {
+        cell_msg_recv(reply, 1);
+        int64_t miss = INIT_E_NOBINARY;
+        r = cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
+        if (!r)
+            r = store_build(reply, &q, key);
+    } else if (o >= 0) {
+        cap = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        r = cap < 0 ? cap : (int64_t)built.meta.size;
+    } else {
+        r = o;
+    }
+    held = NULL;
+    int64_t sent = cell_msg_send(reply, &r, sizeof r, cap > 0 ? &cap : NULL, cap > 0, 0);
+    if (sent < 0 && cap > 0)
+        drop(cap);
+    if (sent < 0 && sent != SYS_E_CLOSED)
+        fail("cache export status");
+    drop(reply);
+    return 1;
+}
+
 static void lifecycle(const struct sys_event* e) {
+    if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
+        if (e->size != 32 || e->ncaps != 1)
+            fail("invalid competing cache lookup");
+        int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
+        (void)cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
+        drop(reply);
+        cell_msg_recv(build_jobs, 1);
+        return;
+    }
     if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
         struct sys_boot_message m;
         boot_message(e, &m);
@@ -6475,7 +6536,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
                 request(e, 0, REQUEST_OUTER); /* release the request before a start waits for the
                                                  filesystem */
-            } else if (!target_request(e, 0, 1)) {
+            } else if (!export_request(e) && !target_request(e, 0, 1)) {
                 lifecycle(e);
                 cell_event_done();
             }
