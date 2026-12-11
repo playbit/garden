@@ -18,9 +18,13 @@ the permanent documents.
 
 ## 1) Where Garden stands
 
-- A program is a 32-byte hash that any instance can fetch and build, and
-  a blob is fetched by its hash. Starting a program elsewhere needs no
-  code to be sent.
+- A `prog` value is a program's code hash, 32 bytes, and an instance
+  builds it only from source it already holds (apps/source.c). Source is
+  shared by another hash, the source hash, which an instance fetches from
+  a publisher that is online, directly or through the AP
+  ([source.md](source.md#sharing-source-by-hash)). A blob is fetched by
+  its hash. So a start elsewhere sends no code, and it needs the source
+  hash beside the code hash (step 5).
 - `CELL_SPAWN` starts a root on an Instance capability with a share of
   memory, `ram_share`. `SYS_CELL_CHECK` asks whether a start would be
   admitted without making it (cell/sys.h, `struct sys_cell_spawn`).
@@ -114,11 +118,21 @@ ethernet cable moved to a different switch port".
 - Inside the lease the link resumes each direction by sequence number, so
   every message arrives once and in order, and the pause reads as a slow
   peer.
-- At expiry the far instance ends a hypercell that was started over the
-  link, and only after that does the near side close its ends: the far
-  side at T, the near side at T plus a margin, both as durations. A
-  spawner that hears CLOSED and starts a replacement then never runs
-  beside the old cell.
+- **The lease is the far cell's leave to run, renewed by an exchange.** A
+  hypercell started over the link runs only while its instance holds a
+  term from the spawner's. The far link cell asks and the near one
+  answers. An answered ask extends the term to T after the far side sent
+  it, by the far side's clock. The near side closes its ends no sooner
+  than T plus a margin after the last answer it sent, by its own clock.
+- An ask is sent before its answer, so the far term ends first whichever
+  side noticed the loss and when, and when only one direction is cut.
+  Neither side reads the other's clock. The margin covers the two clocks'
+  difference in rate over T and the time the far instance takes to end
+  the cell.
+- When its term ends, the far instance ends the hypercell. A path that
+  returns after that finds the cell ended, and the near side closes at
+  once. A spawner that hears CLOSED and starts a replacement then never
+  runs beside the old cell.
 - A cell lost this way ends with a status of its own, "lost".
 - A close is final. A later connection is a new link and reopens nothing.
 - **Guess:** QUIC connection migration would carry a link across a
@@ -202,13 +216,18 @@ building and `tests/hello` running.
    thread in Home on a laptop is answered by the model on pbmini2, with
    tokens per second beside the local figure.
 5. **A start on another instance.** An Instance capability for a far
-   instance, whose init makes the root start. The boot Channel is linked,
-   dropping the `cell` handle ends the cell, and so does the lease (2.4).
-   G gets its spelling for the place and the compiler its rule for types
-   that may cross machines. Acceptance: `spawn prog` starts an unnamed
-   worker on the other Mac by its hash. It ends when its handle drops,
-   and when the link is cut for longer than the grace period it ends
-   before its spawner hears CLOSED.
+   instance, whose init makes the root start. The start names the program
+   by its code hash and brings its source hash, which the spawner's
+   instance looks up among the source it holds, as a build by code hash
+   does. The far instance fetches that source when it lacks it, builds
+   it, and refuses the start unless the build has the code hash asked
+   for. The boot Channel is linked, dropping the `cell` handle ends the
+   cell, and so does the lease (2.4). G gets its spelling for the place
+   and the compiler its rule for types that may cross machines.
+   Acceptance: `spawn prog` starts an unnamed worker on the other Mac,
+   which did not hold the program. It ends when its handle drops. When
+   the link is cut for longer than the grace period, in both directions
+   or in one, it ends before its spawner hears CLOSED.
 6. **Choosing a machine.** The directory of an account's instances at the
    AP, the placer and its policy function (2.2). Acceptance: a start
    that asks for "a GPU and 8 GiB" runs on the machine that has them,
@@ -229,7 +248,9 @@ have nothing in flight.
 
 - G's spelling for the place a `spawn prog` names.
 - How two instances of one account agree a key the relay does not have.
-- The length of the grace lease, and who sets it.
+- The length of the grace lease and of its margin, and who sets them.
+- A far machine that sleeps. The term's clock must count the sleep, and
+  the cell must not run after a wake before the term is checked.
 - Whether a cell started elsewhere reads its spawner's committed table
   (`in shared`), which is a pinned revision and could be fetched by hash.
 - What a far instance grants a cell started on it, a GPU or the network
