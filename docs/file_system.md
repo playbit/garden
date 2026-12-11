@@ -684,6 +684,10 @@ to the AP's account epoch. A change of account retires that epoch and the
 next PUT returns `Unavailable`. A successful reply carries
 the new **range ID** in `info.blob`. The publisher gives that ID to readers
 through the same trusted channel it uses to distribute other content IDs. The operator command is `garden blob export-range V1_ID`. The filesystem keeps the verified descriptor after the final upload succeeds.
+Mode zero returns one final reply. Source uses mode one to receive a `Busy`
+progress reply with the latest retained object ordinal in `info.file` as PUTs finish.
+A full progress channel may coalesce updates.
+Each receipt renews the CLI inactivity budget and the final reply carries the ID.
 
 `SHARE_RANGE` (42) takes that 32-byte ID in `data`, a nonnegative byte
 offset and a count from zero through 2 MiB. The reply carries the descriptor,

@@ -62,6 +62,8 @@ enum {
 };
 /* INSTALL_RANGE mode: require all verified objects to be available locally. */
 #define FS_CACHED_ONLY 1
+/* EXPORT_RANGE mode: BUSY with a one-based retained object ordinal precedes the final reply. */
+#define FS_EXPORT_PROGRESS 1
 /* std.fs.WINDOW: the most bytes one MAP of a range copies. */
 #define FS_WINDOW (UINT32_C(2) << 20)
 /* std.fs.Status */

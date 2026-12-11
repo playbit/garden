@@ -10,7 +10,7 @@ fn count size int -> int = if size == 0 then 0 else 1 + (size - 1) / CHUNK
 
 -- Publish ordered chunks, then the manifest, then the descriptor. Every
 -- step uses the same v1 PUT, whose raw body is readable by its SHA-256.
-fn publish pin ref blobs.Pin, provider ref shared.Provider -> std.fs.Reply = {
+fn publish pin ref blobs.Pin, provider ref shared.Provider, retained (fn int) -> std.fs.Reply = {
   use std.fs
   let size = load int pin.descriptor 8
   let chunks = count size
@@ -43,6 +43,7 @@ fn publish pin ref blobs.Pin, provider ref shared.Provider -> std.fs.Reply = {
       blobs.Ok
     }
     if sent != blobs.Ok then return fs.Reply { status = status sent }
+    retained (i + 1)
     if i < chunks then for b in digest { push manifest b }
     if i == chunks then store desc 32 digest
   }

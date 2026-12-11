@@ -201,6 +201,9 @@ def exercise(tmp, host, author, friend, live):
         refused = pong.garden("src", friend, "add", root, check=False)
         assert refused.returncode and (tmp / "cut-served").read_text() == record.name, refused
         traffic(parts[1], parts[2], cut=True)
+        run()
+        resource.state(friend, root, "on-demand")
+        traffic()
         halt(friend)
         boot(friend)
         profile(friend, "bob")

@@ -1328,6 +1328,8 @@ static int shared_source(const struct source_request* q) {
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
         if (result == SHARE_OK && on_demand) {
+            if (!memcmp(peer.root, root, 32))
+                fetch_failed = 0;
             out_put(g->out, "ready locally\n");
             return 0; /* A local run leaves the active publication serving. */
         }
@@ -1738,6 +1740,10 @@ void cell_main(const struct sys_boot_info* boot) {
     peer.g = &graph;
     peer.send = send_peer;
     store_open();
+    struct kv_stat at_open;
+    kv_stat(graph.s, &at_open);
+    if (share_restore_runs(&graph, &closure) || store_settle(&at_open))
+        fail("restoring retained source runs");
     graph.hold_assets = hold_assets;
     graph.transfer_assets = transfer_assets;
     graph.verify_local_assets = verify_local_assets;

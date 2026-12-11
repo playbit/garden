@@ -248,6 +248,57 @@ int share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag) {
     return f > 0 && (f & flag);
 }
 
+/* An older collector knows only p pins. On reopening, forget run pins
+ * whose cached closure it collected, or whose slot it used for a p pin. */
+int share_restore_runs(struct graph* g, struct share_inventory* inv) {
+    if (!graph_begin(g))
+        return graph_end(g, 2);
+    struct kv_cursor c;
+    uint8_t          prefix = RUN_PIN;
+    int64_t          r = kv_seek(g->s, g->r1, &c, &prefix, 1);
+    if (r || !c.key_len || *c.key != RUN_PIN)
+        return graph_end(g, r == 0 || r == KV_E_NOTFOUND ? 0 : 2);
+    prefix = PIN;
+    r = kv_seek(g->s, g->r1, &c, &prefix, 1);
+    uint32_t count = 0;
+    while (!r && c.key_len && *c.key == PIN) {
+        if (++count > SHARE_PINS_MAX || c.key_len != 33 || !valid_pin_flags(c.value, c.value_len))
+            return graph_end(g, 2);
+        r = kv_next(g->s, &c);
+    }
+    uint8_t  stale[SHARE_PINS_MAX][33];
+    uint32_t dropped = 0;
+    while (!r && c.key_len && *c.key == RUN_PIN) {
+        if (c.key_len != 33)
+            return graph_end(g, 2);
+        int flags = pin_flags(g, g->r1, c.key + 1);
+        if (flags < 0)
+            return graph_end(g, 2);
+        if (flags == SHARE_ON_DEMAND) {
+            char name[DEF_STR_MAX];
+            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name))
+                count++;
+            else {
+                if ((count < SHARE_PINS_MAX && !((struct walk*)g->passes)->missing)
+                    || dropped == SHARE_PINS_MAX)
+                    return graph_end(g, 2);
+                memcpy(stale[dropped++], c.key, 33);
+            }
+        }
+        r = kv_next(g->s, &c);
+    }
+    if (graph_end(g, r == 0 || r == KV_E_NOTFOUND ? 0 : 2))
+        return 2;
+    if (!dropped)
+        return 0;
+    if (kv_begin_write(g->s, 1) < 0)
+        return 2;
+    int ok = 1;
+    for (uint32_t i = 0; ok && i < dropped; i++)
+        ok = kv_del(g->s, KV_WRITER, stale[i], 33) == 0;
+    return finish(g, ok) ? 0 : 2;
+}
+
 int share_list_installed(struct graph* g, struct share_inventory* inv) {
     if (!graph_begin(g))
         return graph_end(g, 2);
@@ -357,12 +408,16 @@ static enum share_result pin(
     if (kv_begin_write(g->s, 1) < 0)
         return SHARE_ERROR;
     uint8_t flags = (uint8_t)((f | flag) & (SHARE_INSTALLED | SHARE_PUBLISHED));
-    if (flag == SHARE_ON_DEMAND) {
+    if (flag == SHARE_ON_DEMAND && !(f & SHARE_INSTALLED)) {
         key[0] = RUN_PIN;
         flags = 1; /* run pin format version */
     }
     int ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
           && (flag == SHARE_PUBLISHED || clear_pending(g, root));
+    if (ok && flag == SHARE_INSTALLED && (f & SHARE_ON_DEMAND)) {
+        key[0] = RUN_PIN;
+        ok = kv_del(g->s, KV_WRITER, key, sizeof key) == 0;
+    }
     return finish(g, ok) ? SHARE_OK : SHARE_ERROR;
 }
 

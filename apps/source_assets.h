@@ -130,9 +130,7 @@ static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until)
                 for (uint32_t j = 0; j < e->ncaps; j++)
                     cell_cap_drop((int64_t)e->caps[j]);
             cell_event_remove(i);
-            if (valid)
-                cell_msg_recv(asset_session, 1); /* observe CLOSED even while Source is idle */
-            else
+            if (!valid)
                 retire_asset_session();
             return valid;
         }
@@ -161,7 +159,33 @@ static int fs_exchange(
          || q->op == FSHARE_FETCH || q->op == FSHARE_RANGE)
         && install_deadline)
         until = install_deadline;
-    return fs_receive(result, memory, until);
+    int64_t retained = 0;
+    while (fs_receive(result, memory, until)) {
+        if (q->op != FSHARE_EXPORT_RANGE || q->mode != FS_EXPORT_PROGRESS
+            || result->status != FS_BUSY || !result->id)
+        {
+            cell_msg_recv(asset_session, 1); /* observe CLOSED even while Source is idle */
+            return 1;
+        }
+        if (result->id <= retained) {
+            retire_asset_session();
+            return 0;
+        }
+        retained = result->id;
+        /* A retained PUT advances both inactivity budgets. Empty OUT keeps
+         * the CLI response stream alive without changing the printed ID. */
+        record_open(AGENT_SOURCE_OUT, 0);
+        answer_send(SOURCE_PART, 0);
+        int64_t session = asset_session;
+        wait_taken();
+        if (asset_session != session)
+            return 0;
+        /* Pull the next reply only after TAKEN, so it stays on the channel
+         * while the gateway reads the shared answer object. */
+        cell_msg_recv(asset_session, 1);
+        until = install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    }
+    return 0;
 }
 
 /* A snapshot supersedes provisional install holds only after the source
@@ -245,7 +269,7 @@ static int export_range(const char* where) {
     }
     install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     struct fs_result r;
-    int              status = asset_request(FSHARE_EXPORT_RANGE, id, 0, &r);
+    int              status = asset_request(FSHARE_EXPORT_RANGE, id, FS_EXPORT_PROGRESS, &r);
     install_deadline = 0;
     if (status != FS_OK) {
         out_printf(graph.err, "source: filesystem range export failed (%d)\n", status);
@@ -398,7 +422,8 @@ static int export_asset(const uint8_t id[32]) {
         int64_t        n = kv_get(graph.s, graph.r1, key, sizeof key, &whole);
         if (n != KV_E_NOTFOUND) {
             struct fs_result r;
-            return n == 32 && asset_request(FSHARE_EXPORT_RANGE, whole, 0, &r) == FS_OK
+            return n == 32
+                && asset_request(FSHARE_EXPORT_RANGE, whole, FS_EXPORT_PROGRESS, &r) == FS_OK
                 && !memcmp(r.blob, id, 32);
         }
     }
@@ -435,7 +460,7 @@ static int transfer_assets(const struct share_assets* assets, enum share_pin pur
     for (uint32_t i = 0; ok && i < assets->count; i++) {
         const uint8_t* id = assets->entries[i].id;
         uint64_t       installed_length;
-        if ((purpose != SHARE_INSTALLED || graph.ck->defs[graph.ck->root].supervisor)
+        if ((purpose == SHARE_ON_DEMAND || graph.ck->defs[graph.ck->root].supervisor)
             && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;
         ok = build_now() < install_deadline

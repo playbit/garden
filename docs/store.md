@@ -2121,7 +2121,9 @@ the previous attempt that it no longer needs. A successful local binding and
 program check permits the pin transaction to clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
 format. Older systems ignore `q` and `E` and can collect objects retained
-only by a newer system’s on-demand run. An on-demand pin requires verified v2 descriptors and complete v1 blobs. An installed pin also requires every v2 chunk. At most 16 distinct roots are pinned. Removing
+only by a newer system’s on-demand run. On reopening, Source removes run-only
+pins whose closure was collected or whose slot an older system filled with
+an installed or published pin. Run can fetch those revisions again. An on-demand pin requires verified v2 descriptors and complete v1 blobs. An installed pin also requires every v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory. Collection walks
 all pins, protects every hash of the pending inventory, and deletes other
 cached objects in one local transaction. Its temporary `M` + hash marks

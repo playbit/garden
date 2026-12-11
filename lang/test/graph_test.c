@@ -2684,6 +2684,44 @@ static void pong_case(void) {
         graph_begin(&gb) && kvt_root_hash(&gb.t, gb.r0, after) == 0 && !memcmp(authored, after, 32),
         "fetch, build, and collection preserve the entire authored tree");
     graph_end(&gb, 0);
+    /* An old collector left run pins alone while sweeping objects. It
+     * could also allocate every legacy slot without seeing a run pin. */
+    uint8_t run_key[33] = { 'q' }, legacy_key[33] = { 'p' }, version = 1;
+    memcpy(run_key + 1, main[0], 32);
+    need(
+        kv_begin_write(gb.s, 1) >= 0
+            && kv_put(gb.s, KV_WRITER, run_key, sizeof run_key, &version, 1) == 0
+            && kv_commit(gb.s, KV_WRITER) >= 0,
+        "old collection left a run pin without its closure");
+    expect(share_restore_runs(&gb, &closure), 0, "reconcile the missing closure");
+    need(
+        graph_begin(&gb) && !share_pinned(&gb, main[0], SHARE_ON_DEMAND),
+        "a run can fetch the collected closure again");
+    graph_end(&gb, 0);
+
+    /* main[1] is the existing installed pin. Move it to a run-only pin,
+     * then populate the 16 slots an older system allowed independently. */
+    memcpy(run_key + 1, main[1], 32);
+    memcpy(legacy_key + 1, main[1], 32);
+    need(
+        kv_begin_write(gb.s, 1) >= 0 && kv_del(gb.s, KV_WRITER, legacy_key, sizeof legacy_key) == 0
+            && kv_put(gb.s, KV_WRITER, run_key, sizeof run_key, &version, 1) == 0,
+        "retain the available closure for on-demand use");
+    for (unsigned i = 0; i < SHARE_PINS_MAX; i++) {
+        memset(legacy_key + 1, (int)i, 32);
+        need(
+            kv_put(gb.s, KV_WRITER, legacy_key, sizeof legacy_key, &version, 1) == 0,
+            "old system fills a slot");
+    }
+    need(
+        kv_commit(gb.s, KV_WRITER) >= 0 && !share_restore_runs(&gb, &closure),
+        "reconcile with the full legacy table");
+    struct share_roots restored;
+    need(
+        graph_begin(&gb) && share_roots(&gb, &restored) && restored.count == SHARE_PINS_MAX
+            && !share_pinned(&gb, main[1], SHARE_ON_DEMAND),
+        "all legacy pins keep their slots");
+    graph_end(&gb, 0);
     uint8_t pin_key[33] = { 'p' };
     memcpy(pin_key + 1, main[1], 32);
     const uint8_t invalid_flags[] = { 0, 4, 5 };
