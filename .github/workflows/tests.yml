@@ -22,9 +22,11 @@ permissions:
 
 jobs:
   tests:
-    # Run fork contributions on a fresh VM. The Playbit Macs also serve private repositories.
+    # The Playbit Macs also serve private repositories. Keep pull requests and
+    # manually selected refs other than main off them.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: >-
-      ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-latest'
+      ${{ github.event_name == 'pull_request' && 'macos-latest'
           || github.event_name == 'workflow_dispatch' && inputs.pool == 'secondary' && 'playbit-mac-secondary'
           || 'playbit-mac' }}
     timeout-minutes: 30
