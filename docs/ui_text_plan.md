@@ -21,7 +21,7 @@ The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
 section 3.9 describes selecting shown text in the compositor. The remaining
-steps cover outline textures and a chain of font faces. The steps are named
+step adds a chain of font faces. The steps are named
 T1 to T10 to distinguish them from the steps that built the scene.
 
 Three things the egui study asked for came with kit fields and are not
