@@ -715,6 +715,7 @@ fn list k int, b Box, n int, rowh int, body (fn int) = {
 -- their height, the rows described, the row it is to have in view, one
 -- more than its number, 0 for none, and its padding above the rows.
 type Rows = rec
+  shift int,
   el int,
   rowh int,
   rows int,
@@ -751,6 +752,9 @@ global wantrow int = -1
 global rowkey u64 = 0
 global rowwish int = 0
 
+-- Offset adjustment for the next list when rows above its view change height.
+global rowshift int = 0
+
 -- The next list described is scrolled, as little as shows it, to have
 -- row i in view: a row picked by a key or from elsewhere, which may be
 -- far from the rows the list last described.
@@ -761,6 +765,8 @@ fn rowto i int = { wantrow = i }
 -- scrolled to and how tall it last was, the window's height before it
 -- was ever laid out.
 fn rows k int, b Box, asked int, rowh int -> int, int = {
+  let shift = rowshift
+  rowshift = 0
   if rowh < 1 then panic "ui: FAILED: a list's rows are at least a unit high\n"
   var bb = b
   bb.row = false
@@ -780,6 +786,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
     off = int (-sent[g].n.scrolly)
     view = int sent[g].n.h
   }
+  off = max 0 (off + shift)
   if wantrow >= 0 then {
     rowkey = els[current].key
     rowwish = wantrow
@@ -793,7 +800,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   off = clamp off 0 (max 0 (n * rowh + 2 * pad - view))
   let first, last = rowsof off view rowh pad n
   if nlists == LISTS then panic "ui: FAILED: more than 64 lists in a description\n"
-  lists[nlists] = Rows { el = current, rowh = rowh, rows = n, first = first, last = last, wish = wish, pad = pad }
+  lists[nlists] = Rows { shift = shift, el = current, rowh = rowh, rows = n, first = first, last = last, wish = wish, pad = pad }
   nlists = nlists + 1
   if first > 0 then rect { w = FILL, h = first * rowh }
   first, last
@@ -1148,6 +1155,7 @@ fn recall k int, version u64, b Box -> bool = {
   for l in 0..e.rowsn {
     var r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
     r.el = count + r.el
+    r.shift = 0
     r.wish = 0
     lists[nlists] = r
     nlists = nlists + 1
@@ -2428,6 +2436,7 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
   let l = if els[i].b.scroll then listof i else -1
+  if l >= 0 && lists[l].shift != 0 then n.scrolly = clampf (sent[int g].n.scrolly - f32 lists[l].shift) (f32 (min 0 (hh - extent i))) 0
   if l >= 0 && lists[l].wish > 0 then n.scrolly = clampf (-f32 (toshow (lists[l].wish - 1) lists[l].rowh lists[l].pad (int (-n.scrolly)) hh)) (f32 (min 0 (hh - extent i))) 0
   let first = !sent[int g].shown
   if !els[i].b.scroll && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0 then motion i (ref n)
@@ -2761,6 +2770,8 @@ fn present w ref Window = {
 }
 
 fn describe body (fn) = {
+  edit.frameid = edit.frameid + 1
+  edit.framebudget = edit.SLICE
   var t0 = cpuTicks ()
   var t1 = t0
   unkept = redraw
@@ -2785,7 +2796,7 @@ fn describe body (fn) = {
       }
       if !redo then break
     }
-    changed = waiting || redo || inputn > 0
+    changed = waiting || redo || inputn > 0 || edit.morelayout
     relist = false
     t1 = cpuTicks ()
     layout ()
@@ -2943,6 +2954,7 @@ fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 -- A new description: the root, the window's size, open; what it reads
 -- of the inputs that wait (readinputs).
 fn begin = {
+  edit.morelayout = false
   latin.begin ()
   describing = describing + 1
   drawat = -1

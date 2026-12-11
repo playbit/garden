@@ -521,6 +521,12 @@ view are not run (3.11). [Measured](measurements/ui-fields.md): 23 to
 40 µs of editing in 64 KiB of short paragraphs, and 18 to 19 ms where
 the 64 KiB are one paragraph.
 
+After a large multiline field is set or resized, the kit measures the
+paragraphs in view and the list's overscan first. It estimates the
+remaining height and refines it over subsequent descriptions, adjusting
+the scroll when rows above the view change height. [First-view timings
+and limits](measurements/ui-text-slices.md)
+
 **Collaborative editing** is not in version 1. With the text in the
 program there is no second copy to keep in step: an edit from
 elsewhere is the program writing its own bytes between two
@@ -628,9 +634,8 @@ gallery is the one caller of each.
 
 ## 5) Left out, by name
 
-[The text plan](ui_text_plan.md) has steps for five of these: a key's own
-text, composed text, selecting shown text, text on device pixels and a
-large field laid out in slices.
+[The text plan](ui_text_plan.md) covers a key's own text, composed
+text, selecting shown text and text on device pixels.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
@@ -643,10 +648,6 @@ large field laid out in slices.
   the glyphs' places within the line left as they are. The kit puts
   them on whole units today, which is that at a whole scale and at
   rest only.
-- **A large field laid out in slices.** A field's rows are laid out
-  whole when its text is set. Rasmus's proposal is the paragraphs in
-  view at once, an estimate for the rest, and the rest from a queue a
-  few a frame or by a worker, a scrollbar settling as they come.
 - **Undo among several people, and changes of focus as undo steps.** A
   person's undo should take out that person's own edit and leave what
   another typed since. The steps are edits and say whose field they
@@ -723,7 +724,7 @@ Decided by Rasmus on 2026-12-09:
 Open:
 
 1. **Where a field ends and a canvas begins** (3.10): the size a field
-   holds and lays out whole. Built to 64 KiB and 4,096 rows, where one
+   holds. Built to 64 KiB and 4,096 rows, where one
    paragraph of 64 KiB costs a key more than a frame.
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
