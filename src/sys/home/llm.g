@@ -826,6 +826,9 @@ fn readhead p ref Stream, a str, left int, right int, tagged bool -> Head = {
 
 fn declkind word str -> bool = data.same word "fn" || data.same word "type" || data.same word "const" || data.same word "global" || data.same word "persist"
 
+-- The whitespace lang/lex.c skips without inserting a semicolon.
+fn linespace c byte -> bool = c == 32 || c == 9 || c == 13
+
 -- Tokens which may end a physical line inside a declaration prefix without
 -- inserting a semicolon (lang/lex.c ends_line and lang/parse.c). A root
 -- qualifier is part of the following name and cannot be detached from it.
@@ -835,7 +838,7 @@ fn continues line str -> bool = {
   while i < line.len {
     if real.starts line[i..line.len] "--" then break
     if line[i] == 61 || line[i] == 58 || line[i] == 34 then return false
-    if line[i] != 32 && line[i] != 9 then end = i + 1
+    if !linespace line[i] then end = i + 1
     i = i + 1
   }
   if end == 0 then return false
@@ -857,7 +860,7 @@ fn declaration line str, tagged bool -> bool = {
   loop {
     while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
     let word = line[start..i]
-    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+    while i < line.len && linespace line[i] { i = i + 1 }
     if start == 0 && (data.same word "raw" || data.same word "scrub") then {
       if i == line.len then return tagged && data.same word "raw"
       start = i
@@ -873,7 +876,7 @@ fn declaration line str, tagged bool -> bool = {
     } else {
       while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
     }
-    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+    while i < line.len && linespace line[i] { i = i + 1 }
     if data.same word "global" || data.same word "persist" then return storagetype line[i..line.len]
     while i < line.len {
       if line[i] == 61 then return i + 1 == line.len || line[i + 1] != 61 && line[i + 1] != 62
@@ -882,6 +885,21 @@ fn declaration line str, tagged bool -> bool = {
     }
     return false
   }
+}
+
+-- A namespace component is a lower name token (lang/parse.c parse_qualifier).
+-- The lexer also reads the quoted spelling of the old name `use` as a name.
+fn typequalifier word str -> bool = {
+  if data.same word "`use`" then return true
+  if word[0] < 97 || word[0] > 122 then return false
+  let keywords = "fn type rec enum global persist const let var ref copy if then else for in loop while break continue return from match assert panic try go await spawn select default raw asm at align section true false use"
+  var i = 0
+  while i < keywords.len {
+    let end = real.wordend keywords i
+    if data.same word keywords[i..end] then return false
+    i = end + 1
+  }
+  true
 }
 
 -- The start of the storage type disambiguates an unlabelled G declaration
@@ -894,15 +912,19 @@ fn storagetype tail str -> bool = {
   var leaf = end
   loop {
     leaf = end
-    while end < tail.len && tail[end] != 46 && source.inword tail end { end = end + 1 }
-    if end == leaf then return false
-    afterword = end
-    while afterword < tail.len && (tail[afterword] == 32 || tail[afterword] == 9) {
-      afterword = afterword + 1
+    if real.starts tail[end..tail.len] "`use`" then end = end + 5 else {
+      if end == tail.len || !source.letter tail[end] || tail[end] == 95 then return false
+      end = end + 1
+      while end < tail.len && (source.letter tail[end] || source.digitish tail[end]) {
+        end = end + 1
+      }
     }
+    afterword = end
+    while afterword < tail.len && linespace tail[afterword] { afterword = afterword + 1 }
     if afterword == tail.len || tail[afterword] != 46 then break
+    if !typequalifier tail[leaf..end] then return false
     end = afterword + 1
-    while end < tail.len && (tail[end] == 32 || tail[end] == 9) { end = end + 1 }
+    while end < tail.len && linespace tail[end] { end = end + 1 }
   }
   let rest = tail[afterword..tail.len]
   if rest.len > 0 && rest[0] == 58 then return false

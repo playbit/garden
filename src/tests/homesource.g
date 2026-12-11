@@ -113,6 +113,12 @@ fn explanationfences = {
   let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
   let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
   assert diagnosticbytes == 0 && !diagnostic.code
+  var prose = llm.Stream { start = -1, comments = -1 }
+  let dotnet = "```\nglobal variables in .NET\nfn main = false\n```"
+  for n in 1..dotnet.len + 1 {
+    let _, count = llm.nextdefinition (ref prose) dotnet[0..n] (n == dotnet.len) (n == dotnet.len)
+    assert count == 0 && !prose.code
+  }
   assert !llm.declaration "global variable not initialized" false
   assert llm.declaration "global count int -- Requests handled" false
   assert llm.declaration "global place @Point" false
@@ -166,6 +172,7 @@ fn continuedheaders = {
   continuedheader "persist state app. -- type namespace\n    State\n"
   continuedheader "persist state app .State\n"
   continuedheader "persist state app\t.\n    State\n"
+  continuedheader "persist state app\r.\rState\n"
   continuedheader "global -- storage\n\n    -- its name\n    selected ref\n    int = ref value\n"
   continuedheader "type Callback = (\nfn\n int -> int)\n"
   continuedheader "fn label -> str = {\n  -- }\n  \"escaped \\\" and delimiters (}] --\"\n}\n"
