@@ -516,7 +516,8 @@ and global graph beyond today's linked instances.
   exercises one such conversion against an independent peer.
 - **Placement and movement.** Each cell runs in one single-threaded Linux
   task. Moving running cells between hosts requires a portable snapshot and
-  a placement lease. [Movement invariants](concurrency.md)
+  a placement lease. [Movement invariants](concurrency.md) ·
+  [Cells on other machines](machines_plan.md)
 
 ## 8) Risks
 

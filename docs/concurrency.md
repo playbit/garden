@@ -200,6 +200,7 @@ local Channels, and none of its rules change ([mailbox.md](mailbox.md)).
 What a link cannot do is let a program conclude about the far program
 what it could about a neighbour. So a Channel promises the lesser thing
 on one machine too, and a program need not know which it has.
+[Plan](machines_plan.md)
 
 ```mermaid
 flowchart LR
