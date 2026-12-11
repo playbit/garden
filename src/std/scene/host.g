@@ -332,9 +332,12 @@ fn live -> int = {
 -- Sends bytes to client k on t, the channel taken from its slot, puts t
 -- back there, and never waits for a cell: a send waits for room in a
 -- queue (docs/lang.md 4, "Limits"), so this is a select's case beside a
--- default, which goes only if it completes at once. False when the queue
--- has no room or the Channel closed. The window of a Home that owns the
--- display is a channel of this cell (own), which Home's coroutine
+-- default, which goes only if it completes at once. False when the
+-- Channel's buffer is full or it closed. A Channel that init makes for a
+-- client buffers all 16 slots of its queue, so there false is a full
+-- queue. One of less depth, which a worker's program may make, loses
+-- what its program is not there to take. The window of a Home that owns
+-- the display is a channel of this cell (own), which Home's coroutine
 -- empties in its turn: there the send waits for it, as a send within a
 -- cell does.
 fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
@@ -347,12 +350,12 @@ fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
   went
 }
 
--- A message to client k, never a wait (offer): a queue with no room, or
--- a closed Channel, loses it with a line. The offer says only that it
--- did not go, so the line says that.
+-- A message to client k, never a wait (offer): a Channel whose buffer is
+-- full, or a closed one, loses it with a line. The offer says only that
+-- it did not go, so the line says that.
 fn tell c ref PeerCaps, k int, bytes arr byte, what str = {
   if let t = c.txs[k] then {
-    if !offer c k t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its queue is full or its Channel closed\n"
+    if !offer c k t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its Channel's buffer is full or it closed\n"
   }
 }
 
