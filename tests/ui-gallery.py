@@ -328,6 +328,7 @@ PAGES = [
     ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
     ("roll", -24, "backdrop scrolled"),
     ("click", "Live", "live"), ("click", "Next", "live next"), ("click", "Smaller", "live small"),
+    ("click", "Text", "text"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -807,6 +808,30 @@ def font_frames(name, text, out):
         x, y = (round(float(n) * 64) for n in origin.groups())
         for gid, dx, dy in re.findall(r"(\d+)@(-?\d+),(-?\d+)", line):
             placed.append(f"gallery glyph {gid} {x + int(dx)} {y + int(dy)}")
+    point(name, "Text", True)
+    text = rest(name, len(FRAME.findall(text)))
+    tree = capture("showcase", (162,))
+    for sample in ("24 italic", "庭に花が咲く。", "정원에", "꽃이", "핍니다", "Inside the greenhouse, con-", "Inside the greenhouse, condensation"):
+        if sample not in tree:
+            sys.exit(f"ui-gallery: Text is missing {sample!r}")
+    if re.search(r"\b0@-?\d+,", tree):
+        sys.exit("ui-gallery: a Text sample contains a missing glyph with the stock fonts installed")
+
+    # The outer page and both columns start at the top. Each wheel moves
+    # only its column, even though the page itself can also scroll.
+    previous = [0.0, 0.0, 0.0]
+    for index, column, label in ((1, "Narrow measure", "narrow"), (2, "Wide measure", "wide")):
+        wheel(name, column, -64)
+        text = rest(name, len(FRAME.findall(text)))
+        tree = capture(label, ())
+        offsets = [float(m[1]) if (m := SCROLL.search(line)) else 0.0
+                   for line in tree.splitlines() if line.endswith(" [scroll]")]
+        if len(offsets) != 3 or offsets[index] >= previous[index] or any(
+                offset != previous[i] for i, offset in enumerate(offsets) if i != index):
+            sys.exit(f"ui-gallery: scrolling {column} moved the wrong groups: {offsets}")
+        previous = offsets
+    if len({digest for _, digest in frames[-3:]}) != 3:
+        sys.exit("ui-gallery: both wheels must change the Text frame")
     point(name, "Fields", True)
     text = rest(name, len(FRAME.findall(text)))
     point(name, "Type here", True)
@@ -816,7 +841,7 @@ def font_frames(name, text, out):
         garden("input", "-n", name, f"{command} 9 9 0 e697a5e69cace8aa9e")
         text = rest(name, len(FRAME.findall(text)))
         capture(label, (20220, 20758, 37860))
-    if frames[1][1] == frames[2][1]:
+    if frames[-2][1] == frames[-1][1]:
         sys.exit("ui-gallery: committing Japanese did not remove its underline")
     garden("load", "-n", name, "-w", "20", "_build/tests/emoji.g.bin")
     transcript = console(name)

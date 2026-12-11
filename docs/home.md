@@ -840,6 +840,14 @@ UTF-8 byte clusters, glyph IDs, offsets and advances in a common 2,048-unit
 em. The Gallery's Line breaks page shows `Garden 🍃 日本語` in all three
 faces.
 
+The Gallery’s **Text** tab has selectable Latin, Japanese, Korean and
+mixed-script samples. Its display specimen sets two sizes and weights of
+Inter on one baseline, beside a true italic outline from the Inter 4.1
+face. Two independently scrolling columns set the same essay at different
+widths. The gallery measures the text at its authored soft hyphens and
+draws a hyphen only where it takes that break. The columns stack in
+narrow windows.
+
 Inter is present at boot. The two Noto faces are ordinary blob constants in
 the shaper and painter. Each cell checks the first verified chunk before using a face. If the font
 is unavailable, the shaper and painter use the missing-character outline
