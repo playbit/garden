@@ -747,6 +747,12 @@ to the port.
   read a public blob of the instance's file system and touch no session
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
+For a streamed edit, `SOURCE_IF_SESSION` on PUT, CHECK or COMMIT requires
+the named session to remain an ordinary draft on the ref in `where` with
+the tree hash in `base`. The source cell compares them while serving that
+request. A mismatch returns `SOURCE_CHANGED` without editing or committing.
+A successful PUT returns the tree hash for the next request.
+
 ## 7) The mirror
 
 - **`garden src export [<where>] <directory>`** writes a commit,

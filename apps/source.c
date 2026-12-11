@@ -1105,12 +1105,19 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
+    if (q->kind == SOURCE_PUT || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT) {
+        flags |= SOURCE_IF_SESSION;
+    }
+    if (q->flags & SOURCE_IF_SESSION) {
+        u |= F_SESSION | F_WHERE;
+    }
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
     int has_session =
         (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base)
+        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION)) != 0)
+               == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -1472,6 +1479,24 @@ static int64_t run(const struct source_request* q) {
         out_put(&sink_err, "source: a text, and no transfer object from the gateway\n");
         return SYS_E_INVALID;
     }
+    /* The source cell serves one request at a time. No session edit can
+     * interleave between this comparison and the operation below. */
+    if (q->flags & SOURCE_IF_SESSION) {
+        struct session s;
+        if (!graph_begin(g))
+            return graph_end(g, 2);
+        int named = graph_session_get(g, q->session, &s);
+        if (named < 0)
+            return graph_end(g, 2);
+        if (!named || strcmp(s.ref, q->where) || memcmp(s.root, q->base, sizeof s.root)
+            || !zero(s.other, sizeof s.other))
+        {
+            out_put(
+                g->err, "The source session no longer matches the expected ref and draft tree.\n");
+            return graph_end(g, SOURCE_CHANGED);
+        }
+        graph_end(g, 0);
+    }
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
@@ -1505,11 +1530,12 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
         case SOURCE_BUILD:     return source_build(g, q);
-        case SOURCE_CHECK:     return graph_check(g, q->where);
-        case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
-        case SOURCE_LOG:       return graph_log(g, q->where);
-        case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
-        case SOURCE_EXPORT:    {
+        case SOURCE_CHECK:
+            return graph_check(g, q->flags & SOURCE_IF_SESSION ? q->session : q->where);
+        case SOURCE_HASH:   return graph_hash(g, q->where, q->name);
+        case SOURCE_LOG:    return graph_log(g, q->where);
+        case SOURCE_DIFF:   return graph_diff(g, q->where, q->other);
+        case SOURCE_EXPORT: {
             uint8_t                base[32];
             enum graph_export_kind kind =
                 q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;

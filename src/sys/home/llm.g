@@ -52,6 +52,7 @@ type Slot = rec
   op opt std.gateway.SourceOp,
   session buffer 64 byte,
   where buffer 64 byte,
+  root arr 32 byte,
   name buffer 128 byte,
   other buffer 128 byte,
   text buffer 256 byte,
@@ -229,8 +230,12 @@ fn finished s int, result int, out str, err str = {
 fn sendop g ref std.gateway.Gateway, s int -> bool = {
   let q = ref slots[s]
   if let k = q.op then {
-    if q.putlen > 0 then return std.gateway.source g k 0 q.session q.where q.name q.other q.answer[q.putat..q.putat + q.putlen]
-    return std.gateway.source g k 0 q.session q.where q.name q.other q.text
+    use std.gateway
+    if k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit then {
+      let text = if q.putlen > 0 then q.answer[q.putat..q.putat + q.putlen] else q.text[0..q.text.len]
+      return gateway.sourceat g k gateway.SOURCE_IF_SESSION q.session (data.refname q.thread) q.name q.other text 0 q.root
+    }
+    return gateway.source g k 0 q.session q.where q.name q.other q.text
   }
   false
 }
@@ -293,6 +298,10 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     }
     let result = receive s t session namespace me
     if data.concluded t then return end s me
+    if result.refused && slots[s].result == std.gateway.SOURCE_CHANGED then {
+      say t data.Agent AGENT "Stopped writing. " slots[s].err
+      return end s me
+    }
     staged = staged || result.staged
     if !result.refused && slots[s].status > 1 then {
       say t data.Agent AGENT "The G model did not finish: " slots[s].why
@@ -413,13 +422,17 @@ fn receive s int, t int, session str, namespace str, me ref Me -> Received = {
         let start = if closed then blockstart else offset
         result.refused = put s session namespace start (blockend - start) me != 0
         if result.refused then break
+        if !rememberroot s then {
+          result.refused = true
+          break
+        }
         result.staged = true
         result.checked = false
         data.rediff t
         if closed then {
           activity t "Checking code"
           nudge me
-          result.refused = op s std.gateway.SourceCheck "" session "" "" "" me != 0
+          result.refused = op s std.gateway.SourceCheck session "" "" "" "" me != 0
           if result.refused then break
           result.checked = true
           blockstart = -1
@@ -518,7 +531,8 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   if op s gateway.SourceHash "" r "" "" "" me != 0 then {
     if op s gateway.SourceMerge "" r "" base[0..base.len] "" me != 0 then return -1
   }
-  if op s gateway.SourceOpen session r "" "" "" me == 0 then return 0
+  if op s gateway.SourceOpen session r "" "" "" me == 0 then return if rememberroot s then 0 else -1
+  let openerr = slots[s].err
   if op s gateway.SourceSessions "" "" "" "" "" me != 0 then return -1
   let all = slots[s].out[0..slots[s].out.len]
   var i = 0
@@ -529,28 +543,43 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
     let name = real.wordend line 0
     if name < line.len && data.same line[0..name] session then {
       let refend = real.wordend line (name + 1)
-      if refend >= line.len || !data.same line[name + 1..refend] r then break
+      if refend >= line.len || !data.same line[name + 1..refend] r then {
+        slots[s].err = buffer 1024 byte
+        lines (ref slots[s].err) "The source session does not belong to this thread." 1
+        return -1
+      }
       let endbase = real.wordend line (refend + 1)
       if endbase < line.len then {
         slots[s].err = buffer 1024 byte
         lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
         return -1
       }
-      if data.same line[refend + 1..endbase] "none" then return 1
       parent = look.words line[refend + 1..endbase]
       break
     }
     i = end + 1
   }
-  if parent.len != 64 then {
-    slots[s].err = buffer 1024 byte
-    lines (ref slots[s].err) "The source session does not belong to this thread." 1
+  if parent.len == 0 then {
+    slots[s].err = openerr
     return -1
   }
-  if op s gateway.SourceHash "" session "" "" "" me != 0 then return -1
+  if op s gateway.SourceHash "" session "" "" "" me != 0 || !rememberroot s then return -1
+  if data.same parent "none" then return 1
   let root = copy slots[s].out[0..slots[s].out.len]
   if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
   if data.same root slots[s].out then 0 else 1
+}
+
+-- OPEN, HASH and PUT return the session root followed by a newline.
+fn rememberroot s int -> bool = {
+  let out = slots[s].out[0..slots[s].out.len]
+  if out.len >= 64 && look.ishex out[0..64] then {
+    slots[s].root = look.unhex out[0..64]
+    return true
+  }
+  slots[s].err = buffer 1024 byte
+  lines (ref slots[s].err) "The source service did not return the draft's tree hash." 1
+  false
 }
 
 -- A source operation of slot s's, queued for the serve loop to send and
