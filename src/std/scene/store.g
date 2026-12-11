@@ -1819,13 +1819,24 @@ fn snap v f32, scale f32 -> f32 = f32 (pixel (float v) scale) / scale
 
 fn pixel v float, scale f32 -> int = under (v * float scale + 0.5)
 
+-- A clip specified by its two endpoints, including a root tile or the
+-- viewport supplied to a local display-list painter.
+fn snapclip k paint.Clip, scale f32 -> paint.Clip = paint.Clip { snap k.x0 scale, snap k.y0 scale, snap k.x1 scale, snap k.y1 scale, k.round }
+
 -- Round all four edges independently. Subtracting a far-off origin from
 -- a visible endpoint and adding it back in binary32 can lose a pixel.
 fn snapedges x float, y float, w f32, h f32, scale f32 -> paint.Edges = paint.Edges { f32 (pixel x scale), f32 (pixel y scale), f32 (pixel (x + float w) scale), f32 (pixel (y + float h) scale) }
 
-fn snapbox n scene.Node, x float, y float, scale f32 -> paint.Box = {
+-- Snap to the frozen frame's display scale. An inspector picture can
+-- paint that frame at a different number of pixels per unit.
+fn snapbox n scene.Node, x float, y float, scale f32, target f32 -> paint.Box = {
   let p = snapedges x y n.w n.h scale
-  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, n.radii, clampalpha n.bordercolor, n.border, n.blur, Some p }
+  var raster = p
+  if target != scale then {
+    let ratio = float target / float scale
+    raster = paint.Edges { f32 (float p.left * ratio), f32 (float p.top * ratio), f32 (float p.right * ratio), f32 (float p.bottom * ratio) }
+  }
+  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, n.radii, clampalpha n.bordercolor, n.border, n.blur, Some raster }
 }
 
 -- The shift to the nearest device pixel, in pixels. A distant first
@@ -2140,7 +2151,7 @@ global walks arr 144 Walk = arr 144 Walk
 fn place f ref Frame, k int, clip paint.Clip, region u32 = {
   f.ticks = now
   f.period = period
-  walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, drawclip = clip, slot = k }
+  walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, drawclip = snapclip clip f.scale, slot = k }
   walk f region
 }
 
@@ -2173,6 +2184,7 @@ fn kept v float, size f32, lo f32, hi f32 -> float = {
 -- that asks for input does, behind its children that ask. One that a
 -- surface holds is placed after it, over it.
 fn above f ref Frame, display paint.Clip = {
+  let drawclip = snapclip display f.scale
   var d = 0
   while d < ndeferred {
     let e = deferred[d].met
@@ -2194,8 +2206,8 @@ fn above f ref Frame, display paint.Clip = {
       tr.visw = vis.x1 - vis.x0
       tr.vish = vis.y1 - vis.y0
     }
-    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = display, resource = -1, input = true, dim = e.dim }
-    walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, drawclip = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = drawclip, resource = -1, input = true, dim = e.dim }
+    walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, drawclip = drawclip, depth = e.depth + 1, slot = e.slot, dim = e.dim }
     walk f region
   }
   ndeferred = 0
@@ -2953,7 +2965,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if glassy then {
         let tint = if r.dim then dimmed (clampalpha n.color) else clampalpha n.color
         let edge = if r.dim then dimmed (clampalpha n.bordercolor) else clampalpha n.bordercolor
-        var b = snapbox n worldx worldy f.scale
+        var b = snapbox n worldx worldy f.scale screen.scale
         b.border = edge
         b.blur = 0
         wet = paint.backdrop g ground.t k b n.source[0] tint turn
@@ -2971,9 +2983,9 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
       }
       if picture != 0 then {
-        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
+        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale screen.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
       } else if n.kind == Box then {
-        let b = snapbox n worldx worldy f.scale
+        let b = snapbox n worldx worldy f.scale screen.scale
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
           if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
           paint.box k b (clampalpha n.color) dim
