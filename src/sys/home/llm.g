@@ -536,6 +536,7 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
         lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
         return -1
       }
+      if data.same line[refend + 1..endbase] "none" then return 1
       parent = look.words line[refend + 1..endbase]
       break
     }
@@ -546,7 +547,6 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
     lines (ref slots[s].err) "The source session does not belong to this thread." 1
     return -1
   }
-  if data.same parent "0000000000000000000000000000000000000000000000000000000000000000" then return 1
   if op s gateway.SourceHash "" session "" "" "" me != 0 then return -1
   let root = copy slots[s].out[0..slots[s].out.len]
   if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
