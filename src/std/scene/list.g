@@ -46,8 +46,7 @@ fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgp
       let ly = float y + float n.y
       if n.kind == Box then {
         if !paint.room 1 then paint.part g onto
-        let bx, by, bw, bh = store.snapbox lx ly n.w n.h paint.batch.screen.scale
-        paint.box k paint.Box { bx, by, bw, bh, n.radii, store.clampalpha n.bordercolor, n.border, n.blur } (store.clampalpha n.color) dim
+        paint.box k (store.snapbox n lx ly paint.batch.screen.scale) (store.clampalpha n.color) dim
       } else if n.kind == GlyphRun then {
         let count = int n.textsize / PLACEMENT
         if count == 0 then return

@@ -397,7 +397,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * one must be finite and within SCENE_UNIT_MAX, and a size, a radius or
  * a width not below zero. For drawing, each edge of a box goes to the
  * nearest device pixel on the display, after the parent's position and
- * scroll. Text's first baseline origin goes to the nearest pixel, its
+ * scroll. GROUP, CELL and CANVAS draw clips use the same rounded edges.
+ * Text's first baseline origin goes to the nearest pixel, its
  * other glyphs moved by exactly the same amount. For a glyph run the
  * first placement of row_first gives that origin. It names a glyph run
  * of the same parent in this scene, or the run uses its own placement.

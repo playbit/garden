@@ -157,14 +157,22 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Records, instances and pointer messages carry fractional scene units.
+Scene records and pointer messages carry fractional scene units.
 The tree and hit testing keep those coordinates. To draw a box the
 compositor rounds its four display edges independently to the nearest
 device pixel. It uses the display origin after adding all parent
 positions and scrolls. Two boxes that meet therefore share a pixel
 edge during motion, even under different parents. It carries the
 display origin and adds each box's extent in binary64 before rounding
-either edge. A tie rounds toward increasing display coordinates.
+either edge. The painter keeps both endpoints through clipping and
+coverage, so a visible corner or border stays in place even when the
+other edge is millions of units offscreen. A tie rounds toward
+increasing display coordinates.
+
+Group, embedded-cell and canvas draw clips round their four edges by
+the same rule. Rounded clips use those edges with the original corner
+radii, limited to half the shorter snapped side. The inspector and
+pointer use the fractional clip and its original corners.
 
 A glyph run's `row_first` names a glyph run with the same parent in
 the same scene. That run's display position plus its first placement
