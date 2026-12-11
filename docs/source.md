@@ -701,7 +701,7 @@ to the port.
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | the stored source hash, code hash (or `-`) and name of a definition |
+| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
 | `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 

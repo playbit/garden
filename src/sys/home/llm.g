@@ -513,8 +513,8 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   use std.gateway
   var base = data.threads[t].origin
   if base.len == 0 then base = look.words "main"
-  if op s gateway.SourceDiff "" base[0..base.len] "" base[0..base.len] "" me != 0 then base = look.words "main"
-  if op s gateway.SourceDiff "" r "" r "" me != 0 then {
+  if op s gateway.SourceHash "" base[0..base.len] "" "" "" me != 0 then base = look.words "main"
+  if op s gateway.SourceHash "" r "" "" "" me != 0 then {
     if op s gateway.SourceMerge "" r "" base[0..base.len] "" me != 0 then return -1
   }
   if op s gateway.SourceOpen session r "" "" "" me == 0 then return 0
@@ -537,8 +537,10 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
     lines (ref slots[s].err) "The source session does not belong to this thread." 1
     return -1
   }
-  if op s gateway.SourceDiff "" r "" session "" me != 0 then return -1
-  if slots[s].out.len > 0 then 1 else 0
+  if op s gateway.SourceHash "" session "" "" "" me != 0 then return -1
+  let root = copy slots[s].out[0..slots[s].out.len]
+  if op s gateway.SourceHash "" r "" "" "" me != 0 then return -1
+  if data.same root slots[s].out then 0 else 1
 }
 
 -- A source operation of slot s's, queued for the serve loop to send and

@@ -66,7 +66,7 @@ enum source_ap_op {
 #define SOURCE_LIST        14 /* where; name: the namespace, empty for the root */
 #define SOURCE_FIND        15 /* where; name */
 #define SOURCE_CHECK       16 /* where */
-#define SOURCE_HASH        17 /* where; name */
+#define SOURCE_HASH        17 /* where; name, empty for the tree root */
 #define SOURCE_LOG         18 /* where */
 #define SOURCE_DIFF        19 /* where; other: the second where */
 #define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
