@@ -2,9 +2,9 @@
 #include "sv/print.h"
 
 #ifdef SV_STDOUT_TEST
-#include "sv/test/stdout.h"
+    #include "sv/test/stdout.h"
 #else
-#include "sv/linux.h"
+    #include "sv/linux.h"
 #endif
 
 /* Cell lines from different service threads share stdout. This lock is
@@ -14,9 +14,7 @@ static volatile uint32_t stdout_word;
 
 static void stdout_lock(void) {
     uint32_t c = 0;
-    if (!__atomic_compare_exchange_n(
-            &stdout_word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-    {
+    if (!__atomic_compare_exchange_n(&stdout_word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
         if (c != 2) {
             c = __atomic_exchange_n(&stdout_word, 2, __ATOMIC_ACQUIRE);
         }

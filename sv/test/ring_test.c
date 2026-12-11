@@ -117,7 +117,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #ifndef RING_FUZZ
-#include <pthread.h>
+    #include <pthread.h>
 #endif
 
 enum {
@@ -3759,8 +3759,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         == (int64_t)SYS_WRITE_MAX);
     uint64_t written = c->log_past;
     CHECK(
-        mail_op(
-            1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = out, .b = SYS_WRITE_MAX + 1 })
+        mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = out, .b = SYS_WRITE_MAX + 1 })
         == SYS_E_INVALID);
     CHECK(c->line_len == 0 && c->output_len == 0 && c->log_past == written);
     /* A task can disappear between doorbells with an unterminated line. */

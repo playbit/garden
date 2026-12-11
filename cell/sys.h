@@ -647,24 +647,24 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length, at most              */
-                            /* SYS_WRITE_MAX. result = bytes written to sv's      */
-                            /* stdout, or a negative error. A line goes out whole,*/
-                            /* at its newline.                                    */
+#define SYS_OP_NOP   0              /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1              /* a = IPA of bytes, b = length, at most              */
+                                    /* SYS_WRITE_MAX. result = bytes written to sv's      */
+                                    /* stdout, or a negative error. A line goes out whole,*/
+                                    /* at its newline.                                    */
 #define SYS_WRITE_MAX SYS_PAGE_SIZE /* bounds one lock-held copy to 4 KiB */
-#define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */
-                            /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE, at     */
-                            /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
-                            /* handle with READ, WRITE, DUPLICATE and        */
-                            /* TRANSFER to a zeroed object. SYS_E_FULL with  */
-                            /* no free slot, past its share of memory        */
-                            /* (SYS_MEMORY_SIZE_MAX), or with less memory    */
-                            /* left in the machine than the object and its   */
-                            /* entry (docs/m6.md 5, "How many cells").       */
+#define SYS_OP_EXIT   2             /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK  3             /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC  4             /* a = IPA of a struct sys_fault. sv prints the       */
+                                    /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5         /* a = size, a multiple of SYS_PAGE_SIZE, at     */
+                                    /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
+                                    /* handle with READ, WRITE, DUPLICATE and        */
+                                    /* TRANSFER to a zeroed object. SYS_E_FULL with  */
+                                    /* no free slot, past its share of memory        */
+                                    /* (SYS_MEMORY_SIZE_MAX), or with less memory    */
+                                    /* left in the machine than the object and its   */
+                                    /* entry (docs/m6.md 5, "How many cells").       */
 /* Copy between a Memory capability and cell RAM without consuming a window.
  * a = handle, b = byte offset in the object, c = cell buffer IPA, d = bytes,
  * e = SYS_RIGHT_READ (object to RAM) or SYS_RIGHT_WRITE, f = 0.

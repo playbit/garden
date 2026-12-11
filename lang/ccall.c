@@ -442,8 +442,7 @@ void push_emit(struct emitter* em, uint32_t n) {
     char        b[CX_MAX];
     sys_slot_args(em, name, at(em, n)->b, a, b);
     if (strcmp(sys_op_name(name), "SYS_OP_WRITE") == 0) {
-        eline(
-            em, "g_write_push((const void*)(uintptr_t)(%s), (int64_t)(%s));", a, b);
+        eline(em, "g_write_push((const void*)(uintptr_t)(%s), (int64_t)(%s));", a, b);
     } else {
         eline(em, "hcall_push(%s, %s, %s, 0, 0, 0, 0);", sys_op_name(name), a, b);
     }

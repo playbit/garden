@@ -1,12 +1,12 @@
 /* Execute a generated G WRITE run against the submission-ring contract. */
+#include "cell/cell.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "cell/sys.h"
 
 enum { WRITES = 4, DOORBELLS = 2 };
 
@@ -53,13 +53,11 @@ void hcall_push(
         doorbell();
     }
     CHECK(test.writes < WRITES);
-    test.write[test.writes++] =
-        (struct queued_write){ (const uint8_t*)(uintptr_t)a, b };
+    test.write[test.writes++] = (struct queued_write){ (const uint8_t*)(uintptr_t)a, b };
     test.head = ring_next(test.head);
 }
 
-int64_t hcall(
-    uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     (void)op;
     (void)a;
     (void)b;
@@ -82,7 +80,44 @@ void cell_ready(void) {
     test.ready = true;
 }
 
-void cell_main(const struct sys_boot_info* boot);
+/* The generated entry allocates a coroutine frame before the WRITE batch.
+ * This program has no messages, waits or idle stacks. */
+void* cell_pool_run(uint32_t pages) {
+    return aligned_alloc(SYS_PAGE_SIZE, (size_t)pages * SYS_PAGE_SIZE);
+}
+
+const struct sys_event* cell_event_next(void) {
+    return NULL;
+}
+
+const struct sys_event* cell_event_peek(uint32_t k) {
+    (void)k;
+    return NULL;
+}
+
+void cell_event_done(void) {
+    fail("unexpected event completion", __LINE__);
+}
+
+void cell_event_remove(uint32_t k) {
+    (void)k;
+    fail("unexpected event removal", __LINE__);
+}
+
+int64_t cell_wait(void) {
+    fail("unexpected wait", __LINE__);
+}
+
+void cell_msg_recv(int64_t endpoint, uint64_t credits) {
+    (void)endpoint;
+    (void)credits;
+    fail("unexpected receive", __LINE__);
+}
+
+void cell_stack_idle(uint32_t k) {
+    (void)k;
+    fail("unexpected stack release", __LINE__);
+}
 
 static void check_payload(void) {
     static const uint8_t rune[] = { 0xf0, 0x90, 0x90, 0x80 };
