@@ -96,7 +96,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -195,6 +195,7 @@ const CLIENT u32 = 1
 fn ping g ref Gateway, n u64 -> bool = send g.out (encode AskPing { kind = MsgPing, size = 8, n = n })
 fn cells g ref Gateway -> bool = send g.out (encode Ask { kind = MsgCells })
 fn caps g ref Gateway, cell u32 -> bool = send g.out (encode AskCell { kind = MsgCaps, size = 4, cell = cell })
+fn celllog g ref Gateway, cell u32, incarnation u64 -> bool = send g.out (encode AskTarget { kind = MsgLog, size = 16, cell = cell, incarnation = incarnation })
 fn spaces g ref Gateway -> bool = send g.out (encode Ask { kind = MsgSpaces })
 fn tree g ref Gateway -> bool = send g.out (encode Ask { kind = MsgTree })
 fn binaries g ref Gateway -> bool = send g.out (encode Ask { kind = MsgBinaries })
@@ -374,7 +375,7 @@ fn told m str -> opt Told = {
     while n < 72 && p[n] != 0 { n = n + 1 }
     return Some Source { copy p[0..n] }
   }
-  if k == u32 MsgRunOutcome && p.len >= 16 && p.len <= 16 + RAN_TEXT_MAX then if let q = decode Outcome p[0..16] then return Some Ran { q, copy p[16..p.len] }
+  if k == u32 MsgRunOutcome && p.len >= 24 && p.len <= 24 + RAN_TEXT_MAX then if let q = decode Outcome p[0..24] then return Some Ran { q, copy p[24..p.len] }
   None
 }
 
@@ -417,13 +418,14 @@ type Outcome = rec
   id u32,
   status u32,
   cell u32,
-  reserved u32
+  reserved u32,
+  incarnation u64
 
 type RunStatus = enum#u32 RunStarted#0 | RunFailed#1 | RunNoService#2
 
 -- A Ran's text at most: one message, 4000 bytes, less a record's header and
 -- the struct (cell/agent.h, AGENT_RAN_TEXT_MAX).
-const RAN_TEXT_MAX int = 3976
+const RAN_TEXT_MAX int = 3968
 
 -- A Say's author, to its NUL.
 fn authorname q ThreadSay -> arr byte = {

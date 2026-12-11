@@ -90,7 +90,7 @@ what they do.
 | 11 | `SPACE_CREATE` | owner Space, WRITE | a new space, born at the first `COMMIT` that names it | [Operations](m2.md#5-operations) |
 | 12 | `SPACE_OPEN` | owner Space; init's Instance WRITE by label; none for the replicator | a handle to an existing space by id or label | [Operations](m2.md#5-operations) |
 | 13 | `SPACE_MAP` | Space | maps blocks live, or read-only at the committed revision | [Operations](m2.md#5-operations) |
-| 37 | `SPACE_PREPARE` | a live writable window | makes a block writable now, so a later store into it cannot fault | [Operations](m2.md#5-operations) |
+| 37 | `SPACE_PREPARE` | a mapped window, writable for a write | prepares its block for a write or read and returns any fill error | [Operations](m2.md#5-operations) |
 | 14 | `SPACE_GROW` | Space, WRITE | adds blocks | [Operations](m2.md#5-operations) |
 | 36 | `SPACE_DISCARD` | Space, WRITE | zeroes block ranges until the next commit | [Writing](store.md#writing) |
 | 31 | `SPACE_UNMAP` | Space | removes its windows, keeps the handle | [Operations](m2.md#5-operations) |
@@ -115,7 +115,7 @@ what they do.
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
-| 23 | `INSTANCE_INSPECT` | Instance, READ | pages of cells, capabilities, spaces or the display | [The inspector](m6.md#6-the-inspector) |
+| 23 | `INSTANCE_INSPECT` | Instance, READ | inspects cells, capabilities, spaces, the display and recent cell output | [The inspector](m6.md#6-the-inspector) |
 | 19 | `INSTANCE_HALT` | Instance, WRITE | ends the run, or restarts `sv` into the boot space | [The port](m6.md#2-the-port) |
 
 ### Programs
@@ -125,8 +125,9 @@ what they do.
 | 38 | `PROGRAM_ASSETS` | Instance, WRITE | a boot catalog binary's image, or binds its blob catalog | |
 | 40 | `PROGRAM_RESOLVE` | — | asks for a program by key; a reply channel when it is not resident | |
 | 41 | `PROGRAM_PUBLISH` | init's Instance, WRITE | adds a frozen image to the catalog | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
-| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces and the image's catalog to the table, up to 60; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
-| 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to one of its bound objects | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog and buffered, binder-owned pager SEND endpoints to the table, up to 60; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to a bound catalog or Space | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 44 | `ASSET_PAGE` | fault slot and a pager bound to the running cell's asset table | requests a block-aligned byte offset and parks for a verified read-only Space | [First touch](file_system.md#first-touch-of-a-public-range) |
 
 ## 3) Errors
 

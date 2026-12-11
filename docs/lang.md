@@ -401,13 +401,17 @@ Elsewhere it is an ordinary name. The constant's type is a `str`. Another
 type is `E008`, and a string that is not the base58 of exactly 32 bytes
 is `E010`.
 
-**The id.** A Blob ID is SHA-256 of the blob's 64-byte descriptor, which
-holds its length and the SHA-256 of its bytes.
-[Descriptor v1](store.md#private-records-and-local-blobs). A blob
-constant names a public blob, whose descriptor has both times zero, so
-the id follows from the bytes alone. `lang blob <file>` prints the id of a
-file's bytes without an instance, and `garden blob put <file>` stores the
-bytes in the instance and prints the same id. The source names no file,
+**The id.** A Blob ID is SHA-256 of a 64-byte public descriptor with
+zero timestamps. A v1 descriptor contains the length and the SHA-256
+of the bytes. `lang blob <file>` prints the v1 ID, and
+`garden blob put <file>` stores the bytes and prints that ID.
+To declare a remotely pageable blob, use the base58 spelling of
+`info.blob` returned by `SHARE_EXPORT_RANGE` on the publishing instance.
+This v2 descriptor contains the length and the digest of the ordered chunk
+manifest. The two IDs differ for the same bytes.
+[Verified public ranges](file_system.md#first-touch-of-a-public-range)
+
+The source names no file,
 and the compiler never reads the bytes. `make` does read the files of the
 image's catalog that are in `src/` (the Makefile's `SYSTEM_ASSETS`), and
 stops when no blob constant in `src/` has the id of one, since init would
@@ -416,9 +420,9 @@ refuse each program that names the file's older id.
 **Value.** A blob constant is a `str`, a read-only `slice byte`, wherever
 its name is used: index it, slice it, take its `len`, loop over it, pass
 it, or store it in a global or a record. Writing an element is `E014`, as
-for any slice. A store blob's bytes are mapped read-only at the cell's
-first use of the constant, any of these, read or not, for the rest of its
-life, so the slice never dangles and global initializers can read it.
+for any slice. The slice has a stable address and length for the cell's
+lifetime. For a remote range, reading a byte faults in its verified chunk.
+Asking for the length or taking a slice fetches no payload.
 Every cell of a program runs the global initializers, each spawned one
 too, so a blob that an initializer uses is mapped in each. The compiler does not hold the bytes, so a blob constant fills no `buffer n byte` field
 of a record constant.
@@ -433,10 +437,9 @@ system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
 slot, that Memory is the catalog itself: a count, a length and an id for
 each entry, then the entries' bytes. It is copied for no program
 and charged to none, and the program can read all of it: every blob in it
-is public. Otherwise the Memory is a one-page blob table that places each
-slot in the catalog or in the file system's store, and the runtime maps
-a store blob where the store keeps it, read-only, when the cell first uses
-it, and a block of it is loaded at its first read: no blob is copied. The runtime lends each slot as a slice before
+is public. Otherwise the Memory is a one-page blob table. Each slot
+names a catalog entry, a local record or a pager for its declared ID.
+The runtime lends each slot as a slice before
 any global initializer runs. A writable mapping ends the cell with
 `SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A store blob that cannot be mapped ends the cell at that
@@ -448,6 +451,7 @@ same-binary spawn inherits its parent's.
 ```mermaid
 flowchart LR
     F["file bytes"] -->|lang blob or garden blob put| D["const NAME str = blob id"]
+    F -->|SHARE_EXPORT_RANGE returns v2 ID| D
     D -->|compile: slots in id order| X["executable manifest"]
     X -->|start: bytes by id| I["init"]
     I -->|one read-only Memory| C["cell: a str per slot"]
@@ -459,8 +463,8 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 60 distinct blobs in one program, whose ids fit one message. A store blob is two objects of the share of memory of the slot the program starts in: one a blob, and one more while a cell has a blob's 16 MiB open. A cell maps a store blob at its first use, so each cell the program spawns pays that slot for the blobs it uses alone, and a cell whose slot's share has no room for one more piece, or for a large blob's list of its pieces, closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
-| Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and maps no store blob: a cell maps one at its first use, a run of addresses as long as it is in a TiB all of a program's mapped blobs share, and opens 16 MiB of it at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
+| Slots | 60 distinct blobs in one program, whose IDs fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. The slot's share pays for the bound objects and for the extents its cells open. |
+| Bytes | Image-catalog slices point into catalog Memory. A flat local record maps in the cell's Space window. Extent-backed local records and remote ranges share a 1 TiB address range. First touch opens a 16 MiB local extent or one verified 2 MiB remote chunk (shorter at the end). Each cell keeps at most 64 of these mappings and closes its oldest to make room. See [mapping a whole body](file_system.md#mapping-a-whole-body) and [first touch of a public range](file_system.md#first-touch-of-a-public-range). |
 
 ### Zero values
 

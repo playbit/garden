@@ -175,6 +175,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       if frames == 1 then print "home: on screen\n"
     } else {
       select {
+        until (cell.deadline ()) => cell.poll ()
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
         recv llmin m => llm.take m
@@ -272,7 +273,7 @@ global keysat int = -1
 -- when it is a run's of Home's.
 fn arrive = {
   if data.showcell < 0 then return
-  selectcell data.showcell
+  opencell data.showcell data.showinc
   if data.givekeys then {
     keywish = data.showcell
     keysat = data.showcell
@@ -424,6 +425,7 @@ type Place = rec
   thread int,
   node buffer 128 byte,
   id int,
+  incarnation u64,
   concluded bool
 
 -- The places, oldest first, PLACES at most, and the one shown.
@@ -444,12 +446,15 @@ global restoring bool = false
 fn here -> Place = {
   var p = Place { kind = selected, thread = current, id = -1, concluded = onconcluded }
   if selected == PageNode && depth > 0 then p.node = data.fullname path[depth - 1]
-  if selected == PageCell then p.id = selcell
+  if selected == PageCell then {
+    p.id = selcell
+    p.incarnation = selinc
+  }
   if selected == PageMachine then p.id = selmachine
   p
 }
 
-fn same a Place, b Place -> bool = a.kind == b.kind && a.thread == b.thread && a.id == b.id && a.concluded == b.concluded && data.same a.node b.node
+fn same a Place, b Place -> bool = a.kind == b.kind && a.thread == b.thread && a.id == b.id && a.incarnation == b.incarnation && a.concluded == b.concluded && data.same a.node b.node
 
 -- At each description, once the place shown has settled (no node is
 -- being pursued): a new place added after the one shown, which drops
@@ -492,7 +497,7 @@ fn visit p Place = {
   let t = if p.thread < data.threads.len then p.thread else data.MAIN
   if t != current then pickthread t
   match p.kind {
-    PageCell => { if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances }
+    PageCell => opencell p.id p.incarnation
     PageMachine => { if p.id < data.nmachines then selectmachine p.id else choose PageInstances }
     PageNode => {
       choose PageSource
@@ -524,7 +529,7 @@ fn crumbs room int = {
         }
       }
       PageCell => {
-        let c = data.cellindex selcell
+        let c = cell.selectedrow ()
         if c >= 0 then {
           crumb (ref t) data.machines[data.cells[c].machine].name false
           crumb (ref t) " / " false
@@ -689,6 +694,7 @@ global selected Page = PageSource
 -- The cell selected, by id, and the machine.
 global selcell int = 0
 
+global selinc u64
 global selmachine int = 0
 
 -- The node selected, as the entries on its path from the root: path[0]
@@ -768,7 +774,14 @@ fn selectmachine m int = {
 -- Cell id selected, its page asked for anew: a slot's cell may be
 -- another since it was last shown.
 fn selectcell id int = {
+  let i = data.cellindex id
+  if i >= 0 then opencell id data.cells[i].incarnation
+}
+
+fn opencell id int, inc u64 = {
   choose PageCell
+  cell.openlog id inc
+  selinc = inc
   selcell = id
   data.cellof = -1
 }

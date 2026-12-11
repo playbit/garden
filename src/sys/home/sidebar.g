@@ -176,7 +176,7 @@ fn cellrow c int, level int -> bool = {
   let id = data.cells[c].id
   var kids = false
   for j in 0..data.ncells { if data.cells[j].parent == id then kids = true }
-  row (100000 + id) level (selected == PageCell && selcell == id) { p =>
+  row (100000 + id) level (selected == PageCell && selcell == id && selinc == data.cells[c].incarnation) { p =>
     use std.ui
     if p.clicked then selectcell id
     if kids then chevron id else look.blank ()

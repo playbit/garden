@@ -176,7 +176,10 @@ struct agent_target {
     uint64_t incarnation; /* 0 for any, as the uint32_t's */
 };
 
+#define AGENT_LOG 36 /* agent_target, exact incarnation: LOG_DATA snapshot then DONE */
+
 /* From the gateway. */
+#define AGENT_LOG_DATA    127 /* sys_log_header then chronological sys_log_chunks, may be split */
 #define AGENT_PONG        101 /* the ping's 8 bytes */
 #define AGENT_CELL        102 /* a struct sys_inspect_cell */
 #define AGENT_CAP         103 /* a struct sys_inspect_cap */
@@ -242,10 +245,11 @@ struct agent_run {
 
 /* What became of a run, its text after it. */
 struct agent_ran {
-    uint32_t id;       /* the RUN_ASKED's */
-    uint32_t status;   /* AGENT_RAN_* */
-    uint32_t cell;     /* the cell started, for AGENT_RAN_STARTED */
-    uint32_t reserved; /* 0 */
+    uint32_t id;          /* the RUN_ASKED's */
+    uint32_t status;      /* AGENT_RAN_* */
+    uint32_t cell;        /* the cell started, for AGENT_RAN_STARTED */
+    uint32_t reserved;    /* 0 */
+    uint64_t incarnation; /* exact start, zero on failure */
 };
 #define AGENT_RAN_STARTED 0 /* the cell runs; the text is the start's line */
 #define AGENT_RAN_FAILED \
@@ -467,8 +471,8 @@ _Static_assert(sizeof(struct agent_thread_set) == 8, "a THREAD_SET is 8 bytes an
 _Static_assert(AGENT_THREAD_TEXT_MAX == 3944, "a thread's text is at most 3,944 bytes");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
 _Static_assert(sizeof(struct agent_run) == 208, "a RUN is 208 bytes");
-_Static_assert(sizeof(struct agent_ran) == 16, "a RAN is 16 bytes and its text");
-_Static_assert(AGENT_RAN_TEXT_MAX == 3976, "a RAN's text is at most 3,976 bytes");
+_Static_assert(sizeof(struct agent_ran) == 24, "a RAN is 24 bytes and its text");
+_Static_assert(AGENT_RAN_TEXT_MAX == 3968, "a RAN's text is at most 3,968 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)
         && sizeof(struct agent_thread_set) <= sizeof(struct agent_thread_message),

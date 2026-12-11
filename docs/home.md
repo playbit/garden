@@ -75,8 +75,8 @@ the compositor draws no other face.
   Data, Instances, a machine. A press, a link or the thread menu adds
   one, the arrow keys moving in a row replace the one they added, and a
   new place after going back drops what was forward. Back and forward
-  walk the list; a place whose node or cell is gone becomes the
-  thread's page or Instances. An arrow with nowhere to go is left out.
+  walk the list. A missing node opens the thread's page. A cell page
+  keeps its incarnation and can show its retained output after exit. An arrow with nowhere to go is left out.
 - **The sidebar**, rows 24 high, a level indented 24, the selected row
   grey. Source has a dot when an open thread has changes that have not
   landed; its chevron opens the list of `main`, `stable`, the open
@@ -157,7 +157,10 @@ the compositor draws no other face.
     share's limit and whose filled part is what it holds, read when the
     page opens; a cell spawned under another shows that one's share and
     says whose ("held by CID 3"), since the share is the program's and
-    not the cell's; and its capabilities.
+    not the cell's; and its capabilities. Below them, Log shows the latest output
+    with UTC timestamps. The selected page refreshes while the cell runs.
+    After a natural exit or a fault it keeps the output and shows the outcome.
+    The trash button clears the current view.
   - An app that starts is shown: a client of the compositor that the
     cells did not have, whoever started it, Run, a thread's agent or a
     `garden load`, has its page selected, since with a home no client is
@@ -868,6 +871,35 @@ the frame before showed it. A frame that read keys reads no press after
 them, so the press waits for the next frame, which has the scroll the
 keys left.
 
+For a multiline field over 4 KiB, a new version, width or font weight
+starts a paragraph index. The kit wraps the paragraphs in view, including
+the list's overscan. For each remaining paragraph it divides the byte
+length by the measured mean bytes per row, rounding up. Scrolling into
+an estimate measures that paragraph immediately. When a paragraph above
+the view changes height, the scroll moves by the same number of rows.
+Rebuilding a retained layout starts the view on the row containing its
+previous top byte, clamped to the new text, at the same offset within
+the row.
+
+Later frames share a 4 KiB budget across the fields. Each field takes
+the paragraphs nearest its view first. A paragraph stays together even
+when it alone exceeds the budget. The scrollbar's thumb settles as the
+estimated height becomes exact. At the 4,096-row limit the final row
+holds the whole remaining suffix. When that boundary is ambiguous the
+kit lays out synchronously to locate its first byte. Four multiline fields
+can keep their row tables. A fifth visible field wraps synchronously in
+the paragraph scratch table, leaving the four retained layouts in place.
+
+```mermaid
+flowchart LR
+  Set["Set, resize or change weight"] --> Index["Index paragraphs"]
+  Index --> View["Wrap viewport and overscan"]
+  View --> Height["Estimate remaining height"]
+  Height --> Slice["Next frame wraps nearest paragraphs"]
+  Slice --> View
+  Slice --> Done["All row breaks known"]
+```
+
 The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
 a word, a row and the whole text by the arrows with Alt and Cmd, Shift
 to extend the selection, the deletes of each, Cmd-A, and Cmd-Z and
@@ -1162,7 +1194,7 @@ shows what the system answers and leaves the rest out:
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
 | when a cell started, its CPU and memory | neither, without a gateway too |
-| a cell's persistent roots and its log | neither, without a gateway too: the gateway serves the home no cell's roots and no log |
+| a cell's persistent roots and its log | a gateway serves recent console output, including after exit until the slot is reused. Persistent roots are unavailable. |
 | Reload and Fork | neither: nothing answers them |
 | Terminate in Pause's place while ALT is held | Terminate on a paused cell alone: the kit gives a program no key's release, so it cannot tell that ALT is held |
 | a node's Reaches | nothing, without a gateway too: no operation of the source cell gives it |

@@ -77,9 +77,7 @@ fn fill size int = {
 }
 
 fn localstatus id std.fs.Digest -> std.fs.Status = {
-  var q = std.fs.Request { op = std.fs.SHARE_MAP }
-  store q.data 0 id
-  let reply = sys.fs.shared.read q
+  let reply = sys.fs.shared.read id std.fs.SHARE_MAP 0 0
   reply.status
 }
 
@@ -281,9 +279,7 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     }
     assert fs.cache.holds inventory == std.fs.Ok
 
-    var grant = std.fs.Request { op = std.fs.SHARE_GRANT }
-    store grant.data 0 id
-    var reply = fs.shared.read grant
+    var reply = fs.shared.read id std.fs.SHARE_GRANT 0 0
     if let held = reply.space then {
       assert fs.cache.evict id == std.fs.Busy
       drop held
@@ -305,7 +301,7 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     }
     assert outcome == std.fs.Ok
     assert fs.cache.oldest == 0 && fs.cache.newest == 0
-    let miss = fs.shared.read grant
+    let miss = fs.shared.read id std.fs.SHARE_GRANT 0 0
     assert miss.status == std.fs.Missing
     let sum = sha256 (copybytes 0)
     let other = sha256 (std.fs.blobinfo CACHE_SIZE 1 2 sum)
@@ -313,13 +309,11 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     cachecheck (sha256 (std.fs.blobinfo CACHE_SIZE 0 0 (sha256 (copybytes 11))))
     print "cache: dropped selected ID; mapping, local put and shared file body checked\n"
   } else {
-    var grant = std.fs.Request { op = std.fs.SHARE_GRANT }
-    store grant.data 0 id
-    let miss = fs.shared.read grant
+    let miss = fs.shared.read id std.fs.SHARE_GRANT 0 0
     assert miss.status == std.fs.Missing
     let result = publiccall std.fs.SHARE_FETCH id 0 client
     if request.op == CACHE_RETRY then {
-      let retry = fs.shared.read grant
+      let retry = fs.shared.read id std.fs.SHARE_GRANT 0 0
       assert result.status != std.fs.Ok && retry.status == std.fs.Missing
       assert fs.blobs.same fs.cache.origins[fs.cache.find id].base "https://previous.invalid"
       print "cache: interrupted fetch left a local miss\n"
