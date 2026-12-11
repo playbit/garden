@@ -169,10 +169,19 @@ coverage, so a visible corner or border stays in place even when the
 other edge is millions of units offscreen. A tie rounds toward
 increasing display coordinates.
 
-Group, embedded-cell and canvas draw clips round their four edges by
-the same rule. Rounded clips use those edges with the original corner
-radii, limited to half the shorter snapped side. The inspector and
-pointer use the fractional clip and its original corners.
+Root client tiles, groups, embedded cells and canvases round their
+four draw-clip edges by the same rule. A program painting a display
+list rounds its supplied clip the same way. Rounded clips use those
+edges with the original corner radii, limited to half the shorter
+snapped side. The inspector and pointer use the fractional clip and
+its original corners. A canvas or outline can therefore paint a pixel
+where the inspector reports an empty intersection. An opacity group
+includes partially covered outline pixels in its draw bounds.
+
+The inspector picture draws a frozen frame at one pixel per scene
+unit. The frame's display scale determines where its edges snapped.
+Each edge maps separately into the picture's pixels, so a half-unit
+edge on a 2× display remains halfway through a pixel in the picture.
 
 A glyph run's `row_first` names a glyph run with the same parent in
 the same scene. That run's display position plus its first placement
@@ -559,7 +568,7 @@ has to reach.
 | Composition | The Mac input method sends a mark, a decision or a cancellation independently of keys. The kit draws the mark underlined and commits a decision as one paste. The sender receives the focused field kind and the caret rectangle on its aligned, scrolled row. On the Mac, the field handles editing shortcuts while the input method is active. | The same |
 | Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
 | Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
-| Caret anchor | A focused field sends its local caret box. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
+| Caret anchor | A focused field sends its local caret box. When a scroll group inside that field moves within the rows already described, the kit sends the moved caret box without describing the field again. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.

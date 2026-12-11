@@ -34,7 +34,9 @@ fn add bytes view byte, end int, n Node, placements str -> int = {
 -- or does not end in the list. A scene does not paint by this: what
 -- draws its frame draws a list's draws too (std.scene.store.draw), so
 -- that a compositor holds one copy of what paints a box and a run.
-fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgpu.TextureView = {
+fn draw g ref wgpu.Gpu, clip paint.Clip, x f32, y f32, draws str, dim u32, onto wgpu.TextureView = {
+  let scale = paint.batch.screen.scale
+  let k = store.snapclip clip scale
   var row = store.ListRow { }
   var off = 0
   while off + NODE_BYTES <= draws.len {
@@ -46,14 +48,14 @@ fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgp
       let ly = float y + float n.y
       if n.kind == Box then {
         if !paint.room 1 then paint.part g onto
-        paint.box k (store.snapbox n lx ly paint.batch.screen.scale) (store.clampalpha n.color) dim
+        paint.box k (store.snapbox n lx ly scale scale) (store.clampalpha n.color) dim
       } else if n.kind == GlyphRun then {
         let count = int n.textsize / PLACEMENT
         if count == 0 then return
         if !paint.room count then paint.part g onto
         let placements = draws[run..run + count * PLACEMENT]
-        let shiftx, shifty = store.listshift (ref row) off n.rowfirst lx ly placements paint.batch.screen.scale
-        let gx, gy = store.glyphplace lx ly shiftx shifty paint.batch.screen.scale
+        let shiftx, shifty = store.listshift (ref row) off n.rowfirst lx ly placements scale
+        let gx, gy = store.glyphplace lx ly shiftx shifty scale
         paint.glyphs.run g (store.clipwide k gx gy n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) placements dim onto
       }
       off = off + size

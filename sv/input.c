@@ -456,8 +456,6 @@ static void native_mark(const struct port_mark* m, uint64_t now) {
         .end = m->end,
         .before = m->before,
         .text_size = m->size,
-        .x = pointer_x,
-        .y = pointer_y,
         .time_ns = now
     };
     memcpy(r.mark, m->text, sizeof r.mark);
@@ -467,6 +465,7 @@ static void native_mark(const struct port_mark* m, uint64_t now) {
     if ((uint32_t)m->event.value == caret_latest.generation
         && (caret_latest.field == 1 || caret_latest.field == 2))
     {
+        input_pointer(&r.x, &r.y);
         r.mark_generation = holder_generation;
         input_inject(&r);
     }

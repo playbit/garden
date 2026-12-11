@@ -449,8 +449,8 @@ do {
     fail("configuration rejected: \(error.localizedDescription)")
 }
 
-// The input port's records: evdev's shape without its time, 8 bytes each
-// (docs/vzrun.md 1); a report is some of them and an EV_SYN.
+// An input record starts with an 8-byte evdev header. PORT_KEY adds 44 bytes
+// of ticket, logical key and counted text. EV_SYN ends the report (docs/vzrun.md 1).
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
 let PORT_KEY: UInt16 = 0x8001 // sv/input.c, struct port_key
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
@@ -1097,22 +1097,21 @@ final class EventView: NSView, NSTextInputClient {
         report.append(contentsOf: repeatElement(UInt8(0), count: 32 - key.text.count))
     }
 
-    func key(_ event: NSEvent, ticket: UInt32 = 0) {
-        guard let key = keys.update(event) else { return }
-        if event.type == .keyDown && !event.isARepeat {
-            sendModifiers(event.modifierFlags)
-        }
+    func key(_ event: NSEvent, pasteIn window: NSWindow? = nil) {
+        guard let key = keys.update(event, paste: window != nil) else { return }
+        if key.value == 1 { sendModifiers(event.modifierFlags) }
         if event.type == .keyDown && composition.accepts {
             if hasMarkedText() || key.text.isEmpty { discardComposition(notify: true) }
             if !key.text.isEmpty { composition.remember(String(decoding: key.text, as: UTF8.self)) }
         }
+        var ticket: UInt32 = 0
+        if key.value == 1, let window, let clipboard { ticket = clipboard.arm(in: window) }
         recordKey(key, ticket: ticket)
         syn()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if let clipboard, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
-            let ticket = event.isARepeat ? 0 : clipboard.arm(in: window)
-            key(event, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
+        if clipboard != nil, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
+            key(event, pasteIn: window)
             return true
         }
         // Input methods can consume editing equivalents before keyDown.
