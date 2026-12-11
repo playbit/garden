@@ -25,9 +25,8 @@
 
 -- A field's bytes at most, the rows of a field of many lines, and how
 -- many such fields have their rows kept: those in view, a composer and
--- an editor beside it. A fifth described takes the rows of the one
--- described longest ago, and both are then laid out at each
--- description. WANTS is of how many fields the room is known (roomed):
+-- an editor beside it. A fifth visible field uses the scratch table for its rows.
+-- A field that has left the description can give its table to another. WANTS is of how many fields the room is known (roomed):
 -- those the layout can be asked about in one description.
 const TEXT int = 65536
 
@@ -90,6 +89,7 @@ type Editing = rec
   room int,
   rows int,
   slot int,
+  restore int,
   padx int,
   pady int,
   scrolly int,
@@ -532,8 +532,18 @@ fn estimates t view byte, anchor int -> int = {
 -- exact first byte before drawing. One byte can occupy at most a row.
 fn viewport t view byte, off int, high int -> int = {
   let cache = ref laid[ed.slot]
-  if cache.pending == 0 then return off
-  let offset = least off (most 0 (ed.rows * LINE - high))
+  var requested = off
+  let restored = ed.restore
+  ed.restore = 0
+  if restored != 0 then {
+    let pos = least ed.len (restored - 1)
+    let r = rowof pos false
+    if rows[r].pending then { let _ = measure t r r }
+    requested = rowof pos false * LINE + off % LINE
+  }
+  let bottom = most 0 (ed.rows * LINE - high)
+  let offset = least requested bottom
+  if cache.pending == 0 then return offset
   let initial = least (ed.rows - 1) (offset / LINE)
   var top = initial
   let visible = (high + LINE - 1) / LINE + 1
@@ -547,9 +557,12 @@ fn viewport t view byte, off int, high int -> int = {
       if row.pending then { while i < ed.rows && rows[i].start == row.start { i = i + 1 } }
     }
     if upper >= ROWS then {
+      let pos = if restored > 0 then least ed.len (restored - 1) else int rows[initial].start
       cache.pending = 0
       wraps t
-      return most 0 (ed.rows * LINE - high)
+      let end = most 0 (ed.rows * LINE - high)
+      if restored == 0 && requested >= bottom then return end
+      return least end (rowof pos false * LINE + requested % LINE)
     }
   }
   var i = most 0 (top - OVERSCAN)
@@ -585,13 +598,21 @@ fn viewport t view byte, off int, high int -> int = {
   most 0 (offset + (top - initial) * LINE)
 }
 
--- A key may jump to a paragraph outside the measured view, then move
--- vertically over its edge before the next description.
-fn headready t view byte = {
-  if ed.flags & MULTI == 0 || laid[ed.slot].pending == 0 then return
-  let r = headrow ()
-  if rows[r].pending then { let _ = measure t r r }
+-- Measure the paragraph containing an input target and keep the same
+-- source row at the top. Return the actual row corresponding to the
+-- requested row within the estimated paragraph.
+fn resolve t view byte, r int -> int = {
+  let row = rows[r]
+  if !row.pending then return r
+  var first = r
+  while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+  let anchor = least (ed.rows - 1) (most 0 (ed.scrolly / LINE))
+  let delta = measure t r anchor
+  ed.scrolly = most 0 (ed.scrolly + delta * LINE)
+  least (rowof (int row.end) true) (rowof (int row.start) false + r - first)
 }
+
+fn headready t view byte = { let _ = resolve t (headrow ()) }
 
 -- Bytes lo..hi of the field become s, and its rows follow: false, and
 -- nothing changed, when the field does not take it (takes). lo and hi
@@ -971,8 +992,9 @@ fn move t view byte, p int, extend bool = {
 -- began: from the first row to the text's start and from the last to
 -- its end.
 fn vertical t view byte, down bool, extend bool = {
+  headready t
   let near = headrow () + (if down then 1 else -1)
-  if near >= 0 && near < ed.rows && rows[near].pending then { let _ = measure t near near }
+  if near >= 0 && near < ed.rows then { let _ = resolve t near }
   let f = ref ed
   let r = headrow ()
   if f.goal < 0 then f.goal = xat t r f.head
@@ -996,6 +1018,7 @@ fn vertical t view byte, down bool, extend bool = {
 -- The head to its row's start or its end. At the end of a row wrapped
 -- inside a word it stays on that row.
 fn rowedge t view byte, end bool, extend bool = {
+  headready t
   let f = ref ed
   let r = headrow ()
   let p = if end then int rows[r].end else int rows[r].start
@@ -1074,7 +1097,6 @@ fn delete t view byte, p int, time u64 -> int = {
 --     Cmd-Enter               a submit
 --     Ctrl-B, F, P, N         Left, Right, Up, Down
 fn key t view byte, code u32, mods u32, time u64 -> int = {
-  headready t
   let f = ref ed
   var c = code
   var m = mods
@@ -1112,7 +1134,10 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
         c = KEY_DELETE
         m = 0
       }
-      KEY_K => { return delete t (int rows[headrow ()].end) time }
+      KEY_K => {
+        headready t
+        return delete t (int rows[headrow ()].end) time
+      }
       _ => return PASS
     }
   }
@@ -1152,7 +1177,10 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
     let back = c == KEY_BACKSPACE
     if chord == 0 then return delete t (if back then prevat t f.head else nextat t f.head) time
     if chord == ALT && !extend then return delete t (if back then wordstart t f.head else wordend t f.head) time
-    if chord == META && back && !extend then return delete t (int rows[headrow ()].start) time
+    if chord == META && back && !extend then {
+      headready t
+      return delete t (int rows[headrow ()].start) time
+    }
     return PASS
   }
   if c == KEY_ENTER || c == KEY_KPENTER then {
@@ -1266,8 +1294,9 @@ fn point t view byte, x int, y int -> int, int, int = {
   let top = y - f.pady + f.scrolly
   let r = if top < 0 then 0 else least (f.rows - 1) (top / LINE)
   if f.flags & MULTI != 0 && top >= f.rows * LINE then return r, f.len, -1
-  let p, under = hit t r (tofont (x - f.padx * 64 + f.scrollx))
-  r, p, under
+  let actual = resolve t r
+  let p, under = hit t actual (tofont (x - f.padx * 64 + f.scrollx))
+  actual, p, under
 }
 
 -- What a drag by words takes at the point: the word the grapheme there
@@ -1385,7 +1414,11 @@ fn rowsel t view byte, r int -> int, int, bool = {
 -- are laid out anew otherwise, in the place of the field described
 -- longest ago when it had none. Nothing here reads the text to see
 -- whether it changed: a program that writes it says so by the version.
-fn bind f ref Field, t view byte, coord int = {
+fn bind f ref Field, t view byte, coord int = bindat f t coord 0
+
+-- Bind at the current scroll offset. Before replacing row breaks, keep
+-- the source byte at the top of the view for the new layout.
+fn bindat f ref Field, t view byte, coord int, off int = {
   if f.id == 0 then {
     nextid = nextid + 1
     f.id = nextid
@@ -1413,6 +1446,10 @@ fn bind f ref Field, t view byte, coord int = {
     ed.slot = s
     rows = if s == KEPT then fresh[0..ROWS] else tables[s * ROWS..(s + 1) * ROWS]
     if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != want || laid[s].coord != coord then {
+      let offset = off + (if laid[s].shiftframe == frameid then laid[s].shift else 0)
+      if offset > 0 && laid[s].rows > 0 && laid[s].room > 0 then {
+        ed.restore = int rows[least (laid[s].rows - 1) (offset / LINE)].start + 1
+      }
       startrows t
       laid[s].version = ed.version
       laid[s].len = n

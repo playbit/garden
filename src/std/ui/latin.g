@@ -552,12 +552,21 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- (std.ui.memo) with a field of many lines in it is described at
 -- every description, the field's room being known only after it.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
-  edit.bind f t coord
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
   bb.clip = true
   if multi then bb.row = false
   let p = pressed k bb
+  var viewheight = winh
+  var oldoff = 0
+  if multi && sunk == 0 then {
+    let g = int (find (mix (mix els[current].key (u64 1 ^ 0x8000000000000000)) 2))
+    if g != 0 && sent[g].shown then {
+      oldoff = int (-sent[g].n.scrolly)
+      viewheight = int sent[g].n.h
+    }
+  }
+  edit.bindat f t coord oldoff
   if sunk > 0 then {
     edit.unbind f
     leave ()
@@ -568,14 +577,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   els[me].drags = true
   edit.ed.padx = padw me
   edit.ed.pady = padh me
-  var viewheight = winh
-  var oldoff = 0
   if multi then {
-    let g = int (find (mix (mix owner (u64 1 ^ 0x8000000000000000)) 2))
-    if g != 0 && sent[g].shown then {
-      oldoff = int (-sent[g].n.scrolly)
-      viewheight = int sent[g].n.h
-    }
     let cache = ref edit.laid[edit.ed.slot]
     if cache.shiftframe != edit.frameid then {
       cache.shiftframe = edit.frameid

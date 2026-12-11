@@ -874,6 +874,9 @@ the list's overscan. For each remaining paragraph it divides the byte
 length by the measured mean bytes per row, rounding up. Scrolling into
 an estimate measures that paragraph immediately. When a paragraph above
 the view changes height, the scroll moves by the same number of rows.
+Rebuilding a retained layout starts the view on the row containing its
+previous top byte, clamped to the new text, at the same offset within
+the row.
 
 Later frames share a 4 KiB budget across the fields. Each field takes
 the paragraphs nearest its view first. A paragraph stays together even

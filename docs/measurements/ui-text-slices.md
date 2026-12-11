@@ -2,7 +2,7 @@
 
 Setting 65,520 bytes in 819 paragraphs took 32 ms to lay out before
 slicing. For an 80-unit viewport at the top, binding the field and
-laying out the first view now took 364–365 µs. That includes finding
+laying out the first view now took 358–377 µs. That includes finding
 all the line feeds, shaping seven paragraphs (553 text bytes), wrapping
 the visible rows and overscan, and estimating the height of the rest.
 It excludes drawing the rows. Sixteen later frames finished the layout.
@@ -14,15 +14,15 @@ nesting. The full-layout binary is the one used for the [T1
 baseline](ui-text.md). Both ran on the same image, built from
 `a5c6531c` with the kit change. Before each boot the machine had at
 least two seconds at 85% idle, with no other VM, build, compiler or
-headless Chrome. At the six gates the observed idle was 92.88–96.97%,
-the one-minute load 1.70–4.00 and the time since the last input
-699,020–699,037 seconds.
+headless Chrome. At the six gates the observed idle was 95.49–97.70%,
+the one-minute load 1.81–1.99 and the time since the last input
+699,574–699,591 seconds.
 
 | Round | Before, full layout (ms) | After, first view (µs) | After, full-layout check (µs) | Deferred frames |
 |---|---:|---:|---:|---:|
-| 1 | 32 | 365 | 31,587 | 16 |
-| 2 | 32 | 365 | 31,664 | 16 |
-| 3 | 32 | 364 | 31,655 | 16 |
+| 1 | 32 | 367 | 31,624 | 16 |
+| 2 | 32 | 377 | 31,636 | 16 |
+| 3 | 32 | 358 | 31,628 | 16 |
 
 `tests.uiedit.costs` uses the [field timing workload](ui-fields.md#a-key-in-the-engine)
 at a width of 400 units, with 79 text bytes and one line feed per

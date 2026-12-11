@@ -69,6 +69,7 @@ fn main = {
   costs ()
   slices ()
   crowded ()
+  positions ()
 }
 
 -- Field f's text is s, written as a program writes its own, with
@@ -1117,4 +1118,60 @@ fn crowded = {
     }
   }
   panic "uiedit: large fields kept requesting frames after their queues should have emptied\n"
+}
+
+-- Input and invalidation in a field whose paragraphs are two rows each.
+fn positions = {
+  use std.ui.edit std.ui
+  let bytes = huge[0..8000]
+  for i in 0..bytes.len { bytes[i] = if i % 80 == 79 then 10 else if i % 8 == 7 then 32 else 97 }
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = 7999 }
+  ui.describing = ui.describing + 1
+  roomy (ref f) bytes 400
+  edit.bind (ref f) bytes coord
+  edit.wraps bytes
+  edit.laid[edit.ed.slot].pending = 0
+  assert edit.ed.rows == 200
+  let dragbyte = int edit.rows[31].start
+  let visible = edit.rows[50].start
+  edit.unbind (ref f)
+  let _ = ui.set (ref f) bytes bytes[0..7999]
+  let old = 50 * edit.LINE + 7
+  edit.bindat (ref f) bytes coord old
+  let off = edit.viewport bytes old 80
+  assert edit.rows[off / edit.LINE].start == visible && off % edit.LINE == 7
+  edit.ed.scrolly = off
+  edit.ed.anchor = 0
+  edit.ed.head = 1
+  let cache = ref edit.laid[edit.ed.slot]
+  let pending = cache.pending
+  assert pending > 0 && edit.rows[0].pending
+  assert edit.key bytes edit.KEY_C edit.META 0 == edit.COPY
+  assert edit.key bytes 999 0 0 == edit.PASS
+  assert cache.pending == pending && edit.ed.scrolly == off
+  edit.unbind (ref f)
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  let _ = edit.viewport bytes 0 80
+  assert edit.rows[31].pending
+  edit.press bytes 0 0 1
+  edit.drag bytes 0 (31 * edit.LINE)
+  assert edit.ed.head == dragbyte
+  edit.release ()
+  edit.unbind (ref f)
+  edit.bind (ref f) bytes coord
+  edit.wraps bytes
+  edit.laid[edit.ed.slot].pending = 0
+  edit.unbind (ref f)
+  f.version = f.version + 1
+  let near = 192 * edit.LINE + 7
+  edit.bindat (ref f) bytes coord near
+  assert edit.viewport bytes near 80 == near
+  edit.unbind (ref f)
+  assert edit.roomed f.id 1000
+  edit.bind (ref f) bytes coord
+  let nearend = 94 * edit.LINE + 7
+  assert edit.viewport bytes nearend 80 == nearend && edit.ed.rows == 100
+  edit.unbind (ref f)
+  print "uiedit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset\n"
 }
