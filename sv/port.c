@@ -86,7 +86,7 @@ static void interest(struct port* p) {
 #define SOCK_STREAM      1
 #define VMADDR_CID_HOST  2
 #define PORT_VSOCK       7000
-#define BOOT_REPORT_NODE 11 /* native, supervisor output only; survives exec of a slot */
+#define BOOT_REPORT_NODE 11 /* native supervisor report and final ack; survives exec of a slot */
 #define WEB_BLOB_VSOCK   10 /* browser-only listener, outside the native console ports 0..9 */
 struct sockaddr_vm {
     uint16_t family;

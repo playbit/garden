@@ -649,7 +649,9 @@ none, whatever the Finder shows for it.
   supervisor diagnostics to virtio console port 11. A slot's supervisor
   inherits that descriptor across exec. Cells write to the ordinary
   console, so their output can be displayed alongside the supervisor's
-  report while the CLI reads init's exit status from port 11.
+  report while the CLI reads init's exit status from port 11. Before
+  power-off, the supervisor sends a final record and waits up to ten
+  seconds for the CLI to acknowledge it on the same port.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
   (host/macos/standalone.swift). The disk and the run's files are the

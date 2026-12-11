@@ -763,14 +763,30 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
 
 // The VM writes cell output directly to our stdout. Forward complete
 // supervisor records to the same console and observe only that stream.
-private func bootReport(_ report: Pipe, observe: (String) -> Void) {
+private func runWithBootReport(_ proc: Process, observe: (String) -> Void) throws {
+    var pair = [Int32](repeating: -1, count: 2)
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure("cannot create boot report socket") }
+    let report = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+    let guest = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+    var one: Int32 = 1
+    guard setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+        throw Failure("cannot configure boot report socket")
+    }
+    proc.standardError = guest
+    try proc.run()
+    try guest.close()
     var pending = Data()
     while true {
-        let bytes = report.fileHandleForReading.availableData
+        let bytes = report.availableData
         pending.append(bytes)
         while let end = pending.firstIndex(of: 10) {
-            FileHandle.standardOutput.write(pending[...end])
-            observe(String(decoding: pending[..<end], as: UTF8.self).trimmingCharacters(in: .newlines))
+            let line = String(decoding: pending[..<end], as: UTF8.self).trimmingCharacters(in: .newlines)
+            if line == "sv: end of boot report" {
+                guard writeAll(report.fileDescriptor, [1], 1) else { throw Failure("cannot acknowledge boot report") }
+            } else {
+                FileHandle.standardOutput.write(pending[...end])
+                observe(line)
+            }
             pending.removeSubrange(...end)
         }
         if bytes.isEmpty || pending.count > 4096 {
@@ -787,7 +803,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
                  prepareMissing: (() throws -> Void)?) throws {
     var prepare = prepareMissing
     while true {
-        let proc = Process(), report = Pipe()
+        let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
         proc.arguments = arguments
         var env = ProcessInfo.processInfo.environment
@@ -795,12 +811,12 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if standalone { env["GARDEN_PROFILE"] = home }
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
-        if !binaries { proc.standardError = report }
         var selected = root == nil, started = binaries, exited = false, succeeded = binaries, missing = false
         var initCell: Substring?
-        try proc.run()
-        if !binaries {
-            bootReport(report) { line in
+        if binaries {
+            try proc.run()
+        } else {
+            try runWithBootReport(proc) { line in
                 if let root, line == "sv: boot: system=\(root): no slot holds that root" { missing = true }
                 if line.hasPrefix("sv: boot: the root ") {
                     selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true

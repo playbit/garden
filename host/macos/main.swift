@@ -415,7 +415,8 @@ do {
     if reportBoot {
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-boot-report"
-        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: FileHandle.standardError)
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: FileHandle.standardError,
+                                                          fileHandleForWriting: FileHandle.standardError)
         consoleDevice.ports[11] = port
     }
     if let buildPort {
