@@ -282,7 +282,11 @@ fn samestr a buffer 512 byte, b str -> bool = {
 -- alike, including the empty one after a final separator. In the full
 -- history, dropping an older message preserves room for the composer.
 fn separators = {
-  use std.ui sys.home.data sys.home std.ui.latin
+  use sys.home std.ui sys.home.data sys.home.answers std.ui.latin
+  assert answers.oneline "日本語"
+  assert !answers.oneline "ab"
+  assert !answers.oneline "a b"
+  assert !answers.oneline "a b"
   var note = buffer byte
   for _ in 0..1200 { for b in " " { push note b } }
   let predicted = home.panel.textcost note 240 (latin.medium ())

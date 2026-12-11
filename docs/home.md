@@ -339,8 +339,8 @@ sequenceDiagram
   "Started thread from `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that
   answers without end is cut off (docs/m6.md 3). A name, a summary and
-  an author are each one line: Home refuses one with a control
-  character in it.
+  an author are each one line. Home refuses an ASCII control or a Unicode
+  mandatory line separator in these values and in the agent’s activity.
 - Garden.app's agent service, `garden agent` (docs/m6.md 7), answers:
   `vzrun` starts it when `./run.sh` with no arguments, `garden boot`, or
   the app by itself starts an instance. It finds Claude
