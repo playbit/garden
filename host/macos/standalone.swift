@@ -377,11 +377,13 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
         var apps = ["gateway.bin", "source.bin"]
         var devices = ["agent=" + home + "/garden.sock"]
         switch args[2] {
-        case "local": break
-        case "direct":
-            roles += " peer=1 fs=2"
+        case "local", "direct":
+            roles += " fs=2"
             apps.append("fs.g.bin")
-            devices.append("peer=" + home + "/garden.peer.sock")
+            if args[2] == "direct" {
+                roles += " peer=1"
+                devices.append("peer=" + home + "/garden.peer.sock")
+            }
         case "ap":
             roles += " quic=2 gardenap=3 vault=4 fs=5"
             apps += ["quicprovider.g.bin", "gardenap.g.bin", "vault.g.bin", "fs.g.bin"]

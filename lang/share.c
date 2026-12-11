@@ -309,7 +309,10 @@ static enum share_result pin(
         else if (received || flag == SHARE_PUBLISHED) {
             if (!g->transfer_assets || !g->transfer_assets(&inv->assets, flag == SHARE_PUBLISHED))
                 result = SHARE_ERROR;
-        } else if (!g->verify_local_assets || !g->verify_local_assets(&inv->assets)) {
+        } else if (
+            !g->verify_local_assets
+            || !g->verify_local_assets(&inv->assets, share_pending_root(g, root)))
+        {
             out_put(g->err, "source: cannot verify the program's local blobs\n");
             result = SHARE_MISSING;
         }

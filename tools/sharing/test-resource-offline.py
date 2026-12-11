@@ -99,6 +99,18 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     catalog = (repo / "src/std/paint/sdr.wgsl").read_bytes()
     (tree / "catalog.g").write_text(
         f'const SHADER str = blob "{ident(catalog)}"\nfn main = {{ assert SHADER.len > 0 }}\n')
+    # Refuse the payload at END, after all G4 source objects are durable.
+    # The offline retry must give an ordinary fs client a receipt as well.
+    recovery = (repo / "src/std/paint/backdrop.wgsl").read_bytes()
+    g4 = repo / "tests/fixtures/g4"
+    shutil.copyfile(g4 / "system.g", tree / "system.g")
+    (tree / "platform.g").write_text(f'const SV str = "{hashlib.sha256((build / "sv").read_bytes()).hexdigest()}"\n')
+    child = (g4 / "child.g").read_text().replace("  try send report", "  assert IMAGE.len > 0\n  try send report")
+    (tree / "child.g").write_text(f'const IMAGE str = blob "{ident(recovery)}"\n\n' + child)
+    (tree / "receipt.g").write_text(
+        'fn main = {\n  use std.fs\n  let tx, _ = endpoint fs.Attach\n  var root = fs.Root { tx }\n'
+        f'  let id = sys.home.look.unhex "{locator(recovery)}"\n'
+        '  let status, _ = fs.pin root id\n  assert status == fs.Ok\n  print "recovered blob receipt\\n"\n}\n')
     large = hashlib.shake_256(b"Garden offline install").digest(1048536)
     for name, data in [("empty", b""), ("large", large), ("unused", b"never shared")]:
         (blobs / name).write_bytes(data)
@@ -122,7 +134,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         '    if event.kind == sys.Key && event.code == 42 && event.value == 1 then {\n'
         '      bodies.main ()\n      exit 0\n    }\n  }\n  assert false\n}\n')
 
-    def boot(name, online=True, fs="fs.g.bin", program=None, display=False):
+    def boot(name, online=True, fs="fs.g.bin", program=None, display=False, fsclient=False):
         cells = ["gateway.bin", "source.bin"]
         roles = ["service=0", "gateway=0", "source=1", "buildport=0"]
         if fs:
@@ -143,7 +155,8 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         else:
             roles += ["offscreen=1"]
         if program and not display:
-            roles += [f"compositor={len(cells)}"]
+            role = "fsclient" if fsclient else "compositor"
+            roles += [f"{role}={len(cells)}"]
         binaries = ["_build/apps/" + cell for cell in cells]
         if program:
             binaries.append(program.relative_to(repo))
@@ -294,7 +307,27 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 assert miss in log and verified in log.split(miss, 1)[1]
                 pong.src(friend, "drop", bundled)
                 adapter.check_capture(private / "capture")
+                system = pong.src(author, "hash", "main", "system.main").split()[0]
+                pong.src(author, "publish", system)
+                (public / blob.blob_key(hashlib.sha256(recovery).digest())).unlink()
+                pong.src(friend, "add", system)
+                state(friend, system, "failed")
+                # A live AP retry still needs its verified read origin.
+                assert pong.src(friend, "add", system) == "fetching"
+                state(friend, system, "failed")
             halt(author)
+            halt(friend)
+        offline = pong.garden("boot", friend, "network=0", system).stdout
+        assert "no slot holds" in offline and "source missing" not in offline and "G root ready" in offline, offline
+        with tempfile.TemporaryDirectory(dir=build) as dirname:
+            probe = Path(dirname)
+            with (probe / "receipt.c").open("wb") as stream:
+                subprocess.run([build / "lang", "build", tree, "receipt.main"], stdout=stream, check=True)
+            subprocess.run([build / "app-backend", "--direct", build / "app.env", probe / "receipt.c", probe], check=True)
+            boot(friend, online=False, program=probe / "app.bin", fsclient=True)
+            state(friend, system, "installed")
+            adapter.wait_log(friend, b"recovered blob receipt")
+            print("Offline G4 recovery committed a receipt readable with std.fs.pin", flush=True)
             halt(friend)
         boot(friend, online=False)
         state(friend, first, "installed")

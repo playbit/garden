@@ -246,17 +246,6 @@ static int blob_have(const uint8_t id[32], uint64_t* length) {
     return cell_asset(&catalog, id, length) || fs_describe(id, length) == FS_OK;
 }
 
-/* Installation checks this instance has every blob of the closure before
- * the installed pin is committed. */
-static int verify_local_assets(const struct share_assets* assets) {
-    for (uint32_t i = 0; i < assets->count; i++) {
-        uint64_t length;
-        if (build_now() >= install_deadline || !blob_have(assets->entries[i].id, &length))
-            return 0;
-    }
-    return build_now() < install_deadline;
-}
-
 /* A put reaches the file system a piece at a time through this one Memory,
  * so no cell holds a blob whole. */
 #define FS_PIECE_MAX (UINT64_C(1) << 20)
@@ -327,6 +316,35 @@ static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
     return fs_seal(tag, n, id) == FS_OK;
 }
 
+/* A remote install needs a filesystem receipt even when the image can
+ * supply the payload offline. Check the Blob ID returned by the seal. */
+static int retain_catalog_asset(const uint8_t id[32], const uint8_t* bytes, uint64_t length) {
+    uint64_t retained;
+    int      status = fs_describe(id, &retained);
+    if (status != FS_MISSING)
+        return status == FS_OK && retained == length;
+    uint8_t sealed[32];
+    return fs_put(bytes, length, sealed) && !memcmp(id, sealed, 32);
+}
+
+static int verify_local_assets(const struct share_assets* assets, int retain) {
+    for (uint32_t i = 0; i < assets->count; i++) {
+        if (build_now() >= install_deadline)
+            return 0;
+        const uint8_t* id = assets->entries[i].id;
+        uint64_t       length;
+        const uint8_t* bytes = cell_asset(&catalog, id, &length);
+        if (bytes && !retain)
+            continue;
+        if (bytes && !ap_link) {
+            if (!retain_catalog_asset(id, bytes, length))
+                return 0;
+        } else if (fs_describe(id, &length) != FS_OK)
+            return 0;
+    }
+    return build_now() < install_deadline;
+}
+
 /* The operator names the public audience explicitly. A source hash alone
  * uploads only the catalog's bytes. */
 static int export_public;
@@ -365,14 +383,9 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
             /* The verified local catalog can supply the retained payload
              * on a direct link without a route to a blob provider. */
             uint64_t       length;
-            uint8_t        id[32];
             const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
             if (bytes && !ap_link) {
-                uint64_t retained;
-                int      status = fs_describe(q.data, &retained);
-                ok = status == FS_OK && retained == length;
-                if (status == FS_MISSING)
-                    ok = fs_put(bytes, length, id) && !memcmp(id, q.data, 32);
+                ok = retain_catalog_asset(q.data, bytes, length);
             } else {
                 ok = fs_exchange(&q, &r, NULL, NULL) && !r.status;
             }

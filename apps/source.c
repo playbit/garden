@@ -1129,8 +1129,8 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
     graph_end(g, 0);
     if (!pending)
         return 0;
-    if (peer.fetching && !memcmp(peer.root, source, sizeof peer.root))
-        return SYS_E_BUSY; /* END owns the install on a live transfer. */
+    if ((peer.fetching || ap_pending) && !memcmp(peer.root, source, sizeof peer.root))
+        return SYS_E_BUSY; /* Add owns the install, including across an AP reconnect. */
 
     /* The last PACK can be durable even if END never arrived. Finish the
      * same verified local install as Add before allowing this cache to build. */
@@ -1386,7 +1386,8 @@ static int shared_source(const struct source_request* q) {
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
         enum share_result result = share_walk(g, root, &closure, name);
-        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(&closure.assets)))
+        if (result == SHARE_OK
+            && (!closure.assets.count || verify_local_assets(&closure.assets, 0)))
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }

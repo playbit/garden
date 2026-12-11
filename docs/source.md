@@ -978,6 +978,9 @@ source object triggers Add by hash over a configured direct link or the AP.
 Source verifies the received objects and reconstructed bindings in its
 replica-local store. If the link ends after the last complete object and
 before END, a retry can verify the closure and install its pin offline.
+An Add keeps ownership of its installation across AP reconnects. On
+offline recovery, the management filesystem retains any missing public
+catalog payload before Source commits the installed pin.
 The builder checks the requested revision and the
 programs it names there, independently of the authored ref. After staging,
 the CLI halts management and boots the explicit selection. Current and good

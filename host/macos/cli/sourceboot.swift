@@ -117,13 +117,13 @@ private func prepareSource(_ instance: Instance, _ hash: String, network: Bool) 
             management.network = transport == "ap"
             management.options = ["gateway=0", "source=1"]
             management.binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
-            if transport == "direct" {
-                management.options += ["peer=1", "fs=2"]
-                management.binaries.append("_build/apps/fs.g.bin")
-            }
             if transport == "ap" {
                 management.options += ["quic=2", "gardenap=3", "vault=4", "fs=5"]
                 management.binaries += ["quicprovider.g.bin", "gardenap.g.bin", "vault.g.bin", "fs.g.bin"].map { "_build/apps/" + $0 }
+            } else {
+                management.options.append("fs=2")
+                management.binaries.append("_build/apps/fs.g.bin")
+                if transport == "direct" { management.options.append("peer=1") }
             }
             run = try boot(instance, management, preparation: true)
         }

@@ -93,7 +93,7 @@ struct graph {
      * before a local installation (lang/share.c). */
     int (*hold_assets)(const struct share_assets*);
     int (*transfer_assets)(const struct share_assets*, int publish);
-    int (*verify_local_assets)(const struct share_assets*);
+    int (*verify_local_assets)(const struct share_assets*, int retain);
     struct kv*           s;   /* the embedder's, open */
     struct out*          out; /* the embedder's: what an operation answers */
     struct out*          err; /* and what is wrong, the compiler's diagnostics among it */
