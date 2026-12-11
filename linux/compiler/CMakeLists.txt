@@ -6,7 +6,7 @@ target_include_directories(garden-llvm-linux PRIVATE
   "${LLVM_MAIN_SRC_DIR}/../clang/include" "${LLVM_BINARY_DIR}/tools/clang/include"
   "${LLVM_MAIN_SRC_DIR}/../lld/include")
 target_link_libraries(garden-llvm-linux PRIVATE clangCodeGen clangFrontend lldELF)
-target_link_options(garden-llvm-linux PRIVATE -static LINKER:--gc-sections)
+target_link_options(garden-llvm-linux PRIVATE -static LINKER:--gc-sections LINKER:--icf=safe)
 
 add_executable(garden-cc-service service.c confine.c "${GARDEN_ROOT}/lib/sha256.c")
 target_include_directories(garden-cc-service PRIVATE "${GARDEN_ROOT}")

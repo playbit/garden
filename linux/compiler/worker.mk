@@ -15,13 +15,15 @@ $(WORKER_BUILD)/worker.ok: $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOO
 	@cd $(WORKER_BUILD) && python3 $(abspath deps/llvm/cc1.py) $(abspath $(LLVM_PKG))/bin/llvm $(firstword $(subst ., ,$(LLVM_RELEASE))) $(CELL_FLAGS)
 	cmake -G Ninja -S $(LLVM_SOURCE)/llvm -B $(WORKER_BUILD)/build \
 	  -DCMAKE_TOOLCHAIN_FILE=$(abspath $(TOOLCHAIN)) -DCMAKE_BUILD_TYPE=MinSizeRel \
-	  -DCMAKE_C_FLAGS_MINSIZEREL='-Os -DNDEBUG' -DCMAKE_CXX_FLAGS_MINSIZEREL='-Os -DNDEBUG' \
+	  -DCMAKE_C_FLAGS_MINSIZEREL='-Oz -DNDEBUG' \
+	  -DCMAKE_CXX_FLAGS_MINSIZEREL='-Oz -DNDEBUG -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination' \
 	  -DLLVM_HOST_TRIPLE=aarch64-unknown-linux-musl -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-unknown-none-elf \
 	  -DLLVM_TARGETS_TO_BUILD=AArch64 -DLLVM_ENABLE_PROJECTS='clang;lld' \
 	  -DLLVM_NATIVE_TOOL_DIR=$(NATIVE_TOOLS) -DLLVM_TABLEGEN=$(NATIVE_TOOLS)/llvm-tblgen \
 	  -DCLANG_TABLEGEN=$(NATIVE_TOOLS)/clang-tblgen \
 	  -DLLVM_EXTERNAL_PROJECTS=garden -DLLVM_EXTERNAL_GARDEN_SOURCE_DIR=$(abspath $(GUEST_CC_DIR)) \
 	  -DGARDEN_CC1_DIR=$(abspath $(WORKER_BUILD)) -DGARDEN_ROOT=$(CURDIR) \
+	  -DLLVM_ENABLE_UNWIND_TABLES=OFF -DLLVM_ENABLE_LTO=Full \
 	  -DLLVM_ENABLE_THREADS=OFF -DLLVM_ENABLE_PIC=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBXML2=OFF \
 	  -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBPFM=OFF \
 	  -DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_ENABLE_CURL=OFF -DLLVM_ENABLE_PLUGINS=OFF \
@@ -29,6 +31,7 @@ $(WORKER_BUILD)/worker.ok: $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOO
 	  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_APPEND_VC_REV=OFF -DLLVM_ENABLE_BINDINGS=OFF
 	cmake --build $(WORKER_BUILD)/build --parallel 12 --target garden-llvm-linux garden-cc-service
 	$(LLVM_BIN)/llvm-strip -o $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/build/bin/garden-llvm-linux
+	$(LLVM_BIN)/llvm-strip -o $(WORKER_BUILD)/garden-cc-service $(WORKER_BUILD)/build/bin/garden-cc-service
 	@$(LLVM_BIN)/llvm-readelf -h -l -d $(WORKER_BUILD)/garden-llvm > $(WORKER_BUILD)/elf.txt
 	@awk '/Machine:.*AArch64/ { arm=1 } /INTERP|NEEDED|DYNAMIC/ { dynamic=1 } END { exit !arm || dynamic }' $(WORKER_BUILD)/elf.txt
 	@touch $@

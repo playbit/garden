@@ -14,7 +14,7 @@ includes = sorted(set(re.findall(r'#include \\"([\w./]+)\\"', "".join(
 deps = subprocess.check_output([*compiler, "-M", "-x", "c", "-"],
     input="".join(f'#include "{h}"\n' for h in includes), text=True,
     env={"PATH": "/usr/bin:/bin"}).replace("\\\n", " ").split()[1:]
-files = {"/cc-service": worker / "build/bin/garden-cc-service",
+files = {"/cc-service": worker / "garden-cc-service",
          "/cc/garden-llvm": worker / "garden-llvm"}
 for path in map(Path, deps):
     rel = path.relative_to(sdk) if path.is_relative_to(sdk) else path
