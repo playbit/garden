@@ -761,35 +761,23 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
 }
 
-// Drain both consoles up to power-off. Write complete lines together so
-// adjacent cell output and supervisor diagnostics stay readable. Only
-// supervisor lines reach the status reader.
-private func bootOutput(_ console: Pipe, _ report: Pipe, observe: (String) -> Void) throws {
-    let inputs = [console, report].map { $0.fileHandleForReading }
-    var fds = inputs.map { pollfd(fd: $0.fileDescriptor, events: Int16(POLLIN), revents: 0) }
-    var pending = [Data(), Data()]
-    while fds.contains(where: { $0.fd >= 0 }) {
-        if poll(&fds, 2, -1) < 0 {
-            if errno == EINTR { continue }
-            throw Failure("cannot read the boot console: " + String(cString: strerror(errno)))
+// The VM writes cell output directly to our stdout. Forward complete
+// supervisor records to the same console and observe only that stream.
+private func bootReport(_ report: Pipe, observe: (String) -> Void) {
+    var pending = Data()
+    while true {
+        let bytes = report.fileHandleForReading.availableData
+        pending.append(bytes)
+        while let end = pending.firstIndex(of: 10) {
+            FileHandle.standardOutput.write(pending[...end])
+            observe(String(decoding: pending[..<end], as: UTF8.self).trimmingCharacters(in: .newlines))
+            pending.removeSubrange(...end)
         }
-        for i in fds.indices where fds[i].revents != 0 {
-            let bytes = inputs[i].availableData
-            pending[i].append(bytes)
-            while let end = pending[i].firstIndex(of: 10) {
-                FileHandle.standardOutput.write(pending[i][...end])
-                if i == 1 {
-                    observe(String(decoding: pending[i][..<end], as: UTF8.self).trimmingCharacters(in: .newlines))
-                }
-                pending[i].removeSubrange(...end)
-            }
-            // Untrusted stdout can have arbitrarily long, unterminated lines.
-            if bytes.isEmpty || pending[i].count > 4096 {
-                FileHandle.standardOutput.write(pending[i])
-                pending[i].removeAll()
-            }
-            if bytes.isEmpty { fds[i].fd = -1 }
+        if bytes.isEmpty || pending.count > 4096 {
+            FileHandle.standardOutput.write(pending)
+            pending.removeAll()
         }
+        if bytes.isEmpty { return }
     }
 }
 
@@ -799,7 +787,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
                  prepareMissing: (() throws -> Void)?) throws {
     var prepare = prepareMissing
     while true {
-        let proc = Process(), console = Pipe(), report = Pipe()
+        let proc = Process(), report = Pipe()
         proc.executableURL = URL(fileURLWithPath: bundle + "/Contents/MacOS/GardenVM")
         proc.arguments = arguments
         var env = ProcessInfo.processInfo.environment
@@ -807,15 +795,12 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if standalone { env["GARDEN_PROFILE"] = home }
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
-        if !binaries {
-            proc.standardOutput = console
-            proc.standardError = report
-        }
+        if !binaries { proc.standardError = report }
         var selected = root == nil, started = binaries, exited = false, succeeded = binaries, missing = false
         var initCell: Substring?
         try proc.run()
         if !binaries {
-            try bootOutput(console, report) { line in
+            bootReport(report) { line in
                 if let root, line == "sv: boot: system=\(root): no slot holds that root" { missing = true }
                 if line.hasPrefix("sv: boot: the root ") {
                     selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true

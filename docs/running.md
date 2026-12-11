@@ -307,6 +307,9 @@ console until power-off or interruption. A root that exits before signaling
 readiness returns a boot error. Only a missing slot starts preparation. A complete local
 source closure builds offline. On a source miss, the preparation boot runs
 Source's Add protocol and waits for the verified closure before staging.
+Accepted inventory batches and payload pieces extend the 120-second idle
+deadline. The progress clock spans AP reconnections. Object and byte
+counts report completed, verified objects in the current conversation.
 The checked closure gets the usual installed source pin. Every boot uses
 the named instance's disk. The selected boot has no agent
 port, compiler or network device. The CLI reads init's exit status from

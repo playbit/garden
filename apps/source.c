@@ -855,20 +855,18 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     struct kv*     s = graph.s;
     struct kv_stat before;
     kv_stat(s, &before);
-    uint64_t fetching = peer.fetching;
-    uint32_t previous = peer.objects;
-    uint32_t bytes = peer.bytes;
-    uint32_t partial = peer.used;
-    int      ok = share_frame(&peer, frame, size);
+    uint64_t                fetching = peer.fetching;
+    uint32_t                previous = peer.objects;
+    uint32_t                bytes = peer.bytes;
+    enum share_frame_result result = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
         peer.fetching = 0;
         peer.objects = previous;
         peer.bytes = bytes;
-        ok = 0;
+        result = SHARE_INVALID;
     }
-    if (fetching && ok
-        && (previous != peer.objects || partial != peer.used
-            || (!peer.fetching && frame[1] == SHARE_END)))
+    int ok = result != SHARE_INVALID;
+    if (result == SHARE_RECEIVED)
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
     if (fetching && (!peer.fetching || previous != peer.objects || bytes != peer.bytes))
         status_changed();
@@ -939,9 +937,9 @@ static void ap_feed(const uint8_t* bytes, uint32_t size) {
             if (message[0] == AP_READY) {
                 uint8_t root[32];
                 memcpy(root, peer.root, sizeof root);
-                started = cell_ticks();
-                elapsed = 0;
-                if (share_fetch(&peer, started, root))
+                /* A reconnect begins a fresh wire conversation within the
+                 * same Add. Keep the time of its last accepted progress. */
+                if (share_fetch(&peer, cell_ticks(), root))
                     return;
             }
             ap_pending = 0;

@@ -74,7 +74,10 @@ struct share_peer {
 int share_install_received(struct share_peer* p);
 int share_drop(struct share_peer* p, const uint8_t root[32]);
 int share_fetch(struct share_peer* p, uint64_t id, const uint8_t root[32]);
-int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size);
+/* Accepted receive frames advance this fetch. Serving a request or ignoring
+ * a stale conversation is handled without advancing it. */
+enum share_frame_result { SHARE_INVALID, SHARE_HANDLED, SHARE_RECEIVED };
+enum share_frame_result share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size);
 /* Byte link only. 0xc0 delimits a length-prefixed, escaped frame. */
 #define SHARE_WIRE_MAX (2u + 2u * (2u + SHARE_FRAME))
 struct share_stream {
