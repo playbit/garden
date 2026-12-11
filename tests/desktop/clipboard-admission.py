@@ -20,9 +20,9 @@ def exercise(name):
     cli("boot", "offscreen=1", "incognito=1", "service=0", "gateway=0", "clipboard=1", "compositor=2",
         "_build/apps/gateway.g.bin", "_build/apps/clipboard.g.bin", "_build/tests/displayclip.bin")
     try:
-        pushed = cli("push", "_build/tests/clipboardadmission.g.bin").stdout
+        pushed = cli("push", "_build/tests/clipboard_admission.g.bin").stdout
         binary = re.search(r"garden: (\w+),", pushed).group(1)
-        provider_push = cli("push", "_build/tests/clipboardprovider.g.bin").stdout
+        provider_push = cli("push", "_build/tests/clipboard_provider.g.bin").stdout
         provider = re.search(r"garden: (\w+),", provider_push).group(1)
         for i in range(12):
             cli("start", binary, f"port-{i}", "clipboard")

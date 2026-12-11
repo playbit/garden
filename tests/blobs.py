@@ -134,14 +134,14 @@ def extent_recovery(temp):
     seed = temp / "extent-seed.img"
     with seed.open("wb") as f:
         f.truncate(256 << 20)
-    assert "seeded original revision" in boot(seed, "fsids=13000-13000", program="fsextentseed")
-    assert "prior revision visible" in boot(seed, "", program="fsextents")
+    assert "seeded original revision" in boot(seed, "fsids=13000-13000", program="fs_extent_seed")
+    assert "prior revision visible" in boot(seed, "", program="fs_extents")
     stopped(seed)
     for name, program, marker, service in (
-        ("before", "fscheckpoint", "replacement checkpointed before close", "/apps/fs.g.bin"),
-        ("after", "fsreplace", "durable replacement before reply", "/tests/fsreplycut.g.bin"),
-        ("live", "fsreplace", None, "/apps/fs.g.bin"),
-        ("full", "fsextentfull", None, "/apps/fs.g.bin"),
+        ("before", "fs_checkpoint", "replacement checkpointed before close", "/apps/fs.g.bin"),
+        ("after", "fs_replace", "durable replacement before reply", "/tests/fs_reply_cut.g.bin"),
+        ("live", "fs_replace", None, "/apps/fs.g.bin"),
+        ("full", "fs_extent_full", None, "/apps/fs.g.bin"),
     ):
         disk = temp / f"extent-{name}.img"
         shutil.copyfile(seed, disk)
@@ -167,10 +167,10 @@ def extent_recovery(temp):
                     pos = data.find(needle, pos + 1)
                 assert changed
             assert subprocess.run([BUILD / "storeverify", damaged_draft], capture_output=True).returncode != 0
-            recovered = boot(damaged_draft, "", program="fsextents")
+            recovered = boot(damaged_draft, "", program="fs_extents")
             assert "prior revision visible" in recovered, recovered[-6000:]
             assert stopped(damaged_draft) - cut_free >= (32 << 20) // 4096
-        reopened = boot(disk, "", program="fsextents")
+        reopened = boot(disk, "", program="fs_extents")
         expected = "new replacement visible" if name in ("after", "live") else "prior revision visible"
         assert expected in reopened, reopened[-6000:]
         free = stopped(disk)
@@ -190,7 +190,7 @@ def extent_recovery(temp):
                 pos = data.find(page)
                 assert pos >= 0 and data.find(page, pos + 1) == -1
                 data[pos + 8] ^= 1
-            broken = boot(damaged, "", program="fsextentdamage")
+            broken = boot(damaged, "", program="fs_extent_damage")
             assert "damaged extent rejected and historical pin intact" in broken and "fails its hash" in broken
             # The reader that mapped the damaged body ended at its first read of the block.
             assert len(re.findall(r"ended at a load from 0x[0-9a-f]+: block 0 of space [0-9a-f]+ cannot be read here", broken)) == 1, broken[-6000:]
@@ -204,7 +204,7 @@ def large_files(growth=False):
     sizes = {257 << 30: "capacity"} if growth else {3 << 30: "three", 20 << 30: "twenty"}
     expected = expected_files(sizes)
     disk_gib = 272 if growth else 32
-    program = "fsobjectgrowth" if growth else "fslarge"
+    program = "fs_object_growth" if growth else "fs_large"
     with tempfile.TemporaryDirectory(dir=BUILD) as path:
         image = Path(path) / "large.img"
         with image.open("wb") as f:
@@ -299,15 +299,15 @@ def main():
         fork = Path(temp) / "fork.img"
         with fork.open("wb") as file:
             file.truncate(256 << 20)
-        run_boot(fork, "locally sealed and reopened", False, "blobfork.g")
-        run_boot(fork, "locally sealed and reopened", False, "blobfork.g", fork=True)
-        run_boot(fork, "existing parent binding reopened", False, "blobfork.g")
+        run_boot(fork, "locally sealed and reopened", False, "blob_fork.g")
+        run_boot(fork, "locally sealed and reopened", False, "blob_fork.g", fork=True)
+        run_boot(fork, "existing parent binding reopened", False, "blob_fork.g")
         subprocess.run([BUILD / "storeverify", fork], check=True)
         print("fork resealed its inherited ID; original parent reopened after fork exit")
         duplicate = Path(temp) / "duplicate.img"
         with duplicate.open("wb") as file:
             file.truncate(1 << 30)
-        run_boot(duplicate, "repeated 256 MiB seal reused its retained body", False, "blobduplicate.g")
+        run_boot(duplicate, "repeated 256 MiB seal reused its retained body", False, "blob_duplicate.g")
         subprocess.run([BUILD / "storeverify", duplicate], check=True)
         print("repeated 256 MiB seal")
         log = run_boot(duplicate, "owned tree ", False, "blobdiscovery")

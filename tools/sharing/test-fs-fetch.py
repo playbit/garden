@@ -28,7 +28,7 @@ def fixture(private, binaries):
     tree = private / "src"
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns(".base", "tests"))
     shutil.copytree(pong.REPO / "tests/fixtures/fs-fetch", tree / "tests/fsfetch")
-    shutil.copy2(pong.REPO / "src/tests/fsclient.g", tree / "tests/fsclient.g")
+    shutil.copy2(pong.REPO / "src/tests/fs_client.g", tree / "tests/fs_client.g")
     for entry in ("incoming", "read"):
         out = binaries / entry
         out.mkdir()

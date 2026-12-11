@@ -5,6 +5,8 @@ game or app. Home and the compositor are programs on that substrate. Keep a
 change that serves only one of them in that program.
 
 - **Writing an app?** Write new apps in G. Start with the [G primer](docs/lang-primer.md).
+  Use snake_case for multiword namespace components and their file or
+  directory names, as in `std.wgpu.command_encoder`.
   Use `_build/lang` to read by name with `list src <namespace>`,
   `show src <definition>` and `find src <name>`.
 - **Changing Garden itself?** Start with the relevant milestone and acceptance

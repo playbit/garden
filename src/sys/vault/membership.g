@@ -26,7 +26,7 @@ fn publickey role std.vault.FsRole, secret str, reply ref std.vault.FsReply -> s
     for b in publickey { push reply.data b }
   } else if role == vault.RecipientKey then {
     var publickey = arr 1216 byte
-    if !std.fswrap.publickey secret publickey then return vault.Invalid
+    if !std.fs_wrap.publickey secret publickey then return vault.Invalid
     for b in publickey { push reply.data b }
   } else {
     let digest = commitment secret
@@ -51,7 +51,7 @@ fn wrap q ref std.vault.FsRequest, secret str, reply ref std.vault.FsReply -> st
   if q.role != std.vault.EpochKey || q.data.len != 1216 then return std.vault.Invalid
   var coins = arr 64 byte
   var wrapped = arr 1169 byte
-  let sealed = randombytes coins && std.fswrap.seal q.data q.context coins secret wrapped
+  let sealed = randombytes coins && std.fs_wrap.seal q.data q.context coins secret wrapped
   erasebytes coins
   if !sealed then return std.vault.Invalid
   for b in wrapped { push reply.data b }
@@ -61,7 +61,7 @@ fn wrap q ref std.vault.FsRequest, secret str, reply ref std.vault.FsReply -> st
 fn importkey c ref Compartment, q ref std.vault.FsRequest, seed str -> std.vault.Status = {
   if q.role != std.vault.RecipientKey || q.to.len == 0 || q.data.len != 1169 then return std.vault.Invalid
   var epoch = arr 32 byte
-  let opened = std.fswrap.open seed q.context q.data epoch
+  let opened = std.fs_wrap.open seed q.context q.data epoch
   let installed = if opened && same (commitment epoch) q.commitment then install c q.to epoch else std.vault.Invalid
   erasebytes epoch
   installed
@@ -184,7 +184,7 @@ fn usekey c ref Compartment, q ref std.vault.FsRequest, secret str, reply ref st
     vault.OpenChallengeFs => {
       if q.role != vault.RecipientKey then return vault.Invalid
       var nonce = arr 32 byte
-      if !std.fswrap.openchallenge secret q.context q.data nonce then return vault.Invalid
+      if !std.fs_wrap.openchallenge secret q.context q.data nonce then return vault.Invalid
       for b in nonce { push reply.data b }
       erasebytes nonce
       vault.Ok

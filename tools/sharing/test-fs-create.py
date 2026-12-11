@@ -35,7 +35,7 @@ def run(private, host):
 
     def filesystem(service, interval, *markers):
         boot(["fs=2", "vault=3", "fsclient=4", *interval],
-             ["_build/apps/" + service + ".g.bin", instance.vault, "_build/tests/fsfounder.g.bin"])
+             ["_build/apps/" + service + ".g.bin", instance.vault, "_build/tests/fs_founder.g.bin"])
         subprocess.run(["node", "host/macos/profile.mjs", BUILD / (instance.name + ".vault"), secret],
                        cwd=pong.REPO, check=True, timeout=25)
         for marker in markers:
@@ -55,7 +55,7 @@ def run(private, host):
         filesystem("fscreate", create, b"needs the confirmed owner's unlocked vault", denied)
         signin("alice")
         filesystem("fscreate", [], b"needs a valid founding File ID interval", denied)
-        boot(["fs=2", "vault=3", *create], ["_build/tests/fsfounder/reserve.g.bin", instance.vault])
+        boot(["fs=2", "vault=3", *create], ["_build/tests/fs_founder/reserve.g.bin", instance.vault])
         subprocess.run(["node", "host/macos/profile.mjs", BUILD / (instance.name + ".vault"), secret],
                        cwd=pong.REPO, check=True, timeout=25)
         adapter.wait_log(instance.name, b"founder: reserved archive and allocated vault keys")

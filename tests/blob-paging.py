@@ -92,7 +92,7 @@ def check_session_stacks():
     static = int(re.search(r"^stacks (\d+)$", report, re.M)[1])
     needs = re.findall(r"^suspends fn sys\.fs\.(\S+) need (\d+)$", report, re.M)
     roots = {name: int(need) for name, need in needs}
-    service = static + roots["watch"] + roots["shared.worker"] + roots["webread.serve"]
+    service = static + roots["watch"] + roots["shared.worker"] + roots["web_read.serve"]
     for pagers in range(1, 9):
         total = service + pagers * roots["shared.pages"] + (8 - pagers) * roots["serve"]
         assert total <= 64, (pagers, total)

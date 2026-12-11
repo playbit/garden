@@ -21,20 +21,20 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     command = [build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                cmdline, "2048", "4", f"share={root}", f"disk={disk}"]
     for binary, expected, fault in [
-        ("sliceuserold.g", "", False),
-        ("sliceuser.g", "user 1: Alexandra Richardson, email , scores 5", False),
-        ("sliceuserlimit.g", "persist user: value and padded schema are 1048496 bytes", True),
-        ("sliceuser.g", f"user 2: {full}", False),
-        ("sliceuserold.g", "", False),
-        ("sliceuser.g", f"user 3: {full}", False),
-        ("sliceobject.g", "replaced 20 name bytes and 20 score bytes", False),
-        ("sliceobject.g", "reopened Alexandra Richardson de Oliveira", False),
+        ("slice_user_old.g", "", False),
+        ("slice_user.g", "user 1: Alexandra Richardson, email , scores 5", False),
+        ("slice_user_limit.g", "persist user: value and padded schema are 1048496 bytes", True),
+        ("slice_user.g", f"user 2: {full}", False),
+        ("slice_user_old.g", "", False),
+        ("slice_user.g", f"user 3: {full}", False),
+        ("slice_object.g", "replaced 20 name bytes and 20 score bytes", False),
+        ("slice_object.g", "reopened Alexandra Richardson de Oliveira", False),
         ("slicerootprobe", "40 dead element bytes", False),
-        ("sliceobjectwide.g", "upgraded row: Alexandra Richardson de Oliveira, a new field", False),
-        ("sliceobjectwide.g", "upgraded row: Alexandra Richardson de Oliveira, a new field", False),
+        ("slice_object_wide.g", "upgraded row: Alexandra Richardson de Oliveira, a new field", False),
+        ("slice_object_wide.g", "upgraded row: Alexandra Richardson de Oliveira, a new field", False),
         ("slicerootprobe", "overlapping string extents", False),
-        ("sliceobjectwide.g", "persist rows: invalid stored slice extent or dead-byte count", True),
-        ("sliceuser.g", "persist user: its entry is not a value of its type", True),
+        ("slice_object_wide.g", "persist rows: invalid stored slice extent or dead-byte count", True),
+        ("slice_user.g", "persist user: its entry is not a value of its type", True),
     ]:
         shutil.copyfile(build / f"tests/{binary}.bin", guest)
         run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -67,7 +67,7 @@ def stop_peer(instance):
 
 
 def replicate():
-    app = "_build/tests/sliceuser.g.bin"
+    app = "_build/tests/slice_user.g.bin"
     with ExitStack() as cleanup:
         instances = []
         for _ in range(2):

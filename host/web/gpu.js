@@ -273,7 +273,7 @@ export class GpuHost {
 	// goes on, so a cell that spins for its answer finds it. A look left to
 	// a job of the page's has to run before the kernel's next job, which
 	// nothing promises: where it comes second, a round trip of
-	// tests/gpuring is 20 ms and not 17 us.
+	// tests/gpu_ring is 20 ms and not 17 us.
 	knocked() {
 		if (this.#knock !== null) {
 			this.#service();

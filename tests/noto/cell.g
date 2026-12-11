@@ -75,7 +75,7 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
   entries[1] = wgpu.BindGroupEntry { binding = 1, buffer = program, size = u64 paints.len }
   entries[2] = wgpu.BindGroupEntry { binding = 2, buffer = r.pixels, size = u64 MAX_BYTES }
   entries[3] = wgpu.BindGroupEntry { binding = 3, buffer = r.uniform, size = 16 }
-  let layout = wgpu.computepipeline.getbindgrouplayout g r.pipe 0
+  let layout = wgpu.compute_pipeline.getbindgrouplayout g r.pipe 0
   r.table = device.createbindgroup g dev layout entries
   let rm = try memcreate ((MAX_BYTES + 4095) / 4096 * 4096)
   let readback = try map rm
@@ -103,22 +103,22 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
 }
 
 fn draw g ref std.wgpu.Gpu, r Renderer, sheet Sheet, w int, h int, dst view byte = {
-  use std.wgpu std.wgpu.computepass
+  use std.wgpu std.wgpu.compute_pass
   wgpu.queue.writebuffer g r.q r.uniform 0 (encode sheet)
   let enc = wgpu.device.createcommandencoder g r.dev
-  let pass = wgpu.commandencoder.begincomputepass g enc
-  computepass.setpipeline g pass r.pipe
-  computepass.setbindgroup g pass 0 r.table
-  computepass.dispatchworkgroups g pass (u32 ((w + 7) / 8)) (u32 ((h + 7) / 8)) 1
-  computepass.end g pass
-  wgpu.commandencoder.copybuffertobuffer g enc r.pixels 0 r.read 0 (u64 dst.len)
-  let cmd = wgpu.commandencoder.finish g enc
+  let pass = wgpu.command_encoder.begincomputepass g enc
+  compute_pass.setpipeline g pass r.pipe
+  compute_pass.setbindgroup g pass 0 r.table
+  compute_pass.dispatchworkgroups g pass (u32 ((w + 7) / 8)) (u32 ((h + 7) / 8)) 1
+  compute_pass.end g pass
+  wgpu.command_encoder.copybuffertobuffer g enc r.pixels 0 r.read 0 (u64 dst.len)
+  let cmd = wgpu.command_encoder.finish g enc
   wgpu.queue.submit g r.q cmd
   assert wgpu.buffer.mapasync g r.read wgpu.MAP_READ 0 (u64 dst.len) dst
   wgpu.buffer.unmap g r.read
-  wgpu.commandbuffer.release g cmd
-  computepass.release g pass
-  wgpu.commandencoder.release g enc
+  wgpu.command_buffer.release g cmd
+  compute_pass.release g pass
+  wgpu.command_encoder.release g enc
 }
 
 fn present dst view byte, pixels str, mode std.scene.host.Mode, w int, h int = {

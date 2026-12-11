@@ -34,7 +34,7 @@ fn requestpaste ticket u32 = {
   use std.ui.edit std.ui
   composer = false
   wantpaste = true
-  signin.pasting = true
+  sign_in.pasting = true
   gesture = ticket
   holder = ui.focus
   requested = ui.Field { id = edit.ed.key, len = edit.ed.len, caret = edit.ed.head, anchor = edit.ed.anchor, version = edit.ed.version }
@@ -93,11 +93,11 @@ fn copied ok bool = {
 }
 
 fn pump out ref std.clipboard.Link = {
-  if !signin.pasting || wantpaste then {
+  if !sign_in.pasting || wantpaste then {
     erasebytes received[0..received.len]
     trim received
   }
-  if offer != 0 && (!signin.pasting || wantpaste) then {
+  if offer != 0 && (!sign_in.pasting || wantpaste) then {
     let _ = std.clipboard.emit out { op = std.clipboard.RELEASE, offer = offer } ""
     offer = 0
   }
@@ -117,7 +117,7 @@ fn pump out ref std.clipboard.Link = {
     chosen = false
     offer = 0
     if !available || !std.clipboard.paste out pasteid gesture then {
-      signin.pasting = false
+      sign_in.pasting = false
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
     }
   }
@@ -132,35 +132,35 @@ fn reply out ref std.clipboard.Link, packet str = {
     copied (body.len == 1 && body[0] == clipboard.OK)
     return
   }
-  if !signin.pasting || h.request != pasteid then {
+  if !sign_in.pasting || h.request != pasteid then {
     if h.op == clipboard.BEGIN then {
       let _ = clipboard.emit out { op = clipboard.RELEASE, offer = h.offer } ""
     }
     return
   }
-  if h.op == clipboard.BEGIN then offer = h.offer else if h.op == clipboard.DONE then signin.pasting = false else if h.offer != offer || offer == 0 then return else if h.op == clipboard.FORMAT && !chosen && body.len > 1 && data.same body[1..body.len] (clipboard.textformat ()) then {
+  if h.op == clipboard.BEGIN then offer = h.offer else if h.op == clipboard.DONE then sign_in.pasting = false else if h.offer != offer || offer == 0 then return else if h.op == clipboard.FORMAT && !chosen && body.len > 1 && data.same body[1..body.len] (clipboard.textformat ()) then {
     chosen = true
     item = h.item
     format = h.format
   } else if h.op == clipboard.PUBLISH then {
     pasteid = next ()
-    signin.pasting = chosen && clipboard.emit out { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
+    sign_in.pasting = chosen && clipboard.emit out { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
     let limit = if composer then DRAFT else 254
-    if body.len > limit - received.len then signin.pasting = false else for b in body {
+    if body.len > limit - received.len then sign_in.pasting = false else for b in body {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer then {
-      if asked (ref draft) && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then {
+      if asked (ref draft) && panelshown && !sign_in.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then {
         let _ = std.ui.paste (ref draft) drafttext received
       }
-    } else if signin.dialog && !signin.pending && signin.editing () then {
-      if asked (ref signin.key) then signin.insert (ref signin.key) signin.keytext received true
-      if asked (ref signin.email) then signin.insert (ref signin.email) signin.emailtext received false
-      signin.error = signin.Clear
+    } else if sign_in.dialog && !sign_in.pending && sign_in.editing () then {
+      if asked (ref sign_in.key) then sign_in.insert (ref sign_in.key) sign_in.keytext received true
+      if asked (ref sign_in.email) then sign_in.insert (ref sign_in.email) sign_in.emailtext received false
+      sign_in.error = sign_in.Clear
     } else if asked (ref sharing.field) then sharing.paste received
-    signin.pasting = false
+    sign_in.pasting = false
     erasebytes received[0..received.len]
     trim received
     std.ui.again ()

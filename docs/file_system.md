@@ -313,7 +313,7 @@ the underlying disk image can read those local bytes.
    withdraw excluded effects before serving a new current view. If required
    evidence is missing, wait for it. Restart resumes at the durable head.
    Equal authenticated histories yield equal views regardless of delivery.
-   [Paired receiver](../src/sys/fs/peer.g) · [Group admission](../src/sys/fs/groupwire.g) ·
+   [Paired receiver](../src/sys/fs/peer.g) · [Group admission](../src/sys/fs/group_wire.g) ·
    [Resolver archive](store.md#resolver-groups-grdnfil7)
 
 **Conditional revisions on encrypted mounts.** Hash the filesystem and
@@ -1554,16 +1554,16 @@ Run the [opening history](#membership-and-epochs-step-7-design) on independent
 Garden stores through a recording relay and retention provider. This is the
 first implementation acceptance test. The paired harness supplies the model
 for controlling delivery and comparing rebooted stores. The local
-[guest fixture](../src/tests/fsresolver/epochs.g) gives
+[guest fixture](../src/tests/fs_resolver/epochs.g) gives
 [sys.fs.epochs](../src/sys/fs/epochs.g) verified statement keys, expanded
 edits and the membership chain. The filesystem validates each candidate in
 its exact causal base, requires successor edits to include every earlier
 close member, then passes the admitted groups to the namespace resolver.
 The guest exercises B1/B2/A2/C and both
-[ambiguous histories](../src/tests/fsresolver/forks.g) in opposite orders.
+[ambiguous histories](../src/tests/fs_resolver/forks.g) in opposite orders.
 It checks withdrawal, open evidence, body heads and rebuilt indexes, and
 reconstructs the view from the received inputs. Run it with
-`./run.sh _build/tests/fsresolver.g.bin` after `gmake`.
+`./run.sh _build/tests/fs_resolver.g.bin` after `gmake`.
 
 The mounted service archives these verified inputs, fences current access
 while a close waits, and installs the completed view and its tokens in one

@@ -223,7 +223,7 @@ fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = {
   var targets = arr 1 wgpu.ColorTargetState
   targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
   let made = wgpu.device.createrenderpipeline g renderer.device { layout = renderer.plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
-  wgpu.shadermodule.release g module
+  wgpu.shader_module.release g module
   made
 }
 
@@ -689,14 +689,14 @@ fn room n int -> bool = batch.count + n <= INSTANCES
 -- The part staged drawn onto view: the instances, and a pass that loads
 -- what the parts before it drew.
 fn part g ref wgpu.Gpu, view wgpu.TextureView = {
-  use wgpu.renderpass
+  use wgpu.render_pass
   partnumber = partnumber + 1
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
   let encoder = wgpu.device.createcommandencoder g renderer.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, (if batch.cleared then wgpu.LOAD_LOAD else wgpu.LOAD_CLEAR), wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  renderpass.setvertexbuffer g pass 0 renderer.instances 0 wgpu.WHOLE_SIZE
+  let pass = wgpu.command_encoder.beginrenderpass g encoder attachments[0..1]
+  render_pass.setvertexbuffer g pass 0 renderer.instances 0 wgpu.WHOLE_SIZE
   var with = u32 0
   var i = 0
   while i < batch.count {
@@ -707,18 +707,18 @@ fn part g ref wgpu.Gpu, view wgpu.TextureView = {
       if groupid == 0 then groupid = batch.groups[j].id
       j = j + 1
     }
-    if pipe != with then renderpass.setpipeline g pass wgpu.RenderPipeline { pipe }
+    if pipe != with then render_pass.setpipeline g pass wgpu.RenderPipeline { pipe }
     with = pipe
-    renderpass.setbindgroup g pass 0 (if groupid == 0 then blank.group else wgpu.BindGroup { groupid })
-    renderpass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
+    render_pass.setbindgroup g pass 0 (if groupid == 0 then blank.group else wgpu.BindGroup { groupid })
+    render_pass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
     i = j
   }
-  renderpass.end g pass
-  let commands = wgpu.commandencoder.finish g encoder
+  render_pass.end g pass
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g renderer.queue commands
-  wgpu.commandbuffer.release g commands
-  renderpass.release g pass
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  render_pass.release g pass
+  wgpu.command_encoder.release g encoder
   batch.cleared = true
   batch.count = 0
 }
@@ -731,8 +731,8 @@ const PLACEMENT int = 12
 
 -- A texture given back.
 fn release g ref wgpu.Gpu, t Texture = {
-  wgpu.bindgroup.release g t.group
-  wgpu.textureview.release g t.view
+  wgpu.bind_group.release g t.group
+  wgpu.texture_view.release g t.view
   wgpu.texture.release g t.texture
 }
 

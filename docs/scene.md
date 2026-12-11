@@ -454,7 +454,7 @@ run's own would cross each row at its own place and pace.
 `std.ui.shimmer` is the kit's block for it, with Home's lines that wait
 for an agent as its callers.
 [The catalog](../src/std/fx.g) ·
-[Its pixels, and when a display ticks](../src/tests/scenefx.g) ·
+[Its pixels, and when a display ticks](../src/tests/scene_fx.g) ·
 [What a shimmer costs](measurements/ui-effects.md)
 
 Left for the entry that needs it: the tick an effect ends at, which a
@@ -496,7 +496,7 @@ scene's cell.
 `std.ui.Box.backdrop` is the kit's field for it. The gallery's
 Backdrop page is its caller: the design has none.
 [The painter's turns](../src/std/paint.g) ·
-[Its pixels, against the Gaussian](../src/tests/scenebackdrop.g) ·
+[Its pixels, against the Gaussian](../src/tests/scene_backdrop.g) ·
 [What glass costs](measurements/ui-backdrop.md)
 
 Left for the caller that needs it: a blur that moves by a curve; the

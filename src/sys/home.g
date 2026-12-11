@@ -89,7 +89,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies rchan bool 
     var vaultin = never
     if let k = h.vault then {
       var owner = k
-      signin.keeps = true
+      sign_in.keeps = true
       vaultout = clone owner.out
       vaultin = clone owner.inbox
     }
@@ -147,30 +147,30 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
 -- Channel closed. Sign-in asks nothing of a service this Garden lacks
--- (signin.submit, on available and keeps), so the stand-in channels
+-- (sign_in.submit, on available and keeps), so the stand-in channels
 -- that desktop makes see no send.
 -- The G model's coroutines are started in the pass and poke it when they
 -- changed what is shown or queued a request (sys.home.llm).
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, copies rchan bool, llmin rchan std.scene.Msg, poked rchan int = {
   var frames = 0
   loop {
-    if signin.outgoing.len > 0 then {
+    if sign_in.outgoing.len > 0 then {
       let sent = select {
-        send vaultout (copy signin.outgoing[0..signin.outgoing.len]) => true
+        send vaultout (copy sign_in.outgoing[0..sign_in.outgoing.len]) => true
         default => false
       }
-      for i in 0..signin.outgoing.len { signin.outgoing[i] = 0 }
-      trim signin.outgoing
-      if !sent then signin.kept ""
+      for i in 0..sign_in.outgoing.len { sign_in.outgoing[i] = 0 }
+      trim sign_in.outgoing
+      if !sent then sign_in.kept ""
     }
-    if signin.command.len > 0 then {
+    if sign_in.command.len > 0 then {
       let sent = select {
-        send accountout (copy signin.command[0..signin.command.len]) => true
+        send accountout (copy sign_in.command[0..sign_in.command.len]) => true
         default => false
       }
-      for i in 0..signin.command.len { signin.command[i] = 0 }
-      trim signin.command
-      if !sent then signin.disconnected ()
+      for i in 0..sign_in.command.len { sign_in.command[i] = 0 }
+      trim sign_in.command
+      if !sent then sign_in.disconnected ()
     }
     clip.pump clipboard
     sharing.advance ()
@@ -188,8 +188,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
         recv g.inbox a => real.take g a
         recv llmin m => llm.take m
         recv poked _ => { }
-        recv inbox reply => signin.reply reply
-        recv kept reply => signin.kept reply
+        recv inbox reply => sign_in.reply reply
+        recv kept reply => sign_in.kept reply
         recv copies _ => clip.selection clipboard (sys.desktop.copied ())
         recv clipboard.inbox packet => clip.reply clipboard packet
       }
@@ -218,7 +218,7 @@ fn draw w ref std.ui.Window = {
 -- described before it is the one a Shift-Tab in its first goes to.
 fn screen = {
   use std.ui
-  let modal = signin.dialog || sharing.phase != sharing.Closed
+  let modal = sign_in.dialog || sharing.phase != sharing.Closed
   let buffered = ui.keyn
   let grabbed = ui.grabbing
   if modal then {
@@ -259,7 +259,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if signin.dialog then signin.view () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else sharing.view ()
   } else keys ()
 }
 
@@ -356,7 +356,7 @@ fn topbar sw int, mw int, pw int = {
       ui.box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
         ui.box { w = ui.FILL } {
-          if data.live then signin.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
+          if data.live then sign_in.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
         }
         arrows ()
         ui.rect { w = 24 }
@@ -364,8 +364,8 @@ fn topbar sw int, mw int, pw int = {
     } else {
       if toggler 1 true then flipside ()
       if data.live then {
-        left = left + signin.width ()
-        signin.control ()
+        left = left + sign_in.width ()
+        sign_in.control ()
       }
       arrows ()
       ui.rect { w = 5 }

@@ -37,7 +37,7 @@ fn pin handle int, node int, generation int = {
     }
     return
   }
-  if epocharchive.active () then {
+  if epoch_archive.active () then {
     for head in versions[h - 1].heads { push result head }
     return
   }
@@ -85,7 +85,7 @@ fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
 
 fn revision row resolver.Row, heads slice Body -> std.fs.Token = {
   use std.fs
-  if epocharchive.active () then return epocharchive.revision row heads
+  if epoch_archive.active () then return epoch_archive.revision row heads
   if row.file.id == 1 && row.direct.clock == 0 then return fs.Token { try decode fs.Epoch filesystem, 18446744073709551615 }
   let digest = signature row heads
   for j in 0..witnesses.len {
@@ -187,8 +187,8 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
     if let alias = selected.alias then {
       backlinks.set (ref backlinks.inverse) n (Some (backlinks.refkey alias))
     } else backlinks.set (ref backlinks.inverse) n None
-    let pinnedheads = if epocharchive.active () then bodies else buffer Body
-    let bodygroup = if membership.journal.current.pinned && std.fs.hasblob selected then epocharchive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
+    let pinnedheads = if epoch_archive.active () then bodies else buffer Body
+    let bodygroup = if membership.journal.current.pinned && std.fs.hasblob selected then epoch_archive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
     push versions Version { gen, h, count, bodygroup, pinnedheads, selected }
     node.head = versions.len
   }

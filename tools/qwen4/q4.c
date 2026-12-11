@@ -3044,7 +3044,7 @@ static int decode(
     }
 }
 
-// Q4_IDS=1: each token's id and a space, as tests.llmengine prints them, in place of its text
+// Q4_IDS=1: each token's id and a space, as tests.llm_engine prints them, in place of its text
 static void emit_stdout(int32_t t, void* u) {
     (void)u;
     char txt[256];

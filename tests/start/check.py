@@ -69,11 +69,11 @@ def run(directory, args):
     starter("/garden/admission.bin", "cell 4 holds its store with WRITE",
             "both named spawns retried after writer exit, inherited heap alias refused",
             "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
-    boot(directory, admission, "first=1 -- /tests/spawncount.g.bin /garden/init.bin",
+    boot(directory, admission, "first=1 -- /tests/spawn_count.g.bin /garden/init.bin",
          "sv: cell 11: exit 0:", '"fred": sv refused the spawn arguments or data spaces (SYS_E_INVALID)',
          fault_slot=0)
     starter("/tests/spawnbinding.bin", "parent WRITE retained")
-    starter("/tests/snaproots.g.bin", "first child sees 1, second child sees 2")
+    starter("/tests/snap_roots.g.bin", "first child sees 1, second child sees 2")
 
     boot(directory, disk, "first=2 -- /tests/counter.g.bin /tests/counter.bin /garden/init.bin",
          "cell 11 holds its store with WRITE", "capability with WRITE is held",

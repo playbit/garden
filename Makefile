@@ -370,7 +370,7 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/resource-programs %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -381,9 +381,9 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 include tests/quic/native.mk
 # Native storage fixtures run against the production modules in their own source tree.
 STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
-STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fswrap.g mldsa.g vault.g) tests/fixtures/fs-store/fsclosedgroups
-STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) tests/fixtures/fs-store/fsclosedgroups/receipt.g
-STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fsclosedgroups/receipt.g
+STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fs_client.g fs_wrap.g mldsa.g vault.g) tests/fixtures/fs-store/fs_closed_groups
+STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) tests/fixtures/fs-store/fs_closed_groups/receipt.g
+STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fs_closed_groups/receipt.g
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
 $(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
 	@rm -rf $(@D)/tests && mkdir -p $(@D)/tests
@@ -396,7 +396,7 @@ $(STORE_FIXTURE_APPS:%=$(B)/obj/%.c.stamp): $(STORE_FIXTURE_TREE)/.ready $(SRC_T
 G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
-G_APPS += tests/gpugradient.g
+G_APPS += tests/gpu_gradient.g
 endif
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=$(B)/%.bin)
@@ -427,7 +427,9 @@ APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJ
 # When this make began, for the record to say: a source saved while the
 # build runs, after its object was made, is older than the record and
 # newer than this.
+ifneq ($(MAKECMDGOALS),repack-web)
 APP_BEGAN := $(shell mkdir -p $(B) && touch $(B)/app.began)
+endif
 
 $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(CELL_FLAGS))
@@ -456,9 +458,9 @@ $(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $
 	@cp $< $@
 	@printf '0 %s\n' "$$(_build/lang blob $(GRADIENT_SHADER))" | cmp - $(GRADIENT_FIXTURE)/slots.txt
 	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
-$(B)/obj/tests/gpugradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
-$(B)/obj/tests/gpugradient.g.c.stamp: private G_MAIN := gradient.main
-$(B)/obj/tests/gpugradient.g.c.stamp: private APP_SRC := $(GRADIENT_TREE)
+$(B)/obj/tests/gpu_gradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
+$(B)/obj/tests/gpu_gradient.g.c.stamp: private G_MAIN := gradient.main
+$(B)/obj/tests/gpu_gradient.g.c.stamp: private APP_SRC := $(GRADIENT_TREE)
 endif
 
 G_MAIN = $(subst /,.,$*).main
@@ -507,8 +509,8 @@ $(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/
 
 $(B)/obj/tests/blob/clock.o: tests/blob/clock.c Makefile
 	$(call compile,$(CELL_FLAGS))
-$(B)/elf_app/tests/blobworker.g.elf: $(B)/obj/tests/blob/clock.o
-$(B)/elf_app/tests/blobworker.g.elf: private APP_MORE := -Wl,--wrap=hcall $(B)/obj/tests/blob/clock.o
+$(B)/elf_app/tests/blob_worker.g.elf: $(B)/obj/tests/blob/clock.o
+$(B)/elf_app/tests/blob_worker.g.elf: private APP_MORE := -Wl,--wrap=hcall $(B)/obj/tests/blob/clock.o
 
 include tests/quic/echo.mk
 
@@ -713,15 +715,15 @@ sv-reachable:
 
 # Immutable, public blobs distributed with the system. The source cell serves
 # the others from the file system's public blobs. The llm cell's shader is
-# one, and so are tests.llmtok's corpus, tests.llmengine's prompts and q4's
-# answers to them, and tests.wgpulimits's shader, so that the tests boot
+# one, and so are tests.llm_tok's corpus, tests.llm_engine's prompts and q4's
+# answers to them, and tests.wgpu_limits's shader, so that the tests boot
 # beside the model's store, or by run.sh, without a source cell.
 SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl src/std/text/colr.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
-    src/sys/llm/qwen4.wgsl src/tests/llmengine.ids src/tests/llmtok/corpus.txt \
-    src/tests/wgpulimits.wgsl
+    src/sys/llm/qwen4.wgsl src/tests/llm_engine.ids src/tests/llm_tok/corpus.txt \
+    src/tests/wgpu_limits.wgsl
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
@@ -775,11 +777,15 @@ ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): sv, the launcher and
 # the cells. gen_init_cpio is the kernel build's, which the macos target makes.
 build: $(B)/garden.cpio $(B)/resource-programs
+.PHONY: repack-web
+repack-web:
+	@set -e; programs=$$(tools/build-app.sh --list _build/lang src); \
+	  host/web/mkcpio.sh $(APPS:%=%.bin) $$(printf '%s\n' "$$programs" | cut -d ' ' -f2)
 $(B)/resource-programs: $(B)/garden.cpio
-	@test -f $@ || host/web/mkcpio.sh > /dev/null
+	@test -f $@ || host/web/mkcpio.sh $(APPS:%=%.bin) > /dev/null
 $(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
-	@host/web/mkcpio.sh > /dev/null
+	@host/web/mkcpio.sh $(APPS:%=%.bin) > /dev/null
 else ifeq ($(MACOS),)
 build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"

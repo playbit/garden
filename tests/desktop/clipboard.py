@@ -36,7 +36,7 @@ def exercise(private, name):
         marker("clipboard-test: local eager and promise")
         # A separate headless provider exports the same fixture. Its
         # private channel to the service outlives both GUI incarnations.
-        cli("load", "_build/tests/clipboardprovider.g.bin", "clipboard")
+        cli("load", "_build/tests/clipboard_provider.g.bin", "clipboard")
         marker("clipboard-provider: ready")
         key(19)
         marker("clipboard-provider: reads 1")
@@ -57,29 +57,29 @@ def exercise(private, name):
         marker("clipboard-test: local eager and promise", count=3)
         after = cell_records(name)
         client = next(k for k in before if k.endswith("/tests/clipboard.g.bin"))
-        provider = next(k for k in before if k.endswith("/tests/clipboardprovider.g.bin"))
+        provider = next(k for k in before if k.endswith("/tests/clipboard_provider.g.bin"))
         assert before[service] == after[service] and before[provider] == after[provider]
         assert before[client] != after[client]
         cli("stop", "-w", "5", str(after[provider][0]))
         key(19)
         marker("clipboard-test: local eager and provider lost")
-        cli("load", "_build/tests/clipboardbulk.g.bin", "clipboard")
+        cli("load", "_build/tests/clipboard_bulk.g.bin", "clipboard")
         marker("clipboard-bulk: published")
-        cli("load", "_build/tests/clipboardslow.g.bin", "clipboard")
+        cli("load", "_build/tests/clipboard_slow.g.bin", "clipboard")
         marker("clipboard-slow: waiting before enumeration")
         records = cell_records(name)
-        slow = next(v[0] for k, v in records.items() if k.endswith("/clipboardslow.g.bin"))
+        slow = next(v[0] for k, v in records.items() if k.endswith("/clipboard_slow.g.bin"))
         cli("pause", str(slow))
         # A start replaces the cell at its label, so the second reader gets its own.
-        pushed = cli("push", "_build/tests/clipboardslow.g.bin", capture=True).stdout
+        pushed = cli("push", "_build/tests/clipboard_slow.g.bin", capture=True).stdout
         cli("start", re.search(r"garden: (\w+),", pushed).group(1), "second-reader", "clipboard")
         marker("clipboard-slow: all 32 formats and both byte streams matched")
         cli("resume", str(slow))
         marker("clipboard-slow: all 32 formats and both byte streams matched", count=2)
         records = cell_records(name)
-        bulk_owner = next(v[0] for k, v in records.items() if k.endswith("/clipboardbulk.g.bin"))
+        bulk_owner = next(v[0] for k, v in records.items() if k.endswith("/clipboard_bulk.g.bin"))
         cli("pause", str(bulk_owner))
-        cli("load", "_build/tests/clipboardreplace.g.bin", "clipboard")
+        cli("load", "_build/tests/clipboard_replace.g.bin", "clipboard")
         marker("clipboard-replace: paused provider retired and replacement published")
         print("A paused reader resumed after a second reader completed the same 32-format "
               "manifest and 100001-byte eager and promised representations.")

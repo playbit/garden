@@ -1,2 +1,2 @@
 *.g linguist-language=Haskell
-src/tests/llmtok/corpus.txt -text
+src/tests/llm_tok/corpus.txt -text

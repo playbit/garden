@@ -101,13 +101,13 @@ fn clear g ref std.wgpu.Gpu, d std.ui.image.Drawn, r float, green float, b float
   let encoder = wgpu.device.createcommandencoder g d.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { d.view, wgpu.Color { r, green, b, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  wgpu.renderpass.end g pass
-  let commands = wgpu.commandencoder.finish g encoder
+  let pass = wgpu.command_encoder.beginrenderpass g encoder attachments[0..1]
+  wgpu.render_pass.end g pass
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g d.queue commands
-  wgpu.commandbuffer.release g commands
-  wgpu.renderpass.release g pass
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  wgpu.render_pass.release g pass
+  wgpu.command_encoder.release g encoder
 }
 
 -- Whether every pixel read back is that color, opaque.

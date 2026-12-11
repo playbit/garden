@@ -1,17 +1,17 @@
 -- Descriptors in the signed close are ordered by publication ID. Send their
 -- encrypted groups in dependency order so the reader can admit one at a time.
-const LIMIT int = keys.MAX + epochwire.STATEMENTS * (4 + membership.box.WIRE_MAX)
+const LIMIT int = keys.MAX + epoch_wire.STATEMENTS * (4 + membership.box.WIRE_MAX)
 
 type Frame = rec size u32, id std.fs.Digest
 type Item = rec frame Frame, clock u64
-type Inventory = rec groups buffer epochwire.STATEMENTS Frame, next int
+type Inventory = rec groups buffer epoch_wire.STATEMENTS Frame, next int
 
 const FRAME_BYTES int = 36
 
 fn decodeinventory plain str, length int, inventory ref Inventory -> bool = {
   if plain.len < 4 then return false
   let count = int (load u32 plain 0)
-  if count > epochwire.STATEMENTS || plain.len != 4 + count * FRAME_BYTES then return false
+  if count > epoch_wire.STATEMENTS || plain.len != 4 + count * FRAME_BYTES then return false
   var bytes = 0
   for i in 0..count {
     let pos = 4 + i * FRAME_BYTES
@@ -26,36 +26,36 @@ fn decodeinventory plain str, length int, inventory ref Inventory -> bool = {
 
 -- A signed close fixes the exact members of a prior epoch. At the current
 -- head each admitted group carries its own authorized writer signature.
-fn members epoch int, out ref buffer epochwire.STATEMENTS epochs.Key = {
+fn members epoch int, out ref buffer epoch_wire.STATEMENTS epochs.Key = {
   use membership.journal
   if epoch + 1 < journal.current.count then {
     for member in journal.current.history[epoch + 1].closed { push out member }
   } else {
     let head = journal.current.history[epoch].head
-    for saved in epocharchive.saves {
-      if blobs.same saved.epoch head && epochs.contains epocharchive.selected.admitted saved.key then push out saved.key
+    for saved in epoch_archive.saves {
+      if blobs.same saved.epoch head && epochs.contains epoch_archive.selected.admitted saved.key then push out saved.key
     }
   }
 }
 
-fn plan items ref buffer epochwire.STATEMENTS Item -> int = {
+fn plan items ref buffer epoch_wire.STATEMENTS Item -> int = {
   use membership.journal
   var total = 0
   for epoch in 0..journal.current.count {
     let floor = journal.current.history[epoch].head
     let start = items.len
-    var included = buffer epochwire.STATEMENTS epochs.Key
+    var included = buffer epoch_wire.STATEMENTS epochs.Key
     members epoch included
     for member in included {
       var found = false
-      for saved in epocharchive.saves {
+      for saved in epoch_archive.saves {
         if !blobs.same floor saved.epoch || !epochs.same saved.key member then continue
         let key = journal.groupkey journal.current.fs member.digest
         var probe = arr 1 byte
         let size = recordread key 0 probe[0..0]
         if size < membership.box.HEADER + 17 || size > membership.box.WIRE_MAX then return -1
         let item = Item { Frame { u32 size, member.digest }, saved.edit.stamp.clock }
-        if items.len == epochwire.STATEMENTS then return -1
+        if items.len == epoch_wire.STATEMENTS then return -1
         push items item
         var i = items.len - 1
         while i > start && items[i - 1].clock > item.clock {
@@ -103,9 +103,9 @@ fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subjec
   use membership.journal std.fs
   let floor = journal.current.history[epoch].head
   let closed = epoch + 1 < journal.current.count
-  var required = buffer epochwire.STATEMENTS epochs.Key
+  var required = buffer epoch_wire.STATEMENTS epochs.Key
   if closed then for member in journal.current.history[epoch + 1].closed { push required member }
-  var seen = buffer epochwire.STATEMENTS fs.Digest
+  var seen = buffer epoch_wire.STATEMENTS fs.Digest
   while if closed then seen.len < required.len else inventory.next < inventory.groups.len {
     var header = arr 4 byte
     if inventory.next >= inventory.groups.len || !read p header then return false
@@ -121,7 +121,7 @@ fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subjec
     if membership.statement journal.current signed event != fs.Ok || !blobs.same event[32..64] floor then return false
     let id = try decode fs.Digest event[64..96]
     if !blobs.same id expected.id then return false
-    let edit = try decode epochwire.Edit event[96..152]
+    let edit = try decode epoch_wire.Edit event[96..152]
     let member = epochs.Key { publication.token edit.stamp, id }
     if closed && !epochs.contains required member then return false
     for prior in seen { if blobs.same prior id then return false }
@@ -141,7 +141,7 @@ fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subjec
       if valid != fs.Ok || !blobs.same existing signed then return false
     }
     var saved = Saved { }
-    if epocharchive.receive event saved true != fs.Ok then return false
+    if epoch_archive.receive event saved true != fs.Ok then return false
     inventory.next = inventory.next + 1
   }
   true

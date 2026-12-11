@@ -122,7 +122,7 @@ def run(host, native, network, public_account, dual):
             cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *setup, "system=" + staged)
         else:
             if vault_exit:
-                apps[-1] = "_build/tests/vaultend.g.bin"
+                apps[-1] = "_build/tests/vault_end.g.bin"
             if dual and not vault_exit:
                 roles += ["fs=8", "replicator=9"]
                 apps += ["_build/apps/fs.g.bin", "_build/apps/replicator.bin"]
@@ -542,7 +542,7 @@ def run(host, native, network, public_account, dual):
         with socket.socket(socket.AF_UNIX) as port9:
             port9.connect(str(pong.BUILD / (name + ".vault")))
             port9.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
-        adapter.wait_log(name, b"vaultend: ended on its unlock source's word")
+        adapter.wait_log(name, b"vault_end: ended on its unlock source's word")
         click("alice")
         click("Sign out")
         label("Reopen Garden to check your", starts=True)

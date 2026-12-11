@@ -574,7 +574,7 @@ a description that ran out of node ids and was sent in two, in a box
 that gained a group of its own in that description, shows nothing for a
 frame: the next description draws it again.
 [The gallery's chart](../src/sys/ui_gallery.g) ·
-[The kit's rules for a canvas](../src/tests/uicanvas.g)
+[The kit's rules for a canvas](../src/tests/ui_canvas.g)
 
 **What waits shimmers.** `std.ui.shimmer { ... }` describes its block
 with the scene's shimmer for a paint (docs/m4.md 5.2): each text's glyphs
@@ -1079,7 +1079,7 @@ millisecond a mebibyte together, which is for a small canvas shown
 when it changes and not for a frame a tick.
 [What an image costs](measurements/ui-images.md) ·
 [The read back](../src/tests/readback.g) ·
-[A client that asks for its stream](../src/tests/gpuask.g)
+[A client that asks for its stream](../src/tests/gpu_ask.g)
 
 A picture that changes often is a texture the compositor shows as the
 program draws it, with no read back, hash or description between.
@@ -1122,7 +1122,7 @@ scene's Channel, which holds 16 that the compositor has not taken
 for room: a program that sends or lets go more than that in one turn
 ends at the one too many. One image shown anew at each change is two
 messages a frame.
-[Images shown and let go beside a compositor](../src/tests/imagechurn.g)
+[Images shown and let go beside a compositor](../src/tests/image_churn.g)
 
 **Limits.** The compositor's: 4096 nodes a client, 256 bytes a text
 node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and
@@ -1321,7 +1321,7 @@ screens; with no gateway on the line Home shows the sample, which
 at 2560 by 1600 logical units at half scale and at scales 3 and 4 on
 the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://playbit.garden/historical/pr248.md)
 
-`tests.uiassets` draws the printable ASCII characters and the icons, an unhinted 11-unit “Open”
+`tests.ui_assets` draws the printable ASCII characters and the icons, an unhinted 11-unit “Open”
 label, and the scalable magnifier in two sizes and inks. A kit client can
 prepare a closed line/quadratic path with `std.ui.vector.send`, then pass
 its resource name, width, height and ink to `std.ui.vector.draw` inside
@@ -1333,7 +1333,7 @@ use the nonzero fill rule. An outline holds up to 256 monotone segments and
 255 distinct interior crossing points. The
 node supplies the rectangle and ink for each draw.
 
-`tests.uidemo` exercises
+`tests.ui_demo` exercises
 the kit, including the 2,000-element frame. [Kit measurements](measurements/home-kit.md)
 
 `./run.sh` with no arguments opens Home with the agent service, which

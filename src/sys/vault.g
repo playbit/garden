@@ -719,7 +719,7 @@ fn answer c ref Compartment, packet str -> arr byte = {
     var q = decoded
     if q.op == vault.SignAccount then {
       var reply = vault.AccountReply { serial = q.serial }
-      reply.status = accountproof.prove c q reply
+      reply.status = account_proof.prove c q reply
       return encode reply
     }
     return encode (serve c q)

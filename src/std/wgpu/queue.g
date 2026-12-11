@@ -44,7 +44,7 @@ fn writetexture g ref Gpu, queue Queue, destination TexelCopyTextureInfo, data s
     if lo > hi || hi - lo > WRITE_TEXTURE_MAX then fail "writetexture: data that is not the rows it is said to be"
     let origin = Origin3D { destination.origin.x, destination.origin.y + u32 row, destination.origin.z }
     let head = encode WriteTexture { size = u64 (80 + pad8 (hi - lo)), cmd = CmdQueueWriteTexture, queue = queue.id, datasize = u64 (hi - lo), destination = CopyTextureDesc { texture = destination.texture.id, miplevel = destination.miplevel, origin = origin, aspect = ASPECT_ALL } }
-    let tail = encode WriteTextureEnd { bytesperrow = commandencoder.stride layout.bytesperrow, rowsperimage = UNDEFINED, writesize = Extent3D { size.width, u32 k, 1 } }
+    let tail = encode WriteTextureEnd { bytesperrow = command_encoder.stride layout.bytesperrow, rowsperimage = UNDEFINED, writesize = Extent3D { size.width, u32 k, 1 } }
     frame g GPU_WIRE head data[lo..hi] tail
     row = row + k
   }

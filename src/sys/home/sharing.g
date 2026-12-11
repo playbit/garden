@@ -31,7 +31,7 @@ fn note s str = {
 }
 
 fn close = {
-  signin.pasting = false
+  sign_in.pasting = false
   generation = generation + 1
   phase = Closed
   polling = false
@@ -81,12 +81,12 @@ fn publish hash str, full str = {
 }
 
 fn account = {
-  if signin.needsupdate then {
-    fail signin.UPDATENOTICE
-  } else if hasaccount && signin.name.len == 0 then {
+  if sign_in.needsupdate then {
+    fail sign_in.UPDATENOTICE
+  } else if hasaccount && sign_in.name.len == 0 then {
     phase = SigningIn
-    signin.dialog = true
-    signin.wish = 1
+    sign_in.dialog = true
+    sign_in.wish = 1
     std.ui.letgo ()
     std.ui.again ()
   } else confirmed ()
@@ -110,16 +110,16 @@ fn confirmed = {
 
 -- What the clipboard gave takes the place of what the field held, and
 -- is checked as Enter in it would be: a text the field does not take
--- (sys.home.signin.insert) leaves it empty.
-fn paste text str = if phase == Entry && signin.pasting then {
-  signin.pasting = false
+-- (sys.home.sign_in.insert) leaves it empty.
+fn paste text str = if phase == Entry && sign_in.pasting then {
+  sign_in.pasting = false
   let _ = std.ui.set (ref field) hashtext ""
-  signin.insert (ref field) hashtext text true
+  sign_in.insert (ref field) hashtext text true
   validate ()
 }
 
 fn validate = {
-  signin.pasting = false
+  sign_in.pasting = false
   trim root
   trim name
   if let hash = look.parsehash hashtext[0..field.len] then root = hash else {
@@ -155,10 +155,10 @@ fn build = {
 fn watching -> bool = phase == Fetching || phase == Connecting || phase == Shared
 
 fn advance = {
-  if signin.needsupdate && watching () then fail signin.UPDATENOTICE
-  if phase == SigningIn && signin.dialog && signin.name.len > 0 && !signin.pending then signin.close ()
-  if phase == SigningIn && !signin.dialog then {
-    if signin.name.len == 0 then fail "Sign in was cancelled." else confirmed ()
+  if sign_in.needsupdate && watching () then fail sign_in.UPDATENOTICE
+  if phase == SigningIn && sign_in.dialog && sign_in.name.len > 0 && !sign_in.pending then sign_in.close ()
+  if phase == SigningIn && !sign_in.dialog then {
+    if sign_in.name.len == 0 then fail "Sign in was cancelled." else confirmed ()
   }
   if statusowed && watching () && !polling then {
     statusowed = false
@@ -206,7 +206,7 @@ fn answer a real.Ask, result int, text str, err str = {
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
     if result != 0 then fail (if err.len > 0 then err else "Could not prepare this revision.") else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
-      if signin.needsupdate || hasaccount && signin.name.len == 0 then {
+      if sign_in.needsupdate || hasaccount && sign_in.name.len == 0 then {
         account ()
         return
       }

@@ -31,7 +31,7 @@ def inspect(disk):
     until = time.monotonic() + 10
     while True:
         try:
-            log = fs_local.boot(disk, "", program="fspeerread", service="/tests/fspeerinspect.g.bin")
+            log = fs_local.boot(disk, "", program="fs_peer_read", service="/tests/fs_peer_inspect.g.bin")
             break
         except RuntimeError as error:
             if "cannot start the VM" not in str(error) or "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
@@ -179,7 +179,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
         while offset >= 0:
             pages[offset] ^= 1
             offset = pages.find(record, offset + len(record))
-    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fspeer.bin /tests/fsclient.g.bin")
+    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fspeer.bin /tests/fs_client.g.bin")
     assert "fs: damaged archive refused admission" in log and "sv: cell 2: exit 0:" in log, log[-4000:]
     assert "fspeer: refused" in log and "sv: cell 1: exit 1:" in log, log[-4000:]
     assert not re.search(r"assert failed|sv: cell \d+: fault:|panic:", log), log[-4000:]
@@ -190,7 +190,7 @@ def partition(tmp):
     disk = tmp / "left.img"
     with disk.open("wb") as out:
         out.truncate(256 << 20)
-    seed = fs_local.boot(disk, "fsids=100-199", program="fspeerseed")
+    seed = fs_local.boot(disk, "fsids=100-199", program="fs_peer_seed")
     assert "shared base committed" in seed, seed[-5000:]
     right = tmp / "right.img"
     copy_disk(disk, right)
@@ -199,10 +199,10 @@ def partition(tmp):
     epochs = []
     external = None
     for image, side, ids, service in (
-        (disk, "left", "1000-1099", "/tests/fscopymounts.g.bin"),
+        (disk, "left", "1000-1099", "/tests/fs_copy_mounts.g.bin"),
         (right, "right", "2000-2099", "/apps/fs.g.bin"),
     ):
-        log = fs_local.boot(image, "fsids=" + ids, program="fspeer" + side, service=service)
+        log = fs_local.boot(image, "fsids=" + ids, program=f"fs_peer_{side}", service=service)
         assert f"fspeer: {side} committed" in log, log[-5000:]
         author = re.search(r"fspeer: author (\d+) (\d+)", log)
         epochs.append("".join(f"{int(v):016x}" for v in author.groups()))

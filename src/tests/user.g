@@ -1,5 +1,5 @@
 -- tests.user: a persistent root whose type gained fields (docs/lang.md 3,
--- "A type that changed"; docs/lang_plan.md A8c). tests.userold's User was a
+-- "A type that changed"; docs/lang_plan.md A8c). tests.user_old's User was a
 -- name and an age; this form marks the age deprecated and adds the year of
 -- birth and an email, and reads what the earlier form committed, the new
 -- fields zero, and turns the age into the year in plain code; it makes no
@@ -10,7 +10,7 @@
 -- email as this one left them, which this one then reads back.
 -- run: user: read Ann, age 30, born 0, email
 -- run: user: committed Ann, born 1996, email ann@example.org
--- run: (tests.userold on the same path, then:)
+-- run: (tests.user_old on the same path, then:)
 -- run: user: read Ann, age 31, born 1996, email ann@example.org
 
 type User = rec

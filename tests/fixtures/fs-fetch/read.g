@@ -24,8 +24,8 @@ fn main = {
   }
   assert selected.status == fs.Ok && selected.info.file == 1000
   assert sys.fs.blobs.same selected.info.descriptor (incoming.descriptor ())
-  fsclient.reads s selected.file (incoming.text ())
-  assert (fs.close s selected.file 0 (fsclient.noid ())).status == fs.Ok
+  fs_client.reads s selected.file (incoming.text ())
+  assert (fs.close s selected.file 0 (fs_client.noid ())).status == fs.Ok
   let forged = fs.open s "wrong times" fs.READ (fs.any ())
   assert forged.status == fs.Damaged
   print "receiver: verified signed file and refused substituted timestamps\n"

@@ -108,11 +108,11 @@ sequenceDiagram
 
 `python3 tests/desktop/clipboard-admission.py` fills all 14 ordinary ports in an offscreen instance. Each client reads a service response. Further starts return `SYS_E_FULL` without creating a cell. The standalone display receives the same refusal on its boot channel, with no grant handles. Init admits a replacement provider while a paused reader holds eight outstanding requests to its predecessor. The reader receives all eight provider-loss replies when it resumes.
 
-`./run.sh _build/tests/clipboardsnapshots.g.bin` exercises the session dispatcher on Garden. Two imports from the same client remain independently readable and private to that client. At the eight-snapshot limit, a new physical paste follows the preceding release and arrives ahead of a subsequent publication. All seven retained snapshots and the replacement remain readable. Client exit releases its snapshots and any native offer that arrives afterward.
+`./run.sh _build/tests/clipboard_snapshots.g.bin` exercises the session dispatcher on Garden. Two imports from the same client remain independently readable and private to that client. At the eight-snapshot limit, a new physical paste follows the preceding release and arrives ahead of a subsequent publication. All seven retained snapshots and the replacement remain readable. Client exit releases its snapshots and any native offer that arrives afterward.
 
-`./run.sh _build/tests/clipboardcommit.g.bin` rejects a publication at route capacity and at the native adapter, reads its predecessor's promise after each failure, then accepts a retry. It also exercises timeout cancellation, whole-offer release and late replies from the former provider.
+`./run.sh _build/tests/clipboard_commit.g.bin` rejects a publication at route capacity and at the native adapter, reads its predecessor's promise after each failure, then accepts a retry. It also exercises timeout cancellation, whole-offer release and late replies from the former provider.
 
-`./run.sh _build/tests/clipboardreceipts.g.bin` pauses an old reader during both local and native publication, reads a promise from the accepted native offer, and checks receipt order for a publisher whose own queue is full. It also closes and reuses a slot while its former writer is runnable, with the replacement writer starting in both possible orders.
+`./run.sh _build/tests/clipboard_receipts.g.bin` pauses an old reader during both local and native publication, reads a promise from the accepted native offer, and checks receipt order for a publisher whose own queue is full. It also closes and reuses a slot while its former writer is runnable, with the replacement writer starting in both possible orders.
 
 The supervisor rights test boots a small root cell on a private named
 pasteboard. It exercises READ, WRITE and combined device clones, denied
