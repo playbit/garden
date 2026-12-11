@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 1.473 µs / 9 ns, medians of three integrated T10 boots (1.472–1.487 µs / 9 ns). Same-sitting T9 control 1.477 µs / 9 ns. | [Dec 11, first-use font mapping](ui-text-cjk.md#testshello) |
+| `tests/hello`, one synchronous NOP / batched NOP | 1.308 µs / 6 ns, medians of five M5 Max boots (1.222–1.869 µs / 6–8 ns). Same-sitting merge base 1.317 µs / 6 ns. | [Dec 11, bounded cell writes](bounded-cell-writes.md) |
 | First load from a remote 2 MiB chunk, cold / verified on disk after reboot | 1,484–1,792 ms / 1.35–2.65 ms in seven runs. A 97-byte tail took 18.6–20.7 ms / 0.114–0.360 ms. | [Dec 10, first-touch paging](blob-first-touch-paging.md#first-load) |
 | Same benchmark, larger reference series, the pipe doorbell before Dec 6 | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Same benchmark, A3 mailbox close, the pipe doorbell | 63.091 µs / 60 ns, medians of three boots on the shared Mac (38.865–64.592 µs / 42–67 ns). | [Dec 2, last SEND drop](sv-mailbox-close.md) |
