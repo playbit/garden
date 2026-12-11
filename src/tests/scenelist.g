@@ -5,7 +5,7 @@
 -- are read back as they are; the same list drawn by this program
 -- through std.scene.list, for the same pixels; and the same draws put
 -- as nodes under a group with the canvas's box, for the same pixels.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenelist.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenelist.g.bin
 -- run: scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph, of a glyph the face has not and one that says something, was refused, and the canvas kept its two draws; a canvas with a color was no node
 -- run: scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them eight times; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room
 -- run: scenelist: a canvas showed its list cut to its box, <n> pixels inked, the list drawn by std.paint in this program was the same pixels, and so were its draws put as nodes under a group with that box

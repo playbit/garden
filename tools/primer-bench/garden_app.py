@@ -189,7 +189,7 @@ class Instance:
         try:
             code, out = sh([GARDEN, "boot", "-n", self.name, "offscreen=1", "incognito=1",
                             "compositor=0", "gateway=1", "gpu=2", "_build/apps/compositor.g.bin",
-                            "_build/apps/gateway.bin", "_build/apps/gpu.bin"], timeout=90, check=False)
+                            "_build/apps/gateway.bin", "_build/apps/gpu.g.bin"], timeout=90, check=False)
             if code != 0:
                 raise BootFailed("the instance did not boot (not your program's fault):\n" + out[-2000:])
         except BaseException:

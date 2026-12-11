@@ -9,7 +9,7 @@
  * compositor says, and one more than a client may have. Run beside the
  * compositor:
  *   ./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin
- * _build/apps/gpu.bin
+ * _build/apps/gpu.g.bin
  * Two of them side by side are the tiling, and the second's images are
  * the first's: the compositor says it holds them already. */
 #include "cell/cell.h"

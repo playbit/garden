@@ -11,7 +11,7 @@
 -- Then what an image costs the compositor's frame at two sizes
 -- (docs/measurements/ui-images.md).
 --   ./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin \
---     _build/tests/imagechurn.g.bin _build/apps/gpu.bin
+--     _build/tests/imagechurn.g.bin _build/apps/gpu.g.bin
 -- run: imagechurn: 400 images, each shown and let go as the next was, before its present or after, were none refused; of images of 2 MiB never let go 32 were taken and the next refused for no room, 64 MiB held, while one's bytes sent again were the one held; the last small one, let go and shown no more, was refused when let go again; one let go while the box showed it kept its room until the box showed it no more; and with the 32 let go, the one sent twice by its one release, 40 more, each let go unshown, were none refused
 -- run: imagechurn: a frame that showed a new image of 512 by 512 was composited in <n> us at the least of 12 and <n> at their median, and one that showed the image it had in <n> and <n> us; of 2560 by 1600 in <n> and <n> us, and <n> and <n> us
 const W int = 64

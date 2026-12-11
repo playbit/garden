@@ -1,10 +1,11 @@
 /* tests/gpumint: a stream at a client's word, as the gpu cell keeps it
- * (cell/gpu.h, GPU_NOTE_MINT; apps/gpu.c, mint; docs/m7.md 4). Its boot
+ * (cell/gpu.h, GPU_NOTE_MINT; src/sys/gpu.g, mint; docs/m7.md 4). Its boot
  * capability is the Channel to apps/gpu:
- *   ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/gpumint.bin
+ *   ./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/gpumint.bin
  * As a client init named it vouches, each time with a Channel of its own
  * for the answer, and takes the ends it is granted itself:
  *   - with the answer's Channel closed before the ask, nothing is made;
+ *   - a grant left pending on an uncredited reply channel does not delay the next ask;
  *   - it asks until it is refused: GPU_STREAMS_MAX - 2 streams, every
  *     place but its own and the one kept for a client init names, and
  *     the refusal carries nothing;
@@ -12,9 +13,9 @@
  *     its stream, the highest number;
  *   - the second vouches in turn: it is refused with GPU_GONE_PROTOCOL
  *     and the Channel its note brought closes, so nobody kept it;
- *   - the third closes its end, and an ask is granted again within ASKS:
- *     the gpu cell heard the close, and the place was free once vzrun
- *     had echoed it. The new stream has the number the third had;
+ *   - a short message on the third stream gets a protocol refusal. It closes its end, and an ask is
+ * granted again within ASKS: the gpu cell heard the close, and the place was free once vzrun had
+ * echoed it. The new stream has the number the third had;
  *   - every one that has no queues yet asks for them, and then all send
  *     notes, one of each a round and NOTES rounds, each note taken
  *     within NOTES_S: more of one client than the gpu cell's credits on
@@ -76,18 +77,25 @@ static const struct sys_event* next(int64_t endpoint) {
     return e;
 }
 
+enum reply_mode { READY, CLOSED, DELAYED };
+
 /* A GPU_NOTE_MINT on a client's Channel to, with the SEND end of a new
- * Channel on whose other end the answer is due: that end. With deaf it
+ * Channel on whose other end the answer is due: that end. With CLOSED it
  * is closed before the ask, and there is none. */
-static int64_t vouch(int64_t to, int deaf) {
+static int64_t vouch(int64_t to, enum reply_mode mode) {
     struct gpu_note n = { .kind = GPU_NOTE_MINT, .mine = { .tag = 1 } };
     int64_t         reply = -1;
     int64_t         answer = cell_channel_create(
-        1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &reply);
+        mode == DELAYED ? 0 : 1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &reply);
     if (answer < 0) {
         fail("a Channel for the answer");
     }
-    if (deaf) {
+    if (mode == DELAYED
+        && hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, answer, 0, 0, 0, 0, 0) != 0)
+    {
+        fail("counting the delayed reply with no receive credit");
+    }
+    if (mode == CLOSED) {
         (void)cell_cap_drop(answer);
         answer = -1;
     }
@@ -99,9 +107,8 @@ static int64_t vouch(int64_t to, int deaf) {
 
 /* One ask of this cell's own: 1 and the granted ends, or 0 for a refusal,
  * which has the reason there is no server and carries nothing. */
-static int ask(struct end* got) {
+static int grant(int64_t answer, struct end* got) {
     struct gpu_grant        g;
-    int64_t                 answer = vouch(gpu, 0);
     const struct sys_event* e = next(answer);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof g) {
         fail("the answer to a GPU_NOTE_MINT is no grant");
@@ -119,6 +126,10 @@ static int ask(struct end* got) {
     cell_event_done();
     (void)cell_cap_drop(answer);
     return granted;
+}
+
+static int ask(struct end* got) {
+    return grant(vouch(gpu, READY), got);
 }
 
 /* The stream a minted client is told with its queues. */
@@ -146,7 +157,7 @@ static uint32_t queues(const struct end* c) {
  * in a note since it has no queues, and keeps nothing of what came. */
 static void vouch_refused(const struct end* c) {
     struct gpu_note         n;
-    int64_t                 answer = vouch(c->send, 0);
+    int64_t                 answer = vouch(c->send, READY);
     const struct sys_event* e = next(c->recv);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof n) {
         fail("a minted client that vouched was told nothing");
@@ -217,7 +228,14 @@ void cell_main(const struct sys_boot_info* boot) {
             "no Channel to the GPU's cell: run beside apps/gpu, with gpu=<its "
             "cell>");
     }
-    (void)vouch(gpu, 1); /* were a place taken for it, one ask fewer would be granted */
+    (void)vouch(gpu, CLOSED); /* were a place taken for it, one ask fewer would be granted */
+    int64_t delayed = vouch(gpu, DELAYED);
+    if (!ask(&made[1]))
+        fail("another ask while a grant is pending");
+    cell_msg_recv(delayed, 1);
+    if (!grant(delayed, &made[0]))
+        fail("taking the delayed grant");
+    n = 2;
     while (n < MINTS && ask(&made[n])) { /* Bound: MINTS */
         n++;
     }
@@ -229,6 +247,16 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("the first stream made is not the highest place");
     }
     vouch_refused(&made[1]);
+    if (cell_msg_send(made[2].send, "?", 1, NULL, 0, 0) < 0)
+        fail("posting a short note");
+    const struct sys_event* e = next(made[2].recv);
+    struct gpu_note         refusal;
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof refusal || e->ncaps != 0)
+        fail("missing refusal for a short note");
+    memcpy(&refusal, e->payload, sizeof refusal);
+    if (refusal.kind != GPU_NOTE_REFUSED || refusal.head != GPU_GONE_PROTOCOL)
+        fail("wrong refusal for a short note");
+    cell_event_done();
     (void)cell_cap_drop(made[2].send);
     (void)cell_cap_drop(made[2].recv);
     uint32_t asks = 1;

@@ -388,6 +388,15 @@ G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int6
     return 2;
 }
 
+/* Post at most one message. sv may keep it pending until a peer receives.
+ * No coroutine parks on its completion. A local rendezvous needs a reader. */
+G_RT int g_chan_post(int64_t h, void* src, int64_t size) {
+    struct g_chan* ch = g_chan_at(h);
+    int64_t        seq = 0;
+    return ch->sv ? g_sv_msg(ch, src, size, 0, &seq, 0) == 1
+                  : ch->readers && g_chan_send_now(ch, src, size);
+}
+
 /* recv on a record that crosses: 1 Some, from the stash; 0 None (sv said
  * no sender is left and the stash is drained, or canceled where it would
  * wait); 2 parked, with a credit pulled for it. */
@@ -395,7 +404,7 @@ G_COLD int g_sv_recv(struct g_chan* ch, int64_t h, void* dst) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
     }
-    if (ch->closed_r || g_cos[g_current].canceled) {
+    if (g_recv_dead(ch) || g_cos[g_current].canceled) {
         return 0;
     }
     g_cos[g_current].nwait = 0;

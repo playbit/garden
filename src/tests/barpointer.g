@@ -7,7 +7,7 @@
 -- and a box, driven by
 -- tests/barpointer.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/barpointer.input \
---     _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.bin
+--     _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.g.bin
 -- It checks each pointer message and each scroll it is told against
 -- the script's, in order, and ends at the last of them. A move it is
 -- told of is not in the script: where the pointer

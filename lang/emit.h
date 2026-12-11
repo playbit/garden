@@ -529,7 +529,7 @@ void xgo(struct emitter* em, uint32_t n, char* out);
 void xspawn(struct emitter* em, uint32_t n, char* out);
 void xawait(struct emitter* em, uint32_t n, char* out);
 void xchannel(struct emitter* em, uint32_t n, char* out);
-void xsend(struct emitter* em, uint32_t n, char* out);
+void xsend(struct emitter* em, uint32_t n, char* out, int post);
 void xrecv(struct emitter* em, uint32_t n, char* out);
 void xclone(struct emitter* em, uint32_t n, char* out);
 void xdrop(struct emitter* em, uint32_t n);

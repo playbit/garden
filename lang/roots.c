@@ -2841,7 +2841,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         }
         return;
     }
-    if (strcmp(bi->name, "send") == 0) {
+    if (strcmp(bi->name, "send") == 0 || strcmp(bi->name, "std.mailbox.post") == 0) {
         /* a new value sent lives on a temporary stack of the sender's until
          * the receiver has copied it (Decision: the channel copies, so the
          * value is built where a value is, not where it goes) */
@@ -2859,7 +2859,8 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         if (slice_message(st, xa[1].type)) {
             item_add(st, 0, n, stack_take(st, 1), 0); /* packed message while send waits */
         }
-        wait_check(st, 0, NULL, 0);
+        if (!strcmp(bi->name, "send"))
+            wait_check(st, 0, NULL, 0);
         return;
     }
     if (!strcmp(bi->name, "recordmount")) {

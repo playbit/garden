@@ -40,7 +40,7 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     const struct g_msgt* m = &g_msgs[ch->tag];
     int64_t              n = (int64_t)e->size;
-    int                  ok = g_msg_ok(ch->tag, e->payload, n);
+    int                  ok = !(ch->strict && ch->malformed) && g_msg_ok(ch->tag, e->payload, n);
     if (ok) {
         g_msg_in(ch->tag, (void*)(uintptr_t)e->payload, &x, 0);
         ok = x.i == x.n;
@@ -76,6 +76,10 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     if (!ok) {
         g_xfer_retire(&x);
         g_malformed++;
+        ch->malformed = 1;
+        if (ch->strict) {
+            g_chan_closed(ch, &ch->recvq, &ch->recvq_tail);
+        }
         g_sv_pull(ch);
         return 1;
     }

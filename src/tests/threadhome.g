@@ -13,7 +13,7 @@
 -- of a test line:
 -- _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1
 -- home=2 gpu=3 _build/apps/compositor.g.bin _build/apps/gateway.bin
--- _build/tests/threadhome.g.bin _build/apps/gpu.bin
+-- _build/tests/threadhome.g.bin _build/apps/gpu.g.bin
 -- then garden thread list, read 2, say 2 <text>, read 2 2, name 2 <text>.
 -- run: threadhome: a home, with three threads
 -- run: threadhome: threads: 3

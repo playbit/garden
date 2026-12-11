@@ -20,8 +20,8 @@
 -- the adapter says: it runs nothing and keeps no contents, so the
 -- numbers and the pixels are not checked there, and what the run shows
 -- is that the server took every command and every answer came back.
--- ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/wgputest.g.bin
--- ./run.sh gpu=0 wgpu=null _build/apps/gpu.bin _build/tests/wgputest.g.bin
+-- ./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgputest.g.bin
+-- ./run.sh gpu=0 wgpu=null _build/apps/gpu.g.bin _build/tests/wgputest.g.bin
 -- run: wgputest: an adapter and a device over the wire in <ms> ms
 -- run: wgputest: 1048576 numbers written, squared by a compute shader compiled now, and read back in <ms> ms: every one right
 -- run: wgputest: a triangle drawn into a texture of 64 by 64, copied and read back in <ms> ms: <n> pixels the triangle's and the rest cleared, SHA-256 <hex>

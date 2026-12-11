@@ -1,5 +1,5 @@
 -- std.wgpu: WebGPU for a cell (docs/m7.md 5), a client of Dawn's wire
--- protocol, dawn_wire, spoken to the gpu cell (apps/gpu.c), which relays
+-- protocol, dawn_wire, spoken to the gpu cell (src/sys/gpu.g), which relays
 -- it to Dawn in vzrun. The names and meanings are WebGPU's, lowercased,
 -- since a name of the language is one: an interface's methods are the
 -- namespace under this one that is the interface's name, so that

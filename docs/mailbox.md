@@ -914,7 +914,7 @@ docs/measurements/lang-b2-mailbox.md:
 | ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
 | hello | sync and batched, three boots, against the before numbers: the delivery scan at every doorbell is the path |
-| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
+| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
 | `tests/spawn` | the time from `CELL_FORK` to the spawned cell's first line, for the record |
 
 ## 11) Acceptance

@@ -9,7 +9,7 @@
  * loaded host lets the put land before the last three, and the run ends
  * with the cell.
  *   ./run.sh compositor=0 gpu=2 input=tests/list.input frames=60 _build/apps/compositor.g.bin
- * _build/tests/list.bin _build/apps/gpu.bin */
+ * _build/tests/list.bin _build/apps/gpu.g.bin */
 #include "cell/cell.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)

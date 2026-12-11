@@ -5,7 +5,7 @@
  * to take it would keep every client's frames and input waiting too. It
  * speaks the protocol without the library, which always takes its answer:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin \
- *     _build/tests/gpudeaf.bin _build/apps/gpu.bin
+ *     _build/tests/gpudeaf.bin _build/apps/gpu.g.bin
  * It makes a Channel of depth 0 and is counted on it with no credit out
  * (docs/mailbox.md 4), so that nothing sent there completes, and asks
  * twice with it. The first ask the compositor passes on: the gpu cell's

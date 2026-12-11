@@ -1743,15 +1743,14 @@ struct sys_boot_message {
      * rchan; GPU_CELL's two likewise, in slots of their own, since a
      * slot's handle has one type in the language and the notes of
      * cell/gpu.h are not a client's messages. The Instance, a space and a
-     * Channel with both rights have no slot, since no program in the
-     * language receives one yet: they go beside the payload with no tag
-     * set. */
+     * Channel sent to init go beside the payload with no tag. Init gives
+     * the GPU relay its duplex port in gpu_send. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
     struct sys_cap_slot send;            /* CLIENT */
     struct sys_cap_slot recv;            /* CLIENT */
-    struct sys_cap_slot gpu_send;        /* GPU_CELL */
+    struct sys_cap_slot gpu_send;        /* GPU_CELL writer, or GPU duplex port from init */
     struct sys_cap_slot gpu_recv;        /* GPU_CELL */
     struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: init-created grant inbox */
 };

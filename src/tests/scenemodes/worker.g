@@ -4,7 +4,7 @@
 -- The worker's frame arrives in a Memory object this program made and
 -- gave it, keeping a clone, which reads; it prints the frame's SHA-256
 -- when it hears FRAME.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenemodes/worker.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenemodes/worker.g.bin
 -- run: scenemodes: worker: frame sha256 <hex>
 -- run: scenemodes: shown
 fn main = {

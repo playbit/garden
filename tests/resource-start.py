@@ -52,7 +52,7 @@ def main():
         binaries = ["_build/apps/gateway.bin"] + (["_build/apps/source.bin"] if source else [])
         binaries += ["_build/apps/fs.g.bin"] if filesystem else []
         if renderer is not None:
-            binaries += ["_build/apps/gpu.bin", renderer.resolve().relative_to(ROOT)]
+            binaries += ["_build/apps/gpu.g.bin", renderer.resolve().relative_to(ROOT)]
         if extra is not None:
             binaries.append(extra.relative_to(ROOT))
         garden("boot", "service=0", *screen, *([] if compiler else ["buildport=0"]), *opts,

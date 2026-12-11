@@ -2,7 +2,7 @@
 -- texture a stream it vouched for draws, and reads what it shows
 -- (cell/gpu.h, GPU_NOTE_MINT, GPU_SHARE, GPU_PRESENT; std.wgpu.shared),
 -- as a client init names, beside the gpu cell alone:
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/gpushow.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/gpushow.g.bin
 --
 -- A painter of the program's draws on a stream vouched for under the
 -- name 7: pictures of half floats, some past 1, some below 0, some at

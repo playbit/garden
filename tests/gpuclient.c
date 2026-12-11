@@ -1,6 +1,6 @@
 /* tests/gpuclient: a client of the GPU's cell (docs/m7.md 4; cell/gpu.h), and
  * the test of the streams: its boot capability is the Channel to apps/gpu.
- *   ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/gpuclient.bin \
+ *   ./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/gpuclient.bin \
  *       _build/tests/gpuclient.bin _build/tests/gpuclient.bin
  * It asks the GPU's cell for its queues, gets them with its stream
  * number, opens the stream and asks Dawn's wire server in vzrun for an

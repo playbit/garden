@@ -6,7 +6,7 @@
 -- before they sleep (GPU_SPIN_NS); then 16 MiB written into a buffer
 -- and its work done, and 16 MiB mapped for reading after a copy, three
 -- times each, in MiB a second, every byte of the read checked.
--- ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/wgpubench.g.bin
+-- ./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgpubench.g.bin
 -- run: wgpubench: an empty submit and its work done, back to back: <ns> ns a round trip, 1000 rounds
 -- run: wgpubench: the same with 200 us between: <ns> ns a round trip, 1000 rounds
 -- run: wgpubench: 16 MiB written: <ms> ms, <MiB/s> MiB/s (three lines)

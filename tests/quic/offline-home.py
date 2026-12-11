@@ -16,7 +16,7 @@ def boot(network):
         name = work.name
         sock = BUILD / (name + ".sock")
         binaries = [
-            "apps/home.g.bin", "apps/gateway.bin", "apps/source.bin", "apps/gpu.bin",
+            "apps/home.g.bin", "apps/gateway.bin", "apps/source.bin", "apps/gpu.g.bin",
             "apps/quicprovider.g.bin", "tests/wait.bin", "apps/init.bin",
         ]
         # Without a NIC, explicitly request the worker to exercise failed discovery.

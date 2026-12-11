@@ -162,7 +162,7 @@ let tools: [Tool] = [
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
              + "the index of the cell that serves this port. Home holds the Display when home is set and compositor is omitted. The gpu is the "
              + "index of the GPU cell. For the standalone compositor, use binaries "
-             + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"], compositor 0, gateway 1, "
+             + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.g.bin\"], compositor 0, gateway 1, "
              + "gpu 2; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
              + "is shown in a window on the Mac, in the foreground, for the person watching: background true leaves the "
@@ -177,7 +177,7 @@ let tools: [Tool] = [
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
-                      "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.bin, which a line with a compositor needs"),
+                      "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.g.bin, which a line with a compositor needs"),
                       "home": prop("integer", "the home cell with its gateway Channel; it holds the Display unless compositor is set"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
@@ -325,7 +325,7 @@ let tools: [Tool] = [
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell, the GPU cell and the home it starts, each a hash in "
              + "the binary cache or a binary path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
-             + "GPU cell, _build/apps/gpu.bin, so a root with a display owner also names its GPU cell and one without the GPU cell is "
+             + "GPU cell, _build/apps/gpu.g.bin, so a root with a display owner also names its GPU cell and one without the GPU cell is "
              + "refused; the home, _build/apps/home.g.bin, hosts the desktop directly unless a separate compositor is named. "
              + "The result is the root's hash; the staged root runs only once "
              + "garden_try or garden_activate boots it.",
@@ -668,7 +668,7 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
     let path = namespace.joined(separator: "/")
     if namespace.count > 1 {
         let leaf = namespace.dropFirst().joined(separator: "/")
-        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "fs": "fs", "vault": "vault"]
+        let boot = ["home": "home", "compositor": "compositor", "gpu": "gpu", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "fs": "fs", "vault": "vault"]
         switch namespace.first {
         case "sys":
             if let installed = boot[leaf] { return "apps/" + installed + ".g.bin" }
@@ -1520,7 +1520,7 @@ let graphStartInstructions = "Read garden_apps for the instance to get main's ap
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
-    + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
+    + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.g.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
     + "namespace of the source tree, conventionally <username>.<name>. For example, src/rsms/pong.g holds the definitions of rsms.pong in the "

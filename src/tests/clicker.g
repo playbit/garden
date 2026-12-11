@@ -11,7 +11,7 @@
 -- (cell/scene.h), which it prints. In a tile of at least 680 by 460 it
 -- draws what the C clicker draws.
 -- ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
--- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin
+-- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin
 -- The protocol is cell/scene.h's, spoken in the language by scene
 -- (src/std/scene.g): the messages, the ring of node records and the font.
 -- run: clicker: pointer enter node 10 at 60,40, t <ms> ms

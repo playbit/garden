@@ -14,7 +14,7 @@
 -- frame has a pane away from the target's corner over a white corner,
 -- whose picture is the product of two integrals: it says where the
 -- picture is, each way.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenebackdrop.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenebackdrop.g.bin
 -- run: scenebackdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused
 -- run: scenebackdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within <n>, by 8 within <n>, by 20 within <n>, by 64 within <n>, and by 4 units at two pixels a unit within <n> hundred-thousandths
 -- run: scenebackdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture

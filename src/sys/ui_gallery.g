@@ -3,7 +3,7 @@
 -- place to tune a detail, and a test whose frames are hashed. A
 -- compositor client:
 --   ./run.sh incognito=1 compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin
---     _build/programs/sys/ui_gallery.g.bin _build/apps/gpu.bin
+--     _build/programs/sys/ui_gallery.g.bin _build/apps/gpu.g.bin
 -- python3 tests/ui-gallery.py boots it twice, steps the display's scale
 -- from a half to four and says whether each frame's hash is the same in
 -- both boots; then it opens the Motion page, moves it, and hashes each

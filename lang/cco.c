@@ -964,7 +964,7 @@ static void send_call(
  * value not sent (false: no receiver is left) drops them. Across cells the
  * runtime zeroes the fields of the handles sv took (lang/crtsv.c), so the
  * drop after a false finds only what never left. */
-void xsend(struct emitter* em, uint32_t n, char* out) {
+void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     uint32_t ch = at(em, n)->b;
     uint32_t v = at(em, ch)->next;
     uint32_t ct = ntype(em, ch);
@@ -984,19 +984,24 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
         send_slot(em, n, elem, val, slot, sz, why);
-        send_call(em, n, c, slot, sz, init, sizeof init);
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
         value_size(em, elem, slot, sz);
-        char addr[CX_MAX + 1];
-        snprintf(addr, sizeof addr, "&%s", slot);
-        send_call(em, n, c, addr, sz, init, sizeof init);
+    }
+    char addr[CX_MAX + 1];
+    snprintf(addr, sizeof addr, "%s%s", varsize(em, elem) ? "" : "&", slot);
+    if (!varsize(em, elem))
         out_check(em, elem, addr, why);
+    if (post) {
+        snprintf(init, sizeof init, "g_chan_post(%s, %s, %s)", c, addr, sz);
+    } else {
+        send_call(em, n, c, addr, sz, init, sizeof init);
     }
     consume(em, v);
     temp_c(em, "int", init, r);
-    park_glue(em, r, "g_send_resume(co)");
+    if (!post)
+        park_glue(em, r, "g_send_resume(co)");
     if (has_handle(em->st, elem)) {
         eline(em, "if (%s == 0) {", r);
         em->indent++;

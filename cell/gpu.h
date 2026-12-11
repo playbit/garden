@@ -385,7 +385,7 @@ struct gpu_gone {
 /* The streams the service serves at once, and the clients a gpu cell has over a
  * desktop: a client has a place in the gpu cell's table, whatever its cell's
  * index is, its stream is the place plus one, and a close echo frees the place
- * (apps/gpu.c). 8: a stream is a wire server of Dawn's in the service and two
+ * (src/sys/gpu.g). 8: a stream is a wire server of Dawn's in the service and two
  * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, a
  * seventh of its slot's share of memory on a machine of 2 GiB (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX). */

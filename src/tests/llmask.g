@@ -11,7 +11,7 @@
 -- gives the same text, counts and finish for the same conversations, at
 -- the same max_tokens, thinking off.
 -- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
---   _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
+--   _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
 -- run: llmask: ask <id>: {<the answer's text>}
 -- run: llmask: ask <id>: done <status>, <n> tokens read in <ms> ms, <n> written in <ms> ms, <tok/s> a second<, why>
 -- run: llmask: ok

@@ -29,7 +29,7 @@ def render(number, page):
         share = Path(tmp)
         frames = share / "_build/frames"
         frames.mkdir(parents=True)
-        for binary, name in ((cell / "cell.bin", "page.bin"), (BUILD / "apps/gpu.bin", "gpu.bin"),
+        for binary, name in ((cell / "cell.bin", "page.bin"), (BUILD / "apps/gpu.g.bin", "gpu.bin"),
                              (BUILD / "apps/init.bin", "init.bin")):
             shutil.copyfile(binary, share / name)
         disk = share / "scratch.img"

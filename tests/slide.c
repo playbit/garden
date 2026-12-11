@@ -14,9 +14,9 @@
  * the count of times that disagree is read in a run without them, where
  * it is 0:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/slide.bin
- * _build/apps/gpu.bin
+ * _build/apps/gpu.g.bin
  *   ./run.sh compositor=0 gpu=2 frames=125 _build/apps/compositor.g.bin _build/tests/slide.bin
- * _build/apps/gpu.bin */
+ * _build/apps/gpu.g.bin */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)

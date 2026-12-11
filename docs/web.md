@@ -39,8 +39,8 @@ Then, in a browser with WebGPU and JSPI:
 ```
 http://localhost:8099/?run=hello
 http://localhost:8099/?run=text.g
-http://localhost:8099/?run=apps/gpu,gpugradient.g&words=gpu=0&display=640x400
-http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
+http://localhost:8099/?run=apps/gpu.g,gpugradient.g&words=gpu=0&display=640x400
+http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu.g,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
 ```
 
 `run` names the binaries of the line, `words` are `sv`'s, and `display`

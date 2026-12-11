@@ -1,4 +1,4 @@
--- ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenepixels/precision.g.bin
+-- ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenepixels/precision.g.bin
 -- run: scenepixels: the four boxes shared their edges and the distant packet matched its direct glyph through all three painters
 
 -- A scroll just below a half-pixel tie. Both axes of four abutting
