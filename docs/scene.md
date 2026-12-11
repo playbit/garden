@@ -157,12 +157,56 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Records, instances and the pointer's messages are in floats, and no
-whole units are left. Playbit Engine moved its canvas commands from
-integer pixels to `f32` for the reason that matters here: a slow-moving
-disc stepped by whole pixels. Floats also let a host scale a scene. A
-node is 192 bytes under the ring magic `RIN3`, of which two words are
-spare and zero. A group's opacity has no word of its own: it is its
+Scene records and pointer messages carry fractional scene units.
+The tree and hit testing keep those coordinates. To draw a box the
+compositor rounds its four display edges independently to the nearest
+device pixel. It uses the display origin after adding all parent
+positions and scrolls. Two boxes that meet therefore share a pixel
+edge during motion, even under different parents. It carries the
+display origin and adds each box's extent in binary64 before rounding
+either edge. The painter keeps both endpoints through clipping and
+coverage, so a visible corner or border stays in place even when the
+other edge is millions of units offscreen. A tie rounds toward
+increasing display coordinates.
+
+Root client tiles, groups, embedded cells and canvases round their
+four draw-clip edges by the same rule. A program painting a display
+list rounds its supplied clip the same way. Rounded clips use those
+edges with the original corner radii, limited to half the shorter
+snapped side. The inspector and pointer use the fractional clip and
+its original corners. A canvas or outline can therefore paint a pixel
+where the inspector reports an empty intersection. An opacity group
+includes partially covered outline pixels in its draw bounds.
+
+The inspector picture draws a frozen frame at one pixel per scene
+unit. The frame's display scale determines where its edges snapped.
+Each edge maps separately into the picture's pixels, so a half-unit
+edge on a 2× display remains halfway through a pixel in the picture.
+
+A glyph run's `row_first` names a glyph run with the same parent in
+the same scene. That run's display position plus its first placement
+gives the row's starting x and baseline. The compositor rounds each to
+a device pixel and shifts all the row's glyphs by the same amount,
+including glyphs in later packets. A missing id, another kind of node
+or another parent makes the run use its own first placement. Fixed-cell
+text also starts on a device pixel. A frame keeps its placement when a
+group moves again or its first glyph run changes. Packet origins, the
+row's shift and signed 26.6 glyph offsets are added in binary64 before
+conversion to the painter's binary32 coordinates. A far-off packet
+can therefore draw a glyph on screen at the same position as a packet
+that starts there.
+
+```mermaid
+flowchart LR
+    parent["Parent position and scroll"] --> origin["First placement on the display"]
+    first["Row's first glyph run"] --> origin
+    origin --> shift["Shift to nearest device pixel"]
+    shift --> glyph["Draw each glyph"]
+    packet["Packet position and shaped placement"] --> glyph
+```
+
+A node is 192 bytes under the ring magic `RIN3`, with one spare word
+of zero. A group's opacity has no word of its own: it is its
 color's alpha. A field a node's kind does not name is refused unless it
 is zero, so a client that never knew a field never set it.
 
@@ -280,7 +324,11 @@ producers.
   picture (3.5). This is the stateless path inside the retained tree: a
   chart, a game board or a code editor's text need no node per mark,
   and the inspector's tree has the canvas and none of its draws. A
-  draw is a box of a color or a run of Inter's glyphs. The list travels
+  draw is a box of a color or a run of Inter's glyphs. In a list,
+  `row_first` names the current line's first glyph draw by its byte
+  offset plus one. Zero or any other offset starts a new line at the
+  draw's first placement. Boxes leave the line alone. Both list painters
+  apply that line's shift through every packet. The list travels
   in the ring, one record of at most 256 KiB, and a client's lists are
   1 MiB together. An object of its own would need a capability, and an
   order with the ring's records that a record has by its place.
@@ -636,7 +684,7 @@ gallery is the one caller of each.
 ## 5) Left out, by name
 
 [The text plan](ui_text_plan.md) covers a key's own text, composed
-text, selecting shown text and text on device pixels.
+text and selecting shown text.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
@@ -644,11 +692,6 @@ text, selecting shown text and text on device pixels.
   event, Garden's input method and text replacement, and each host's
   port.
 - **Selecting shown text** (3.9).
-- **Text on device pixels.** A baseline, a box's bounds and the x where
-  a line's run starts are to be rounded to device pixels, always, and
-  the glyphs' places within the line left as they are. The kit puts
-  them on whole units today, which is that at a whole scale and at
-  rest only.
 - **Undo among several people, and changes of focus as undo steps.** A
   person's undo should take out that person's own edit and leave what
   another typed since. The steps are edits and say whose field they
@@ -707,7 +750,7 @@ Decided by Rasmus on 2026-12-08:
 - Shown text is selectable where a flag says so, and the scene holds
   that selection (3.9).
 - Baselines, bounds and the x where a line starts are on device pixels,
-  always, and the glyphs within a line are not (5).
+  always, with the glyphs' shaped spacing preserved (3.2).
 - Text editing lives in the program, in the kit, and not in the scene:
   the text a field shows is in the program's memory already and is the
   result of the program's work (3.9, 3.10).

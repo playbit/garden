@@ -236,7 +236,7 @@ static void refusals(const struct scene_resource* disc) {
     node(&n, 7, 0, 9);
     expect_refusal("an unknown kind", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_BOX);
-    n.reserved[0] = 1;
+    n.reserved = 1;
     expect_refusal("a nonzero reserved node word", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_BOX);
     n.said_size = 1;

@@ -1969,7 +1969,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
-  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
+  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.rowfirst != b.rowfirst || a.cell != b.cell then return false
   if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun && a.paint != scene.ImagePaint || scene.samename a.resource b.resource

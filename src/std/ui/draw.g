@@ -53,11 +53,12 @@ const RUN int = 20
 fn text x f32, y f32, s str, ink u64 -> int = {
   var r = std.text.shape s (latin.medium ())
   var start = 0
+  let first = if drawat < 0 then u32 0 else u32 (drawns[drawat].len + 1)
   while start < r.glyphs.len {
     let end = min r.glyphs.len (start + RUN)
     latin.placed = 0
     let l, t, w, h = latin.bounded (ref r) 0 start end latin.LINE
-    put { kind = scene.GlyphRun, x = x + f32 l, y = y + f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = ink, resource = std.text.fontname } latin.placements[0..latin.placed]
+    put { kind = scene.GlyphRun, rowfirst = first, x = x + f32 l, y = y + f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = ink, resource = std.text.fontname } latin.placements[0..latin.placed]
     latin.placed = 0
     start = end
   }

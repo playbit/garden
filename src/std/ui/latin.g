@@ -368,10 +368,12 @@ fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> in
 -- After them it says the bytes of the line from glyph told's cluster to
 -- glyph upto's, for the inspector's tree (cell/scene.h, said_size):
 -- what packetend gave it to say of its row. salt tells the packets of
--- one element's runs apart: its text's and the dots of a cut.
-fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int = {
+-- one element's runs apart: its text's and the dots of a cut. Return
+-- the first packet's id, the baseline origin they share when drawn.
+fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int, rowfirst u32 -> u32 = {
   let id = claim (mix els[i].key (u64 (salt + start))) els[i].key
-  if id == 0 || nout == NODES then return
+  if id == 0 || nout == NODES then return rowfirst
+  let row = if rowfirst == 0 then id else rowfirst
   let first = r.glyphs[start]
   let off = placed
   let l, t, w, h = bounded r pen start end els[i].lineheight
@@ -380,9 +382,10 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
   for b in 0..said { placements[placed + b] = r.source[shown + b] }
   placed = placed + said
-  var node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
+  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
   if els[i].lit && !first.emoji then node = shimmered node
   if queue id node off (placed - off) then want i
+  row
 }
 
 -- The three dots a cut line ends in, at the weight of the line cut last.
@@ -413,15 +416,16 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   }
   var j = 0
   var told = 0
+  var rowfirst = u32 0
   while j < n {
     let last, upto = packetend r j n told
-    packet i parent (x + i32 shift) y r 0 j last 16 told upto
+    rowfirst = packet i parent (x + i32 shift) y r 0 j last 16 told upto rowfirst
     j = last
     told = upto
   }
   if n == r.glyphs.len || fixed dots.advance > room then return
   let end = if n == 0 then 0 else r.glyphs[n - 1].pen + r.glyphs[n - 1].advance
-  packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len
+  let _ = packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len rowfirst
 }
 
 -- The byte of its line that glyph k's cluster starts at, and the
@@ -492,9 +496,10 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     }
     var j = s
     var told = s
+    var rowfirst = u32 0
     while j < end {
       let last, upto = packetend r j end told
-      packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto
+      rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
       j = last
       told = upto
     }

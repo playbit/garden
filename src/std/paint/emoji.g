@@ -178,7 +178,7 @@ type Draw = rec
 -- A run of colour font number i, which must be the one named name: each
 -- of placements at its baseline origin in 26.6 units from x, y, at em
 -- units to the em, its alpha color's, cut to k.
-fn draw g ref wgpu.Gpu, fonts ref Fonts, i int, name arr 32 byte, k Clip, x f32, y f32, em f32, color u64, placements str, dim u32, target wgpu.TextureView = {
+fn draw g ref wgpu.Gpu, fonts ref Fonts, i int, name arr 32 byte, k Clip, x float, y float, em f32, color u64, placements str, dim u32, target wgpu.TextureView = {
   if let file = fonts.active[i] then {
     let f = ref activefaces[i]
     let matches = samename f.name name
@@ -199,7 +199,7 @@ fn samename a arr 32 byte, b arr 32 byte -> bool = {
 }
 
 -- Bound scratch even when a transformed glyph spans the entire display.
-fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x f32, y f32, size f32, alpha u32, placements str, dim u32, target wgpu.TextureView = {
+fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x float, y float, size f32, alpha u32, placements str, dim u32, target wgpu.TextureView = {
   if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 then return
   if pipe.id == 0 then setup g
   if batch.count != 0 || !batch.cleared then part g target
@@ -214,8 +214,8 @@ fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x f32, y f32,
     use text.color
     let pos = j * PLACEMENT
     let id = int (load u32 placements pos)
-    u.x = f32 ((float x - float batch.ox + float (load i32 placements (pos + 4)) / 64.0) * float d)
-    u.y = f32 ((float y - float batch.oy + float (load i32 placements (pos + 8)) / 64.0) * float d)
+    u.x = f32 ((x - float batch.ox + float (load i32 placements (pos + 4)) / 64.0) * float d)
+    u.y = f32 ((y - float batch.oy + float (load i32 placements (pos + 8)) / 64.0) * float d)
     let found = lookup font.name id
     var clipbox = color.Clip { }
     var ink = color.Clip { }
