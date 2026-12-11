@@ -240,19 +240,21 @@ G_COLD int g_sv_msg(
  * that is pending now; until one finds every slot used still, which sv
  * tells of again, the rest behind it. Called when sv says there is room
  * (SYS_EVENT_ROOM) and for the senders a promotion finds parked. The
- * coroutine stays parked throughout, its value where it left it, so one
- * canceled meanwhile has left the queue and sent nothing. A node waits
- * for no room while it is sent, and what follows it is read after: a
- * value's handle may be the record's own capability on its way out, which
- * wakes those that wait (g_sv_room_gone). Bound: the parked senders. */
+ * coroutine stays parked throughout, its value where it left it. One
+ * canceled is woken and leaves the queue at its own turn (g_task_drop,
+ * g_chan_resume), which may come after this: it is passed over, and has
+ * sent nothing. A node waits for no room while it is sent, and what
+ * follows it is read after: a value's handle may be the record's own
+ * capability on its way out, which wakes those that wait
+ * (g_sv_room_gone). Bound: the parked senders. */
 static void g_sv_resend(struct g_chan* ch) {
     int64_t seq = 0;
     int32_t next = 0;
     for (int32_t n = ch->sendq; n != 0; n = next) {
         struct g_wait* wn = g_node(n);
-        if (wn->seq != G_SEQ_ROOM) {
+        if (wn->seq != G_SEQ_ROOM || g_cos[n / (int32_t)G_WAIT_MAX].canceled) {
             next = wn->next;
-            continue; /* parked on a send sv holds pending */
+            continue; /* parked on a send sv holds pending, or canceled and yet to leave */
         }
         wn->seq = 0;
         int sent = g_sv_msg(ch, wn->data, wn->size, SYS_MSG_ROOM, &seq, 0);

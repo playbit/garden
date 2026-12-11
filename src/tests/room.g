@@ -8,15 +8,21 @@
 -- send is a try, which ends its cell on false. A sender canceled while it
 -- waits for room has sent nothing. Then the taker takes: it counts and
 -- sums what arrives, checks the 100 came in the order they were sent, and
--- answers when the last sender is gone. Last, a buffered channel into a
--- cell that takes nothing: 16 sends fill it, two more wait for room, and
--- the cell's end closes the direction, which is their false. Exit 0.
+-- answers when the last sender is gone. Then a sender is canceled after
+-- the queue it waits at made room and before this cell read the word of
+-- it: the cell that takes is told to, this one spins without a turn of
+-- the runtime's while the event comes, cancels the sender and yields. The
+-- sender has yet to leave the record when the event is read, and is
+-- passed over. Last, a buffered channel into a cell that takes nothing:
+-- 16 sends fill it, two more wait for room, and the cell's end closes the
+-- direction, which is their false. Exit 0.
 --
 --   tools/build-app.sh tests.room.main
 --   ./run.sh _build/tests/room.g.bin
 --
 -- run: room: 40 senders on a queue of 16 slots in this cell, 21 more in another
 -- run: room: 160 values taken, 100 of one sender in order
+-- run: room: a sender canceled before the word of room was read sent nothing
 -- run: room: 2 senders that waited for room read false at the close
 -- run: room: ok
 
@@ -56,6 +62,22 @@ fn main = {
   let n = try recv totals
   print "room: " n " values taken, " STREAM " of one sender in order\n"
   assert n == 3 * N + STREAM
+  let slow, slows = channel int 16
+  let sip, sips = channel int 1
+  let left, lefts = channel int 1
+  let _ = try spawn cell sipper slows sips left
+  for i in 0..16 { try send slow i }
+  let waiter = spawn coro quiet (clone slow)
+  yield ()
+  try send sip 1
+  let event = monotime () + 50ms
+  var spins = 0
+  while monotime () < event { spins = spins + 1 }
+  drop waiter
+  yield ()
+  drop slow
+  assert try recv lefts == 16
+  print "room: a sender canceled before the word of room was read sent nothing\n"
   let late, lates = channel int 16
   let stop, stops = channel int 1
   let _ = try spawn cell deaf lates stops
@@ -90,6 +112,16 @@ fn shut tx wchan int -> int = {
 }
 
 fn deaf late rchan int, stop rchan int = { let _ = try recv stop }
+
+fn sipper slow rchan int, sip rchan int, left wchan int = {
+  let _ = try recv sip
+  var n = 0
+  for v in slow {
+    assert v != GHOST
+    n = n + 1
+  }
+  try send left n
+}
 
 fn stream tx wchan int, fin wchan int -> int = {
   for k in 0..STREAM { try send tx (FIRST + k) }
