@@ -20,6 +20,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
     if let grants = local then {
       var ui = grants
       host.home = 0
+      host.own = 0
       host.seen = 1
       host.clients[0] = host.Client { used = true, cell = first.cell, gen = 1 }
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
@@ -525,13 +526,12 @@ fn add s ref Stat, v int = {
 
 fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 
--- A pointer, key or scroll message to client k, never a wait: a full
--- queue loses it, counted.
+-- A pointer, key or scroll message to client k, never a wait
+-- (std.scene.host.offer): a full queue loses it, counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
   inputsent = inputsent + 1
   if let t = c.peers.txs[k] then {
-    if !send t bytes then inputlost = inputlost + 1
-    c.peers.txs[k] = Some t
+    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
   } else inputlost = inputlost + 1
 }
 

@@ -147,13 +147,19 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
   var frames = 0
   loop {
     if signin.outgoing.len > 0 then {
-      let sent = send vaultout (copy signin.outgoing[0..signin.outgoing.len])
+      let sent = select {
+        send vaultout (copy signin.outgoing[0..signin.outgoing.len]) => true
+        default => false
+      }
       for i in 0..signin.outgoing.len { signin.outgoing[i] = 0 }
       trim signin.outgoing
       if !sent then signin.kept ""
     }
     if signin.command.len > 0 then {
-      let sent = send accountout (copy signin.command[0..signin.command.len])
+      let sent = select {
+        send accountout (copy signin.command[0..signin.command.len]) => true
+        default => false
+      }
       for i in 0..signin.command.len { signin.command[i] = 0 }
       trim signin.command
       if !sent then signin.disconnected ()

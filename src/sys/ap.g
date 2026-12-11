@@ -207,8 +207,16 @@ fn fragment source ref Source, chunk str -> arr byte = {
 
 -- Source synchronously commits each PACK. A large closure can fill the
 -- inter-cell pending queue while the next verified frame is already here.
+-- A send would wait for room with no deadline, so this tries, as a
+-- select's case beside a default, until the deadline.
 fn sendpart source ref Source, bytes str, deadline MonoTime -> bool = {
-  while monotime () < deadline { if send source.out (copy bytes) then return true }
+  while monotime () < deadline {
+    let went = select {
+      send source.out (copy bytes) => true
+      default => false
+    }
+    if went then return true
+  }
   false
 }
 

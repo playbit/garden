@@ -23,9 +23,8 @@
 -- down has room for the messages the program has not read yet, as the
 -- 16 above. The worker never waits for its client: a message that finds
 -- no room is lost with a line, as a compositor's is, and with no room
--- at all, which a channel made without a number has, the worker would
--- wait for the program to read while the program waits for it to take
--- its next message.
+-- at all, which a channel made without a number has, every message the
+-- program is not waiting for at that moment is lost.
 --
 -- It has no display's tick either, so it draws a frame when its client
 -- presents, or asks for one (NEXT), and at no other time: a motion is
