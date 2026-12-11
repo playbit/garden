@@ -120,7 +120,6 @@ mv _build/package.store.img "$part/disk.img"
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
 cp "$ref"/licenses/*.txt "$res/licenses/"
-cp linux/compiler/musl-COPYRIGHT "$res/licenses/musl.txt"
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there
