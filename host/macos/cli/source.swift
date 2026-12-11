@@ -740,7 +740,7 @@ func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int3
         throw Failure("cannot stage " + path)
     }
     let stageName = stageURL.lastPathComponent
-    let stageParent = open(stageURL.deletingLastPathComponent().path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+    let stageParent = open(stageURL.deletingLastPathComponent().path, O_SEARCH | O_CLOEXEC)
     guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
     defer { close(stageParent) }
     let stage = openat(stageParent, stageName, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
@@ -811,13 +811,20 @@ private func withMirrorNewFileMetadata<T>(_ parent: Int32, _ path: String,
 private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ path: String,
                                 extendedAttributes: Bool) throws {
     var before = stat(), sourceAfter = stat(), result = stat()
-    let metadata = extendedAttributes
-        ? copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)
-        : copyfile_flags_t(COPYFILE_ACL)
+    // fcopyfile omits inherited entries. Preserve the ACL of the actual source
+    // or, for a new file, the one inherited in its destination directory.
+    if let acl = acl_get_fd_np(source.fd, ACL_TYPE_EXTENDED) {
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        guard acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED) == 0 else {
+            throw Failure("cannot preserve metadata for " + path)
+        }
+    } else if errno != ENOENT {
+        throw Failure("cannot inspect metadata for " + path)
+    }
     guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
           fchown(destination, before.st_uid, before.st_gid) == 0,
           fchmod(destination, before.st_mode & 0o7777) == 0,
-          fcopyfile(source.fd, destination, nil, metadata) == 0,
+          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0,
           fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
           fstat(destination, &result) == 0,
           result.st_uid == before.st_uid, result.st_gid == before.st_gid,
