@@ -20,11 +20,17 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     }
     if (kind != G_K_CAP) {
         struct g_chan* ch = g_chan_at(*field);
-        if (!ch->sv) {
-            g_promote(ch);
+        if (ch->duplex) {
+            g_refused = G_NO_WAY;
+            return 0;
+        }
+        if (!ch->sv && !g_promote(ch)) {
+            g_refused = G_NO_ROOM;
+            return 0;
         }
         int64_t own = kind == G_K_W ? ch->sv_w : ch->sv_r;
         if (own == 0) {
+            g_refused = G_NO_WAY;
             return 0;
         }
         cap = (uint64_t)own;
@@ -208,7 +214,8 @@ static void g_stash_drop(struct g_chan* ch) {
  * sides are gone. */
 G_COLD void g_sv_last_w(struct g_chan* ch) {
     if (ch->sv_w != 0) {
-        g_sv_drop((uint64_t)ch->sv_w);
+        if (ch->sv_w != ch->sv_r)
+            g_sv_drop((uint64_t)ch->sv_w);
         ch->sv_w = 0;
         g_sv_room_gone(ch);
     }
@@ -223,7 +230,8 @@ G_COLD void g_sv_last_r(struct g_chan* ch) {
     ch->credits = 0;
     ch->then_seq = 0;
     if (ch->sv_r != 0) {
-        g_sv_drop((uint64_t)ch->sv_r);
+        if (ch->sv_r != ch->sv_w)
+            g_sv_drop((uint64_t)ch->sv_r);
         ch->sv_r = 0;
     }
     if (ch->writers == 0) {

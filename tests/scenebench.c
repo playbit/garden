@@ -12,9 +12,9 @@
  * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
  * beside it as a busy cell, or two of them, the same numbers under load:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/scenebench.bin
- * _build/apps/gpu.bin
+ * _build/apps/gpu.g.bin
  *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
- * _build/tests/hello.bin _build/apps/gpu.bin */
+ * _build/tests/hello.bin _build/apps/gpu.g.bin */
 #include "cell/cell.h"
 #include "tests/bench_color.h"
 

@@ -16,7 +16,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
     var caps = Caps { display = d, boot = boot, ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
-    if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
+    if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.g.bin"
     if let grants = local then {
       var ui = grants
       caps.copies = Some (clone ui.copies)

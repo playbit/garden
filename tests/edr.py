@@ -2,7 +2,7 @@
 
 From the repository root after gmake:
     _build/garden boot -n edr offscreen=1 incognito=1 frames=2 compositor=0 gateway=1 gpu=2 \
-        _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/tests/edr.g.bin
+        _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/tests/edr.g.bin
 After the compositor reports its second pictured frame in _build/edr.console:
     _build/garden shot -n edr 0 0 3 3 -f /tmp/probes.tif
     _build/garden shot -n edr 0 0 3 3 -f /tmp/probes.png

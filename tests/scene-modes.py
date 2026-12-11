@@ -29,9 +29,9 @@ TESTS = "_build/tests/scenemodes"
 FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 OWN = re.compile(r"scenemodes: (\w+): frame sha256 ([0-9a-f]{64})")
 MODES = {
-    "central": ["compositor=0", "gpu=2", "frames=8", "_build/apps/compositor.g.bin", f"{TESTS}/central.g.bin", "_build/apps/gpu.bin"],
-    "worker": ["gpu=0", "_build/apps/gpu.bin", f"{TESTS}/worker.g.bin"],
-    "inprogram": ["gpu=0", "_build/apps/gpu.bin", f"{TESTS}/inprogram.g.bin"],
+    "central": ["compositor=0", "gpu=2", "frames=8", "_build/apps/compositor.g.bin", f"{TESTS}/central.g.bin", "_build/apps/gpu.g.bin"],
+    "worker": ["gpu=0", "_build/apps/gpu.g.bin", f"{TESTS}/worker.g.bin"],
+    "inprogram": ["gpu=0", "_build/apps/gpu.g.bin", f"{TESTS}/inprogram.g.bin"],
 }
 
 

@@ -17,8 +17,8 @@
 -- the sums are not checked, and what the run shows is that the server
 -- took the device's request with its limits and its feature, and every
 -- command after it.
--- ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/wgpulimits.g.bin
--- ./run.sh gpu=0 wgpu=null _build/apps/gpu.bin _build/tests/wgpulimits.g.bin
+-- ./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgpulimits.g.bin
+-- ./run.sh gpu=0 wgpu=null _build/apps/gpu.g.bin _build/tests/wgpulimits.g.bin
 -- run: wgpulimits: the device has the adapter's limits and subgroups: maxBufferSize <n>, maxStorageBufferBindingSize <n>, maxComputeWorkgroupStorageSize <n>, maxComputeInvocationsPerWorkgroup <n>, maxStorageBuffersPerShaderStage <n>
 -- run: wgpulimits: 1024 MiB written with writebuffer in <ms> ms, <GiB/s> GiB/s
 -- run: wgpulimits: 1024 MiB summed a MiB at a time by subgroupAdd over one binding, submitted and done in <us> us: every sum right

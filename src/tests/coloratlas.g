@@ -1,6 +1,6 @@
 -- A scene client for comparing Display P3 with sRGB and viewing EDR highlights.
 -- Build with tools/build-app.sh tests.coloratlas.main, then run in a window:
--- _build/garden boot -n coloratlas display=960x540 compositor=0 gateway=1 gpu=2 _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/tests/coloratlas.g.bin
+-- _build/garden boot -n coloratlas display=960x540 compositor=0 gateway=1 gpu=2 _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/tests/coloratlas.g.bin
 const APP App = App { name = "Color atlas", about = "Compare wide-gamut swatches and highlights up to four times SDR white", main = prog main }
 
 const PAPER u64 = 0x3C00209C209C209C

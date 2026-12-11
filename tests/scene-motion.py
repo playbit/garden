@@ -57,7 +57,7 @@ def rest(name, want, seconds=30.0):
 def main():
     name = "smo" + uuid.uuid4().hex[:6]
     garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=400", "compositor=0", "gateway=1", "gpu=2",
-           "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
+           "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.g.bin")
     try:
         garden("load", "-n", name, "_build/tests/motionrest.g.bin", "client")
         text = rest(name, "motionrest: moving")

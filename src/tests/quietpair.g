@@ -3,7 +3,7 @@
 -- whatever it says by then. A client of the compositor with two boxes
 -- that take input, driven by tests/quietpair.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/quietpair.input \
---     _build/apps/compositor.g.bin _build/tests/quietpair.g.bin _build/apps/gpu.bin
+--     _build/apps/compositor.g.bin _build/tests/quietpair.g.bin _build/apps/gpu.g.bin
 -- The pointer comes onto the first box, which hears it, says QUIET,
 -- and ten frames on moves from under the pointer: it hears the pointer
 -- leave, since it was told of its coming. It moves back, quiet: it

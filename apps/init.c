@@ -37,7 +37,7 @@
  * line a failure ends the run, as sv's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
- * _build/apps/gpu.bin
+ * _build/apps/gpu.g.bin
  * appends this binary and first=3 to the line. */
 #include <stdbool.h>
 
@@ -1863,6 +1863,7 @@ static void start_gpu(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
+    m.gpu_send.tag = 1; /* the relay receives the duplex port as one Mailbox */
     m.flags = display_owner == NONE ? 0 : GPU_BOOT_DESKTOP;
     m.cell = (uint32_t)gpu_cell;
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {

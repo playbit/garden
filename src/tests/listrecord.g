@@ -7,7 +7,7 @@
 -- bytes of the ring, where a header read all the same would be read
 -- past the ring. A whole list before them and one after are taken.
 --   ./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin \
---     _build/tests/listrecord.g.bin _build/apps/gpu.bin
+--     _build/tests/listrecord.g.bin _build/apps/gpu.g.bin
 -- run: listrecord: a list for no node, one for a box, one of more bytes than its record and one in a record with no room for its header at the ring's end were each refused, and a whole list before them and after them was taken
 const WHITE u64 = 0x3C003C003C003C00
 

@@ -88,7 +88,7 @@ Space to switch between one and sixteen specimens, or Escape to quit.
 
 ```sh
 ./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
-    _build/tests/textwave.g.bin _build/apps/gpu.bin
+    _build/tests/textwave.g.bin _build/apps/gpu.g.bin
 ```
 
 **The EXIT room.** Walk with W/S, strafe with A/D and turn with Q/E. Press Space to
@@ -96,7 +96,7 @@ slide the door open, then walk through it.
 
 ```sh
 ./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
-    _build/tests/worldtext.g.bin _build/apps/gpu.bin
+    _build/tests/worldtext.g.bin _build/apps/gpu.g.bin
 ```
 
 **The compositor.** Run the rectangles, clipping and image test below, or substitute
@@ -105,7 +105,7 @@ clipped list.
 
 ```sh
 ./run.sh display=800x600 incognito=1 compositor=0 gpu=2 \
-    _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin
+    _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.g.bin
 ```
 
 Role numbers are zero-based positions in the list of binaries. In the compositor

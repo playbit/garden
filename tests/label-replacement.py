@@ -95,7 +95,7 @@ def main():
 
         def boot():
             return cli("boot", "offscreen=1", "service=0", "compositor=0", "gateway=1", "source=2", "gpu=3",
-                       "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/gpu.bin")
+                       "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/gpu.g.bin")
 
         try:
             boot()

@@ -5,7 +5,7 @@
 -- whose pixels are read back as they are. The display's tick is a 64th
 -- of a second here and the shimmer's wave 128 units long, one length a
 -- second: a band's middle is at twice the tick, and every 128 from it.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenefx.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenefx.g.bin
 -- run: scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a box's or a run's draw of it in a display list were refused
 -- run: scenefx: a shimmering box was its color's box times the wave at every pixel, with a band at its middle, past it and at its edge, the same pixels a period later, after it was put again and for a seed of a half: frame <n>
 -- run: scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity

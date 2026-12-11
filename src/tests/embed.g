@@ -17,7 +17,7 @@
 -- that is no home, puts a CELL node and asks for the keys, both refused.
 -- ./run.sh compositor=0 gpu=5 home=1 input=tests/embed.input frames=400
 -- _build/apps/compositor.g.bin _build/tests/embed.g.bin _build/tests/clicker.bin
--- _build/tests/clicker.g.bin _build/tests/nothome.g.bin _build/apps/gpu.bin
+-- _build/tests/clicker.g.bin _build/tests/nothome.g.bin _build/apps/gpu.g.bin
 -- run: embed: showing cell 2, the keys to it
 -- run: embed: on screen
 -- run: nothome: a CELL node refused for its reason, 9, and KEYS refused, as a client that is no home's

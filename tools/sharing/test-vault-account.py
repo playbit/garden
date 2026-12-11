@@ -94,7 +94,7 @@ def run(host):
                 live.append(name)
                 return
             desktop = ["home=6", "gpu=7"] if name == a else []
-            gui = ["_build/apps/home.g.bin", "_build/apps/gpu.bin"] if desktop else []
+            gui = ["_build/apps/home.g.bin", "_build/apps/gpu.g.bin"] if desktop else []
             vault = compile_client("recipient") if name == c else "_build/apps/vault.g.bin"
             pong.garden("boot", name, *desktop, "offscreen=1", "service=0", "gateway=0", "source=1",
                         "quic=2", "gardenap=3", "apsetup=1", "vault=4", "replicator=5",
@@ -169,7 +169,7 @@ def run(host):
             client(b, "edit", b"tier fixture committed offline edit")
             result = pong.garden("stage", a, "sv=_build/sv", "init=_build/apps/init.bin",
                                  "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin",
-                                 "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
+                                 "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
                                  "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin",
                                  "clipboard=_build/apps/clipboard.g.bin", "vault=_build/apps/vault.g.bin",
                                  "replicator=_build/apps/replicator.bin")

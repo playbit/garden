@@ -132,7 +132,7 @@ static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
         case TY_TASK: *bad = t; return 3;
         case TY_CAP:
             if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY || x->a == CAP_INPUT
-                || x->a == CAP_CLIPBOARD || x->a == CAP_SPACE)
+                || x->a == CAP_CLIPBOARD || x->a == CAP_SPACE || x->a == CAP_MAILBOX)
             {
                 return 0;
             }

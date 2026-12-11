@@ -385,7 +385,7 @@ struct gpu_gone {
 /* The streams the service serves at once, and the clients a gpu cell has over a
  * desktop: a client has a place in the gpu cell's table, whatever its cell's
  * index is, its stream is the place plus one, and a close echo frees the place
- * (apps/gpu.c). 8: a stream is a wire server of Dawn's in the service and two
+ * (src/sys/gpu.g). 8: a stream is a wire server of Dawn's in the service and two
  * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, a
  * seventh of its slot's share of memory on a machine of 2 GiB (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX). */
@@ -627,10 +627,10 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * not name to the gpu cell: the compositor does for a client of its own
  * that asks (cell/scene.h, SCENE_MSG_GPU). It sends a GPU_NOTE_MINT with
  * the SEND end of a Channel on which the other cell waits. The gpu cell
- * makes a Channel as init makes a client's, gives its own end a place
- * and a stream, and sends the other end on the Channel the note brought,
- * in a struct gpu_grant: to the cell that is to have the stream, which
- * the voucher never holds. With no place left the grant says so and
+ * makes a Channel for requests and another for replies, assigns a stream,
+ * and sends the client's SEND and RECV handles in a struct gpu_grant on
+ * the Channel the note brought. The voucher never holds the stream.
+ * With no room for the stream or Channels the grant says so and
  * carries nothing. The asker hears no answer. From then on the other
  * cell is a client as any: it asks for its queues and opens its stream.
  * Its stream ends when it closes its end, and its place is free once the
@@ -678,9 +678,8 @@ struct gpu_note {
 };
 #define GPU_NOTE_TAIL (GPU_QUEUE / 4)
 
-/* The answer to a GPU_NOTE_MINT, on the Channel the note brought: the
- * other end of the Channel the gpu cell made, as init sends a client's,
- * SEND and then RECV, both tags 1; or the GPU_GONE_* reason there is no
+/* The answer to a GPU_NOTE_MINT, on the Channel the note brought: SEND
+ * for requests and RECV for replies, both tags 1, or the GPU_GONE_* reason there is no
  * stream, and nothing. */
 struct gpu_grant {
     uint32_t        reason;

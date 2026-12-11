@@ -4,7 +4,7 @@
 -- three groups deep and a surface over that list with a list of its
 -- own, driven by tests/surfacepointer.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/surfacepointer.input \
---     _build/apps/compositor.g.bin _build/tests/surfacepointer.g.bin _build/apps/gpu.bin
+--     _build/apps/compositor.g.bin _build/tests/surfacepointer.g.bin _build/apps/gpu.g.bin
 -- It checks each pointer message but a move, each key, each scroll and
 -- each end it is told against the script's, in order, and ends at the
 -- last of them. When it hears a surface ended it deletes it, and it

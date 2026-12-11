@@ -916,11 +916,25 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xmap(em, n, out);
         return;
     }
+    if (strcmp(bi->name, "std.mailbox.post") == 0) {
+        xsend(em, n, out, 1);
+        return;
+    }
     if (strncmp(bi->name, "std.mailbox.", 12) == 0) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
         temp_new(em, ntype(em, n), out);
-        if (strcmp(bi->name, "std.mailbox.offer") == 0) {
+        if (strcmp(bi->name, "std.mailbox.open") == 0) {
+            uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
+            uint32_t tag = msg_tag(em, bytes);
+            eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
+            eline(em, "g_chan_at(%s.r0)->sv_w = %s;", out, values[0]);
+            eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
+        } else if (strcmp(bi->name, "std.mailbox.valid") == 0) {
+            eline(em, "g_chan_at(*%s)->strict = 1;", values[0]);
+            eline(em, "%s = !g_chan_at(*%s)->malformed;", out, values[0]);
+            eline(em, "g_chan_at(*%s)->malformed = 0;", values[0]);
+        } else if (strcmp(bi->name, "std.mailbox.offer") == 0) {
             eline(
                 em,
                 "%s.r0 = g_mail_offer(*%s, g_slice_data(&%s), g_slice_len(&%s));",
@@ -1048,7 +1062,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (strcmp(bi->name, "send") == 0) {
-        xsend(em, n, out);
+        xsend(em, n, out, 0);
     } else {
         xrecv(em, n, out);
     }

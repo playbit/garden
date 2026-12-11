@@ -29,9 +29,9 @@
 -- stream by one of the eight, and the other's texture by the handle its
 -- own has, the two being one program:
 --   ./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin \
---     _build/tests/gpushare.g.bin _build/apps/gpu.bin
+--     _build/tests/gpushare.g.bin _build/apps/gpu.g.bin
 --   ./run.sh incognito=1 compositor=0 gpu=3 _build/apps/compositor.g.bin \
---     _build/tests/gpushare.g.bin _build/tests/gpushare.g.bin _build/apps/gpu.bin
+--     _build/tests/gpushare.g.bin _build/tests/gpushare.g.bin _build/apps/gpu.g.bin
 -- run: gpushare: a canvas's texture was refused for reason 4 before the client had a GPU stream; then for reason 1 for no node, 3 for a box, 11 for a side of 0 and for one of 8193, 7 for 128 MiB of pixels and 7 for a fifth canvas, four having one
 -- run: gpushare: with its own device the client drew a shared texture of 64 by 32, read it back as drawn and presented it, and a canvas showed it, nothing refused; the display drew 1 frame from one present of the scene to the next, and 2 with a picture presented between them
 -- run: gpushare: the canvas's record written again as it was, and then the canvas deleted and another given the texture in one present: 2 frames and 2 with a picture presented after each

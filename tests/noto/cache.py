@@ -148,7 +148,7 @@ def main():
                            cwd=ROOT, stdout=generated, check=True)
         subprocess.run([ROOT/"_build/app-backend", "--direct", ROOT/"_build/app.env", work/"cell.c", work],
                        cwd=ROOT, check=True)
-        run = subprocess.run(["./run.sh", "incognito=1", "gpu=0", "fs=2", "fsclient=3", "_build/apps/gpu.bin",
+        run = subprocess.run(["./run.sh", "incognito=1", "gpu=0", "fs=2", "fsclient=3", "_build/apps/gpu.g.bin",
                               str((work/"app.bin").relative_to(ROOT)), str((origin/"fs.g.bin").relative_to(ROOT)),
                               str((origin/"done.bin").relative_to(ROOT))], cwd=ROOT,
                              capture_output=True, text=True, timeout=120)

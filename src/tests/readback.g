@@ -10,7 +10,7 @@
 -- client of a compositor calls with the GPU stream the compositor
 -- vouched for (sys.ui_gallery). This program is the GPU cell's client
 -- and has no compositor.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/readback.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/readback.g.bin
 -- run: readback: a texture written with 2048 pixels, no two of a row and no two rows the same, was read back as those bytes, rows top down, four bytes a pixel and nothing between rows; cleared to a color it was that color at every pixel, and another color the next time
 -- run: readback: an image of 512 by 512, <n> bytes, was read back in <n> us the first time and <n> at the least of five, and hashed in <n> us; one of 2560 by 1600, <n> bytes, in <n> us, <n> and <n> us
 fn main = std.wgpu.run { g => test g }

@@ -75,8 +75,10 @@ G_RT int64_t g_spawn_program(
     uint8_t        direction) {
     struct sys_program_key key;
     struct g_xfer          x = { 0 };
-    if (!g_out_one(&x, &end, direction))
+    if (!g_out_one(&x, &end, direction)) {
+        g_require_xfer_room();
         G_FAIL("spawn: the boot channel end is closed here\n");
+    }
     memcpy(key.code, code, sizeof key.code);
     memcpy(key.boot, type, sizeof key.boot);
     uint32_t rights = direction == G_K_W ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;

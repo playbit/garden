@@ -9,7 +9,7 @@
 -- kit's numbers of docs/measurements/home-kit.md. Then every frame prints
 -- its records. It stays until the instance halts.
 -- _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1 gpu=2
--- _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin,
+-- _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin,
 -- _build/garden load _build/tests/uidemo.g.bin client, then garden input -f
 -- tests/uidemo.input
 -- run: uidemo: 2000 elements, new: build <us> us, layout <us> us, reconcile <us> us, <n> records

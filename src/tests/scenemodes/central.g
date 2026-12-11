@@ -2,7 +2,7 @@
 -- compositor, as any client sends one: a ring, the records, a present.
 -- It ends when it hears that its frame is on the Display.
 --   ./run.sh incognito=1 compositor=0 gpu=2 frames=8 _build/apps/compositor.g.bin
---     _build/tests/scenemodes/central.g.bin _build/apps/gpu.bin
+--     _build/tests/scenemodes/central.g.bin _build/apps/gpu.g.bin
 -- run: scenemodes: shown
 fn main = {
   use std.scene

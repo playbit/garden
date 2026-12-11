@@ -2,7 +2,7 @@
 -- "Scopes"), in this program's own cell: records put into scene 0 of
 -- std.scene.store, placed into a frame, drawn with std.paint onto a
 -- target of binary16, whose pixels are read back as they are.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenescopes.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenescopes.g.bin
 -- run: scene: a frame has no room for a group's rounded clip: drawn without
 -- run: scene: a frame has no room for a group's picture: drawn without
 -- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip

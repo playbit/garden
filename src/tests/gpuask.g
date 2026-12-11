@@ -14,7 +14,7 @@
 -- with a GPU stream and without. Then what the ask and the stream cost
 -- (docs/measurements/ui-gpu-stream.md).
 --   ./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin \
---     _build/tests/gpuask.g.bin _build/apps/gpu.bin
+--     _build/tests/gpuask.g.bin _build/apps/gpu.g.bin
 -- run: gpuask: a client of the compositor asked for a GPU stream and was given one, and a second ask was refused for reason 1; with its own device it cleared 2048 pixels to a color and read them back as that color; a frame showed them as an image, nothing refused
 -- run: gpuask: the gallery's shader drew its images 1 to 4 on that stream to the bytes its own fill makes, 163840 an image
 -- run: gpuask: the ask was answered in <n> us and the second in <n>; the stream's queues, an adapter and a device came in <n> us; the pixels were drawn and read back in <n> us the first time and <n> at the least of five; the gallery's image of 256 by 160 was drawn and read back in <n> us the first time and <n> at the least of four, where its fill takes <n>

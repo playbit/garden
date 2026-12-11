@@ -1,7 +1,7 @@
 -- At three scales, a row sent in three packets against all sixty
 -- placements in one painter draw. The group scrolls by half a unit
 -- each way. A frozen frame keeps the row it was placed with.
--- ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenepixels.g.bin
+-- ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenepixels.g.bin
 -- run: scenepixels: three retained and three canvas packets matched one draw at 1, 1.5 and 2 pixels per unit, at rest and scrolled half a unit; invalid row ids and canvas offsets used their own first placements
 
 const W int = 768

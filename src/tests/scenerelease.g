@@ -4,7 +4,7 @@
 -- let go, and taken out as a host takes them when no node names them;
 -- a frame is drawn with std.paint onto a target of binary16 and its
 -- pixels read back as they are.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenerelease.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenerelease.g.bin
 -- run: scenerelease: an image let go was no name for a record and was kept for the box that showed it, in the frame too; let go twice or never sent it was no one's to let go, and sent again it was the scene's to name
 -- run: scenerelease: the box showed the next image when it named it, the place of the one taken out went to a third that showed its own pixels, and an image a box going out by a motion showed was kept until the box was gone
 -- run: scenerelease: 400 images, each shown and let go after the next, took two places in turn, and each of 8 frames among them showed the image it then had

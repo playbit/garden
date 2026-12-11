@@ -51,7 +51,7 @@ const BAD = -1;
 // (WebGPU's default maxBufferSize, and std.wgpu asks for no other limits),
 // for all the streams together: past it the stream with the most kept is
 // ended. That is the page's memory bounded, not blame: the gpu cell takes
-// nothing from the ring while one client of its has no room (apps/gpu.c),
+// nothing from the ring while one client of its has no room (src/sys/gpu.g),
 // so the stream that holds the most need not be the one that stalls. What
 // would be right is what vzrun has, a server that waits for room.
 const OUT_MAX = 2 * 256 * 1024 * 1024;

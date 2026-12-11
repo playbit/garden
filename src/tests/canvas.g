@@ -1,5 +1,5 @@
 -- The same two submissions to an offscreen texture and a window drawable.
--- ./run.sh display=800x600 incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin
+-- ./run.sh display=800x600 incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
 
 fn main = std.wgpu.runsurface { g surface =>
   use std.wgpu std.paint

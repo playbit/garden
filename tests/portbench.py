@@ -15,7 +15,7 @@ usage: portbench.py <socket> in <payload bytes> <records> [passes]
        portbench.py <socket> ping <count> [passes]
 
   ./run.sh agent=1 incognito=1 compositor=0 gateway=1 gpu=2 \\
-    _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin \\
+    _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin \\
     _build/tests/inputbench.bin &
   python3 tests/portbench.py _build/garden.sock in 1048576 128 3
   python3 tests/portbench.py _build/garden.sock out 128 3

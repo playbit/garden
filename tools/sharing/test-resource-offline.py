@@ -84,7 +84,7 @@ def boot_resource(live, name, role, online=True, fs="fs.g.bin", program=None, di
         roles += ["fsids=45000-45999"]
     if display:
         roles += ["display=640x400", "background=1", f"gpu={len(cells)}"]
-        cells += ["gpu.bin"]
+        cells += ["gpu.g.bin"]
     else:
         roles += ["offscreen=1"]
     if program and not display:
@@ -92,7 +92,7 @@ def boot_resource(live, name, role, online=True, fs="fs.g.bin", program=None, di
         roles += [f"{role}={len(cells)}"]
     if compositor:
         roles += [f"compositor={len(cells)}", f"gpu={len(cells) + 1}"]
-        cells += ["compositor.g.bin", "gpu.bin"]
+        cells += ["compositor.g.bin", "gpu.g.bin"]
     binaries = ["_build/apps/" + cell for cell in cells]
     if program:
         binaries.append(program.relative_to(repo))

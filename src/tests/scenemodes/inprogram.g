@@ -3,7 +3,7 @@
 -- std.scene.store by a call, placed into a frame and drawn with
 -- std.paint onto a picture of its own, which std.paint.sdr converts as
 -- for a memory Display. It prints the SHA-256 of those bytes.
---   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenemodes/inprogram.g.bin
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scenemodes/inprogram.g.bin
 -- run: scenemodes: inprogram: frame sha256 <hex>
 -- run: scenemodes: shown
 global frame std.scene.store.Frame

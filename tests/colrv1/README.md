@@ -14,7 +14,7 @@ python3 -m venv _build/colrv1-venv
 _build/colrv1-venv/bin/pip install fonttools==4.58.5 Pillow
 gmake colrv1 COLRV1_PYTHON=_build/colrv1-venv/bin/python
 ./run.sh incognito=1 compositor=0 gpu=1 frames=2 \
-  _build/tests/colrv1.g.bin _build/apps/gpu.bin
+  _build/tests/colrv1.g.bin _build/apps/gpu.g.bin
 _build/colrv1-venv/bin/python tests/colrv1/check.py _build/frames/2.png
 ```
 
