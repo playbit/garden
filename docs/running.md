@@ -749,9 +749,8 @@ The canvas test draws one instance at two sizes, checks its GPU bind group
 and reads back both sizes across cache eviction. It also checks that changing
 the whole alphabet's weight takes one submission. The panel test opens the
 sign-in dialog over a history with thousands of lines. The Home check above
-steps the weight beside a focused draft and verifies reflow and caret ink.
-It also compares mixed Inter and Noto runs to HarfBuzz, checks the colors
-of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
+verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
+checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
 [two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
 GPU pixels and checks glyph reuse across sizes.
 
