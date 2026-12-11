@@ -411,11 +411,13 @@ static int export_asset(const uint8_t id[32]) {
     uint64_t       length;
     uint8_t        sealed[32];
     const uint8_t* bytes = cell_asset(&catalog, id, &length);
-    if (!bytes && !export_public) {
-        out_put(graph.err, "source: publishing these bytes requires --export-public\n");
-        return 0;
-    }
     if (!bytes) {
+        int stock = cell_asset_find(&catalog, id, &length, 1) != NULL;
+        if (!export_public) {
+            if (!stock)
+                out_put(graph.err, "source: publishing these bytes requires --export-public\n");
+            return stock;
+        }
         uint8_t key[33] = { 'E' };
         memcpy(key + 1, id, 32);
         const uint8_t* whole;
@@ -426,6 +428,8 @@ static int export_asset(const uint8_t id[32]) {
                 && asset_request(FSHARE_EXPORT_RANGE, whole, FS_EXPORT_PROGRESS, &r) == FS_OK
                 && !memcmp(r.blob, id, 32);
         }
+        if (stock)
+            return 1; /* the image supplies the descriptor for its stock origin */
     }
     /* The file system uploads what it keeps: the catalog's bytes are put
      * first, and a public blob is there already. */

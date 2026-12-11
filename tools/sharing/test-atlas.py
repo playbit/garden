@@ -220,6 +220,8 @@ def exercise(tmp, host, author, friend, live):
     # The image ships just this second program's asset descriptor. An offline
     # Add must refuse while its payload is missing from the filesystem.
     image_only = pong.src(friend, "hash", "main", "mine.main").split()[0]
+    pong.src(friend, "publish", image_only)
+    assert pong.src(friend, "status", image_only).startswith("published ")
     refused = pong.garden("src", friend, "add", image_only, check=False)
     assert refused.returncode, refused
     assert not pong.src(friend, "status", image_only).startswith("installed ")

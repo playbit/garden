@@ -402,8 +402,10 @@ static enum share_result pin(
                 out_put(g->err, "source: cannot verify the program's local blobs\n");
         }
     }
+    int retained = result == SHARE_OK && flag == SHARE_ON_DEMAND && (f & SHARE_ON_DEMAND)
+                && !received && !share_pending_root(g, root);
     graph_end(g, 0);
-    if (result != SHARE_OK)
+    if (result != SHARE_OK || retained)
         return result;
     if (kv_begin_write(g->s, 1) < 0)
         return SHARE_ERROR;

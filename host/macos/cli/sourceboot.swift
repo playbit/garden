@@ -66,7 +66,7 @@ func fetchSource(_ c: Connection, _ hash: String, peer: String?, onDemand: Bool 
 
     if onDemand {
         let state = try request(SOURCE_STATUS).split(separator: " ").first
-        if state == "installed" || state == "on-demand" { return }
+        if state == "installed" { return }
     }
     let link = try peer.map { try PeerLink(c.instance.peerSocketPath, $0) }
     defer { link?.end() }

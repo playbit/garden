@@ -29,7 +29,11 @@ source_hash=$(garden src -n author hash main viewer.main | cut -d' ' -f1)
 garden src -n author publish "$source_hash" --export-public
 ```
 
-Publication repeats the range upload from the author’s complete blob to obtain retention from the currently selected provider.
+Publication with `--export-public` repeats the range upload from the author’s
+complete blob to obtain retention from the currently selected provider.
+Apps can also reference stock range descriptors supplied by the Garden image.
+Sharing one of those declarations uses the image’s configured origin. Offline
+Add still verifies its payload.
 
 Give the friend just `$source_hash`. On a Garden with source sharing and a
 public read origin configured, run the viewer as a compositor client.
