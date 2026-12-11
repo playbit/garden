@@ -263,8 +263,13 @@ message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
 through the agent port. With the `llm=` role on the line Home answers
 its threads itself: a coroutine for each waiting thread asks the G
-model of the llm cell, puts the G it gets into the thread's session,
-checks and repairs it, commits it and answers as "G model"
+model of the llm cell. Complete definitions appear in the thread's source
+session during generation. The selected definition or namespace determines
+where they go. With no selection, thread N writes to `app.threadN`.
+Home checks each completed G block and returns compiler diagnostics to the
+model for repair. Its chat reply names the committed namespace or explains
+where generation stopped. If the session already had uncommitted edits,
+Home leaves the updated definitions in that draft. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.

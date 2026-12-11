@@ -14,11 +14,12 @@
 
 #define LLM_MAGIC 0x314d4c47u /* "GLM1" */
 
-#define LLM_ASK   1u
-#define LLM_TEXT  2u
-#define LLM_GO    3u
-#define LLM_PIECE 4u
-#define LLM_DONE  5u
+#define LLM_ASK    1u
+#define LLM_TEXT   2u
+#define LLM_GO     3u
+#define LLM_PIECE  4u
+#define LLM_DONE   5u
+#define LLM_CANCEL 6u /* no payload; abandon this ask without a DONE */
 
 #define LLM_SYSTEM    1u
 #define LLM_USER      2u

@@ -129,6 +129,10 @@ fn asked l ref Links, m str = {
   use std.llm
   let h = if let x = llm.header m then x else return
   var i = place h.id
+  if h.kind == u32 llm.Cancel then {
+    if m.len == 16 && i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }
+    return
+  }
   if h.kind == u32 llm.Ask then {
     if m.len != 24 then return
     if i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }

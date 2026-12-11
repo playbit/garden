@@ -1111,6 +1111,14 @@ _build/garden console -n llmstore -l 100 | grep llmask
 _build/garden halt -n llmstore
 ```
 
+To exercise Home's streaming and repair loop without model weights, boot
+Home with `tests.homestream` as the llm cell, import the source tree and
+submit a request from an unselected new thread. During the fixture's open
+fence, `garden src show thread-2-work app.thread2.helper` reads its first
+definition. The fixture then sends a type error and waits for cancellation.
+The repair should commit `app.thread2.main` to the thread and leave a short
+reply in chat. Use the new thread's number in both names.
+
 ### Paired filesystem sync
 
 On an Apple silicon Mac, run from the repository root.

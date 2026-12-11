@@ -18,13 +18,14 @@ const AGENT str = "G model"
 const SLOTS int = 1
 
 const TRIES int = 4
-const TOKENS u32 = 8192
 const ANSWER_MAX int = 65536
 const OUT_MAX int = 8192
 const TRIED_MAX int = 32768
 
--- What the model was trained to be told (tools/qwen4).
-const SYSTEM str = "You write G, the language of the Garden operating system. Reply with one code block holding only the complete definition asked for. Names may be written in full."
+-- Home puts definitions as they arrive and checks at block boundaries.
+const SYSTEM str = "You write G, the language of the Garden operating system. Send short fenced G blocks as you work, with a complete definition or a group that checks together in each. Start declarations at the left margin. For an app, implement the requested behavior in a runnable fn main. Put the helpers it needs in the same or an earlier block."
+
+const WINDOW_API str = "Garden window apps use fn main and use std.ui. Open with var w = ui.window (). In a loop, if ui.due () then ui.frame (ref w) { ... } else ui.handle (try recv w.inbox). Layout takes a Box record followed by a drawing block. For a row: ui.box { row = true, gap = 8 } { ... }. For a button: let p = ui.press 1 { w = 80, h = 28 } { _ => ui.text \"Change\" 0x3c003c003c003c00 }. Each button needs a unique integer key. After the press, if p.clicked then update state and call ui.again (). Colors are u64: 0x3c003c003c003c00 is white, 0x3c00000000000000 black. ui.cutat s color ui.Center (std.text.variation.coord weight) draws text at a weight from 100 to 900."
 
 -- A conversation's slot: its thread, how many of its person's messages
 -- earlier turns answered (since) and how many this one takes (heard); the
@@ -43,7 +44,7 @@ type Slot = rec
   heard int,
   id u32,
   answer buffer ANSWER_MAX byte,
-  tokens int,
+  clipped bool,
   asking bool,
   answered bool,
   opdone bool,
@@ -136,8 +137,7 @@ fn persons t int -> int = {
   n
 }
 
--- Whether a turn of thread t's has not ended: its slot may still put
--- the tries back into the thread's session (putback).
+-- Whether a turn is still working on this thread.
 fn running t int -> bool = {
   for s in 0..SLOTS { if slots[s].used && !slots[s].ended && slots[s].thread == t then return true }
   false
@@ -152,11 +152,14 @@ fn take m str = {
   if m.len == 0 then return gone ()
   let h = if let x = llm.header m then x else return
   for s in 0..SLOTS {
-    if slots[s].used && slots[s].id == h.id then {
+    if slots[s].used && slots[s].asking && !slots[s].answered && slots[s].id == h.id then {
       if h.kind == u32 llm.Piece then {
-        for c in llm.payload m { if slots[s].answer.len < ANSWER_MAX then push slots[s].answer c }
-        slots[s].tokens = slots[s].tokens + 1
-        if slots[s].tokens % 16 == 0 then activity slots[s].thread (look.num2 slots[s].tokens " tokens of G written")
+        var newline = false
+        for c in llm.payload m {
+          if slots[s].answer.len < ANSWER_MAX then push slots[s].answer c else slots[s].clipped = true
+          if c == 10 then newline = true
+        }
+        if newline then wake s
       } else if h.kind == u32 llm.Done then {
         slots[s].status = 2
         if let d = llm.done m then slots[s].status = u32 d.status
@@ -226,99 +229,148 @@ fn wake s int = {
 
 -- ---- The coroutine ----
 
--- Thread t's turn: its ref and session made ready, the person's request
--- and the source it is about given to the model, the G of the answer put
--- into the session, checked and repaired, committed, and the answer said:
--- the model's words as the agent's message, and what became of them as a
--- note, which is never given back to the model. An answer that does not
--- check in TRIES, or a repair with no G or no answer, has the tries taken
--- out of the session, so that the thread's next turn starts from source that checks; one the model repeats ends the
--- repairs, since the same conversation gets the same answer. The source
--- given with the request is what the thread's "About <name>: " names.
+-- Complete definitions go into the open thread session while the model
+-- writes. Repairs update the draft in place. A checked turn that started
+-- clean advances the ref. The stored reply names the resulting source.
 fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
+  use std.gateway
   var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
   let t = slots[s].thread
   activity t "reading the thread"
   nudge me
   let r = data.refname t
   let session = data.sessionname t
-  prepare s t r session me
+  let draft = prepare s t r session me
+  if draft < 0 then {
+    say t data.Agent AGENT "Could not open the thread's source session: " slots[s].err
+    return end s me
+  }
   var about = buffer 128 byte
   var namespace = buffer 128 byte
   var context = buffer 8192 byte
   aboutof t slots[s].heard (ref about)
   if about.len > 0 then {
-    if op s std.gateway.SourceShow "" session about "" "" me == 0 then {
+    if op s gateway.SourceShow "" session about "" "" me == 0 then {
       for c in slots[s].out { if context.len < 8192 then push context c }
       namespace = parent about
-    } else if op s std.gateway.SourceList "" session about "" "" me == 0 then {
+    } else if op s gateway.SourceList "" session about "" "" me == 0 then {
       for c in slots[s].out { if context.len < 8192 then push context c }
       namespace = about
+    } else {
+      say t data.Agent AGENT "Could not read the selected source: " about
+      return end s me
+    }
+  } else {
+    data.add128 (ref namespace) (look.num "app.thread" t)
+    if op s gateway.SourceList "" session namespace "" "" me == 0 then {
+      for c in slots[s].out { if context.len < OUT_MAX then push context c }
+    } else {
+      for c in WINDOW_API { push context c }
     }
   }
   slots[s].ntries = 0
   trim slots[s].tried
   trim slots[s].fixes
+  var staged = false
   for attempt in 0..TRIES {
     if attempt == 0 then activity t "writing G" else activity t (look.num2 (attempt + 1) " tries: fixing the G")
     nudge me
-    if !ask s t context me then {
-      if slots[s].ntries > 0 then putback s t session r me
-      if on then say t data.Note AGENT "The G model was not asked: the llm cell's Channel refused the request, full or closed." ""
+    if !ask s t namespace context me then {
+      if on then say t data.Agent AGENT "The llm cell could not take the request." ""
       return end s me
     }
-    if slots[s].status > 1 then {
-      if slots[s].ntries > 0 then putback s t session r me
-      say t data.Note AGENT "The G model did not answer: " slots[s].why[0..slots[s].why.len]
+    let result = receive s t session namespace me
+    staged = staged || result.staged
+    if !result.refused && slots[s].status > 1 then {
+      say t data.Agent AGENT "The G model did not finish: " slots[s].why
       return end s me
     }
-    let code, n = fenced (answerof s)
-    if n == 0 || namespace.len == 0 then {
-      if slots[s].ntries > 0 then putback s t session r me
-      say t data.Agent AGENT (answerof s) ""
-      if n > 0 then say t data.Note AGENT "Select a namespace or a definition in the browser and ask again to put this into it." ""
+    let short = slots[s].status == u32 std.llm.Length || slots[s].clipped
+    if !result.code then {
+      if attempt > 0 then break
+      if short || slots[s].answer.len == 0 then say t data.Agent AGENT "Generation stopped before a complete answer." "" else say t data.Agent AGENT (answerof s) ""
       return end s me
     }
-    if attempt > 0 && data.same (answerof s) (triedanswer s (slots[s].ntries - 1)) then break
-    activity t "putting it into the session"
-    nudge me
-    if put s session namespace code n me == 0 then {
+    if !result.refused && result.staged then {
       activity t "checking"
       nudge me
-      if op s std.gateway.SourceCheck "" session "" "" "" me == 0 then {
+      if result.checked || op s gateway.SourceCheck "" session "" "" "" me == 0 then {
+        if draft > 0 then {
+          if short then say t data.Agent AGENT "Generation stopped early. The completed definitions check in your existing draft in " namespace else say t data.Agent AGENT "Updated and checked the definitions in your existing draft in " namespace
+          return end s me
+        }
         activity t "committing"
         nudge me
         var message = buffer 128 byte
         request t slots[s].heard (ref message)
-        let c = op s std.gateway.SourceCommit session "" "" AGENT message[0..message.len] me
+        let c = op s gateway.SourceCommit session "" "" AGENT message[0..message.len] me
         data.rediff t
-        say t data.Agent AGENT (answerof s) ""
-        if c != 0 then say t data.Note AGENT "It checks, and the commit was refused." "" else if attempt == 0 then say t data.Note AGENT "It checks, and it is committed to the thread's ref." "" else say t data.Note AGENT (look.num2 (attempt + 1) " tries: it checks, and it is committed.") ""
+        if c != 0 then say t data.Agent AGENT "The definitions check in the session, but the commit failed: " slots[s].err else if short then say t data.Agent AGENT "Generation stopped early. Committed the completed definitions in " namespace else say t data.Agent AGENT "Checked and committed the definitions in " namespace
         return end s me
       }
     }
-    if slots[s].ntries < TRIES then {
-      var fix = buffer 1024 byte
-      lines (ref fix) slots[s].err[0..slots[s].err.len] 5
-      lines (ref fix) slots[s].out[0..slots[s].out.len] 5
-      keep s (answerof s) fix[0..fix.len]
+    var fix = buffer 1024 byte
+    if !result.refused && !result.staged then lines (ref fix) "No complete G definition was received." 1 else {
+      lines (ref fix) slots[s].err 5
+      lines (ref fix) slots[s].out 5
     }
+    if attempt > 0 && data.same (answerof s) (triedanswer s (attempt - 1)) then break
+    keep s (answerof s) fix[0..fix.len]
   }
-  putback s t session r me
-  let k = slots[s].ntries - 1
-  if k >= 0 then {
-    say t data.Agent AGENT (triedanswer s k) ""
-    say t data.Note AGENT "It does not check, so it is not in the source. The compiler says:\n" (triedfix s k)
-  }
+  let why = triedfix s (slots[s].ntries - 1)
+  if staged then say t data.Agent AGENT "The generated definitions are in the thread's draft. " why else say t data.Agent AGENT "Could not write the generated G. " why
   end s me
 }
 
--- The tries' edits taken out of the thread's session, which starts again
--- from its ref r.
-fn putback s int, t int, session str, r str, me ref Me = {
-  let _ = op s std.gateway.SourceAbort session "" "" "" "" me
-  let _ = op s std.gateway.SourceOpen session r "" "" "" me
-  data.rediff t
+type Received = rec
+  code bool,
+  staged bool,
+  checked bool,
+  refused bool
+
+-- Submit consecutive ready definitions together when the source cell has
+-- been busy. A closed block asks the checker even if the model is still
+-- writing. On an error its old id is cancelled before asking for a repair.
+fn receive s int, t int, session str, namespace str, me ref Me -> Received = {
+  var stream = Stream { start = -1, comments = -1 }
+  var result = Received { }
+  loop {
+    let done = slots[s].answered
+    let whole = done && slots[s].status == u32 std.llm.Stop && !slots[s].clipped
+    let answer = answerof s
+    let offset, first = nextdefinition (ref stream) answer done whole
+    if first > 0 then {
+      var n = first
+      while stream.definition {
+        let next, count = nextdefinition (ref stream) answer done whole
+        if count == 0 then break
+        assert next == offset + n
+        n = n + count
+      }
+      result.refused = put s session namespace offset n me != 0
+      if !result.refused then {
+        result.staged = true
+        result.checked = false
+        activity t "writing definitions into the source graph"
+        data.rediff t
+        nudge me
+        if !stream.block && !stream.definition then {
+          result.refused = op s std.gateway.SourceCheck "" session "" "" "" me != 0
+          result.checked = !result.refused
+        }
+      }
+      if result.refused then {
+        slots[s].asking = false
+        if !slots[s].answered then { let _ = std.llm.cancel me.link slots[s].id }
+        break
+      }
+    } else if done then break else {
+      let _ = recv me.woken
+    }
+  }
+  slots[s].asking = false
+  result.code = stream.code
+  result
 }
 
 -- An answer that did not check, and the compiler's lines on it, kept in
@@ -374,15 +426,20 @@ fn say t int, who data.MessageAuthor, author str, text str, tail str = {
 -- Thread t's ref branched from the branch it was started from, unless it
 -- exists, and its session opened on it, as garden agent does for an
 -- outside agent (host/macos/cli/agent.swift, prepare). An open of a session
--- that is open already is refused, and that is as good.
-fn prepare s int, t int, r str, session str, me ref Me = {
+-- that is open already is refused. Compare it with its ref before writing:
+-- an existing draft belongs to the person. Leave its commit or abort to them.
+-- Return 1 for a draft, 0 for a clean session, -1 on error.
+fn prepare s int, t int, r str, session str, me ref Me -> int = {
+  use std.gateway
   var base = data.threads[t].origin
   if base.len == 0 then base = look.words "main"
-  if op s std.gateway.SourceDiff "" base[0..base.len] "" base[0..base.len] "" me != 0 then base = look.words "main"
-  if op s std.gateway.SourceDiff "" r "" r "" me != 0 then {
-    if op s std.gateway.SourceMerge "" r "" base[0..base.len] "" me != 0 then print "home: thread " t ": its ref was not branched\n"
+  if op s gateway.SourceDiff "" base[0..base.len] "" base[0..base.len] "" me != 0 then base = look.words "main"
+  if op s gateway.SourceDiff "" r "" r "" me != 0 then {
+    if op s gateway.SourceMerge "" r "" base[0..base.len] "" me != 0 then return -1
   }
-  let _ = op s std.gateway.SourceOpen session r "" "" "" me
+  if op s gateway.SourceOpen session r "" "" "" me == 0 then return 0
+  if op s gateway.SourceDiff "" r "" session "" me != 0 then return -1
+  if slots[s].out.len > 0 then 1 else 0
 }
 
 -- A source operation of slot s's, queued for the serve loop to send and
@@ -431,7 +488,7 @@ fn wait s int, me ref Me -> int = {
 -- The answer as it is so far, or whole once its Done came.
 fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 
--- The model asked, and its answer waited for: the system's words; the
+-- Starts the ask. The coroutine consumes pieces while the engine runs. Send the
 -- thread's messages earlier turns answered, a person's as the user's,
 -- and every agent's, as the assistant's; the person's messages this turn
 -- takes, with the source the last is about after it, so that one written
@@ -441,27 +498,28 @@ fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 -- texts may grow meanwhile. The ask is out from before its first send,
 -- so that gone, should the cell end during the sends, answers it. False
 -- when the llm cell is gone, or its Channel took not every record.
-fn ask s int, t int, context str, me ref Me -> bool = {
+fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
   use std.llm
   if !on then return false
   nextid = nextid + 1
   slots[s].id = nextid
   slots[s].asking = true
   slots[s].answered = false
+  slots[s].status = u32 llm.Stop
   slots[s].answer = buffer ANSWER_MAX byte
-  slots[s].tokens = 0
+  slots[s].clipped = false
   let id = nextid
-  if !llm.ask me.link id TOKENS then return unasked s
-  if !llm.text me.link id llm.System SYSTEM then return unasked s
+  if !llm.ask me.link id llm.TOKENS_MAX then return unasked s me
+  if !llm.text me.link id llm.System SYSTEM then return unasked s me
   let final = lastperson t slots[s].heard
   var nth = 0
   for m in 0..data.messages.len {
     if data.messages[m].thread == t then {
       if data.messages[m].who == data.Person then {
         nth = nth + 1
-        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return unasked s
+        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
       } else if data.messages[m].who == data.Agent then {
-        if !llm.text me.link id llm.Assistant (copy data.text m) then return unasked s
+        if !llm.text me.link id llm.Assistant (copy data.text m) then return unasked s me
       }
     }
   }
@@ -470,35 +528,38 @@ fn ask s int, t int, context str, me ref Me -> bool = {
     if data.messages[m].thread == t && data.messages[m].who == data.Person then {
       nth = nth + 1
       if nth > slots[s].since then {
-        if m == final && context.len > 0 then {
-          var whole = buffer 12288 byte
-          for c in data.text m { if whole.len < 12288 then push whole c }
-          for c in "\n\nThe source it is about, and what it refers to:\n\n" { push whole c }
-          for c in context { if whole.len < 12288 then push whole c }
-          if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s
-        } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s
+        if m == final then {
+          var whole = buffer byte
+          for c in "Namespace: " { push whole c }
+          for c in namespace { push whole c }
+          push whole 10
+          for c in context { push whole c }
+          push whole 10
+          push whole 10
+          for c in data.text m { push whole c }
+          if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s me
+        } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
       }
     }
   }
   for k in 0..slots[s].ntries {
     let a = copy triedanswer s k
-    if !llm.text me.link id llm.Assistant a then return unasked s
+    if !llm.text me.link id llm.Assistant a then return unasked s me
     var repair = buffer 1200 byte
     for c in "The compiler says:\n" { push repair c }
     for c in triedfix s k { push repair c }
-    for c in "\nFix it. Reply with the complete definitions." { push repair c }
-    if !llm.text me.link id llm.User repair[0..repair.len] then return unasked s
+    for c in "\nSend the corrected definitions in short blocks." { push repair c }
+    if !llm.text me.link id llm.User repair[0..repair.len] then return unasked s me
   }
-  if !llm.complete me.link id then return unasked s
-  while !slots[s].answered { let _ = recv me.woken }
-  slots[s].asking = false
+  if !llm.complete me.link id then return unasked s me
   true
 }
 
 -- An ask whose records the llm cell's Channel did not take: no longer
 -- out, and its id no slot's, so that a Done that comes for it later is
 -- passed over. False.
-fn unasked s int -> bool = {
+fn unasked s int, me ref Me -> bool = {
+  let _ = std.llm.cancel me.link slots[s].id
   slots[s].asking = false
   slots[s].id = 0
   false
@@ -569,25 +630,64 @@ fn request t int, heard int, message ref buffer 128 byte = {
   }
 }
 
--- Where the text of the answer's last fenced block is, ``` to ```,
--- without the line of its opening fence: its first byte and how many;
--- 0, 0 when there is none.
-fn fenced a str -> int, int = {
-  var close = -1
-  var open = -1
-  var i = a.len - 3
-  while i >= 0 {
-    if a[i] == 96 && a[i + 1] == 96 && a[i + 2] == 96 then {
-      if close < 0 then close = i else if open < 0 then open = i
+-- Byte offsets into the append-only answer. A new declaration, a closing
+-- fence or a normal end delimits a put. A clipped tail has no such boundary.
+type Stream = rec
+  line int,
+  start int,
+  comments int,
+  block bool,
+  definition bool,
+  code bool
+
+fn declaration line str -> bool = {
+  var i = 0
+  while i < line.len && line[i] != 32 && line[i] != 9 { i = i + 1 }
+  if i == line.len then return false
+  let word = line[0..i]
+  data.same word "fn" || data.same word "const" || data.same word "type" || data.same word "persist" || data.same word "global" || data.same word "raw" || data.same word "scrub"
+}
+
+fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
+  while p.line < a.len {
+    let first = p.line
+    var e = first
+    while e < a.len && a[e] != 10 { e = e + 1 }
+    if e == a.len && !done then return 0, 0
+    p.line = if e < a.len then e + 1 else e
+    var left = first
+    var right = e
+    while left < right && (a[left] == 32 || a[left] == 9) { left = left + 1 }
+    while right > left && (a[right - 1] == 32 || a[right - 1] == 9 || a[right - 1] == 13) {
+      right = right - 1
     }
-    if open >= 0 then break
-    i = i - 1
+    let line = a[left..right]
+    let old = p.start
+    if data.same line "```" || data.same line "```g" || data.same line "```G" then {
+      p.block = !p.block
+      p.code = true
+      p.start = if p.block then p.line else -1
+      p.comments = -1
+      p.definition = false
+      if old >= 0 && first > old then return old, first - old
+    } else if (left == first || !p.definition) && declaration line then {
+      let start = if p.comments >= 0 then p.comments else first
+      let split = p.definition
+      if split || old < 0 then p.start = start
+      p.definition = true
+      p.code = true
+      p.comments = -1
+      if split then return old, start - old
+    } else if real.starts line "--" then {
+      if p.comments < 0 then p.comments = first
+    } else if line.len > 0 then p.comments = -1
   }
-  if open < 0 then return 0, 0
-  var start = open + 3
-  while start < close && a[start] != 10 { start = start + 1 }
-  if start < close then start = start + 1
-  start, close - start
+  let old = p.start
+  if whole && old >= 0 && old < a.len then {
+    p.start = -1
+    return old, a.len - old
+  }
+  0, 0
 }
 
 -- The first n lines of s, after what b holds.
