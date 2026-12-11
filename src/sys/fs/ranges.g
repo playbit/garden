@@ -162,12 +162,26 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider, 
 -- Only a known v2 descriptor can be installed. Each successful object is
 -- durable independently, including when a later chunk fails.
 -- Check the store blocks too when reusing a previously verified object.
+-- The verified records are immutable and outside cache reclamation. A
+-- slow worker can finish after Source times out; its next Add can use
+-- this completion record without scanning the payload a second time.
 fn install id std.fs.Digest, provider ref shared.Provider -> std.fs.Reply = {
   use std.fs
   var meta = metadata id
   if meta.status != fs.Ok then return fs.Reply { status = meta.status }
   let size = load int meta.info.descriptor 8
   if size == 0 then return fs.Reply { info = meta.info }
+  var name = arr 40 byte
+  store name 0 (load u64 "GRDNALL1" 0)
+  store name 8 id
+  let complete = sha256 name
+  var stamp = arr 32 byte
+  let existing = recordread complete 0 stamp
+  if existing >= 0 then {
+    if existing != 32 || !blobs.same stamp id then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = meta.info }
+  }
+  if existing != -66 then return fs.Reply { status = status (blobs.failure existing) }
   let chunks = count size
   let manifest = try decode fs.Digest meta.info.descriptor[32..64]
   var base = buffer 1024 byte
@@ -178,7 +192,10 @@ fn install id std.fs.Digest, provider ref shared.Provider -> std.fs.Reply = {
     if found != fs.Ok then return fs.Reply { status = found }
     let read = archive.readexact k 0 window[0..extent] extent
     if read != fs.Ok then return fs.Reply { status = read }
+    yield ()
   }
+  let saved = save complete id
+  if saved != blobs.Ok then return fs.Reply { status = status saved }
   meta
 }
 

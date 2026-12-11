@@ -261,7 +261,6 @@ fn piece q ref Operation -> std.fs.Reply = {
 -- carries. SHARE_FETCH gets the blob q.digest names from the provider when
 -- this instance lacks it, and SHARE_EXPORT uploads one it has. The retained origin is recorded after a
 -- complete verified GET. A RETAINED reply identifies the uploaded blob alone.
--- A range descriptor kept after explicit export already names public bytes.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
@@ -283,7 +282,6 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   } else {
     let local, _, _ = described id
     kept = local
-    if kept == fs.Missing && q.op == fs.SHARE_EXPORT then return ranges.metadata id
     if kept != fs.Ok && !(kept == fs.Missing && q.op == fs.SHARE_FETCH) then return fs.Reply { status = kept }
     if kept == fs.Missing then print "fs: public blob cache miss " (hex id) "\n"
   }

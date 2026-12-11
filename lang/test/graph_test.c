@@ -2686,7 +2686,7 @@ static void pong_case(void) {
     graph_end(&gb, 0);
     uint8_t pin_key[33] = { 'p' };
     memcpy(pin_key + 1, main[1], 32);
-    const uint8_t invalid_flags[] = { 0, 8, 9 };
+    const uint8_t invalid_flags[] = { 0, 4, 5 };
     for (size_t i = 0; i < sizeof invalid_flags; i++) {
         need(
             kv_begin_write(gb.s, 1) >= 0

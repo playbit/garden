@@ -37,6 +37,12 @@ struct share_inventory {
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
+struct share_roots {
+    uint8_t  id[SHARE_PINS_MAX][32];
+    uint8_t  flags[SHARE_PINS_MAX];
+    uint32_t count;
+};
+int               share_roots(struct graph* g, struct share_roots* roots);
 int               share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag);
 enum share_result share_pin(
     struct graph* g, const uint8_t root[32], enum share_pin flag, struct share_inventory* work);

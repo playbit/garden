@@ -552,15 +552,14 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     struct commit commit;
     /* Installed packages, including their checked children, are available
      * independently of how much editing history this Garden has retained. */
-    struct kv_cursor local;
-    uint8_t          prefix = 'p';
-    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
-         r = kv_next(g->s, &local))
-    {
+    struct share_roots roots;
+    if (!share_roots(g, &roots))
+        return 2;
+    for (uint32_t i = 0; i < roots.count; i++) {
         if (lookup_expired())
             return 2;
-        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED | SHARE_ON_DEMAND)
-            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+        if ((roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
+            && share_walk(g, roots.id[i], &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
             && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
             return graph_read_loaded(g, 1);
     }
@@ -571,7 +570,8 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
         if (find_tree(g, main_root, name))
             return graph_tree_read(g, main_root, 1);
     }
-    prefix = KEY_SESSION;
+    struct kv_cursor local;
+    uint8_t          prefix = KEY_SESSION;
     for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
          r = kv_next(g->s, &local))
     {
@@ -1327,6 +1327,10 @@ static int shared_source(const struct source_request* q) {
             g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
+        if (result == SHARE_OK && on_demand) {
+            out_put(g->out, "ready locally\n");
+            return 0; /* A local run leaves the active publication serving. */
+        }
         publication = PUB_NONE;
         ap_pending = 0;
         peer.fetching = 0;
@@ -1338,7 +1342,7 @@ static int shared_source(const struct source_request* q) {
         if (result == SHARE_OK) {
             if (ap_link && peer_port)
                 (void)send_ap(AP_IDLE, NULL, 0);
-            out_put(g->out, on_demand ? "ready locally\n" : "installed locally\n");
+            out_put(g->out, "installed locally\n");
             return 0;
         }
         if (result != SHARE_MISSING) {

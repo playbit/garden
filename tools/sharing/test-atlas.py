@@ -26,6 +26,7 @@ def exercise(tmp, host, author, friend, live):
     atlas = b"".join(parts)
     data = tmp / "atlas.bin"
     data.write_bytes(atlas)
+
     def digest(body):
         return hashlib.sha256(body).digest()
 
@@ -57,8 +58,9 @@ def exercise(tmp, host, author, friend, live):
         starts.write_text("")
 
     def boot(name, online=True, **options):
+        options.setdefault("compositor", name == friend)
         resource.boot_resource(live, name, "author" if name == author else "recipient",
-                               online=online, compositor=name == friend, **options)
+                               online=online, **options)
 
     def halt(name):
         pong.garden("halt", name)
@@ -104,7 +106,7 @@ def exercise(tmp, host, author, friend, live):
                         tmp / "alice.unlock"], check=True, timeout=25)
         ap.wait_log(author, b"fs: private filesystem ready", 30)
         halt(author)
-        boot(author)
+        boot(author, compositor=True)
         profile(author, "alice")
         v1 = pong.garden("blob", author, "put", data).stdout.strip()
         assert v1 == resource.ident(atlas) and not any(public.iterdir())
@@ -113,13 +115,22 @@ def exercise(tmp, host, author, friend, live):
         assert pong.garden("blob", author, "export-range", v1).stdout.strip() == v2
         pong.src(author, "import", tree)
         root = pong.src(author, "hash", "main", "viewer.main").split()[0]
+        # Publishing must obtain retention from the active provider even if
+        # its object set differs from the one used for the explicit export.
+        (public / key(parts[3])).unlink()
         pong.src(author, "publish", root, "--export-public")
+        assert (public / key(parts[3])).read_bytes() == parts[3]
+        pong.garden("run", author, root, "client")
+        ap.wait_log(author, f"atlas length {len(atlas)}".encode())
         print(f"author {author}, recipient {friend}, v1 {v1}, v2 {v2}, source {root}", flush=True)
 
         boot(friend)
         profile(friend, "bob", True)
         pong.src(friend, "open", "main", "mine")
-        pong.src(friend, "put", "mine", "mine", text="fn main = exit 0")
+        installed = next(bytes.fromhex(line) for line in (repo / "tools/system-ranges.txt").read_text().splitlines()
+                         if line and not line.startswith("#"))
+        pong.src(friend, "put", "mine", "mine",
+                 text=f'const IMAGE str = blob "{key(installed)}"\nfn main = exit IMAGE.len')
         pong.src(friend, "commit", "mine", "My program")
         authored = pong.src(friend, "hash", "main")
         # Publisher PUT receipts also probe the origin. Start the log only
@@ -203,6 +214,12 @@ def exercise(tmp, host, author, friend, live):
     resource.state(friend, root, "installed")
     click(300, middle)
     click(650, 3 * CHUNK + 7)
+    # The image ships just this second program's asset descriptor. An offline
+    # Add must refuse while its payload is missing from the filesystem.
+    image_only = pong.src(friend, "hash", "main", "mine.main").split()[0]
+    refused = pong.garden("src", friend, "add", image_only, check=False)
+    assert refused.returncode, refused
+    assert not pong.src(friend, "status", image_only).startswith("installed ")
     traffic()
     halt(friend)
 

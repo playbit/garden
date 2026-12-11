@@ -406,5 +406,5 @@ if __name__ == "__main__":
     display.add_argument("--capture", type=Path, help="PNG of the offline recipient's GPU window")
     args = parser.parse_args()
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="garden-resource-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="garden-resource-") as tmp:
         run(args.host, Path(tmp), args.capture, args.offscreen)

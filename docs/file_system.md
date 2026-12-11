@@ -987,8 +987,10 @@ copy of the same bytes. Fail before promising a share or install that
 cannot be completed.
 
 For the public retained provider, the operator authorizes the audience with
-`garden src publish HASH --export-public`. Source exports each blob of the
-program with `SHARE_EXPORT` (35), which uploads a complete public blob or checks the local descriptor of a previously exported range. Source first puts a blob the system image's catalog
+`garden src publish HASH --export-public`. Source uploads each complete public blob with
+`SHARE_EXPORT` (35). For a range the author explicitly exported, Source looks up
+the original whole-blob ID and issues `SHARE_EXPORT_RANGE` to the selected
+provider again. Source first puts a blob the system image's catalog
 holds, as `garden blob put` does. Anyone who knows the Blob ID can fetch
 that export. The provider authenticates uploads.
 

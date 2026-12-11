@@ -216,25 +216,19 @@ static int refresh_asset_holds(void) {
         graph_end(&graph, 2);
         return 0;
     }
-    struct kv_cursor c;
-    uint8_t          prefix = 'p';
-    int64_t          r = kv_seek(graph.s, graph.r1, &c, &prefix, 1);
-    while (!r && c.key_len && c.key[0] == prefix) {
+    struct share_roots roots;
+    int                ok = share_roots(&graph, &roots);
+    for (uint32_t i = 0; ok && i < roots.count; i++) {
         char name[DEF_STR_MAX];
-        if (c.key_len != 33 || c.value_len != 1 || !c.value[0]
-            || (c.value[0] & ~(SHARE_INSTALLED | SHARE_PUBLISHED | SHARE_ON_DEMAND))
-            || share_walk(&graph, c.key + 1, &closure, name) != SHARE_OK
-            || closure.assets.count > SHARE_PINS_MAX * BLOBS_MAX - count)
-        {
-            graph_end(&graph, 2);
-            return 0;
+        ok = share_walk(&graph, roots.id[i], &closure, name) == SHARE_OK
+          && closure.assets.count <= SHARE_PINS_MAX * BLOBS_MAX - count;
+        if (ok) {
+            memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
+            count += closure.assets.count;
         }
-        memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
-        count += closure.assets.count;
-        r = kv_next(graph.s, &c);
     }
     graph_end(&graph, 0);
-    return (!r || r == KV_E_NOTFOUND) && send_asset_holds(ids, count, 0);
+    return ok && send_asset_holds(ids, count, 0);
 }
 
 static int asset_request(int op, const uint8_t id[32], int mode, struct fs_result* r) {
@@ -257,6 +251,19 @@ static int export_range(const char* where) {
         out_printf(graph.err, "source: filesystem range export failed (%d)\n", status);
         return 2;
     }
+    /* A later source publication needs the complete local blob to obtain
+     * fresh retention from its selected provider. A cached GET cannot do that. */
+    uint8_t key[33] = { 'E' };
+    memcpy(key + 1, r.blob, 32);
+    if (kv_begin_write(graph.s, 1) < 0)
+        return 2;
+    if (kv_put(graph.s, KV_WRITER, key, sizeof key, id, 32) < 0) {
+        kv_abort(graph.s, KV_WRITER);
+        return 2;
+    }
+    if (kv_commit(graph.s, KV_WRITER) < 0)
+        return 2;
+    graph.changed = 1;
     char word[45];
     base58_encode32(r.blob, word);
     out_printf(graph.out, "%s\n", word);
@@ -350,7 +357,7 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        if (cell_asset_find(&catalog, id, &length, 1))
+        if (graph.ck->defs[graph.ck->root].supervisor && cell_asset_find(&catalog, id, &length, 1))
             continue; /* the image already admits this installed range by its descriptor */
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !retain)
@@ -383,6 +390,17 @@ static int export_asset(const uint8_t id[32]) {
     if (!bytes && !export_public) {
         out_put(graph.err, "source: publishing these bytes requires --export-public\n");
         return 0;
+    }
+    if (!bytes) {
+        uint8_t key[33] = { 'E' };
+        memcpy(key + 1, id, 32);
+        const uint8_t* whole;
+        int64_t        n = kv_get(graph.s, graph.r1, key, sizeof key, &whole);
+        if (n != KV_E_NOTFOUND) {
+            struct fs_result r;
+            return n == 32 && asset_request(FSHARE_EXPORT_RANGE, whole, 0, &r) == FS_OK
+                && !memcmp(r.blob, id, 32);
+        }
     }
     /* The file system uploads what it keeps: the catalog's bytes are put
      * first, and a public blob is there already. */
@@ -417,7 +435,8 @@ static int transfer_assets(const struct share_assets* assets, enum share_pin pur
     for (uint32_t i = 0; ok && i < assets->count; i++) {
         const uint8_t* id = assets->entries[i].id;
         uint64_t       installed_length;
-        if (cell_asset_find(&catalog, id, &installed_length, 1))
+        if ((purpose != SHARE_INSTALLED || graph.ck->defs[graph.ck->root].supervisor)
+            && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;
         ok = build_now() < install_deadline
           && (purpose == SHARE_PUBLISHED ? export_asset(id) : fetch_asset(id, purpose));
