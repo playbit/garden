@@ -5,26 +5,63 @@ fn main = {
   for grant in boot {
     var g = grant
     if let out = g.tx then if let inbox = g.rx then {
+      use std.llm
+      std.time.sleep 10000ms
+      try send out (encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Ready })
       var attempt = 0
       var cancelled = false
       var feedback = false
+      var hold = false
+      var held = u32 0
+      var inspect = false
+      var body = false
       for m in inbox {
-        let h = try std.llm.header m
-        if h.kind == u32 std.llm.Text && m.len > 24 && sys.home.real.starts m[24..m.len] "The compiler says:" then feedback = true
-        if h.kind == u32 std.llm.Cancel then cancelled = true
-        if h.kind == u32 std.llm.Go then {
+        use sys.home.real
+        let h = try llm.header m
+        if h.kind == u32 llm.Ask then {
+          hold = false
+          inspect = false
+          body = false
+        }
+        if h.kind == u32 llm.Text && m.len > 24 then {
+          if real.ends m[24..m.len] "inspect the code" then inspect = true
+          if sys.home.source.contains m[24..m.len] "print (broken ())" then body = true
+        }
+        if h.kind == u32 llm.Text && m.len > 24 && real.ends m[24..m.len] "hold for discard" then hold = true
+        if h.kind == u32 llm.Text && m.len > 24 && real.starts m[24..m.len] "The compiler says:" then feedback = true
+        if h.kind == u32 llm.Cancel then {
+          cancelled = true
+          if held == h.id then print "homestream: discarded ask cancelled\n"
+        }
+        if h.kind == u32 llm.Go then {
           attempt = attempt + 1
-          if attempt == 1 then {
+          if inspect then {
+            assert body
+            print "homestream: follow-up received the current main body\n"
+            emit (clone out) h.id "The app prints the result of broken."
+            try send out (sys.llm.done h.id { status = llm.Stop } "")
+          } else if hold then {
+            held = h.id
+            cancelled = false
+            emit (clone out) h.id "fn helper -> int = 42\nfn pending = {\n"
+            print "homestream: waiting for discard\n"
+          } else if held != 0 then {
+            assert cancelled
+            emit (clone out) h.id "fn main = print 42"
+            try send out (sys.llm.done h.id { status = llm.Stop } "")
+            print "homestream: answered after discard\n"
+            held = 0
+          } else if attempt == 1 then {
             emit (clone out) h.id "``"
-            emit (clone out) h.id "`g\nfn helper -> int = 42\n\nfn broken -> int = {\n"
+            emit (clone out) h.id "`g\nfn helper -> int = value ()\n\nfn broken -> int = {\n"
             print "homestream: holding the open fence\n"
             std.time.sleep 5000ms
-            emit (clone out) h.id "  false\n}\n```\n"
+            emit (clone out) h.id "  false\n}\nfn value -> int = 42\n```\n"
           } else {
             assert cancelled && feedback
             print "homestream: repair received compiler feedback before Done\n"
             emit (clone out) h.id "```g\nfn broken -> int = helper ()\nfn main = print (broken ())\n```"
-            try send out (sys.llm.done h.id { status = std.llm.Stop } "")
+            try send out (sys.llm.done h.id { status = llm.Stop } "")
           }
         }
       }

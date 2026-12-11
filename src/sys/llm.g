@@ -77,6 +77,7 @@ global texts arr TEXT_BYTES byte
 global messages arr MESSAGE_SLOTS Message
 global serial u32
 global links Links
+global loaded bool
 
 -- The coroutines that read the client and run the engine, and the
 -- engine's end of its queue of asks until the engine starts (jobs).
@@ -106,6 +107,7 @@ fn main = {
             let fromclient, records = channel std.scene.Msg 16
             clientrx = records
             l.client = Some tx
+            if loaded then readyclient l
             for i in 0..ASKS { outs[i] = Out { } }
             tasks.reader = Some (spawn coro forward rx fromclient)
           }
@@ -121,6 +123,18 @@ fn main = {
 fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
   for m in inbox { if !send out m then return 0 }
   0
+}
+
+-- A new client can send its first ask before it reads its first reply.
+-- Announce readiness without blocking the loop that receives those records.
+fn readyclient l ref Links = if let client = l.client then {
+  let out = clone client
+  l.client = Some client
+  let _ = spawn coro sendready out
+}
+
+fn sendready out wchan std.scene.Msg = {
+  let _ = send out (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
 }
 
 -- A client's record. An Ask takes a place; a Text adds to its
@@ -241,6 +255,8 @@ fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job ->
   std.wgpu.runon gputx gpurx { g =>
     let t1 = monotime ()
     if engine.loadmodel g then {
+      loaded = true
+      readyclient (ref links)
       print "sys.llm: the model loaded in " ((monotime () - t1) / 1ms) " ms: " engine.uploaded " bytes, " (engine.uploaded / (engine.uploadns / 1000 + 1)) " MB/s\n"
       for job in jobs { run g job (ref p) }
     }

@@ -20,6 +20,7 @@
 #define LLM_PIECE  4u
 #define LLM_DONE   5u
 #define LLM_CANCEL 6u /* no payload; abandon this ask without a DONE */
+#define LLM_READY  7u /* id zero, no payload; the loaded engine can run asks */
 
 #define LLM_SYSTEM    1u
 #define LLM_USER      2u

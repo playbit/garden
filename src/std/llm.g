@@ -17,7 +17,7 @@ const TOKENS_MAX u32 = 8192
 -- A text record's flag: the first piece of a message.
 const FIRST u32 = 1
 
-type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5 | Cancel#6
+type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5 | Cancel#6 | Ready#7
 type Role = enum#u32 System#1 | User#2 | Assistant#3
 
 -- How an answer ended: the model ended it, it reached its tokens, it was

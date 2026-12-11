@@ -25,7 +25,8 @@ flowchart LR
   end
   L["llm cell (sys.llm)<br/>template, tokenizer, engine"]
   C1 -- "ASK, TEXT…, GO" --> L
-  L -- "PIECE…, DONE" --> C1
+  L -- "READY, then PIECE…, DONE per ask" --> C1
+  C1 -- "CANCEL discarded or refused ask" --> L
   F["sys.fs<br/>the model's public blob"] -- "MODEL, a blob constant,<br/>mapped at its first read" --> L
   L -- "std.wgpu: qwen4.wgsl" --> G["gpu cell"] --> V["vzrun's Dawn"]
   C1 -- "put complete definitions as pieces arrive<br/>check each block, commit the checked turn" --> GW["gateway and source cell"]
@@ -38,6 +39,8 @@ Channel to the cell, one record a message. A client asks with ASK, then
 the conversation's messages as TEXT (role and bytes, a message split over
 records of 4,000 bytes), then GO. The answer comes back in PIECE records
 as tokens are decoded, followed by a DONE with a status, token counts and times.
+The cell sends READY to each client when its engine is loaded. Home displays
+the loading state until then. Discarding an active thread sends CANCEL.
 
 - **A reply is matched by the ask's id.** Init's grants to Home are byte
   Channels, so an answer carries the id its client chose, not a Channel
@@ -61,7 +64,9 @@ as tokens are decoded, followed by a DONE with a status, token counts and times.
 
 Home asks for short fenced blocks. A new declaration or closing fence
 delimits the preceding definition, even when a token splits the fence.
-A session can hold forward references within a block. When a put fails
+Home submits the completed block together so its local names resolve the same
+way at every delivery speed. It holds a suffix containing a free heading until
+that put so the heading appears once in source order. When a put fails
 or a closed block fails its check, Home sends CANCEL for that ask,
 then starts a fresh ask with the compiler's diagnostic. Repairs update
 the draft in place. If repair stops, definitions accepted by the graph

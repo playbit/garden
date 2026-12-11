@@ -1119,7 +1119,12 @@ submit a request from an unselected new thread. During the fixture's open
 fence, `garden src show thread-2-work app.thread2.helper` reads its first
 definition. The fixture then sends a type error and waits for cancellation.
 The repair should commit `app.thread2.main` to the thread and leave a short
-reply in chat. Use the new thread's number in both names.
+reply in chat. Follow up with `inspect the code` to verify the model receives
+the current body of main. Use the new thread's number in both names.
+For the cancellation case, submit `hold for discard`, discard that thread
+after its helper appears, and submit a new request from main. The fixture
+reports cancellation and answers the new thread while the helper stays
+in the discarded thread's draft.
 
 ### Paired filesystem sync
 

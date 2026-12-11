@@ -52,13 +52,17 @@ fn main = {
   if !llm.ask (ref c) 2 64 || !llm.text (ref c) 2 llm.System SYSTEM || !llm.text (ref c) 2 llm.User long[0..long.len] || !llm.complete (ref c) 2 then fail "the second ask"
   if !llm.ask (ref c) LAST 8 || !llm.text (ref c) LAST llm.System SYSTEM || !llm.text (ref c) LAST llm.User SHORT || !llm.complete (ref c) LAST then fail "the third ask"
   print "llmask: three asks sent; the long one's message is " long.len " bytes\n"
+  var ready = false
   var done = 0
   var wrong = 0
   var open = false
   var dones = arr 8 int
   for m in link.inbox {
     let r = if let x = llm.header m then x else return fail "a record that is none"
-    if r.kind == u32 llm.Piece then {
+    if r.kind == u32 llm.Ready then {
+      if ready || r.id != 0 || r.size != 0 then fail "unexpected Ready"
+      ready = true
+    } else if r.kind == u32 llm.Piece then {
       if !open then print "llmask: ask " r.id ": {"
       open = true
       print (llm.payload m)
@@ -95,6 +99,7 @@ fn main = {
       if done == 7 then break
     }
   }
+  if !ready then fail "no Ready from the loaded engine"
   if wrong != 0 then fail "an answer of another status or length"
   for k in 1..8 { if dones[k] != 1 then fail "an ask answered other than once" }
   print "llmask: ok\n"

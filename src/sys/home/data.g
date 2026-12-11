@@ -774,6 +774,7 @@ fn landing t int = {
   push landed t
   activity[t] = buffer 128 byte
   threads[t].state = Landed
+  llm.closed t
   shown[t].time = look.words "Just now"
   shown[MAIN].behind = shown[MAIN].behind + 1
   follow threads[t].name "main"
@@ -785,6 +786,7 @@ fn landing t int = {
 fn discard t int = {
   activity[t] = buffer 128 byte
   threads[t].state = Discarded
+  llm.closed t
   follow threads[t].name "main"
   save ()
 }

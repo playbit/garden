@@ -96,7 +96,11 @@ fn startnote t int -> int = {
 
 -- A message that waits, as the conversation says it: for the agent
 -- named, or for none.
-fn unanswered -> str = if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+fn unanswered -> str = {
+  if llm.on && !llm.loaded then return "Loading model..."
+  if llm.on && !llm.running current then return "Queued for the G model..."
+  if data.agent.len > 0 then "Waiting for agent..." else "No agent connected"
+}
 
 -- The first note m once an agent answered or works: where the thread
 -- started and, when one is named, the agent that answers it.
