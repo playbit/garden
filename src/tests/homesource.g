@@ -56,6 +56,8 @@ fn main = {
   real.cell ap
   real.finish 0
   assert data.cells[0].program.len == 0
+  explanationfences ()
+  cancelledop ()
   aliaslinks ()
   print "homesource: old and current AP source links resolved\n"
 }
@@ -74,4 +76,130 @@ fn aliaslinks = {
   n = source.usescope lines n "    use @secondplace.fs" 4
   assert source.linked "fs.scale" lines[0..n] "" == 1
   assert source.linked "@firstplace.fs.scale" lines[0..n] "app" == 0
+}
+
+-- Concluding a thread withdraws its unsent edit while preserving the order
+-- of other requests. A request on the wire still owns its reply.
+fn cancelledop = {
+  use sys.home.real sys.home sys.home.llm
+  llm.slots[0].used = true
+  llm.slots[0].thread = 2
+  real.nasks = 0
+  real.nsent = 0
+  assert real.queue real.AskCells 0 "" "" ""
+  assert real.queue real.AskOp 0 "" "" ""
+  assert real.queue real.AskMains 0 "" "" ""
+  real.nsent = 1
+  llm.closed 2
+  assert real.nasks == 2 && real.nsent == 1 && real.asks[1].kind == real.AskMains
+  assert llm.slots[0].opdone && llm.slots[0].result < 0
+  assert real.queue real.AskOp 0 "" "" ""
+  real.nsent = 3
+  llm.slots[0].opdone = false
+  llm.closed 2
+  assert real.nasks == 3 && real.nsent == 3 && !llm.slots[0].opdone
+  print "homesource: concluded thread withdrew only the unsent source request\n"
+}
+
+-- A fenced example stays in chat even when its body looks like G. The
+-- following G fence can arrive in pieces and only its own body is staged.
+fn explanationfences = {
+  use sys.home.llm sys.home sys.home.data
+  var p = llm.Stream { start = -1, comments = -1 }
+  let s = "See this example:\n````text\n42\n    ````\n- ````\n> ````\n```\nfn bogus = 0\n````\n```\n42\n```\n"
+  let _, size = llm.nextdefinition (ref p) s true true
+  assert size == 0 && !p.code
+  var diagnostic = llm.Stream { start = -1, comments = -1 }
+  let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
+  let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
+  assert diagnosticbytes == 0 && !diagnostic.code
+  var prose = llm.Stream { start = -1, comments = -1 }
+  let dotnet = "```\nglobal variables in .NET\nfn main = false\n```"
+  for n in 1..dotnet.len + 1 {
+    let _, count = llm.nextdefinition (ref prose) dotnet[0..n] (n == dotnet.len) (n == dotnet.len)
+    assert count == 0 && !prose.code
+  }
+  assert !llm.declaration "global variable not initialized" false
+  assert llm.declaration "global count int -- Requests handled" false
+  assert llm.declaration "global place @Point" false
+  assert llm.declaration "global count int;" false && llm.declaration "global place Point;" false
+  assert llm.declaration "global count int--note" false && llm.declaration "global count int align\t16" false
+  assert llm.declaration "global count(int)" false && llm.declaration "global place@Point" false
+  continuedheaders ()
+  var inferred = llm.Stream { start = -1, comments = -1 }
+  let untagged = "```\nfn main = {}\n```"
+  let pos, count = llm.nextdefinition (ref inferred) untagged true true
+  assert data.same untagged[pos..pos + count] "fn main = {}\n"
+  var list = llm.Stream { start = -1, comments = -1 }
+  let example = "- Example:\n\n  ```g\n  fn main = {}\n  ```\n- Example:\n\n  ```\n  fn main = {}\n  ```\n- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
+  let _, listed = llm.nextdefinition (ref list) example true true
+  assert listed == 0 && !list.code
+  for close in 0..2 {
+    var after = llm.Stream { start = -1, comments = -1 }
+    let body = if close == 0 then "- Example:\n\n  ```g\n  fn bogus = {}\n    ```\n\n```g\nfn main = {}\n```" else "- Example:\n\n  ```g\n  fn bogus = {}\n\n```g\nfn main = {}\n```"
+    let offset, n = llm.nextdefinition (ref after) body true true
+    assert data.same body[offset..offset + n] "fn main = {}\n"
+  }
+  assert llm.listitem "-" && llm.listitem "1." && !llm.listitem "1" && !llm.listitem "--"
+  var emptyitem = llm.Stream { start = -1, comments = -1 }
+  let body = "-\n  ```g\n  fn example = {}\n    ```\n\n```g\nfn main = {}\n```"
+  let offset, length = llm.nextdefinition (ref emptyitem) body true true
+  assert data.same body[offset..offset + length] "fn main = {}\n"
+  var q = llm.Stream { start = -1, comments = -1 }
+  let mixed = "~~~text\nfn wrong = 0\n~~~\n```g\tapp\nfn right = 1\n```"
+  let _, incomplete = llm.nextdefinition (ref q) mixed[0..mixed.len - 1] false false
+  assert incomplete == 0 && q.code
+  let start, n = llm.nextdefinition (ref q) mixed true true
+  assert data.same mixed[start..start + n] "fn right = 1\n"
+}
+
+-- Delivery may split any header token. A completed header and the next
+-- definition both land before Done. A cut-off header contributes no code.
+fn continuedheaders = {
+  use sys.home.llm
+  continuedheader "fn answer -> -- result type\n\n    -- next line\n    int = 42\n"
+  continuedheader "fn identity x ref int ->\n    ref\n    int = x\n"
+  continuedheader "fn apply f (fn\n    int -> int) -> int = f 42\n"
+  continuedheader "fn echo x ref\n    int -> ref int = x\n"
+  continuedheader "fn echo x @app.\n    Point -> @app.Point = x\n"
+  continuedheader "fn\n    answer -> int = 42\n"
+  continuedheader "scrub fn -- doc\n    present b view byte -> bool = b.len > 0\n"
+  continuedheader "type\n    Point = rec value int\n"
+  continuedheader "const\n    LIMIT int = 2\n"
+  continuedheader "global\n    value int = 42\n"
+  continuedheader "persist\n    weight int\n"
+  continuedheader "global selected ref\n    int = ref value\n"
+  continuedheader "persist state app. -- type namespace\n    State\n"
+  continuedheader "persist state app .State\n"
+  continuedheader "persist state app\t.\n    State\n"
+  continuedheader "persist state app\r.\rState\n"
+  continuedheader "global -- storage\n\n    -- its name\n    selected ref\n    int = ref value\n"
+  continuedheader "type Callback = (\nfn\n int -> int)\n"
+  continuedheader "fn label -> str = {\n  -- }\n  \"escaped \\\" and delimiters (}] --\"\n}\n"
+  var unfinished = llm.Stream { start = -1, comments = -1 }
+  let _, pending = llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
+  assert pending == 0 && !unfinished.code
+  var diagnostic = llm.Stream { start = -1, comments = -1 }
+  let report = "```\ntype -- checker output\n    mismatch: expected int\nfn main = false\n```"
+  let _, size = llm.nextdefinition (ref diagnostic) report true true
+  assert size == 0 && !diagnostic.code
+}
+
+fn continuedheader first str = {
+  let second = "fn main = {}\n"
+  var wrapped = sys.home.llm.Stream { start = -1, comments = -1 }
+  var block = buffer byte
+  for c in "```\n" { push block c }
+  for c in first { push block c }
+  for c in second { push block c }
+  for c in "```\n" { push block c }
+  var seen = 0
+  for n in 1..block.len + 1 {
+    let pos, count = sys.home.llm.nextdefinition (ref wrapped) block[0..n] false false
+    if count > 0 then {
+      assert sys.home.data.same block[pos..pos + count] (if seen == 0 then first else second)
+      seen = seen + 1
+    }
+  }
+  assert wrapped.code && seen == 2
 }

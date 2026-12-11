@@ -1044,7 +1044,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_FIND] = F_WHERE | F_NAME,
     [SOURCE_CHECK] = F_WHERE,
     [SOURCE_BUILD] = F_WHERE | F_NAME,
-    [SOURCE_HASH] = F_WHERE | F_NAME,
+    [SOURCE_HASH] = F_WHERE | F_NAME0,
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
     [SOURCE_EXPORT] = F_WHERE,
@@ -1090,12 +1090,23 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
+    if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
+        || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
+    {
+        flags |= SOURCE_IF_SESSION;
+    }
+    if (q->flags & SOURCE_IF_SESSION) {
+        if (q->flags & SOURCE_IF_ROOT)
+            return 0;
+        u |= F_SESSION | F_WHERE;
+    }
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
-    int has_session =
-        (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
+    int has_session = (u & F_SESSION) != 0 || (q->kind == SOURCE_SESSIONS && q->session[0])
+                   || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base)
+        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION)) != 0)
+               == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -1496,6 +1507,39 @@ static int64_t run(const struct source_request* q) {
         out_put(&sink_err, "source: a text, and no transfer object from the gateway\n");
         return SYS_E_INVALID;
     }
+    /* The source cell serves one request at a time. No session edit can
+     * interleave between this comparison and the operation below. */
+    if ((q->flags & SOURCE_IF_SESSION) || (q->kind == SOURCE_SESSIONS && q->session[0])) {
+        struct session s;
+        int            named = graph_session_snapshot(g, q->session, &s);
+        if (named < 0)
+            return 2;
+        if (!named) {
+            out_printf(g->err, "No source session is named %s.\n", q->session);
+            return SOURCE_CHANGED;
+        }
+        if (q->kind == SOURCE_SESSIONS) {
+            char base[65], root[65], other[65];
+            graph_hex(s.base, base);
+            graph_hex(s.root, root);
+            graph_hex(s.other, other);
+            out_printf(g->out, "%s %s %s %s\n", s.ref, base, root, other);
+            return 0;
+        }
+        uint8_t revision[64], digest[32];
+        memcpy(revision, s.base, 32);
+        memcpy(revision + 32, s.root, 32);
+        sha256(revision, sizeof revision, digest);
+        if (strcmp(s.ref, q->where) || memcmp(digest, q->base, sizeof digest)
+            || !zero(s.other, sizeof s.other))
+        {
+            out_put(
+                g->err,
+                "The source session no longer matches the expected ref, base and draft tree.\n");
+            return SOURCE_CHANGED;
+        }
+    }
+    const char* read_at = q->flags & SOURCE_IF_SESSION ? q->session : q->where;
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
@@ -1525,11 +1569,11 @@ static int64_t run(const struct source_request* q) {
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
-        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_SHOW:      return graph_show(g, read_at, q->name, q->columns);
+        case SOURCE_LIST:      return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
         case SOURCE_BUILD:     return source_build(g, q);
-        case SOURCE_CHECK:     return graph_check(g, q->where);
+        case SOURCE_CHECK:     return graph_check(g, read_at);
         case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
         case SOURCE_LOG:       return graph_log(g, q->where);
         case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);

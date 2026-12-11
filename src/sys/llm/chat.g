@@ -16,24 +16,25 @@ global between buffer byte
 -- Appends the system turn that every conversation starts with.
 fn start out ref buffer i32 = {
   control "<|im_start|>" out
-  text "system\nReasoning effort is set to off." out
+  assert text "system\nReasoning effort is set to off." out
   control "<|im_end|>" out
-  text "\n" out
+  assert text "\n" out
 }
 
 -- Appends a message of the conversation.
-fn message role std.llm.Role, t str, out ref buffer i32 = {
+fn message role std.llm.Role, t str, out ref buffer i32 -> bool = {
   control "<|im_start|>" out
-  match role {
+  let ok = match role {
     std.llm.System => text2 "system\n" t out
     std.llm.User => text2 "user\n" t out
     std.llm.Assistant => {
-      text "assistant\n" out
+      if !text "assistant\n" out then return false
       control "<think>" out
       control "</think>" out
       text (strip t) out
     }
   }
+  if !ok then return false
   control "<|im_end|>" out
   text "\n" out
 }
@@ -41,7 +42,7 @@ fn message role std.llm.Role, t str, out ref buffer i32 = {
 -- Appends the turn the model answers in.
 fn prompt out ref buffer i32 = {
   control "<|im_start|>" out
-  text "assistant\n" out
+  let _ = text "assistant\n" out
   control "<think>" out
   control "</think>" out
 }
@@ -58,10 +59,10 @@ fn control name str, out ref buffer i32 = {
 }
 
 -- Appends the tokens of text between two control tokens.
-fn text t str, out ref buffer i32 = tok.encode t false out
+fn text t str, out ref buffer i32 -> bool = tok.encode t false out
 
 -- Appends the tokens of two texts made one, a role and a message's text.
-fn text2 a str, b str, out ref buffer i32 = {
+fn text2 a str, b str, out ref buffer i32 -> bool = {
   trim between
   for x in a { push between x }
   for x in b { push between x }

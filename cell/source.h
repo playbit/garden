@@ -50,10 +50,11 @@ enum source_ap_op {
 
 /* The operations (docs/source.md 6), a request's kind. The fields each
  * uses: session, where, name, other and the text, as below. */
-#define SOURCE_OPEN     1 /* session; where: the ref */
-#define SOURCE_SESSIONS 2 /* nothing */
-#define SOURCE_ABORT    3 /* session */
-#define SOURCE_PUT      4 /* session; name: the namespace; other: the entry after (AFTER); text */
+#define SOURCE_OPEN 1 /* session; where: the ref */
+#define SOURCE_SESSIONS \
+    2                  /* list all, or session: ref, base, tree and merge parent (zero for none) */
+#define SOURCE_ABORT 3 /* session */
+#define SOURCE_PUT   4 /* session; name: the namespace; other: the entry after (AFTER); text */
 #define SOURCE_REPLACE_ALL 5  /* session; name: the namespace; text */
 #define SOURCE_DELETE      6  /* session; name */
 #define SOURCE_MOVE        7  /* session; name; other: the new name */
@@ -66,7 +67,7 @@ enum source_ap_op {
 #define SOURCE_LIST        14 /* where; name: the namespace, empty for the root */
 #define SOURCE_FIND        15 /* where; name */
 #define SOURCE_CHECK       16 /* where */
-#define SOURCE_HASH        17 /* where; name */
+#define SOURCE_HASH        17 /* where; name, empty for the tree root */
 #define SOURCE_LOG         18 /* where */
 #define SOURCE_DIFF        19 /* where; other: the second where */
 #define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
@@ -103,6 +104,10 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
+/* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
+ * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
+ * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
+#define SOURCE_IF_SESSION 0x40
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
                                  */
@@ -134,7 +139,7 @@ struct source_request {
     uint32_t text;    /* bytes of the text in the gateway's transfer object, 0 for none */
     uint32_t columns; /* SHOW: the width its text is laid out at, SOURCE_COLUMNS_MIN to */
                       /* _MAX, or 0 for the canonical form (docs/lang.md 2, "Reading") */
-    uint8_t base[32]; /* IMPORT with BASE: a commit; COMMIT with IF_ROOT: the expected tree */
+    uint8_t base[32]; /* BASE: exported commit; IF_ROOT: tree; IF_SESSION: draft digest */
     char    session[SOURCE_WORD_SIZE]; /* a session's name */
     char    where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
     char    name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */
@@ -154,6 +159,7 @@ struct source_import_chunk {
     uint8_t  digest[32];
 };
 #define SOURCE_CONTINUE 4 /* DONE for a nonfinal piece of an import or a blob put */
+#define SOURCE_CHANGED  5 /* the guarded session changed before this operation */
 _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
 
 /* A blob put is its bytes in order, each request a piece: where the piece's
@@ -186,7 +192,7 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
 struct source_reply {
     uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */
     uint32_t bytes; /* of records in the reply object, from its first byte */
-    /* DONE: graph status (0–3), SOURCE_CONTINUE for another piece,
+    /* DONE: graph status (0–3), SOURCE_CHANGED, SOURCE_CONTINUE for another piece,
      * or a negative error for a refused request. */
     int64_t status;
 };

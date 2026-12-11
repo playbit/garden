@@ -42,9 +42,17 @@ const SSM_SCALE f32 = 0.088388346
 const HEAD_SCALE f32 = 0.0625
 
 -- The context, and a prefill chunk's tokens at most.
-const MAX_CTX int = 8192
+const MAX_CTX int = 1048576
 
 const TC int = 1024
+
+-- Bound the number of (query, visible pool) pairs in one GPU submission.
+-- At short contexts a chunk of TC queries fits in one 2,048-pool sorting tile.
+fn chunksize first int, remaining int -> int = {
+  var n = if remaining < TC then remaining else TC
+  while n * ((first + n) / 4) > TC * 2048 { n = n / 2 }
+  n
+}
 
 -- The activations in A, in floats (q4.c, A_ and T_). Each is the one
 -- before it and its size; every 20th is written as that sum, so that no
@@ -84,8 +92,10 @@ const A_PGATED int = A_PQ + HC_DIM
 const A_PN int = A_PGATED + HC_DIM
 const A_LOGITS int = 138036
 const A_ARGP int = A_LOGITS + N_VOCAB
-const A_SC int = A_ARGP + 512
-const A_ATTP int = A_SC + N_HEAD * MAX_CTX
+
+-- q4 reserves scratch here for its unsplit attention reference kernel.
+const A_ATTP int = A_ARGP + 512 + 131072
+
 const A_SNAP int = A_ATTP + N_HEAD * 32 * 260
 const T_RES int = 986932
 const T_XN int = T_RES + TC * HC_DIM
@@ -134,17 +144,18 @@ const I_TOKS int = 1024
 const I_HIST int = I_TOKS + TC + TC + TC * 512 + TC * 8 + 512 + TC * 8 + 512
 const I_SIZE int = I_HIST + MAX_CTX
 
--- The states in S, in floats, and the DeltaNet's in a buffer of their own
--- (D_BYTES); the KV cells (KV_BYTES).
+-- The recurrent states in S, in floats. DeltaNet has its own buffer (D_BYTES).
 const S_CONV int = 0
 
 const S_DELTA int = 0
 const S_PLE int = S_CONV + 30 * SSM_CONV * 6
-const S_IDXRING int = S_PLE + HC_DIM * 9
-const S_POOL int = S_IDXRING + 10 * 4 * 128
-const S_SIZE int = S_POOL + 10 * (MAX_CTX / 4) * 128
+const S_SIZE int = S_PLE + HC_DIM * 9
+
+-- Each attention layer binds its own S (four raw keys, then pooled keys) and KV.
+const S_POOL int = 4 * 128
+
 const D_BYTES int = 30 * SSM_V * SSM_D * SSM_D * 4
-const KV_BYTES int = 10 * MAX_CTX * 512 * 4
+const KV_TOKEN_BYTES int = 512 * 4
 
 -- The ops of main, qwen4.wgsl's v1 entry point, that the v2 lists use.
 const OP_EMBED u32 = 1
@@ -321,7 +332,6 @@ global packed arr 2624 Packed
 global npacked arr 41 int
 global sizes arr 41 int
 global recurrent arr N_LAYER bool
-global faindex arr N_LAYER int
 
 -- The n-gram table's metadata: the layer multipliers, each head's first
 -- row and its rows, the eos token, and the four groups' rows: the first
@@ -363,12 +373,7 @@ fn place = {
   want "qwen4exp.ple.ngram_size" 3
   want "qwen4exp.ple.heads_per_ngram" 8
   want "qwen4exp.full_attention_interval" 4
-  var nfa = 0
-  for l in 0..N_LAYER {
-    recurrent[l] = (l + 1) % 4 != 0
-    faindex[l] = if recurrent[l] then -1 else nfa
-    if !recurrent[l] then nfa = nfa + 1
-  }
+  for l in 0..N_LAYER { recurrent[l] = (l + 1) % 4 != 0 }
   for l in 0..N_LAYER {
     tensors l
     if !recurrent[l] && find l "attn_k_norm.weight" != find l "attn_q_norm.weight" + 1024 then fail "attn_k_norm.weight does not follow attn_q_norm.weight" l
@@ -719,6 +724,7 @@ fn pleops chunk bool, y int = {
 }
 
 -- The ops of a decode step (q4.c, build_ops_v2).
+-- 512 pools of four cells and up to three trailing cells
 fn stepops = {
   let e = op N_LAYER OP_EMBED (N_EMBD / 256) 1
   e.p.w = w N_LAYER "token_embd.weight"
@@ -780,29 +786,24 @@ fn stepops = {
       p.p.z = u32 A_KC
       p.p.y = u32 A_QR
       p.p.w = w l "attn_q_norm.weight"
-      p.p.a = u32 faindex[l]
-      p.p.b = u32 MAX_CTX
       p.p.f0 = RMS_EPS
       p.p.f1 = ROPE_BASE
       let k = op l OP_IDX_KEY 1 1
       k.p.x = u32 A_IK
       k.p.w = w l "indexer.k_norm.weight"
-      k.p.a = u32 (S_IDXRING + faindex[l] * 512)
-      k.p.b = u32 (S_POOL + faindex[l] * (MAX_CTX / 4) * 128)
+      k.p.b = u32 S_POOL
       k.p.f0 = RMS_EPS
       k.p.f1 = ROPE_BASE
       let s = op l OP_IDX_SEL 1 1
       s.p.x = u32 A_IQ
       s.p.w = w l "indexer.q_norm.weight"
-      s.p.b = u32 (S_POOL + faindex[l] * (MAX_CTX / 4) * 128)
+      s.p.b = u32 S_POOL
       s.p.f0 = RMS_EPS
       s.p.f1 = ROPE_BASE
       let a = op2 l PL_ATT_S
       a.gx = u32 N_HEAD
-      a.gy = u32 (MAX_CTX / 256)
+      a.gy = 9
       a.p.z = u32 A_QR
-      a.p.a = u32 faindex[l]
-      a.p.b = u32 MAX_CTX
       a.p.c = u32 A_ATTP
       a.p.f0 = HEAD_SCALE
       let c = op2 l PL_ATT_C
@@ -1001,29 +1002,24 @@ fn chunkops = {
       p.p.d = u32 T_VC
       p.p.y = u32 T_QR
       p.p.w = w l "attn_q_norm.weight"
-      p.p.a = u32 faindex[l]
-      p.p.b = u32 MAX_CTX
       p.p.f0 = RMS_EPS
       p.p.f1 = ROPE_BASE
       let k = cop l PL_IDX_KEY_T 1 G_FIX 1 G_FIX
       k.p.x = u32 T_IK
       k.p.w = w l "indexer.k_norm.weight"
-      k.p.a = u32 (S_IDXRING + faindex[l] * 512)
-      k.p.b = u32 (S_POOL + faindex[l] * (MAX_CTX / 4) * 128)
+      k.p.b = u32 S_POOL
       k.p.f0 = RMS_EPS
       k.p.f1 = ROPE_BASE
       let s = cop l PL_IDX_SEL_T 0 G_T 1 G_FIX
       s.p.x = u32 T_IQ
       s.p.w = w l "indexer.q_norm.weight"
-      s.p.b = u32 (S_POOL + faindex[l] * (MAX_CTX / 4) * 128)
+      s.p.b = u32 S_POOL
       s.p.f0 = RMS_EPS
       s.p.f1 = ROPE_BASE
       let a = cop l PL_ATT_T N_HEAD G_FIX 0 G_T
       a.p.x = u32 T_QF
       a.p.z = u32 T_QR
       a.p.y = u32 T_O
-      a.p.a = u32 faindex[l]
-      a.p.b = u32 MAX_CTX
       a.p.f0 = HEAD_SCALE
       gemm l (N_HEAD * HEAD_DIM) T_O 4096
       gemmseg 0 l "attn_output.weight" N_EMBD 0
