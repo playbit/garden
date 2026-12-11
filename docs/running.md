@@ -557,7 +557,8 @@ The Home acceptance uses two named development profiles, an isolated AP and
 the repository SDK. Set `GARDEN_AP_FIXTURE` as described in the
 [AP client test recipe](../ap/guest.md#run-two-gardens). By default the tests boot offscreen. A Garden cell
 publishes eager text to the session clipboard. A second cell reads back the
-author’s full base58 hash before the friend pastes it into Add by hash.
+author’s full base58 hash before the friend pastes it into Home. Run and Add
+each start on a fresh recipient. A second Add checks pin reuse after installation.
 
 ```sh
 python3 tools/sharing/test-home-share.py --host "$(ipconfig getifaddr en0)"
