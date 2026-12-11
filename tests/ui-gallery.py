@@ -640,6 +640,19 @@ def button(tree, label):
     return boxes[-1]
 
 
+def compact_sidebar(name, text, scale):
+    """At the highest zoom, scroll to Live and keep it visible through a resize."""
+    garden("input", "-n", name, f"move {round(20 * scale)} {round(40 * scale)}", "wheel 0 -2400")
+    text = rest(name, len(FRAME.findall(text)))
+    x, y, w, h = button(garden("tree", "-n", name).stdout, "Live")
+    garden("input", "-n", name, f"move {round((x + w / 2) * scale)} {round((y + h / 2) * scale)}", "down left", "up left")
+    text = rest(name, len(FRAME.findall(text)))
+    button(garden("tree", "-n", name).stdout, "Next")
+    garden("input", "-n", name, f"key {META} down", f"key {MINUS} down", f"key {MINUS} up", f"key {META} up")
+    rest(name, len(FRAME.findall(text)))
+    button(garden("tree", "-n", name).stdout, "Live")
+
+
 def menus(name, said, width):
     """What the tree must say at the frame `said` of the Menus page, on a display `width` units wide."""
     tree = garden("tree", "-n", name).stdout
@@ -1071,6 +1084,8 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             shown.append((scale, digest))
             if out is not None:
                 shutil.copy(BUILD / "frames" / f"{number}.png", out / f"gallery-{scale}.png")
+        if STEPS:
+            compact_sidebar(name, text, float(scale))
     finally:
         garden("halt", "-n", name, check=False)
         for leftover in BUILD.glob(f"{name}.*"):
