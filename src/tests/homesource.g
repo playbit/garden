@@ -113,12 +113,12 @@ fn explanationfences = {
   let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
   let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
   assert diagnosticbytes == 0 && !diagnostic.code
-  assert llm.declaration "global variable not initialized" false == llm.Prose
-  assert llm.declaration "global count int -- Requests handled" false == llm.Defined
-  assert llm.declaration "global place @Point" false == llm.Defined
-  assert llm.declaration "global count int;" false == llm.Defined && llm.declaration "global place Point;" false == llm.Defined
-  assert llm.declaration "global count int--note" false == llm.Defined && llm.declaration "global count int align\t16" false == llm.Defined
-  assert llm.declaration "global count(int)" false == llm.Defined && llm.declaration "global place@Point" false == llm.Defined
+  assert !llm.declaration "global variable not initialized" false
+  assert llm.declaration "global count int -- Requests handled" false
+  assert llm.declaration "global place @Point" false
+  assert llm.declaration "global count int;" false && llm.declaration "global place Point;" false
+  assert llm.declaration "global count int--note" false && llm.declaration "global count int align\t16" false
+  assert llm.declaration "global count(int)" false && llm.declaration "global place@Point" false
   continuedheaders ()
   var inferred = llm.Stream { start = -1, comments = -1 }
   let untagged = "```\nfn main = {}\n```"
@@ -150,14 +150,28 @@ fn explanationfences = {
 -- Delivery may split any header token. A completed header and the next
 -- definition both land before Done. A cut-off header contributes no code.
 fn continuedheaders = {
+  use sys.home.llm
   continuedheader "fn answer -> -- result type\n\n    -- next line\n    int = 42\n"
   continuedheader "fn identity x ref int ->\n    ref\n    int = x\n"
   continuedheader "fn apply f (fn\n    int -> int) -> int = f 42\n"
   continuedheader "fn echo x ref\n    int -> ref int = x\n"
   continuedheader "fn echo x @app.\n    Point -> @app.Point = x\n"
-  var unfinished = sys.home.llm.Stream { start = -1, comments = -1 }
-  let _, pending = sys.home.llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
+  continuedheader "fn\n    answer -> int = 42\n"
+  continuedheader "scrub fn -- doc\n    present b view byte -> bool = b.len > 0\n"
+  continuedheader "type\n    Point = rec value int\n"
+  continuedheader "const\n    LIMIT int = 2\n"
+  continuedheader "global\n    value int = 42\n"
+  continuedheader "persist\n    weight int = 500\n"
+  continuedheader "global selected ref\n    int = ref value\n"
+  continuedheader "persist state app. -- type namespace\n    State\n"
+  continuedheader "global -- storage\n\n    -- its name\n    selected ref\n    int = ref value\n"
+  var unfinished = llm.Stream { start = -1, comments = -1 }
+  let _, pending = llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
   assert pending == 0 && !unfinished.code
+  var diagnostic = llm.Stream { start = -1, comments = -1 }
+  let report = "```\ntype -- checker output\n    mismatch: expected int\nfn main = false\n```"
+  let _, size = llm.nextdefinition (ref diagnostic) report true true
+  assert size == 0 && !diagnostic.code
 }
 
 fn continuedheader first str = {
