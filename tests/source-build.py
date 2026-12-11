@@ -78,11 +78,11 @@ if __name__ == "__main__":
             header.write_text(Path("cell/obj.h").read_text() + "\n" + extra)
             # Each fixture has its own verified image and SDK identity.
             sdk = directory / "sdk"
-            sdk.write_bytes(hashlib.sha256(Path("_build/linux-worker/sdk-digest").read_bytes()
+            sdk.write_bytes(hashlib.sha256(Path("_build/cc-files.digest").read_bytes()
                                            + header.read_bytes()).digest())
             listing = directory / "fixture.list"
             listing.write_text(manifest.replace("/cc/cell/obj.h cell/obj.h ", f"/cc/cell/obj.h {header} ")
-                               .replace("/cc-sdk _build/linux-worker/sdk-digest ", f"/cc-sdk {sdk} ")
+                               .replace("/cc-sdk _build/cc-files.digest ", f"/cc-sdk {sdk} ")
                                + f"\nfile /outside.h {outside} 0444 0 0\n")
             with image.open("wb") as f:
                 subprocess.run(["_build/linux/gen_init_cpio", listing], stdout=f, check=True)

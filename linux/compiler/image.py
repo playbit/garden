@@ -14,14 +14,14 @@ includes = sorted(set(re.findall(r'#include \\"([\w./]+)\\"', "".join(
 deps = subprocess.check_output([*compiler, "-M", "-x", "c", "-"],
     input="".join(f'#include "{h}"\n' for h in includes), text=True,
     env={"PATH": "/usr/bin:/bin"}).replace("\\\n", " ").split()[1:]
-files = {"/cc-service": worker / "build/bin/garden-cc-service",
+files = {"/cc-service": worker / "garden-cc-service",
          "/cc/garden-llvm": worker / "garden-llvm"}
 for path in map(Path, deps):
     rel = path.relative_to(sdk) if path.is_relative_to(sdk) else path
     if rel.is_absolute() or ".." in rel.parts:
         raise ValueError(f"non-SDK header {path}")
     files["/cc/" + str(rel)] = path
-order = worker / "objects"
+order = listing.with_suffix(".objects")
 order.write_text("".join(f"{o}\n" for o in objects))
 files["/cc/objects"] = order
 for path in [*objects, "cell/cell.ld"]:
@@ -38,7 +38,7 @@ for name, path in sorted(files.items()):
     identity.update(hashlib.sha256(path.read_bytes()).digest())
     mode = "0555" if name in ("/cc-service", "/cc/garden-llvm") else "0444"
     lines.append(f"file {name} {path} {mode} 0 0")
-digest = worker / "sdk-digest"
+digest = listing.with_suffix(".digest")
 digest.write_bytes(identity.digest())
 lines.append(f"file /cc-sdk {digest} 0400 0 0")
 listing.with_suffix(".d").write_text(

@@ -26,12 +26,12 @@ check-release-compiler: $(LLVM_PKG)/package.ok
 	@printf '%s\n' '$(CELL_FLAGS)' | cmp -s - $(LLVM_PKG)/cell.flags || { \
 	  echo "CELL_FLAGS changed: rebuild and pin the LLVM package (docs/running.md)" >&2; exit 1; }
 
-$(SDK_REF)/clang.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk $(LLVM_SOURCE)/source.ok | check-release-compiler
+$(SDK_REF)/clang.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk deps/llvm/guest-package $(GUEST_LLVM_PKG)/package.ok | check-release-compiler
+	@cmp $(LLVM_PKG)/cell.flags $(GUEST_LLVM_PKG)/cell.flags
 	@mkdir -p $(SDK_REF)/lib
 	@rm -rf $(SDK_REF)/lib/clang $(SDK_REF)/licenses
 	@cp -R $(LLVM_PKG)/lib/clang $(SDK_REF)/lib/
-	@cp -R $(LLVM_PKG)/licenses $(SDK_REF)/
-	@for lib in libcxx libcxxabi libunwind compiler-rt; do cp $(LLVM_SOURCE)/$$lib/LICENSE.TXT $(SDK_REF)/licenses/$$lib.txt; done
+	@cp -R $(GUEST_LLVM_PKG)/licenses $(SDK_REF)/
 	@touch $@
 
 $(addprefix $(SDK_REF)/,$(CELL_C_OBJS)): $(SDK_REF)/_build/obj/cell/%.o: cell/%.c
