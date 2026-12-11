@@ -87,8 +87,10 @@ in tiles, keeping the best 512 across tiles. Long prompts use fewer
 queries per submission to bound the work given to the GPU at once. The engine
 releases this GPU history after each ask, including cancellation. Cancel frees
 the admission slot immediately and wakes a sender stalled on a full reply channel.
-A separate writer buffers up to eight readiness or refusal records. If that
-queue also fills, the service closes the unread client and abandons its asks.
+A single writer sends all replies to the client. Engine deliveries wait
+on a local rendezvous so cancellation can withdraw them. Readiness and
+refusal records have an eight-record queue. If it fills, the service closes
+the unread client and abandons its asks.
 The tokenizer scans UTF-8 by byte offset and refuses a single pre-tokenization word over 256 KiB to bound its merge scratch.
 
 ## 2) Steps

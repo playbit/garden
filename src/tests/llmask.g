@@ -32,6 +32,7 @@ const QUESTION str = "Add a function lines that counts the lines of the notes ab
 -- channel of old Go records must leave all four slots available.
 fn main = {
   use std.llm
+  rebind ()
   blockedreply ()
   readywithbacklog ()
   let _, boot = endpoint std.gateway.Boot
@@ -135,30 +136,67 @@ fn main = {
   drop second
 }
 
+-- Replace a live client with unread controls while the cell also owns a
+-- GPU-sized event queue. The old wire closes each time and the new one
+-- receives Ready. Queued local traffic must fit the cell's channel arena.
+fn rebind = {
+  use sys.llm std.scene
+  let gpu, events = channel scene.Msg 16
+  try send gpu (copy "gpu")
+  var links = llm.Links { }
+  let initial, empty = channel scene.Msg
+  drop initial
+  var previous = empty
+  for _ in 0..32 {
+    let out, inbox = channel scene.Msg 1
+    try send out (copy "prior")
+    llm.bindclient (ref links) out
+    llm.readyclient (ref links)
+    yield ()
+    for _ in previous { }
+    previous = inbox
+  }
+  assert llm.tok.same (try recv previous) "prior"
+  let ready = try std.llm.header (try recv previous)
+  assert ready.kind == u32 std.llm.Ready
+  assert llm.tok.same (try recv events) "gpu"
+}
+
 -- A client can cancel while the engine is waiting for it to take a reply.
 -- The engine must be able to finish before the client reads the old record.
 fn blockedreply = {
   use sys.llm
   let out, inbox = channel std.scene.Msg 1
   try send out (copy "prior")
-  llm.outs[0] = llm.Out { used = true, client = 10, serial = 44 }
-  let report, finished = channel bool 1
   var links = llm.Links { }
-  llm.bindclient (ref links) (clone out)
-  let task = spawn coro blockedworker llm.Job { 0, 44, out } report
-  yield ()
-  let slot = ref llm.outs[0]
-  if let parked = slot.delivery then slot.delivery = Some parked else fail "send did not park"
-  llm.asked (ref links) (encode std.llm.AskRecord { magic = std.llm.MAGIC, kind = std.llm.Ask, id = 12, size = 8, maxtokens = 0 })
-  llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
-  llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }
-  select {
-    recv finished sent => assert !sent
-    until (monotime () + 1000ms) => fail "cancel left a blocked sender"
+  llm.bindclient (ref links) out
+  if let wire = links.client then {
+    try send wire (copy "in flight")
+    links.client = Some wire
+  } else fail "client has no writer"
+  for i in 0..24 {
+    llm.outs[0] = llm.Out { used = true, client = 10, serial = u64 (i + 1) }
+    let job = if let j = llm.nextjob (ref links) then j else {
+      fail "no job"
+      return
+    }
+    let report, finished = channel bool 1
+    let task = spawn coro blockedworker job report
+    yield ()
+    let slot = ref llm.outs[0]
+    if let parked = slot.delivery then slot.delivery = Some parked else fail "send did not park"
+    if i == 0 then llm.asked (ref links) (encode std.llm.AskRecord { magic = std.llm.MAGIC, kind = std.llm.Ask, id = 12, size = 8, maxtokens = 0 })
+    llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
+    llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }
+    select {
+      recv finished sent => assert !sent
+      until (monotime () + 1000ms) => fail "cancel left a blocked sender"
+    }
+    let _ = await task
+    assert llm.outs[0].serial == 45
   }
-  let _ = await task
-  assert llm.outs[0].serial == 45
   assert llm.tok.same (try recv inbox) "prior"
+  assert llm.tok.same (try recv inbox) "in flight"
   let refused = try recv inbox
   assert (try std.llm.header refused).id == 12 && (try std.llm.done refused).status == std.llm.Failed
   llm.outs[1] = llm.Out { }

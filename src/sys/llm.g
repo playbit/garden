@@ -69,6 +69,7 @@ type Links = rec
   queue opt wchan int,
   control opt wchan std.scene.Msg,
   writer opt task int,
+  controlwriter opt task int,
   reader opt task int
 
 global outs arr ASKS Out
@@ -91,7 +92,7 @@ type Tasks = rec engine opt task int, jobs opt rchan int
 -- drops what still waits of the one before it.
 fn main = {
   let _, boot = endpoint Grant
-  let _, unasked = channel std.scene.Msg 16
+  let _, unasked = channel std.scene.Msg
   var clientrx = unasked
   let queue, jobs = channel int 1
   var tasks = Tasks { jobs = Some jobs }
@@ -107,11 +108,11 @@ fn main = {
           }
           GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
             l.reader = None
-            let fromclient, records = channel std.scene.Msg 16
+            let fromclient, records = channel std.scene.Msg
             clientrx = records
+            for i in 0..ASKS { outs[i] = Out { } }
             bindclient l tx
             if loaded then readyclient l
-            for i in 0..ASKS { outs[i] = Out { } }
             l.reader = Some (spawn coro forward rx fromclient)
           }
           _ => { }
@@ -131,13 +132,22 @@ fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
   0
 }
 
--- Ready and immediate refusals share a bounded writer. The input loop
--- can still receive Cancel when the client has stopped reading replies.
+-- One writer owns the wire end. An abandoned Piece can already be on
+-- the wire, but cancellation cannot pile up pending remote sends. Engine
+-- deliveries wait on a local rendezvous and refusals have a bounded FIFO
+-- so that the input loop remains available to a client sending Cancel.
 fn bindclient l ref Links, out wchan std.scene.Msg = {
+  l.client = None
+  l.control = None
+  l.controlwriter = None
+  l.writer = None
+  yield ()
+  let wire, pending = channel std.scene.Msg
+  l.writer = Some (spawn coro forward pending out)
+  l.client = Some (clone wire)
   let tx, rx = channel std.scene.Msg 8
-  l.client = Some (clone out)
   l.control = Some tx
-  l.writer = Some (spawn coro forward rx out)
+  l.controlwriter = Some (spawn coro forward rx wire)
 }
 
 fn readyclient l ref Links = tellclient l (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
@@ -150,6 +160,7 @@ fn tellclient l ref Links, reply std.scene.Msg = if let tx = l.control then {
   if accepted then l.control = Some tx else {
     print "sys.llm: closing client with unread control replies\n"
     l.client = None
+    l.controlwriter = None
     l.writer = None
     l.reader = None
     for i in 0..ASKS { outs[i] = Out { } }
