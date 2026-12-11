@@ -50,6 +50,20 @@ fn granular group int = {
   assert selection.anchor == selection.head
 }
 
+-- Source offsets increase while these glyphs run from right to left.
+-- Clicking the leftmost glyph still takes the word at its source byte.
+fn backwards -> arr 42 byte = {
+  var letter = arr 42 byte
+  store letter 4 (i32 1280)
+  store letter 16 (i32 640)
+  letter[37] = 1
+  letter[38] = 2
+  letter[39] = 97
+  letter[40] = 32
+  letter[41] = 98
+  letter
+}
+
 fn main = {
   use std.scene std.scene.selection std.scene.store std.ui
   ui.start { kind = scene.MsgInfo, w = 600, h = 600 } (arr 32 byte)
@@ -162,9 +176,8 @@ fn main = {
   let ok = scene.NoReason
   assert store.put 0 { id = 503, kind = scene.Surface, w = 64, h = 20 } "" 0 ok == ok
   assert store.put 0 { id = 504, parent = 503, kind = scene.Group, flags = scene.NODE_SELECTABLE, w = 64, h = 20 } "" 0 ok == ok
-  var letter = arr 14 byte
-  letter[13] = 97
-  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 8, h = 16, textsize = 14, saidsize = 1 } letter 0 ok == ok
+  let letter = backwards ()
+  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 30, h = 16, textsize = 42, saidsize = 3 } letter 0 ok == ok
   store.open (ref shown) 3 1 1 1
   store.place (ref shown) 0 { x1 = 600, y1 = 600 } 0
   shown.above = shown.rows.len
@@ -174,6 +187,8 @@ fn main = {
   let hit = store.pick (ref shown) edge edge store.PICK_SELECT
   assert hit >= shown.above && shown.rows[hit].tree.node.id == 504
   assert selection.start (ref shown) hit edge edge 1
+  assert selection.start (ref shown) hit edge edge 2
+  assert same (selection.bytes ()) "b"
   selection.move (ref shown) 60 15
   assert selection.permitted (ref shown) true
   store.endsurface (store.node 0 503)

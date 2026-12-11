@@ -325,8 +325,15 @@ fn lastword t str, p0 int, stop int, on bool, multi bool -> int, int = {
   start, q
 }
 
+-- Field hits are grapheme edges. A scene packet may point inside a
+-- cluster, so accept a local non-word hit only at a known boundary.
 fn wordspan s str, i int -> int, int = {
   if i == s.len then return i, i
+  if !inword s i (-2) then {
+    if i == 0 then return i, nextstop s i
+    let prev = pointbefore s i
+    if prev >= 0 && settled s prev i then return i, nextstop s i
+  }
   let a, b = lastword s (paragraphstart s i) (i + 1) true true
   a, b
 }

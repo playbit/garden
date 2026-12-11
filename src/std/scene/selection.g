@@ -145,6 +145,8 @@ fn permitted f ref store.Frame, chain bool -> bool = {
 
 -- Return the nearest caret and the cluster under the pointer. A word
 -- press on the right half of its final glyph still belongs to that word.
+-- Until a stop is left of x, keep the leftmost one. Source offsets
+-- are ordered, but a sender can place the glyphs in either direction.
 fn hit x f32, y f32 -> int, int = {
   let py = if y < top then top else if y > bottom then bottom else y
   if py < lines[0].top then return 0, 0
@@ -166,7 +168,8 @@ fn hit x f32, y f32 -> int, int = {
   var dx = if x < l.right then l.right - x else x - l.right
   for i in l.first..l.end {
     let q = stops[i]
-    if q.x <= x && q.x >= left then {
+    let nearer = if left > x then q.x < left else q.x <= x && q.x >= left
+    if nearer then {
       under = q.offset
       left = q.x
     }
