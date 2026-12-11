@@ -20,10 +20,10 @@ const MODEL str = blob "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
 -- most (LLM_CONVERSATION_MAX) and its messages (LLM_MESSAGES_MAX).
 const ASKS int = 4
 
-const CONVERSATION_MAX int = 262144
-const MESSAGES_MAX int = 64
+const CONVERSATION_MAX int = 8388608
+const MESSAGES_MAX int = 8192
 
--- The time an ask may take from the start of its prefill.
+-- The time to generate a reply, after prefilling its conversation.
 const DEADLINE Duration = 15minute
 
 -- Init's grants (apps/init.c, struct llm_grant), each with the ends of a
@@ -69,8 +69,12 @@ type Job = rec place int, serial u32, out wchan std.scene.Msg
 type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job
 
 global outs arr ASKS Out
-global texts arr 1048576 byte
-global messages arr 256 Message
+
+const TEXT_BYTES int = ASKS * CONVERSATION_MAX
+const MESSAGE_SLOTS int = ASKS * MESSAGES_MAX
+
+global texts arr TEXT_BYTES byte
+global messages arr MESSAGE_SLOTS Message
 global serial u32
 global links Links
 
@@ -157,12 +161,12 @@ fn asked l ref Links, m str = {
     let text = m[24..m.len]
     if o.bytes + text.len > CONVERSATION_MAX then {
       o.refused = true
-      return answer l h.id llm.Failed "the conversation is past 262144 bytes"
+      return answer l h.id llm.Failed "the conversation is past 8 MiB"
     }
     if load u32 m 20 & llm.FIRST != 0 || o.messages == 0 then {
       if o.messages == MESSAGES_MAX then {
         o.refused = true
-        return answer l h.id llm.Failed "the conversation has more than 64 messages"
+        return answer l h.id llm.Failed "the conversation has more than 8192 messages"
       }
       messages[i * MESSAGES_MAX + o.messages] = Message { load u32 m 16, o.bytes, 0 }
       o.messages = o.messages + 1
@@ -291,7 +295,7 @@ fn tokens k int -> int = {
   }
   chat.prompt (ref prompt)
   let n = prompt.len
-  for i in 0..(if n < ops.MAX_CTX then n else ops.MAX_CTX) { engine.settoken i (u32 prompt[i]) }
+  if n < ops.MAX_CTX then { for i in 0..n { engine.settoken i (u32 prompt[i]) } }
   n
 }
 
@@ -309,22 +313,22 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   let id = outs[k].client
   if !send p.asks k then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
   let n = if let x = recv p.counts then x else -1
+  if !mine k j.serial then return release k j.serial
   if n < 0 then return finish (ref j) llm.Failed "a role is system, user or assistant" 0 0 0 0
-  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the conversation has more tokens than the context's 8192" n 0 0 0
+  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the conversation leaves no room to reply in the 1,048,576-token context" n 0 0 0
   let t0 = monotime ()
-  let deadline = t0 + DEADLINE
-  engine.reset g
+  let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
+  if !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0 0 0
   var i = 0
   var x = u32 0
   while i < n {
-    let c = if n - i < ops.TC then n - i else ops.TC
+    let c = ops.chunksize i (n - i)
     x = engine.prefill g i c
     i = i + c
     if !mine j.place j.serial then return release j.place j.serial
-    if monotime () > deadline then return finish (ref j) llm.Failed "the ask took past 15 minutes" n 0 ((monotime () - t0) / 1us) 0
   }
   let t1 = monotime ()
-  let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
+  let deadline = t1 + DEADLINE
   var made = 1
   var pos = n
   if !piece (ref j) id x then return
@@ -336,7 +340,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
     made = made + 1
     if !mine j.place j.serial then return release j.place j.serial
     if !piece (ref j) id x then return
-    if monotime () > deadline then return finish (ref j) llm.Failed "the ask took past 15 minutes" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
+    if monotime () > deadline then return finish (ref j) llm.Failed "the reply took past 15 minutes" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
   }
   let _ = engine.quiet g
   finish (ref j) (if tok.eog (i32 x) then llm.Stop else llm.Length) "" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
@@ -347,13 +351,21 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
 fn piece j ref Job, id u32, x u32 -> bool = {
   let text = tok.piece (i32 x)
   if text.len == 0 then return true
-  var r = buffer 512 byte
-  let head = encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Piece, id = id, size = u32 text.len }
-  for b in head { push r b }
-  for b in text { if r.len < 512 then push r b }
-  if send j.out (copy r[0..r.len]) then return true
-  release j.place j.serial
-  false
+  var off = 0
+  while off < text.len {
+    use std.llm
+    let n = if text.len - off < llm.RECORD_MAX - 16 then text.len - off else llm.RECORD_MAX - 16
+    var r = buffer llm.RECORD_MAX byte
+    let head = encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Piece, id = id, size = u32 n }
+    for b in head { push r b }
+    for b in text[off..off + n] { push r b }
+    if !send j.out (copy r[0..r.len]) then {
+      release j.place j.serial
+      return false
+    }
+    off = off + n
+  }
+  true
 }
 
 -- The Done of a job's ask, and its place freed.

@@ -28,7 +28,7 @@ flowchart LR
   L -- "PIECE…, DONE" --> C1
   F["sys.fs<br/>the model's public blob"] -- "MODEL, a blob constant,<br/>mapped at its first read" --> L
   L -- "std.wgpu: qwen4.wgsl" --> G["gpu cell"] --> V["vzrun's Dawn"]
-  C1 -- "source put, check, commit<br/>through the gateway" --> GW["gateway and source cell"]
+  C1 -- "put complete definitions as pieces arrive<br/>check each block, commit the checked turn" --> GW["gateway and source cell"]
 ```
 
 ## 1) The records
@@ -36,8 +36,8 @@ flowchart LR
 [cell/llm.h](../cell/llm.h) defines the records, `GLM1`, of a client's
 Channel to the cell, one record a message. A client asks with ASK, then
 the conversation's messages as TEXT (role and bytes, a message split over
-records of 4,000 bytes), then GO. The answer comes back as a PIECE per
-token and a DONE with a status, the token counts and the times.
+records of 4,000 bytes), then GO. The answer comes back in PIECE records
+as tokens are decoded, followed by a DONE with a status, token counts and times.
 
 - **A reply is matched by the ask's id.** Init's grants to Home are byte
   Channels, so an answer carries the id its client chose, not a Channel
@@ -58,6 +58,26 @@ token and a DONE with a status, the token counts and the times.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.
+
+Home asks for short fenced blocks. A new declaration or closing fence
+delimits the preceding definition, even when a token splits the fence.
+A session can hold forward references within a block. When a put fails
+or a closed block fails its check, Home sends CANCEL for that ask,
+then starts a fresh ask with the compiler's diagnostic. Repairs update
+the draft in place. If repair stops, definitions accepted by the graph
+remain in the session. A draft open with edits before the turn is left
+uncommitted for its owner.
+The ask id distinguishes any remaining pieces of the cancelled reply.
+At the reply limit, Home checks the complete prefix and tells the person
+if only that prefix was committed.
+
+The engine accepts 1,048,576 tokens across prompt and reply. The reply
+budget is 8,192 tokens. Each attention layer binds its own KV history and
+pooled index keys, sized for the prompt and requested reply in multiples
+of a prefill chunk. At full capacity KV takes 20 GiB and pooled keys
+take 1.25 GiB in addition to the weights. QSA scores all visible pools
+in tiles, keeping the best 512 across tiles. Long prompts use fewer
+queries per submission to bound the work given to the GPU at once.
 
 ## 2) Steps
 
@@ -103,9 +123,9 @@ cell's engine has not run them yet:
 ## 3) Debts
 
 - **The engine keeps its deadline between steps.** `sys.llm` was written
-  when a cell had no timer, so it reads the clock between prefill chunks
-  and between tokens and ends an ask Failed 15 minutes after its prefill
-  started. An ask waits with no deadline while the model loads and while
+  when a cell had no timer, so it reads the clock between decoded tokens.
+  It ends an ask Failed after 15 minutes of reply generation. Prefill can
+  take longer. An ask waits with no deadline while the model loads and while
   the asks before it run, and a GPU step that never returns ends nothing.
   A `select` can now wait [until a deadline](lang.md#timers).
 - **The n-gram table on the GPU.** All 33.5 GB is resident while the
@@ -139,11 +159,11 @@ cell's engine has not run them yet:
   next boot.
 - **No flow control on the client's Channel.** A send to the llm cell
   fails when the Channel's 16 slots are full. Home then notes that the
-  model was not asked, and an ASK whose Go never came keeps one of the
-  cell's four places until the client's Channel is granted again.
+  model was not asked and sends CANCEL. If both sends fail, the unfinished
+  ask holds its place until the client's Channel is granted again.
 - **A thread past the model's limits stays failed.** Home sends a
-  thread's whole conversation at each turn, so one past 64 messages,
-  256 KiB or the context's 8,192 tokens is answered Failed at every turn,
+  thread's whole conversation at each turn, so one past 8,192 messages,
+  8 MiB of text or the context's 1,048,576 tokens is answered Failed at every turn,
   and the outside agent does not take it while the model answers.
 - **Repairs are as good as the model's.** Greedy decoding gives the same
   answer to the same conversation, so each repair carries every answer
@@ -185,8 +205,8 @@ What is not decided yet:
 
 ## 5) Graph tokens (design, not built)
 
-The model now answers with a fenced block, and the caller takes the last
-fence of the text. Qwen's vocabulary has room for something better.
+Home currently recognizes fenced G blocks and streams their complete
+definitions into the source graph. Qwen's vocabulary has room for something better.
 
 - Ids 248044 to 248076 are control tokens: the template's
   `<|im_start|>` 248045 and `<|im_end|>` 248046, and the base model's

@@ -55,7 +55,7 @@ fn main = {
   var done = 0
   var wrong = 0
   var open = false
-  var dones = arr 6 int
+  var dones = arr 8 int
   for m in link.inbox {
     let r = if let x = llm.header m then x else return fail "a record that is none"
     if r.kind == u32 llm.Piece then {
@@ -66,20 +66,37 @@ fn main = {
       if open then print "}\n"
       open = false
       let d = if let x = llm.done m then x else return fail "a Done that is none"
-      print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 (d.tokens - 1) * 1000000 / (d.answerus + 1)) " a second"
+      let steps = if d.tokens > 0 then d.tokens - 1 else 0
+      print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 steps * 1000000 / (d.answerus + 1)) " a second"
       if (llm.why m).len > 0 then print ", " (llm.why m)
       print "\n"
       let k = if r.id == LAST then 3 else int r.id
       let want = if k >= 3 then llm.Length else llm.Stop
-      if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1
-      if k > 0 && k <= 5 then dones[k] = dones[k] + 1
+      if k == 7 then {
+        if d.status != llm.Failed || d.tokens != 0 || d.prompttokens < u32 sys.llm.ops.MAX_CTX then wrong = wrong + 1
+      } else if k == 6 then {
+        if d.status != llm.Length || d.tokens != 1 || d.prompttokens <= 8192 then wrong = wrong + 1
+      } else if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1
+      if k > 0 && k <= 7 then dones[k] = dones[k] + 1
       done = done + 1
       if done == 3 then again (ref c)
-      if done == 5 then break
+      if done == 5 then {
+        try llm.ask (ref c) 6 1
+        for _ in 0..4 { try llm.text (ref c) 6 llm.User long[0..long.len] }
+        try llm.complete (ref c) 6
+      }
+      if done == 6 then {
+        var digits = buffer byte
+        for _ in 0..sys.llm.ops.MAX_CTX { push digits 48 }
+        try llm.ask (ref c) 7 1
+        try llm.text (ref c) 7 llm.User digits[0..digits.len]
+        try llm.complete (ref c) 7
+      }
+      if done == 7 then break
     }
   }
   if wrong != 0 then fail "an answer of another status or length"
-  for k in 1..6 { if dones[k] != 1 then fail "an ask answered other than once" }
+  for k in 1..8 { if dones[k] != 1 then fail "an ask answered other than once" }
   print "llmask: ok\n"
   drop first
   drop second

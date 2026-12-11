@@ -69,9 +69,9 @@ struct llm_grant {
 #define LLM_GRANT_GPU    2
 
 #define LLM_RECORD_MAX 4000u /* SYS_MSG_MAX: a record is one message on a client's Channel */
-/* A conversation's text in all: q4's context of 8,192 tokens at 32 bytes a token. */
-#define LLM_CONVERSATION_MAX 0x40000u
-#define LLM_MESSAGES_MAX     64u
+/* A conversation's text in all: 8 bytes per position at the 1 Mi-token context limit. */
+#define LLM_CONVERSATION_MAX 0x800000u
+#define LLM_MESSAGES_MAX     8192u
 /* Asks a client may have out, each conversation held in the cell until
  * the engine has answered it: 4 times LLM_CONVERSATION_MAX. */
 #define LLM_ASKS_MAX   4u
