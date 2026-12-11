@@ -31,7 +31,12 @@ const KEYS = {
 	KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
 	Comma: 51, Period: 52, Slash: 53, IntlBackslash: 86, IntlRo: 89, IntlYen: 124, ShiftRight: 54, AltLeft: 56, Space: 57, CapsLock: 58,
 	F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68,
-	F11: 87, F12: 88, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104,
+	F11: 87, F12: 88, F13: 183, F14: 184, F15: 185, F16: 186, F17: 187, F18: 188,
+	F19: 189, F20: 190, F21: 191, F22: 192, F23: 193, F24: 194,
+	NumLock: 69, Numpad0: 82, Numpad1: 79, Numpad2: 80, Numpad3: 81, Numpad4: 75,
+	Numpad5: 76, Numpad6: 77, Numpad7: 71, Numpad8: 72, Numpad9: 73, NumpadDecimal: 83,
+	NumpadMultiply: 55, NumpadAdd: 78, NumpadSubtract: 74, NumpadDivide: 98, NumpadEqual: 117,
+	NumpadComma: 121, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104,
 	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110,
 	Delete: 111, NumpadEnter: 96, MetaLeft: 125, MetaRight: 126,
 };
@@ -42,7 +47,8 @@ const KEYS = {
 const NAMED = {
 	Escape: 1, Backspace: 14, Tab: 15, Enter: 28, CapsLock: 58,
 	F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66,
-	F9: 67, F10: 68, F11: 87, F12: 88, Home: 102, ArrowUp: 103, PageUp: 104,
+	F9: 67, F10: 68, F11: 87, F12: 88, F13: 183, F14: 184, F15: 185, F16: 186, F17: 187,
+	F18: 188, F19: 189, F20: 190, F21: 191, F22: 192, F23: 193, F24: 194, Home: 102, ArrowUp: 103, PageUp: 104,
 	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109,
 	Insert: 110, Delete: 111,
 };
@@ -94,7 +100,7 @@ function layoutKey(event, code) {
 	if (Object.hasOwn(NAMED, key)) {
 		return [KEY_NAMED + (key === "Enter" && code === 96 ? 96 : NAMED[key]), false];
 	}
-	if (!key || OTHER_NAMES.has(key) || /^F(?:1[3-9]|2[0-9]|3[0-5])$/.test(key) || /\p{Cc}|\p{Cs}/u.test(key)) {
+	if (!key || OTHER_NAMES.has(key) || /^F(?:2[5-9]|3[0-5])$/.test(key) || /\p{Cc}|\p{Cs}/u.test(key)) {
 		return [KEY_NAMED, false];
 	}
 	const lower = [...key.toLowerCase()];
