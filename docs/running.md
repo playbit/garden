@@ -52,10 +52,10 @@ It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
-CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to
-main, default manual runs and same-repository pull requests use Garden's
-`playbit-mac` runners with GNU make, LLVM and lld preinstalled. Pull requests
-from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
+CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to main
+and manual runs of main use Garden's `playbit-mac` runners with GNU make, LLVM
+and lld preinstalled. All pull requests use GitHub-hosted macOS and the
+Homebrew toolchain cache. Manual runs of other refs are skipped.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
 `gh workflow run tests.yml --ref main -f pool=secondary`. The default
