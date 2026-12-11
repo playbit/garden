@@ -140,6 +140,7 @@ what they do.
 | -6 | `SYS_E_RIGHTS` | the handle lacks the right |
 | -7 | `SYS_E_BUSY` | another writer holds the space or table |
 | -8 | `SYS_E_CLOSED` | the other side of a channel has no holder |
+| -10 | `SYS_E_AGAIN` | a `MSG_SEND` that asked for room found none; a `SYS_EVENT_ROOM` says when to send again |
 
 ## 4) Who calls them
 

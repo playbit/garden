@@ -150,7 +150,7 @@ sequenceDiagram
 
 - **`MSG_SEND`** 8: a = the endpoint handle (SEND), b = the payload's
   IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `sys_attachment[e]` array or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
-  slot's flags `SYS_MSG_NOW` or 0. The payload is copied at once.
+  slot's flags `SYS_MSG_NOW`, `SYS_MSG_ROOM` or 0. The payload is copied at once.
 - **A send completes at once or is pending.** The message is queued at E
   and `sv` offers it to E's takers (section 4) before the op returns. It
   completes at once, result 0, when a taker took it during the send, or
@@ -172,11 +172,47 @@ sequenceDiagram
   and a program that sends d + 1 values and then waits for the receiver's
   reply would deadlock where Go's does not (decision 3).
 - **The 16 slots are the limit of the queue.** With all 16 used the send
-  is `SYS_E_FULL`, a refusal: nothing in `sv` waits for room, and no event
-  says when there is some. One comes with the app that needs it; until
-  then a sender that was refused sends again later, as a client of the
-  compositor presents and waits, and the language's `send`, which has no
-  refusal to give, ends its cell with a message (lang.md 4).
+  is `SYS_E_FULL`, a refusal: nothing in `sv` waits for room, and nothing
+  of the sender's is kept, no message, no capability, no place in the
+  queue.
+- **`SYS_MSG_ROOM`** asks to be told of room. The refusal is then
+  `SYS_E_AGAIN`, and the cell is owed one `SYS_EVENT_ROOM` (endpoint =
+  the handle the send named, size 8, the payload 0) when a message has
+  left that queue or its direction has closed. The event says to send
+  again and no more: every sender that waited is told at once, in the
+  order they asked, so another may have the slot by then, and that
+  refusal asks anew; after a close the send again is `SYS_E_CLOSED`. One
+  event for a handle, however many of its sends asked before it came.
+  To the `WAIT` that shares its doorbell `SYS_E_AGAIN` is a refusal like
+  any other, and that `WAIT` does not park ("A send and the `WAIT`"
+  below). The wait is the handle's: it goes with the handle when that
+  leaves the table, by a drop, a move, a loan or the cell's end, and no
+  event comes. A wait is one of the cell's pending sends until its event
+  is on the CQ, so a cell at `SYS_SENDS_PENDING_MAX` gets `SYS_E_FULL`
+  and is told nothing, and the event comes among the cell's TAKEN and
+  CLOSED in the order they arose. With `SYS_MSG_NOW` the flag is `SYS_E_INVALID`: no
+  event says when a send would complete at once, which on a rendezvous
+  is when a receiver is ready, and `select`'s send case is still tried
+  and not waited for. An end `sv` keeps for a device, the clipboard's, a
+  port's or the network's, has no such queue, and its refusal stays
+  `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
+  until the send completes (lang.md 4).
+
+```mermaid
+sequenceDiagram
+  participant A as cell A (SEND on F)
+  participant S as sv, under the lock
+  participant B as cell B (RECV on E, counted)
+  Note over S: E's queue holds 16 messages
+  A->>S: MSG_SEND on F with SYS_MSG_ROOM
+  S-->>A: SYS_E_AGAIN#59; A's handle waits at E's queue, one of A's pending sends
+  A->>S: WAIT
+  B->>S: MSG_RECV on E, 1 credit
+  S->>B: the oldest message into B's CQ
+  S->>A: SYS_EVENT_ROOM, endpoint = A's handle on F#59; WAIT completes
+  A->>S: MSG_SEND on F with SYS_MSG_ROOM, the same message
+  S-->>A: result 0 or a seq: queued, or SYS_E_AGAIN where another sender had the slot first
+```
 - **`SYS_MSG_NOW`** makes the send succeed only if it would complete at
   once, else `SYS_E_FULL` without queuing anything. It is what `select`
   on a send needs: a case that completes now or is not taken; on a
@@ -231,7 +267,8 @@ sequenceDiagram
 
 - **A pending send is bounded.** A cell may have at most
   `SYS_SENDS_PENDING_MAX` sends pending, counting the TAKEN and CLOSED
-  events they will produce until those are on its CQ; a send that would
+  events they will produce until those are on its CQ, and each handle
+  that waits for room as one until its ROOM is; a send that would
   be pending beyond it is `SYS_E_FULL`. 128: the language's coroutine
   table has 128 slots and a coroutine parks on at most one send, so no
   program of the language can reach it.
@@ -257,7 +294,8 @@ sequenceDiagram
   in the other's queue: nobody can take either message, the counts stay
   at one for the capabilities in transit, and neither direction closes;
   sends into them complete until the queues are full and then refuse
-  `SYS_E_FULL`, never `SYS_E_CLOSED`; with a depth below 16 a send past
+  `SYS_E_FULL`, never `SYS_E_CLOSED`, and one that asked for room waits
+  for an event that never comes; with a depth below 16 a send past
   the buffer is pending for good, never TAKEN nor CLOSED, until
   `SYS_SENDS_PENDING_MAX` refuses more; and every capability queued
   behind the cycle, a Cell's or a Space's, is held, and so are the two
@@ -703,6 +741,7 @@ and CLOSED.
 | `SYS_OP_CELL_FORK` | 27 | |
 | `SYS_OP_CELL_READY` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
+| `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit; not with `SYS_MSG_NOW` |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
@@ -712,8 +751,10 @@ and CLOSED.
 | `SYS_EVENT_CLOSED` | 7 | |
 | `SYS_EVENT_READY` | 8 | section 6 |
 | `SYS_EVENT_ENDED` | 9 | section 6; its payload a `struct sys_ended`, 16 bytes |
+| `SYS_EVENT_ROOM` | 11 | section 3, after `SYS_EVENT_RETURNED` 10 |
 | `SYS_OBJ_CELL` | 7 | after `INSTANCE` 6 |
 | `SYS_E_CLOSED` | -8 | after `SYS_E_BUSY` -7 |
+| `SYS_E_AGAIN` | -10 | section 3, after `SYS_E_DISK_FULL` -9 |
 
 The event, one page, read in place:
 
@@ -847,8 +888,8 @@ flowchart TB
   own handle kept; or a channel's sending handle, which goes in the
   `handles[1]` as a typed message's does. What the runtime works around
   is in lang.md 8:
-  standing from arrival, no event for room, no op that says a
-  capability's kind.
+  standing from arrival, no event for the moment a send would complete
+  at once, no op that says a capability's kind.
 
 ## 10) Measurements
 
@@ -965,8 +1006,14 @@ Each is a `Decision:` comment at the place in the code.
 12. **TAKEN is 6 and CLOSED 7**, after REVISION's 5 (section 7).
 13. **`SYS_SENDS_PENDING_MAX` is 128**, the language's coroutine table
     (section 3).
-14. **A ROOM event is not in B2**; a full queue is a refusal until an
-    app needs more (section 3).
+14. **A full queue is a refusal, and a sender may ask to be told of
+    room.** `sv` keeps nothing of a refused send but which handles wait,
+    and tells all of them at a take or a close, to send again. One told
+    alone that did not send would leave the rest waiting beside a free
+    slot. Many senders at one full queue are all woken for one slot; a
+    fairer hand-out waits for a program that needs it. A send that must
+    complete at once (`SYS_MSG_NOW`, `select`'s send case) is told
+    nothing, and neither is one toward a device's end (section 3).
 15. **A stop makes a waiting cell runnable** before waking it, so that the
     deadlock rule counts a cell about to end as one that can act
     (sections 6 and 8).

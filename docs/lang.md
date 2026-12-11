@@ -1530,14 +1530,22 @@ send still receives its completion after the capability moves.
   cell ends, drops or transfers its last read end first, those messages are
   lost even though the sender saw completion.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
-  and pending sends together occupy at most 16 slots. Another send returns
-  `false`. Closure, a disallowed handle transfer (including the channel’s
-  own handle) or an empty payload to a port can also give `false`. `try send`
-  ends the sender with the reason.
+  and pending sends together occupy at most 16 slots. Another send waits
+  for room: its coroutine parks, the supervisor says when a slot is free,
+  and the cell’s parked senders send in the order they parked. A sender
+  canceled while it waits for room has sent nothing. `send` gives `false`
+  on closure, a disallowed handle transfer (including the channel’s own
+  handle), an empty payload to a port, or a device’s end that has no room
+  (a port’s, the clipboard’s, the network’s), where the supervisor tells
+  of none. `try send` ends the sender with the reason. A sender that must
+  not wait for its peer, as a service that tells a client, writes the send
+  as a `select` case beside a `default`: it goes only if it completes at
+  once.
 - **Select.** A cross-cell send case tries `SYS_MSG_NOW` immediately. There
-  is no wakeup when sending becomes possible. A blocking select waits on its
-  other cases. A receive case with `default` polls the completion queue and
-  issues a receive request if needed.
+  is no wakeup when sending becomes possible: room in a queue is not a
+  receiver that is ready. A blocking select waits on its other cases. A
+  receive case with `default` polls the completion queue and issues a
+  receive request if needed.
 - **A send and the receive after it.** A send whose next step is a
   `recv` on a local `rchan` of fixed-size values rides with that receive:
   the statement after the send begins with the `recv`, reading only

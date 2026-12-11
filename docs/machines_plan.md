@@ -174,15 +174,17 @@ building and `tests/hello` running.
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
    with this plan. No code: `sv` already does more than is promised.
-1. **A sender waits for room.** **Decided:** build it now, ahead of the
-   link. A send refused for want of room may ask for one `ROOM` event,
-   which `sv` posts when the queue has room again
-   ([mailbox.md](mailbox.md#13-decisions) decision 14), and the
-   language's `send` parks on it in place of returning `false`.
-   Acceptance: more senders than a queue has slots all complete on one
-   endpoint and none reads `false`, and `tests/hello` is measured before
-   and after. Waking a `select` send case is this step's second part, or
-   a debt it names.
+1. **A sender waits for room.** Built: a send refused for want of room
+   may ask for one `ROOM` event, which `sv` posts when a message has left
+   the queue ([mailbox.md](mailbox.md#3-sending-depth-pending-sends-taken)),
+   and the language's `send` parks on it in place of returning `false`
+   (`tests.room`). Three debts it names, each to be paid when a program
+   or the link needs it: a `select` send case is tried and not waited
+   for, since room in a queue is not a receiver that is ready, so
+   `sys.ap.sendpart` spins on one until its deadline; `sendraw` never
+   waits; and a device's end tells of no room. Every waiter is woken for
+   one free slot. A sender that must not wait, as the compositor telling
+   a client, sends in a `select` beside a `default`.
 2. **A link on one instance.** Two link cells in one instance relay
    Channels over a byte path between them that a test can delay, reorder
    across Channels, drop and cut, all from a seed. It carries values and
