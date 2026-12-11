@@ -45,7 +45,7 @@ func testMirrorRoot() throws {
     }
 
     func acl(_ file: URL) throws -> String {
-        let lines = try command("/bin/ls", ["-le", file.path]).split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = try command("/bin/ls", ["-lde", file.path]).split(separator: "\n", omittingEmptySubsequences: false)
         return lines.dropFirst().joined(separator: "\n")
     }
 

@@ -715,14 +715,15 @@ func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
         if errno == ENOENT { return 0 }
         throw Failure("cannot inspect replacement staging ACL")
     }
-    defer { _ = acl_free(acl) }
+    defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
     var entry: acl_entry_t?
     var which = ACL_FIRST_ENTRY
     var count = 0
     while true {
-        let result = acl_get_entry(acl, which, &entry)
-        if result == 0 { return count }
-        guard result == 1 else { throw Failure("cannot inspect replacement staging ACL") }
+        let result = acl_get_entry(acl, Int32(which.rawValue), &entry)
+        // Darwin returns zero for an entry and EINVAL when the cursor is exhausted.
+        if result == -1 && errno == EINVAL { return count }
+        guard result == 0 else { throw Failure("cannot inspect replacement staging ACL") }
         count += 1
         which = ACL_NEXT_ENTRY
     }
@@ -735,14 +736,14 @@ func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int3
         stageURL = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                appropriateFor: destination, create: true)
     } catch {
-        throw Failure("cannot stage " + path)
+        throw Failure("cannot create replacement directory for " + path + ": " + error.localizedDescription)
     }
     let stageName = stageURL.lastPathComponent
-    let stageParent = open(stageURL.deletingLastPathComponent().path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
-    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
+    let stageParent = open(stageURL.deletingLastPathComponent().path, O_SEARCH | O_CLOEXEC)
+    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot open replacement parent for " + path + ": " + String(cString: strerror(errno))) }
     defer { close(stageParent) }
     let stage = openat(stageParent, stageName, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
-    guard stage >= 0 else { throw Failure("cannot stage " + path) }
+    guard stage >= 0 else { throw Failure("cannot open replacement directory for " + path + ": " + String(cString: strerror(errno))) }
     defer {
         var held = stat(), named = stat()
         if fstat(stage, &held) == 0,
@@ -761,7 +762,7 @@ func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int3
         throw Failure("cannot protect replacement staging for " + path)
     }
     let fd = openat(stage, "file", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { throw Failure("cannot stage " + path) }
+    guard fd >= 0 else { throw Failure("cannot create replacement file for " + path + ": " + String(cString: strerror(errno))) }
     defer {
         _ = unlinkat(stage, "file", 0)
         close(fd)
@@ -809,14 +810,23 @@ private func withMirrorNewFileMetadata<T>(_ parent: Int32, _ path: String,
 private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ path: String,
                                 extendedAttributes: Bool) throws {
     var before = stat(), sourceAfter = stat(), result = stat()
-    let metadata = extendedAttributes
-        ? copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)
-        : copyfile_flags_t(COPYFILE_ACL)
     guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
           fchown(destination, before.st_uid, before.st_gid) == 0,
           fchmod(destination, before.st_mode & 0o7777) == 0,
-          fcopyfile(source.fd, destination, nil, metadata) == 0,
-          fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
+          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0 else {
+        throw Failure("cannot preserve metadata for " + path)
+    }
+    // fcopyfile omits inherited ACEs. A new mirror file needs the same
+    // inherited ACL as the empty file created in its destination directory.
+    if let acl = acl_get_fd_np(source.fd, ACL_TYPE_EXTENDED) {
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        guard acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED) == 0 else {
+            throw Failure("cannot preserve ACL for " + path)
+        }
+    } else if errno != ENOENT {
+        throw Failure("cannot read ACL for " + path)
+    }
+    guard fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
           fstat(destination, &result) == 0,
           result.st_uid == before.st_uid, result.st_gid == before.st_gid,
           (result.st_mode & 0o7777) == (before.st_mode & 0o7777) else {
