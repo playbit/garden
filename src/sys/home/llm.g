@@ -827,8 +827,9 @@ fn declaration line str, tagged bool -> Head = {
   }
 }
 
--- Inspect one physical line of a signature. G continues after an arrow,
--- comma or opening parenthesis, even across comments and empty lines.
+-- G inserts a semicolon at line end after a name or a closing parenthesis.
+-- Within a signature, the ref and fn keywords and type punctuation continue
+-- the declaration (lang/lex.c ends_line, lang/parse.c parse_type_in).
 fn signature line str -> Head = {
   var end = 0
   var i = 0
@@ -839,7 +840,15 @@ fn signature line str -> Head = {
     if line[i] != 32 && line[i] != 9 then end = i + 1
     i = i + 1
   }
-  if end > 0 && (line[end - 1] == 44 || line[end - 1] == 40 || real.ends line[0..end] "->") then Continued else Prose
+  if end == 0 then return Prose
+  let last = line[end - 1]
+  if last == 44 || last == 40 || last == 46 || last == 64 || real.ends line[0..end] "->" then return Continued
+  var start = end
+  while start > 0 && (source.letter line[start - 1] || source.digitish line[start - 1]) {
+    start = start - 1
+  }
+  let word = line[start..end]
+  if data.same word "ref" || data.same word "fn" then Continued else Prose
 }
 
 -- The start of the storage type disambiguates an unlabelled G declaration

@@ -119,22 +119,7 @@ fn explanationfences = {
   assert llm.declaration "global count int;" false == llm.Defined && llm.declaration "global place Point;" false == llm.Defined
   assert llm.declaration "global count int--note" false == llm.Defined && llm.declaration "global count int align\t16" false == llm.Defined
   assert llm.declaration "global count(int)" false == llm.Defined && llm.declaration "global place@Point" false == llm.Defined
-  var wrapped = llm.Stream { start = -1, comments = -1 }
-  let first = "fn answer -> -- result type\n\n    -- next line\n    int = 42\n"
-  let second = "fn main = print (answer ())\n"
-  let block = "```\nfn answer -> -- result type\n\n    -- next line\n    int = 42\nfn main = print (answer ())\n```\n"
-  var seen = 0
-  for n in 1..block.len + 1 {
-    let pos, count = llm.nextdefinition (ref wrapped) block[0..n] false false
-    if count > 0 then {
-      assert data.same block[pos..pos + count] (if seen == 0 then first else second)
-      seen = seen + 1
-    }
-  }
-  assert wrapped.code && seen == 2
-  var unfinished = llm.Stream { start = -1, comments = -1 }
-  let _, pending = llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
-  assert pending == 0 && !unfinished.code
+  continuedheaders ()
   var inferred = llm.Stream { start = -1, comments = -1 }
   let untagged = "```\nfn main = {}\n```"
   let pos, count = llm.nextdefinition (ref inferred) untagged true true
@@ -160,4 +145,36 @@ fn explanationfences = {
   assert incomplete == 0 && q.code
   let start, n = llm.nextdefinition (ref q) mixed true true
   assert data.same mixed[start..start + n] "fn right = 1\n"
+}
+
+-- Delivery may split any header token. A completed header and the next
+-- definition both land before Done. A cut-off header contributes no code.
+fn continuedheaders = {
+  continuedheader "fn answer -> -- result type\n\n    -- next line\n    int = 42\n"
+  continuedheader "fn identity x ref int ->\n    ref\n    int = x\n"
+  continuedheader "fn apply f (fn\n    int -> int) -> int = f 42\n"
+  continuedheader "fn echo x ref\n    int -> ref int = x\n"
+  continuedheader "fn echo x @app.\n    Point -> @\n    app.Point = x\n"
+  var unfinished = sys.home.llm.Stream { start = -1, comments = -1 }
+  let _, pending = sys.home.llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
+  assert pending == 0 && !unfinished.code
+}
+
+fn continuedheader first str = {
+  let second = "fn main = {}\n"
+  var wrapped = sys.home.llm.Stream { start = -1, comments = -1 }
+  var block = buffer byte
+  for c in "```\n" { push block c }
+  for c in first { push block c }
+  for c in second { push block c }
+  for c in "```\n" { push block c }
+  var seen = 0
+  for n in 1..block.len + 1 {
+    let pos, count = sys.home.llm.nextdefinition (ref wrapped) block[0..n] false false
+    if count > 0 then {
+      assert sys.home.data.same block[pos..pos + count] (if seen == 0 then first else second)
+      seen = seen + 1
+    }
+  }
+  assert wrapped.code && seen == 2
 }
