@@ -463,6 +463,19 @@ The fixture also checks the compiler’s stack report for eight active leases
 with each mix of ordinary and pager sessions that includes a pager, the
 browser reader, the transfer worker and the vault watcher.
 
+### Run an atlas by source hash
+
+Use the same AP fixture and host address to run the two-Garden proof.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
+    python3 tools/sharing/test-atlas.py --host "$(ipconfig getifaddr en0)"
+```
+
+The fixture exercises the [author and recipient commands](sharing.md#publish-and-run-a-range-backed-app),
+compares HTTP/3 arrivals and byte counts with the descriptor, manifest and
+chunk IDs, reboots offline and interrupts Add before its final pin.
+
 ### Installed ranges with an offline origin
 
 Supply unmodified copies of the declared fonts. The fixture checks them

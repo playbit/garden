@@ -559,7 +559,7 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     {
         if (lookup_expired())
             return 2;
-        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
+        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED | SHARE_ON_DEMAND)
             && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
             && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
             return graph_read_loaded(g, 1);
@@ -1050,6 +1050,8 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_APPS] = F_WHERE,
     [SOURCE_PUBLISH] = F_WHERE,
     [SOURCE_ADD] = F_WHERE,
+    [SOURCE_ON_DEMAND] = F_WHERE,
+    [SOURCE_EXPORT_RANGE] = F_WHERE,
     [SOURCE_STATUS] = F_WHERE,
     [SOURCE_PREVIEW] = F_WHERE,
     [SOURCE_DROP] = F_WHERE,
@@ -1319,13 +1321,16 @@ static int shared_source(const struct source_request* q) {
             (void)send_ap(AP_DROP, root, 32);
         return 0;
     }
-    if (q->kind == SOURCE_ADD) {
-        enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+    if (q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND) {
+        int               on_demand = q->kind == SOURCE_ON_DEMAND;
+        enum share_result result = share_pin(
+            g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
         publication = PUB_NONE;
         ap_pending = 0;
         peer.fetching = 0;
+        peer.on_demand = on_demand;
         peer.objects = peer.bytes = 0;
         elapsed = 0;
         fetch_failed = 0;
@@ -1333,7 +1338,7 @@ static int shared_source(const struct source_request* q) {
         if (result == SHARE_OK) {
             if (ap_link && peer_port)
                 (void)send_ap(AP_IDLE, NULL, 0);
-            out_put(g->out, "installed locally\n");
+            out_put(g->out, on_demand ? "ready locally\n" : "installed locally\n");
             return 0;
         }
         if (result != SHARE_MISSING) {
@@ -1376,9 +1381,10 @@ static int shared_source(const struct source_request* q) {
         status_watched = 1;
         int         last = !memcmp(root, peer.root, 32);
         const char* state =
-            last && (peer.fetching || ap_pending) ? "fetching"
-            : last && fetch_failed                ? "failed"
-            : installed                           ? "installed"
+            last && (peer.fetching || ap_pending)    ? "fetching"
+            : last && fetch_failed                   ? "failed"
+            : installed                              ? "installed"
+            : share_pinned(g, root, SHARE_ON_DEMAND) ? "on-demand"
             : share_pinned(g, root, SHARE_PUBLISHED)
                 ? "published"
                 : "absent";
@@ -1407,8 +1413,10 @@ static int shared_source(const struct source_request* q) {
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
-    if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
-        out_put(g->err, "source: no verified installed program at this hash\n");
+    if ((!installed && !share_pinned(g, root, SHARE_ON_DEMAND))
+        || share_walk(g, root, &closure, name) != SHARE_OK)
+    {
+        out_put(g->err, "source: no verified program pinned at this hash\n");
         return graph_end(g, 2);
     }
     out_put(g->out, name);
@@ -1589,7 +1597,8 @@ static int64_t run(const struct source_request* q) {
             return status;
         }
         case SOURCE_ADD:
-        case SOURCE_PREVIEW: {
+        case SOURCE_ON_DEMAND:
+        case SOURCE_PREVIEW:   {
             install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
             int status = shared_source(q);
             install_deadline = 0;
@@ -1607,9 +1616,10 @@ static int64_t run(const struct source_request* q) {
             out_printf(g->out, "%u cached objects collected\n", removed);
             return 0;
         }
-        case SOURCE_APPS:      return graph_apps(g, q->where);
-        case SOURCE_BLOB_PUT:  return blob_put((const uint8_t*)transfer, q->text);
-        case SOURCE_BLOB_READ: return blob_read(q->where, (const uint8_t*)transfer, q->text);
+        case SOURCE_APPS:         return graph_apps(g, q->where);
+        case SOURCE_EXPORT_RANGE: return export_range(q->where);
+        case SOURCE_BLOB_PUT:     return blob_put((const uint8_t*)transfer, q->text);
+        case SOURCE_BLOB_READ:    return blob_read(q->where, (const uint8_t*)transfer, q->text);
     }
     return SYS_E_INVALID;
 }
@@ -1626,7 +1636,8 @@ static void serve(const struct source_request* q) {
     }
     serving = 0;
     answer_send(SOURCE_DONE, status);
-    if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_DROP)
+    if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
+        || q->kind == SOURCE_DROP)
         status_changed();
 }
 

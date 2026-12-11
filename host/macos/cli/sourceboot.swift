@@ -52,7 +52,7 @@ final class PeerLink {
     }
 }
 
-private func fetchSource(_ c: Connection, _ hash: String, peer: String?) throws {
+func fetchSource(_ c: Connection, _ hash: String, peer: String?, onDemand: Bool = false) throws {
     func request(_ kind: UInt32) throws -> String {
         var output = Data(), diagnostic = Data()
         let status = try sourceRequest(c, SourceRequest(kind: kind, at: hash),
@@ -64,16 +64,20 @@ private func fetchSource(_ c: Connection, _ hash: String, peer: String?) throws 
         return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    if onDemand {
+        let state = try request(SOURCE_STATUS).split(separator: " ").first
+        if state == "installed" || state == "on-demand" { return }
+    }
     let link = try peer.map { try PeerLink(c.instance.peerSocketPath, $0) }
     defer { link?.end() }
-    let reply = try request(SOURCE_ADD)
-    if reply == "installed locally" { return }
+    let reply = try request(onDemand ? SOURCE_ON_DEMAND : SOURCE_ADD)
+    if reply == (onDemand ? "ready locally" : "installed locally") { return }
     guard reply == "fetching" else { throw Failure("unexpected source add response: \(reply)") }
     var deadline = portNow() + 120_000_000_000
     var elapsed: UInt64 = 0
     while true {
         let status = try request(SOURCE_STATUS)
-        if status.hasPrefix("installed ") {
+        if status.hasPrefix("installed ") || onDemand && status.hasPrefix("on-demand ") {
             say("garden: verified transfer: " + status)
             return
         }

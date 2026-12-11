@@ -648,7 +648,8 @@ none, whatever the Finder shows for it.
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
 - **The SDK** builds a G function offline. `garden run HASH client` exports
-  the installed pin, then the bundle's `lang` emits C for its entry point.
+  the pinned source, fetching it on demand if needed. The bundle's `lang`
+  emits C for its entry point.
   `Resources/sdk/build-app.sh` runs `MacOS/garden-llvm` with the SDK's
   Clang builtin headers. The helper compiles C to an AArch64 ELF object
   using the cell flags from make. LLD's ELF linker combines it with the

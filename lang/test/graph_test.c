@@ -2686,7 +2686,7 @@ static void pong_case(void) {
     graph_end(&gb, 0);
     uint8_t pin_key[33] = { 'p' };
     memcpy(pin_key + 1, main[1], 32);
-    const uint8_t invalid_flags[] = { 0, 4, 5 };
+    const uint8_t invalid_flags[] = { 0, 8, 9 };
     for (size_t i = 0; i < sizeof invalid_flags; i++) {
         need(
             kv_begin_write(gb.s, 1) >= 0
@@ -2913,9 +2913,9 @@ static int      blob_file(void* arg, const char* path, const char* bytes, uint32
     blob_text[blob_text_len] = 0;
     return 0;
 }
-static int blob_transfer(const struct share_assets* assets, int publish) {
+static int blob_transfer(const struct share_assets* assets, enum share_pin purpose) {
     (void)assets;
-    return publish;
+    return purpose == SHARE_PUBLISHED;
 }
 static void blob_case(void) {
     uint8_t     key[32] = { 51 }, root[32], base[32], id[32], other_id[32];

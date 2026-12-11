@@ -24,7 +24,8 @@ type Operation = rec
   digest std.fs.Digest,
   memory opt cap Memory,
   reply opt wchan std.fs.Reply,
-  assigned opt Assignment
+  assigned opt Assignment,
+  cachedonly bool
 
 type Client = rec out opt wchan Operation
 
@@ -33,14 +34,15 @@ type Client = rec out opt wchan Operation
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  if q.op == fs.SHARE_INSTALL_RANGE && (q.mode < 0 || q.mode > 1) then return fs.Reply { status = fs.Invalid }
   let digest = try decode fs.Digest q.data[0..32]
   if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
     var local = read digest q.op q.offset q.count
     if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
   }
-  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
+  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE && q.op != fs.SHARE_INSTALL_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
-  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None }
+  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None, q.mode == 1 }
 }
 
 fn submit client ref Client, request Operation -> std.fs.Reply = {
@@ -259,10 +261,18 @@ fn piece q ref Operation -> std.fs.Reply = {
 -- carries. SHARE_FETCH gets the blob q.digest names from the provider when
 -- this instance lacks it, and SHARE_EXPORT uploads one it has. The retained origin is recorded after a
 -- complete verified GET. A RETAINED reply identifies the uploaded blob alone.
+-- A range descriptor kept after explicit export already names public bytes.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
   if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider false
+  if q.op == fs.SHARE_INSTALL_RANGE then {
+    if q.cachedonly then {
+      var offline = Provider { }
+      return ranges.install q.digest offline
+    }
+    return ranges.install q.digest provider
+  }
   var id = q.digest
   var kept = fs.Missing
   var sealing = -1
@@ -273,6 +283,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   } else {
     let local, _, _ = described id
     kept = local
+    if kept == fs.Missing && q.op == fs.SHARE_EXPORT then return ranges.metadata id
     if kept != fs.Ok && !(kept == fs.Missing && q.op == fs.SHARE_FETCH) then return fs.Reply { status = kept }
     if kept == fs.Missing then print "fs: public blob cache miss " (hex id) "\n"
   }

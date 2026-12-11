@@ -15,7 +15,7 @@ struct share_entry {
 };
 #define SHARE_PINS_MAX 16u
 
-/* A public blob's Blob ID: SHA-256 of its zero-time GRDNBLB1 descriptor. */
+/* A public blob's Blob ID: SHA-256 of its zero-time v1 or v2 descriptor. */
 
 struct share_asset {
     uint8_t id[32];
@@ -37,7 +37,6 @@ struct share_inventory {
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
-enum share_pin { SHARE_INSTALLED = 1, SHARE_PUBLISHED = 2 };
 int               share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag);
 enum share_result share_pin(
     struct graph* g, const uint8_t root[32], enum share_pin flag, struct share_inventory* work);
@@ -64,6 +63,7 @@ struct share_peer {
     void*                  arg;
     struct share_inventory offer, receive;
     uint64_t               offering, fetching;
+    int                    on_demand; /* selected locally for this fetch */
     uint32_t               total, next, used, objects, bytes;
     uint8_t                root[32], missing[(SHARE_OBJECTS + 7) / 8];
     uint8_t                object[4 + GRAPH_OBJECT_MAX + 1];

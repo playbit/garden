@@ -198,7 +198,7 @@ static int finish(struct graph* g, int ok) {
 }
 
 static int valid_pin_flags(const uint8_t* value, int64_t len) {
-    return len == 1 && *value && !(*value & ~(SHARE_INSTALLED | SHARE_PUBLISHED));
+    return len == 1 && *value && !(*value & ~(SHARE_INSTALLED | SHARE_PUBLISHED | SHARE_ON_DEMAND));
 }
 
 static int pin_flags(struct graph* g, int64_t txn, const uint8_t root[32]) {
@@ -296,6 +296,13 @@ static enum share_result pin(
     }
     if (f >= 0)
         result = share_walk(g, root, inv, name);
+    if (result == SHARE_OK && !received && flag == SHARE_ON_DEMAND && !f
+        && share_pending_root(g, root))
+        result = SHARE_MISSING; /* Finish the peer's inventory comparison at END. */
+    if (result == SHARE_OK && flag == SHARE_ON_DEMAND && g->ck->defs[g->ck->root].supervisor) {
+        out_put(g->err, "source: a system root requires boot by hash\n");
+        result = SHARE_ERROR;
+    }
     if (received && result == SHARE_OK
         && (!matches_pending(g, inv) || received->count != inv->assets.count
             || memcmp(
@@ -306,8 +313,8 @@ static enum share_result pin(
     if (result == SHARE_OK && inv->assets.count) {
         if (g->hold_assets && !g->hold_assets(&inv->assets))
             result = SHARE_ERROR;
-        else if (received || flag == SHARE_PUBLISHED) {
-            if (!g->transfer_assets || !g->transfer_assets(&inv->assets, flag == SHARE_PUBLISHED))
+        else if (received || flag != SHARE_INSTALLED || (f & SHARE_ON_DEMAND)) {
+            if (!g->transfer_assets || !g->transfer_assets(&inv->assets, flag))
                 result = SHARE_ERROR;
         } else {
             result = g->verify_local_assets
@@ -335,7 +342,12 @@ enum share_result share_pin(
 
 int share_install_received(struct share_peer* p) {
     struct share_assets advertised = p->receive.assets;
-    return pin(p->g, p->root, SHARE_INSTALLED, &p->receive, &advertised) == SHARE_OK;
+    return pin(p->g,
+               p->root,
+               p->on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED,
+               &p->receive,
+               &advertised)
+        == SHARE_OK;
 }
 
 int share_drop(struct share_peer* p, const uint8_t root[32]) {

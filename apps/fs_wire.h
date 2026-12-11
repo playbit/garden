@@ -57,10 +57,21 @@ enum {
     FSHARE_WRITE = 40,
     FSHARE_HOLDS = 41,
     FSHARE_RANGE = 42,
-    FSHARE_EXPORT_RANGE = 43
+    FSHARE_EXPORT_RANGE = 43,
+    FSHARE_INSTALL_RANGE = 44
 };
+/* INSTALL_RANGE mode: require all verified objects to be available locally. */
+#define FS_CACHED_ONLY 1
 /* std.fs.WINDOW: the most bytes one MAP of a range copies. */
 #define FS_WINDOW (UINT32_C(2) << 20)
 /* std.fs.Status */
-enum { FS_OK = 0, FS_MISSING = 1, FS_CONFLICT = 3, FS_FULL = 4, FS_BUSY = 11 };
+enum {
+    FS_OK = 0,
+    FS_MISSING = 1,
+    FS_INVALID = 2,
+    FS_CONFLICT = 3,
+    FS_FULL = 4,
+    FS_UNAVAILABLE = 10,
+    FS_BUSY = 11
+};
 #endif

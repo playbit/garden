@@ -2104,7 +2104,7 @@ Root 1, a plain map:
 | `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
-| `p` and a 32-byte program root | one flags byte, bit 0 installed and bit 1 published |
+| `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published, bit 2 retained for on-demand run |
 | `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
@@ -2112,8 +2112,8 @@ before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
 program check permits the pin transaction to clear that root's pending
-entry and install its pin after the filesystem verifies each required blob. At most 16 distinct roots are pinned. Removing
-a root drops both flags and its pending inventory. Collection walks
+entry. An on-demand pin requires verified v2 descriptors and complete v1 blobs. An installed pin also requires every v2 chunk. At most 16 distinct roots are pinned. Removing
+a root drops all its flags and its pending inventory. Collection walks
 all pins, protects every hash of the pending inventory, and deletes other
 cached objects in one local transaction. Its temporary `M` + hash marks
 exist only inside that transaction. [Source pack v2](source-pack.md)
