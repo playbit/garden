@@ -1539,9 +1539,12 @@ send still receives its completion after the capability moves.
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, a disallowed handle transfer (including the channel’s own
-  handle), an empty payload to a port, or a device’s end that has no room
+  handle), an empty payload to a port, a device’s end that has no room
   (a port’s, the clipboard’s, the network’s), where the supervisor tells
-  of none. `try send` ends the sender with the reason. A sender that must
+  of none, or 128 sends of the cell pending or waiting in the supervisor.
+  A program reaches the last only by canceling senders: a pending send
+  and a wait for room outlive their canceled sender until the queue moves
+  or closes. `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send
   as a `select` case beside a `default`: it goes only if it completes at
   once.

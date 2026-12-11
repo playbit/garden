@@ -187,7 +187,11 @@ sequenceDiagram
   any other, and that `WAIT` does not park ("A send and the `WAIT`"
   below). The wait is the handle's: it goes with the handle when that
   leaves the table, by a drop, a move, a loan or the cell's end, and no
-  event comes. A wait is one of the cell's pending sends until its event
+  event comes for it. An event already owed when the handle leaves, one
+  that waits for a place on the CQ, still comes and names no handle (0),
+  as a TAKEN does ("Who is told" below). No op takes a wait back: it
+  stays until the queue moves or closes, whatever became of the sender.
+  A wait is one of the cell's pending sends until its event
   is on the CQ, so a cell at `SYS_SENDS_PENDING_MAX` gets `SYS_E_FULL`
   and is told nothing, and the event comes among the cell's TAKEN and
   CLOSED in the order they arose. With `SYS_MSG_NOW` the flag is `SYS_E_INVALID`: no
@@ -270,8 +274,11 @@ sequenceDiagram
   events they will produce until those are on its CQ, and each handle
   that waits for room as one until its ROOM is; a send that would
   be pending beyond it is `SYS_E_FULL`. 128: the language's coroutine
-  table has 128 slots and a coroutine parks on at most one send, so no
-  program of the language can reach it.
+  table has 128 slots and a coroutine parks on at most one send, so a
+  program of the language reaches it only by canceling senders. A
+  pending send, and a handle's wait for room, outlive a coroutine
+  canceled while it was parked on them, until the queue moves or
+  closes; at the limit the language's `send` reads `false`.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
