@@ -765,7 +765,7 @@ fn declaration line str -> bool = {
 
 -- Indented examples under a Markdown list item belong to the conversation.
 fn listitem line str -> bool = {
-  if line.len < 2 then return false
+  if line.len == 0 then return false
   var e = 1
   if line[0] != 45 && line[0] != 43 && line[0] != 42 then {
     e = 0
@@ -773,7 +773,7 @@ fn listitem line str -> bool = {
     if e == 0 || e == line.len || line[e] != 46 && line[e] != 41 then return false
     e = e + 1
   }
-  e < line.len && (line[e] == 32 || line[e] == 9)
+  e == line.len || line[e] == 32 || line[e] == 9
 }
 
 fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
