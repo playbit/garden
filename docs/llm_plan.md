@@ -62,7 +62,7 @@ the loading state until then. Discarding an active thread sends CANCEL.
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.
 
-Home asks for short fenced blocks. A new declaration or closing fence
+Home asks for short fenced blocks starting at the left margin. A new declaration or closing fence
 delimits the preceding definition, even when a token splits the fence.
 Home submits the completed block together so its local names resolve the same
 way at every delivery speed. It holds a suffix containing a free heading until

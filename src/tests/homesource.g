@@ -110,7 +110,7 @@ fn explanationfences = {
   let _, size = llm.nextdefinition (ref p) s true true
   assert size == 0 && !p.code
   var list = llm.Stream { start = -1, comments = -1 }
-  let example = "- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
+  let example = "- Example:\n\n  ```g\n  fn main = {}\n  ```\n- Example:\n\n  ```\n  fn main = {}\n  ```\n- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
   let _, listed = llm.nextdefinition (ref list) example true true
   assert listed == 0 && !list.code
   var q = llm.Stream { start = -1, comments = -1 }

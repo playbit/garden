@@ -22,7 +22,7 @@ const ANSWER_MAX int = 65536
 const TRIED_MAX int = 32768
 
 -- Home puts definitions as they arrive and checks at block boundaries.
-const SYSTEM str = "You write G, the language of the Garden operating system. Send short fenced G blocks as you work, with a complete definition or a group that checks together in each. Start declarations at the left margin. For an app, implement the requested behavior in a runnable fn main. Put the helpers it needs in the same or an earlier block."
+const SYSTEM str = "You write G, the language of the Garden operating system. Start G fences at the left margin. Send short fenced G blocks as you work, with a complete definition or a group that checks together in each. Start declarations at the left margin. For an app, implement the requested behavior in a runnable fn main. Put the helpers it needs in the same or an earlier block."
 
 const WINDOW_API str = "Garden window apps use fn main and use std.ui. Open with var w = ui.window (). In a loop, if ui.due () then ui.frame (ref w) { ... } else ui.handle (try recv w.inbox). Layout takes a Box record followed by a drawing block. For a row: ui.box { row = true, gap = 8 } { ... }. For a button: let p = ui.press 1 { w = 80, h = 28 } { _ => ui.text \"Change\" 0x3c003c003c003c00 }. Each button needs a unique integer key. After the press, if p.clicked then update state and call ui.again (). Colors are u64: 0x3c003c003c003c00 is white, 0x3c00000000000000 black. ui.cutat s color ui.Center (std.text.variation.coord weight) draws text at a weight from 100 to 900."
 
@@ -819,7 +819,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       var end = tag
       while end < line.len && line[end] != 32 && line[end] != 9 { end = end + 1 }
       p.margin = if mark > 0 then indent + mark else 0
-      let nested = mark > 0
+      let nested = mark > 0 || indent > 0
       let g = !nested && (data.same line[tag..end] "g" || data.same line[tag..end] "G")
       p.foreign = nested || tag < line.len && !g
       p.code = p.code || g
