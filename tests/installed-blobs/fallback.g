@@ -14,6 +14,22 @@ fn draw g ref std.wgpu.Gpu, target std.paint.sdr.Target, name arr 32 byte, id u3
   assert paint.sdr.capture g target dst
 }
 
+-- A failed optional binding must leave the next local record free to use
+-- the same extent-run slot and open its Spaces by their local IDs.
+fn localrecord = {
+  use sys.fs.blobs
+  let key = sha256 "local extents after missing stock fonts"
+  let last = blobs.HEADER + blobs.EXTENT
+  assert recordedit 0 blobs.HEADER "a" == 0
+  assert recordedit 0 last "z" == 0
+  assert recordadopt 0 (last + 1) == 0 && recordfinish key >= 0
+  let size, space = recordgrant key
+  assert size == -(last + 1)
+  let code, bytes = recordmap (try space) size
+  assert code == 0 && bytes.len == blobs.EXTENT + 1
+  assert bytes[0] == 97 && bytes[blobs.EXTENT] == 122
+}
+
 fn main = {
   use std.text std.wgpu std.paint
   var fonts = text.Fonts { }
@@ -24,6 +40,7 @@ fn main = {
   let b = text.fallback "🍃" weight (ref fonts)
   assert b.glyphs.len == 1 && b.glyphs[0].font == text.Inter && b.glyphs[0].id == 0
   assert !text.cjk.ready () && text.noto.FONT.len == 0
+  localrecord ()
   wgpu.run { g =>
     let adapter = try wgpu.requestadapter g
     let d = try wgpu.adapter.requestdevice g adapter
