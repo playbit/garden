@@ -680,7 +680,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     grabbing = false
   }
   if pressin.owner == owner && composition.owner == f.id then {
-    composition.bind f coord oldoff
+    composition.bind f coord oldoff viewheight
     edit.press composition.bytes (fieldpointx owner multi pressin.x) (int pressin.y) pressin.clicks
     f.anchor = composition.source edit.ed.anchor
     f.caret = composition.source edit.ed.head
@@ -767,8 +767,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   if !shown && composition.owner == f.id then composition.cancel ()
   let marked = shown && composition.owner == f.id
   if marked then {
-    composition.bind f coord oldoff
-    if multi then edit.ed.scrolly = edit.viewport composition.bytes oldoff viewheight
+    composition.bind f coord oldoff viewheight
     edit.reveal composition.bytes
     fieldrows composition.bytes me owner f coord bb color hint hintcolor multi shown oldoff viewheight
     edit.unbind (ref composition.preview)

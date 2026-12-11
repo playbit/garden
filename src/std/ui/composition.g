@@ -117,16 +117,15 @@ fn apply f ref Field, t view byte, m scene.Composition = {
 
 -- Work on the displayed byte offsets with the ordinary wrapper, hit tester
 -- and caret. Its row table is keyed by the version of the marked replacement.
-fn bind f ref Field, coord int, off int = {
+fn bind f ref Field, coord int, off int, high int = {
   let room = edit.ed.room / 64
   let padx = edit.ed.padx
   let pady = edit.ed.pady
-  let scrolly = edit.ed.scrolly
   edit.unbind f
   edit.bindroom (ref preview) bytes coord off room bytes.len
   edit.ed.padx = padx
   edit.ed.pady = pady
-  edit.ed.scrolly = scrolly
+  if f.flags & FIELD_MULTI != 0 then edit.ed.scrolly = edit.viewport bytes off high
 }
 
 fn begin = {

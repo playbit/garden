@@ -1191,7 +1191,7 @@ fn compose action std.scene.MarkAction, text str, start u32, end u32, before u32
 }
 
 fn compositions = {
-  use std.ui.composition std.ui std.scene
+  use std.ui std.ui.composition std.scene
   fresh ()
   assert ui.set (ref a) atext "a👩‍🚀"
   grabs = 1
@@ -1227,7 +1227,7 @@ fn compositions = {
   let _, shownhead = boxes clip 1 16
   let startx = int shownhead.x - xof "aXXbcd" 3
   assert startx > 4
-  click (boxof 11).id (startx + xof "aXXbcd" 5) (8000 * MS)
+  click (boxof 11).id (startx + xof "aXXbcd" 5) (3000 * MS)
   settle ()
   assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3 && composition.owner == 0
   centered = false
@@ -1270,6 +1270,20 @@ fn compositions = {
   assert bars == 2 && composition.source 6 == 4
   compose scene.CancelMark "" 0 0 0
   assert same ntext n.len "one\nTAIL" && composition.owner == 0
+  assert ui.set (ref n) ntext "abc"
+  n.caret = 0
+  n.anchor = 0
+  frame ()
+  compose scene.Mark "\n\n\n\n\n\n\n\n\n\n" 10 10 0
+  let lastrow = composition.caret ()
+  let fieldbox = boxof 14
+  assert (scrollof (clipof fieldbox).id).scrolly < 0
+  var press = scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = fieldbox.id, button = scene.BUTTON_LEFT, x = lastrow.x + f32 (xof "abc" 3) + 1, y = lastrow.y + 4, time = 4000 * MS }
+  ui.handle (encode press)
+  press.what = scene.PointerUp
+  ui.handle (encode press)
+  settle ()
+  assert same ntext n.len "abc" && n.caret == 3 && n.anchor == 3 && composition.owner == 0
   grabs = 3
   frame ()
   assert (composition.caret ()).field == scene.SecretInput
