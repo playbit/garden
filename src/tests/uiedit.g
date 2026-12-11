@@ -1158,6 +1158,8 @@ fn positions = {
   edit.drag bytes 0 (31 * edit.LINE)
   assert edit.ed.head == dragbyte
   edit.release ()
+  let second = 193 * edit.LINE + 7
+  assert edit.viewport bytes second 96 == second
   edit.unbind (ref f)
   edit.bind (ref f) bytes coord
   edit.wraps bytes
@@ -1172,6 +1174,19 @@ fn positions = {
   edit.bind (ref f) bytes coord
   let nearend = 94 * edit.LINE + 7
   assert edit.viewport bytes nearend 80 == nearend && edit.ed.rows == 100
+  edit.unbind (ref f)
+  assert edit.roomed f.id 400
+  f.len = 4159
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  edit.wraps bytes
+  edit.laid[edit.ed.slot].pending = 0
+  edit.unbind (ref f)
+  f.version = f.version + 1
+  let tail = 98 * edit.LINE + 7
+  edit.bindat (ref f) bytes coord tail
+  let restored = edit.viewport bytes tail 80
+  assert edit.rows[restored / edit.LINE].start == 49 * 80 && restored % edit.LINE == 7
   edit.unbind (ref f)
   print "uiedit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset\n"
 }

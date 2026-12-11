@@ -65,6 +65,10 @@ const META u32 = scene.MOD_META
 -- A row: bytes start..end of its field's text.
 type Row = rec start u32, end u32, pending bool
 
+-- A measured row starts at pos. An estimated row is within rows past
+-- the beginning of its paragraph, since its exact first byte is unknown.
+type RowPlace = rec pos int, within int
+
 -- The field worked on: whose it is (std.ui.Field's id), what it is,
 -- which version of the program's text it has (std.ui.Field's), its
 -- text's length and the most it may be, the selection, the x the moves
@@ -89,7 +93,8 @@ type Editing = rec
   room int,
   rows int,
   slot int,
-  restore int,
+  restore bool,
+  top RowPlace,
   padx int,
   pady int,
   scrolly int,
@@ -449,6 +454,23 @@ fn startrows t view byte = {
   }
 }
 
+fn placeof r int -> RowPlace = {
+  let row = rows[r]
+  var first = r
+  if row.pending then {
+    while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+  }
+  RowPlace { int row.start, r - first }
+}
+
+-- Recover a saved row when its paragraph or the whole table is exact.
+fn placed t view byte, p RowPlace -> int = {
+  let pos = least ed.len p.pos
+  let first = rowof pos false
+  if p.within == 0 then return first
+  least (rowof (paraend t pos) true) (first + p.within)
+}
+
 -- Replace the estimates for one paragraph with its exact rows. Return
 -- the change in the number of rows above the viewport's anchor.
 -- The last legal row takes the entire suffix. Only a layout from
@@ -467,10 +489,10 @@ fn measure t view byte, r int, anchor int -> int = {
   let change = count - (last - first)
   let cache = ref laid[ed.slot]
   if count < 0 || ed.rows + change >= ROWS then {
-    let pos = int rows[anchor].start
+    let place = placeof anchor
     cache.pending = 0
     wraps t
-    return rowof pos false - anchor
+    return placed t place - anchor
   }
   if change > 0 then {
     var j = ed.rows
@@ -510,10 +532,10 @@ fn estimates t view byte, anchor int -> int = {
       count = most 1 ((int (row.end - row.start) * cache.measuredrows + cache.measuredbytes - 1) / cache.measuredbytes)
     }
     if out + count >= ROWS then {
-      let pos = int rows[anchor].start
+      let place = placeof anchor
       cache.pending = 0
       wraps t
-      return rowof pos false
+      return placed t place
     }
     if i <= anchor && anchor < end then top = out + least (count - 1) (anchor - i)
     for j in 0..count { fresh[out + j] = row }
@@ -530,24 +552,25 @@ fn estimates t view byte, anchor int -> int = {
 -- is the unit, even when it alone exceeds the budget.
 -- If the requested end could fall in the capped suffix, find its
 -- exact first byte before drawing. One byte can occupy at most a row.
+-- Only the measured tail tells whether a saved source row is
+-- too near the bottom to start the viewport.
 fn viewport t view byte, off int, high int -> int = {
   let cache = ref laid[ed.slot]
   var requested = off
   let restored = ed.restore
-  ed.restore = 0
-  if restored != 0 then {
-    let pos = least ed.len (restored - 1)
-    let r = rowof pos false
+  ed.restore = false
+  if restored then {
+    let r = rowof (least ed.len ed.top.pos) false
     if rows[r].pending then { let _ = measure t r r }
-    requested = rowof pos false * LINE + off % LINE
+    requested = placed t ed.top * LINE + off % LINE
   }
   let bottom = most 0 (ed.rows * LINE - high)
-  let offset = least requested bottom
-  if cache.pending == 0 then return offset
-  let initial = least (ed.rows - 1) (offset / LINE)
-  var top = initial
+  if cache.pending == 0 then return least requested bottom
+  let offset = if restored then requested else least requested bottom
+  var fraction = offset % LINE
+  var top = least (ed.rows - 1) (offset / LINE)
   let visible = (high + LINE - 1) / LINE + 1
-  if off > 0 && initial + visible >= ed.rows then {
+  if off > 0 && top + visible >= ed.rows then {
     var upper = 0
     var i = 0
     while i < ed.rows {
@@ -557,20 +580,26 @@ fn viewport t view byte, off int, high int -> int = {
       if row.pending then { while i < ed.rows && rows[i].start == row.start { i = i + 1 } }
     }
     if upper >= ROWS then {
-      let pos = if restored > 0 then least ed.len (restored - 1) else int rows[initial].start
+      let place = if restored then ed.top else placeof top
       cache.pending = 0
       wraps t
       let end = most 0 (ed.rows * LINE - high)
-      if restored == 0 && requested >= bottom then return end
-      return least end (rowof pos false * LINE + requested % LINE)
+      if !restored && requested >= bottom then return end
+      return least end (placed t place * LINE + fraction)
     }
   }
-  var i = most 0 (top - OVERSCAN)
-  while i < least ed.rows (top + visible + OVERSCAN) {
-    if rows[i].pending then {
-      top = top + measure t i top
-      i = most 0 (top - OVERSCAN)
-    } else i = i + 1
+  loop {
+    var i = most 0 (top - OVERSCAN)
+    while i < least ed.rows (top + visible + OVERSCAN) {
+      if rows[i].pending then {
+        top = top + measure t i top
+        i = most 0 (top - OVERSCAN)
+      } else i = i + 1
+    }
+    let end = most 0 (ed.rows * LINE - high)
+    if top * LINE + fraction <= end then break
+    top = end / LINE
+    fraction = end % LINE
   }
   if cache.started != frameid then {
     var left = top - OVERSCAN - 1
@@ -595,21 +624,19 @@ fn viewport t view byte, off int, high int -> int = {
   }
   top = estimates t top
   if cache.pending > 0 then morelayout = true
-  most 0 (offset + (top - initial) * LINE)
+  top * LINE + fraction
 }
 
 -- Measure the paragraph containing an input target and keep the same
 -- source row at the top. Return the actual row corresponding to the
 -- requested row within the estimated paragraph.
 fn resolve t view byte, r int -> int = {
-  let row = rows[r]
-  if !row.pending then return r
-  var first = r
-  while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+  if !rows[r].pending then return r
+  let place = placeof r
   let anchor = least (ed.rows - 1) (most 0 (ed.scrolly / LINE))
   let delta = measure t r anchor
   ed.scrolly = most 0 (ed.scrolly + delta * LINE)
-  least (rowof (int row.end) true) (rowof (int row.start) false + r - first)
+  placed t place
 }
 
 fn headready t view byte = { let _ = resolve t (headrow ()) }
@@ -1411,8 +1438,9 @@ fn rowsel t view byte, r int -> int, int, bool = {
 -- edges. The rows of a field of many lines are the ones kept for it
 -- while the version and the length of its text, the room the last
 -- layout gave it and the weight are what they were laid out for, and
--- are laid out anew otherwise, in the place of the field described
--- longest ago when it had none. Nothing here reads the text to see
+-- are laid out anew otherwise. A new field takes a free table or the
+-- least recently used table outside this description. When all four
+-- are in use it wraps in scratch. Nothing here reads the text to see
 -- whether it changed: a program that writes it says so by the version.
 fn bind f ref Field, t view byte, coord int = bindat f t coord 0
 
@@ -1448,7 +1476,8 @@ fn bindat f ref Field, t view byte, coord int, off int = {
     if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != want || laid[s].coord != coord then {
       let offset = off + (if laid[s].shiftframe == frameid then laid[s].shift else 0)
       if offset > 0 && laid[s].rows > 0 && laid[s].room > 0 then {
-        ed.restore = int rows[least (laid[s].rows - 1) (offset / LINE)].start + 1
+        ed.restore = true
+        ed.top = placeof (least (laid[s].rows - 1) (offset / LINE))
       }
       startrows t
       laid[s].version = ed.version
