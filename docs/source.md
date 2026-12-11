@@ -687,7 +687,7 @@ to the port.
 | operation | what it does |
 |---|---|
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
-| `sessions` | the sessions: each one's name, ref and base |
+| `sessions` | the sessions: each one's name, ref and base, followed by the other parent of a pending merge |
 | `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
 | `list namespace` | its entries in their order: names, kinds, stored source hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |

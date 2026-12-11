@@ -506,9 +506,10 @@ fn say t int, who data.MessageAuthor, author str, text str, tail str = {
 -- Thread t's ref branched from the branch it was started from, unless it
 -- exists, and its session opened on it, as garden agent does for an
 -- outside agent (host/macos/cli/agent.swift, prepare). An open of a session
--- that is open already is refused. Compare it with its ref before writing:
+-- that is open already is refused. Compare it with its base commit before writing:
 -- an existing draft belongs to the person. Leave its commit or abort to them.
 -- Return 1 for a draft, 0 for a clean session, -1 on error.
+-- A session opened before its ref existed belongs to its owner too.
 fn prepare s int, t int, r str, session str, me ref Me -> int = {
   use std.gateway
   var base = data.threads[t].origin
@@ -521,25 +522,34 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   if op s gateway.SourceSessions "" "" "" "" "" me != 0 then return -1
   let all = slots[s].out[0..slots[s].out.len]
   var i = 0
-  var owned = false
+  var parent = buffer 64 byte
   while i < all.len {
     let end = real.lineend all i
     let line = all[i..end]
     let name = real.wordend line 0
     if name < line.len && data.same line[0..name] session then {
-      owned = data.same line[name + 1..real.wordend line (name + 1)] r
+      let refend = real.wordend line (name + 1)
+      if refend >= line.len || !data.same line[name + 1..refend] r then break
+      let endbase = real.wordend line (refend + 1)
+      if endbase < line.len then {
+        slots[s].err = buffer 1024 byte
+        lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
+        return -1
+      }
+      parent = look.words line[refend + 1..endbase]
       break
     }
     i = end + 1
   }
-  if !owned then {
+  if parent.len != 64 then {
     slots[s].err = buffer 1024 byte
     lines (ref slots[s].err) "The source session does not belong to this thread." 1
     return -1
   }
+  if data.same parent "0000000000000000000000000000000000000000000000000000000000000000" then return 1
   if op s gateway.SourceHash "" session "" "" "" me != 0 then return -1
   let root = copy slots[s].out[0..slots[s].out.len]
-  if op s gateway.SourceHash "" r "" "" "" me != 0 then return -1
+  if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
   if data.same root slots[s].out then 0 else 1
 }
 
@@ -561,7 +571,7 @@ fn put s int, session str, namespace str, first int, n int, me ref Me -> int = {
 }
 
 fn fill s int, kind std.gateway.SourceOp, session str, where str, name str, other str, text str -> bool = {
-  if session.len >= 64 || where.len >= 64 || name.len >= 128 || other.len >= 128 || text.len > 256 then return false
+  if session.len >= 64 || where.len > 64 || name.len >= 128 || other.len >= 128 || text.len > 256 then return false
   let q = ref slots[s]
   q.op = Some kind
   q.putlen = 0
