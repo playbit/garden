@@ -220,10 +220,11 @@ fn elementpackets i int -> int = {
   let r = ref latin.lines[e.off].run
   if e.cut && latin.across r.advance > e.w then return packets r 0 r.glyphs.len + 1
   if e.cut || !e.wrap then return packets r 0 r.glyphs.len
+  let marks = latin.breakmap r.source
   var nodes = 0
   var row = 0
   while row < r.glyphs.len {
-    let end, next = latin.wrap r row e.w
+    let end, next = latin.wrap r marks row e.w
     nodes = nodes + packets r row end
     row = next
   }
@@ -271,19 +272,20 @@ fn draftcost room int -> Cost = {
   var rows = 0
   var nodes = 0
   var start = 0
-  for i in 0..s.len + 1 {
-    if i == s.len || s[i] == 10 then {
-      var run = latin.shaperun s[start..i] coord
-      if run.glyphs.len == 0 then rows = rows + 1
-      var row = 0
-      while row < run.glyphs.len {
-        let end, next = latin.wrap (ref run) row room
-        nodes = nodes + packets (ref run) row end
-        rows = rows + 1
-        row = next
-      }
-      start = i + 1
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    var run = latin.shaperun s[start..end] coord
+    let marks = latin.breakmap run.source
+    if run.glyphs.len == 0 then rows = rows + 1
+    var row = 0
+    while row < run.glyphs.len {
+      let stop, after = latin.wrap (ref run) marks row room
+      nodes = nodes + packets (ref run) row stop
+      rows = rows + 1
+      row = after
     }
+    if end == s.len then break
+    start = next
   }
   counted = Cost { 2 * rows + 2, nodes + rows }
   counted
@@ -296,20 +298,21 @@ fn textcost text str, width int, coord int -> Cost = {
   var elements = 0
   var nodes = 0
   var start = 0
-  for i in 0..text.len + 1 {
-    if i == text.len || text[i] == 10 then {
-      elements = elements + 1
-      if i > start then {
-        var run = std.ui.latin.shaperun text[start..i] coord
-        var row = 0
-        while row < run.glyphs.len {
-          let end, next = std.ui.latin.wrap (ref run) row width
-          nodes = nodes + packets (ref run) row end
-          row = next
-        }
+  loop {
+    let end, next = std.text.linebreak.paragraph text start
+    elements = elements + 1
+    if end > start then {
+      var run = std.ui.latin.shaperun text[start..end] coord
+      let marks = std.ui.latin.breakmap run.source
+      var row = 0
+      while row < run.glyphs.len {
+        let stop, after = std.ui.latin.wrap (ref run) marks row width
+        nodes = nodes + packets (ref run) row stop
+        row = after
       }
-      start = i + 1
     }
+    if end == text.len then break
+    start = next
   }
   Cost { elements, nodes }
 }

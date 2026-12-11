@@ -13,8 +13,8 @@ docs of what it changed. The last one removes the file (AGENTS.md 3.12).
 
 Ten steps take the text decisions of 2026-12-08 from decided to built.
 Nine need no choice, and one is built only if a measurement asks for it.
-T1 measured the kit on `main` at `2f391cba` on 2026-12-10, the
-commit this plan was last checked against. [Its three tables](measurements/ui-text.md)
+T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
+This plan was last checked against `cd8ce84f` on 2026-12-11. [Its three tables](measurements/ui-text.md)
 give T2 its baseline and call for both halves of T4.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
@@ -118,7 +118,7 @@ unless marked as a guess.
 | --- | --- | --- | --- | --- |
 | [T1, measured](measurements/ui-text.md) | Measure the kit's text: the shaper by stage, lines shaped again, wrap walks | Nothing. The rows of `ui-fields.md` are its baseline | Timers in `tests.uiedit` and `tests.uifields`, or a benchmark beside them, and one measurement entry | None |
 | [T2, built](measurements/ui-text-slices.md) | Large multiline fields lay out the visible paragraphs first | Whole-field layout on set, resize or change of weight | See [the kit](home.md#5-the-kit-stdui) | None |
-| T3 | Row breaks by Unicode's line breaking algorithm | The last-space rule in `std.ui.latin.wrap` and `std.ui.edit.wrap` | About 300 lines of G and a wider property table | None |
+| [T3, built](../tools/ui-assets/README.md#unicode-text-properties) | Unicode 16.0.0 line breaking for shown text and fields | The two last-space wraps | See [the kit](home.md#5-the-kit-stdui) and [the conformance test](../tests/text_line_break.py) | None |
 | T4 | Keep more shaped work, only what T1 shows to cost | `std.ui.latin.lineof`'s lookup by key, and shown text's two wrap walks | About 100 and 40 lines of G | None |
 | T5 | Text on device pixels | "A node may sit between pixels", for baselines, bounds and line starts | Tens of lines in the store's draw and `std.paint.glyphs.run` | `cell/scene.h`: wording, and one word of a glyph run that names its row's first run |
 | T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
@@ -126,38 +126,6 @@ unless marked as a guess.
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T3. Row breaks by Unicode's line breaking algorithm
-
-A row breaks where UAX #14 allows, and the last such place that fits is
-taken.
-
-- **Replaces.** The rule both wraps share: break at the row's last
-  space, else where a shaping cluster and a grapheme both end. It is one
-  function written twice, in `std.ui.latin` and `std.ui.edit`.
-- **Adds.** A line break class for each code point, beside the grapheme
-  class in `std.text.unicode` and from the same generator,
-  `tools/ui-assets/text-properties.py`. The annex's rules as one pass
-  over a paragraph in `std.text`, marking each byte a row may break
-  before. Both wraps keep the last marked byte that fits.
-- **Brings.** Breaks after hyphens and dashes and after the slashes of
-  an address. None inside a number with its signs, before closing
-  punctuation, inside an emoji sequence or at a no-break space.
-- **Done when.** A host script holds Garden's breaks to the annex's test
-  file at the version chosen, as `tests/text_shape.py` holds its glyphs
-  to HarfBuzz, and every line that fails is named with the rule left
-  out. The gallery has a page of wrapped text whose frame is hashed,
-  with screenshots before and after.
-- **Left out.** Soft hyphens are not break places yet: one that is taken
-  needs a hyphen drawn that the text does not have. Thai, Lao, Khmer and
-  Burmese break at grapheme edges. Hyphenation by language and CSS's
-  strictness levels are not built. A double click's word edges stay the
-  engine's own (`wordy`).
-- **Unsure.** The rules read more than the class: East Asian width and
-  the kind of a quotation mark, from memory of the annex and not checked
-  against it. Read the annex at the version chosen. Unicode's licence is
-  in `tools/ui-assets/` for the property table: check that it covers the
-  annex's test file before the file goes in the tree.
 
 ### T4. Keep more shaped work, only what T1 shows to cost
 
@@ -423,21 +391,13 @@ list that has it.
   first read and gives every cell that maps it the same pages. Loading
   by the page and giving a mapping back before the cell ends are its
   named debts (`docs/file_system.md`, "Mapping a whole body").
-- **Not by a blob constant.** Since
-  [playbit/garden#122](https://github.com/playbit/garden/pull/122) a
-  blob constant that the image lacks is mapped from the store's blocks
-  too, with no copy, and since
-  [playbit/garden#138](https://github.com/playbit/garden/pull/138) a
-  cell maps it where it first uses the constant, so a program that
-  never reads the face would map nothing. But init still asks `sys.fs`
-  for each such constant at every start of a program that reaches it,
-  a round trip a constant on one of the filesystem's eight session
-  leases, and does not start a program when the instance lacks one of
-  its blobs (`start_binary` in `apps/init.c`). A constant in `std.text`
-  would keep every program of the kit from starting on an instance that
-  has not fetched the face. So the face is mapped at first need by the
-  program's own call, as choice 13 has it, and the emoji face the same
-  way.
+- **Blob constants at startup.** Init looks up each declared asset outside
+  the image catalog when the program starts. It can return a complete local
+  grant or attach a pager for a trusted v2 public range ID. The latter
+  checks the descriptor at startup and fetches verified 2 MiB chunks on
+  first touch. Each nonempty pager takes one of the filesystem’s eight
+  session leases. T10 revisits choices 13 and 14 with Rasmus before choosing
+  how to supply the face. [First touch of a public range](file_system.md#first-touch-of-a-public-range)
 - **What the map asks of a caller.** By this file's layout, a line of
   Japanese touches 8 of the face's 18 blocks, which is 16 MiB of pool
   that is shared, charged to no cell and given back under pressure.
@@ -483,11 +443,11 @@ list that has it.
   `sys.fs` also reads a public blob by range (`SHARE_RANGE`): at most
   2 MiB a call, by a range ID its publisher made with
   `SHARE_EXPORT_RANGE`, each chunk fetched and checked as it is asked
-  for, the blob never whole on the instance. A map takes a whole blob
-  (`SHARE_GRANT`), so the choices stand as decided: the face is fetched
-  whole and mapped. A range read answers with a copy in a Memory object,
-  not with the store's blocks, so it would serve only a design that
-  copies what it reads of the face.
+  for. Since [#171](https://github.com/playbit/garden/pull/171), a program
+  can also map a declared range ID through its asset table. This path
+  returns read-only pages on first touch and needs no filesystem channel
+  in the program. The existing whole-body fetch and map remain the choices
+  to confirm with Rasmus at T10.
 - **The emoji face moves to blob storage** and is mapped the same way
   (choice 15). Today only Home declares it and sends it to the
   compositor, and `tests.emoji` and `tests.homepanel` open Home's

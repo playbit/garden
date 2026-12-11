@@ -22,19 +22,24 @@ fn grapheme cp u32, flags u32 -> u32 = {
 }
 
 -- Each sorted range stores its first scalar in four base-64 digits and
--- its properties in three. The printable digits start at ASCII 48.
+-- its properties in five. The printable digits start at ASCII 48.
 fn properties cp u32 -> u32 = {
-  if cp < 127 then return if cp < 32 then CONTROL << 10 else 0
+  if cp < 128 then {
+    let control = if cp < 32 || cp == 127 then CONTROL << 10 else u32 0
+    return control | u32 data.ASCII_CLASSES[int cp] - 48 << 18
+  }
   let d = data.ranges cp
   var lo = 0
-  var hi = d.len / 7
+  var hi = d.len / 9
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    let p = mid * 7
+    let p = mid * 9
     var start = u32 0
     for j in p..p + 4 { start = start * 64 + u32 d[j] - 48 }
     if cp < start then hi = mid else lo = mid
   }
-  let p = lo * 7 + 4
-  u32 d[p] - 48 << 12 | u32 d[p + 1] - 48 << 6 | u32 d[p + 2] - 48
+  let p = lo * 9 + 4
+  var flags = u32 0
+  for j in p..p + 5 { flags = flags * 64 + u32 d[j] - 48 }
+  flags
 }

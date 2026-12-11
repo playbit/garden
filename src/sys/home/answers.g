@@ -131,7 +131,9 @@ fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
 -- its summary and a message's author are each shown in a line, here and
 -- by garden thread list, so none may hold a newline.
 fn oneline s str -> bool = {
-  for c in s { if c < 32 || c == 127 then return false }
+  for i in 0..s.len {
+    if s[i] < 32 || s[i] == 127 || std.text.linebreak.separator s i > 0 then return false
+  }
   true
 }
 
