@@ -112,7 +112,7 @@ fn request kind u32, b str -> Request = {
   q
 }
 
-fn serve state ref State, out ref Output, kind u32, b str -> bool = {
+fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
   let size = b.len
   let ok = if kind == u32 gateway.MsgStart then size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
@@ -144,7 +144,7 @@ fn serve state ref State, out ref Output, kind u32, b str -> bool = {
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
     emit out STARTED (encode Target { cell = u32 result, incarnation = r.incarnation })
     home.cells ()
-  } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows state out kind result
+  } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
   done out kind result
   true
 }

@@ -240,7 +240,10 @@ fn answer out ref Output, msg str -> bool = {
     if end then owed = owed - 1
     return true
   }
-  if !relaying () then return true
+  if !relaying () then {
+    print "gateway: the home sent an answer when no thread request waited for one, dropped\n"
+    return true
+  }
   if end then {
     if k == u32 gateway.MsgDone then done out relaykind (load int msg 16) else {
       var error = arr 16 byte
@@ -258,7 +261,7 @@ fn answer out ref Output, msg str -> bool = {
     return true
   }
   left = left - 1
-  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX) then emit out k msg[8..msg.len]
+  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
   true
 }
 

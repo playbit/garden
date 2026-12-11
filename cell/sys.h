@@ -1744,7 +1744,9 @@ struct sys_boot_message {
      * slot's handle has one type in the language and the notes of
      * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel sent to init go beside the payload with no tag. Init gives
-     * the GPU relay its duplex port in gpu_send. */
+     * the GPU relay its duplex port in gpu_send. From init to the gateway,
+     * INSTANCE uses display, AGENT, INIT and SOURCE use gpu_send for a
+     * single duplex Channel, and AP_SETUP uses send for its writer. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */

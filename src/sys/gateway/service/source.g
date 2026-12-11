@@ -47,7 +47,7 @@ fn closed state ref State, out ref Output = {
   done out (u32 std.gateway.MsgSource) CLOSED
 }
 
-fn serve state ref State, out ref Output, payload str = {
+fn serve state ref gateway.State, out ref Output, payload str = {
   use std.gateway
   if payload.len < HEADER || payload.len > TRANSFER_SIZE || int (load u32 payload 8) != payload.len - HEADER then {
     bad out (u32 gateway.MsgSource) (u32 payload.len) gateway.ErrorSize
@@ -58,39 +58,39 @@ fn serve state ref State, out ref Output, payload str = {
     done out (u32 gateway.MsgSource) INVALID
     return
   }
-  if let tx = state.sourceTx then {
-    let status = submit state true (clone tx) payload[0..HEADER] payload[HEADER..payload.len]
-    state.sourceTx = Some tx
+  if let tx = state.service.sourceTx then {
+    let status = submit (ref state.service) true (clone tx) payload[0..HEADER] payload[HEADER..payload.len]
+    state.service.sourceTx = Some tx
     if status == CLOSED then {
-      closed state out
+      closed (ref state.service) out
       return
     }
     if status < 0 then {
       done out (u32 gateway.MsgSource) status
       return
     }
-    if let rx = state.sourceRx then {
+    if let rx = state.service.sourceRx then {
       let reader = clone rx
-      state.sourceRx = Some rx
+      state.service.sourceRx = Some rx
       if replies state out reader op payload then return
     }
-    closed state out
+    closed (ref state.service) out
     return
   }
   done out (u32 gateway.MsgSource) INVALID
 }
 
-fn replies state ref State, out ref Output, rx rchan std.mailbox.Packet, op u32, payload str -> bool = {
+fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, op u32, payload str -> bool = {
   var good = true
-  for msg in rx {
-    var packet = msg
+  loop {
+    var packet = if let msg = waitreply state out (clone rx) true then msg else return false
     if packet.size == 4 then idle packet else {
       let r = try decode SourceReply packet.bytes[0..packet.size]
       if r.kind != PART && r.kind != DONE then panic "gateway: unexpected Source reply"
       if let mem = packet.gift then {
-        if let held = state.answers then state.answers = Some held else state.answers = mapped mem
+        if let held = state.service.answers then state.service.answers = Some held else state.service.answers = mapped mem
       }
-      if good && !relay state out (int r.bytes) then {
+      if good && !relay (ref state.service) out (int r.bytes) then {
         print "gateway: malformed Source records\n"
         good = false
       }
@@ -101,12 +101,11 @@ fn replies state ref State, out ref Output, rx rchan std.mailbox.Packet, op u32,
       }
       var taken = arr HEADER byte
       store taken 0 TAKEN
-      if let tx = state.sourceTx then {
+      if let tx = state.service.sourceTx then {
         let ok = sendraw tx taken None
-        state.sourceTx = Some tx
+        state.service.sourceTx = Some tx
         if !ok then return false
       } else return false
     }
   }
-  false
 }

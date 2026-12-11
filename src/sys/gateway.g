@@ -70,7 +70,7 @@ fn record state ref State, out ref Output, kind u32, payload str = {
   }
   if !out.home && home.port out kind payload then return
   if inspect.handle (ref state.inspect) out kind payload then return
-  if service.handle (ref state.service) out kind payload then return
+  if service.handle state out kind payload then return
   if kind == AP_SETUP || kind == AP_SELECT then {
     if payload.len > 4000 then bad out kind (u32 payload.len) gateway.ErrorSize else done out kind (provision.apply (ref state.ap) (kind == AP_SELECT) payload)
     return
@@ -116,9 +116,11 @@ fn feed state ref State, tx ref Output, chunk str = {
 type State = rec
   inspect inspect.State,
   service service.State,
+  boots rchan Boot,
   ap provision.State,
   homeTx opt wchan arr byte,
-  homeRx opt rchan arr byte,
+  homeRx opt rchan opt arr byte,
+  reader opt task int,
   writer opt task int,
   homeCell u32,
   sourceCell int,
@@ -137,6 +139,7 @@ fn closehome state ref State, port ref Output = {
   home.close port
   state.homeTx = None
   state.homeRx = None
+  state.reader = None
   state.writer = None
   state.generation = state.generation + 1
 }
@@ -145,7 +148,11 @@ fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
     if let tx = b.tx then state.homeTx = Some tx else panic "gateway: missing Home writer"
-    if let rx = b.rx then state.homeRx = Some rx else panic "gateway: missing Home reader"
+    if let rx = b.rx then {
+      let tx, incoming = channel opt arr byte
+      state.reader = Some (spawn coro readhome rx tx)
+      state.homeRx = Some incoming
+    } else panic "gateway: missing Home reader"
     state.homeCell = b.cell
     home.attach ()
   } else if b.kind == u32 BootExited then {
@@ -162,9 +169,8 @@ fn event state ref State, b ref Boot, port ref Output = {
 }
 
 fn servehome state ref State, port ref Output, msg str = {
-  if let tx = state.homeTx then {
-    var out = Output { channel = clone tx, home = true }
-    state.homeTx = Some tx
+  if home.active then {
+    var out = Output { channel = clone port.channel, home = true }
     if let bytes = home.request msg port out then record state out (load u32 bytes 0) bytes[8..bytes.len]
   }
 }
@@ -175,9 +181,17 @@ fn writehome tx wchan arr byte, bytes arr byte, generation int, ack wchan Sent -
   0
 }
 
-fn run state ref State, port ref Output, input rchan arr byte, boots rchan Boot = {
+-- A closed direction does not wake a select arm. Forward the last receive
+-- as None so a live Home can close its writer during a thread request.
+fn readhome rx rchan arr byte, tx wchan opt arr byte -> int = {
+  for bytes in rx { if !send tx (Some bytes) then return 0 }
+  let _ = send tx None
+  0
+}
+
+fn run state ref State, port ref Output, input rchan arr byte = {
   let ack, written = channel Sent 1
-  let _, quiet = channel arr byte
+  let _, quiet = channel opt arr byte
   let _, unused = channel std.mailbox.Packet
   loop {
     var next = clone quiet
@@ -213,7 +227,7 @@ fn run state ref State, port ref Output, input rchan arr byte, boots rchan Boot 
       state.service.sourceRx = Some rx
     }
     select {
-      recv boots msg => {
+      recv state.boots msg => {
         var b = msg
         event state b port
       }
@@ -224,7 +238,9 @@ fn run state ref State, port ref Output, input rchan arr byte, boots rchan Boot 
         }
       }
       recv source reply => service.idle reply
-      recv next msg => servehome state port msg
+      recv next msg => {
+        if let bytes = msg then servehome state port bytes else closehome state port
+      }
       recv input bytes => feed state port bytes
     }
   }
@@ -235,7 +251,7 @@ fn main = {
   let _, initial = endpoint Boot
   var boots = initial
   assert mailbox.padded boots 384
-  var state = State { sourceCell = -1 }
+  var state = State { sourceCell = -1, boots = clone boots }
   for msg in boots {
     var b = msg
     match b.kind {
@@ -266,7 +282,7 @@ fn main = {
         if let device = b.port then {
           let tx, rx = mailbox.open device
           var port = Output { channel = tx }
-          run state port rx (clone boots)
+          run state port rx
           return
         }
         panic "gateway: missing agent port"

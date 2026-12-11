@@ -90,14 +90,41 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
   FULL
 }
 
-fn ask state ref State, out ref Output, q Request, data str -> InitReply = {
-  if let tx = state.initTx then {
-    let status = submit state false (clone tx) (encode q) data
-    state.initTx = Some tx
+-- select ignores closed directions. Forward the result of one receive
+-- so both a malformed reply and a closed service end the pending request.
+fn receive rx rchan std.mailbox.Packet, result wchan std.mailbox.Packet = {
+  let reply = if let msg = recv rx then msg else std.mailbox.Packet { size = -1 }
+  let _ = send result reply
+}
+
+-- Init can report a cell exit while either service is still working.
+-- Drain these notices in the same coroutine that writes complete port
+-- records, including when the request being served came from Home.
+fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
+  let result, replies = channel std.mailbox.Packet
+  let _ = spawn coro receive rx result
+  var port = Output { channel = clone out.channel }
+  loop {
+    select {
+      recv state.boots msg => {
+        var b = msg
+        event state b port
+        if source && state.sourceCell < 0 then return None
+      }
+      recv replies reply => return if reply.size < 0 then None else Some reply
+    }
+  }
+}
+
+fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply = {
+  if let tx = state.service.initTx then {
+    let status = submit (ref state.service) false (clone tx) (encode q) data
+    state.service.initTx = Some tx
     if status < 0 then return InitReply { result = status }
-    if let rx = state.initRx then {
-      let reply = recv rx
-      state.initRx = Some rx
+    if let rx = state.service.initRx then {
+      let input = clone rx
+      state.service.initRx = Some rx
+      let reply = waitreply state out input false
       if let answer = reply then {
         var packet = answer
         if packet.size < 56 || packet.size > 568 then panic "gateway: invalid init reply"
@@ -106,7 +133,7 @@ fn ask state ref State, out ref Output, q Request, data str -> InitReply = {
         if packet.size != 56 then emit out (u32 std.gateway.MsgSourceErr) packet.bytes[56..packet.size]
         if let mem = packet.gift then {
           if q.kind == INIT_BINARIES || q.kind == INIT_STAGE || q.kind == INIT_ROOTS || q.kind == INIT_STAGE_SOURCE then {
-            if let held = state.listing then state.listing = Some held else state.listing = mapped mem
+            if let held = state.service.listing then state.service.listing = Some held else state.service.listing = mapped mem
           }
         }
         return r
@@ -124,7 +151,7 @@ fn idle reply std.mailbox.Packet = {
   home.share ()
 }
 
-fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
+fn handle state ref gateway.State, out ref Output, kind u32, payload str -> bool = {
   use std.gateway
   if kind == u32 gateway.MsgSource then {
     source.serve state out payload
