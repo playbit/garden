@@ -20,9 +20,9 @@ over a rail, a drag of the thumb by 200 units has the thumb where the
 pointer is and the list scrolled, and with the list wheeled back to its
 top and the pointer gone from it the bar has gone too, and a wheel
 sideways on the row under the list shows that row's bar along its
-lower edge; and Kept, after the window was described again
-twice, where each block must still say it was described once, and after
-one block's version changed, where that one says twice; and States,
+lower edge; and Memo, after two clicks on Rebuild window, where each
+block must still say it ran once, and after Change version, where that
+block says it ran twice; and States,
 where the pointer goes onto the button, onto the row and back, each
 showing its hover color as the scene's tree has it while the page's
 count of descriptions stands and its cell does not once leave for sv
@@ -247,8 +247,8 @@ def wheel(name, label, dy, nth=0):
     garden("input", "-n", name, f"move {int(at[nth][0]) + 4} {int(at[nth][1]) + 6}", *([f"wheel 0 {dy}"] if dy else []))
 
 
-# What each kept block and the window say of how often they were described, at the two frames of the Kept page.
-COUNTS = {"kept": ["1", "1", "1", "2"], "kept changed": ["2", "1", "1", "2"]}
+# The three block run counts and the rebuild button click count on the Memo page.
+COUNTS = {"memo reused": ["1", "1", "1", "2"], "memo changed": ["2", "1", "1", "2"]}
 
 
 BAR = re.compile(r"scrollbar at (-?[\d.]+),(-?[\d.]+) (\d+)x(\d+)")
@@ -291,7 +291,7 @@ PAGES = [
     ("click", "Remove the first", "chips"),
     ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("thumb", None, "list bar"), ("drag", 200, "list dragged"),
     ("wheel", 2400000, None), ("point", "List", None), ("wheel", 0, "list back"), ("sideways", -300, "list sideways"), ("point", "List", None),
-    ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
+    ("click", "Memo", None), ("click", "Rebuild window", None), ("click", "Rebuild window", "memo reused"), ("click", "Change version", "memo changed"),
     ("click", "States", None), ("point", "Press", "states button"), ("point", "A row", "states row"), ("point", "Press", "states back"), ("point", "Boxes", "states tab"),
     ("down", "A row", "states pressed"), ("up", "A row", None), ("click", "Press", "states clicked"),
     ("click", "Menus", "menus"), ("click", "Open a menu", "menu"), ("key", ESCAPE, "menu escaped"), ("click", "Open a menu", "menu again"),
@@ -371,8 +371,8 @@ def fields(name, said):
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
-# The radii of the page's groups that clip: a box that clips, one that scrolls, and one inside another.
-CLIPS = ["16", "16", "32", "12"]
+# The radii of the clips: the gallery card, then the page's clip, scroll and nested boxes.
+CLIPS = ["6", "16", "16", "32", "12"]
 GROUP = re.compile(r"^\s*cell/\d+/node/\d+ group at [^\n]*$", re.M)
 
 
@@ -640,6 +640,24 @@ def button(tree, label):
     return boxes[-1]
 
 
+def compact_sidebar(name, text, scale):
+    """At the highest zoom, select Live and check that resize reveals it again."""
+    garden("input", "-n", name, f"move {round(20 * scale)} {round(40 * scale)}", "wheel 0 -2400")
+    text = rest(name, len(FRAME.findall(text)))
+    x, y, w, h = button(garden("tree", "-n", name).stdout, "Live")
+    garden("input", "-n", name, f"move {round((x + w / 2) * scale)} {round((y + h / 2) * scale)}", "down left", "up left")
+    text = rest(name, len(FRAME.findall(text)))
+    button(garden("tree", "-n", name).stdout, "Next")
+    garden("input", "-n", name, "wheel 0 2400")
+    text = rest(name, len(FRAME.findall(text)))
+    tree = garden("tree", "-n", name).stdout
+    if re.search(r'glyph-run at \S+ \S+ visible [^\n]*"Live"$', tree, re.M):
+        sys.exit("ui-gallery: FAILED: Live remained visible after scrolling the compact sidebar to its top")
+    garden("input", "-n", name, f"key {META} down", f"key {MINUS} down", f"key {MINUS} up", f"key {META} up")
+    rest(name, len(FRAME.findall(text)))
+    button(garden("tree", "-n", name).stdout, "Live")
+
+
 def menus(name, said, width):
     """What the tree must say at the frame `said` of the Menus page, on a display `width` units wide."""
     tree = garden("tree", "-n", name).stdout
@@ -811,7 +829,7 @@ def font_frames(name, text, out):
     point(name, "Text", True)
     text = rest(name, len(FRAME.findall(text)))
     tree = capture("showcase", (162,))
-    for sample in ("24 italic", "庭に花が咲く。", "정원에", "꽃이", "핍니다", "Middle measure", "Inside the greenhouse, condensa-",
+    for sample in ("24 italic", "庭に花が咲く。", "정원에", "꽃이", "핍니다", "Middle measure", "Inside the greenhouse, conden-",
                    "Inside the greenhouse, condensation", "Packing the shed"):
         if sample not in tree:
             sys.exit(f"ui-gallery: Text is missing {sample!r}")
@@ -819,8 +837,10 @@ def font_frames(name, text, out):
         sys.exit("ui-gallery: a Text sample contains a missing glyph with the stock fonts installed")
 
     def panes(tree):
-        return [tuple(map(int, m)) for m in re.findall(
+        x, _, width, _ = button(tree, "Text")
+        groups = [tuple(map(int, m)) for m in re.findall(
             r" group at (\d+),(\d+) (\d+)x(\d+) [^\n]*\[scroll\]$", tree, re.M)]
+        return [group for group in groups if group[0] >= x + width]
 
     # At the standard 1280×800 display, the three panes fill the width
     # and meet the bottom of the page, each showing at least 20 rows.
@@ -899,7 +919,7 @@ def font_frames(name, text, out):
             rf" {kind} at (\d+),(\d+) (\d+)x(\d+)", tree)]
     upright, = geometry("canvas")
     italic, = geometry("outline")
-    _, page, narrow, wide = panes(tree)
+    page, narrow, wide = panes(tree)
     def title_x(label):
         return int(re.search(r' glyph-run at (\d+),[^\n]*"' + label + '"$', tree, re.M)[1])
     if (title_x("Narrow measure") <= title_x("Wide measure") or
@@ -1024,7 +1044,7 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             if said == "list back" and (bars(name) or scrolled(name) != 0):
                 sys.exit(f"ui-gallery: FAILED: with the pointer gone and back the list still has a bar, {bars(name)}, or is scrolled {scrolled(name)}")
             if said in COUNTS and counts(name) != COUNTS[said]:
-                sys.exit(f"ui-gallery: FAILED: at {said} the kept blocks and the window say {counts(name)}, not {COUNTS[said]}")
+                sys.exit(f"ui-gallery: FAILED: at {said} the block run counts and rebuild clicks are {counts(name)}, not {COUNTS[said]}")
             if said in LOOKS and looks(name) != LOOKS[said]:
                 sys.exit(f"ui-gallery: FAILED: at {said} the button, the row and its label are {looks(name)}, not {LOOKS[said]}")
             if said == "states button":
@@ -1069,6 +1089,8 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             shown.append((scale, digest))
             if out is not None:
                 shutil.copy(BUILD / "frames" / f"{number}.png", out / f"gallery-{scale}.png")
+        if STEPS:
+            compact_sidebar(name, text, float(scale))
     finally:
         garden("halt", "-n", name, check=False)
         for leftover in BUILD.glob(f"{name}.*"):
@@ -1152,8 +1174,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")
     if frame["effects answered"] == frame["canvas back"]:
         sys.exit("ui-gallery: FAILED: the Effects page with its agent's answer is the Canvas page's frame")
-    if frame["kept"] == frame["kept changed"]:
-        sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
+    if frame["memo reused"] == frame["memo changed"]:
+        sys.exit("ui-gallery: FAILED: a memoized block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):
         sys.exit("ui-gallery: FAILED: two scales drew the same frame")
     if not same:
