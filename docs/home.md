@@ -75,8 +75,8 @@ the compositor draws no other face.
   Data, Instances, a machine. A press, a link or the thread menu adds
   one, the arrow keys moving in a row replace the one they added, and a
   new place after going back drops what was forward. Back and forward
-  walk the list; a place whose node or cell is gone becomes the
-  thread's page or Instances. An arrow with nowhere to go is left out.
+  walk the list. A missing node opens the thread's page. A cell page
+  keeps its incarnation and can show its retained output after exit. An arrow with nowhere to go is left out.
 - **The sidebar**, rows 24 high, a level indented 24, the selected row
   grey. Source has a dot when an open thread has changes that have not
   landed; its chevron opens the list of `main`, `stable`, the open
@@ -157,7 +157,10 @@ the compositor draws no other face.
     share's limit and whose filled part is what it holds, read when the
     page opens; a cell spawned under another shows that one's share and
     says whose ("held by CID 3"), since the share is the program's and
-    not the cell's; and its capabilities.
+    not the cell's; and its capabilities. Below them, Log shows the latest output
+    with UTC timestamps. The selected page refreshes while the cell runs.
+    After a natural exit or a fault it keeps the output and shows the outcome.
+    The trash button clears the current view.
   - An app that starts is shown: a client of the compositor that the
     cells did not have, whoever started it, Run, a thread's agent or a
     `garden load`, has its page selected, since with a home no client is
@@ -1162,7 +1165,7 @@ shows what the system answers and leaves the rest out:
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
 | when a cell started, its CPU and memory | neither, without a gateway too |
-| a cell's persistent roots and its log | neither, without a gateway too: the gateway serves the home no cell's roots and no log |
+| a cell's persistent roots and its log | a gateway serves recent console output, including after exit until the slot is reused. Persistent roots are unavailable. |
 | Reload and Fork | neither: nothing answers them |
 | Terminate in Pause's place while ALT is held | Terminate on a paused cell alone: the kit gives a program no key's release, so it cannot tell that ALT is held |
 | a node's Reaches | nothing, without a gateway too: no operation of the source cell gives it |

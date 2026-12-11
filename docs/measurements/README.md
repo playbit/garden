@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 1.142 µs / 5 ns, medians of three boots (1.142–1.155 µs / 5–6 ns). Same-sitting main 1.146 µs / 5 ns (1.126–1.159 µs). | [Dec 10, first-touch paging](blob-first-touch-paging.md#synchronous-and-batched-nops) · [Dec 6, sync doorbell](sync-doorbell.md) |
+| `tests/hello`, one synchronous NOP / batched NOP | 1.181 µs / 5 ns, medians of three boots (1.177–1.194 µs / 5–6 ns). Same-sitting main 1.187 µs / 5 ns (1.185–1.191 µs / 5–6 ns). | [Dec 10, cell log retention](cell-log.md) · [Dec 10, first-touch paging](blob-first-touch-paging.md#synchronous-and-batched-nops) |
 | First load from a remote 2 MiB chunk, cold / verified on disk after reboot | 1,484–1,792 ms / 1.35–2.65 ms in seven runs. A 97-byte tail took 18.6–20.7 ms / 0.114–0.360 ms. | [Dec 10, first-touch paging](blob-first-touch-paging.md#first-load) |
 | Same benchmark, larger reference series, the pipe doorbell before Dec 6 | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Same benchmark, A3 mailbox close, the pipe doorbell | 63.091 µs / 60 ns, medians of three boots on the shared Mac (38.865–64.592 µs / 42–67 ns). | [Dec 2, last SEND drop](sv-mailbox-close.md) |

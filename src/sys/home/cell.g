@@ -15,7 +15,7 @@ const SPACE int = 8
 fn view id int, mw int = {
   use std.ui
   data.wantcell id
-  let c = data.cellindex id
+  let c = selectedrow ()
   if c < 0 && data.ended == id then {
     data.ended = -1
     if placeat > 0 then {
@@ -30,6 +30,10 @@ fn view id int, mw int = {
     } else ui.rect { w = ui.FILL }
     ui.box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
       if c < 0 then gone id else card c
+      if data.live then {
+        divider ()
+        logview ()
+      }
     }
   }
 }
@@ -79,7 +83,14 @@ global showing int = -1
 
 -- The card of a cell that is no row: it ended, or was stopped.
 fn gone id int = {
-  std.ui.rect { h = 24 }
+  use std.ui
+  if status != LIVE && loaded then {
+    ui.box { w = ui.FILL, h = 40, padx = 16, along = ui.Center } {
+      if status == -2 then ui.title "Faulted" look.BLACK else if status == -1 then ui.title "Stopped" look.BLACK else ui.title (look.num "Exited with code " status) look.BLACK
+    }
+    return
+  }
+  ui.rect { h = 24 }
   let t = look.num2 id " is not running."
   var line = look.words "Cell "
   data.add (ref line) t
@@ -266,5 +277,135 @@ fn tablerow a str, b str, r str, color u64 = {
     ui.box { w = 97 } { ui.cut a color ui.Start }
     ui.box { w = 120 } { ui.cut b color ui.Start }
     ui.box { w = ui.FILL } { ui.cut r color ui.Start }
+  }
+}
+
+-- A page and every outstanding inspection belong to an exact start.
+fn selectedrow -> int = {
+  if loaded && status != LIVE then return -1
+  let i = data.cellindex selcell
+  if i >= 0 && data.cells[i].incarnation == selinc then i else -1
+}
+
+const LIVE int = 256
+
+global status int = LIVE
+global loaded bool
+global unavailable bool
+global nextread MonoTime = std.timer.NEVER
+global past u64
+global cleared u64
+global nrows int
+global logbytes buffer 8192 byte
+
+type Line = rec stamp u64, start int, end int
+
+global lines arr 32 Line
+
+fn openlog id int, inc u64 = {
+  if id != selcell || inc != selinc then {
+    loaded = false
+    unavailable = false
+    status = LIVE
+    past = 0
+    cleared = 0
+    nrows = 0
+  }
+  if data.live && (!loaded || status == LIVE) then nextread = monotime () else nextread = std.timer.NEVER
+}
+
+fn deadline -> MonoTime = if selected == PageCell then nextread else std.timer.NEVER
+
+fn poll = {
+  nextread = monotime () + 1sec
+  if real.nasks < 32 && real.queuecell real.AskLog selcell selinc then nextread = std.timer.NEVER
+}
+
+-- A sys_log_header followed by its stdout chunks in order. Join a line
+-- split at the console's 256-byte boundary before shaping its UTF-8.
+fn readlog id int, inc u64, result int, s str -> bool = {
+  if id != selcell || inc != selinc then return false
+  if result < 16 || result != s.len || (s.len - 16) % 272 != 0 then {
+    unavailable = true
+    return true
+  }
+  let end = load u64 s 0
+  let code = load int s 8
+  let count = (s.len - 16) / 272
+  if count > 32 || u64 count > end then return false
+  if code == LIVE then nextread = monotime () + 1sec
+  if loaded && !unavailable && end == past && code == status then return false
+  nrows = 0
+  trim logbytes
+  var continued = false
+  for i in 0..count {
+    let off = 16 + i * 272
+    let n = int (load u32 s (off + 8))
+    let seq = end - u64 count + u64 i + 1
+    if n <= 0 || n > 256 || seq <= cleared then continue
+    if !continued then {
+      lines[nrows] = Line { stamp = load u64 s off, start = logbytes.len }
+      nrows = nrows + 1
+    }
+    var length = n
+    if s[off + 12 + n - 1] == 10 then length = n - 1
+    continued = length == 256
+    if length < n && length > 0 && s[off + 11 + length] == 13 then length = length - 1
+    for b in s[off + 12..off + 12 + length] { push logbytes b }
+    lines[nrows - 1].end = logbytes.len
+  }
+  loaded = true
+  unavailable = false
+  past = end
+  status = code
+  true
+}
+
+-- UTC hours, minutes and seconds at the console write.
+fn stamp ns u64 -> buffer 64 byte = {
+  var t = buffer 64 byte
+  let sec = int (ns / 1000000000 % 86400)
+  for i in 0..3 {
+    let div = if i == 0 then 3600 else if i == 1 then 60 else 1
+    let v = sec / div % (if div == 3600 then 24 else 60)
+    if t.len > 0 then push t 58
+    push t (digit (v / 10))
+    push t (digit (v % 10))
+  }
+  push t 46
+  let ms = int (ns / 1000000 % 1000)
+  push t (digit (ms / 100))
+  push t (digit (ms / 10 % 10))
+  push t (digit (ms % 10))
+  push t 90
+  t
+}
+
+fn logview = {
+  use std.ui
+  ui.box { w = ui.FILL, padx = 16, pady = 12, gap = 4 } {
+    ui.box { row = true, w = ui.FILL, across = ui.Center } {
+      look.title "Log" (-1)
+      ui.rect { w = ui.FILL }
+      if nrows > 0 then {
+        let clear = ui.press 10 { w = 24, h = 24, along = ui.Center, across = ui.Center, hover = look.PATH } {
+          ui.icon ui.icons.Trash false
+        }
+        if clear.clicked then {
+          cleared = past
+          nrows = 0
+          ui.again ()
+        }
+      }
+    }
+    if unavailable then ui.text "Log no longer available" look.GREY
+    if !unavailable && nrows == 0 then ui.text (if loaded then "No output" else "Loading…") look.GREY
+    if past > cleared + 32 then ui.text "Earlier output omitted" look.GREY
+    for i in 0..nrows {
+      ui.box { row = true, w = ui.FILL, gap = 8 } {
+        ui.text (stamp lines[i].stamp) look.GREY
+        ui.box { w = ui.FILL } { ui.para logbytes[lines[i].start..lines[i].end] look.BLACK }
+      }
+    }
   }
 }
