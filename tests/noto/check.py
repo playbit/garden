@@ -71,7 +71,7 @@ def main():
     pages = json.loads((OUT/"pages/index.json").read_text())["pages"]
     selected = args.pages or list(range(len(pages)))
     results = []
-    font = ROOT/"src/sys/noto-emoji.ttf"
+    font = ROOT/"_build/noto/Noto-COLRv1.ttf"
     original = list(map(int, subprocess.check_output([OUT/"reference", font, "--list"]).split()))
     if len(original) != 4012 or original != [gid for page in pages for gid in page["gids"]]:
         raise ValueError("page index differs from the original COLRv1 base glyph list")

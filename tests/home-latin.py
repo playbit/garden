@@ -226,7 +226,7 @@ MIXED = [("A", False), ("©︎", False), (" ", False), ("©️", True), (" ", Fa
 
 
 def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
-    noto = ROOT / "src/sys/noto-emoji.ttf"
+    noto = ROOT / "_build/noto/Noto-COLRv1.ttf"
     text = "".join(s for s, _ in MIXED)
     def mixed(graphemes, weight):
         offset = pen = 0
@@ -586,11 +586,14 @@ if __name__ == "__main__":
     name = "latin-" + uuid4().hex[:8]
     home = Home(ROOT / "_build", False)
     apps = ["home.g", "gateway", "source", "gpu", "clipboard.g"]
+    origin = "_build/installed-blobs/fs.g.bin"
+    if not (ROOT / origin).is_file():
+        sys.exit("home-latin: prepare the offline font origin (docs/running.md, Installed ranges with an offline origin)")
     began = time.monotonic()
     try:
         subprocess.run([home.cli, "boot", "-n", name, "offscreen=1", "incognito=1", "service=0", "home=0",
-                        "gateway=1", "source=2", "gpu=3", "clipboard=4",
-                        *[f"_build/apps/{app}.bin" for app in apps]], cwd=ROOT, check=True,
+                        "gateway=1", "source=2", "gpu=3", "clipboard=4", "fs=5",
+                        *[f"_build/apps/{app}.bin" for app in apps], origin], cwd=ROOT, check=True,
                        stdin=subprocess.DEVNULL)
         try:
             exercise(home, name, out)

@@ -345,18 +345,21 @@ For a local installation, Source checks each reachable blob in the
 public catalog or the filesystem's public blobs. For a shared installation,
 Source reconstructs the closure and
 matches its blob inventory. The filesystem verifies and retains every
-required public blob before Source commits the program pin.
+required public blob before Source commits the program pin. For a range installed
+in the image, Source checks its catalog declaration at installation.
 An Add budgets 90 seconds for its blob checks. Failed attempts preserve
 existing installations. [Source sharing protocol](source-pack.md)
 
 Init can satisfy an entire manifest from the verified image catalog.
-The catalog, `/system-assets`, holds the eight-byte magic `GRNSYS2\0` and a
+The catalog, `/system-assets`, holds the eight-byte magic `GRNSYS3\0` and a
 u64 entry count, then a u64 length and a 32-byte Blob ID for each entry,
-then the payloads in entry order. Integers are little-endian.
-Init recomputes every entry's Blob ID from its bytes once, at boot. A
-program whose slots the catalog all holds is started with the catalog's
-own Memory. The supervisor keeps that Memory and charges it to no slot,
-and every such program maps the same pages.
+then the entries’ data in order. Integers are little-endian. A clear high
+length bit selects a complete v1 payload. A set high bit selects a 64-byte
+v2 descriptor and the other bits give the final payload length. At boot,
+init checks each Blob ID, descriptor form and length. The image builder
+takes complete payloads from `SYSTEM_ASSETS` and up to eight installed
+descriptors from `tools/system-ranges.txt`, one hex descriptor per line.
+Programs with only complete catalog payloads share the catalog’s frozen Memory.
 Otherwise init makes a blob table: one frozen page of Memory holding the
 eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
 slot order an i64 record size and a u64 object index. For an untagged
@@ -370,7 +373,10 @@ one grant at a time. On an ordinary launch, bit 63 of a nonempty object
 index marks a pager bound to the slot's v2 range ID. The low bits select
 the endpoint and the record word holds the authenticated byte length.
 The runtime reserves the range at startup and submits `ASSET_PAGE` through
-the fault slot on a read. [Remote paging](file_system.md#first-touch-of-a-public-range)
+the fault slot on a read. When bit 62 is also set, the endpoint serves an
+installed range and the runtime reserves addresses at the first use of the
+constant. Without filesystem service, and for its bootstrap dependencies,
+these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and the supervisor holds the objects while the table lives.
 Init reads no byte of a store blob.

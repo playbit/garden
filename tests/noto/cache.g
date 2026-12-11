@@ -2,7 +2,7 @@
 -- cache.py supplies the small green-square sfnt as fixture.bytes.
 fn register peers ref std.scene.host.PeerCaps, bytes str -> arr 32 byte = {
   use std.scene.host std.scene.store
-  var asset = std.ui.font.color bytes
+  var asset = tests.fontobject.color bytes
   let hash = asset.desc.hash
   var request = host.Fwd { m = host.Up { kind = u32 std.scene.MsgResource, resource = store.Resource { kind = u32 std.scene.ColorFontResource, hash = hash, size = u64 bytes.len }, object = Some (clone asset.object) } }
   host.resource peers 0 request
@@ -143,7 +143,7 @@ fn main = std.wgpu.runsurface { g _ =>
   let fwd, _ = channel host.Fwd
   var peers = host.PeerCaps { fwdtx = fwd }
   var fonts = emoji.Fonts { }
-  let noto = register peers sys.home.NOTO_EMOJI
+  let noto = register peers std.text.noto.FONT
   var second = arr fixture.SIZE byte
   fixture.bytes second
   if let _ = std.text.color.open std.text.inter.FONT then panic "Inter has no COLR table"
@@ -225,7 +225,7 @@ fn main = std.wgpu.runsurface { g _ =>
   for i in 0..ids.len { reference g fonts (if i < 3 then noto else square) ids[i] (i == 16) }
   overlap g fonts square
   tiles g fonts square
-  inventory sys.home.NOTO_EMOJI
+  inventory std.text.noto.FONT
 }
 
 -- No rounded clip: what every frame here begins with.

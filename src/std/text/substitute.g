@@ -166,10 +166,10 @@ fn context d str, p int, gs view Positioned, index int, n int, gone ref int, lis
 
 -- Every lookup in order over every glyph, and the glyphs that joined
 -- a ligature taken out after the lookup that joined them (GONE).
-fn apply d str, plan ref Plan, gs view Positioned -> int = {
+fn apply d str, layout ref opentype.Plan, entries slice int, gs view Positioned -> int = {
   var n = gs.len
   var row = 0
-  for lookup in plan.layout.lookups {
+  for lookup in layout.lookups {
     let chained = opentype.word d lookup == 6
     assert opentype.word d (lookup + 2) == 0
     var gone = 0
@@ -179,10 +179,16 @@ fn apply d str, plan ref Plan, gs view Positioned -> int = {
         index = index + 1
         continue
       }
-      if chained then {
+      if chained && entries.len == 0 then {
+        for j in 0..opentype.word d (lookup + 4) {
+          let p = opentype.rel d lookup (6 + 2 * j)
+          if opentype.word d p == 2 && opentype.coverage d (opentype.rel d p 2) gs[index].id < 0 then continue
+          if context d p gs index n (ref gone) layout.list then break
+        }
+      } else if chained then {
         let key = row + gs[index].id
-        for i in plan.entries[key]..plan.entries[key + 1] {
-          if context d plan.entries[i] gs index n (ref gone) plan.layout.list then break
+        for i in entries[key]..entries[key + 1] {
+          if context d entries[i] gs index n (ref gone) layout.list then break
         }
       } else {
         let _ = simple d lookup gs index n (ref gone)

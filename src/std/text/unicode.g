@@ -43,3 +43,18 @@ fn properties cp u32 -> u32 = {
   for j in p..p + 5 { flags = flags * 64 + u32 d[j] - 48 }
   flags
 }
+
+-- OpenType script of a scalar for the Japanese face. Zero leaves the
+-- script to the neighboring text. Hiragana and Katakana share 'kana'.
+fn cjkscript cp u32 -> int = {
+  let d = data.CJK_SCRIPTS
+  var lo = 0
+  var hi = d.len / 5
+  while lo + 1 < hi {
+    let mid = (lo + hi) / 2
+    var start = u32 0
+    for i in mid * 5..mid * 5 + 4 { start = start * 64 + u32 d[i] - 48 }
+    if cp < start then hi = mid else lo = mid
+  }
+  int d[lo * 5 + 4] - 48
+}

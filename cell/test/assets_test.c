@@ -41,7 +41,7 @@ static struct {
     uint32_t rights;
 } memory[OBJECT + 4];
 static int64_t  open_error, map_error; /* what the next open or record map answers, if not 0 */
-static uint32_t opens;
+static uint32_t opens, pagers;
 static const uint8_t* pager_id;
 static jmp_buf        exited;
 static int64_t        exit_code;
@@ -56,6 +56,7 @@ int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint6
     return open_error ? open_error : OBJECT + (int64_t)b;
 }
 int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+    pagers++;
     CHECK(object == 2 && id == pager_id && length == 4097);
     *va = SYS_EXTENT_VA;
     return 0;
@@ -166,9 +167,11 @@ static void within(const uint8_t* bytes, uint64_t n) {
         struct cell_asset_entry entry;
         memcpy(&entry, c.entries + i * sizeof entry, sizeof entry);
         uint64_t       length;
-        const uint8_t* at = cell_asset(&c, entry.blob, &length);
-        CHECK(at && at >= c.payload && length <= n && at + length <= bytes + n);
-        sum += entry.length;
+        bool           range = (entry.length & CELL_ASSET_DESCRIPTOR) != 0;
+        const uint8_t* at = cell_asset_find(&c, entry.blob, &length, range);
+        uint64_t       inline_bytes = range ? 64 : length;
+        CHECK(at && at >= c.payload && inline_bytes <= n && at + inline_bytes <= bytes + n);
+        sum += range ? 64 : entry.length;
     }
     CHECK(c.payload + sum == bytes + c.size);
     (void)cell_asset_catalog_true(&c); /* reads every byte it says is a blob's */
@@ -321,12 +324,52 @@ static void placed(void) {
     CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 1);
     CHECK((uintptr_t)bytes[2] == SYS_EXTENT_VA && length[2] == 4097);
     free(table);
+    remote[2].object |= CELL_ASSET_INSTALLED;
+    table = table_make(least, ENTRIES, remote);
+    memory[TABLE].bytes = table;
+    pagers = 0;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && !pagers && !bytes[2] && !length[2]);
+    CHECK(blob_map(2, &bytes[2], &length[2]) == 0 && pagers == 1);
+    CHECK((uintptr_t)bytes[2] == SYS_EXTENT_VA && length[2] == 4097);
+    free(table);
     free(catalog);
+}
+
+/* An installed range occupies 64 bytes in the catalog. Both its identity
+ * and the size used to reserve the reader's address range are authenticated. */
+static void descriptor(void) {
+    uint8_t                   bytes[16 + sizeof(struct cell_asset_entry) + 64] = { 0 };
+    uint64_t                  count = 1, size = 2097161;
+    struct cell_asset_entry   entry = { .length = CELL_ASSET_DESCRIPTOR | size };
+    uint8_t*                  desc = bytes + 16 + sizeof entry;
+    struct cell_asset_catalog c;
+    memcpy(bytes, CELL_ASSET_CATALOG_MAGIC, 8);
+    memcpy(bytes + 8, &count, 8);
+    memcpy(desc, "GRDNBLB2", 8);
+    memcpy(desc + 8, &size, 8);
+    sha256(desc, 64, entry.blob);
+    memcpy(bytes + 16, &entry, sizeof entry);
+    CHECK(cell_asset_catalog_read(&c, bytes, sizeof bytes) && cell_asset_catalog_true(&c));
+    uint64_t length;
+    CHECK(!cell_asset(&c, entry.blob, &length));
+    CHECK(cell_asset_find(&c, entry.blob, &length, 1) == desc && length == size);
+    desc[32] ^= 1;
+    CHECK(!cell_asset_catalog_true(&c));
+    desc[32] ^= 1;
+    entry.length++;
+    memcpy(bytes + 16, &entry, sizeof entry);
+    CHECK(!cell_asset_catalog_true(&c));
+    entry.length--;
+    desc[16] = 1;
+    sha256(desc, 64, entry.blob);
+    memcpy(bytes + 16, &entry, sizeof entry);
+    CHECK(!cell_asset_catalog_true(&c));
 }
 
 int main(void) {
     free(catalog_make(4 * SYS_PAGE_SIZE)); /* the ids and the exact length */
     valid();
+    descriptor();
     hostile();
     placed();
     if (failed)

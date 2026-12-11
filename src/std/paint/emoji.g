@@ -19,6 +19,7 @@ const FONTS int = 192
 
 type Fonts = rec active arr 192 opt Mapped, retired arr 192 opt Mapped
 
+global stock Font
 global activefaces arr FONTS Font
 global retiredfaces arr FONTS Font
 
@@ -179,17 +180,30 @@ type Draw = rec
 -- of placements at its baseline origin in 26.6 units from x, y, at em
 -- units to the em, its alpha color's, cut to k.
 fn draw g ref wgpu.Gpu, fonts ref Fonts, i int, name arr 32 byte, k Clip, x float, y float, em f32, color u64, placements str, dim u32, target wgpu.TextureView = {
-  if let file = fonts.active[i] then {
-    let f = ref activefaces[i]
-    let matches = samename f.name name
-    if matches then drawrun g f file.bytes[0..f.size] k x y em (u32 (color >> 48)) placements dim target
-    fonts.active[i] = Some file
-    if matches then return
-  }
-  if let file = fonts.retired[i] then {
-    let f = ref retiredfaces[i]
-    if samename f.name name then drawrun g f file.bytes[0..f.size] k x y em (u32 (color >> 48)) placements dim target
-    fonts.retired[i] = Some file
+  run g (Some fonts) i name k x y em color dim target { placements }
+}
+
+-- A stock run has no sender. Borrow the placements after taking any sender's
+-- mapping, and release both borrows before restoring it to its generation.
+fn run g ref wgpu.Gpu, fonts opt ref Fonts, i int, name arr 32 byte, k Clip, x float, y float, em f32, color u64, dim u32, target wgpu.TextureView, placements (fn -> str) = {
+  for age in 0..2 {
+    var f = if i < 0 then stock else if age == 0 then activefaces[i] else retiredfaces[i]
+    if i >= 0 && !samename f.name name then continue
+    let mapped = if fonts then if age == 0 then fonts.active[i] else fonts.retired[i] else None
+    let present = if mapped then true else i < 0
+    if !present then continue
+    {
+      let data = if mapped then mapped.bytes[0..f.size] else text.noto.FONT
+      if data.len == 0 then return
+      if f.size == 0 then {
+        let face = try text.color.open data
+        f = Font { name = name, face = face, size = data.len }
+        stock = f
+      }
+      drawrun g (ref f) data k x y em (u32 (color >> 48)) (placements ()) dim target
+    }
+    if fonts then { if age == 0 then fonts.active[i] = mapped else fonts.retired[i] = mapped }
+    return
   }
 }
 

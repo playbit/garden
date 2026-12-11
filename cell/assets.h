@@ -11,9 +11,12 @@ struct cell_asset_manifest {
  * entry, then the entries' bytes in order, little-endian. The image's
  * public one (tools/system-assets.py): a read-only Memory a program finds
  * blobs in by id. */
-#define CELL_ASSET_CATALOG_MAGIC "GRNSYS2"
+#define CELL_ASSET_CATALOG_MAGIC "GRNSYS3"
+#define CELL_ASSET_DESCRIPTOR    (UINT64_C(1) << 63)
+/* A bounded set of installed public ranges, each served by one scoped inbox. */
+#define CELL_ASSET_RANGES_MAX 8
 struct cell_asset_entry {
-    uint64_t length;
+    uint64_t length; /* CELL_ASSET_DESCRIPTOR: the body holds its 64-byte v2 descriptor */
     uint8_t  blob[32];
 };
 struct cell_asset_catalog {
@@ -43,9 +46,10 @@ static inline int cell_asset_catalog_read(
     for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_entry entry;
         __builtin_memcpy(&entry, bytes + 16 + i * sizeof entry, sizeof entry);
-        if (entry.length > size - offset)
+        uint64_t stored = entry.length & CELL_ASSET_DESCRIPTOR ? 64 : entry.length;
+        if (stored > size - offset)
             return 0;
-        offset += entry.length;
+        offset += stored;
     }
     *out = (struct cell_asset_catalog){ bytes + 16, bytes + start, offset, (uint32_t)count };
     return 1;
@@ -58,8 +62,9 @@ static inline int cell_asset_catalog_read(
  * (SYS_OP_ASSET_OPEN) and copies no byte of a blob. */
 #define CELL_ASSET_TABLE_MAGIC "GRNBLT1"
 /* With this bit set, object indexes a scoped pager and record is byte length. */
-#define CELL_ASSET_PAGER (UINT64_C(1) << 63)
-#define CELL_ASSET_EMPTY UINT64_MAX
+#define CELL_ASSET_PAGER     (UINT64_C(1) << 63)
+#define CELL_ASSET_INSTALLED (UINT64_C(1) << 62) /* reserve its address at first use */
+#define CELL_ASSET_EMPTY     UINT64_MAX
 struct cell_asset_place {
     int64_t  record; /* record size for a Space, byte length for a pager, zero otherwise */
     uint64_t object; /* bound Space, catalog, tagged pager index, or CELL_ASSET_EMPTY */
@@ -81,19 +86,27 @@ static inline const uint8_t* cell_asset_places(
     return stored == count ? bytes + 16 : NULL;
 }
 /* The catalog's bytes of the blob id and their length, or NULL. */
-static inline const uint8_t* cell_asset(
-    const struct cell_asset_catalog* catalog, const uint8_t id[32], uint64_t* length) {
+static inline const uint8_t* cell_asset_find(
+    const struct cell_asset_catalog* catalog,
+    const uint8_t                    id[32],
+    uint64_t*                        length,
+    int                              descriptor) {
     const uint8_t* payload = catalog->payload;
     for (uint32_t i = 0; i < catalog->count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_entry entry;
         __builtin_memcpy(&entry, catalog->entries + i * sizeof entry, sizeof entry);
-        if (!__builtin_memcmp(entry.blob, id, 32)) {
-            *length = entry.length;
+        int range = (entry.length & CELL_ASSET_DESCRIPTOR) != 0;
+        if (range == descriptor && !__builtin_memcmp(entry.blob, id, 32)) {
+            *length = entry.length & ~CELL_ASSET_DESCRIPTOR;
             return payload;
         }
-        payload += entry.length;
+        payload += range ? 64 : entry.length;
     }
     return NULL;
+}
+static inline const uint8_t* cell_asset(
+    const struct cell_asset_catalog* catalog, const uint8_t id[32], uint64_t* length) {
+    return cell_asset_find(catalog, id, length, 0);
 }
 static inline int cell_assets(const uint8_t* image, uint64_t size, struct cell_asset_manifest* m) {
     *m = (struct cell_asset_manifest){ 0 };

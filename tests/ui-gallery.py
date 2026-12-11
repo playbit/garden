@@ -764,18 +764,60 @@ def selection_frames(name, text, out):
     return frames
 
 
-def boot(out, program, pixels=False, selection=False):
+def font_frames(name, text, out):
+    """Read the actual placements and capture the marked and committed Japanese line."""
+    frames = []
+
+    def capture(label, required):
+        tree = garden("tree", "-n", name, "glyphs").stdout
+        if not all(re.search(r"\b" + str(glyph) + "@", tree) for glyph in required):
+            sys.exit(f"ui-gallery: {label}: missing font glyphs {required}\n{tree[-3200:]}")
+        number, _, _, digest = FRAME.findall(text)[-1]
+        frames.append((label, digest))
+        if out is not None:
+            shutil.copy(BUILD / "frames" / f"{number}.png", out / f"font-{label}.png")
+
+    for label in ("Sizes", "Line breaks"):
+        point(name, label, True)
+        text = rest(name, len(FRAME.findall(text)))
+    capture("mixed", (162, 20220, 20758, 37860))
+    point(name, "Fields", True)
+    text = rest(name, len(FRAME.findall(text)))
+    point(name, "Type here", True)
+    point(name, "Fields", False)
+    text = rest(name, len(FRAME.findall(text)))
+    for command, label in (("mark", "marked"), ("decide", "committed")):
+        garden("input", "-n", name, f"{command} 9 9 0 e697a5e69cace8aa9e")
+        text = rest(name, len(FRAME.findall(text)))
+        capture(label, (20220, 20758, 37860))
+    if frames[1][1] == frames[2][1]:
+        sys.exit("ui-gallery: committing Japanese did not remove its underline")
+    garden("load", "-n", name, "-w", "20", "_build/tests/emoji.g.bin")
+    transcript = console(name)
+    if "fallback 2 37860" not in transcript:
+        sys.exit("ui-gallery: the font reference program did not complete its mixed line")
+    if out is not None:
+        (out / "font-shape.log").write_text(transcript)
+    return frames
+
+
+def boot(out, program, pixels=False, selection=False, font_fs=None):
     name = "uig" + uuid.uuid4().hex[:6]
     options = ["offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2"]
     binaries = ["_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin"]
     if selection:
         options.extend(["service=0", "buildport=0", "clipboard=3"])
         binaries.append("_build/apps/clipboard.g.bin")
+    if font_fs:
+        options.extend(["service=0", "buildport=0", f"fs={len(binaries)}"])
+        binaries.append(font_fs)
     garden("boot", "-n", name, *options, *binaries)
     shown = []
     try:
         garden("load", "-n", name, program, "client")
         text = settle(name, "gallery: on screen")
+        if font_fs:
+            return font_frames(name, text, out)
         if selection:
             return selection_frames(name, text, out)
         if pixels:
@@ -931,11 +973,20 @@ def main():
     parser.add_argument("--out", type=Path, help="copy the first boot's frame at each scale here")
     parser.add_argument("--text-pixels", action="store_true", help="hash six frames of the Device pixels page at rest and half a unit of scroll")
     parser.add_argument("--text-selection", action="store_true", help="check wrapping, clipboard bytes, field dismissal and selection pixels in two boots")
+    parser.add_argument("--font-ranges", metavar="FS", help="check the three stock faces using the supplied offline-origin filesystem")
     parser.add_argument("--whole-layout", help="use a gallery built with synchronous field layout for the second boot")
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
     program = "_build/programs/sys/ui_gallery.g.bin"
+    if args.font_ranges:
+        first = boot(args.out, program, font_fs=args.font_ranges)
+        second = boot(None, program, font_fs=args.font_ranges)
+        if first != second:
+            sys.exit(f"ui-gallery: font frames differ between boots: {first} vs {second}")
+        for label, digest in first:
+            print(f"ui-gallery: font {label}: {digest}")
+        return
     if args.text_selection:
         first = boot(args.out, program, selection=True)
         second = boot(None, program, selection=True)

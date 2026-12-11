@@ -5,14 +5,11 @@
 -- and without a gateway, before it:
 -- run: home: no gateway on the line: the sample's data (sys.home.sample)
 
-const NOTO_EMOJI str = blob "8UcKnREaoXjdjYmsr65AW7ja4nFpeD3grX7r5Sssgpni"
-
 -- The browser has the keys at the start, and the composer once it is
 -- pressed or typed into (docs/home.md 5).
 -- UI and display can send simultaneously when a pointer crosses into Home
 -- while its next presentation is queued. Each drains its own inbox.
 fn main = {
-  std.ui.latin.emoji = std.text.noto.open NOTO_EMOJI
   let _, boot = endpoint std.gateway.Boot
   select {
     recv boot m => {
@@ -29,7 +26,6 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   } else {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
-    let _ = std.ui.sendasset (clone w.out) (std.ui.font.color NOTO_EMOJI)
     let _, copies = channel bool
     let app = spawn coro desktop h w copies
     assert await app
@@ -47,7 +43,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, ui.font.color NOTO_EMOJI, selected }) commands
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, selected }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }

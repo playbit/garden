@@ -1,10 +1,11 @@
--- Inter's quadratic outlines live in one RGBA8 texture. An entry starts
+-- Both faces' quadratic outlines live in one RGBA8 texture. An entry starts
 -- at a row, and all sizes of a normalized weight share its curves and bands.
 const ROWS int = 2048
 
 const WEIGHTS int = 65
 
 type Entry = rec
+  face text.FontKind,
   glyph int,
   coord int,
   rows int,
@@ -16,24 +17,25 @@ type Entry = rec
 -- Links and row owners use the first row plus one, reserving zero for none.
 global entries arr 2049 Entry
 
-global heads arr text.inter.GLYPHS int
+global heads arr ROWS int
 global owners arr ROWS int
 global nextrow int
 global atlas Texture
 
--- A glyph's normalized weights are linked from most to least recently used.
+-- Bucket links run from newest to oldest. A face and glyph share the
+-- bucket with other keys, but only their own weights count toward WEIGHTS.
 fn unlink slot int = {
   let e = ref entries[slot]
-  if e.newer != 0 then entries[e.newer].older = e.older else heads[e.glyph] = e.older
+  if e.newer != 0 then entries[e.newer].older = e.older else heads[e.glyph % ROWS] = e.older
   if e.older != 0 then entries[e.older].newer = e.newer
 }
 
 fn newest slot int = {
   let e = ref entries[slot]
   e.newer = 0
-  e.older = heads[e.glyph]
+  e.older = heads[e.glyph % ROWS]
   if e.older != 0 then entries[e.older].newer = slot
-  heads[e.glyph] = slot
+  heads[e.glyph % ROWS] = slot
 }
 
 -- The pending part has been submitted before these rows can be overwritten.
@@ -43,35 +45,49 @@ fn evict slot int = {
   for row in slot - 1..slot - 1 + e.rows { owners[row] = 0 }
 }
 
-fn prepare g ref wgpu.Gpu, id int, coord int, target wgpu.TextureView -> int = {
-  var slot = heads[id]
+fn bands bytes str, face text.truetype.Face, id int, coord int, scratch view byte -> opt outline.Prepared = {
+  if let found = text.truetype.path bytes face id coord then {
+    var path = found
+    if path.curves.len == 0 then return Some outline.Prepared { }
+    return outline.prepare path scratch 0
+  }
+  None
+}
+
+-- If either bounded representation fills, cache this face's .notdef.
+fn outlineof kind text.FontKind, id int, coord int, scratch view byte -> outline.Prepared = {
+  let bytes = if kind == text.Cjk then text.cjk.bytes () else text.inter.FONT
+  let face = if kind == text.Cjk then text.cjk.family.tt else text.face
+  if let made = bands bytes face id coord scratch then return made
+  try bands bytes face 0 coord scratch
+}
+
+fn prepare g ref wgpu.Gpu, kind text.FontKind, id int, coord int, target wgpu.TextureView -> int = {
+  var slot = heads[id % ROWS]
   var tail = 0
   var count = 0
   while slot != 0 {
     let e = ref entries[slot]
-    if e.coord == coord then {
-      if e.newer != 0 then {
-        unlink slot
-        newest slot
+    if e.face == kind && e.glyph == id then {
+      if e.coord == coord then {
+        if e.newer != 0 then {
+          unlink slot
+          newest slot
+        }
+        return slot
       }
-      return slot
+      tail = slot
+      count = count + 1
     }
-    tail = slot
     slot = e.older
-    count = count + 1
   }
   if atlas.group.id == 0 then {
     let size = wgpu.Extent3D { u32 outline.WIDTH, u32 ROWS, 1 }
     atlas = bound g (wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { size, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST })
   }
-  var path = try text.truetype.path text.inter.FONT text.face id coord
   var scratch = arr outline.MAX_ROWS_BYTES byte
-  var p = outline.Prepared { }
-  var rows = 1
-  if path.curves.len != 0 then {
-    p = try outline.prepare path scratch 0
-    rows = (p.end + outline.WIDTH - 1) / outline.WIDTH
-  }
+  let p = outlineof kind id coord scratch
+  let rows = if p.end == 0 then 1 else (p.end + outline.WIDTH - 1) / outline.WIDTH
   if nextrow + rows > ROWS then nextrow = 0
   let first = nextrow
   nextrow = first + rows
@@ -83,7 +99,7 @@ fn prepare g ref wgpu.Gpu, id int, coord int, target wgpu.TextureView -> int = {
   if count == WEIGHTS then evict tail
   for row in first..nextrow { if owners[row] != 0 then evict owners[row] }
   slot = first + 1
-  entries[slot] = Entry { glyph = id, coord = coord, rows = rows, bounds = p.bounds }
+  entries[slot] = Entry { face = kind, glyph = id, coord = coord, rows = rows, bounds = p.bounds }
   newest slot
   for row in first..nextrow { owners[row] = slot }
   if p.end != 0 then {
@@ -94,17 +110,19 @@ fn prepare g ref wgpu.Gpu, id int, coord int, target wgpu.TextureView -> int = {
   slot
 }
 
--- A run of Inter in color. Placements give the baseline in 26.6 units
+-- A run of one outline face. Placements give the baseline in 26.6 units
 -- from x, y. Weight is the normalized design coordinate plus 16384.
-fn run g ref wgpu.Gpu, k Clip, x float, y float, em f32, weight u32, color u64, placements str, dim u32, target wgpu.TextureView = {
-  let scale = em / f32 text.face.units
+fn run g ref wgpu.Gpu, kind text.FontKind, k Clip, x float, y float, em f32, weight u32, color u64, placements str, dim u32, target wgpu.TextureView = {
+  let units = if kind == text.Cjk then text.cjk.family.tt.units else text.face.units
+  if units == 0 then return
+  let scale = em / f32 units
   let coord = int weight - text.variation.ONE
   for i in 0..placements.len / PLACEMENT {
     let s = i * PLACEMENT
     let id = int (load u32 placements s)
     let px = load i32 placements (s + 4)
     let py = load i32 placements (s + 8)
-    let slot = prepare g id coord target
+    let slot = prepare g kind id coord target
     let e = ref entries[slot]
     let b = e.bounds
     if b.w == 0 then continue

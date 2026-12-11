@@ -9,6 +9,8 @@ fn main = std.wgpu.runsurface { g surface =>
   paint.start g device queue wgpu.FORMAT_RGBA16FLOAT
   magnifier g
   weights g
+  let font = std.text.cjk.bytes ()
+  if font.len != 0 then cjk g font
   boxes g
   shadows g
   var pixel = arr 8 byte
@@ -421,15 +423,15 @@ fn weights g ref std.wgpu.Gpu = {
   store placed 0 (u32 id)
   store placed 8 (i32 (32 * 64))
   let medium = u32 (variation.coord 550 + variation.ONE)
-  glyphs.run g paint.Clip { 0, 0, 32, 64, 0 } 0 0 14 medium white placed 0 view
-  glyphs.run g paint.Clip { 16, 0, 48, 64, 0 } 16 0 28 medium white placed 0 view
+  glyphs.run g text.Inter paint.Clip { 0, 0, 32, 64, 0 } 0 0 14 medium white placed 0 view
+  glyphs.run g text.Inter paint.Clip { 16, 0, 48, 64, 0 } 16 0 28 medium white placed 0 view
   assert paint.batch.count == 2 && paint.batch.groups[0].id != 0 && paint.batch.groups[0].id == paint.batch.groups[1].id
   let first = paint.batch.groups[0].id
-  glyphs.run g paint.Clip { 96, 0, 96, 64, 0 } 96 0 28 medium white placed 0 view
+  glyphs.run g text.Inter paint.Clip { 96, 0, 96, 64, 0 } 96 0 28 medium white placed 0 view
   assert paint.batch.count == 2
-  glyphs.run g paint.Clip { 44, 0, 76, 64, 0 } 44 0 28 0 white placed 0 view
+  glyphs.run g text.Inter paint.Clip { 44, 0, 76, 64, 0 } 44 0 28 0 white placed 0 view
   assert paint.batch.count == 3 && paint.batch.groups[2].id == first
-  glyphs.run g paint.Clip { 68, 0, 96, 64, 0 } 68 0 28 (u32 (variation.ONE * 2)) white placed 0 view
+  glyphs.run g text.Inter paint.Clip { 68, 0, 96, 64, 0 } 68 0 28 (u32 (variation.ONE * 2)) white placed 0 view
   assert !paint.batch.cleared && paint.batch.count == 4 && paint.batch.groups[3].id == first
   paint.part g view
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
@@ -450,9 +452,13 @@ fn weights g ref std.wgpu.Gpu = {
   let other = try text.truetype.glyph text.inter.FONT text.face 66
   for pressure in 0..3 {
     paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
-    glyphs.run g paint.Clip { 0, 0, 96, 64, 0 } 16 0 28 medium white placed 0 view
-    if pressure == 1 then { for i in 0..glyphs.WEIGHTS { let _ = glyphs.prepare g id i view } }
-    if pressure == 2 then { for i in 0..glyphs.ROWS + 1 { let _ = glyphs.prepare g other i view } }
+    glyphs.run g text.Inter paint.Clip { 0, 0, 96, 64, 0 } 16 0 28 medium white placed 0 view
+    if pressure == 1 then {
+      for i in 0..glyphs.WEIGHTS { let _ = glyphs.prepare g text.Inter id i view }
+    }
+    if pressure == 2 then {
+      for i in 0..glyphs.ROWS + 1 { let _ = glyphs.prepare g text.Inter other i view }
+    }
     assert paint.batch.cleared == (pressure != 0)
     paint.part g view
     snapshot g target buf px
@@ -466,12 +472,74 @@ fn weights g ref std.wgpu.Gpu = {
     for j in 0..26 {
       let letter = try text.truetype.glyph text.inter.FONT text.face (u32 (65 + j))
       store placed 0 (u32 letter)
-      glyphs.run g paint.Clip { 0, 0, 96, 64, 0 } (float (3 * j)) 0 14 weight white placed 0 view
+      glyphs.run g text.Inter paint.Clip { 0, 0, 96, 64, 0 } (float (3 * j)) 0 14 weight white placed 0 view
     }
     assert !paint.batch.cleared && paint.batch.count == 26
     paint.part g view
   }
   print "canvas: A-Z at weights 400, 500 and 600 each fit in one submission\n"
+}
+
+-- Run after the caller has installed the verified CJK mapping.
+-- Equal numeric glyph IDs, in both faces or in the same hash bucket, do
+-- not share curves. Inserting a 66th weight leaves the other face intact.
+-- CJK glyph zero has 800 by 1000 units of ink in its 1000-unit em.
+fn cjk g ref std.wgpu.Gpu, bytes str = {
+  use std.paint.glyphs std.paint std.text std.text.truetype std.wgpu
+  text.fontinit ()
+  text.cjk.family = try text.cjk.open bytes
+  let extent = wgpu.Extent3D { 96, 64, 1 }
+  let target = wgpu.device.createtexture g paint.renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = wgpu.texture.createview g target
+  var none = arr 1 paint.Round
+  paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
+  let id = try truetype.glyph bytes text.cjk.family.tt 65
+  let inter = glyphs.prepare g text.Inter id 1 view
+  let cjk = glyphs.prepare g text.Cjk id 1 view
+  let collision = glyphs.prepare g text.Cjk (id + glyphs.ROWS) 1 view
+  assert inter != cjk && collision != inter && collision != cjk
+  for weight in 2..glyphs.WEIGHTS + 2 { let _ = glyphs.prepare g text.Inter id weight view }
+  assert glyphs.owners[inter - 1] == 0 || glyphs.entries[inter].face != text.Inter || glyphs.entries[inter].glyph != id || glyphs.entries[inter].coord != 1
+  assert glyphs.prepare g text.Cjk id 1 view == cjk
+  assert glyphs.prepare g text.Cjk (id + glyphs.ROWS) 1 view == collision
+  let snow = try truetype.glyph bytes text.cjk.family.tt 0x2603
+  let dragon = try truetype.glyph bytes text.cjk.family.tt 0x9F98
+  var path = try truetype.path bytes text.cjk.family.tt snow 0
+  var scratch = arr std.outline.MAX_ROWS_BYTES byte
+  if let _ = std.outline.prepare path scratch 0 then assert false
+  if let _ = truetype.path bytes text.cjk.family.tt dragon 0 then assert false
+  let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
+  var pixels = arr 49152 byte
+  var reference = arr 32 byte
+  var placed = arr 12 byte
+  for i in 0..3 {
+    store placed 0 (u32 (if i == 0 then 0 else if i == 1 then snow else dragon))
+    paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
+    glyphs.run g text.Cjk paint.Clip { 0, 0, 96, 64, 0 } 16 48 32 (u32 text.variation.ONE) 0x3C003C003C003C00 placed 0 view
+    assert paint.batch.count == 1
+    paint.part g view
+    snapshot g target buf pixels
+    let hash = sha256 pixels
+    if i == 0 then {
+      reference = hash
+      var left = 96
+      var right = -1
+      var top = 64
+      var bottom = -1
+      for y in 0..64 {
+        for x in 0..96 {
+          if load u16 pixels ((96 * y + x) * 8 + 6) != 0 then {
+            if x < left then left = x
+            if x > right then right = x
+            if y < top then top = y
+            if y > bottom then bottom = y
+          }
+        }
+      }
+      assert right - left >= 24 && right - left <= 27 && bottom - top >= 31 && bottom - top <= 33
+    } else assert std.scene.samename reference hash
+  }
+  print "canvas: CJK and Inter keep separate weights; both dense outlines match CJK glyph zero at its own em\n"
 }
 
 -- ---- Boxes ----

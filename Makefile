@@ -716,7 +716,7 @@ sv-reachable:
 # one, and so are tests.llmtok's corpus, tests.llmengine's prompts and q4's
 # answers to them, and tests.wgpulimits's shader, so that the tests boot
 # beside the model's store, or by run.sh, without a source cell.
-SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der \
+SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl src/std/text/colr.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl \
@@ -749,9 +749,9 @@ $(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
 	  shift; \
 	done
 	@touch $@
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py tools/blobid.py Makefile | $(B)/system-assets.ok
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-ranges.txt tools/system-assets.py tools/blobid.py Makefile | $(B)/system-assets.ok
 	@mkdir -p $(@D)
-	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
+	@python3 tools/system-assets.py $@.tmp tools/system-ranges.txt $(SYSTEM_ASSETS)
 	@mv $@.tmp $@
 
 test: test-host
@@ -1134,7 +1134,7 @@ $(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell
 # glyph IDs. Compile one test cell per page to bound the guest's working set.
 NOTO := $(B)/noto
 NOTO_PACK := tools/ui-assets/colr
-$(NOTO)/pages/index.json: src/sys/noto-emoji.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
+$(NOTO)/pages/index.json: $(NOTO)/Noto-COLRv1.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
 	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D)
 
 # The inventory normally writes every page. A missing page can be rebuilt

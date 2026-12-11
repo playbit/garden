@@ -421,8 +421,11 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   }
   if r.kind == GlyphRun then {
     text.fontinit ()
-    let color = !samename r.resource text.fontname
-    if color then {
+    var face = text.Inter
+    if let known = scene.list.stockface r.resource then {
+      face = known
+      if face == text.ColorEmoji && (r.weight != 0 || r.paint == EffectPaint) then return BadSource
+    } else {
       let ri = resourceof k r.resource
       if ri < 0 || resources[ri].r.kind != u32 ColorFontResource then return BadResource
       if r.weight != 0 || r.paint == EffectPaint then return BadSource
@@ -451,9 +454,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     for j in 0..count {
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
-      if color then {
+      if resource != 0 then {
         if glyph.id > 65535 || colorbases[resource - 1][int glyph.id / 8] & byte 1 << byte (glyph.id % 8) == 0 then return BadSource
-      } else if glyph.id >= u32 text.inter.GLYPHS then return BadSource
+      } else if !scene.list.validglyph face glyph.id then return BadSource
     }
   }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
@@ -642,11 +645,13 @@ fn listcheck size int -> RefusalReason, int = {
       if whole > size - off then return BadText, 0
       if r.kind == GlyphRun then {
         text.fontinit ()
-        if !samename r.resource text.fontname then return BadResource, 0
+        var face = text.Inter
+        if let known = scene.list.stockface r.resource then face = known else return BadResource, 0
+        if face == text.ColorEmoji && r.weight != 0 then return BadSource, 0
         if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource, 0
         if r.saidsize != 0 || r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText, 0
         for j in 0..int r.textsize / PLACEMENT {
-          if load u32 incoming (run + j * PLACEMENT) >= u32 text.inter.GLYPHS then return BadSource, 0
+          if !scene.list.validglyph face (load u32 incoming (run + j * PLACEMENT)) then return BadSource, 0
         }
       }
       off = off + whole
@@ -3025,9 +3030,9 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
         let run = clipwide k gx gy n.w n.h
         if size > 0 && run.x0 < run.x1 && run.y0 < run.y1 then {
-          if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run gx gy n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
-            let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
-            paint.glyphs.run g run gx gy n.em n.weight (clampalpha n.color) placements dim onto
+          let resource = if listed < 0 then r.resource else -1
+          scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em n.weight (clampalpha n.color) dim onto {
+            if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
           }
         }
       } else if n.kind == Text && r.resource >= 0 then {

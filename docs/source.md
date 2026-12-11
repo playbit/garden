@@ -128,7 +128,7 @@ flowchart TB
   repository. The file `src/tests/clicker.g` holds every definition of
   the namespace `tests.clicker`, and the directory `src/tests/clicker/`
   the namespaces under it, each a file of its own:
-  `src/std/ui.g`, `src/std/ui/font.g`. A namespace has a file, a directory
+  `src/std/ui.g`, `src/std/ui/edit.g`. A namespace has a file, a directory
   or both. The root namespace has no name for a file to carry: its
   definitions are in `src/prelude.g`, and no namespace of the root is
   named `prelude`. A type's

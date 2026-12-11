@@ -433,14 +433,17 @@ blob share its slot. `lang assets src <program>` prints each slot's number
 and id. The executable records each slot's id. At start init supplies one
 read-only Memory object
 ([layouts](source-build.md#executables-with-blob-constants)). When the
-system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
+system image's public catalog holds complete payloads for every
 slot, that Memory is the catalog itself: a count, a length and an id for
 each entry, then the entries' bytes. It is copied for no program
 and charged to none, and the program can read all of it: every blob in it
 is public. Otherwise the Memory is a one-page blob table. Each slot
 names a catalog entry, a local record or a pager for its declared ID.
-The runtime lends each slot as a slice before
-any global initializer runs. A writable mapping ends the cell with
+An image-installed v2 descriptor binds its pages at first use of the
+constant in each cell. Its length comes from the image, and a byte access
+requests the corresponding verified chunk. A boot without filesystem service
+or a filesystem bootstrap role sees an empty slice for these descriptors.
+Other declarations follow the ordinary launch checks. A writable mapping ends the cell with
 `SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A store blob that cannot be mapped ends the cell at that
 first use with the error, `SYS_E_FULL` when its slot has no room for the

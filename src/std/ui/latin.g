@@ -98,7 +98,7 @@ global placements arr 1048576 byte
 
 global placed int
 global shapes int
-global emoji std.text.noto.Face
+global fonts std.text.Fonts
 
 fn begin = {
   trim moved
@@ -164,7 +164,7 @@ fn identical s str, t str -> bool = {
   true
 }
 
-fn shaperun s str, coord int -> std.text.Run = if emoji.cmap.len > 0 then std.text.mixed s coord (ref emoji) else std.text.shape s coord
+fn shaperun s str, coord int -> std.text.Run = std.text.fallback s coord (ref fonts)
 
 -- A line of text s in ink at the weight coord: an element as wide as
 -- the line, or, with a limit, limit where that is less, which wraps it;
@@ -327,9 +327,11 @@ fn height i int -> int = {
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
 
 -- The union of the pinned COLRv1 clip boxes, in the line's Inter units.
-fn glyphbounds id int, coord int, color bool -> int, int, int, int = {
-  if color then return -256, -832, 2752, 2048
-  std.text.bounds id coord
+fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int = {
+  use std.text
+  if font == text.ColorEmoji then return -256, -832, 2752, 2048
+  if font == text.Cjk then return text.cjk.bounds id coord
+  text.bounds id coord
 }
 
 -- Glyphs start to end of run r as a glyph run's placements, written
@@ -338,6 +340,7 @@ fn glyphbounds id int, coord int, color bool -> int, int, int, int = {
 -- their width and height, in units, the line lineheight high.
 fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = {
   let first = r.glyphs[start]
+  let coord = if first.font == std.text.Cjk then std.text.cjk.coordinate r.coord else r.coord
   let base = lineheight / 2 + RISE
   var left = fixed (first.pen - pen)
   var right = fixed (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
@@ -345,7 +348,7 @@ fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> in
   var bottom = lineheight * 64
   for j in start..end {
     let g = r.glyphs[j]
-    let xmin, ymin, xmax, ymax = glyphbounds g.id r.coord first.emoji
+    let xmin, ymin, xmax, ymax = glyphbounds g.id coord first.font
     let origin = g.pen + g.dx - pen
     left = min left (fixed (origin + xmin))
     right = max right (fixed (origin + xmax))
@@ -371,6 +374,7 @@ fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> in
 -- one element's runs apart: its text's and the dots of a cut. Return
 -- the first packet's id, the baseline origin they share when drawn.
 fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int, salt int, told int, upto int, rowfirst u32 -> u32 = {
+  use std.text
   let id = claim (mix els[i].key (u64 (salt + start))) els[i].key
   if id == 0 || nout == NODES then return rowfirst
   let row = if rowfirst == 0 then id else rowfirst
@@ -382,8 +386,10 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
   for b in 0..said { placements[placed + b] = r.source[shown + b] }
   placed = placed + said
-  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
-  if els[i].lit && !first.emoji then node = shimmered node
+  let coord = if first.font == text.Cjk then text.cjk.coordinate r.coord else r.coord
+  let resource = if first.font == text.ColorEmoji then text.noto.name () else if first.font == text.Cjk then text.cjk.name () else text.fontname
+  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.font == text.ColorEmoji then 0 else u32 (coord + text.variation.ONE)), color = els[i].color, resource = resource, saidsize = u32 said }
+  if els[i].lit && first.font != text.ColorEmoji then node = shimmered node
   if queue id node off (placed - off) then want i
   row
 }
@@ -455,7 +461,7 @@ fn packetend r ref std.text.Run, start int, end int, told int -> int, int = {
   }
   let most = (scene.store.TEXT_MAX - (clusterat r upto - base)) / scene.PLACEMENT
   var last = start + 1
-  while last < end && last - start < most && r.glyphs[last].emoji == r.glyphs[start].emoji {
+  while last < end && last - start < most && r.glyphs[last].font == r.glyphs[start].font {
     last = last + 1
   }
   last, upto
@@ -503,10 +509,11 @@ fn indexedrow i int, parent u32, x i32, y i32, r ref std.text.Run, first int, en
   var j = first
   if first == 0 then sources i parent x y 0 r.source[0..clusterat r first] 0
   while j < end {
+    use std.text
     let base = clusterat r j
-    let emoji = r.glyphs[j].emoji
+    let font = r.glyphs[j].font
     var k = j + 1
-    while k < end && r.glyphs[k].emoji == emoji && (k - j + 1) * (scene.PLACEMENT + 1) + clusterat r k - base <= scene.store.TEXT_MAX {
+    while k < end && r.glyphs[k].font == font && (k - j + 1) * (scene.PLACEMENT + 1) + clusterat r k - base <= scene.store.TEXT_MAX {
       k = k + 1
     }
     let after = clusterat r k
@@ -520,8 +527,10 @@ fn indexedrow i int, parent u32, x i32, y i32, r ref std.text.Run, first int, en
     placed = placed + k - j
     for b in 0..size { placements[placed + b] = r.source[base + b] }
     placed = placed + size
-    var n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if emoji then std.text.noto.name () else std.text.fontname), flags = scene.NODE_SELECTABLE, saidsize = u32 size }
-    if els[i].lit && !emoji then n = shimmered n
+    let coord = if font == text.Cjk then text.cjk.coordinate r.coord else r.coord
+    let name = if font == text.Cjk then text.cjk.name () else if font == text.ColorEmoji then text.noto.name () else text.fontname
+    var n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if font == text.ColorEmoji then 0 else u32 (coord + text.variation.ONE)), color = els[i].color, resource = name, flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    if els[i].lit && font != text.ColorEmoji then n = shimmered n
     if queue id n off (placed - off) then want i
     sources i parent x y (base + size) r.source[base + size..after] row
     j = k

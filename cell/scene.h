@@ -114,9 +114,13 @@
  * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
  * with the next frame drawn for another reason. A cell that is no client,
  * or one that ended, draws nothing. */
-#define SCENE_NODE_CELL      4
-#define SCENE_NODE_OUTLINE   5 /* a prepared quadratic outline at w x h in color */
-#define SCENE_NODE_GLYPH_RUN 6 /* sfnt SHA-256 in resource, em and weight, then placements */
+#define SCENE_NODE_CELL    4
+#define SCENE_NODE_OUTLINE 5 /* a prepared quadratic outline at w x h in color */
+/* GLYPH_RUN names the raw sfnt SHA-256 in resource. Inter, Noto Sans CJK JP
+ * and Noto Color Emoji are stock faces. For Noto the compositor resolves its
+ * own declared read-only blob on first draw. Other color faces need an
+ * admitted COLOR_FONT resource in this scene. */
+#define SCENE_NODE_GLYPH_RUN 6
 /* SURFACE: a part of the scene the compositor places over everything it
  * draws, the other clients' tiles too: a menu. What is under it is drawn
  * after every tile, from the surface's place, which is its parent's origin
@@ -203,7 +207,7 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_PAINT_IMAGE 1
 /* What the effect that effect names makes of color, of the four numbers
  * of source, of seed and of the scene's time: a box's with no blur, or
- * that of a glyph run of Inter's. The scene draws it anew at every tick
+ * that of an outline glyph run. The scene draws it anew at every tick
  * of its display while the node shows and the effect changes with time,
  * and tells the client nothing of that. An effect not of the catalog,
  * and numbers its entry does not take, are refused. */
@@ -290,7 +294,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_STATES 0x20
 /* group: its color's alpha is its opacity (below, "Scopes"). */
 #define SCENE_NODE_OPACITY 0x40
-#define SCENE_NODE_SELECTABLE 0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
+#define SCENE_NODE_SELECTABLE \
+    0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
 
 /* Scopes. A group shows what is under it inside its clip and at its
  * opacity.
@@ -445,9 +450,9 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
     float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
-    uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */
-    uint32_t flags;        /* SCENE_NODE_*, or 0 */
-    uint32_t curve;        /* SCENE_CURVE_* */
+    uint32_t weight; /* glyph run: the outline face's F2DOT14 weight + 16384; 0 for a color font */
+    uint32_t flags;  /* SCENE_NODE_*, or 0 */
+    uint32_t curve;  /* SCENE_CURVE_* */
     uint32_t duration_ms;  /* with a curve: how long the motion takes; else zero */
     uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows */
@@ -614,7 +619,7 @@ struct scene_state {    /* 40 bytes */
  * an id, a parent, an order and a motion (docs/scene.md 3.2). Each is
  * a struct scene_node and the text_size bytes after it, the two padded
  * to 16, so a draw is at a multiple of 16 from the list's start. A draw
- * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a
+ * is a BOX or a GLYPH_RUN of a stock face, of a COLOR paint each (a
  * run that is a node may be of an EFFECT paint, a run's draw not), with
  * the fields a node of its kind has and those it may carry: its x, y
  * are from the canvas's origin, and its id, parent, order, flags, curve

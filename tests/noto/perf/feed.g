@@ -4,16 +4,17 @@ global facename arr 32 byte
 
 fn main mode int, frames int, changed bool = {
   use std.ui std.scene
-  let font = sys.home.NOTO_EMOJI
   var w = ui.window ()
-  var asset = ui.font.color font
-  if changed then {
-    let bytes = try map asset.object
-    revision.apply bytes
-    asset.desc.hash = sha256 bytes[0..font.len]
+  if mode != 0 then {
+    let font = std.text.noto.FONT
+    var asset = tests.fontobject.color font
+    if changed then {
+      let bytes = try map asset.object
+      revision.apply bytes
+      asset.desc.hash = sha256 bytes[0..font.len]
+    }
+    facename = ui.sendasset (clone w.out) asset
   }
-  facename = ui.sendasset (clone w.out) asset
-  ui.latin.emoji = std.text.noto.open font
   let regular = std.text.variation.coord 400
   let bold = std.text.variation.coord 650
   var samples = arr 80 Sample

@@ -1405,6 +1405,8 @@ global selectiontext arr 128 byte
 -- Sizes opens this page of the same text wrapping as its available
 -- width changes. Addresses, punctuation and glued text exercise the
 -- default opportunities and prohibitions of Unicode line breaking.
+const FONT_SAMPLE str = "Garden 🍃 日本語"
+
 fn wrapping = {
   use std.ui
   heading "Line breaks"
@@ -1424,4 +1426,5 @@ fn wrapping = {
     }
   }
   let _ = ui.hinted 705 (ref selectionfield) selectiontext { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "Type after selecting" GREY
+  ui.text FONT_SAMPLE INK
 }

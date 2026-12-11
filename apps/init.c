@@ -138,7 +138,7 @@ static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t blob_read_port;
 static int64_t fs_number(const char** cursor);
 static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
-static bool compositor_clipboard; /* offered to the current display owner, once */
+static bool    compositor_clipboard;                /* offered to the current display owner, once */
 static uint8_t clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t home_account;                        /* Private Channel to the AP client. */
 static int64_t quic = NONE, quic_client = NONE;
@@ -597,20 +597,36 @@ static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* rec
 static struct cell_asset_catalog catalog;
 static int64_t                   system_catalog, catalog_size;
 
+/* Each installed range's table slot only addresses that range's inbox. Init
+ * keeps both ends so a restarted filesystem can serve already running cells. */
+static struct installed_range {
+    uint8_t  id[32];
+    uint64_t length;
+    int64_t  send, receive;
+} installed[CELL_ASSET_RANGES_MAX];
+static uint32_t installed_count;
+
 /* Whether the image's catalog holds every slot: such a program starts
  * before the filesystem. */
-static bool public_assets(const struct cell_asset_manifest* m) {
+static bool public_assets(const struct cell_asset_manifest* m, bool ranges) {
     for (uint32_t i = 0; i < m->count; i++) { /* Bound: SYS_ASSETS_MAX */
-        uint64_t length;
-        if (!cell_asset(&catalog, m->slots + i * sizeof(struct sys_asset_slot), &length))
+        uint64_t       length;
+        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
+        if (!cell_asset(&catalog, id, &length)
+            && (!ranges || !cell_asset_find(&catalog, id, &length, 1)))
             return false;
     }
     return true;
 }
 
-static int64_t fs_session_open(int64_t root, const uint8_t* blob, bool acknowledge, int64_t* pager);
+static int64_t fs_session_open(
+    int64_t                       root,
+    const uint8_t*                blob,
+    bool                          acknowledge,
+    int64_t*                      pager,
+    const struct installed_range* range);
 static int64_t fs_session(int64_t root, const uint8_t* blob) {
-    return fs_session_open(root, blob, false, NULL);
+    return fs_session_open(root, blob, false, NULL, NULL);
 }
 
 /* The Space the public blob id's record is in, sys.fs's answer on session,
@@ -641,7 +657,7 @@ static int64_t bind_object(int64_t table, int64_t object) {
 /* Resolve the declared ID without a lease. Only a nonempty v2 descriptor
  * needs a live pager. Admission must confirm the same authenticated size. */
 static int64_t resolve_blob(const uint8_t id[32], int64_t* record, bool* paged) {
-    int64_t meta = fs_session_open(blob_fs_root, id, true, NULL);
+    int64_t meta = fs_session_open(blob_fs_root, id, true, NULL, NULL);
     if (meta < 0)
         return meta;
     int64_t r = await_service(meta, PAGE_REPLY, record);
@@ -649,7 +665,7 @@ static int64_t resolve_blob(const uint8_t id[32], int64_t* record, bool* paged) 
     if (r != 0 || !*record)
         return r;
     int64_t pager = 0, length = 0;
-    meta = fs_session_open(blob_fs_root, id, true, &pager);
+    meta = fs_session_open(blob_fs_root, id, true, &pager, NULL);
     if (meta < 0)
         return meta;
     r = await_service(meta, PAGE_REPLY, &length);
@@ -671,7 +687,8 @@ static int64_t place_blobs(
     const struct cell_asset_manifest* m,
     int64_t                           table,
     struct cell_asset_place*          places,
-    bool                              remote) {
+    bool                              remote,
+    bool                              installed_ok) {
     int64_t  session = 0, r = 0;
     uint32_t held = 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
@@ -687,6 +704,25 @@ static int64_t place_blobs(
                 in_catalog = held++;
             }
             places[i].object = in_catalog;
+            continue;
+        }
+        if (cell_asset_find(&catalog, id, &length, 1)) {
+            if (fs == NONE || !installed_ok)
+                continue;
+            for (uint32_t j = 0; j < installed_count; j++) {
+                if (memcmp(installed[j].id, id, 32))
+                    continue;
+                r = cell_cap_clone(installed[j].send, SYS_RIGHT_SEND);
+                if (r >= 0)
+                    r = bind_object(table, r);
+                if (r >= 0) {
+                    places[i].record = (int64_t)length;
+                    places[i].object = (CELL_ASSET_INSTALLED | CELL_ASSET_PAGER) | held++;
+                }
+                break;
+            }
+            if (!installed_count && fs != NONE)
+                r = SYS_E_BUSY; /* named admission retries after the filesystem starts */
             continue;
         }
         if (fs == NONE || !blob_fs_root || fs_restarting.deadline || !cell_of(fs)
@@ -717,12 +753,14 @@ static int64_t place_blobs(
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
  * bound while it is written: the sole capability to it, as CELL_SPAWN's
  * assets takes one. A table refused drops what was bound with it. */
-static int64_t blob_table(const struct cell_asset_manifest* m, bool remote) {
+static int64_t blob_table(const struct cell_asset_manifest* m, bool remote, bool installed_ok) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
     uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
     uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  r = mem < 0 ? mem : table ? place_blobs(m, mem, places, remote) : SYS_E_FULL;
+    int64_t  r = mem < 0 ? mem
+               : table   ? place_blobs(m, mem, places, remote, installed_ok)
+                         : SYS_E_FULL;
     if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
@@ -738,7 +776,8 @@ static int64_t blob_table(const struct cell_asset_manifest* m, bool remote) {
  * the image's public catalog itself when it holds every slot, else a blob
  * table that places each slot, in the catalog or in the file system's
  * store. No byte of a blob is copied or read here. */
-static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry, bool remote) {
+static int64_t binary_assets(
+    int64_t mem, uint64_t size, uint32_t catalog_entry, bool remote, bool installed_ok) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
     struct cell_asset_manifest m;
@@ -746,10 +785,10 @@ static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry,
         return SYS_E_INVALID;
     if (!m.count)
         return 0;
-    if (public_assets(&m))
+    if (public_assets(&m, false) || (public_assets(&m, true) && (fs == NONE || !installed_ok)))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
     private_program_assets |= catalog_entry;
-    return blob_table(&m, remote);
+    return blob_table(&m, remote, installed_ok);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -765,7 +804,7 @@ static void catalog_assets(uint32_t entries) {
             SYS_OP_PROGRAM_ASSETS, (uint64_t)instance_, i, 0, (uint64_t)&size, 0, 0);
         int64_t result = mem;
         if (mem >= 0) {
-            int64_t grant = binary_assets(mem, size, 1u << i, false);
+            int64_t grant = binary_assets(mem, size, 1u << i, false, true);
             drop(mem);
             result = grant < 0 ? grant : SYS_E_INVALID;
             if (grant > 0) {
@@ -853,7 +892,7 @@ static int64_t cell_start(
         slot == SYS_CELL_ANY
         || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client
             && (int64_t)slot != vault);
-    int64_t assets = binary_assets(mem, size, 0, remote);
+    int64_t assets = binary_assets(mem, size, 0, remote, remote);
     if (assets < 0) {
         if (resource_refused)
             *resource_refused = true;
@@ -2419,7 +2458,11 @@ static void connect_home(void) {
  * root an acknowledged blob Attach requests one reply: its grant or size,
  * or, with a page endpoint, admission to serve that range. */
 static int64_t fs_session_open(
-    int64_t root, const uint8_t* blob, bool acknowledge, int64_t* pager) {
+    int64_t                       root,
+    const uint8_t*                blob,
+    bool                          acknowledge,
+    int64_t*                      pager,
+    const struct installed_range* range) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -2437,7 +2480,11 @@ static int64_t fs_session_open(
         cell_cap_clone(server, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
     };
     r = caps[0] < 0 ? caps[0] : caps[1];
-    if (r >= 0 && pager) {
+    if (r >= 0 && range) {
+        attach.scope = -(int64_t)range->length;
+        attach.pages.tag = 1;
+        r = caps[2] = cell_cap_clone(range->receive, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    } else if (r >= 0 && pager) {
         *pager = cell_channel_create(
             SYS_CHANNEL_DEPTH,
             SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
@@ -2447,10 +2494,12 @@ static int64_t fs_session_open(
         attach.pages.tag = 1;
     }
     if (r >= 0)
-        r = cell_msg_send(root, &attach, sizeof attach, caps, pager ? 3 : 2, SYS_MSG_NOW);
+        r = cell_msg_send(root, &attach, sizeof attach, caps, pager || range ? 3 : 2, SYS_MSG_NOW);
     drop(server);
     if (r >= 0)
         return client;
+    if (range && caps[0] >= 0 && caps[1] >= 0 && caps[2] > 0)
+        drop(caps[2]);
     if (pager && *pager > 0) {
         drop(*pager);
         drop(caps[2]);
@@ -2461,6 +2510,36 @@ static int64_t fs_session_open(
         drop(caps[1]);
     drop(client);
     return r;
+}
+
+static void serve_installed_ranges(void) {
+    if (!installed_count) {
+        const uint8_t* row = catalog.entries;
+        for (uint32_t i = 0; i < catalog.count; i++, row += sizeof(struct cell_asset_entry)) {
+            struct cell_asset_entry e;
+            memcpy(&e, row, sizeof e);
+            if (!(e.length & CELL_ASSET_DESCRIPTOR))
+                continue;
+            cell_assert(installed_count < CELL_ASSET_RANGES_MAX);
+            struct installed_range* range = &installed[installed_count++];
+            memcpy(range->id, e.blob, 32);
+            range->length = e.length ^ CELL_ASSET_DESCRIPTOR;
+            range->send = cell_channel_create(
+                SYS_CHANNEL_DEPTH,
+                SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+                SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+                &range->receive);
+            if (range->send < 0 || uncounted(range->receive) < 0)
+                fail("installed range inbox");
+        }
+    }
+    for (uint32_t i = 0; i < installed_count; i++) {
+        struct installed_range* range = &installed[i];
+        int64_t                 r = fs_session_open(blob_fs_root, range->id, false, NULL, range);
+        if (r < 0)
+            fail("installed range receiver");
+        drop(r);
+    }
 }
 
 static int64_t fs_payload_boot(int64_t root) {
@@ -2512,6 +2591,7 @@ static void wire(void) {
         if (boot < 0)
             fail("prepare filesystem boot");
         start_binary(fs, 0, boot);
+        serve_installed_ranges();
         fs_started = cell_ticks();
         if (source_cell != NONE) {
             source_asset_session = fs_session(blob_fs_root, NULL);
@@ -4851,7 +4931,9 @@ static int64_t stage_program_image(int64_t o, const uint8_t code[32], bool root)
     if (root && (access.reads & ~1u))
         return SYS_E_RIGHTS; /* a direct start supplies no external namespace bindings */
     struct cell_asset_manifest manifest;
-    return cell_assets(image, size, &manifest) && public_assets(&manifest) ? 0 : INIT_E_ASSETS;
+    return cell_assets(image, size, &manifest) && public_assets(&manifest, true)
+             ? 0
+             : INIT_E_ASSETS;
 }
 
 /* Ask only the verified Source on init's private build endpoint. A PUSH
@@ -5399,6 +5481,7 @@ static void restore_fs(void) {
     if (k >= 0) {
         if (record_restart(&fs_restarting.previous, k, &made, fs_restarting.owner)) {
             fs = k;
+            serve_installed_ranges();
             fs_started = cell_ticks();
             if (source_asset_updates)
                 renew_source_assets();
@@ -6076,7 +6159,7 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     memcpy(identity.binary, obj->hash, 32);
     uint64_t size = obj->size;
     /* The named catalog retains its grants through filesystem restarts. */
-    int64_t assets = binary_assets(frozen, size, 0, false);
+    int64_t assets = binary_assets(frozen, size, 0, false, true);
     int64_t slot =
         assets < 0
             ? assets
@@ -6179,7 +6262,8 @@ static void lifecycle(const struct sys_event* e) {
         const uint32_t clipboard_request = SYS_BOOT_CLIENT_CLIPBOARD;
         if (compositor_clipboard && e->endpoint == (uint64_t)to_display && e->ncaps == 1
             && e->size == sizeof clipboard_request
-            && !memcmp(e->payload, &clipboard_request, sizeof clipboard_request)) {
+            && !memcmp(e->payload, &clipboard_request, sizeof clipboard_request))
+        {
             compositor_clipboard = false;
             int64_t reply = (int64_t)e->caps[0];
             if (!clipboard_admin || offer_clipboard(reply, 0) < 0)

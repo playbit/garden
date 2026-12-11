@@ -200,7 +200,8 @@ static int hold_assets(const struct share_assets* assets) {
     /* A source-only boot can install a local program using the image catalog. */
     for (uint32_t i = 0; i < assets->count; i++) {
         uint64_t length;
-        if (!cell_asset(&catalog, assets->entries[i].id, &length))
+        if (!cell_asset(&catalog, assets->entries[i].id, &length)
+            && !cell_asset_find(&catalog, assets->entries[i].id, &length, 1))
             return 0;
     }
     return 1;
@@ -333,6 +334,8 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
+        if (cell_asset_find(&catalog, id, &length, 1))
+            continue; /* the image already admits this installed range by its descriptor */
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !retain)
             continue;
@@ -378,6 +381,9 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
         struct fs_message q = { .op = publish ? FSHARE_EXPORT : FSHARE_FETCH };
         struct fs_result  r;
         memcpy(q.data, assets->entries[i].id, 32);
+        uint64_t installed_length;
+        if (cell_asset_find(&catalog, q.data, &installed_length, 1))
+            continue;
         if (build_now() >= install_deadline) {
             ok = 0;
         } else if (publish) {

@@ -205,8 +205,8 @@ if [ -z "$sdk" ]; then
   # them there is no image yet to be behind.
   for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
     [ -f "$made" ] || continue
-    newer="$(find $SYSTEM_ASSETS -newer "$made" 2> /dev/null | head -n 1)"
-    [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which checks that a constant holds the file's id and builds the catalog and the image again"
+    newer="$(find $SYSTEM_ASSETS tools/system-ranges.txt -newer "$made" 2> /dev/null | head -n 1)"
+    [ -z "$newer" ] || die "$newer changed after $made was written: run make, the whole build, which builds the catalog and the image again"
   done
 else
   # By itself. The tree and the directory are made whole paths before the

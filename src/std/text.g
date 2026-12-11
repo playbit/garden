@@ -92,12 +92,14 @@ fn layout face Face, atlas slice byte, text str, out view Glyph -> Line = {
   line
 }
 
+type FontKind = enum#byte Inter#0 | ColorEmoji#1 | Cjk#2
+
 -- Positioned in font units (1/2048 em for the bundled default instance).
 -- dy is positive upwards, as in OpenType. Pen and advances stay fractional
 -- in scene units until rasterization. Clusters index the original UTF-8.
 type Positioned = rec
   id int,
-  emoji bool,
+  font FontKind,
   cluster int,
   invisible u32,
   pen int,
@@ -124,7 +126,7 @@ fn fontinit = {
   fontname = sha256 inter.FONT
   face = try truetype.open inter.FONT
   assert face.glyphs == inter.GLYPHS
-  variation.init ()
+  variation.interaxis = try variation.open inter.FONT
   definitions = try truetype.table inter.FONT 0x47444546
   substitutions = try truetype.table inter.FONT 0x47535542
   positioning = try truetype.table inter.FONT 0x47504F53
@@ -138,8 +140,8 @@ fn fontinit = {
   pos[1] = 0x6D61726B
   pos[2] = 0x6D6B6D6B
   let gsub = inter.FONT[substitutions.off..substitutions.off + substitutions.len]
-  substitute.prepare gsub (opentype.plan gsub 0x454E4720 sub) subplan
-  posplan = opentype.plan inter.FONT[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
+  substitute.prepare gsub (opentype.plan gsub 0x6C61746E 0x454E4720 sub) subplan
+  posplan = opentype.plan inter.FONT[positioning.off..positioning.off + positioning.len] 0x6C61746E 0x454E4720 pos
 }
 
 -- Whether a Hangul jamo or syllable of class g joins the one of class
@@ -242,9 +244,9 @@ fn shape s str, coord int -> Run = {
   fontinit ()
   var glyphs = buffer Positioned
   latin.nominal s glyphs
-  let count = substitute.apply inter.FONT[substitutions.off..substitutions.off + substitutions.len] subplan glyphs
+  let count = substitute.apply inter.FONT[substitutions.off..substitutions.off + substitutions.len] subplan.layout subplan.entries glyphs
   for i in 0..count {
-    if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance glyphs[i].id coord
+    if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance inter.FONT face variation.interaxis glyphs[i].id coord
   }
   position.apply inter.FONT[definitions.off..definitions.off + definitions.len] inter.FONT[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord
   var pen = 0
@@ -255,33 +257,90 @@ fn shape s str, coord int -> Run = {
   Run { s, glyphs[0..count], pen, coord }
 }
 
--- Positions share Inter's units. Shape contiguous Latin spans together so
--- ligatures and kerning survive, stopping exactly at a face change.
-fn mixed s str, coord int, font ref noto.Face -> Run = {
+-- A chain is walked for an extended grapheme. An explicit emoji presentation
+-- and an emoji ligature request the color glyph when that face has it.
+type Fonts = rec order buffer 3 FontKind, color noto.Face
+
+fn covers bytes str, f truetype.Face, s str -> bool = {
+  if f.units == 0 then return false
+  var b = 0
+  while b < s.len {
+    let cp, n = codepoint s b
+    if unicode.properties cp & unicode.IGNORABLE == 0 && try truetype.glyph bytes f (latin.alias cp) == 0 then return false
+    b = b + n
+  }
+  true
+}
+
+fn choose fonts ref Fonts, s str -> FontKind, int = {
+  if s.len == 1 && s[0] < 128 then return Inter, 0
+  var color = 0
+  if noto.candidate s then {
+    let bytes = noto.FONT
+    if bytes.len > 0 then {
+      if fonts.color.cmap.len == 0 then fonts.color = noto.open bytes
+      color = noto.glyph fonts.color bytes s
+    }
+  }
+  for kind in fonts.order {
+    if kind == Inter && color == 0 && covers inter.FONT face s then return Inter, 0
+    if kind == ColorEmoji && color != 0 then return ColorEmoji, color
+    if kind == Cjk && cjk.ready () && cjk.covers (cjk.bytes ()) cjk.family.tt s then return Cjk, 0
+  }
+  Inter, 0
+}
+
+fn fallback s str, coord int, fonts ref Fonts -> Run = {
   fontinit ()
+  if fonts.order.len == 0 then {
+    push fonts.order Inter
+    push fonts.order ColorEmoji
+    push fonts.order Cjk
+  }
+  var ascii = true
+  for b in s {
+    if b >= 128 then {
+      ascii = false
+      break
+    }
+  }
+  if ascii then return shape s coord
   var glyphs = buffer Positioned
   var pen = 0
   var start = 0
   var b = 0
+  var current = Inter
+  var script = 0
   while b < s.len {
-    let next = nextstop s b
-    let id = noto.glyph font s[b..next]
-    if id != 0 then {
-      if b > start then pen = appendlatin s start b coord glyphs pen
-      let advance = noto.ADVANCE * face.units / noto.UNITS
-      push glyphs Positioned { id = id, emoji = true, cluster = b, pen = pen, advance = advance }
-      pen = pen + advance
-      start = next
+    let end = nextstop s b
+    let kind, id = choose fonts s[b..end]
+    var which = 0
+    if kind == Cjk then {
+      let scalar, _ = codepoint s b
+      which = unicode.cjkscript scalar
     }
-    b = next
+    if kind != current || kind == Cjk && script != 0 && which != 0 && which != script || kind == ColorEmoji then {
+      if b > start then pen = appendrun current script s start b coord glyphs pen
+      start = b
+      current = kind
+      script = which
+    }
+    if which != 0 then script = which
+    if kind == ColorEmoji then {
+      let advance = noto.ADVANCE * face.units / noto.UNITS
+      push glyphs Positioned { id = id, font = kind, cluster = b, pen = pen, advance = advance }
+      pen = pen + advance
+      start = end
+    }
+    b = end
   }
-  if start == 0 then return shape s coord
-  if start < s.len then pen = appendlatin s start s.len coord glyphs pen
+  if start == 0 && current == Inter then return shape s coord
+  if start < s.len then pen = appendrun current script s start s.len coord glyphs pen
   Run { s, glyphs[0..glyphs.len], pen, coord }
 }
 
-fn appendlatin s str, start int, end int, coord int, out ref buffer Positioned, pen int -> int = {
-  let r = shape s[start..end] coord
+fn appendrun kind FontKind, script int, s str, start int, end int, coord int, out ref buffer Positioned, pen int -> int = {
+  let r = if kind == Cjk then cjk.shape cjk.family (cjk.bytes ()) s[start..end] (variation.weight coord) script else shape s[start..end] coord
   for g in r.glyphs {
     var entry = g
     entry.cluster = g.cluster + start
@@ -401,23 +460,27 @@ fn floorunit x f32 -> int = {
   if f32 i > x then i - 1 else i
 }
 
+fn vertexbounds vs ref truetype.Vertices, coord int -> GlyphBounds = {
+  var lo = outline.Point { }
+  var hi = outline.Point { }
+  if vs.points.len > 0 then {
+    lo = vs.points[0].p
+    hi = lo
+    for v in vs.points {
+      lo = outline.Point { outline.low lo.x v.p.x, outline.low lo.y v.p.y }
+      hi = outline.Point { outline.high hi.x v.p.x, outline.high hi.y v.p.y }
+    }
+  }
+  GlyphBounds { coord, floorunit lo.x, floorunit lo.y, -floorunit (-hi.x), -floorunit (-hi.y) }
+}
+
 fn bounds id int, coord int -> int, int, int, int = {
   if coord == 0 then return truetype.bounds inter.FONT face id
   let b = ref boundsbyid[id]
   if b.coord != coord then {
     var vs = truetype.Vertices { }
     assert truetype.flatten inter.FONT face id coord vs
-    var lo = outline.Point { }
-    var hi = outline.Point { }
-    if vs.points.len > 0 then {
-      lo = vs.points[0].p
-      hi = lo
-      for v in vs.points {
-        lo = outline.Point { outline.low lo.x v.p.x, outline.low lo.y v.p.y }
-        hi = outline.Point { outline.high hi.x v.p.x, outline.high hi.y v.p.y }
-      }
-    }
-    b = GlyphBounds { coord, floorunit lo.x, floorunit lo.y, -floorunit (-hi.x), -floorunit (-hi.y) }
+    b = vertexbounds vs coord
   }
   b.xmin, b.ymin, b.xmax, b.ymax
 }

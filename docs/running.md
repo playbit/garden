@@ -463,6 +463,37 @@ The fixture also checks the compiler’s stack report for eight active leases
 with each mix of ordinary and pager sessions that includes a pager, the
 browser reader, the transfer worker and the vault watcher.
 
+### Installed ranges with an offline origin
+
+Supply unmodified copies of the declared fonts. The fixture checks them
+against the image's range descriptors before building a disposable
+filesystem with their public objects as its origin. The consumer, its
+asset table and the verified filesystem chunk cache use the production code.
+
+```sh
+python3 tests/installed-blobs/build.py --reader _build/installed-blobs \
+    /path/to/NotoSansCJKjp-VF.ttf _build/noto/Noto-COLRv1.ttf
+./run.sh incognito=1 _build/installed-blobs/reader.bin > _build/installed-blobs/offline.log 2>&1
+./run.sh incognito=1 fs=0 fsclient=1 \
+    _build/installed-blobs/fs.g.bin _build/installed-blobs/reader.bin > _build/installed-blobs/cold.log 2>&1
+python3 tests/installed-blobs/check.py _build/installed-blobs/offline.log _build/installed-blobs/cold.log
+```
+
+The first boot prints `installed no filesystem fallback`. The second prints
+both lengths before the first origin request. Two children read the first
+chunk of each face concurrently, then a third reads from the verified
+cache. The `installed origin` lines identify the requested descriptors,
+manifests and chunks. `installed shared cold ns` gives the two competing
+read times followed by the warm read. For a Gallery boot, give this
+filesystem the `fs=` role and keep the Gallery's ordinary scene channel.
+To compare the Gallery's mixed line with HarfBuzz and hash its Japanese
+composition before and after commit, run:
+
+```sh
+python3 tests/ui-gallery.py --font-ranges _build/installed-blobs/fs.g.bin --out _build/font-gallery
+python3 tests/text_shape.py --fallback _build/font-gallery/font-shape.log _build/noto/Noto-COLRv1.ttf /path/to/NotoSansCJKjp-VF.ttf
+```
+
 ### Install a program with blob constants offline
 
 Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.

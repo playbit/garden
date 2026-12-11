@@ -55,7 +55,7 @@ fn reference g ref std.wgpu.Gpu, target std.paint.sdr.Target, r ref std.text.Run
     store all (i * std.scene.PLACEMENT) std.scene.Placement { u32 a.id, i32 (latin.fixed (a.pen + a.dx)), i32 (-latin.fixed a.dy) }
   }
   paint.begin g paint.Screen { f32 W, f32 H, scale } frame.rounds[0..0]
-  paint.glyphs.run g paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } x y latin.EM (u32 (r.coord + std.text.variation.ONE)) WHITE all 0 target.view
+  paint.glyphs.run g std.text.Inter paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } x y latin.EM (u32 (r.coord + std.text.variation.ONE)) WHITE all 0 target.view
   paint.part g target.view
   assert paint.sdr.capture g target expected[0..BYTES]
 }

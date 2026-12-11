@@ -16,8 +16,7 @@ Section 5 names what is left out, and section 6 what Rasmus decided
 and what is open.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
-[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md) ·
-[The text steps](ui_text_plan.md)
+[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
 
 ## 1) The parts
 
@@ -216,16 +215,36 @@ A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
 
-Inter glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
+Inter and Noto CJK glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
 instance passes the first word of its curves and winding bands from
 `std/paint.wgsl` to `coverage` in `std/outline/gpu.wgsl`. Adjacent
 outlines on the same pipeline can then draw in one call, keeping their
 order. The painter reuses an outline at any em size and retains up to
-65 normalized weights of each glyph. New outlines go into consecutive
+65 normalized weights per face and glyph ID. New outlines go into consecutive
 rows. At the end of the texture allocation starts again at the top.
 It submits any staged quads that still read rows before replacing them.
 Only the new outline's rows are uploaded.
 [Shared outline measurements](measurements/shared-glyph-outlines.md)
+
+Stock glyph runs name the SHA-256 of the exact sfnt bytes. The shaper
+and the compositor each declare the two Noto faces by their verified range
+IDs. The scene checks the stock glyph ID and weight, then the painter reads
+the face it needs. A client may also register a COLRv1 face through its
+existing scene resource channel. [Scene protocol](../cell/scene.h)
+
+| Stock face | Verified public range | Bytes | Licence |
+|---|---|---:|---|
+| Noto Sans CJK JP Variable | [Bze3zDRqjwKtyMATJdw3cxJzf6HDQV8QPjNNvpozVWww](https://blob.garden/Bze3zDRqjwKtyMATJdw3cxJzf6HDQV8QPjNNvpozVWww) | 36,174,296 | [SIL OFL 1.1](../tools/ui-assets/Noto-CJK-LICENSE.txt) |
+| Noto Color Emoji | [CqKRnqi19A7QwsSDtzjNF9cCb6XswPJ1U2eieYH1LP6R](https://blob.garden/CqKRnqi19A7QwsSDtzjNF9cCb6XswPJ1U2eieYH1LP6R) | 5,038,236 | [SIL OFL 1.1](../tools/ui-assets/colr/LICENSE) |
+
+The outline reader uses the face's cmap, variation axis and default metrics.
+CJK uses cmap format 12 for both BMP and supplementary characters. When a
+contour or its winding bands exceed the painter's fixed bounds, the painter
+uses glyph zero from the same face. At the default weight, 21 CJK glyphs
+exceed these bounds, including U+9F98. Ideographs use their Japanese forms.
+An ideographic variation selector leaves the base form in place. Color emoji
+keeps its COLRv1 paint graph.
+[Verified range mappings](file_system.md#first-touch-of-a-public-range)
 
 A **texture paint** fills the shape with pixels that something else
 made. Every source is the same paint, so each can be masked by any
@@ -326,7 +345,7 @@ producers.
   picture (3.5). This is the stateless path inside the retained tree: a
   chart, a game board or a code editor's text need no node per mark,
   and the inspector's tree has the canvas and none of its draws. A
-  draw is a box of a color or a run of Inter's glyphs. In a list,
+  draw is a box of a color or a run of glyphs from a stock face. In a list,
   `row_first` names the current line's first glyph draw by its byte
   offset plus one. Zero or any other offset starts a new line at the
   draw's first placement. Boxes leave the line alone. Both list painters
@@ -359,8 +378,7 @@ producers.
   it lets go by name when the next one is shown (`std.ui.image`).
 
 A canvas is to nest: a display list names another canvas's texture as a
-paint. No list does yet, and a draw is no image, outline or color
-font's run either: the gallery's chart asks for none.
+paint. A list currently draws boxes and stock glyph runs.
 
 Each stream has its own wire server and its own device, and devices
 share no texture. One IOSurface imported into both devices as shared
@@ -396,7 +414,7 @@ back, to the bytes its own fill makes, which it falls back to.
 
 An effect is a paint: an id from a fixed catalog, four numbers and a
 seed, checked like any field (cell/scene.h, `SCENE_PAINT_EFFECT`). A
-box's fill and a run of Inter's glyphs may have one. `std.fx` holds the
+box's fill and an outline glyph run may have one. `std.fx` holds the
 catalog. Each entry is a WGSL fragment stage, which the painter's own
 shader goes before, the ranges of its four numbers, a predicate that
 says whether it changes with time, and a packer, which makes of the
@@ -622,7 +640,7 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
   conversation's, are still described whole.
 - A keyed block whose version did not change is not run, and its nodes
   stay: `std.ui.memo`. A text in it keeps its shaped line.
-- Text is Inter Variable at the design's one size, shaped in the
+- Text uses the kit's face chain at the design's one size, shaped in the
   program and sent as glyph runs. Elements share a shaped line while its
   UTF-8 bytes and normalized weight match. A wrapped line keeps its row
   boundaries at one width
@@ -696,10 +714,17 @@ gallery is the one caller of each.
 
 ## 5) Left out, by name
 
-[The text plan](ui_text_plan.md) covers the remaining font work.
-
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
-  Rich text comes after the first apps are written on the library.
+  Rich text comes after the first apps are written on the library. Formatting
+  lives beside the text. A change in face, size, axes or shaping features
+  starts a new shaping run.
+- **Text layout.** Large fields lay out paragraphs in slices on the UI cell.
+  A separate layout worker would need an idle-cell memory measurement.
+  Soft hyphens, automatic hyphenation and dictionary line breaks remain open.
+- **Text rendering.** The painter draws unhinted outlines. A cache of glyph
+  coverage at a fixed size would need a measured gain over outlines and a
+  memory budget. A blinking caret needs a repeating scene motion so the
+  program can sleep between edits.
 - **Other input methods.** Garden’s hardware input method, text replacement and a web composition sender remain open. The Mac sender is described in [the runner](vzrun.md).
 - **Reading aloud and dictionary lookup** for a selection of shown text (3.9).
 - **Undo among several people, and changes of focus as undo steps.** A
@@ -741,7 +766,7 @@ Decided by Rasmus on 2026-12-06:
 
 Decided by Rasmus on 2026-12-07:
 
-- The kit's text is Inter Variable, as Home's design has it. The
+- The kit starts its font chain with Inter Variable, as Home's design specifies. The
   pixel-font labels the kit began with are gone.
 - A glyph run says text in its payload, after its placements, a word
   of the node record saying how many bytes (`said_size`, docs/m4.md

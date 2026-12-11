@@ -97,7 +97,7 @@ fn metadata id std.fs.Digest -> std.fs.Reply = {
   let stored = recordread (key id) 0 d
   if stored == -66 then return fs.Reply { status = fs.Missing }
   if stored < 0 then return fs.Reply { status = status (blobs.failure stored) }
-  if stored != 64 then return fs.Reply { status = fs.Damaged }
+  if stored != 64 || !blobs.same id (sha256 d) then return fs.Reply { status = fs.Damaged }
   let size = load int d 8
   if size < 0 || load int d 16 != 0 || load int d 24 != 0 then return fs.Reply { status = fs.Damaged }
   if size == 0 && !blobs.same d[32..64] (sha256 "") then return fs.Reply { status = fs.Damaged }
@@ -118,6 +118,7 @@ fn read id std.fs.Digest, offset int, length int, provider ref shared.Provider, 
   let info = described.info
   let d = info.descriptor
   let size = load int d 8
+  if page && length != size then return fs.Reply { status = fs.Damaged }
   let chunks = count size
   let manifest = try decode fs.Digest d[32..64]
   if length == 0 || offset >= size then return fs.Reply { info = info }

@@ -113,7 +113,7 @@ def compare_pixels(console, gid):
         black.extend(srgb(c) for c in rgb)
         white.extend(srgb(c+1-a) for c in rgb)
         alpha.append(round(255*min(a, 1)))
-    ref = subprocess.check_output([ROOT/"_build/noto/reference", ROOT/"src/sys/noto-emoji.ttf", "32", str(gid)])
+    ref = subprocess.check_output([ROOT/"_build/noto/reference", ROOT/"_build/noto/Noto-COLRv1.ttf", "32", str(gid)])
     size = (50, 48)
     area = size[0]*size[1]
     expected = [Image.frombytes("RGB", size, ref[:3*area]), Image.frombytes("RGB", size, ref[3*area:6*area]),
@@ -129,10 +129,14 @@ def main():
     subprocess.run(["gmake", "_build/noto/reference"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"_build") as folder:
         work = Path(folder)
+        origin = work/"origin"
+        subprocess.run(["python3", ROOT/"tests/installed-blobs/build.py", origin,
+                        ROOT/"_build/noto/Noto-COLRv1.ttf"], check=True)
         src = work/"src"
         shutil.copytree(ROOT/"src", src)
         app = src/"tests"/"colorcache"
         app.mkdir()
+        shutil.copyfile(ROOT/"tests/noto/object.g", src/"tests/fontobject.g")
         shutil.copyfile(ROOT/"tests/noto/unpack.g", src/"tests/fontfixture.g")
         shutil.copyfile(ROOT/"tests/noto/cache.g", app.with_suffix(".g"))
         font = square_font()
@@ -144,8 +148,9 @@ def main():
                            cwd=ROOT, stdout=generated, check=True)
         subprocess.run([ROOT/"_build/app-backend", "--direct", ROOT/"_build/app.env", work/"cell.c", work],
                        cwd=ROOT, check=True)
-        run = subprocess.run(["./run.sh", "incognito=1", "gpu=0", "_build/apps/gpu.bin",
-                              str((work/"app.bin").relative_to(ROOT))], cwd=ROOT,
+        run = subprocess.run(["./run.sh", "incognito=1", "gpu=0", "fs=2", "fsclient=3", "_build/apps/gpu.bin",
+                              str((work/"app.bin").relative_to(ROOT)), str((origin/"fs.g.bin").relative_to(ROOT)),
+                              str((origin/"done.bin").relative_to(ROOT))], cwd=ROOT,
                              capture_output=True, text=True, timeout=120)
         console = run.stdout + run.stderr
         required = ("color cache: 20 px/em", "color cache: 40 px/em", "evicted and reloaded",

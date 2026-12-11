@@ -756,7 +756,7 @@ The supervisor selects the endpoint from the running executable's own
 table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
-Each nonempty pager takes one of the eight ordinary filesystem session
+Each nonempty pager opened through an ordinary lookup takes one of the eight filesystem session
 leases until the last table reference closes its SEND endpoint. Init waits
 up to ten seconds per lookup or admission. If it abandons a cold lookup,
 the worker can finish caching the descriptor. The reply belongs only to
@@ -764,7 +764,35 @@ the abandoned lookup. The pager drops its metadata reply endpoint before
 serving offsets. The filesystem, its AP, QUIC and vault boot roles use
 local assets. G4 staged
 system roots continue to admit only image-catalog assets. The permanent named
-program catalog requires complete local grants that survive service restarts.
+program catalog requires complete local grants for assets outside the image catalog.
+
+An image can install a public range descriptor without its payload. Init
+validates these descriptors once at boot and keeps one scoped page inbox
+per installed ID, up to eight. When the filesystem starts or restarts,
+init attaches the same inboxes to its private public-blob root with their
+IDs and lengths. Each executable receives only its declared endpoints in
+its frozen table. Admission needs no filesystem lookup or session lease.
+Without a filesystem, or for a filesystem bootstrap role, an installed
+range is an empty slice. All other declared assets retain their ordinary
+admission checks.
+
+```mermaid
+sequenceDiagram
+    participant I as Init
+    participant F as sys.fs
+    participant C as G cell
+    I->>F: Attach scoped inbox, installed ID and length
+    I->>C: Start with frozen table
+    C->>C: First use reserves its own address range
+    C->>F: Supervisor forwards first byte fault to scoped inbox
+    F->>F: Verify descriptor, manifest and requested chunk
+    F-->>C: Supervisor returns a read-only chunk grant
+```
+
+Cells that use none of those constants reserve no addresses for them.
+The first byte load uses the same verified chunk cache, transfer queue
+and concurrent-read sharing as other public ranges. Installed inboxes
+remain available independently of the eight ordinary session leases.
 
 The session serves verified cache hits directly, including while a transfer
 worker awaits an unrelated origin. The filesystem shares one transfer and
@@ -849,11 +877,11 @@ constants a program reaches in bytewise order, one slot each. The
 executable records the ids.
 [Manifest layout](source-build.md#executables-with-blob-constants)
 At start init looks each id up in the public catalog. The system image
-distributes that catalog of immutable blobs, built from the explicit
-`SYSTEM_ASSETS` list in the Makefile. Init can satisfy an entire manifest
-from it at cold boot, including before the filesystem exists. Such a
-program maps the catalog itself, with no copy. Keep the
-filesystem and its boot dependencies to blobs of the catalog.
+distributes complete payloads from `SYSTEM_ASSETS` and the installed
+descriptors from `tools/system-ranges.txt`. A program whose manifest needs
+only complete image payloads maps the frozen catalog itself. Installed
+ranges enter its table with scoped endpoints when the filesystem is present.
+Keep the filesystem and its boot dependencies to blobs of the catalog.
 
 For each slot outside the catalog, an ordinary launch asks the public
 filesystem root about the declared ID. A complete local blob yields
@@ -893,8 +921,8 @@ and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
 Each session takes one of the filesystem's eight leases. Looking up a
-complete local grant or a range descriptor takes none. A nonempty v2 pager
-keeps its lease until the last table referencing it goes away. An ordinary
+complete local grant or a range descriptor takes none. A pager for a
+nonempty v2 range outside the image catalog keeps its lease until the last table referencing it goes away. An ordinary
 start that requires another lease is refused while all eight are occupied.
 A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's

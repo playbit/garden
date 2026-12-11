@@ -98,6 +98,8 @@ type Page = rec offset int, reply wchan PageReply
 
 -- On the public root an acknowledged payload at scope zero queries one
 -- blob. Supplying pages binds a pager for its authenticated v2 descriptor.
+-- Init may install a page inbox without acknowledgment on the source root,
+-- with the negative declared byte length as scope. Its first fault checks it.
 type Attach = rec
   rx rchan Request,
   tx wchan Reply,
