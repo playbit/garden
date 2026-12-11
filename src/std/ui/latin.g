@@ -593,7 +593,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       cache.shift = 0
     }
     if bb.h == HUG && edit.ed.room > 0 then {
-      viewheight = if bb.maxh > 0 then max 0 (bb.maxh - 2 * padh me) else edit.ROWS * LINE
+      let padding = 2 * padh me
+      viewheight = max 0 (bound (edit.ROWS * LINE + padding) bb.minh bb.maxh - padding)
     }
     edit.ed.scrolly = edit.viewport t (max 0 (oldoff + cache.shift)) viewheight
     if memoat >= 0 then memohot = true

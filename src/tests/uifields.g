@@ -1126,6 +1126,12 @@ fn mounted = {
   let mixedbox = scrollof (clipof (boxof 990)).id
   let mixedrow = edit.rows[89]
   assert mixedbox.h == 1440 && !mixedrow.pending && hears mixedbox.id 89 text[int mixedrow.start..int mixedrow.end] INK
+  present {
+    let _ = ui.field 990 (ref mixed) text { w = 240, minh = 480, maxh = 80, color = 990 } INK
+  }
+  let minimum = scrollof (clipof (boxof 990)).id
+  let lowrow = edit.rows[29]
+  assert minimum.h == 480 && hears minimum.id 29 text[int lowrow.start..int lowrow.end] INK
   var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
   present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
   let hug = boxof 989
