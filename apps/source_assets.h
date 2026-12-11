@@ -191,16 +191,19 @@ static int send_asset_holds(const struct share_asset* assets, uint32_t count, in
 }
 
 static int hold_assets(const struct share_assets* assets) {
-    struct share_assets held = { 0 };
+    if (asset_session || asset_updates) {
+        /* A catalog ID can also have a fetched filesystem receipt. Protect
+         * it before verification, then refresh the committed pin inventory. */
+        refresh_holds = 1;
+        return ensure_asset_session() && send_asset_holds(assets->entries, assets->count, 1);
+    }
+    /* A source-only boot can install a local program using the image catalog. */
     for (uint32_t i = 0; i < assets->count; i++) {
         uint64_t length;
         if (!cell_asset(&catalog, assets->entries[i].id, &length))
-            held.entries[held.count++] = assets->entries[i];
+            return 0;
     }
-    if (!held.count)
-        return 1;
-    refresh_holds = 1;
-    return ensure_asset_session() && send_asset_holds(held.entries, held.count, 1);
+    return 1;
 }
 
 static int refresh_asset_holds(void) {
