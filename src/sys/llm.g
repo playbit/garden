@@ -64,7 +64,12 @@ type Message = rec role u32, start int, len int
 type Job = rec place int, serial u64, out wchan std.scene.Msg
 
 -- The client receives replies, and the engine receives a wake on Go.
-type Links = rec client opt wchan std.scene.Msg, queue opt wchan int, notice opt task int
+type Links = rec
+  client opt wchan std.scene.Msg,
+  queue opt wchan int,
+  control opt wchan std.scene.Msg,
+  writer opt task int,
+  reader opt task int
 
 global outs arr ASKS Out
 
@@ -79,7 +84,7 @@ global loaded bool
 
 -- The coroutines that read the client and run the engine, and the
 -- engine's wake channel until the engine starts (jobs).
-type Tasks = rec reader opt task int, engine opt task int, jobs opt rchan int
+type Tasks = rec engine opt task int, jobs opt rchan int
 
 -- The grants on the boot endpoint, and the client's records. Each client's
 -- records come on a channel of their own, so that a new client's grant
@@ -101,18 +106,21 @@ fn main = {
             if let tx = grant.gputx then if let rx = grant.gpurx then if let j = tasks.jobs then tasks.engine = Some (spawn coro serve tx rx j)
           }
           GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
-            tasks.reader = None
+            l.reader = None
             let fromclient, records = channel std.scene.Msg 16
             clientrx = records
-            l.client = Some tx
+            bindclient l tx
             if loaded then readyclient l
             for i in 0..ASKS { outs[i] = Out { } }
-            tasks.reader = Some (spawn coro forward rx fromclient)
+            l.reader = Some (spawn coro forward rx fromclient)
           }
           _ => { }
         }
       }
-      recv clientrx m => asked l m
+      recv clientrx m => if let client = l.client then {
+        l.client = Some client
+        asked l m
+      }
     }
   }
 }
@@ -123,17 +131,29 @@ fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
   0
 }
 
--- A new client can send its first ask before it reads its first reply.
--- Announce readiness without blocking the loop that receives those records.
-fn readyclient l ref Links = if let client = l.client then {
-  let out = clone client
-  l.client = Some client
-  l.notice = Some (spawn coro sendready out)
+-- Ready and immediate refusals share a bounded writer. The input loop
+-- can still receive Cancel when the client has stopped reading replies.
+fn bindclient l ref Links, out wchan std.scene.Msg = {
+  let tx, rx = channel std.scene.Msg 8
+  l.client = Some (clone out)
+  l.control = Some tx
+  l.writer = Some (spawn coro forward rx out)
 }
 
-fn sendready out wchan std.scene.Msg -> int = {
-  let _ = send out (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
-  0
+fn readyclient l ref Links = tellclient l (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
+
+fn tellclient l ref Links, reply std.scene.Msg = if let tx = l.control then {
+  let accepted = select {
+    send tx reply => true
+    default => false
+  }
+  if accepted then l.control = Some tx else {
+    print "sys.llm: closing client with unread control replies\n"
+    l.client = None
+    l.writer = None
+    l.reader = None
+    for i in 0..ASKS { outs[i] = Out { } }
+  }
 }
 
 -- A client's record. An Ask takes a place; a Text adds to its
@@ -229,13 +249,7 @@ fn freeplace -> int = {
 }
 
 -- A Done of this cell's own, to the client.
-fn answer l ref Links, id u32, status std.llm.Status, why str = {
-  if let end = l.client then {
-    let out = clone end
-    l.client = Some end
-    let _ = send out (done id { status = status } why)
-  }
-}
+fn answer l ref Links, id u32, status std.llm.Status, why str = tellclient l (done id { status = status } why)
 
 -- A Done record: its fields, then why.
 fn done id u32, fields std.llm.Outcome, why str -> arr byte = {

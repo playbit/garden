@@ -143,11 +143,13 @@ fn blockedreply = {
   try send out (copy "prior")
   llm.outs[0] = llm.Out { used = true, client = 10, serial = 44 }
   let report, finished = channel bool 1
+  var links = llm.Links { }
+  llm.bindclient (ref links) (clone out)
   let task = spawn coro blockedworker llm.Job { 0, 44, out } report
   yield ()
   let slot = ref llm.outs[0]
   if let parked = slot.delivery then slot.delivery = Some parked else fail "send did not park"
-  var links = llm.Links { }
+  llm.asked (ref links) (encode std.llm.AskRecord { magic = std.llm.MAGIC, kind = std.llm.Ask, id = 12, size = 8, maxtokens = 0 })
   llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
   llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }
   select {
@@ -157,6 +159,9 @@ fn blockedreply = {
   let _ = await task
   assert llm.outs[0].serial == 45
   assert llm.tok.same (try recv inbox) "prior"
+  let refused = try recv inbox
+  assert (try std.llm.header refused).id == 12 && (try std.llm.done refused).status == std.llm.Failed
+  llm.outs[1] = llm.Out { }
   llm.outs[0] = llm.Out { }
 }
 
@@ -171,7 +176,8 @@ fn blockedworker job sys.llm.Job, report wchan bool -> int = {
 fn readywithbacklog = {
   let out, inbox = channel std.scene.Msg 1
   try send out (copy "prior")
-  var links = sys.llm.Links { client = Some out }
+  var links = sys.llm.Links { }
+  sys.llm.bindclient (ref links) out
   sys.llm.readyclient (ref links)
   yield ()
   let prior = try recv inbox
