@@ -51,8 +51,7 @@ fn conversation room int = {
   ui.box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
     var answered = -1
     for m in 0..data.messages.len {
-      let who = data.messages[m].who
-      if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
+      if data.messages[m].thread == t && data.answers m then answered = m
     }
     let working = data.activity[t].len > 0
     let over = data.concluded t
