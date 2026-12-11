@@ -750,7 +750,7 @@ type Stream = rec
   comments int,
   fence byte,
   width int,
-  margin int,
+  list bool,
   foreign bool,
   definition bool,
   code bool
@@ -763,22 +763,17 @@ fn declaration line str -> bool = {
   data.same word "fn" || data.same word "const" || data.same word "type" || data.same word "persist" || data.same word "global" || data.same word "raw" || data.same word "scrub"
 }
 
--- The fence may open on a list marker. Its closing line has only the
--- delimiter. A quoted line starts with '>' and stays in chat.
-fn fenceoffset line str -> int = {
-  var i = 0
-  while i < line.len {
-    var e = i
-    if line[i] == 45 || line[i] == 43 || line[i] == 42 then e = i + 1 else {
-      while e < line.len && e - i < 9 && line[e] >= 48 && line[e] <= 57 { e = e + 1 }
-      if e == i || e == line.len || line[e] != 46 && line[e] != 41 then break
-      e = e + 1
-    }
-    if e == line.len || line[e] != 32 && line[e] != 9 then break
-    i = e + 1
-    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+-- Indented examples under a Markdown list item belong to the conversation.
+fn listitem line str -> bool = {
+  if line.len < 2 then return false
+  var e = 1
+  if line[0] != 45 && line[0] != 43 && line[0] != 42 then {
+    e = 0
+    while e < line.len && e < 9 && line[e] >= 48 && line[e] <= 57 { e = e + 1 }
+    if e == 0 || e == line.len || line[e] != 46 && line[e] != 41 then return false
+    e = e + 1
   }
-  i
+  e < line.len && (line[e] == 32 || line[e] == 9)
 }
 
 fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
@@ -799,27 +794,25 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       right = right - 1
     }
     let line = a[left..right]
-    if p.margin > 0 && line.len > 0 && indent < p.margin then {
-      p.width = 0
-      p.margin = 0
-      p.foreign = false
-    }
     let old = p.start
     var width = 0
-    let mark = fenceoffset line
-    let fence = line[mark..line.len]
+    if p.width == 0 then {
+      if line.len > 0 && indent == 0 then p.list = false
+      if listitem line then p.list = true
+      if p.list && !p.definition then continue
+    }
+    let fence = line
     if fence.len >= 3 && (fence[0] == 96 || fence[0] == 126) then {
       while width < fence.len && fence[width] == fence[0] { width = width + 1 }
     }
     if width >= 3 && p.width == 0 && indent <= 3 then {
       p.fence = fence[0]
       p.width = width
-      var tag = mark + width
+      var tag = width
       while tag < line.len && (line[tag] == 32 || line[tag] == 9) { tag = tag + 1 }
       var end = tag
       while end < line.len && line[end] != 32 && line[end] != 9 { end = end + 1 }
-      p.margin = if mark > 0 then indent + mark else 0
-      let nested = mark > 0 || indent > 0
+      let nested = indent > 0
       let g = !nested && (data.same line[tag..end] "g" || data.same line[tag..end] "G")
       p.foreign = nested || tag < line.len && !g
       p.code = p.code || g
@@ -827,9 +820,8 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       p.comments = -1
       p.definition = false
       if old >= 0 && first > old then return old, first - old
-    } else if p.width > 0 && width >= p.width && width == fence.len && fence[0] == p.fence && mark == 0 && indent <= p.margin + 3 then {
+    } else if p.width > 0 && width >= p.width && width == fence.len && fence[0] == p.fence && indent <= 3 then {
       p.width = 0
-      p.margin = 0
       p.foreign = false
       p.start = -1
       p.comments = -1

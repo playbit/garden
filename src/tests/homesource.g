@@ -104,7 +104,7 @@ fn cancelledop = {
 -- A fenced example stays in chat even when its body looks like G. The
 -- following G fence can arrive in pieces and only its own body is staged.
 fn explanationfences = {
-  use sys.home.llm
+  use sys.home.llm sys.home.data
   var p = llm.Stream { start = -1, comments = -1 }
   let s = "See this example:\n````text\n42\n    ````\n- ````\n> ````\n```\nfn bogus = 0\n````\n```\n42\n```\n"
   let _, size = llm.nextdefinition (ref p) s true true
@@ -113,10 +113,16 @@ fn explanationfences = {
   let example = "- Example:\n\n  ```g\n  fn main = {}\n  ```\n- Example:\n\n  ```\n  fn main = {}\n  ```\n- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
   let _, listed = llm.nextdefinition (ref list) example true true
   assert listed == 0 && !list.code
+  for close in 0..2 {
+    var after = llm.Stream { start = -1, comments = -1 }
+    let body = if close == 0 then "- Example:\n\n  ```g\n  fn bogus = {}\n    ```\n\n```g\nfn main = {}\n```" else "- Example:\n\n  ```g\n  fn bogus = {}\n\n```g\nfn main = {}\n```"
+    let offset, n = llm.nextdefinition (ref after) body true true
+    assert data.same body[offset..offset + n] "fn main = {}\n"
+  }
   var q = llm.Stream { start = -1, comments = -1 }
   let mixed = "~~~text\nfn wrong = 0\n~~~\n```g\tapp\nfn right = 1\n```"
   let _, incomplete = llm.nextdefinition (ref q) mixed[0..mixed.len - 1] false false
   assert incomplete == 0 && q.code
   let start, n = llm.nextdefinition (ref q) mixed true true
-  assert sys.home.data.same mixed[start..start + n] "fn right = 1\n"
+  assert data.same mixed[start..start + n] "fn right = 1\n"
 }
