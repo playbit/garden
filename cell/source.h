@@ -50,10 +50,11 @@ enum source_ap_op {
 
 /* The operations (docs/source.md 6), a request's kind. The fields each
  * uses: session, where, name, other and the text, as below. */
-#define SOURCE_OPEN     1 /* session; where: the ref */
-#define SOURCE_SESSIONS 2 /* nothing */
-#define SOURCE_ABORT    3 /* session */
-#define SOURCE_PUT      4 /* session; name: the namespace; other: the entry after (AFTER); text */
+#define SOURCE_OPEN 1 /* session; where: the ref */
+#define SOURCE_SESSIONS \
+    2                  /* list all, or session: ref, base, tree and merge parent (zero for none) */
+#define SOURCE_ABORT 3 /* session */
+#define SOURCE_PUT   4 /* session; name: the namespace; other: the entry after (AFTER); text */
 #define SOURCE_REPLACE_ALL 5  /* session; name: the namespace; text */
 #define SOURCE_DELETE      6  /* session; name */
 #define SOURCE_MOVE        7  /* session; name; other: the new name */
@@ -104,7 +105,8 @@ enum source_ap_op {
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
 /* PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
- * with tree base. CHECK reads that session. A mismatch returns SOURCE_CHANGED. */
+ * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
+ * an unborn base. CHECK reads that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
@@ -137,7 +139,7 @@ struct source_request {
     uint32_t text;    /* bytes of the text in the gateway's transfer object, 0 for none */
     uint32_t columns; /* SHOW: the width its text is laid out at, SOURCE_COLUMNS_MIN to */
                       /* _MAX, or 0 for the canonical form (docs/lang.md 2, "Reading") */
-    uint8_t base[32]; /* BASE: exported commit; IF_ROOT or IF_SESSION: expected tree */
+    uint8_t base[32]; /* BASE: exported commit; IF_ROOT: tree; IF_SESSION: draft digest */
     char    session[SOURCE_WORD_SIZE]; /* a session's name */
     char    where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
     char    name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */

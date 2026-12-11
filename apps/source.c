@@ -1109,11 +1109,13 @@ static int request_fields(const struct source_request* q) {
         flags |= SOURCE_IF_SESSION;
     }
     if (q->flags & SOURCE_IF_SESSION) {
+        if (q->flags & SOURCE_IF_ROOT)
+            return 0;
         u |= F_SESSION | F_WHERE;
     }
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
-    int has_session =
-        (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
+    int has_session = (u & F_SESSION) != 0 || (q->kind == SOURCE_SESSIONS && q->session[0])
+                   || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
         && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION)) != 0)
@@ -1481,18 +1483,35 @@ static int64_t run(const struct source_request* q) {
     }
     /* The source cell serves one request at a time. No session edit can
      * interleave between this comparison and the operation below. */
-    if (q->flags & SOURCE_IF_SESSION) {
+    if ((q->flags & SOURCE_IF_SESSION) || (q->kind == SOURCE_SESSIONS && q->session[0])) {
         struct session s;
         if (!graph_begin(g))
             return graph_end(g, 2);
         int named = graph_session_get(g, q->session, &s);
         if (named < 0)
             return graph_end(g, 2);
-        if (!named || strcmp(s.ref, q->where) || memcmp(s.root, q->base, sizeof s.root)
+        if (!named) {
+            out_printf(g->err, "No source session is named %s.\n", q->session);
+            return graph_end(g, SOURCE_CHANGED);
+        }
+        if (q->kind == SOURCE_SESSIONS) {
+            char base[65], root[65], other[65];
+            graph_hex(s.base, base);
+            graph_hex(s.root, root);
+            graph_hex(s.other, other);
+            out_printf(g->out, "%s %s %s %s\n", s.ref, base, root, other);
+            return graph_end(g, 0);
+        }
+        uint8_t revision[64], digest[32];
+        memcpy(revision, s.base, 32);
+        memcpy(revision + 32, s.root, 32);
+        sha256(revision, sizeof revision, digest);
+        if (strcmp(s.ref, q->where) || memcmp(digest, q->base, sizeof digest)
             || !zero(s.other, sizeof s.other))
         {
             out_put(
-                g->err, "The source session no longer matches the expected ref and draft tree.\n");
+                g->err,
+                "The source session no longer matches the expected ref, base and draft tree.\n");
             return graph_end(g, SOURCE_CHANGED);
         }
         graph_end(g, 0);

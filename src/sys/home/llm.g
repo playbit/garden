@@ -52,7 +52,7 @@ type Slot = rec
   op opt std.gateway.SourceOp,
   session buffer 64 byte,
   where buffer 64 byte,
-  root arr 32 byte,
+  draft Draft,
   name buffer 128 byte,
   other buffer 128 byte,
   text buffer 256 byte,
@@ -67,6 +67,9 @@ type Slot = rec
   ntries int,
   wake opt wchan int,
   task opt task int
+
+-- The session digest covers these two hashes in wire order.
+type Draft = rec base arr 32 byte, root arr 32 byte
 
 -- Where an answer that did not check is in its slot's tried, and the
 -- compiler's first lines on it in fixes: each turn's answers share the
@@ -233,7 +236,7 @@ fn sendop g ref std.gateway.Gateway, s int -> bool = {
     use std.gateway
     if k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit then {
       let text = if q.putlen > 0 then q.answer[q.putat..q.putat + q.putlen] else q.text[0..q.text.len]
-      return gateway.sourceat g k gateway.SOURCE_IF_SESSION q.session (data.refname q.thread) q.name q.other text 0 q.root
+      return gateway.sourceat g k gateway.SOURCE_IF_SESSION q.session (data.refname q.thread) q.name q.other text 0 (sha256 (encode q.draft))
     }
     return gateway.source g k 0 q.session q.where q.name q.other q.text
   }
@@ -523,6 +526,8 @@ fn say t int, who data.MessageAuthor, author str, text str, tail str = {
 -- an existing draft belongs to the person. Leave its commit or abort to them.
 -- Return 1 for a draft, 0 for a clean session, -1 on error.
 -- A session opened before its ref existed belongs to its owner too.
+-- All three hashes come from the same source read. The base's commit
+-- is immutable, so comparing with its tree can use a subsequent read.
 fn prepare s int, t int, r str, session str, me ref Me -> int = {
   use std.gateway
   var base = data.threads[t].origin
@@ -531,50 +536,43 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   if op s gateway.SourceHash "" r "" "" "" me != 0 then {
     if op s gateway.SourceMerge "" r "" base[0..base.len] "" me != 0 then return -1
   }
-  if op s gateway.SourceOpen session r "" "" "" me == 0 then return if rememberroot s then 0 else -1
+  let opened = op s gateway.SourceOpen session r "" "" "" me
   let openerr = slots[s].err
-  if op s gateway.SourceSessions "" "" "" "" "" me != 0 then return -1
-  let all = slots[s].out[0..slots[s].out.len]
-  var i = 0
-  var parent = buffer 64 byte
-  while i < all.len {
-    let end = real.lineend all i
-    let line = all[i..end]
-    let name = real.wordend line 0
-    if name < line.len && data.same line[0..name] session then {
-      let refend = real.wordend line (name + 1)
-      if refend >= line.len || !data.same line[name + 1..refend] r then {
-        slots[s].err = buffer 1024 byte
-        lines (ref slots[s].err) "The source session does not belong to this thread." 1
-        return -1
-      }
-      let endbase = real.wordend line (refend + 1)
-      if endbase < line.len then {
-        slots[s].err = buffer 1024 byte
-        lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
-        return -1
-      }
-      parent = look.words line[refend + 1..endbase]
-      break
-    }
-    i = end + 1
-  }
-  if parent.len == 0 then {
-    slots[s].err = openerr
+  if op s gateway.SourceSessions session "" "" "" "" me != 0 then {
+    if opened != 0 && slots[s].result == gateway.SOURCE_CHANGED then slots[s].err = openerr
     return -1
   }
-  if op s gateway.SourceHash "" session "" "" "" me != 0 || !rememberroot s then return -1
-  if data.same parent "none" then return 1
-  let root = copy slots[s].out[0..slots[s].out.len]
+  let info = slots[s].out[0..slots[s].out.len]
+  let n = real.wordend info 0
+  if n == info.len || !data.same info[0..n] r then {
+    slots[s].err = buffer 1024 byte
+    lines (ref slots[s].err) "The source session does not belong to this thread." 1
+    return -1
+  }
+  if info.len < n + 195 then return -1
+  let parent = copy info[n + 1..n + 65]
+  let root = copy info[n + 66..n + 130]
+  let other = info[n + 131..n + 195]
+  if !look.ishex parent || !look.ishex root || !look.ishex other then return -1
+  if !data.same other ZERO_HASH then {
+    slots[s].err = buffer 1024 byte
+    lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
+    return -1
+  }
+  slots[s].draft = Draft { look.unhex parent, look.unhex root }
+  if data.same parent ZERO_HASH then return 1
   if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
-  if data.same root slots[s].out then 0 else 1
+  let basehash = slots[s].out[0..slots[s].out.len]
+  if basehash.len >= 64 && data.same root basehash[0..64] then 0 else 1
 }
 
--- OPEN, HASH and PUT return the session root followed by a newline.
+const ZERO_HASH str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+-- A successful PUT returns the new working tree followed by a newline.
 fn rememberroot s int -> bool = {
   let out = slots[s].out[0..slots[s].out.len]
   if out.len >= 64 && look.ishex out[0..64] then {
-    slots[s].root = look.unhex out[0..64]
+    slots[s].draft.root = look.unhex out[0..64]
     return true
   }
   slots[s].err = buffer 1024 byte

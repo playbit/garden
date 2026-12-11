@@ -748,8 +748,11 @@ to the port.
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
 For a streamed edit, `SOURCE_IF_SESSION` on PUT, CHECK or COMMIT requires
-the named session to remain an ordinary draft on the ref in `where` with
-the tree hash in `base`. The source cell compares them while serving that
+the named session to remain an ordinary draft on the ref in `where`.
+The field `base` holds SHA-256 of the base commit followed by the working
+tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
+session name reads its ref, base, tree and merge parent in one snapshot.
+The source cell compares the ref and digest while serving each guarded
 request. A mismatch returns `SOURCE_CHANGED` without editing or committing.
 A successful PUT returns the tree hash for the next request.
 

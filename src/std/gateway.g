@@ -261,7 +261,7 @@ fn source g ref Gateway, kind SourceOp, flags u32, session str, where str, name 
 -- TEXT_MAX goes on in the messages after the first, 4000 bytes each.
 fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32 -> bool = sourceat g kind flags session where name other text columns (arr 32 byte)
 
--- With SOURCE_IF_SESSION, base identifies the expected draft tree and where its ref.
+-- With SOURCE_IF_SESSION, base is the draft digest from cell/source.h and where its ref.
 fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32, base arr 32 byte -> bool = {
   var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
   if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 || text.len > LONG_TEXT_MAX then return false

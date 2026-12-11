@@ -73,8 +73,9 @@ the draft in place. If repair stops, definitions accepted by the graph
 remain in the session. A draft open with edits before the turn is left
 uncommitted for its owner. Home compares the draft's complete tree with its base commit,
 including free headings, and leaves pending merges to their owner. Each put,
-check and commit carries the expected ref and draft tree. A concurrent edit,
-abort or rebind that changes either stops the turn. Fenced
+check and commit identifies the expected ref, base commit and draft tree.
+Home reads all three from one session snapshot. A concurrent edit, abort
+or rebind that changes the expected state stops the turn. Fenced
 examples in lists and quotes and fences tagged with another language stay in chat.
 Outside an explicit G block, Home looks for a named declaration before editing.
 The ask id distinguishes any remaining pieces of the cancelled reply.
