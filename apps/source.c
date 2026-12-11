@@ -381,6 +381,22 @@ static int send_unit(const void* data, uint32_t size, uint64_t until) {
     return 0;
 }
 
+/* Stop new deliveries and release any reply already in the CQ. */
+static void cancel_reply(int64_t reply) {
+    (void)hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)reply, 0, 0, 0, 0, 0);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
+        const struct sys_event* e = cell_event_peek(i);
+        if (!e)
+            break;
+        if (e->endpoint == (uint64_t)reply) {
+            for (uint32_t c = 0; c < e->ncaps; c++)
+                cell_cap_drop((int64_t)e->caps[c]);
+            cell_event_remove(i);
+        } else
+            i++;
+    }
+}
+
 /* A private build's result to init on reply, and then its binary through
  * the object the two share, a piece for each offset init asks for
  * (cell/build_cache.h), until the last piece, init's end of the Channel
@@ -423,16 +439,7 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
             break;
         }
     }
-    (void)hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)reply, 0, 0, 0, 0, 0);
-    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
-        const struct sys_event* e = cell_event_peek(i);
-        if (!e)
-            break;
-        if (e->endpoint == (uint64_t)reply)
-            cell_event_remove(i);
-        else
-            i++;
-    }
+    cancel_reply(reply);
     return at == job.meta.size || sent < 0 ? sent : SYS_E_CLOSED;
 }
 
@@ -831,8 +838,11 @@ static int source_build(struct graph* g, const struct source_request* q) {
                 answer_bytes(AGENT_SOURCE_OUT, (const char*)job_binary, job.meta.size);
         }
     }
-    if (channel > 0)
+    if (channel > 0) {
+        if (status)
+            cancel_reply(channel);
         cell_cap_drop(channel);
+    }
     return graph_end(g, status);
 }
 
