@@ -826,7 +826,9 @@ weight and compares the bytes before sharing the run. The same line can move
 under another key or be shown by two elements without shaping again.
 A wrapped line keeps the end of each row and the start of the next at its
 last width. Height and drawing read those same boundaries. Changing the
-width replaces the row breaks and keeps the glyphs. [Measurements](measurements/ui-text-cache.md)
+width rewrites the same row storage and keeps the glyphs. A wrapped run
+reserves at most one row entry per glyph. Collection releases the entries
+when it releases their run. [Measurements](measurements/ui-text-cache.md)
 
 Shown text and multiline fields
 take the last Unicode 16.0.0 line break that fits at both a shaping-cluster

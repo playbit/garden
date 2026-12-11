@@ -58,7 +58,8 @@ type Cached = rec
   stamp int,
   run std.text.Run,
   width int,
-  rows slice WrappedRow
+  rowbase int,
+  rows int
 
 -- The hash buckets hold a line slot plus one; zero ends a chain.
 global buckets arr ELEMENTS int
@@ -72,12 +73,14 @@ global visits buffer int
 global moved buffer int
 
 -- Keep inactive lines until collecting them pays for copying the live
--- runs. Charge each line one plus its bytes and glyphs. Replaced row
--- slices also stay in the buffer's storage until it is built anew.
+-- runs. Charge each line one plus its bytes and glyphs.
 global charged int
 
 global livecost int
-global oldrows int
+
+-- Space for one row per glyph of a wrapped run. Changing widths reuses
+-- that run’s range. Dead ranges leave with their run in begin.
+global rowtable buffer WrappedRow
 
 const STALE int = 16384
 
@@ -99,21 +102,27 @@ global emoji std.text.noto.Face
 
 fn begin = {
   trim moved
-  if charged - livecost + oldrows >= STALE then {
+  if charged - livecost >= STALE then {
     for i in 0..buckets.len { buckets[i] = 0 }
     for _ in 0..lines.len { push moved (-1) }
     var live = buffer Cached
+    var keptrows = buffer WrappedRow
     for j in 0..visits.len {
       let slot = visits[j]
       moved[slot] = j
       let bucket = int (lines[slot].hash % u32 ELEMENTS)
       lines[slot].chain = buckets[bucket]
       buckets[bucket] = j + 1
+      if lines[slot].rows > 0 then {
+        let base = lines[slot].rowbase
+        lines[slot].rowbase = keptrows.len
+        for i in base..base + lines[slot].run.glyphs.len { push keptrows rowtable[i] }
+      }
       push live lines[slot]
     }
     lines = live
     charged = livecost
-    oldrows = 0
+    rowtable = keptrows
   }
   trim visits
   livecost = 0
@@ -289,18 +298,21 @@ fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
 -- shown at several widths: each caller asks for its own before use.
 fn rowsfor slot int, width int = {
   let c = ref lines[slot]
-  if c.run.glyphs.len == 0 || c.rows.len > 0 && c.width == width then return
+  if c.run.glyphs.len == 0 || c.rows > 0 && c.width == width then return
   let r = ref c.run
   let marks = breakmap r.source
-  var rows = buffer WrappedRow
+  if c.rows == 0 then {
+    c.rowbase = rowtable.len
+    for _ in 0..r.glyphs.len { push rowtable WrappedRow { } }
+  }
+  c.rows = 0
   var first = 0
   while first < r.glyphs.len {
     let end, next = wrap r marks first width
-    push rows WrappedRow { end = end, next = next }
+    rowtable[c.rowbase + c.rows] = WrappedRow { end = end, next = next }
+    c.rows = c.rows + 1
     first = next
   }
-  oldrows = oldrows + c.rows.len
-  c.rows = rows[0..rows.len]
   c.width = width
 }
 
@@ -309,7 +321,7 @@ fn height i int -> int = {
   if !els[i].wrap then return line
   let slot = els[i].off
   rowsfor slot els[i].w
-  line * max 1 lines[slot].rows.len
+  line * max 1 lines[slot].rows
 }
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
@@ -474,8 +486,9 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     var end = r.glyphs.len
     var next = end
     if els[i].wrap then {
-      end = lines[slot].rows[row].end
-      next = lines[slot].rows[row].next
+      let bounds = rowtable[lines[slot].rowbase + row]
+      end = bounds.end
+      next = bounds.next
     }
     var j = s
     var told = s

@@ -1825,13 +1825,20 @@ fn reshapes = {
   assert first >= 0 && other >= 0 && first != other
   assert latin.lineof a (-1) (latin.fingerprint a (-1)) >= 0
   latin.rowsfor first 1
-  let narrow = copy latin.lines[first].rows
+  let rowbase = latin.lines[first].rowbase
+  let held = latin.rowtable.len
+  let narrow = copy latin.rowtable[rowbase..rowbase + latin.lines[first].rows]
   latin.rowsfor first 2000
-  assert latin.lines[first].rows.len == 1 && narrow.len > 1
+  assert latin.lines[first].rows == 1 && narrow.len > 1
+  for _ in 0..20 {
+    latin.rowsfor first 1
+    latin.rowsfor first 2000
+  }
   latin.rowsfor first 1
-  assert latin.lines[first].rows.len == narrow.len
+  assert latin.rowtable.len == held && latin.lines[first].rowbase == rowbase
+  assert latin.lines[first].rows == narrow.len
   for i in 0..narrow.len {
-    assert latin.lines[first].rows[i].end == narrow[i].end && latin.lines[first].rows[i].next == narrow[i].next
+    assert latin.rowtable[rowbase + i].end == narrow[i].end && latin.rowtable[rowbase + i].next == narrow[i].next
   }
   frame ()
   assert latin.shapes == start + 3
