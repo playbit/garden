@@ -2116,9 +2116,10 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
 }
 
 int64_t space_op_prepare(struct cell* c, const struct sys_slot* s) {
-    if ((s->b | s->c | s->d | s->e | s->f) || s->a % SYS_BLOCK_SIZE)
+    if ((s->b != 0 && s->b != SYS_RIGHT_READ) || (s->c | s->d | s->e | s->f)
+        || s->a % SYS_BLOCK_SIZE)
         return SYS_E_INVALID;
-    switch (space_store(c, s->a)) {
+    switch (s->b == SYS_RIGHT_READ ? space_load(c, s->a) : space_store(c, s->a)) {
         case SPACE_ACCESS_AGAIN:      return 0;
         case SPACE_ACCESS_DEAD:       return SYS_E_INVALID;
         case SPACE_ACCESS_NO_UNIT:
