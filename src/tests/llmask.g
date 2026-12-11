@@ -30,6 +30,7 @@ const QUESTION str = "Add a function lines that counts the lines of the notes ab
 
 fn main = {
   use std.llm
+  readywithbacklog ()
   let _, boot = endpoint std.gateway.Boot
   var first = try recv boot
   var second = try recv boot
@@ -105,6 +106,19 @@ fn main = {
   print "llmask: ok\n"
   drop first
   drop second
+}
+
+-- A client may have replies buffered before model loading finishes.
+fn readywithbacklog = {
+  let out, inbox = channel std.scene.Msg 1
+  try send out (copy "prior")
+  var links = sys.llm.Links { client = Some out }
+  sys.llm.readyclient (ref links)
+  yield ()
+  let prior = try recv inbox
+  assert prior.len == 5
+  let ready = try std.llm.header (try recv inbox)
+  assert ready.kind == u32 std.llm.Ready && ready.size == 0 && ready.id == 0
 }
 
 -- Asks 4 and 5, each of the short one at max_tokens 8, and each asked

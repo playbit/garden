@@ -145,7 +145,17 @@ fn running t int -> bool = {
 
 -- A turn may be waiting for the next piece when its thread is discarded
 -- or landed. Wake it even if the model has no more output to send.
-fn closed t int = { for s in 0..SLOTS { if slots[s].used && slots[s].thread == t then wake s } }
+fn closed t int = {
+  for s in 0..SLOTS {
+    if slots[s].used && slots[s].thread == t then {
+      if real.withdrawop s then {
+        slots[s].opdone = true
+        slots[s].result = -1
+      }
+      wake s
+    }
+  }
+}
 
 -- ---- What the serve loop hands a slot ----
 
@@ -324,34 +334,40 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
 -- Show the editable bodies in a follow-up prompt. A list contains heads
 -- and hashes. Show's first paragraph is the definition (real.readshow).
 -- Read main first, including when the namespace is larger than one reply.
+-- The listing can be clipped before main. Read it by its known name.
 fn bodies s int, session str, namespace str, listed arr byte, me ref Me -> arr byte = {
   var context = buffer byte
-  for pass in 0..2 {
-    var i = 0
-    while i < listed.len && context.len < std.gateway.LONG_TEXT_MAX && !data.concluded slots[s].thread {
-      let end = real.lineend listed i
-      let line = listed[i..end]
-      i = end + 1
-      if line.len < 68 || line[64] != 32 || !look.ishex line[0..64] then continue
-      let name = real.wordend line 65 + 1
-      if name >= line.len then continue
-      let stop = real.wordend line name
-      let leaf = line[name..stop]
-      if data.same leaf "main" != (pass == 0) || namespace.len + 1 + leaf.len >= 128 then continue
-      var full = buffer 128 byte
-      data.add128 (ref full) namespace
-      push full 46
-      data.add128 (ref full) leaf
-      if op s std.gateway.SourceShow "" session full "" "" me != 0 then continue
-      let shown = slots[s].out[0..slots[s].out.len]
-      var n = 0
-      while n < shown.len && shown[n] != 10 { n = look.min shown.len (real.lineend shown n + 1) }
-      for c in shown[0..n] { push context c }
-      push context 10
-    }
+  readbody s session namespace "main" (ref context) me
+  var i = 0
+  while i < listed.len && context.len < std.gateway.LONG_TEXT_MAX && !data.concluded slots[s].thread {
+    let end = real.lineend listed i
+    let line = listed[i..end]
+    i = end + 1
+    if line.len < 68 || line[64] != 32 || !look.ishex line[0..64] then continue
+    var kind = 65
+    if real.starts line[kind..line.len] "scrub " then kind = kind + 6
+    if real.starts line[kind..line.len] "raw " then kind = kind + 4
+    let name = real.wordend line kind + 1
+    if name >= line.len then continue
+    let leaf = line[name..real.wordend line name]
+    if !data.same leaf "main" then readbody s session namespace leaf (ref context) me
   }
   for c in listed { push context c }
   copy context[0..context.len]
+}
+
+fn readbody s int, session str, namespace str, leaf str, context ref buffer byte, me ref Me = {
+  if namespace.len + 1 + leaf.len >= 128 then return
+  var full = buffer 128 byte
+  data.add128 (ref full) namespace
+  push full 46
+  data.add128 (ref full) leaf
+  if op s std.gateway.SourceShow "" session full "" "" me != 0 then return
+  let shown = slots[s].out[0..slots[s].out.len]
+  var n = 0
+  while n < shown.len && shown[n] != 10 { n = look.min shown.len (real.lineend shown n + 1) }
+  for c in shown[0..n] { push context c }
+  push context 10
 }
 
 type Received = rec
@@ -466,7 +482,7 @@ fn nudge me ref Me = select {
 }
 
 fn activity t int, text str = {
-  if t < 0 || t >= 64 then return
+  if t < 0 || t >= 64 || data.concluded t then return
   data.activity[t] = buffer 128 byte
   data.add128 (ref data.activity[t]) text
   std.ui.again ()

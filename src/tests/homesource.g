@@ -56,6 +56,7 @@ fn main = {
   real.cell ap
   real.finish 0
   assert data.cells[0].program.len == 0
+  cancelledop ()
   aliaslinks ()
   print "homesource: old and current AP source links resolved\n"
 }
@@ -74,4 +75,27 @@ fn aliaslinks = {
   n = source.usescope lines n "    use @secondplace.fs" 4
   assert source.linked "fs.scale" lines[0..n] "" == 1
   assert source.linked "@firstplace.fs.scale" lines[0..n] "app" == 0
+}
+
+-- Concluding a thread withdraws its unsent edit while preserving the order
+-- of other requests. A request on the wire still owns its reply.
+fn cancelledop = {
+  use sys.home.real sys.home sys.home.llm
+  llm.slots[0].used = true
+  llm.slots[0].thread = 2
+  real.nasks = 0
+  real.nsent = 0
+  assert real.queue real.AskCells 0 "" "" ""
+  assert real.queue real.AskOp 0 "" "" ""
+  assert real.queue real.AskMains 0 "" "" ""
+  real.nsent = 1
+  llm.closed 2
+  assert real.nasks == 2 && real.nsent == 1 && real.asks[1].kind == real.AskMains
+  assert llm.slots[0].opdone && llm.slots[0].result < 0
+  assert real.queue real.AskOp 0 "" "" ""
+  real.nsent = 3
+  llm.slots[0].opdone = false
+  llm.closed 2
+  assert real.nasks == 3 && real.nsent == 3 && !llm.slots[0].opdone
+  print "homesource: concluded thread withdrew only the unsent source request\n"
 }

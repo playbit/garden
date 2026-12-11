@@ -66,7 +66,7 @@ type Job = rec place int, serial u32, out wchan std.scene.Msg
 
 -- The ends this cell sends on: the client's, and the engine's queue of
 -- asks.
-type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job
+type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job, notice opt task int
 
 global outs arr ASKS Out
 
@@ -130,11 +130,12 @@ fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
 fn readyclient l ref Links = if let client = l.client then {
   let out = clone client
   l.client = Some client
-  let _ = spawn coro sendready out
+  l.notice = Some (spawn coro sendready out)
 }
 
-fn sendready out wchan std.scene.Msg = {
+fn sendready out wchan std.scene.Msg -> int = {
   let _ = send out (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
+  0
 }
 
 -- A client's record. An Ask takes a place; a Text adds to its

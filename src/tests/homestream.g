@@ -15,6 +15,7 @@ fn main = {
       var held = u32 0
       var inspect = false
       var body = false
+      var scrubbed = false
       for m in inbox {
         use sys.home.real
         let h = try llm.header m
@@ -22,10 +23,12 @@ fn main = {
           hold = false
           inspect = false
           body = false
+          scrubbed = false
         }
         if h.kind == u32 llm.Text && m.len > 24 then {
           if real.ends m[24..m.len] "inspect the code" then inspect = true
           if sys.home.source.contains m[24..m.len] "print (broken ())" then body = true
+          if sys.home.source.contains m[24..m.len] "= b.len > 0" then scrubbed = true
         }
         if h.kind == u32 llm.Text && m.len > 24 && real.ends m[24..m.len] "hold for discard" then hold = true
         if h.kind == u32 llm.Text && m.len > 24 && real.starts m[24..m.len] "The compiler says:" then feedback = true
@@ -36,8 +39,8 @@ fn main = {
         if h.kind == u32 llm.Go then {
           attempt = attempt + 1
           if inspect then {
-            assert body
-            print "homestream: follow-up received the current main body\n"
+            assert body && scrubbed
+            print "homestream: follow-up received the current main body and scrub fn\n"
             emit (clone out) h.id "The app prints the result of broken."
             try send out (sys.llm.done h.id { status = llm.Stop } "")
           } else if hold then {
@@ -60,7 +63,7 @@ fn main = {
           } else {
             assert cancelled && feedback
             print "homestream: repair received compiler feedback before Done\n"
-            emit (clone out) h.id "```g\nfn broken -> int = helper ()\nfn main = print (broken ())\n```"
+            emit (clone out) h.id "```g\nfn broken -> int = helper ()\nscrub fn nonempty b view byte -> bool = b.len > 0\nfn main = print (broken ())\n```"
             try send out (sys.llm.done h.id { status = llm.Stop } "")
           }
         }
