@@ -324,6 +324,17 @@ struct queue {
     struct message msgs[SYS_CHANNEL_DEPTH];
     uint32_t       head;  /* the oldest message, when count > 0 */
     uint32_t       count; /* 0..SYS_CHANNEL_DEPTH */
+    /* The slots that wait for room here (docs/mailbox.md 3): capabilities
+     * with SEND on the peer endpoint whose send found every slot used and
+     * asked to be told (SYS_MSG_ROOM), a list through them in the order
+     * they came (struct cap, room): the first's cell and its index in that
+     * cell's table, and the last's, a slot 0 for none. Empty unless every
+     * slot above is used. In the queue's last page, which its messages
+     * leave room in. */
+    uint32_t room_cell;
+    uint32_t room_slot;
+    uint32_t room_last_cell;
+    uint32_t room_last_slot;
 };
 
 /* A slot of a cell's table. Free, generation 0, it is on the table's free
@@ -331,7 +342,8 @@ struct queue {
  * own: a Memory capability's mapping, a Space capability's REVISION
  * waiting for the cell (sv/mailbox.c, "REVISION events"), and a Channel
  * capability's place in its record's list of slots with RECV, with a separate
- * return claim for a loan. */
+ * return claim for a loan. A Channel capability with SEND that waits for
+ * room has its place among the waiters in the word after those two. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */
     uint32_t object;     /* index into the object table; free: the next free slot, 0 for none */
@@ -347,13 +359,19 @@ struct cap {
     union {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
+        uint32_t room_slot;     /* Channel, room set: the slot that waits after this one at */
+                                /* the peer's queue (struct queue), 0 for none */
     };
-    struct loan_claim claim;   /* borrower: where its handle returns on close */
-    bool              dormant; /* lender: reserved until return or abandonment */
-    bool              charged; /* Space: one object of the holder's share pays for it */
-                               /* (cap_charge); sv's own installs pay nothing */
-    uint32_t receiver;         /* an endpoint held with RECV: 1 + the index of the cell's record */
-                               /* of it in the table's records; 0 for every other slot */
+    uint32_t          room_cell; /* and the cell whose table that slot is in */
+    struct loan_claim claim;     /* borrower: where its handle returns on close */
+    bool              dormant;   /* lender: reserved until return or abandonment */
+    bool              charged;   /* Space: one object of the holder's share pays for it */
+                                 /* (cap_charge); sv's own installs pay nothing */
+    bool room;                   /* Channel with SEND: it waits for room at the peer's queue, */
+                                 /* one of its cell's pending sends, until the ROOM is noted */
+                                 /* or the slot leaves the table (sv/mailbox.c, waiter_add) */
+    uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
+                       /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
