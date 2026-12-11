@@ -234,7 +234,7 @@ fn sendop g ref std.gateway.Gateway, s int -> bool = {
   let q = ref slots[s]
   if let k = q.op then {
     use std.gateway
-    if k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit then {
+    if k == gateway.SourceShow || k == gateway.SourceList || k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit then {
       let text = if q.putlen > 0 then q.answer[q.putat..q.putat + q.putlen] else q.text[0..q.text.len]
       return gateway.sourceat g k gateway.SOURCE_IF_SESSION q.session (data.refname q.thread) q.name q.other text 0 (sha256 (encode q.draft))
     }
@@ -261,6 +261,7 @@ fn wake s int = {
 -- writes. Repairs update the draft in place. A checked turn that started
 -- clean advances the ref. The stored reply names the resulting source.
 fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
+  use std.gateway
   var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
   let t = slots[s].thread
   activity t "Reading source"
@@ -276,17 +277,23 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   var namespace = buffer 128 byte
   var context = copy WINDOW_API
   aboutof t slots[s].heard (ref about)
-  if about.len > 0 && op s std.gateway.SourceShow "" session about "" "" me == 0 then {
+  let show = if about.len > 0 then op s gateway.SourceShow session "" about "" "" me else -1
+  if show == 0 then {
     namespace = parent about
     context = copy slots[s].out[0..slots[s].out.len]
-  } else {
+  } else if show != gateway.SOURCE_CHANGED then {
     if about.len > 0 then namespace = about else data.add128 (ref namespace) (look.num "app.thread" t)
-    if op s std.gateway.SourceList "" session namespace "" "" me == 0 then {
+    let listed = op s gateway.SourceList session "" namespace "" "" me
+    if listed == 0 then {
       context = bodies s session namespace (copy slots[s].out[0..slots[s].out.len]) me
-    } else if about.len > 0 then {
+    } else if about.len > 0 && listed != gateway.SOURCE_CHANGED then {
       say t data.Agent AGENT "Could not read the selected source: " about
       return end s me
     }
+  }
+  if slots[s].result == gateway.SOURCE_CHANGED then {
+    say t data.Agent AGENT "Stopped reading source. " slots[s].err
+    return end s me
   }
   slots[s].ntries = 0
   trim slots[s].tried
@@ -301,7 +308,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     }
     let result = receive s t session namespace me
     if data.concluded t then return end s me
-    if result.refused && slots[s].result == std.gateway.SOURCE_CHANGED then {
+    if result.refused && slots[s].result == gateway.SOURCE_CHANGED then {
       say t data.Agent AGENT "Stopped writing. " slots[s].err
       return end s me
     }
@@ -325,7 +332,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
       nudge me
       var message = buffer 128 byte
       request t slots[s].heard (ref message)
-      let c = op s std.gateway.SourceCommit session "" "" AGENT message[0..message.len] me
+      let c = op s gateway.SourceCommit session "" "" AGENT message[0..message.len] me
       data.rediff t
       if c != 0 then say t data.Agent AGENT "The definitions check in the session, but the commit failed: " slots[s].err else if short then say t data.Agent AGENT "Generation stopped early. Committed the completed definitions in " namespace else say t data.Agent AGENT "Checked and committed the definitions in " namespace
       return end s me
@@ -352,6 +359,7 @@ fn bodies s int, session str, namespace str, listed arr byte, me ref Me -> arr b
   readbody s session namespace "main" (ref context) me
   var i = 0
   while i < listed.len && context.len < std.gateway.LONG_TEXT_MAX && !data.concluded slots[s].thread {
+    if slots[s].result == std.gateway.SOURCE_CHANGED then break
     let end = real.lineend listed i
     let line = listed[i..end]
     i = end + 1
@@ -374,7 +382,7 @@ fn readbody s int, session str, namespace str, leaf str, context ref buffer byte
   data.add128 (ref full) namespace
   push full 46
   data.add128 (ref full) leaf
-  if op s std.gateway.SourceShow "" session full "" "" me != 0 then return
+  if op s std.gateway.SourceShow session "" full "" "" me != 0 then return
   let shown = slots[s].out[0..slots[s].out.len]
   var n = 0
   while n < shown.len && shown[n] != 10 { n = look.min shown.len (real.lineend shown n + 1) }

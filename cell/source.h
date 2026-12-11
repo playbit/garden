@@ -104,9 +104,9 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
-/* PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
+/* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
- * an unborn base. CHECK reads that session. A mismatch returns SOURCE_CHANGED. */
+ * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \

@@ -1105,7 +1105,9 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
-    if (q->kind == SOURCE_PUT || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT) {
+    if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
+        || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
+    {
         flags |= SOURCE_IF_SESSION;
     }
     if (q->flags & SOURCE_IF_SESSION) {
@@ -1516,6 +1518,7 @@ static int64_t run(const struct source_request* q) {
         }
         graph_end(g, 0);
     }
+    const char* read_at = q->flags & SOURCE_IF_SESSION ? q->session : q->where;
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
@@ -1545,16 +1548,15 @@ static int64_t run(const struct source_request* q) {
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
-        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_SHOW:      return graph_show(g, read_at, q->name, q->columns);
+        case SOURCE_LIST:      return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
         case SOURCE_BUILD:     return source_build(g, q);
-        case SOURCE_CHECK:
-            return graph_check(g, q->flags & SOURCE_IF_SESSION ? q->session : q->where);
-        case SOURCE_HASH:   return graph_hash(g, q->where, q->name);
-        case SOURCE_LOG:    return graph_log(g, q->where);
-        case SOURCE_DIFF:   return graph_diff(g, q->where, q->other);
-        case SOURCE_EXPORT: {
+        case SOURCE_CHECK:     return graph_check(g, read_at);
+        case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
+        case SOURCE_LOG:       return graph_log(g, q->where);
+        case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
+        case SOURCE_EXPORT:    {
             uint8_t                base[32];
             enum graph_export_kind kind =
                 q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;

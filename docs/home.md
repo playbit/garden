@@ -275,8 +275,10 @@ messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.
 Home shows when the model is loading, when a request is queued, and when
 it reads the prompt, writes or repairs G, checks a block and commits.
-A follow-up includes the current definitions from the source session. Discarding or landing
-the active thread cancels its generation so the next request can start.
+A follow-up reads definitions from the revision the turn opened. If the
+draft changes during those reads, Home reports the change and stops before
+sending the prompt. Discarding or landing the active thread cancels its
+generation so the next request can start.
 The agent outside then sees no thread waiting, until the llm cell ends.
 
 ```mermaid
