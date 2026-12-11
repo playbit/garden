@@ -1466,7 +1466,7 @@ fn textpage ch wchan std.scene.Msg = {
   let width = ui.max 1 (ui.min 700 (ui.winw - 64))
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true, across = ui.Center } {
     ui.box { w = width, gap = 24 } {
-      specimen.show (clone ch) INK TEXT_LABEL
+      specimen.show (clone ch) width INK TEXT_LABEL
       ui.box { w = ui.FILL, gap = 8 } {
         ui.title "Scripts" INK
         scriptline "Latin" "Le trèfle fleurit au jardin."

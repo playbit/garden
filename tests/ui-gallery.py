@@ -849,6 +849,27 @@ def font_frames(name, text, out):
         sys.exit("ui-gallery: the font reference program did not complete its mixed line")
     if out is not None:
         (out / "font-shape.log").write_text(transcript + "\n" + "\n".join(placed) + "\n")
+    point(name, "Text", True)
+    text = rest(name, len(FRAME.findall(text)))
+    for _ in range(6):
+        garden("input", "-n", name, f"key {META} down", f"key {EQUAL} down", f"key {EQUAL} up", f"key {META} up")
+        text = rest(name, len(FRAME.findall(text)))
+    tree = capture("compact", ())
+    if SCALE.findall(text)[-1][0] != "4.0":
+        sys.exit("ui-gallery: compact Text check did not reach 4× zoom")
+    # At 320 units wide the upright and italic specimens share a left
+    # edge, as do the two stacked columns, which retain distinct measures.
+    def geometry(kind):
+        return [tuple(map(int, match)) for match in re.findall(
+            rf" {kind} at (\d+),(\d+) (\d+)x(\d+)", tree)]
+    upright, = geometry("canvas")
+    italic, = geometry("outline")
+    _, page, narrow, wide = [tuple(map(int, m)) for m in re.findall(
+        r" group at (\d+),(\d+) (\d+)x(\d+) [^\n]*\[scroll\]$", tree, re.M)]
+    if (italic[0] != upright[0] or italic[1] < upright[1] + upright[3] or
+            max(italic[2], upright[2]) > page[2] or narrow[0] != wide[0] or
+            narrow[1] + narrow[3] > wide[1] or narrow[2] >= wide[2]):
+        sys.exit("ui-gallery: compact Text specimens or columns do not fit")
     return frames
 
 

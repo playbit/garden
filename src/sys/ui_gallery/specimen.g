@@ -51,19 +51,23 @@ fn prepareitalic ch wchan std.scene.Msg = {
   italicbounds = std.outline.Bounds { 0, 0, bounds.w * scale, bounds.h * scale }
 }
 
-fn show ch wchan std.scene.Msg, ink u64, caption u64 = {
+-- The last glyph of “notes” reaches just past 151.
+fn show ch wchan std.scene.Msg, available int, ink u64, caption u64 = {
   use std.ui
   if italicbounds.w == 0 then prepareitalic ch
-  ui.box { row = true, gap = 12, across = ui.End } {
+  let italicwidth = int (italicbounds.w + 0.5)
+  let uprightwidth = 156
+  let beside = uprightwidth + 12 + italicwidth <= available
+  ui.box { row = beside, gap = 12, across = (if beside then ui.End else ui.Start) } {
     ui.box { gap = 3 } {
-      ui.canvas 731 150 44 0 {
+      ui.canvas 731 uprightwidth 44 0 {
         let advance = word "Field" 0 36 700 ink
         let _ = word "notes" (advance + 6.0) 24 300 ink
       }
       ui.text "36 bold · 24 light" caption
     }
     ui.box { gap = 3, across = ui.Center } {
-      ui.vector.draw italicname (int (italicbounds.w + 0.5)) (int (italicbounds.h + 0.5)) ink
+      ui.vector.draw italicname italicwidth (int (italicbounds.h + 0.5)) ink
       ui.text "24 italic" caption
     }
   }

@@ -57,7 +57,7 @@ fn column k int, title str, width int = {
 fn show available int = {
   use std.ui
   let beside = available >= 440
-  let narrow = ui.max 1 (ui.min 228 (if beside then (available - 16) / 3 else available))
+  let narrow = ui.max 1 (ui.min 228 (if beside then (available - 16) / 3 else available * 2 / 3))
   let wide = ui.max 1 (ui.min 438 (if beside then available - narrow - 16 else available))
   ui.box { row = beside, w = ui.FILL, gap = 16 } {
     column 1 "Narrow measure" narrow
