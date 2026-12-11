@@ -810,13 +810,12 @@ shown no more, the main area gone elsewhere or the cell paused or
 ended, and when the cell given them is gone, since the compositor then
 gives them to no one, or to the next client in that cell's slot.
 
-**Text.** All of the kit's text is upright Inter Variable at the
-design's one size: an em of 13.75 units on a line 16 high, the baseline
+**Text.** The kit sets upright text at the design's one size: an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
 `cut`) and SemiBold (600) for a title (`std.ui.title`, `cuttitle`):
 the names in Home's top bar and in its thread menu are titles, and a
 cell's id after the breadcrumb is text. The program
-shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
+shapes its text itself (`std.ui.latin` over `std.text.fallback`) and sends
 glyph runs. Each packet names the first run of its row, including
 a packet for a different face or the dots of a truncated line. The
 compositor places the start and baseline on device pixels and keeps
@@ -825,15 +824,29 @@ line will be, and `widetitle` a title, for a box sized by what it will
 say.
 The bundled Inter face is its optical size 14 and covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
-The kit shapes each supported emoji grapheme with the pinned Noto Color Emoji
-face, including flags, keycaps, modifiers and joiner sequences. A text
-presentation selector keeps the grapheme in Inter. An emoji selector or
-default emoji presentation selects Noto when the face supports the sequence.
-An unrecognized regional-indicator pair uses Noto’s unknown flag. Other
-unsupported clusters stay in Inter. Each color glyph has one advance.
-Zero-width formatting characters in Inter keep their source bytes and occupy no
-space. Other missing glyphs use Inter’s missing-character outline. The run
-keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
+The kit chooses a face per extended grapheme. The default chain is Inter,
+Noto Color Emoji and Noto Sans CJK JP Variable. A supported default emoji,
+emoji presentation selector or ligature takes the color face. A text
+presentation selector requests text. Flags, keycaps, modifiers and joiner
+sequences keep one source cluster and one advance. An unrecognized
+regional-indicator pair uses Noto's unknown flag.
+
+A grapheme outside Inter's coverage can select the Japanese face. Adjacent
+glyphs of that face share a shaping run until the script changes. The shaper
+selects the face's Japanese language system, applies substitutions and
+positioning for the script and uses the field's requested weight. A missing
+glyph falls back to Inter's missing-character outline. Each run retains
+UTF-8 byte clusters, glyph IDs, offsets and advances in a common 2,048-unit
+em. The Gallery's Line breaks page shows `Garden 🍃 日本語` in all three
+faces.
+
+Inter is present at boot. The two Noto faces are ordinary blob constants in
+the shaper and painter. Each cell checks the first verified chunk before using a face. If the font
+is unavailable, the shaper and painter use the missing-character outline
+from Inter. A successful mapping reads further chunks on demand under the
+filesystem's normal fault rules. Home and its clients send positioned
+glyphs with the face's content hash. [Mapped font faces](scene.md#33-shape-coverage-paint)
+
 The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the
 weight and compares the bytes before sharing the run. The same line can move
 under another key or be shown by two elements without shaping again.

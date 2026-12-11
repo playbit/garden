@@ -430,13 +430,16 @@ int64_t cell_space_extents(
     return 0;
 }
 
-int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+static int64_t extent_open(const struct extent_run* r, uint64_t run, uint64_t index);
+
+int64_t cell_space_pager(
+    uint64_t object, const uint8_t id[32], uint64_t length, bool first, uint64_t* va) {
     if (!length || object >= SYS_ASSET_OBJECTS_MAX)
         return SYS_E_INVALID;
     uint64_t blocks = 1 + (length - 1) / SYS_BLOCK_SIZE;
     if (extent_run_count == CELL_EXTENT_RUNS_MAX || blocks > SYS_EXTENT_BLOCKS - extent_next)
         return SYS_E_FULL;
-    extent_runs[extent_run_count] = (struct extent_run){
+    const struct extent_run candidate = {
         .range_id = id,
         .length = length,
         .owner = (int64_t)object,
@@ -444,9 +447,16 @@ int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length,
         .blocks = blocks,
         .each = 1
     };
+    /* An installed range is optional before it has an address. Acquire and
+     * map its first verified chunk before publishing the run to faults. */
+    if (first) {
+        int64_t r = extent_open(&candidate, extent_run_count, 0);
+        if (r < 0)
+            return r;
+    }
     *va = SYS_EXTENT_VA + extent_next * SYS_BLOCK_SIZE;
     extent_next += blocks;
-    extent_run_count++;
+    extent_runs[extent_run_count++] = candidate;
     return 0;
 }
 
@@ -471,8 +481,7 @@ bool cell_space_extent_shed(void) {
  * leaves another open: an access that lies across two extents needs both
  * at once, and a cell with room for one would open each in turn for
  * ever. */
-static int64_t extent_open(uint64_t run, uint64_t index) {
-    const struct extent_run*     r = &extent_runs[run];
+static int64_t extent_open(const struct extent_run* r, uint64_t run, uint64_t index) {
     static struct sys_space_info info; /* sv writes the report into RAM */
     if (extent_count == CELL_EXTENTS_OPEN_MAX) {
         extent_close_oldest();
@@ -480,7 +489,8 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     int64_t h;
     for (;;) { /* Bound: CELL_EXTENTS_OPEN_MAX. Keep two neighbors for a split load. */
         h = r->range_id
-              ? hcall(SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
+              ? hcall_fault(
+                    SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
               : cell_space_open(r->owner, r->ids + 2 * index);
         if (h != SYS_E_FULL || extent_count <= 1)
             break;
@@ -581,7 +591,7 @@ int64_t cell_extent_fault(uint64_t far, uint32_t write) {
             return 1;
         uint64_t index = (block - r->first) / r->each;
         if (!extent_is_open(i, index)) {
-            int64_t opened = extent_open(i, index);
+            int64_t opened = extent_open(r, i, index);
             if (opened < 0) {
                 if (r->range_id)
                     page_refused(r, offset, opened);

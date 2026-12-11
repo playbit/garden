@@ -25,9 +25,49 @@ fn add bytes view byte, end int, n Node, placements str -> int = {
   end + size
 }
 
+-- The stock ranges can be named directly by a run. Look up their names
+-- without touching either mapping until a glyph is drawn.
+fn stockface name arr 32 byte -> opt text.FontKind = {
+  if samename name text.fontname then return Some text.Inter
+  if samename name (text.cjk.name ()) then return Some text.Cjk
+  if samename name (text.noto.name ()) then return Some text.ColorEmoji
+  None
+}
+
+fn validglyph kind text.FontKind, id u32 -> bool = {
+  if kind == text.Cjk then return id < 65535
+  if kind == text.ColorEmoji then return id >= u32 text.noto.FIRST && id <= u32 text.noto.LAST
+  id < u32 text.inter.GLYPHS
+}
+
+-- The batch fade applies to outline instances; the color pass takes its alpha directly.
+fn glyphrun g ref wgpu.Gpu, fonts opt ref paint.emoji.Fonts, index int, name arr 32 byte, k paint.Clip, x float, y float, em f32, weight u32, color u64, dim u32, onto wgpu.TextureView, placements (fn -> str) = {
+  var face = text.ColorEmoji
+  if index < 0 then {
+    face = try stockface name
+    let absent = face == text.Cjk && !text.cjk.ready () || face == text.ColorEmoji && text.noto.FONT.len == 0
+    if absent then {
+      text.fontinit ()
+      let positions = placements ()
+      var missing = arr 12 byte
+      for i in 0..positions.len / PLACEMENT {
+        store missing 4 (load i32 positions (i * PLACEMENT + 4))
+        store missing 8 (load i32 positions (i * PLACEMENT + 8))
+        paint.glyphs.run g text.Inter k x y em (u32 text.variation.ONE) color missing dim onto
+      }
+      return
+    }
+  }
+  if face == text.ColorEmoji then {
+    paint.emoji.run g (if index >= 0 then fonts else None) index name k x y em (store.faded color paint.batch.fade) dim onto {
+      placements ()
+    }
+  } else paint.glyphs.run g face k x y em weight color (placements ()) dim onto
+}
+
 -- The draws of a list painted in order by the program that holds it,
 -- each from x, y and inside clip k: a box as std.paint.box draws a
--- node's, a run of the bundled face as std.paint.glyphs.run does, cut
+-- node's, a run of the named outline face as std.paint.glyphs.run does, cut
 -- to its bounds. A part is drawn onto the target first whenever the
 -- painter has no room for the next draw, so the caller draws the last
 -- part, as after any draw. It stops at a draw that is no node's record
@@ -56,7 +96,9 @@ fn draw g ref wgpu.Gpu, clip paint.Clip, x f32, y f32, draws str, dim u32, onto 
         let placements = draws[run..run + count * PLACEMENT]
         let shiftx, shifty = store.listshift (ref row) off n.rowfirst lx ly placements scale
         let gx, gy = store.glyphplace lx ly shiftx shifty scale
-        paint.glyphs.run g (store.clipwide k gx gy n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) placements dim onto
+        glyphrun g None (-1) n.resource (store.clipwide k gx gy n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) dim onto {
+          placements
+        }
       }
       off = off + size
     } else return

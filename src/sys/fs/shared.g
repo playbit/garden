@@ -67,7 +67,7 @@ fn worker requests rchan Operation, dest Provider -> int = {
   for message in requests {
     var op = message
     if op.op == PAGE then {
-      var verified = ranges.read op.digest op.offset 1 provider true
+      var verified = ranges.read op.digest op.offset op.count provider true
       finishpage op.digest op.offset verified
       continue
     }
@@ -348,17 +348,45 @@ fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.f
   }
   drop tx
   if sent && admitted && size > 0 then for var page in requests {
-    if page.offset >= 0 && page.offset < size && page.offset % ranges.CHUNK == 0 then {
-      let found, digest, extent = ranges.entry manifest size page.offset
-      var cached = fs.PageReply { status = found }
-      if found == fs.Ok then cached = grantpage (ranges.key digest) extent
-      if cached.status == fs.Missing then queuepage id page.offset (clone page.reply) client else answerpage (clone page.reply) cached
-    } else {
-      answerpage (clone page.reply) { status = fs.Invalid }
-    }
+    servepage id size manifest fs.Ok page client
   }
   try send done slot
   0
+}
+
+-- One scoped inbox for an image-installed descriptor. Wait for an actual
+-- byte fault before reading metadata or entering the shared transfer queue.
+fn installed id std.fs.Digest, size int, requests rchan std.fs.Page, dest Client, mounted std.fs.Status -> int = {
+  use std.fs
+  var client = dest
+  var state = if mounted == fs.Ok then fs.Missing else mounted
+  var manifest = arr 32 byte
+  for var page in requests {
+    if mounted == fs.Ok && state != fs.Ok then {
+      let meta = ranges.metadata id
+      state = meta.status
+      if state == fs.Ok then {
+        if size != load int meta.info.descriptor 8 then state = fs.Damaged else manifest = try decode fs.Digest meta.info.descriptor[32..64]
+      }
+    }
+    servepage id size manifest state page client
+  }
+  0
+}
+
+fn servepage id std.fs.Digest, size int, manifest std.fs.Digest, state std.fs.Status, page ref std.fs.Page, client ref Client = {
+  use std.fs
+  if page.offset < 0 || page.offset >= size || page.offset % ranges.CHUNK != 0 then {
+    answerpage (clone page.reply) { status = fs.Invalid }
+    return
+  }
+  var cached = fs.PageReply { status = state }
+  if state == fs.Ok then {
+    let found, digest, extent = ranges.entry manifest size page.offset
+    cached.status = found
+    if found == fs.Ok then cached = grantpage (ranges.key digest) extent
+  }
+  if cached.status == fs.Missing then queuepage id page.offset size (clone page.reply) client else answerpage (clone page.reply) cached
 }
 
 -- The session keeps receiving while the worker is suspended. Even a failed
@@ -374,7 +402,7 @@ type Waiter = rec
 -- attachments and the provider's transfer and completion channels.
 global waiters arr 4 Waiter
 
-fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client ref Client = {
+fn queuepage id std.fs.Digest, offset int, size int, answer wchan std.fs.PageReply, client ref Client = {
   use std.fs
   var free = -1
   var fetching = false
@@ -393,7 +421,7 @@ fn queuepage id std.fs.Digest, offset int, answer wchan std.fs.PageReply, client
   if let work = client.out then {
     client.out = Some (clone work)
     let queued = select {
-      send work Operation { op = PAGE, offset = offset, digest = id } => true
+      send work Operation { op = PAGE, offset = offset, count = size, digest = id } => true
       default => false
     }
     if queued then return

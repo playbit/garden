@@ -54,9 +54,10 @@ def build():
         shutil.copytree(ROOT/"src", src)
         app = src/"tests/colorperf"
         app.mkdir()
+        shutil.copyfile(HERE.parent/"object.g", src/"tests/fontobject.g")
         for name in ("cache.g", "feed.g"):
             shutil.copyfile(HERE/name, app/name)
-        (app/"revision.g").write_text(revision(src/"sys/noto-emoji.ttf"))
+        (app/"revision.g").write_text(revision(BUILD/"noto/Noto-COLRv1.ttf"))
         wrap(src, "std/text/color/paint.g", "compile", "compilefont", "compile.g")
         wrap(src, "std/paint/emoji.g", "cached", "stockcached", "upload.g")
         noto = src/"std/text/noto.g"
@@ -112,14 +113,14 @@ def boot(share, label, client, version, owner=None, capture=False):
     options = []
     if client == "hold":
         instance = "paint-" + uuid.uuid4().hex[:8]
-        roles += " gateway=3 first=4"
+        roles += " gateway=3 service=0 fs=4 fsclient=5 first=6"
         bins += " /garden/gateway.bin"
         options.append(f"agent={BUILD}/{instance}.sock")
     else:
-        roles += " first=3"
+        roles += " fs=3 fsclient=4 first=5"
         if capture:
             roles += " frames=1"
-    line = f"console=hvc0 share=garden driver_async_probe=virtio-pci {roles} -- {bins} /garden/init.bin"
+    line = f"console=hvc0 share=garden driver_async_probe=virtio-pci {roles} -- {bins} /garden/origin.bin /garden/done.bin /garden/init.bin"
     path = OUT/f"{label}.log"
     command = [BUILD/"vzrun", BUILD/"linux/Image", BUILD/"initramfs.cpio", line, "2048", "4",
                f"share={share}", f"disk={disk}", "gpu=1", *options]
@@ -155,13 +156,13 @@ def boot(share, label, client, version, owner=None, capture=False):
             or len(frames) != (80 if client in MODES else 1) or len(cache) != 1):
         raise RuntimeError(f"incomplete benchmark, see {path}")
     assert ("sv: frame 1:" in console) == capture, path
-    if version == 0:
-        assert "sv: commit " not in console, (path, "from-font control created persistent state")
     counters = list(map(int, cache[0].split()))
     assert len(counters) == len(FIELDS), path
     assert [row[0] for row in frames] == list(range(len(frames))), path
     assert all(row[5] > 2000 for row in frames), path
     values = dict(zip(FIELDS, counters))
+    if version == 0:
+        assert not any(values[k] for k in ("write", "written", "pages", "commit")), (path, values)
     if owner == "fenced":
         waited = re.search(r"^waited for uploads (\d+) us$", console, re.M)
         assert waited, path
@@ -176,6 +177,8 @@ def measure(trials):
         with tempfile.TemporaryDirectory(dir=OUT) as temp:
             share = Path(temp)
             (share/"_build/frames").mkdir(parents=True)
+            shutil.copyfile(OUT/"origin/fs.g.bin", share/"origin.bin")
+            shutil.copyfile(OUT/"origin/done.bin", share/"done.bin")
             for role in ("gpu", "init", "gateway"):
                 shutil.copyfile(BUILD/f"apps/{role}.bin", share/f"{role}.bin")
             modes = list(MODES)
@@ -230,5 +233,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     OUT = Path(tempfile.mkdtemp(prefix="run-", dir=OUT))
     print("Benchmark binaries and logs:", OUT, flush=True)
+    subprocess.run(["python3", ROOT/"tests/installed-blobs/build.py", OUT/"origin",
+                    BUILD/"noto/Noto-COLRv1.ttf"], check=True)
     build()
     measure(args.trials)

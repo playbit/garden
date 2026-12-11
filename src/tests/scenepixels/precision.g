@@ -57,22 +57,22 @@ fn precise g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint
 -- placement. Group, canvas and local list must place the ink at the
 -- same snapped baseline as a painter drawing the glyph directly.
 fn distant g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, r ref std.text.Run = {
-  use std.scene std.paint std.ui.latin
+  use std.scene std.paint std.ui.latin std.text
   let screen = paint.Screen { f32 W, f32 H, 1 }
   let clip = paint.Clip { 0, 0, f32 W, f32 H, 0 }
-  let weight = u32 (r.coord + std.text.variation.ONE)
+  let weight = u32 (r.coord + text.variation.ONE)
   var small = arr 12 byte
   var huge = arr 12 byte
   let gid = u32 r.glyphs[0].id
   store small 0 scene.Placement { gid, 0, 0 }
   store huge 0 scene.Placement { gid, 1073741312, 1073741568 }
   paint.begin g screen frame.rounds[0..0]
-  paint.glyphs.run g clip 8 12 latin.EM weight WHITE small 0 target.view
+  paint.glyphs.run g text.Inter clip 8 12 latin.EM weight WHITE small 0 target.view
   paint.part g target.view
   assert paint.sdr.capture g target expected[0..BYTES]
   let origin = f32 0.4
   var list = arr 256 byte
-  var n = scene.Node { kind = scene.GlyphRun, x = -16777200, y = -16777200, w = 16777216, h = 16777216, em = latin.EM, weight = weight, color = WHITE, resource = std.text.fontname, textsize = 12 }
+  var n = scene.Node { kind = scene.GlyphRun, x = -16777200, y = -16777200, w = 16777216, h = 16777216, em = latin.EM, weight = weight, color = WHITE, resource = text.fontname, textsize = 12 }
   let end = scene.list.add list 0 n huge
   n.id = 2
   n.parent = 1

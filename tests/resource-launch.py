@@ -12,7 +12,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
-FONT = ROOT / "src/sys/noto-emoji.ttf"
+FONT = ROOT / "src/std/text/inter.ttf"
 sys.path.insert(0, str(ROOT / "tools"))
 from blobid import base58, blob_id  # noqa: E402
 
@@ -62,39 +62,39 @@ def main():
             tmp = Path(dirname)
             src = tmp / "src"
             shutil.copytree(ROOT / "src", src)
-            noto = f'blob "{ident(FONT.read_bytes())}"'
+            stockfont = f'blob "{ident(FONT.read_bytes())}"'
             (src / "mark.g").write_text("const VALUE int = 1\n")
 
             def probe(tag):
                 (src / "probe.g").write_text(
-                    f'const NOTO_EMOJI str = {noto}\nconst EMPTY str = blob "{ident(b"")}"\n'
+                    f'const STOCK_FONT str = {stockfont}\nconst EMPTY str = blob "{ident(b"")}"\n'
                     f'const TAG str = blob "{ident(tag)}"\n'
-                    'global size int = NOTO_EMOJI.len\nfn main = {\n'
-                    '  assert size == 5038236 && EMPTY.len == 0 && TAG.len == 3\n'
+                    'global size int = STOCK_FONT.len\nfn main = {\n'
+                    '  assert size == 78776 && EMPTY.len == 0 && TAG.len == 3\n'
                     '  assert mark.VALUE >= 1\n'
-                    '  let digest = sha256 NOTO_EMOJI\n'
+                    '  let digest = sha256 STOCK_FONT\n'
                     + ''.join(f'  assert digest[{i}] == {b}\n' for i, b in enumerate(hashlib.sha256(FONT.read_bytes()).digest()))
                     + '  print "tag revision " TAG "\\n"\n'
                     + '  let one = TAG[0] == 111\n  let expected = if one then "one" else "two"\n'
                     + '  for i in 0..3 { assert TAG[i] == expected[i] }\n  exit (if one then 1 else 2)\n}\n')
 
             probe(b"one")
-            (src / "stock.g").write_text(f'const FONT str = {noto}\n'
+            (src / "stock.g").write_text(f'const FONT str = {stockfont}\n'
                     'fn child out wchan int = { try send out FONT.len }\n'
-                    'fn main = {\n  assert FONT.len == 5038236\n  let tx, rx = channel int\n'
-                    '  let _ = try spawn cell child tx\n  assert (try recv rx) == 5038236\n}\n')
+                    'fn main = {\n  assert FONT.len == 78776\n  let tx, rx = channel int\n'
+                    '  let _ = try spawn cell child tx\n  assert (try recv rx) == 78776\n}\n')
             (src / "kid.g").write_text(f'const TAG str = blob "{ident(b"one")}"\npersist calls int\nfn main = {{\n'
                                        '  let out, _ = endpoint int\n  calls = calls + 1\n'
                                        '  try send out (int TAG[0])\n}\n')
             (src / "parent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
                                           '  let _ = try spawn prog kid.main "reader" out\n'
                                           '  assert (try recv inbox) == 111\n}\n')
-            (src / "stockkid.g").write_text(f'const FONT str = {noto}\npersist calls int\n'
+            (src / "stockkid.g").write_text(f'const FONT str = {stockfont}\npersist calls int\n'
                     'fn main = {\n  let out, _ = endpoint int\n  calls = calls + 1\n'
                     '  try send out FONT.len\n}\n')
             (src / "stockparent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
                     '  let _ = try spawn prog stockkid.main "stockreader" out\n'
-                    '  assert (try recv inbox) == 5038236\n}\n')
+                    '  assert (try recv inbox) == 78776\n}\n')
             # Keep the channel open until EXIT so the parent observes the child's
             # termination before it releases the child handle.
             (src / "churn.g").write_text('fn child out wchan int = { exit 0 }\nfn main = {\n'

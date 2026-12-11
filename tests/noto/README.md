@@ -29,7 +29,7 @@ black, over white, and as alpha. The cell uploads a page once for both sizes.
 
 ## Font and page layout
 
-The [original font](../../src/sys/noto-emoji.ttf) is 5,038,236
+Place the [original font](https://github.com/googlefonts/noto-emoji/blob/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts/Noto-COLRv1.ttf) at `_build/noto/Noto-COLRv1.ttf` for the host reference tools. It is 5,038,236
 bytes. Its SHA-256 is
 `b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c`.
 The optional build checks the hash and writes its inventory, sorted glyph IDs
@@ -41,13 +41,13 @@ The compiler splits a page at 64 glyphs or 550 KiB. The pinned font produces
 102 pages occupying 35,406,544 bytes, with the largest at 557,812 bytes.
 `std.text.colr.open` reads the directory and `slot` resolves a glyph ID. An
 absent ID returns `None`. The caller selects a face and shapes text before
-looking up a color glyph. Home selects the face and preserves UTF-8 clusters before looking up a color
-glyph. [Home text and editing](../../docs/home.md)
+looking up a color glyph. [Home text and editing](../../docs/home.md)
 
 ## Runtime cache
 
 The desktop accepts static TrueType COLRv1 faces through the scene resource
-channel. Home supplies Noto. On a visible glyph miss the desktop reads the
+channel. For stock Noto Color Emoji the painter maps the installed range
+at first use. On a visible glyph miss the desktop reads the
 face’s original COLR and CPAL tables, transforms its quadratic outlines,
 prepares ordered paints and uploads that glyph. The volatile GPU cache is
 shared by content hash and glyph ID, holds up to 64 glyphs and evicts the

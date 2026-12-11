@@ -120,18 +120,61 @@ fn outlines bytes str -> opt Face = {
   Some f
 }
 
+-- Prefer the full Unicode repertoire when the font has both a BMP
+-- subtable and a format 12 mapping. Validate group order and glyph
+-- bounds once so lookups can binary-search the groups.
+fn unicodecmap bytes str, cm Span, glyphs int -> opt Span = {
+  let d = bytes[cm.off..cm.off + cm.len]
+  let count = be d 2 2
+  if be d 0 2 != 0 || count < 0 || 4 + 8 * count > d.len then return None
+  for i in 0..count {
+    let p = 4 + i * 8
+    let platform = be d p 2
+    if platform != 0 && !(platform == 3 && be d (p + 2) 2 == 10) then continue
+    let off = be d (p + 4) 4
+    if be d off 2 != 12 then continue
+    let length = be d (off + 4) 4
+    let groups = be d (off + 12) 4
+    if be d (off + 2) 2 != 0 || groups < 0 || length != 16 + 12 * groups || length > d.len - off then return None
+    var previous = -1
+    for j in 0..groups {
+      let q = off + 16 + 12 * j
+      let first = be d q 4
+      let last = be d (q + 4) 4
+      let id = be d (q + 8) 4
+      if first <= previous || last < first || last > 0x10FFFF || id + (last - first) >= glyphs then return None
+      previous = last
+    }
+    return Some Span { cm.off + off, length }
+  }
+  cmap4 bytes cm
+}
+
+fn glyph12 cm str, cp u32 -> int = {
+  var lo = 0
+  var hi = opentype.longword cm 12
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    let p = 16 + 12 * mid
+    let first = opentype.longword cm p
+    if int cp < first then hi = mid else if int cp > opentype.longword cm (p + 4) then lo = mid + 1 else return opentype.longword cm (p + 8) + int cp - first
+  }
+  0
+}
+
 fn open bytes str -> opt Face = {
   var f = Face { }
   if let outline = outlines bytes then f = outline else return None
   if let cm = table bytes 0x636D6170 then {
-    if let sub = cmap4 bytes cm then f.cmap = sub else return None
+    if let sub = unicodecmap bytes cm f.glyphs then f.cmap = sub else return None
   } else return None
   Some f
 }
 
 fn glyph bytes str, f Face, cp u32 -> opt int = {
-  if cp > 65535 then return Some 0
   let s = bytes[f.cmap.off..f.cmap.off + f.cmap.len]
+  if be s 0 2 == 12 then return Some (glyph12 s cp)
+  if cp > 65535 then return Some 0
   let seg2 = be s 6 2
   for i in 0..seg2 / 2 {
     let hi = be s (14 + 2 * i) 2

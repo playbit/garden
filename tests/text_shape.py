@@ -53,15 +53,44 @@ def font_bytes():
     return (ROOT / "src/std/text/inter.ttf").read_bytes()
 
 
-def shape(font, text, features="ccmp,locl,calt,liga,kern,mark,mkmk", weight=400):
-    cmd = ["hb-shape", "--shapers=ot", "--script=latn", "--language=en", "--direction=ltr",
+def shape(font, text, features="ccmp,locl,calt,liga,kern,mark,mkmk", weight=400, script="latn", language="en"):
+    cmd = ["hb-shape", "--shapers=ot", "--script=" + script, "--language=" + language, "--direction=ltr",
            "--font-size=2048", f"--variations=wght={weight}", "--utf8-clusters",
            "--no-glyph-names", "--features=" + features, "--output-format=json", str(font)]
     result = subprocess.check_output(cmd, input=text + b"\n").strip()
     return json.loads(result or b"[]")
 
 
+def fallback(transcript, emoji, cjk):
+    faces = (ROOT / "src/std/text/inter.ttf", emoji, cjk)
+    for path, digest in zip(faces[1:], ("b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c",
+                                       "240c9b83bf7b386edbae39995ae7e068ed4583f484d92e4a74c34158b5f27b1a")):
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, path
+    expected = []
+    offset = 0
+    for text, face, script in (("Garden ", 0, "latn"), ("🍃", 1, "DFLT"), (" ", 0, "latn"), ("日本語", 2, "hani")):
+        raw = text.encode()
+        for glyph in shape(faces[face], raw, weight=500, script=script, language="ja" if face == 2 else "en"):
+            expected.append((face, glyph["g"], offset + glyph["cl"], glyph["ax"], glyph["dx"], glyph["dy"]))
+        offset += len(raw)
+    actual = [tuple(map(int, row.split()[1:])) for row in transcript if row.startswith("fallback ")]
+    assert actual == expected, (actual, expected)
+    shown = [tuple(map(int, row.split()[2:])) for row in transcript if row.startswith("gallery glyph ")]
+    assert len(shown) == len(expected), shown
+    # The kit emits 26.6 coordinates at a 13.75-unit em.
+    def fixed(value):
+        return (1 if value >= 0 else -1) * ((abs(value) * 880 + 1024) // 2048)
+    pen = 0
+    for (gid, x, y), (_, expected_gid, _, advance, dx, dy) in zip(shown, expected):
+        assert (gid, x - shown[0][1], y - shown[0][2]) == (expected_gid, fixed(pen + dx), -fixed(dy)), (gid, x, y)
+        pen += advance
+    print(f"Gallery font sample: {len(actual)} placements across four runs matched HarfBuzz in the shaper and on screen")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "--fallback":
+        fallback(Path(sys.argv[2]).read_text().splitlines(), Path(sys.argv[3]), Path(sys.argv[4]))
+        sys.exit(0)
     transcript = Path(sys.argv[1]).read_text().splitlines()
     data = font_bytes()
     print("Garden sfnt SHA-256", hashlib.sha256(data).hexdigest())

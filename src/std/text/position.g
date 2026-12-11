@@ -1,6 +1,6 @@
 -- Both pair formats in the face adjust xAdvance of the first glyph.
 -- ValueFormat 0x44 adds a VariationIndex relative to its parent table.
-fn pair defs str, d str, p int, cov int, gs view Positioned, index int, next int, coord int -> bool = {
+fn pair defs str, d str, p int, cov int, gs view Positioned, index int, next int, coord int, scale f32 -> bool = {
   let format = opentype.word d (p + 4)
   assert (format == 4 || format == 68) && opentype.word d (p + 6) == 0
   let size = if format == 4 then 2 else 4
@@ -19,8 +19,12 @@ fn pair defs str, d str, p int, cov int, gs view Positioned, index int, next int
     assert c1 < opentype.word d (p + 12) && c2 < opentype.word d (p + 14)
     value = p + 16 + size * (c1 * opentype.word d (p + 14) + c2)
   }
-  gs[index].advance = gs[index].advance + truetype.signed (opentype.word d value) 2
-  if format == 68 then gs[index].advance = gs[index].advance + variation.round (variation.adjustment defs d parent (value + 2) coord)
+  let base = f32 (truetype.signed (opentype.word d value) 2)
+  gs[index].advance = gs[index].advance + floorunit (base * scale + 0.5)
+  if format == 68 then {
+    let delta = f32 (variation.adjustment defs d parent (value + 2) coord) / f32 variation.ONE
+    gs[index].advance = gs[index].advance + floorunit (delta * scale + 0.5)
+  }
   true
 }
 
@@ -39,7 +43,7 @@ fn anchor defs str, d str, p int, coord int -> f32, f32 = {
 
 -- The mark at index put on glyph base, which is what it attaches to
 -- (apply), delta being the advances from base up to the mark.
-fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base int, delta int, coord int -> bool = {
+fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base int, delta int, coord int, scale f32 -> bool = {
   let idx = opentype.coverage d (opentype.rel d p 4) gs[base].id
   if idx < 0 then return false
   let marks = opentype.rel d p 8
@@ -49,8 +53,8 @@ fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base i
   if offset == 0 then return false
   let bx, by = anchor defs d (bases + offset) coord
   let mx, my = anchor defs d (opentype.rel d marks (4 + 4 * cov)) coord
-  gs[index].dx = gs[base].dx + floorunit (bx - mx + 0.5) - delta
-  gs[index].dy = gs[base].dy + floorunit (by - my + 0.5)
+  gs[index].dx = gs[base].dx + floorunit (bx * scale - mx * scale + 0.5) - delta
+  gs[index].dy = gs[base].dy + floorunit (by * scale - my * scale + 0.5)
   true
 }
 
@@ -62,7 +66,7 @@ fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base i
 -- base the glyph found so far, -1 for none, and run the advances from
 -- it up to seen. A walk back from each mark was the square of a run
 -- of marks: 7.7 s for 32,767 of them on one letter.
-fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int = {
+fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int, scale f32 = {
   for lookup in plan.lookups {
     var seen = 0
     var base = -1
@@ -83,7 +87,7 @@ fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int 
           while next < gs.len && (gs[next].invisible != 0 || !opentype.eligible defs d lookup gs[next].id) {
             next = next + 1
           }
-          if next < gs.len && pair defs d p cov gs index next coord then break
+          if next < gs.len && pair defs d p cov gs index next coord scale then break
         } else {
           assert (kind == 4 || kind == 6) && opentype.word d p == 1
           while seen < index {
@@ -94,7 +98,7 @@ fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int 
             run = run + gs[seen].advance
             seen = seen + 1
           }
-          if base >= 0 && attach defs d p cov gs index base run coord then break
+          if base >= 0 && attach defs d p cov gs index base run coord scale then break
         }
       }
     }

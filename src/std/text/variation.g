@@ -3,20 +3,33 @@
 const ONE int = 16384
 
 const MIN int = 100
-const DEFAULT int = 400
 const MAX int = 900
 
-global avar truetype.Span
-global hvar truetype.Span
+type Axis = rec
+  minimum int,
+  normal int,
+  maximum int,
+  avar truetype.Span,
+  hvar truetype.Span
 
-fn init = {
-  let axis = try truetype.table inter.FONT 0x66766172
-  let d = inter.FONT[axis.off..axis.off + axis.len]
-  let p = opentype.word d 4
-  assert opentype.word d 8 == 1 && opentype.longword d p == 0x77676874
-  assert opentype.longword d (p + 4) == MIN * 65536 && opentype.longword d (p + 8) == DEFAULT * 65536 && opentype.longword d (p + 12) == MAX * 65536
-  avar = try truetype.table inter.FONT 0x61766172
-  hvar = try truetype.table inter.FONT 0x48564152
+global interaxis Axis
+
+-- Both bundled outline faces carry a weight axis, an avar map and HVAR.
+fn open bytes str -> opt Axis = {
+  let axis = try truetype.table bytes 0x66766172
+  let d = bytes[axis.off..axis.off + axis.len]
+  let p = truetype.be d 4 2
+  if truetype.be d 8 2 != 1 || p < 0 || p + 20 > d.len || truetype.be d p 4 != 0x77676874 then return None
+  let low = truetype.be d (p + 4) 4
+  let regular = truetype.be d (p + 8) 4
+  let high = truetype.be d (p + 12) 4
+  if low % 65536 != 0 || regular % 65536 != 0 || high % 65536 != 0 || regular < low || regular > high || low >= high then return None
+  let a = try truetype.table bytes 0x61766172
+  let h = try truetype.table bytes 0x48564152
+  if a.len < 10 || h.len < 20 then return None
+  let count = truetype.be bytes (a.off + 8) 2
+  if count < 3 || a.len < 10 + 4 * count then return None
+  Some Axis { low / 65536, regular / 65536, high / 65536, a, h }
 }
 
 fn sword d str, p int -> int = truetype.signed (opentype.word d p) 2
@@ -24,10 +37,15 @@ fn sword d str, p int -> int = truetype.signed (opentype.word d p) 2
 -- Normalize and map in 16.16 before the OpenType F2DOT14 rounding.
 fn coord weight int -> int = {
   fontinit ()
-  assert weight >= MIN && weight <= MAX
-  let range = if weight < DEFAULT then DEFAULT - MIN else MAX - DEFAULT
-  let linear = ((weight - DEFAULT) * 65536 + (if weight < DEFAULT then -range / 2 else range / 2)) / range
-  let d = inter.FONT[avar.off..avar.off + avar.len]
+  normalized inter.FONT interaxis weight
+}
+
+fn normalized bytes str, axis Axis, weight int -> int = {
+  assert weight >= axis.minimum && weight <= axis.maximum
+  if weight == axis.normal then return 0
+  let range = if weight < axis.normal then axis.normal - axis.minimum else axis.maximum - axis.normal
+  let linear = ((weight - axis.normal) * 65536 + (if weight < axis.normal then -range / 2 else range / 2)) / range
+  let d = bytes[axis.avar.off..axis.avar.off + axis.avar.len]
   var x = 4 * sword d 10
   var y = 4 * sword d 12
   for i in 1..opentype.word d 8 {
@@ -72,16 +90,20 @@ fn delta d str, store int, outer int, inner int, coord int -> int = {
 -- truncates toward zero, so -22.5 needs one fewer unit of negative bias.
 fn round v int -> int = (v + (if v < 0 then 1 - ONE / 2 else ONE / 2)) / ONE
 
-fn advance id int, coord int -> int = {
-  let nominal = truetype.advance inter.FONT face id
+fn advance bytes str, f truetype.Face, axis Axis, id int, coord int -> int = {
+  let nominal = truetype.advance bytes f id
   if coord == 0 then return nominal
-  let d = inter.FONT[hvar.off..hvar.off + hvar.len]
+  let d = bytes[axis.hvar.off..axis.hvar.off + axis.hvar.len]
   let map = opentype.longword d 8
-  assert d[map] == 0 && id < opentype.word d (map + 2)
+  if map == 0 then return round (nominal * ONE + delta d (opentype.longword d 4) 0 id coord)
+  assert d[map] == 0
   let format = int d[map + 1]
-  let bytes = 1 + format / 16
+  let width = 1 + format / 16
   let split = int (u32 1 << u32 (1 + format % 16))
-  let index = truetype.be d (map + 4 + id * bytes) bytes
+  let count = opentype.word d (map + 2)
+  assert count > 0
+  let entry = if id < count then id else count - 1
+  let index = truetype.be d (map + 4 + entry * width) width
   assert index >= 0
   round (nominal * ONE + delta d (opentype.longword d 4) (index / split) (index % split) coord)
 }
@@ -93,4 +115,17 @@ fn adjustment defs str, d str, base int, field int, coord int -> int = {
   let index = base + off
   assert opentype.word d (index + 4) == 0x8000
   delta defs (opentype.longword defs 14) (opentype.word d index) (opentype.word d (index + 2)) coord
+}
+
+-- The kit stores its Inter coordinate. Recover the requested design weight
+-- before mapping it through another face's own fvar and avar.
+fn weight coord int -> int = {
+  if coord == 0 then return interaxis.normal
+  var lo = interaxis.minimum
+  var hi = interaxis.maximum
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if normalized inter.FONT interaxis mid < coord then lo = mid + 1 else hi = mid
+  }
+  lo
 }

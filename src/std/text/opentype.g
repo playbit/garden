@@ -60,8 +60,8 @@ fn tagged d str, base int, offset int, tag int -> int = {
 -- selected lookups, then visit them in LookupList order.
 type Plan = rec list int, lookups buffer 64 int
 
-fn plan d str, language int, features slice int -> Plan = {
-  let script = tagged d (word d 4) 0 0x6C61746E
+fn plan d str, scripttag int, language int, features slice int -> Plan = {
+  let script = tagged d (word d 4) 0 scripttag
   assert script != 0
   var lang = tagged d script 2 language
   if lang == 0 then lang = rel d script 0

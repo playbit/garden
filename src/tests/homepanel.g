@@ -8,8 +8,8 @@
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
-  use std.scene std.text
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.signin std.ui.latin
+  use std.scene
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
   data.begin ()
@@ -67,7 +67,6 @@ fn main = {
   assert ui.lost == 0
   print "homepanel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
-  latin.emoji = text.noto.open home.NOTO_EMOJI
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
@@ -117,7 +116,7 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let a = u32 (text.shape "a" (latin.medium ())).glyphs[0].id
+  let a = u32 (std.text.shape "a" (latin.medium ())).glyphs[0].id
   var packets = 0
   var glyphs = 0
   for i in 0..ui.nout {
@@ -159,7 +158,7 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let x = u32 (text.shape "x" (latin.medium ())).glyphs[0].id
+  let x = u32 (std.text.shape "x" (latin.medium ())).glyphs[0].id
   var lines = 0
   for i in 0..ui.nout {
     let out = ref ui.outs[i]

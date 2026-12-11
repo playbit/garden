@@ -6,11 +6,7 @@ fn run = {
   drive boot out None unused
 }
 
-type Local = rec
-  replies wchan std.scene.Msg,
-  icons std.ui.Asset,
-  color std.ui.Asset,
-  copies wchan bool
+type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, copies wchan bool
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
   use std.scene.host std.scene
@@ -31,7 +27,6 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.icons
-      install caps.peers ui.color
     }
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
       let _ = sendraw caps.ready (encode (u32 0x80000000)) None

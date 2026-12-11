@@ -152,6 +152,7 @@ fn outlines = {
 -- Format 4 with two segments: U+0041..0042 use the two glyphIdArray
 -- words (3, 4); U+FFFF is the sentinel. Moving the first entry up one
 -- word leaves the first character in bounds but cuts off the second.
+-- One format 12 group maps U+20000 and U+20001 to glyphs 3 and 4.
 fn indirectmap = {
   use std.text.truetype
   var table = arr 48 byte
@@ -177,6 +178,24 @@ fn indirectmap = {
   let indirect = truetype.Face { cmap = mapped, glyphs = 5 }
   assert try truetype.glyph table indirect 65 == 3
   assert try truetype.glyph table indirect 66 == 4
+  var full = arr 40 byte
+  full[3] = 1
+  full[5] = 3
+  full[7] = 10
+  full[11] = 12
+  full[13] = 12
+  full[19] = 28
+  full[27] = 1
+  full[29] = 2
+  full[33] = 2
+  full[35] = 1
+  full[39] = 3
+  let large = try truetype.unicodecmap full { off = 0, len = full.len } 5
+  let face12 = truetype.Face { cmap = large, glyphs = 5 }
+  assert try truetype.glyph full face12 0x20001 == 4
+  assert try truetype.glyph full face12 0x20002 == 0
+  full[35] = 2
+  if let _ = truetype.unicodecmap full { off = 0, len = full.len } 5 then panic "text: cmap group spans a missing glyph"
   table[41] = 2
   if let _ = truetype.cmap4 table cm then panic "text: cmap overlapped range offsets"
   table[41] = 6

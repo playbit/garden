@@ -36,8 +36,8 @@ An **instance** is one running Garden with its supervisor, store and cells.
 | Mac runner, CLI, MCP, packaging | `host/macos/`, `host/macos/cli/`, `host/macos/skill/`. [Runner](docs/vzrun.md) · [Agent port and CLI](docs/m6.md#7-garden-on-the-mac) |
 
 The foundation is ours. Mirror interfaces such as Linux UAPI and the Arm ARM.
-Dawn stays on the host behind the GPU wire. The UI kit's Inter and Noto Color
-Emoji glyphs carry their licences in [tools/ui-assets/](tools/ui-assets/).
+Dawn stays on the host behind the GPU wire. The UI kit's Inter, Noto Color
+Emoji and Noto Sans CJK JP faces carry their licences in [tools/ui-assets/](tools/ui-assets/).
 
 ## 2) Engineering principles (normative)
 

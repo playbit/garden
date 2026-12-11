@@ -23,9 +23,24 @@ static inline int cell_blob_is(const uint8_t* bytes, uint64_t length, const uint
 /* Whether every entry's bytes are the blob its id names. */
 static inline int cell_asset_catalog_true(const struct cell_asset_catalog* catalog) {
     const uint8_t* payload = catalog->payload;
+    uint32_t       ranges = 0;
     for (uint32_t i = 0; i < catalog->count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_entry entry;
         __builtin_memcpy(&entry, catalog->entries + i * sizeof entry, sizeof entry);
+        if (entry.length & CELL_ASSET_DESCRIPTOR) {
+            uint8_t  found[32];
+            uint64_t length, times[2];
+            __builtin_memcpy(&length, payload + 8, 8);
+            __builtin_memcpy(times, payload + 16, 16);
+            sha256(payload, 64, found);
+            if (++ranges > CELL_ASSET_RANGES_MAX || __builtin_memcmp(payload, "GRDNBLB2", 8)
+                || !length || length > UINT64_C(65536) * SYS_BLOCK_SIZE || times[0] || times[1]
+                || length != (entry.length ^ CELL_ASSET_DESCRIPTOR)
+                || __builtin_memcmp(found, entry.blob, 32))
+                return 0;
+            payload += 64;
+            continue;
+        }
         if (!cell_blob_is(payload, entry.length, entry.blob))
             return 0;
         payload += entry.length;

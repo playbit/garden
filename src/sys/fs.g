@@ -904,6 +904,7 @@ fn authorized owner int -> bool = {
 }
 
 type Sessions = rec
+  installed arr 8 opt task int,
   watcher opt task int,
   count int,
   workers arr SESSIONS opt task int,
@@ -938,7 +939,31 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
   }
 }
 
-fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
+fn installedinbox table ref Sessions, a ref std.fs.Attach, mounted std.fs.Status = {
+  if let pages = a.pages then {
+    var index = -1
+    for i in 0..table.installed.len {
+      if table.installed[i] then continue
+      index = i
+      break
+    }
+    if index >= 0 then {
+      var dest = shared.Client { }
+      if let port = table.provider.out then {
+        dest.out = Some (clone port)
+        table.provider.out = Some port
+      }
+      table.installed[index] = Some (spawn coro shared.installed a.blob (-a.scope) pages dest mounted)
+    }
+  }
+}
+
+fn admit table ref Sessions, custody ref membership.journal.Custody, given std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
+  var a = given
+  if source && a.payload && !a.acknowledge && a.scope < 0 && a.scope >= -ranges.MAX_CHUNKS * ranges.CHUNK then {
+    installedinbox table (ref a) mounted
+    return
+  }
   let lookup = if a.pages then false else source && a.payload && a.scope == 0 && a.acknowledge
   if lookup then {
     shared.resolve a.blob (clone a.tx) (ref table.provider) mounted

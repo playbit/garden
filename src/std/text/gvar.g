@@ -115,20 +115,24 @@ fn displace data str, ids slice int, start int, scalar f32, vs view truetype.Ver
   true
 }
 
--- The weight-only Inter subset has two shared peak tuples, one at each
--- endpoint. At a nondefault coordinate at most one tuple contributes.
+-- Inter and Noto CJK have one weight axis with at most one shared peak
+-- at each endpoint. At a nondefault coordinate at most one tuple contributes.
 fn apply d str, id int, coord int, vs view truetype.Vertex -> bool = {
-  if d.len < 20 || opentype.longword d 0 != 65536 || opentype.word d 4 != 1 || opentype.word d 14 != 0 then return false
+  if d.len < 20 || opentype.longword d 0 != 65536 || opentype.word d 4 != 1 || opentype.word d 14 > 1 then return false
   let glyphs = opentype.word d 12
-  if id >= glyphs || 22 + 2 * glyphs > d.len then return false
+  let wide = opentype.word d 14 != 0
+  let width = if wide then 4 else 2
+  if id < 0 || id >= glyphs || 20 + width * (glyphs + 1) > d.len then return false
   let peaks = opentype.longword d 8
   let count = opentype.word d 6
-  if count != 2 || peaks + 2 * count > d.len then return false
+  if count < 1 || count > 2 || peaks + 2 * count > d.len then return false
   let first = variation.sword d peaks
-  if first != variation.ONE && first != -variation.ONE || variation.sword d (peaks + 2) != -first then return false
+  if first != variation.ONE && first != -variation.ONE || count == 2 && variation.sword d (peaks + 2) != -first then return false
   let base = opentype.longword d 16
-  let lo = base + 2 * opentype.word d (20 + id * 2)
-  let hi = base + 2 * opentype.word d (22 + id * 2)
+  let factor = if wide then 1 else 2
+  let index = 20 + id * width
+  let lo = base + factor * truetype.be d index width
+  let hi = base + factor * truetype.be d (index + width) width
   if hi < lo || hi > d.len then return false
   if lo == hi then return true
   let block = d[lo..hi]
@@ -136,7 +140,7 @@ fn apply d str, id int, coord int, vs view truetype.Vertex -> bool = {
   let tuples = opentype.word block 0
   var p = opentype.word block 2
   let n = tuples % 4096
-  if tuples / 4096 != 8 || n > 2 || p < 4 + 4 * n || p >= block.len then return false
+  if tuples / 4096 != 8 || n > count || p < 4 + 4 * n || p >= block.len then return false
   if let shared = points block p (vs.len + 4) then {
     var active = 0
     var length = 0

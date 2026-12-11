@@ -2,7 +2,7 @@
 
 Pass a Unicode 16.0.0 UCD directory containing UnicodeData.txt,
 auxiliary/GraphemeBreakProperty.txt, DerivedCoreProperties.txt, emoji/emoji-data.txt,
-LineBreak.txt, EastAsianWidth.txt and Scripts.txt.
+LineBreak.txt, EastAsianWidth.txt, Scripts.txt and DerivedNormalizationProps.txt.
 """
 import hashlib
 import json
@@ -22,9 +22,13 @@ def lines(name, digest):
     return data.decode().splitlines()
 
 
+canonical = {}
 for line in lines("UnicodeData.txt", "ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f"):
     cp, name, category, rank, *_ = line.split(";")
     point = int(cp, 16)
+    decomposition = line.split(";")[5]
+    if decomposition and not decomposition.startswith("<"):
+        canonical[point] = tuple(int(value, 16) for value in decomposition.split())
     if name.endswith(", First>"):
         first = point
     elif name.endswith(", Last>"):
@@ -37,7 +41,7 @@ for line in lines("UnicodeData.txt", "ff58e5823bd095166564a006e47d111130813dcf8b
         info[point] |= 1 << 25
 
 
-def properties(name, digest, flags):
+def properties(name, digest, flags, target=info):
     for line in lines(name, digest):
         fields = [f.strip() for f in line.partition("#")[0].split(";")]
         flag = flags.get(tuple(fields[1:]))
@@ -45,7 +49,7 @@ def properties(name, digest, flags):
             continue
         ends = fields[0].split("..")
         for cp in range(int(ends[0], 16), int(ends[-1], 16) + 1):
-            info[cp] |= flag
+            target[cp] |= flag
 
 
 # Hangul LV and LVT syllables alternate algorithmically in their block.
@@ -115,3 +119,45 @@ with target.open("w") as f:
         else:
             f.write(f"  {value}\n")
     f.write("}\n")
+
+# The scripts for which the Japanese face has OpenType layout systems.
+# Common and inherited characters keep the script of the run.
+scripts = bytearray(len(info))
+names = ("Latin", "Greek", "Cyrillic", "Han", "Hiragana", "Katakana", "Hangul")
+ids = (1, 2, 3, 4, 5, 5, 6)
+properties("Scripts.txt", "9e88f0a677df47311106340be8ede2ecdacd9c1c931831218d2be6d5508e0039",
+           {(name,): number for name, number in zip(names, ids)}, scripts)
+records = "".join(digits(cp, 4) + digits(value, 1) for cp, value in enumerate(scripts)
+                  if cp == 0 or value != scripts[cp - 1])
+with target.open("a") as f:
+    f.write(f"\nconst CJK_SCRIPTS str = {json.dumps(records)}\n")
+
+
+# Both tables come from canonical decompositions. Store the fully expanded
+# spelling for fallback and only the primary, non-excluded pairs for NFC.
+excluded = set()
+for line in lines("DerivedNormalizationProps.txt", "4d4c03892dea9146d674b686e495df2d55a28d071ac474041d73518f887abddc"):
+    fields = [field.strip() for field in line.partition("#")[0].split(";")]
+    if fields[1:2] == ["Full_Composition_Exclusion"]:
+        ends = fields[0].split("..")
+        excluded.update(range(int(ends[0], 16), int(ends[-1], 16) + 1))
+
+def expand(cp):
+    return sum((expand(part) for part in canonical[cp]), ()) if cp in canonical else (cp,)
+
+spellings = []
+decompositions = []
+pairs = []
+for cp, parts in sorted(canonical.items()):
+    spelling = expand(cp)
+    decompositions.append(digits(cp, 4) + digits(len(spellings), 3) + digits(len(spelling), 1))
+    spellings.extend(spelling)
+    if len(parts) == 2 and cp not in excluded:
+        pairs.append((*parts, cp))
+with target.open("a") as f:
+    for name, value in (
+        ("DECOMPOSITIONS", "".join(decompositions)),
+        ("SPELLINGS", "".join(digits(cp, 4) for cp in spellings)),
+        ("COMPOSITIONS", "".join(digits(a, 4) + digits(b, 4) + digits(c, 4) for a, b, c in sorted(pairs))),
+    ):
+        f.write(f"\nconst {name} str = {json.dumps(value)}\n")
