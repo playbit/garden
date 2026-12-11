@@ -3252,14 +3252,6 @@ static void reply_after_completion(void) {
     }
 }
 
-/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the Instance
- * binds a Space to a Memory it is writing and holds alone, once and then
- * after what it bound, to SYS_ASSET_OBJECTS_MAX and no further, and to no
- * frozen or shared one, nor past the room sv lends for tables no share
- * pays for; a cell that reads the frozen table opens it; a share that
- * takes a table pays one object for each it binds; and sv's holds of the
- * Space, and that charge, go when the table's last capability does, not
- * before. The audit after each doorbell counts them. */
 /* One ROOM event at the end of c's CQ, naming handle. */
 static void expect_room(struct cell* c, uint32_t before, uint64_t handle) {
     CHECK(c->cq_head == before + 1);
@@ -3277,14 +3269,6 @@ static int64_t send_room(uint32_t slot, int64_t handle) {
         (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)handle, .flags = SYS_MSG_ROOM });
 }
 
-/* Room at a full queue (docs/mailbox.md 3), where the trace's two senders
- * do not reach: three cells wait at one queue, and a waiter leaves the
- * list from its middle, its end and its front, by a drop and by its
- * cell's end. A take tells those left in the order they asked, after the
- * TAKEN of the send it completed; a send with both flags is refused, one
- * without SYS_MSG_ROOM waits for nothing; the last RECV's drop tells the
- * waiters, whose send again is SYS_E_CLOSED. audit, after every doorbell,
- * checks each queue's list against the slots that wait. */
 /* A queue of depth 0 whose RECV cell 3 holds, counted and with no credit:
  * what is sent there stays pending. The receiving object; *recv the
  * holder's handle, *sending the object to give SEND on. */
@@ -3415,6 +3399,14 @@ static void room_leaves(struct cell* t) {
     audit();
 }
 
+/* Room at a full queue (docs/mailbox.md 3), where the trace's two senders
+ * do not reach: three cells wait at one queue, and a waiter leaves the
+ * list from its middle, its end and its front, by a drop and by its
+ * cell's end. A take tells those left in the order they asked, after the
+ * TAKEN of the send it completed; a send with both flags is refused, one
+ * without SYS_MSG_ROOM waits for nothing; the last RECV's drop tells the
+ * waiters, whose send again is SYS_E_CLOSED. audit, after every doorbell,
+ * checks each queue's list against the slots that wait. */
 static void room_waiters(void) {
     struct cell* t = sv_cell(3);
     uint32_t     had[CELLS]; /* the sends earlier runs left pending: counted from them */
@@ -3553,6 +3545,14 @@ static void room_waiters(void) {
     }
 }
 
+/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the Instance
+ * binds a Space to a Memory it is writing and holds alone, once and then
+ * after what it bound, to SYS_ASSET_OBJECTS_MAX and no further, and to no
+ * frozen or shared one, nor past the room sv lends for tables no share
+ * pays for; a cell that reads the frozen table opens it; a share that
+ * takes a table pays one object for each it binds; and sv's holds of the
+ * Space, and that charge, go when the table's last capability does, not
+ * before. The audit after each doorbell counts them. */
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
