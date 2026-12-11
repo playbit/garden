@@ -1269,9 +1269,9 @@ global linetext arr 256 byte = arr 256 byte
 global secret std.ui.Field = std.ui.Field { flags = std.ui.FIELD_SECRET }
 global secrettext arr 32 byte = arr 32 byte
 global note std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI | std.ui.FIELD_ENTER }
-global notetext arr 1024 byte = arr 1024 byte
+global notetext arr 65536 byte = arr 65536 byte
 global clip buffer 256 byte = buffer 256 byte
-global sent buffer 1024 byte = buffer 1024 byte
+global sent buffer 1027 byte = buffer 1027 byte
 global tonote bool = false
 
 -- What a field's copy or cut gave, kept as the gallery's clipboard:
@@ -1332,8 +1332,17 @@ fn fields = {
     }
     if submitted then {
       trim sent
-      for i in 0..note.len { push sent notetext[i] }
+      var end = ui.min note.len 1024
+      while end < note.len && end > 0 && notetext[end] & 0xc0 == 0x80 { end = end - 1 }
+      for i in 0..end { push sent notetext[i] }
+      if end < note.len then { for b in "…" { push sent b } }
       let _ = ui.set (ref note) notetext ""
+    }
+    if button 603 "Fill 64 KiB" then {
+      var prose = arr 65536 byte
+      let phrase = "The garden path turns at the gate and runs between two rows of trees. "
+      for i in 0..prose.len { prose[i] = if i % 80 == 79 then 10 else phrase[i % phrase.len] }
+      let _ = ui.set (ref note) notetext prose
     }
     if button 602 "Give it the keys" then {
       tonote = true

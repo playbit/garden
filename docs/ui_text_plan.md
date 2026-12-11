@@ -21,9 +21,8 @@ The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
 section 5 lists as left out what is planned here: a key's own text,
-composed text, selecting shown text, text on device pixels and a large
-field laid out in slices. The steps are named T1 to T10 so that they do
-not collide with the step numbers of the plan that built the scene,
+composed text, selecting shown text and text on device pixels. The steps
+are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
 which its measurement entries and pull requests cite.
 
 Three things the egui study asked for came with kit fields and are not
@@ -118,7 +117,7 @@ unless marked as a guess.
 | Step | Change | Replaces | Size | Protocol |
 | --- | --- | --- | --- | --- |
 | [T1, measured](measurements/ui-text.md) | Measure the kit's text: the shaper by stage, lines shaped again, wrap walks | Nothing. The rows of `ui-fields.md` are its baseline | Timers in `tests.uiedit` and `tests.uifields`, or a benchmark beside them, and one measurement entry | None |
-| T2 | A large field laid out in slices | `std.ui.edit.wraps`, the whole-text pass at a new version, room or weight | About 200 lines of G, a guess | None |
+| [T2, built](measurements/ui-text-slices.md) | Large multiline fields lay out the visible paragraphs first | Whole-field layout on set, resize or change of weight | See [the kit](home.md#5-the-kit-stdui) | None |
 | T3 | Row breaks by Unicode's line breaking algorithm | The last-space rule in `std.ui.latin.wrap` and `std.ui.edit.wrap` | About 300 lines of G and a wider property table | None |
 | T4 | Keep more shaped work, only what T1 shows to cost | `std.ui.latin.lineof`'s lookup by key, and shown text's two wrap walks | About 100 and 40 lines of G | None |
 | T5 | Text on device pixels | "A node may sit between pixels", for baselines, bounds and line starts | Tens of lines in the store's draw and `std.paint.glyphs.run` | `cell/scene.h`: wording, and one word of a glyph run that names its row's first run |
@@ -127,37 +126,6 @@ unless marked as a guess.
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T2. A large field laid out in slices
-
-A field's first description after its text is set lays out the
-paragraphs in view and no more.
-
-- **Replaces.** `std.ui.edit.wraps` lays out all of a field's text when
-  its version, room or weight changes: 19 to 20 ms for 65,520 bytes in
-  819 paragraphs (`tests.uiedit`).
-- **Adds.** The paragraphs in view are laid out at once. Every other
-  paragraph counts as an estimate of its rows, its bytes over the mean
-  bytes of a row laid out so far. A queue lays out a byte budget of them
-  a frame, nearest the view first (`std.ui.again`).
-- **In view early.** A paragraph that scrolls into view before its turn
-  is laid out then.
-- **The view holds still.** When rows above the view change in number,
-  the scroll moves by their height. `std.ui.set` leaves the caret at the
-  text's end. If the view follows it there, most of the queue is above
-  the view.
-- **The budget.** 4 KiB a frame is a first guess: 1.2 ms at 0.3 µs a
-  byte, and 64 KiB done in 16 frames. A budget in bytes, and not in
-  time, keeps two runs' frames the same.
-- **The unit of work** is one paragraph at one version, room and weight.
-  A worker cell would take the same unit (choice 10).
-- **Done when.** The row of `ui-fields.md` for all paragraphs laid out
-  anew falls to the cost of the paragraphs in view, and the entry says
-  what that is. A scripted test sets 64 KiB and hashes the frame when
-  the queue is empty: the same hash as with slicing off. The frame right
-  after the set shows the rows in view as a whole layout would.
-- **Debt.** The scrollbar's thumb settles as paragraphs come. One
-  paragraph of 64 KiB is still one unit, 18 to 19 ms.
 
 ### T3. Row breaks by Unicode's line breaking algorithm
 
@@ -190,8 +158,6 @@ taken.
   against it. Read the annex at the version chosen. Unicode's licence is
   in `tools/ui-assets/` for the property table: check that it covers the
   annex's test file before the file goes in the tree.
-- **With T2.** Both change `std.ui.edit`'s wrap. Land one, then the
-  other.
 
 ### T4. Keep more shaped work, only what T1 shows to cost
 

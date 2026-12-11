@@ -868,6 +868,32 @@ the frame before showed it. A frame that read keys reads no press after
 them, so the press waits for the next frame, which has the scroll the
 keys left.
 
+For a multiline field over 4 KiB, a new version, width or font weight
+starts a paragraph index. The kit wraps the paragraphs in view, including
+the list's overscan. For each remaining paragraph it divides the byte
+length by the measured mean bytes per row, rounding up. Scrolling into
+an estimate measures that paragraph immediately. When a paragraph above
+the view changes height, the scroll moves by the same number of rows.
+
+Later frames share a 4 KiB budget across the fields. Each field takes
+the paragraphs nearest its view first. A paragraph stays together even
+when it alone exceeds the budget. The scrollbar's thumb settles as the
+estimated height becomes exact. At the 4,096-row limit the final row
+holds the whole remaining suffix. When that boundary is ambiguous the
+kit lays out synchronously to locate its first byte. Four multiline fields
+can keep their row tables. A fifth visible field wraps synchronously in
+the paragraph scratch table, leaving the four retained layouts in place.
+
+```mermaid
+flowchart LR
+  Set["Set, resize or change weight"] --> Index["Index paragraphs"]
+  Index --> View["Wrap viewport and overscan"]
+  View --> Height["Estimate remaining height"]
+  Height --> Slice["Next frame wraps nearest paragraphs"]
+  Slice --> View
+  Slice --> Done["All row breaks known"]
+```
+
 The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
 a word, a row and the whole text by the arrows with Alt and Cmd, Shift
 to extend the selection, the deletes of each, Cmd-A, and Cmd-Z and

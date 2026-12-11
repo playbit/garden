@@ -64,7 +64,7 @@ const ALT u32 = scene.MOD_ALT
 const META u32 = scene.MOD_META
 
 -- A row: bytes start..end of its field's text.
-type Row = rec start u32, end u32
+type Row = rec start u32, end u32, pending bool
 
 -- The field worked on: whose it is (std.ui.Field's id), what it is,
 -- which version of the program's text it has (std.ui.Field's), its
@@ -72,7 +72,7 @@ type Row = rec start u32, end u32
 -- up and down began at in font units, -1 for none, how far a single
 -- line is scrolled, in 64ths of a unit, its weight, its room in 64ths
 -- of a unit, 0 for no room known, in which a field of many lines wraps
--- and a single line keeps its head in view, its rows, rows[base] on,
+-- and a single line keeps its head in view, its row count and retained table slot,
 -- its padding in units, how far its rows are scrolled up, and whether
 -- its head moved since bind, which the caller brings into view.
 type Editing = rec
@@ -89,7 +89,7 @@ type Editing = rec
   coord int,
   room int,
   rows int,
-  base int,
+  slot int,
   padx int,
   pady int,
   scrolly int,
@@ -101,16 +101,30 @@ global bound bool = false
 -- The rows of the KEPT fields of many lines, ROWS each, and after them
 -- the one row a single line is. scratch is a paragraph being laid out,
 -- and fresh its rows.
-global rows arr 16385 Row = arr 16385 Row
+global tables arr 16385 Row = arr 16385 Row
+
+-- The bound field's rows. An overflow field uses fresh until unbind.
+global rows view Row
 
 global scratch arr 65536 byte = arr 65536 byte
 global fresh arr 4096 Row = arr 4096 Row
+
+-- The background layout budget in bytes for one frame. A single larger
+-- paragraph can use a frame of its own.
+const SLICE int = 4096
+
+global framebudget int
+global frameid int
+global morelayout bool
 
 -- Whose rows are kept (laid): the field's id, the description that came to it
 -- last, and what its rows were laid out for: the text, by its version
 -- and its length, the room and the weight. want is the room the layout
 -- gave the field in that description, which the next lays its rows out
 -- for.
+-- A pending paragraph occupies one or more identical placeholder rows.
+-- Their number estimates its height. Its bytes are shaped together when
+-- it enters the view, or in a later description's slice.
 type Laid = rec
   id u64,
   stamp int,
@@ -118,9 +132,16 @@ type Laid = rec
   len int,
   room int,
   coord int,
-  rows int
+  rows int,
+  pending int,
+  measuredbytes int,
+  measuredrows int,
+  started int,
+  shiftframe int,
+  shift int
 
-global laid arr 4 Laid = arr 4 Laid
+-- Four retained tables and the metadata for the field using fresh.
+global laid arr 5 Laid = arr 5 Laid
 
 -- The room the layout last gave a field, in units, by the field's id,
 -- and the description that told it last: of WANTS fields, the one told
@@ -314,7 +335,7 @@ fn wrapped n int -> int = {
     while b < n && scratch[b] != 10 { b = b + 1 }
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == fresh.len then return -1
-      fresh[count] = Row { u32 a, u32 b }
+      fresh[count] = Row { u32 a, u32 b, false }
       count = count + 1
     } else {
       var r = shaped scratch[a..b]
@@ -324,7 +345,7 @@ fn wrapped n int -> int = {
         if count == fresh.len then return -1
         let begin = a + r.glyphs[first].cluster
         let to = if end >= r.glyphs.len then b else a + r.glyphs[end].cluster
-        fresh[count] = Row { u32 begin, u32 to }
+        fresh[count] = Row { u32 begin, u32 to, false }
         count = count + 1
         first = next
       }
@@ -343,9 +364,9 @@ fn rowof i int, before bool -> int = {
   var hi = ed.rows - 1
   while lo < hi {
     let mid = (lo + hi + 1) / 2
-    if int rows[ed.base + mid].start <= i then lo = mid else hi = mid - 1
+    if int rows[mid].start <= i then lo = mid else hi = mid - 1
   }
-  if before && lo > 0 && int rows[ed.base + lo].start == i && int rows[ed.base + lo - 1].end == i then return lo - 1
+  if before && lo > 0 && int rows[lo].start == i && int rows[lo - 1].end == i then return lo - 1
   lo
 }
 
@@ -362,7 +383,7 @@ fn wraps t view byte = {
     fresh[n - 1].end = u32 f.len
   }
   erasebytes scratch[0..f.len]
-  for i in 0..n { rows[ed.base + i] = fresh[i] }
+  if ed.slot < KEPT then { for i in 0..n { rows[i] = fresh[i] } }
   f.rows = n
 }
 
@@ -398,6 +419,180 @@ fn takes lo int, hi int, s str -> bool = {
   (length <= f.limit || s.len == 0) && length <= TEXT && holds s
 }
 
+-- Start with one estimate per paragraph. For a short field the ordinary
+-- layout already fits one slice. Without a width it only finds line feeds.
+fn startrows t view byte = {
+  let cache = ref laid[ed.slot]
+  cache.pending = 0
+  cache.measuredbytes = 0
+  cache.measuredrows = 0
+  cache.started = frameid
+  if ed.slot == KEPT || ed.len <= SLICE || ed.room == 0 then {
+    wraps t
+    return
+  }
+  ed.rows = 0
+  var start = 0
+  loop {
+    if ed.rows == ROWS then {
+      cache.pending = 0
+      wraps t
+      return
+    }
+    let end = paraend t start
+    let pending = end > start
+    rows[ed.rows] = Row { u32 start, u32 end, pending }
+    if pending then cache.pending = cache.pending + 1
+    ed.rows = ed.rows + 1
+    if end == ed.len then break
+    start = end + 1
+  }
+}
+
+-- Replace the estimates for one paragraph with its exact rows. Return
+-- the change in the number of rows above the viewport's anchor.
+-- The last legal row takes the entire suffix. Only a layout from
+-- the start can place that boundary when the estimates reach it.
+fn measure t view byte, r int, anchor int -> int = {
+  let row = rows[r]
+  assert row.pending
+  var first = r
+  while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+  var last = r + 1
+  while last < ed.rows && rows[last].start == row.start { last = last + 1 }
+  let n = int (row.end - row.start)
+  for i in 0..n { scratch[i] = t[int row.start + i] }
+  let count = wrapped n
+  erasebytes scratch[0..n]
+  let change = count - (last - first)
+  let cache = ref laid[ed.slot]
+  if count < 0 || ed.rows + change >= ROWS then {
+    let pos = int rows[anchor].start
+    cache.pending = 0
+    wraps t
+    return rowof pos false - anchor
+  }
+  if change > 0 then {
+    var j = ed.rows
+    while j > last {
+      j = j - 1
+      rows[j + change] = rows[j]
+    }
+  } else if change < 0 then {
+    for j in last..ed.rows { rows[j + change] = rows[j] }
+  }
+  for j in 0..count {
+    rows[first + j] = Row { row.start + fresh[j].start, row.start + fresh[j].end, false }
+  }
+  ed.rows = ed.rows + change
+  cache.pending = cache.pending - 1
+  cache.measuredbytes = cache.measuredbytes + n
+  cache.measuredrows = cache.measuredrows + count
+  if last <= anchor then return change
+  if first <= anchor then return least 0 (first + count - 1 - anchor)
+  0
+}
+
+-- Update the estimated rows in a single pass over the paragraph index.
+-- Keep the same row within the paragraph at the top of the view.
+fn estimates t view byte, anchor int -> int = {
+  let cache = ref laid[ed.slot]
+  if cache.measuredbytes == 0 || cache.pending == 0 then return anchor
+  var i = 0
+  var out = 0
+  var top = anchor
+  while i < ed.rows {
+    let row = rows[i]
+    var end = i + 1
+    var count = 1
+    if row.pending then {
+      while end < ed.rows && rows[end].start == row.start { end = end + 1 }
+      count = most 1 ((int (row.end - row.start) * cache.measuredrows + cache.measuredbytes - 1) / cache.measuredbytes)
+    }
+    if out + count >= ROWS then {
+      let pos = int rows[anchor].start
+      cache.pending = 0
+      wraps t
+      return rowof pos false
+    }
+    if i <= anchor && anchor < end then top = out + least (count - 1) (anchor - i)
+    for j in 0..count { fresh[out + j] = row }
+    out = out + count
+    i = end
+  }
+  for j in 0..out { rows[j] = fresh[j] }
+  ed.rows = out
+  top
+}
+
+-- Layout the viewport (including the list's overscan), then spend the
+-- remaining frame budget on its nearest paragraphs. A whole paragraph
+-- is the unit, even when it alone exceeds the budget.
+-- If the requested end could fall in the capped suffix, find its
+-- exact first byte before drawing. One byte can occupy at most a row.
+fn viewport t view byte, off int, high int -> int = {
+  let cache = ref laid[ed.slot]
+  if cache.pending == 0 then return off
+  let offset = least off (most 0 (ed.rows * LINE - high))
+  let initial = least (ed.rows - 1) (offset / LINE)
+  var top = initial
+  let visible = (high + LINE - 1) / LINE + 1
+  if off > 0 && initial + visible >= ed.rows then {
+    var upper = 0
+    var i = 0
+    while i < ed.rows {
+      let row = rows[i]
+      upper = upper + (if row.pending then int (row.end - row.start) else 1)
+      i = i + 1
+      if row.pending then { while i < ed.rows && rows[i].start == row.start { i = i + 1 } }
+    }
+    if upper >= ROWS then {
+      cache.pending = 0
+      wraps t
+      return most 0 (ed.rows * LINE - high)
+    }
+  }
+  var i = most 0 (top - OVERSCAN)
+  while i < least ed.rows (top + visible + OVERSCAN) {
+    if rows[i].pending then {
+      top = top + measure t i top
+      i = most 0 (top - OVERSCAN)
+    } else i = i + 1
+  }
+  if cache.started != frameid then {
+    var left = top - OVERSCAN - 1
+    var right = top + visible + OVERSCAN
+    while framebudget > 0 && cache.pending > 0 {
+      while left >= 0 && !rows[left].pending { left = left - 1 }
+      while right < ed.rows && !rows[right].pending { right = right + 1 }
+      if left < 0 && right >= ed.rows then break
+      let atleft = left >= 0 && (right >= ed.rows || top - left <= right - top - visible)
+      let r = if atleft then left else right
+      let row = rows[r]
+      let bytes = int (row.end - row.start) + 1
+      if bytes > framebudget && framebudget < SLICE then break
+      framebudget = framebudget - bytes
+      let delta = measure t r top
+      top = top + delta
+      if atleft then {
+        left = top - OVERSCAN - 1
+        right = top + visible + OVERSCAN
+      }
+    }
+  }
+  top = estimates t top
+  if cache.pending > 0 then morelayout = true
+  most 0 (offset + (top - initial) * LINE)
+}
+
+-- A key may jump to a paragraph outside the measured view, then move
+-- vertically over its edge before the next description.
+fn headready t view byte = {
+  if ed.flags & MULTI == 0 || laid[ed.slot].pending == 0 then return
+  let r = headrow ()
+  if rows[r].pending then { let _ = measure t r r }
+}
+
 -- Bytes lo..hi of the field become s, and its rows follow: false, and
 -- nothing changed, when the field does not take it (takes). lo and hi
 -- are positions. The selection is left to the caller, which knows what
@@ -422,8 +617,9 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   for i in p0..lo { scratch[i - p0] = t[i] }
   for i in 0..s.len { scratch[lo - p0 + i] = s[i] }
   for i in hi..oldend { scratch[lo - p0 + s.len + i - hi] = t[i] }
-  let count = wrapped n
-  let r0 = rowof p0 false
+  let count = if f.slot == KEPT then -1 else wrapped n
+  var r0 = rowof p0 false
+  while r0 > 0 && rows[r0 - 1].start == u32 p0 { r0 = r0 - 1 }
   let r1 = rowof oldend true
   let kept = f.rows - (r1 + 1)
   let whole = f.rows == ROWS || count < 0 || r0 + count + kept >= ROWS
@@ -441,27 +637,35 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   erasebytes scratch[0..n]
   f.len = length
   if f.flags & MULTI == 0 then {
-    rows[ed.base] = Row { 0, u32 length }
+    rows[0] = Row { 0, u32 length, false }
     return true
   }
+  let cache = ref laid[f.slot]
   if whole then {
+    cache.pending = 0
     wraps t
     return true
+  }
+  if cache.pending > 0 then {
+    for j in r0..r1 + 1 {
+      let row = rows[j]
+      if row.pending && (j == r0 || row.start != rows[j - 1].start) then cache.pending = cache.pending - 1
+    }
   }
   let shift = r0 + count - (r1 + 1)
   if shift > 0 then {
     var j = f.rows
     while j > r1 + 1 {
       j = j - 1
-      rows[ed.base + j + shift] = Row { u32 (int rows[ed.base + j].start + delta), u32 (int rows[ed.base + j].end + delta) }
+      rows[j + shift] = Row { u32 (int rows[j].start + delta), u32 (int rows[j].end + delta), rows[j].pending }
     }
   } else {
     for j in r1 + 1..f.rows {
-      rows[ed.base + j + shift] = Row { u32 (int rows[ed.base + j].start + delta), u32 (int rows[ed.base + j].end + delta) }
+      rows[j + shift] = Row { u32 (int rows[j].start + delta), u32 (int rows[j].end + delta), rows[j].pending }
     }
   }
   for j in 0..count {
-    rows[ed.base + r0 + j] = Row { u32 (int fresh[j].start + p0), u32 (int fresh[j].end + p0) }
+    rows[r0 + j] = Row { u32 (int fresh[j].start + p0), u32 (int fresh[j].end + p0), false }
   }
   f.rows = r0 + count + kept
   true
@@ -698,7 +902,7 @@ fn graphemes t view byte, a int, b int -> int = {
 -- The x of position i on row r of the field, in font units from where the
 -- row's text starts.
 fn xat t view byte, r int, i int -> int = {
-  let row = rows[ed.base + r]
+  let row = rows[r]
   if ed.flags & SECRET != 0 then return tofont (DOT * graphemes t (int row.start) i)
   var run = shaped t[int row.start..int row.end]
   std.text.caretx run (i - int row.start)
@@ -707,7 +911,7 @@ fn xat t view byte, r int, i int -> int = {
 -- The position on row r of the field whose edge is nearest x, and the
 -- position of the grapheme x is on, -1 for past the row's text.
 fn hit t view byte, r int, x int -> int, int = {
-  let row = rows[ed.base + r]
+  let row = rows[r]
   let a = int row.start
   let b = int row.end
   if ed.flags & SECRET != 0 then {
@@ -742,7 +946,7 @@ fn reveal t view byte = {
   if f.flags & MULTI != 0 || f.room <= 0 then return
   let r = headrow ()
   let x = to64 (xat t r f.head)
-  let wide = to64 (xat t r (int rows[ed.base + r].end)) + 64
+  let wide = to64 (xat t r (int rows[r].end)) + 64
   if x < f.scrollx then f.scrollx = x
   if x + 64 > f.scrollx + f.room then f.scrollx = x + 64 - f.room
   f.scrollx = most 0 (least f.scrollx (wide - f.room))
@@ -767,6 +971,8 @@ fn move t view byte, p int, extend bool = {
 -- began: from the first row to the text's start and from the last to
 -- its end.
 fn vertical t view byte, down bool, extend bool = {
+  let near = headrow () + (if down then 1 else -1)
+  if near >= 0 && near < ed.rows && rows[near].pending then { let _ = measure t near near }
   let f = ref ed
   let r = headrow ()
   if f.goal < 0 then f.goal = xat t r f.head
@@ -777,7 +983,7 @@ fn vertical t view byte, down bool, extend bool = {
     let to = if down then r + 1 else r - 1
     let q, _ = hit t to goal
     p = q
-    up = to + 1 < f.rows && int rows[ed.base + to].end == p && int rows[ed.base + to + 1].start == p
+    up = to + 1 < f.rows && int rows[to].end == p && int rows[to + 1].start == p
   }
   f.head = p
   if !extend then f.anchor = p
@@ -792,9 +998,9 @@ fn vertical t view byte, down bool, extend bool = {
 fn rowedge t view byte, end bool, extend bool = {
   let f = ref ed
   let r = headrow ()
-  let p = if end then int rows[ed.base + r].end else int rows[ed.base + r].start
+  let p = if end then int rows[r].end else int rows[r].start
   move t p extend
-  f.upstream = end && r + 1 < f.rows && int rows[ed.base + r + 1].start == p
+  f.upstream = end && r + 1 < f.rows && int rows[r + 1].start == p
   reveal t
 }
 
@@ -868,6 +1074,7 @@ fn delete t view byte, p int, time u64 -> int = {
 --     Cmd-Enter               a submit
 --     Ctrl-B, F, P, N         Left, Right, Up, Down
 fn key t view byte, code u32, mods u32, time u64 -> int = {
+  headready t
   let f = ref ed
   var c = code
   var m = mods
@@ -905,7 +1112,7 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
         c = KEY_DELETE
         m = 0
       }
-      KEY_K => { return delete t (int rows[ed.base + headrow ()].end) time }
+      KEY_K => { return delete t (int rows[headrow ()].end) time }
       _ => return PASS
     }
   }
@@ -945,7 +1152,7 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
     let back = c == KEY_BACKSPACE
     if chord == 0 then return delete t (if back then prevat t f.head else nextat t f.head) time
     if chord == ALT && !extend then return delete t (if back then wordstart t f.head else wordend t f.head) time
-    if chord == META && back && !extend then return delete t (int rows[ed.base + headrow ()].start) time
+    if chord == META && back && !extend then return delete t (int rows[headrow ()].start) time
     return PASS
   }
   if c == KEY_ENTER || c == KEY_KPENTER then {
@@ -1074,7 +1281,7 @@ fn wordunder t view byte, r int, p int, under int -> int, int = {
     return a, b
   }
   let a = wordstart t p
-  if a < int rows[ed.base + r].start || !inword t a (-2) then return p, p
+  if a < int rows[r].start || !inword t a (-2) then return p, p
   let b = wordend t a
   a, least b p
 }
@@ -1098,7 +1305,7 @@ fn press t view byte, x int, y int, clicks int = {
   } else {
     f.head = p
     f.anchor = p
-    f.upstream = r + 1 < f.rows && int rows[ed.base + r].end == p && int rows[ed.base + r + 1].start == p
+    f.upstream = r + 1 < f.rows && int rows[r].end == p && int rows[r + 1].start == p
   }
   dragging = least 3 (most 1 clicks)
   dragof = ed.key
@@ -1158,7 +1365,7 @@ fn selectall t view byte = {
 -- line feed, which is drawn as a STUB after the row's end.
 fn rowsel t view byte, r int -> int, int, bool = {
   let f = ref ed
-  let row = rows[ed.base + r]
+  let row = rows[r]
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
   if lo == hi || hi <= int row.start || lo > int row.end then return 0, 0, false
@@ -1189,9 +1396,9 @@ fn bind f ref Field, t view byte, coord int = {
   let want = wanted ed.key
   ed.room = want * 64
   if ed.flags & MULTI == 0 then {
-    ed.base = KEPT * ROWS
+    rows = tables[KEPT * ROWS..KEPT * ROWS + 1]
     ed.rows = 1
-    rows[ed.base] = Row { 0, u32 n }
+    rows[0] = Row { 0, u32 n, false }
   } else {
     if ed.flags & SECRET != 0 then panic "ui: FAILED: a field of many lines that is a secret: a secret is one line\n"
     ed.scrollx = 0
@@ -1199,12 +1406,14 @@ fn bind f ref Field, t view byte, coord int = {
     for k in 0..KEPT { if laid[k].id == ed.key then s = k }
     if s < 0 then {
       s = 0
-      for k in 1..KEPT { if laid[k].stamp < laid[s].stamp then s = k }
+      for k in 1..KEPT { if laid[k].id == 0 || laid[k].stamp < laid[s].stamp then s = k }
+      if laid[s].id != 0 && laid[s].stamp == describing then s = KEPT
       laid[s] = Laid { id = ed.key }
     }
-    ed.base = s * ROWS
+    ed.slot = s
+    rows = if s == KEPT then fresh[0..ROWS] else tables[s * ROWS..(s + 1) * ROWS]
     if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != want || laid[s].coord != coord then {
-      wraps t
+      startrows t
       laid[s].version = ed.version
       laid[s].len = n
       laid[s].room = want
@@ -1228,7 +1437,7 @@ fn unbind f ref Field = {
   f.goal = ed.goal + 1
   f.scrollx = ed.scrollx
   if ed.flags & MULTI != 0 then {
-    let s = ed.base / ROWS
+    let s = ed.slot
     laid[s].rows = ed.rows
     laid[s].len = ed.len
   }

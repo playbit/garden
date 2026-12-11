@@ -493,7 +493,7 @@ fn xof t view byte, i int, a int, p int -> int = {
 -- goes on past the row's line feed, or the caret on it, in color over
 -- the hint too.
 fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, shown bool = {
-  let row = edit.rows[edit.ed.base + r]
+  let row = edit.rows[r]
   let a = int row.start
   let b = int row.end
   let secret = edit.ed.flags & FIELD_SECRET != 0
@@ -568,9 +568,20 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   els[me].drags = true
   edit.ed.padx = padw me
   edit.ed.pady = padh me
+  var viewheight = winh
+  var oldoff = 0
   if multi then {
     let g = int (find (mix (mix owner (u64 1 ^ 0x8000000000000000)) 2))
-    if g != 0 && sent[g].shown then edit.ed.scrolly = int (-sent[g].n.scrolly)
+    if g != 0 && sent[g].shown then {
+      oldoff = int (-sent[g].n.scrolly)
+      viewheight = int sent[g].n.h
+    }
+    let cache = ref edit.laid[edit.ed.slot]
+    if cache.shiftframe != edit.frameid then {
+      cache.shiftframe = edit.frameid
+      cache.shift = 0
+    }
+    edit.ed.scrolly = edit.viewport t (max 0 (oldoff + cache.shift)) viewheight
     if memoat >= 0 then memohot = true
   }
   if grabbing || p.held || p.clicked then {
@@ -641,7 +652,15 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   }
   if multi && boxstyle.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
   if multi then {
-    if edit.ed.moved then rowto (edit.headrow ())
+    if edit.ed.moved then {
+      edit.headready t
+      let offset = toshow (edit.headrow ()) LINE 0 edit.ed.scrolly viewheight
+      let exact = edit.viewport t offset viewheight
+      edit.ed.scrolly = edit.ed.scrolly + exact - offset
+      rowto (edit.headrow ())
+    }
+    rowshift = edit.ed.scrolly - oldoff
+    edit.laid[edit.ed.slot].shift = rowshift
     let high = LINE
     list 1 { w = FILL, h = FILL } edit.ed.rows high { r =>
       box { } { rowline t r color hint hintcolor coord shown }
