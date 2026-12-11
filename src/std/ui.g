@@ -755,6 +755,9 @@ global rowwish int = 0
 -- Offset adjustment for the next list when rows above its view change height.
 global rowshift int = 0
 
+-- A field knows its list's inner height before its first scene node exists.
+global rowview int = -1
+
 -- The next list described is scrolled, as little as shows it, to have
 -- row i in view: a row picked by a key or from elsewhere, which may be
 -- far from the rows the list last described.
@@ -766,6 +769,8 @@ fn rowto i int = { wantrow = i }
 -- was ever laid out.
 fn rows k int, b Box, asked int, rowh int -> int, int = {
   let shift = rowshift
+  let height = rowview
+  rowview = -1
   rowshift = 0
   if rowh < 1 then panic "ui: FAILED: a list's rows are at least a unit high\n"
   var bb = b
@@ -780,7 +785,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   let n = min asked (max 0 ((LONGEST - 2 * pad) / rowh))
   if n < asked then cutrows = cutrows + asked - n
   var off = 0
-  var view = winh
+  var view = if height >= 0 then height else winh
   let g = int (find (mix els[current].key 2))
   if g != 0 && sent[g].shown then {
     off = int (-sent[g].n.scrolly)
@@ -2802,7 +2807,8 @@ fn describe body (fn) = {
     layout ()
     var rewrap = false
     for q in 0..nwraps {
-      if edit.roomed wrapids[q] (els[wraps[q]].w - 2 * padw wraps[q]) then rewrap = true
+      let i = wraps[q]
+      if edit.roomed wrapids[q] (els[i].w - 2 * padw i) (max 0 (els[i].h - 2 * padh i)) then rewrap = true
     }
     if !rewrap then break
     if pass == 1 then changed = true else if !waiting then keyn = 0

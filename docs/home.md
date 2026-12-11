@@ -872,7 +872,9 @@ them, so the press waits for the next frame, which has the scroll the
 keys left.
 
 For a multiline field over 4 KiB, a new version, width or font weight
-starts a paragraph index. The kit wraps the paragraphs in view, including
+starts a paragraph index. On first mount the layout supplies the inner
+height as well as the width. The first frame uses that height for both
+paragraph wrapping and the list of rows it describes. The kit wraps the paragraphs in view, including
 the list's overscan. For each remaining paragraph it divides the byte
 length by the measured mean bytes per row, rounding up. Scrolling into
 an estimate measures that paragraph immediately. When a paragraph above

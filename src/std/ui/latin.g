@@ -551,6 +551,8 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- narrower, so it is run twice at each. A kept block
 -- (std.ui.memo) with a field of many lines in it is described at
 -- every description, the field's room being known only after it.
+-- Before layout gives a large field its first width, these rows
+-- are unwrapped paragraphs. Their boxes suffice to size the list.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
@@ -560,6 +562,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   var viewheight = winh
   var oldoff = 0
   if multi && sunk == 0 then {
+    let measured = edit.wanted f.id
+    if measured.id != 0 then viewheight = measured.height
     let g = int (find (mix (mix els[current].key (u64 1 ^ 0x8000000000000000)) 2))
     if g != 0 && sent[g].shown then {
       oldoff = int (-sent[g].n.scrolly)
@@ -647,7 +651,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   let shown = focus == owner
   if !multi && (shown || edit.ed.scrollx > 0) then edit.reveal t
   if shown && bb.keyed != 0 then els[me].b.color = bb.keyed
-  if (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len then {
+  let measurebox = (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len
+  if measurebox then {
     wraps[nwraps] = me
     wrapids[nwraps] = f.id
     nwraps = nwraps + 1
@@ -661,11 +666,14 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       edit.ed.scrolly = edit.ed.scrolly + exact - offset
       rowto (edit.headrow ())
     }
+    rowview = viewheight
     rowshift = edit.ed.scrolly - oldoff
     edit.laid[edit.ed.slot].shift = rowshift
     let high = LINE
     list 1 { w = FILL, h = FILL } edit.ed.rows high { r =>
-      box { } { rowline t r color hint hintcolor coord shown }
+      box { } {
+        if !measurebox || edit.ed.room > 0 || edit.ed.len <= edit.SLICE then rowline t r color hint hintcolor coord shown
+      }
     }
   } else rowline t 0 color hint hintcolor coord shown
   edit.unbind f

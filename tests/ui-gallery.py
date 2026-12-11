@@ -110,6 +110,8 @@ import time
 import uuid
 from pathlib import Path
 
+from edr import png
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
@@ -335,6 +337,29 @@ OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.
 # The radii of the page's groups that clip: a box that clips, one that scrolls, and one inside another.
 CLIPS = ["16", "16", "32", "12"]
 GROUP = re.compile(r"^\s*cell/\d+/node/\d+ group at [^\n]*$", re.M)
+
+
+def large_field_frames(name, frames, hover, pressed):
+    # The capacity label and the rows are part of the same kit present.
+    # The label lets us recognize that present even if its rows are stale.
+    tree = garden("tree", "-n", name).stdout
+    label = re.search(r' glyph-run at [^\n]*? visible (\d+),(\d+) (\d+)x(\d+) [^\n]*"64 KiB limit reached"$', tree, re.M)
+    if label is None:
+        sys.exit("ui-gallery: FAILED: filled field did not show its capacity label")
+    x, y, width, height = map(int, label.groups())
+
+    def label_pixels(number):
+        pixel = png(BUILD / "frames" / f"{number}.png")
+        return [pixel(i, j) for j in range(y, y + height) for i in range(x, x + width)]
+
+    final, _, _, settled = frames[-1]
+    marker = label_pixels(final)
+    seen = False
+    for number, _, _, digest in frames:
+        if label_pixels(number) == marker:
+            seen = True
+        if (seen and digest != settled) or (not seen and digest not in (hover, pressed)):
+            sys.exit(f"ui-gallery: FAILED: field frame {number} hashed {digest}, expected {settled} from the first present showing capacity")
 
 
 def scopes(name, said):
@@ -697,11 +722,7 @@ def boot(out, program):
             before = len(FRAME.findall(text))
             text = rest(name, before)
             if said == "large field":
-                hashes = [frame[3] for frame in FRAME.findall(text)[before:]]
-                settled = hashes[-1]
-                first = next((i for i, h in enumerate(hashes) if h not in (hover, pressed)), len(hashes))
-                if first == len(hashes) or any(h != settled for h in hashes[first:]):
-                    sys.exit(f"ui-gallery: FAILED: large field changed between its first populated frame and rest: {hashes}")
+                large_field_frames(name, FRAME.findall(text)[before:], hover, pressed)
             if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
                 sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
             if said == "effects answered" and lit(name):

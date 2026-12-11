@@ -105,6 +105,7 @@ fn main = {
   steps ()
   pointer ()
   costs ()
+  mounted ()
 }
 
 -- The window: the button, then the fields in the order Tab takes them.
@@ -1084,4 +1085,21 @@ fn costs = {
   }
   fresh ()
   print "uifields: a letter typed into a line of 40 bytes and the window described after it took " (line / 1000) " us, and into a field of many lines that holds 1,000 bytes " (many / 1000) " us, where a description of the window after nothing changed takes " (idle / 1000) " us\n"
+}
+
+-- The first description of a populated field, before it has a scene node.
+-- The last paragraph starts below the list's overscan.
+fn mounted = {
+  use std.ui
+  var text = arr 65536 byte
+  for i in 0..text.len {
+    text[i] = if i < 800 && i % 80 == 79 then 10 else if i % 8 == 7 then 32 else 97
+  }
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = text.len }
+  ui.winh = 800
+  ui.describe { let _ = ui.field 987 (ref f) text { w = 400, h = 80 } INK }
+  let cache = ui.edit.laid[ui.edit.ed.slot]
+  assert cache.id == f.id && cache.pending > 0 && cache.measuredbytes > 0 && cache.measuredbytes <= 790
+  assert ui.nlists == 1 && ui.lists[0].last == 14
+  print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
 }

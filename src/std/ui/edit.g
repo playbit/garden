@@ -152,7 +152,11 @@ global laid arr 5 Laid = arr 5 Laid
 -- and the description that told it last: of WANTS fields, the one told
 -- longest ago making way for another. Apart from the rows kept, so
 -- that a field whose rows made way is still laid out for its room.
-type Want = rec id u64, room int, stamp int
+type Want = rec
+  id u64,
+  room int,
+  height int,
+  stamp int
 
 global wants arr 8 Want = arr 8 Want
 global nextid u64 = 0
@@ -1454,7 +1458,7 @@ fn bindat f ref Field, t view byte, coord int, off int = {
   let limit = least t.len TEXT
   let n = most 0 (least f.len limit)
   ed = Editing { key = f.id, flags = f.flags, version = f.version, len = n, limit = limit, anchor = most 0 (least f.anchor n), head = most 0 (least f.caret n), upstream = f.upstream, goal = f.goal - 1, scrollx = f.scrollx, coord = coord }
-  let want = wanted ed.key
+  let want = (wanted ed.key).room
   ed.room = want * 64
   if ed.flags & MULTI == 0 then {
     rows = tables[KEPT * ROWS..KEPT * ROWS + 1]
@@ -1514,7 +1518,7 @@ fn unbind f ref Field = {
 -- description has for it, its rows laid out for that and a line kept
 -- on its caret within it. Whether that is another than the field was
 -- described with.
-fn roomed id u64, room int -> bool = {
+fn roomed id u64, room int, height int -> bool = {
   var s = -1
   for k in 0..WANTS { if wants[k].id == id then s = k }
   if s < 0 then {
@@ -1525,12 +1529,13 @@ fn roomed id u64, room int -> bool = {
   wants[s].stamp = describing
   let other = wants[s].room != room
   wants[s].room = room
+  wants[s].height = height
   other
 }
 
 -- The room the layout last gave field id (roomed), 0 for one it was
 -- not told of.
-fn wanted id u64 -> int = {
-  for k in 0..WANTS { if wants[k].id == id then return wants[k].room }
-  0
+fn wanted id u64 -> Want = {
+  for k in 0..WANTS { if wants[k].id == id then return wants[k] }
+  Want { }
 }

@@ -1349,5 +1349,6 @@ fn fields = {
       ui.again ()
     }
   }
+  if note.len == notetext.len then ui.text "64 KiB limit reached" GREY
   if sent.len > 0 then bubble sent
 }
