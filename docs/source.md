@@ -787,7 +787,9 @@ A successful PUT returns the tree hash for the next request.
   directory is refused before its root is published. The Mac CLI keeps the locked directory descriptor through
   publication, stale file removal and rollback, including when the directory
   is renamed during export. Files that are not G files remain under the user's
-  control. [Blob recipe](running.md#programs-with-blob-constants)
+  control. Each mirror entry is opened relative to that locked descriptor,
+  and symbolic links are refused rather than imported or exported.
+  [Blob recipe](running.md#programs-with-blob-constants)
 
   An export writes
   every namespace's file, removes a `.g` file and a directory left
