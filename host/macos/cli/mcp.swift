@@ -214,7 +214,7 @@ let tools: [Tool] = [
              ? "Build one program of the instance's source graph and nothing else: the tree at the head of main written into "
              + "the profile's src, then the program rsms.pong.main, the function main of the namespace rsms.pong and what it "
              + "reaches, built from it into the profile's _build/programs/rsms/pong.g.bin, a test's tests.<name>.main into _build/tests, "
-             + "with the bundle's G compiler and LLVM helper. "
+             + "with Source and the instance’s compiled-program cache. "
              + "The result text names the binary; a build that failed is an error result with the compiler's and "
              + "the linker's lines. Then garden_load that binary: no reboot. Commit a change with garden_src first: the build "
              + "reads main's head."
@@ -630,19 +630,8 @@ struct ToolResult {
 // lines, so that they are the tool's error text; one that passed names the
 // binary and its size.
 //
-// By itself (docs/vzrun.md 9) the profile stands in for the repository and
-// the script is the bundle's SDK's: the source is <profile>/src, the tree
-// at main's head in the instance's graph, which the mirror's export writes
-// into a directory of its own first, put in place of the last build's
-// whole, and the binary goes under
-// <profile>/_build at the same path as in a repository, so that
-// it is loaded under a repository's name (port.swift, repoPath). A program
-// only, since there is no C source. The export and the build that reads it
-// do not overlap another's into the same directory: garden processes run
-// side by side, a server, the agent service, a person's command, and each
-// takes the directory's lock for both (exportAndBuild).
+// Standalone and graph builds use Source in the running instance.
 let buildApp = "tools/build-app.sh"
-let sdkBuildApp = bundle + "/Contents/Resources/sdk/build-app.sh"
 
 struct BuildResult {
     let lines: [String]
@@ -683,16 +672,10 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
 }
 
 func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
-    return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build", script: sdkBuildApp)
+    return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build")
 }
 
-// A program built at where, a ref or a session of the instance's source
-// graph, in a repository and by itself alike: the tree there written to
-// <home>/at/<where>/src, a directory of garden's own, and the program
-// built from it with the SDK's form of build-app.sh into
-// <home>/at/<where> (docs/vzrun.md 9). In a repository the
-// SDK is _build/sdk, which garden makes (repoSDK). The binary's path is
-// whole, so that a push reads it wherever garden runs.
+// Mirror the selected snapshot and export its guest-built binary beside the mirror.
 func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
     if let hash = try? parseHash(app) {
         guard at == "main" else { throw Failure("a pinned program is selected by its source hash alone") }
@@ -700,8 +683,7 @@ func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
         let base = home + "/pins/" + root
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
-        return try exportAndBuild(c, app: root, at: root, src: base + "/src", out: base,
-                                  script: standalone ? sdkBuildApp : try repoSDK(), pinned: true)
+        return try exportAndBuild(c, app: root, at: root, src: base + "/src", out: base, pinned: true)
     }
     // a session's or a ref's name, or a commit's digits: a-z, 0-9 and "-" (docs/source.md 6), so a directory's name
     if at.isEmpty || at.utf8.count > 64 || at.hasPrefix("-") || !at.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }) {
@@ -709,32 +691,7 @@ func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
     }
     let base = home + "/at/" + at
     try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
-    return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base,
-                              script: standalone ? sdkBuildApp : try repoSDK())
-}
-
-// The SDK of a repository, for the SDK's form of build-app.sh: _build/sdk,
-// whose build-app.sh is a link to tools/build-app.sh and whose cell, lib
-// and _build are links to the repository's, so that what the bundle's SDK
-// holds at a repository's paths (host/macos/package.sh) is there at the
-// same paths. Its app.env uses the development compiler and runtime from
-// make's record. The SDK form skips the repository freshness checks.
-func repoSDK() throws -> String {
-    let fm = FileManager.default
-    let dir = repo + "/_build/sdk"
-    guard fm.isReadableFile(atPath: repo + "/_build/app.env") else {
-        throw Failure("no _build/app.env, which make writes: run make")
-    }
-    try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    for (name, target) in [("app.env", repo + "/_build/app.env"), ("build-app.sh", repo + "/tools/build-app.sh"), ("_build", repo + "/_build"), ("cell", repo + "/cell"), ("lib", repo + "/lib")] {
-        let path = dir + "/" + name
-        if (try? fm.destinationOfSymbolicLink(atPath: path)) == target { continue }
-        try? fm.removeItem(atPath: path)
-        do { try fm.createSymbolicLink(atPath: path, withDestinationPath: target) } catch {
-            throw Failure("cannot make \(path): \(error.localizedDescription)")
-        }
-    }
-    return dir + "/build-app.sh"
+    return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base)
 }
 
 // A program of the graph run: built at where (buildAt), pushed and started
@@ -759,9 +716,8 @@ func runAt(_ c: Connection, program: String, at: String, client: Bool) throws ->
     return (b, p, s)
 }
 
-// The tree at where exported into src and the program built from it into
-// out with script, the SDK's form of build-app.sh.
-func exportAndBuild(_ c: Connection, app: String, at point: String, src: String, out: String, script: String, pinned: Bool = false) throws -> BuildResult {
+// Export the mirror and binary from the same immutable graph snapshot.
+func exportAndBuild(_ c: Connection, app: String, at point: String, src: String, out: String, pinned: Bool = false) throws -> BuildResult {
     let start = DispatchTime.now().uptimeNanoseconds
     // The directory's lock, flock's, which the kernel drops with the
     // descriptor however this process ends.
@@ -776,7 +732,15 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // a src.part a build cut short left goes first, and mirror export refuses
     // any link placed inside the new directory.
     try? FileManager.default.removeItem(atPath: part)
-    let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource,
+    var root: [UInt8] = []
+    if !pinned {
+        var hash: [UInt8] = []
+        let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: point),
+                                       out: { hash += $0 }, err: { wrong += $0 })
+        guard status == 0 else { throw Failure(String(decoding: wrong, as: UTF8.self)) }
+        root = try parseHash(String(decoding: hash, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource, root: root,
                                   out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
         throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
@@ -786,21 +750,28 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         throw Failure("cannot put the export of \(point) at \(src): \(error.localizedDescription)")
     }
     let name = pinned ? String(decoding: said, as: UTF8.self) : app
-    var directory = out
-    if !pinned {
-        let relative = try programBinary(app) { leaf in try namespaceMains(src).contains("sys." + leaf + ".main") }
-        directory += "/" + (relative as NSString).deletingLastPathComponent
+    let relative = pinned ? "program.g.bin" : try programBinary(app) { leaf in
+        try graphSystemMain(c, at: point, root: root, leaf: leaf)
     }
-    let arguments = (pinned ? ["--pinned"] : []) + [name, src, directory]
-    let r = try runBuild(script, arguments, app: name, in: home, said: "the SDK's build-app.sh")
-    // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
-    let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
-    guard let contents = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the binary just built") }
+    let path = URL(fileURLWithPath: out).appendingPathComponent(relative)
+    var contents: [UInt8] = []
+    var overflow = false
+    let request = SourceRequest(kind: SOURCE_BUILD, flags: pinned ? SOURCE_BUILD_INSTALLED : SOURCE_IF_ROOT,
+                                base: root, at: point, name: name)
+    let built = try sourceRequest(c, request, out: { part in
+        if part.count > BINARY_MAX - contents.count { overflow = true }
+        else { contents += part }
+    }, err: { wrong += $0 })
+    guard built == 0 && !overflow && !contents.isEmpty else {
+        throw Failure("guest build failed (status \(built)): " + String(decoding: wrong, as: UTF8.self))
+    }
+    try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(contents).write(to: path, options: .atomic)
     // the export's line names the directory it wrote, which is src now
     let exported = String(decoding: said, as: UTF8.self).split(separator: "\n")
         .map { $0.replacingOccurrences(of: "garden: " + part + " is", with: "garden: " + src + " is") }
-    return BuildResult(lines: exported + r.lines, binary: r.binary, bytes: contents.count,
-                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000, contents: [UInt8](contents))
+    return BuildResult(lines: exported, binary: path.path, bytes: contents.count,
+                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000, contents: contents)
 }
 
 // Whether a flat image has a blob manifest (cell/assets.h), which init
@@ -851,7 +822,7 @@ func commandLines(_ executable: String, _ arguments: [String], in directory: Str
 }
 
 func namespaceMains(_ tree: String) throws -> Set<String> {
-    Set(try commandLines(bundle + "/Contents/MacOS/lang", ["mains", tree], in: tree, said: "lang mains"))
+    Set(try commandLines(repo + "/_build/lang", ["mains", tree], in: tree, said: "lang mains"))
 }
 
 // The incarnation a stop, a pause or a resume names (cell/agent.h, struct
@@ -1005,7 +976,7 @@ func apps() throws -> [AppInfo] {
     return list
 }
 
-// The SDK output path is shared between revisions. Read the size and the
+// The binary output path is shared between revisions. Read the size and the
 // sys_program trailer (cell/sys.h) from the same open file.
 private func graphBinarySize(_ path: String, code: String) -> Int? {
     guard let file = FileHandle(forReadingAtPath: path) else { return nil }
@@ -1018,6 +989,18 @@ private func graphBinarySize(_ path: String, code: String) -> Int? {
           let digest = try? parseHash(code), trailer[8..<40].elementsEqual(digest)
     else { return nil }
     return Int(exactly: size)
+}
+
+// The legacy apps/<leaf> output is reserved when sys.<leaf>.main exists.
+func graphSystemMain(_ c: Connection, at: String, root: [UInt8] = [], leaf: String) throws -> Bool {
+    let request = SourceRequest(kind: SOURCE_SHOW, flags: root.isEmpty ? 0 : SOURCE_IF_ROOT,
+                                base: root, at: at, name: "sys." + leaf + ".main")
+    var bytes: [UInt8] = [], error: [UInt8] = []
+    let status = try sourceRequest(c, request, out: { bytes += $0 }, err: { error += $0 })
+    if status == 2 { return false } // no definition at this name
+    guard status == 0 else { throw Failure(String(decoding: error, as: UTF8.self)) }
+    let lines = String(decoding: bytes, as: UTF8.self).split(separator: "\n")
+    return lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
 }
 
 // By itself (docs/vzrun.md 9) the apps are the instance's graph's: the app
@@ -1055,8 +1038,7 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
             continue
         }
         let relative = try programBinary(program) { name in
-            let system = try ask(SourceRequest(kind: SOURCE_SHOW, at: "main", name: "sys." + name + ".main"))
-            return system.status == 0 && system.lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
+            try graphSystemMain(c, at: "main", leaf: name)
         }
         let binary = home + (standalone && !graphOnly ? "/_build/" : "/at/main/") + relative
         let bytes = graphBinarySize(binary, code: w[1])

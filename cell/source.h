@@ -103,7 +103,7 @@ enum source_ap_op {
 #define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
-#define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
+#define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
 /* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
@@ -111,6 +111,7 @@ enum source_ap_op {
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
                                  */
+#define SOURCE_BUILD_INSTALLED 0x200 /* BUILD: checked installed closure at the source hash in where */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

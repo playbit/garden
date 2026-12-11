@@ -1,4 +1,5 @@
 """Exercise build admission and backend failure through garden src on disposable boots."""
+import hashlib
 import os
 import shutil
 import subprocess
@@ -7,7 +8,7 @@ import time
 from pathlib import Path
 
 
-def exercise(directory, runner, case):
+def exercise(directory, runner, image, case):
     name = f"g2test{os.getpid()}"
     socket = Path("_build", name + ".sock").resolve()
     line = "console=hvc0 driver_async_probe=virtio-pci "
@@ -17,7 +18,7 @@ def exercise(directory, runner, case):
     with tempfile.TemporaryFile() as log:
         # The VM size every boot uses (run.sh, the CLI, Garden.app): an explicit build must fit
         # the source cell's share at that size.
-        vm = subprocess.Popen([runner, "_build/linux/Image", "_build/initramfs.cpio", line,
+        vm = subprocess.Popen([runner, "_build/linux/Image", image, line,
                                "2048", "4", "disk=" + str(directory / "disk"), "agent=" + str(socket)],
                               stdout=log, stderr=subprocess.STDOUT)
 
@@ -39,7 +40,7 @@ def exercise(directory, runner, case):
             if case == "unavailable":
                 assert "build port unavailable" in hello.stderr, hello.stderr
             elif case == "boundary":
-                assert "stage 1 status 1" in hello.stderr and "Operation not permitted" in hello.stderr, hello.stderr
+                assert "stage 1 status 1" in hello.stderr and "file not found" in hello.stderr, hello.stderr
             else:
                 assert "stage 1 status 1 (diagnostic truncated)" in hello.stderr, hello.stderr[:300]
                 assert "G2 diagnostic" in hello.stderr and len(hello.stderr.encode()) < 8400
@@ -65,18 +66,27 @@ if __name__ == "__main__":
             disk.truncate(16 << 30)
         shutil.copytree("src", directory / "src", ignore=shutil.ignore_patterns(".base"))
         shutil.copytree("_build/Garden.app", directory / "Garden.app", symlinks=True)
-        shutil.copytree("_build/build-sdk", directory / "build-sdk")
+        runner = directory / "Garden.app/Contents/MacOS/GardenVM"
+        image = directory / "initramfs.cpio"
+        header = directory / "obj.h"
         outside = directory / "outside.h"
-        outside.write_text("#error worker read a file outside its SDK\n")
-        with (directory / "build-sdk/cell/obj.h").open("a") as header:
-            # Hello alone defines f_report. Clicker must still build on the same connection.
-            header.write('#define f_report _Pragma("GCC error \\"G2 diagnostic ' + 'x' * 9000 +
-                         '\\"") f_report\n')
-        runner = directory / "vzrun"
-        runner.symlink_to("Garden.app/Contents/MacOS/GardenVM")
-        exercise(directory, runner, "diagnostic")
-        with (directory / "build-sdk/cell/obj.h").open("a") as header:
-            header.write(f'\n#include "{outside}"\n')
-        exercise(directory, runner, "boundary")
-        exercise(directory, runner, "unavailable")
-        print("source build: bounded compiler error, retry, filesystem boundary and unavailable port")
+        outside.write_text("#error worker read outside its SDK\n")
+        manifest = Path("_build/initramfs.list").read_text()
+        for case in ("diagnostic", "boundary", "unavailable"):
+            extra = ('#define f_report _Pragma("GCC error \\"G2 diagnostic ' + 'x' * 9000 +
+                     '\\"") f_report\n' if case == "diagnostic" else f'#include "{outside}"\n')
+            header.write_text(Path("cell/obj.h").read_text() + "\n" + extra)
+            # Each fixture has its own verified image and SDK identity.
+            sdk = directory / "sdk"
+            sdk.write_bytes(hashlib.sha256(Path("_build/linux-worker/sdk-digest").read_bytes()
+                                           + header.read_bytes()).digest())
+            listing = directory / "fixture.list"
+            listing.write_text(manifest.replace("/cc/cell/obj.h cell/obj.h ", f"/cc/cell/obj.h {header} ")
+                               .replace("/cc-sdk _build/linux-worker/sdk-digest ", f"/cc-sdk {sdk} "))
+            with image.open("wb") as f:
+                subprocess.run(["_build/linux/gen_init_cpio", listing], stdout=f, check=True)
+            resources = directory / "Garden.app/Contents/Resources/build-images"
+            resources.write_bytes(hashlib.sha256(Path("_build/linux/Image").read_bytes()).digest() +
+                                  hashlib.sha256(image.read_bytes()).digest())
+            exercise(directory, runner, image, case)
+        print("source build: bounded diagnostic, retry, guest filesystem boundary and unavailable compiler")

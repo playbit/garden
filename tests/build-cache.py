@@ -84,11 +84,11 @@ def main(measure):
             (tree / "g2font.g").write_text(
                 'fn main = {\n  assert std.text.inter.FONT.len == 78776\n'
                 '  print "verified G2 font\\n"\n}\n')
-            # Two file system tests linked in and never run: a binary of
-            # 1.8 MiB, more than the megabyte object init takes a build through.
+            # Include the unreachable-at-runtime filesystem test to exceed the
+            # one-megabyte transfer window within the emitted-C limit.
             (tree / "g2big.g").write_text(
                 'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
-                '    tests.fscross.main ()\n    tests.fscopy.main ()\n  }\n'
+                '    tests.fscross.main ()\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
             boot()
             garden("src", "import", tree)
@@ -97,7 +97,15 @@ def main(measure):
             assert code("c.hello") == b
             hello = code("tests.hello.main")
             edited = code("g2edit.main")
-            start(hello, "cold")
+            def jobs():
+                return console.read_text(errors="replace").count("cc-service: build ")
+
+            before = jobs()
+            exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
+            assert exported.read_bytes() == (BUILD / "tests/hello.g.bin").read_bytes()
+            assert jobs() == before + 1
+            start(hello, "after-explicit-build")
+            assert jobs() == before + 1
             garden("pin", "g2-corrupt-bytes", hello)
             start(hello, "warm")
             start(code("g2font.main"), "resource-start")
@@ -154,7 +162,9 @@ def main(measure):
             garden("halt")
             print("first boot build port", port_bytes(), flush=True)
             boot()
+            assert not jobs()
             start(hello, "persistent")
+            assert not jobs()
             garden("collect")
             listing = garden("binaries")
             assert child in listing and new not in listing, listing

@@ -395,7 +395,7 @@ enum ExportContents { case mirror, buildSource, installedProgram }
 // empty, names that begin with "." left alone; then <directory>/.base, the
 // commit, 64 hexadecimal digits and a line feed, zeros for a session on
 // nothing. An export that fails writes nothing.
-func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportContents = .mirror, expected: MirrorSnapshot? = nil,
+func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportContents = .mirror, root: [UInt8] = [], expected: MirrorSnapshot? = nil,
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var files: [(path: String, bytes: [UInt8])] = []
     var seen = Set<Data>()
@@ -403,7 +403,7 @@ func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportCont
     var commit: [UInt8]? = nil
     let pinned = contents == .installedProgram
     let request = SourceRequest(kind: pinned ? SOURCE_PIN_TREE : SOURCE_EXPORT,
-                                flags: contents == .buildSource ? SOURCE_EXPORT_TEXT : 0, at: at)
+                                flags: (contents == .buildSource ? SOURCE_EXPORT_TEXT : 0) | (root.isEmpty ? 0 : SOURCE_IF_ROOT), base: root, at: at)
     let status = try sourceRequest(c, request, out: out, err: err,
                                    file: { path, bytes in
                                        if files.last?.path.utf8.elementsEqual(path.utf8) == true { // the next piece of a long file

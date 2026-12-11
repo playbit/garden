@@ -403,8 +403,11 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
             uint64_t asked = UINT64_MAX; /* a CLOSED, or what is no request: the end */
             if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asked && !e->ncaps)
                 memcpy(&asked, e->payload, sizeof asked);
-            cell_event_remove(i);
             open = asked == at;
+            if (!open)
+                sent = (int64_t)asked < 0 && e->kind == SYS_EVENT_MESSAGE
+                           ? (int64_t)asked : SYS_E_CLOSED;
+            cell_event_remove(i);
             if (!open)
                 break;
             uint64_t n = job.meta.size - at;
@@ -414,7 +417,8 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
             at += n;
             if (at < job.meta.size)
                 cell_msg_recv(reply, 1);
-            open = cell_msg_send(reply, &asked, sizeof asked, NULL, 0, 0) == 0;
+            sent = cell_msg_send(reply, &asked, sizeof asked, NULL, 0, 0);
+            open = sent == 0;
             break;
         }
     }
@@ -428,7 +432,7 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
         else
             i++;
     }
-    return sent;
+    return at == job.meta.size || sent < 0 ? sent : SYS_E_CLOSED;
 }
 
 static int build_result(void) {
@@ -437,7 +441,7 @@ static int build_result(void) {
         uint32_t n = build_reply.size - sizeof digest;
         sha256(build_buffer + sizeof digest, n, digest);
         if (!memcmp(digest, build_buffer, sizeof digest)) {
-            if (private_build && graph.ck->defs[graph.ck->root].boot != TY_ERR) {
+            if (graph.ck->defs[graph.ck->root].boot != TY_ERR) {
                 struct sys_program trailer;
                 if (n < sizeof trailer)
                     return 2;
@@ -462,12 +466,9 @@ static int build_result(void) {
                     "source: executable blob manifest differs from the checked program\n");
                 return 2;
             }
-            if (private_build) {
-                job.meta.size = n;
-                memcpy(job.meta.binary, digest, 32);
-                job_binary = build_buffer + sizeof digest;
-            } else
-                answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
+            job.meta.size = n;
+            memcpy(job.meta.binary, digest, 32);
+            job_binary = build_buffer + sizeof digest;
             return 0;
         }
         out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
@@ -602,34 +603,55 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     return 2;
 }
 
-static int source_build(struct graph* g, const struct source_request* q) {
-    if (!compiler) {
-        out_put(g->err, "source: build port unavailable\n");
-        return 2;
+/* One credit per cache response. Competing init builds get the ordinary
+ * busy reply while this graph snapshot is in use. */
+static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) {
+    cell_msg_recv(channel, 1);
+    while (cell_ticks() < deadline) {
+        (void)build_now();
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)channel) {
+                if (compiler_event(e)) {
+                    cell_event_remove(i);
+                    break;
+                }
+                continue;
+            }
+            int64_t r = SYS_E_CLOSED;
+            if (e->kind == SYS_EVENT_MESSAGE) {
+                if (e->size == sizeof r)
+                    memcpy(&r, e->payload, sizeof r);
+                if (e->size != sizeof r || r > BUILD_BINARY_MAX
+                    || e->ncaps != (r > 0 ? 1u : 0u) || (r > 0 && !memory))
+                {
+                    for (uint32_t c = 0; c < e->ncaps; c++)
+                        cell_cap_drop((int64_t)e->caps[c]);
+                    r = SYS_E_INVALID;
+                } else if (r > 0)
+                    *memory = (int64_t)e->caps[0];
+            }
+            cell_event_remove(i);
+            return r;
+        }
     }
-    char         found[DEF_STR_MAX];
-    const char*  name = private_build ? found : q->name;
-    struct where snapshot;
-    int          status =
-        !graph_begin(g) ? 2
-        : private_build ? find_build(g, found)
-        : graph_where_get(g, q->where, &snapshot)
-            ? graph_tree_read(g, snapshot.root, 1)
-            : 2;
-    if (private_build && lookup_expired())
-        goto expired;
-    if (status)
-        return graph_end(g, status);
+    return INIT_E_BUILD;
+}
+
+static int compile_program(struct graph* g, const char* name) {
+    int status;
     build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
     if (!build_buffer) {
         out_put(g->err, "source: graph workspace is too small for emitted C\n");
-        return graph_end(g, 2);
+        return 2;
     }
     status = build_files(g);
     if (private_build && lookup_expired())
         goto expired;
     if (status)
-        return graph_end(g, status);
+        return status;
     struct out sink = { emit_bytes, NULL };
     unit_size = 0;
     /* build-app.sh's Home size preference belongs to both emitters. */
@@ -641,45 +663,43 @@ static int source_build(struct graph* g, const struct source_request* q) {
     if (home)
         out_put(&sink, "#pragma clang attribute pop\n");
     if (status)
-        return graph_end(g, status);
-    if (private_build) {
-        uint8_t  actual[32];
-        uint32_t declaration = g->ck->defs[g->ck->root].supervisor;
-        if (declaration) {
-            char digest[65] = { 0 };
-            if (str_decode(g->ck, declaration, (uint8_t*)digest, 64) != 64
-                || !graph_unhex(digest, job.meta.supervisor))
-                return graph_end(g, 2);
+        return status;
+    uint8_t  actual[32];
+    uint32_t declaration = g->ck->defs[g->ck->root].supervisor;
+    if (declaration) {
+        char digest[65] = { 0 };
+        if (str_decode(g->ck, declaration, (uint8_t*)digest, 64) != 64
+            || !graph_unhex(digest, job.meta.supervisor))
+            return 2;
+    }
+    build_toolchain(frontend, sdk_digest, actual);
+    if (memcmp(actual, job.identity.toolchain, 32)
+        || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
+    {
+        out_put(g->err, "source: checked program or active SDK changed\n");
+        return 2;
+    }
+    /* The executable reach pass marks the prog references in this
+     * binary only. Pinned targets have their own separately checked edges. */
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        if (!g->ck->defs[d].named)
+            continue;
+        uint32_t i = 0;
+        while (i < job.meta.count && memcmp(job.edges[i].hash, g->ck->program_hash[d], 32))
+            i++;
+        if (i < job.meta.count)
+            continue;
+        if (i == BUILD_EDGES_MAX) {
+            out_put(g->err, "source: too many direct program dependencies\n");
+            return 2;
         }
-        build_toolchain(frontend, sdk_digest, actual);
-        if (memcmp(actual, job.identity.toolchain, 32)
-            || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
-        {
-            out_put(g->err, "source: checked program or active SDK changed\n");
-            return graph_end(g, 2);
-        }
-        /* The executable reach pass marks the prog references in this
-         * binary only. Pinned targets have their own separately checked edges. */
-        for (uint32_t d = 1; d < g->ck->def_count; d++) {
-            if (!g->ck->defs[d].named)
-                continue;
-            uint32_t i = 0;
-            while (i < job.meta.count && memcmp(job.edges[i].hash, g->ck->program_hash[d], 32))
-                i++;
-            if (i < job.meta.count)
-                continue;
-            if (i == BUILD_EDGES_MAX) {
-                out_put(g->err, "source: too many direct program dependencies\n");
-                return graph_end(g, 2);
-            }
-            job.edges[i].kind = BUILD_CODE;
-            memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
-            job.meta.count++;
-        }
+        job.edges[i].kind = BUILD_CODE;
+        memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
+        job.meta.count++;
     }
     if (!unit_size || unit_size > BUILD_C_MAX) {
         out_put(g->err, "source: emitted C exceeds build port bounds\n");
-        return graph_end(g, 2);
+        return 2;
     }
     if (private_build && lookup_expired())
         goto expired;
@@ -688,7 +708,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
     complete = 0;
     awaiting_binary = h.id && wait_compiler(1, until) && send_unit(&h, sizeof h, until)
                    && send_unit(build_buffer, unit_size, until);
-    /* The Mac enforces the job deadline. Leave one second for its terminal
+    /* The worker enforces the job deadline. Leave one second for its terminal
      * timeout record to traverse the queues before retiring a silent peer. */
     if (awaiting_binary && wait_compiler(0, until + UINT64_C(1000000000))) {
         awaiting_binary = 0;
@@ -702,11 +722,106 @@ static int source_build(struct graph* g, const struct source_request* q) {
             port_failure ? port_failure : "build port send failed or deadline expired");
         status = 2;
     }
-    return graph_end(g, status);
+    return status;
 expired:
     diagnostic_size = 0;
     out_put(g->err, "source: deadline expired checking the requested program\n");
-    return graph_end(g, 2);
+    return 2;
+}
+
+static int export_cached(struct graph* g, int64_t* channel, uint64_t deadline) {
+    int64_t memory = 0;
+    int64_t peer;
+    *channel = cell_channel_create(
+        1,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER,
+        &peer);
+    int64_t r = *channel;
+    if (r >= 0) {
+        r = cell_msg_send(build_jobs, job.identity.program, 32, &peer, 1, SYS_MSG_NOW);
+        if (r < 0)
+            cell_cap_drop(peer);
+        else
+            r = cache_reply(*channel, deadline, &memory);
+    }
+    if (r != INIT_E_NOBINARY) {
+        if (r > 0 && r <= BUILD_BINARY_MAX && memory > 0) {
+            struct sys_mem_info info;
+            const char*         bytes = cell_mem_map(memory, &info);
+            if (bytes && (uint64_t)r <= info.size)
+                answer_bytes(AGENT_SOURCE_OUT, bytes, (uint32_t)r);
+            else
+                r = SYS_E_INVALID;
+        } else if (r >= 0) {
+            r = SYS_E_INVALID;
+        }
+        if (memory > 0)
+            cell_cap_drop(memory);
+        if (r < 0)
+            out_printf(g->err, "source: cache lookup failed (%lld)\n", (long long)r);
+        return r < 0 ? 2 : 0;
+    }
+    return INIT_E_NOBINARY;
+}
+
+static int source_build(struct graph* g, const struct source_request* q) {
+    if (!compiler) {
+        out_put(g->err, "source: build port unavailable\n");
+        return 2;
+    }
+    char         found[DEF_STR_MAX];
+    const char*  name = private_build ? found : q->name;
+    struct where snapshot;
+    uint8_t      installed[32];
+    int          pinned = q && (q->flags & SOURCE_BUILD_INSTALLED);
+    int          status =
+        !graph_begin(g) ? 2
+        : private_build ? find_build(g, found)
+        : pinned
+            ? (graph_unhex(q->where, installed) && share_pinned(g, installed, SHARE_INSTALLED)
+                       && share_walk(g, installed, &closure, found) == SHARE_OK
+                       && !strcmp(found, name)
+                   ? 0
+                   : 2)
+        : graph_where_get(g, q->where, &snapshot)
+            ? graph_tree_read(g, snapshot.root, 0)
+            : 2;
+    if (status)
+        return graph_end(g, status);
+    if (private_build)
+        return graph_end(g, compile_program(g, name));
+
+    memset(&job, 0, sizeof job);
+    job.meta.version = 2;
+    if (pinned)
+        memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
+    else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
+        return graph_end(g, 2);
+    if (!wait_compiler(1, build_now() + UINT64_C(1000000000)))
+        return graph_end(g, 2);
+    build_toolchain(frontend, sdk_digest, job.identity.toolchain);
+    int64_t  channel = 0;
+    uint64_t deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    status = export_cached(g, &channel, deadline);
+    if (status == INIT_E_NOBINARY) {
+        status = graph_read_loaded(g, 1);
+        if (!status)
+            status = compile_program(g, name);
+        if (!status) {
+            int64_t r = job_answer(channel, deadline);
+            if (!r)
+                r = cache_reply(channel, deadline, NULL);
+            if (r < 0) {
+                out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
+                status = 2;
+            } else
+                answer_bytes(AGENT_SOURCE_OUT, (const char*)job_binary, job.meta.size);
+        }
+    }
+    if (channel > 0)
+        cell_cap_drop(channel);
+    return graph_end(g, status);
 }
 
 /* Each status read arms one wake. Changes before the next read coalesce.
@@ -1084,8 +1199,9 @@ static int request_fields(const struct source_request* q) {
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                      ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
-        : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
+        : q->kind == SOURCE_BUILD                        ? SOURCE_BUILD_INSTALLED | SOURCE_IF_ROOT
+        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
+        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -1535,6 +1651,15 @@ static int64_t run(const struct source_request* q) {
             out_put(
                 g->err,
                 "The source session no longer matches the expected ref, base and draft tree.\n");
+            return SOURCE_CHANGED;
+        }
+    }
+    if (q->kind != SOURCE_COMMIT && (q->flags & SOURCE_IF_ROOT)) {
+        struct where w;
+        int          ok = graph_begin(g) && graph_where_get(g, q->where, &w);
+        graph_end(g, 0);
+        if (!ok || memcmp(w.root, q->base, 32)) {
+            out_put(g->err, "source: the selected source tree changed\n");
             return SOURCE_CHANGED;
         }
     }

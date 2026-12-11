@@ -25,6 +25,7 @@
 struct port {
     int      open;
     int64_t  fd;
+    int64_t  writer;        /* same fd for a console, separate pipe for the guest worker */
     int      reading;       /* EPOLLIN is armed: the endpoint's queue has room */
     uint64_t close_key;     /* nonzero for ports that report a host disconnect as EOF */
     int      eof;           /* one empty message after buffered input, once the queue has room */
@@ -48,6 +49,7 @@ static uint8_t out_rings[PORT_VAULT][PORT_OUT_MAX];
 static uint8_t vault_ring[PORT_VAULT_OUT_MAX];
 _Static_assert(PORT_VAULT == PORT_COUNT - 1, "the vault port is the one without a whole ring");
 #define BUILD_KEY ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
+#define WORKER_WRITE_KEY ((UINT64_C(1) << 32) + 6)
 #define BLOB_KEY  ((UINT64_C(1) << 32) + 5) /* the browser may close independently of sv */
 
 static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build", "vault" };
@@ -65,9 +67,11 @@ static void interest(struct port* p) {
     if (p->reading) {
         events |= LINUX_EPOLLIN;
     }
-    if (p->out_len != 0) {
-        events |= LINUX_EPOLLOUT;
-    }
+    uint32_t writable = p->out_len ? LINUX_EPOLLOUT : 0;
+    if (p->writer != p->fd)
+        sv_watch_event(p->writer, LINUX_EPOLL_CTL_MOD, writable, WORKER_WRITE_KEY);
+    else
+        events |= writable;
     if (p->close_key)
         sv_watch_event(p->fd, LINUX_EPOLL_CTL_MOD, events, p->close_key);
     else
@@ -189,6 +193,42 @@ void port_boot_report(void) {
         sv_die("cannot open the boot report port");
 }
 
+// Private pipes have no name to open. exec leaves the worker with stdin,
+// stdout and the console only. The parent keeps its two ends nonblocking.
+struct worker_pipes {
+    int request[2], reply[2];
+};
+
+static void exec_worker(void* arg) {
+    struct worker_pipes* pipes = arg;
+    const char* const    argv[] = { "/cc-service", NULL };
+    const char* const    env[] = { NULL };
+    if (linux_dup3(pipes->request[0], 0, 0) == 0 && linux_dup3(pipes->reply[1], 1, 0) == 1
+        && linux_call6(436 /* close_range */, 3, UINT32_MAX, 0, 0, 0, 0) == 0)
+        (void)linux_execve(argv[0], argv, env);
+    linux_exit_thread(1);
+}
+
+static int64_t open_worker(int64_t* writer) {
+    struct worker_pipes         p;
+    static _Alignas(16) uint8_t stack[8192];
+    if (linux_call6(59 /* pipe2 */, (intptr_t)p.request, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
+        || linux_call6(59, (intptr_t)p.reply, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
+        || linux_clone_thread(
+               LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
+               stack + sizeof stack,
+               0,
+               exec_worker,
+               &p)
+               < 0
+        || linux_close(p.request[0]) < 0 || linux_close(p.reply[1]) < 0
+        || linux_call6(NR_FCNTL, p.request[1], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
+        || linux_call6(NR_FCNTL, p.reply[0], 4, LINUX_O_NONBLOCK, 0, 0, 0) < 0)
+        sv_die("cannot start guest build worker");
+    *writer = p.request[1];
+    return p.reply[0];
+}
+
 static int open_node(uint32_t which, uint32_t node) {
     struct port* p = port_at(which);
     if (p->open) {
@@ -196,21 +236,22 @@ static int open_node(uint32_t which, uint32_t node) {
     }
     char    path[PORT_NODE_SIZE];
     int64_t r;
-    if (node == WEB_BLOB_VSOCK)
+    int     local = which == PORT_BUILD;
+    if (local) {
+        r = open_worker(&p->writer);
+    } else if (node == WEB_BLOB_VSOCK)
         r = vsock_open(node, LINUX_O_RDWR, path);
-    else if (which == PORT_BUILD) {
-        r = wait_writable(node, path);
-        if (r < 0)
-            print_str(
-                SV_STDERR,
-                "sv: build port unavailable: device did not connect within one second\n");
-    } else
+    else
         r = port_node_open(node, LINUX_O_RDWR, path);
     if (r < 0) {
         return 0;
     }
     p->open = 1;
     p->fd = r;
+    if (local)
+        sv_watch_event(p->writer, LINUX_EPOLL_CTL_ADD, 0, WORKER_WRITE_KEY);
+    else
+        p->writer = r;
     p->out = which == PORT_VAULT ? vault_ring : out_rings[which];
     p->out_max = which == PORT_VAULT ? PORT_VAULT_OUT_MAX : PORT_OUT_MAX;
     p->endpoint = UINT32_MAX;
@@ -221,7 +262,7 @@ static int open_node(uint32_t which, uint32_t node) {
     else
         sv_watch(p->fd);
     print_str(SV_STDERR, "sv: port: ");
-    print_str(SV_STDERR, path + 5);
+    print_str(SV_STDERR, local ? "/cc-service" : path + 5);
     print_str(SV_STDERR, ": the ");
     print_str(SV_STDERR, node == WEB_BLOB_VSOCK ? "blob read" : port_names[which]);
     print_str(SV_STDERR, " port\n");
@@ -229,7 +270,7 @@ static int open_node(uint32_t which, uint32_t node) {
 }
 
 int port_open(uint32_t which) {
-    return open_node(which, which == PORT_BUILD ? 8 : which == PORT_VAULT ? 9 : 1 + which);
+    return open_node(which, which == PORT_VAULT ? 9 : 1 + which);
 }
 
 int port_open_blob_read(void) {
@@ -252,7 +293,8 @@ void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {
 }
 
 static void close_port(struct port* p) {
-    if (!p->close_key || !p->open || linux_close(p->fd) < 0)
+    if (!p->close_key || !p->open || linux_close(p->fd) < 0
+        || (p->writer != p->fd && linux_close(p->writer) < 0))
         sv_die("port: close failed");
     p->open = 0;
     p->out_len = 0;
@@ -305,7 +347,7 @@ static void flush_out(struct port* p) {
         if (p->out_head + n > p->out_max) {
             n = p->out_max - p->out_head; /* up to the ring's end; the rest next time */
         }
-        int64_t w = linux_write(p->fd, p->out + p->out_head, n);
+        int64_t w = linux_write(p->writer, p->out + p->out_head, n);
         if (w == -LINUX_EAGAIN) {
             break;
         }
@@ -371,7 +413,7 @@ static void read_in(struct port* p) {
         int64_t n = linux_read(p->fd, p->in, sizeof p->in);
         /* virtio_console fill_readbuf can consume an empty input buffer.
          * Only EPOLLHUP denotes a disconnected host (port_fops_poll). */
-        if (n == -LINUX_EAGAIN || (n == 0 && p->close_key != BLOB_KEY)) {
+        if (n == -LINUX_EAGAIN || (n == 0 && p->writer == p->fd && p->close_key != BLOB_KEY)) {
             break;
         }
         if (n <= 0 && p->close_key) {
@@ -398,9 +440,11 @@ static void read_in(struct port* p) {
 }
 
 int port_readable(int64_t which, uint32_t events) {
-    if ((uint64_t)which == BUILD_KEY || (uint64_t)which == BLOB_KEY) {
+    if ((uint64_t)which == BUILD_KEY || (uint64_t)which == BLOB_KEY
+        || (uint64_t)which == WORKER_WRITE_KEY)
+    {
         sv_lock();
-        struct port* p = which == BUILD_KEY ? &ports[PORT_BUILD] : &ports[PORT_PEER];
+        struct port* p = which == BLOB_KEY ? &ports[PORT_PEER] : &ports[PORT_BUILD];
         if (p->open && p->reading && (events & LINUX_EPOLLIN))
             read_in(p);
         if (p->open && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))

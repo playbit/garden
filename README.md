@@ -45,7 +45,7 @@ graphs and matching program stores with `garden link`. A configured access point
 lets instances on the same Playbit account sync vault items marked for that
 account. People on separate accounts can use it to share a program by hash.
 Once you fetch and pin the source, you can build and run it with the author
-offline. Builds use a compiler on a trusted Mac. [Sharing a program](docs/sharing.md)
+offline. Native Garden instances build with Clang and LLD inside the guest. [Sharing a program](docs/sharing.md)
 
 Syncing an account’s full source index across machines and booting on a
 Raspberry Pi 5 are planned.

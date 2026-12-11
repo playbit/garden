@@ -1,15 +1,13 @@
 # The source graph, and a Garden that runs its own source
 
 The source cell stores and merges G definitions and maintains the app
-index. Linked instances exchange graph changes. On a trusted Mac,
-`garden src build` asks the cell to emit C and the host SDK to build it.
-Home can also export a revision to the Mac SDK and push the binary to
-init, which starts it by byte hash. Boot slots and fallback are in use.
-A start by code hash uses init's verified build cache and builds on a miss.
-A start replaces the cell at its label. A G root boots by its source hash and
-chooses its children and their grants. On a local miss, Garden can fetch the
-published revision. The packaged desktop still uses its role line.
-[Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+index. Linked instances exchange graph changes. On native Garden,
+Source sends its checked G output to Clang and LLD inside the guest.
+Explicit builds and starts share init’s authenticated binary cache.
+Boot slots and fallback are in use. A start replaces the cell at its label.
+A G root boots by its source hash and chooses its children and their grants.
+On a local miss, Garden can fetch the published revision. The packaged desktop
+still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -61,8 +59,7 @@ lists what is open.
 - **Init:** a cell that holds every root capability and runs the root
   function; the binary cache; boot, restart and the way back (sections 8
   and 9).
-- **Building:** the compiler in a cell, with the host's C compiler as a
-  service behind a port, as a stopgap (section 10).
+- **Building:** the G front end in Source and a private Linux worker for Clang and LLD (section 10).
 - **Apps:** a program typed by what it speaks on its boot endpoint, an
   app as a constant that names one, and the index a person's or an
   agent's list of apps is read from (section 11).
@@ -80,9 +77,10 @@ lists what is open.
 flowchart TB
   subgraph mac["the Mac"]
     T["src/: one file per namespace, in git"] <-- "garden src import, export" --> G["garden"]
-    VZ["vzrun"] -- "runs" --> CC["clang and lld, the cell flags"]
+    VZ["vzrun"]
   end
   subgraph garden["Garden"]
+    CC["guest Clang and LLD"]
     SV["sv: reads the boot space,<br/>starts init, gives it every root capability"]
     I["init: the root function<br/>the binary cache, start by hash"]
     S["source cell: the graph,<br/>the compiler's front end, C emission"]
@@ -101,7 +99,7 @@ flowchart TB
     R -- "the graph's store, like every tree store" --> S
   end
   G -- "agent port" --> W
-  S -- "build port: C out, a binary back" --> VZ
+  S -- "private build endpoint" --> CC
 ```
 
 - **`sv`** keeps mechanism and loses policy. It reads one small space,
@@ -845,7 +843,7 @@ A successful PUT returns the tree hash for the next request.
 
 ```mermaid
 sequenceDiagram
-  participant V as vzrun
+  participant V as Guest worker
   participant S as sv
   participant B as the boot space
   participant I as init
@@ -1213,26 +1211,12 @@ sequenceDiagram
   the graph in place of a file. It is the whole front end: parse,
   resolve, check, the memory model, the coroutines, C emission. The
   language's diagnostics all come from here.
-- **The host compiles the C.** `vzrun` offers one more port on its
-  console device, after the input, the agent and the peer: the
-  **build port**. It serves it itself, so that an instance started by
-  hand can build. A request is the C of one program; the answer is the
-  binary or the compiler's output. The flags, the linker script and the
-  runtime's objects are the ones `make` uses, read from one place
-  that `make` writes. An error from the C compiler on a program
-  that passed the checker is a bug of ours, and is reported as one.
-- **The toolchain id** is a hash over the source cell's own binary, which
-  is the compiler, and what `vzrun` says of its side: the C compiler's
-  version, the flags, the runtime's objects. It is part of every cache
-  key, so a new compiler or runtime misses and rebuilds.
-- **This opens a path from a cell to the host**, accepted as a stopgap
-  on two conditions. Init gives the build port's Channel to the source
-  cell and to nothing else, so the C that reaches the host is our
-  emitter's output and never text a cell chose. And when lang_plan.md A9
-  brings `asm`, the compiler accepts an allow-list of mnemonics and
-  directives: `.incbin` and `.include` read files, and a list of what
-  is refused would have to know every such directive. The emitter writes
-  no `#include` but its own fixed ones.
+- **The Linux worker compiles the C.** Only Source receives the compiler
+  endpoint. The worker starts Clang and LLD separately, using the headers,
+  flags and runtime objects shipped in the image.
+- **The toolchain identity** covers the Source binary and the guest SDK.
+  Init admits a build under that identity and the checked program hash.
+  A subsequent export or start can reuse the same verified binary.
 - **A code generator of our own** replaces "emit C, send it out" with
   "emit aarch64" in the same cell, and the port goes. Nothing else in
   this document changes when it does.
@@ -1628,9 +1612,8 @@ Open:
    size, so that there is one way to store one and one way to read it.
 8. **All persistent data syncs; caches do not.** Binaries may sync between
    compatible Gardens later.
-9. **The host's C compiler is a service `vzrun` offers** until there is
-   a code generator, reachable by the compiler's cell alone. The risk is
-   accepted.
+9. **Source is the only compiler caller.** The Linux worker runs inside
+   Garden and accepts the checked emitter output on its private endpoint.
 10. **Only `sv` is fixed from inside**, and it replaces itself with the
     one a root requires.
 

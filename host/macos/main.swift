@@ -281,13 +281,13 @@ if let dashes = args[3].range(of: " -- ") {
 } else {
     ordinaryLine = args[3] + " " + guestOptions
 }
-let trustedLine = "buildport=1 " + ordinaryLine
+let trustedLine = "buildworker=1 " + ordinaryLine
 let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
     && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
-let buildPort = allowBuild ? BuildPort.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
-let commandLine = buildPort == nil ? ordinaryLine : trustedLine
-let bootLoader = VZLinuxBootLoader(kernelURL: buildPort?.kernel ?? kernelURL)
-bootLoader.initialRamdiskURL = buildPort?.initrd ?? initrdURL
+let compilerBoot = allowBuild ? CompilerBoot.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
+let commandLine = compilerBoot == nil ? ordinaryLine : trustedLine
+let bootLoader = VZLinuxBootLoader(kernelURL: compilerBoot?.kernel ?? kernelURL)
+bootLoader.initialRamdiskURL = compilerBoot?.initrd ?? initrdURL
 bootLoader.commandLine = commandLine
 
 // The application sends its window the release of a key while Command
@@ -434,10 +434,10 @@ do {
                                                           fileHandleForWriting: FileHandle.standardError)
         consoleDevice.ports[11] = port
     }
-    if let buildPort {
+    if let compilerBoot {
         let port = VZVirtioConsolePortConfiguration()
-        port.name = "garden-build"
-        port.attachment = buildPort.freshAttachment()
+        port.name = "garden-cache-key"
+        port.attachment = compilerBoot.attachment
         consoleDevice.ports[8] = port
     }
     consoleDevice.ports[4] = timePort.port()
@@ -1420,15 +1420,12 @@ let terminator = Terminator()
 final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceDelegate {
     func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didOpen port: VZVirtioConsolePort) {
         if port.name == "garden-agent" { agent?.guestPort(open: true) }
-        if port.name == "garden-build" { buildPort?.open(port) }
+        if port.name == "garden-cache-key" { compilerBoot?.provision() }
     }
     func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didClose port: VZVirtioConsolePort) {
         if port.name == "garden-agent", let agent {
             agent.guestPort(open: false)
             port.attachment = agent.stream.attachment
-        }
-        if port.name == "garden-build" {
-            port.attachment = buildPort?.freshAttachment()
         }
         if port.name == "garden-clipboard" { clipboard?.reset() }
     }
