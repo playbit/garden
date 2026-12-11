@@ -85,6 +85,7 @@ func testMirrorRoot() throws {
     let attributeName = "com.playbit.garden.mirror-test"
     let attributeValue = Array("kept metadata".utf8)
     try setAttribute(main, attributeName, attributeValue)
+    _ = try command("/bin/chmod", ["+a", "everyone deny writeextattr", main.path])
     let mainACL = try acl(main)
     do {
         let file = try FileHandle(forReadingFrom: main)
