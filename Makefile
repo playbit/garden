@@ -611,7 +611,7 @@ SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads sv/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c lib/sha256.c
+SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c sv/keymap.c lib/sha256.c
 SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
     sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
@@ -785,7 +785,7 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
-test-host: $(B)/paste-shortcut.ok
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
@@ -827,6 +827,12 @@ $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swi
 	@mkdir -p $(B)
 	@swiftc -warnings-as-errors $^ -o $(B)/paste-shortcut
 	@$(B)/paste-shortcut
+	@touch $@
+
+$(B)/composition.ok: host/macos/composition.swift tests/macos/marked-input.swift
+	@mkdir -p $(B)
+	@swiftc -warnings-as-errors $^ -o $(B)/test-composition
+	@$(B)/test-composition
 	@touch $@
 
 # linux/build.sh makes the two prebuilts. Cache the verified archive by

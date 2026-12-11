@@ -719,9 +719,9 @@ millisecond when nothing changed (docs/measurements/home-kit.md).
 **Input.** The kit turns POINTER messages into which key is held and
 which was clicked, and for a press that watches which is under the
 pointer, SCROLLED into a scroll
-box's offset, and KEY messages into characters by a table of the US
-layout (the compositor sends key codes; a held key repeats, and the kit
-takes a repeat as a press). One element has the keys: the field that was last pressed,
+box's offset, and KEY messages into edits and shortcuts. A field inserts
+the event's UTF-8 text in one edit. Shortcuts read the logical key. A held
+key repeats and the kit takes a repeat as a press. One element has the keys: the field that was last pressed,
 or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. Tab typed in a field gives them to the field
 described next, the first after the last, and Shift-Tab to the one
@@ -731,7 +731,7 @@ let them go. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description, and any a field
-left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+left after an Enter (`std.ui.keys`, the pending records in `std.ui.keyevents`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
@@ -849,11 +849,21 @@ by LF is one separator, and a final separator leaves an empty line. The gallery�
 [Unicode tables and conformance test](../tools/ui-assets/README.md#unicode-text-properties)
 
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
-of payload at most. The first of a row says the row's text after its
+of payload at most. On ordinary text the first of a row says the row's text after its
 placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
+`std.ui.selectable text color` describes a wrapping paragraph for a left
+drag and Command-C. Each indexed run carries its source and each glyph’s
+cluster offset. Across a wrap the copied text retains the original spaces,
+and across a paragraph boundary it retains the original separator, including
+CR LF. Text inside a pressable belongs to the button. A paragraph containing
+invalid UTF-8 uses ordinary text. The Line breaks gallery page shows the
+same selectable paragraph at three widths. Field selection backgrounds are
+color boxes with the same flag. The compositor hides them while the paragraph
+has a selection, and the field keeps its anchor and caret.
+
 **Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
 edits text that is the program's: bytes in an array of its own, at
 most 65,536 (`std.ui.edit.TEXT`), and beside them a record
@@ -881,6 +891,19 @@ Shift-Enter breaks the line, as Home's composer does. A secret
 it is shaped or said to the scene, it is not copied or cut, no step
 that undoes it is kept, and a second press takes all of it wherever
 it is.
+
+Marked text belongs to the focused field. The kit lays out the mark in
+place of the selection, or in place of the requested number of preceding
+graphemes when the selection is empty. The program continues to read its
+own bytes. A mark can contain up to 192 UTF-8 bytes. The kit underlines it
+and displays its selection across wrapped rows. A decision replaces the
+range in one undo step. Escape cancels the mark and leaves the field focused.
+Secret fields receive no marks.
+
+If the program calls `std.ui.set` or changes the text and its version while
+a mark is visible, the kit keeps the mark. It lays the same marked text over
+the program’s new selection or caret, applying the preceding-grapheme count
+again there. Undo after a decision restores the program’s replacement text.
 
 A field is described again when layout gives it a new width. If rewrapping
 also changes its height, a third pass fills the measured viewport before

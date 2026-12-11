@@ -116,6 +116,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+NAMED = 0x110000
 A, C, END, ENTER = 30, 46, 107, 28
 # The key of each letter the Fields page is typed.
 LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 24}
@@ -297,9 +298,28 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
-    ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("click", "Fields", "fields"), ("into", "Type here", None),
+    ("input", ("mark 2 2 0 c2b4",), "marked acute"),
+    ("input", ("mark 0 1 0 65",), "marked e"),
+    ("input", ("mark 2 2 0 c3a9",), "marked accent"),
+    ("input", ("decide 2 2 0 c3a9",), "decided accent"), ("chord", (META, 44), "decided undo"),
+    ("input", ("mark 1 1 0 65",), None), ("key", ESCAPE, "marked escape"),
+    ("input", ("decide 0 0 0 f09f91a9e2808df09f9a80",), "decided emoji"),
+    ("input", ("decide 0 0 1 65",), "replaced emoji"), ("chord", (META, 44), "restored emoji"),
+    ("chord", (META, 44), None),
+    # The layout makes physical Control a Caps Lock; the guest still inserts the accent.
+    ("input", (f"key 29 down {NAMED + 58}", "key 16 down 233 c3a9", "key 16 up 233", f"key 29 up {NAMED + 58}"), "fields accent"),
+    # Both Caps Lock and physical A act as left Meta. Releasing just one leaves Cmd-Z.
+    ("input", (f"key 58 down {NAMED + META}", f"key 30 down {NAMED + META}", f"key 58 up {NAMED + META}",
+               "key 21 down 122", "key 21 up 122", f"key 30 up {NAMED + META}"), "fields undo"),
+    ("input", ("key 42 down", "key 54 down", "key 42 up", f"key {META} down", "key 21 down 122", "key 21 up 122",
+               f"key {META} up", "key 54 up"), "fields redo"),
+    ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), None),
+    ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
-    ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
+    ("into", "At most 32 bytes", None),
+    ("input", ("mark 2 2 0 c3a9", "decide 2 2 0 c3a9", "key 30 down", "key 30 up",
+               "key 48 down", "key 48 up", "key 46 down", "key 46 up"), "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
     ("click", "Move back", None), ("point", "Move", "canvas back"),
@@ -313,6 +333,9 @@ PAGES = [
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
 FIELDS = {
     "fields": ([], ["0", "0"]),
+    "fields accent": (["é"], ["2", "0"]),
+    "fields redo": (["é"], ["2", "0"]),
+    "fields undo": ([], ["0", "0"]),
     "fields typed": (["hello"], ["5", "0"]),
     "fields capitals": (["HELLO"], ["5", "0"]),
     "fields copied": (["HELLO", "HELLO"], ["5", "0"]),
@@ -321,7 +344,18 @@ FIELDS = {
     "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
     "large field": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
 }
-GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
+COMPOSED = {
+    "marked acute": (["´"], ["0", "0"]),
+    "marked e": (["e"], ["0", "0"]),
+    "marked accent": (["é"], ["0", "0"]),
+    "decided accent": (["é"], ["2", "0"]),
+    "decided undo": ([], ["0", "0"]),
+    "marked escape": ([], ["0", "0"]),
+    "decided emoji": ([], ["11", "0"]),
+    "replaced emoji": (["e"], ["1", "0"]),
+    "restored emoji": ([], ["11", "0"]),
+}
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi|é|e|´)\"$", re.M)
 HINT = '"Write a note. Enter sends it."'
 
 
@@ -330,8 +364,9 @@ def fields(name, said):
     tree = garden("tree", "-n", name).stdout
     texts, numbers = GIVEN.findall(tree), counts(name)
     row = '"The garden path turns at the gate and runs"' if said == "large field" else HINT
-    if [texts, numbers] != list(FIELDS[said]) or row not in tree:
-        sys.exit(f"ui-gallery: FAILED: at {said} expected {FIELDS[said]} and {row}, got {texts} and {numbers}:\n{tree[-2500:]}")
+    expected = FIELDS.get(said) or COMPOSED[said]
+    if [texts, numbers] != list(expected) or row not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} expected {expected} and {row}, got {texts} and {numbers}:\n{tree[-2500:]}")
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
@@ -673,14 +708,76 @@ def pixel_frames(name, text, out):
     return frames
 
 
-def boot(out, program, pixels=False):
+def selection_frames(name, text, out):
+    """Copy one wrapped paragraph through the compositor, keeping its field focused."""
+    for label in ("Sizes", "Line breaks"):
+        point(name, label, True)
+        text = rest(name, len(FRAME.findall(text)))
+
+    tree = garden("tree", "-n", name).stdout
+    group = re.search(r"^( *)cell/\d+/node/\d+ group at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) [^\n]*\[selectable\]$", tree, re.M)
+    if group is None:
+        sys.exit("ui-gallery: the first paragraph has no selectable group")
+    x, y, width, height = (round(float(v)) for v in group.groups()[1:])
+    first = f"move {x + 1} {y + 5}"
+    last = f"move {x + width - 1} {y + height - 5}"
+    if height < 30:
+        sys.exit("ui-gallery: the narrow paragraph did not wrap")
+    point(name, "Type after selecting", True)
+    garden("input", "-n", name, last)
+    text = rest(name, len(FRAME.findall(text)))
+    garden("input", "-n", name, f"key {A} down", f"key {A} up", f"key {META} down",
+           f"key {A} down", f"key {A} up", f"key {META} up")
+    text = rest(name, len(FRAME.findall(text)))
+    field = re.search(r"box at ([\d.]+),([\d.]+) ([\d.]+)x[\d.]+ [^\n]*\[field-selection\]$", garden("tree", "-n", name).stdout, re.M)
+    if field is None:
+        sys.exit("ui-gallery: Select All did not produce a field selection box")
+    fx, fy, fw = (round(float(v)) for v in field.groups())
+    frames = []
+
+    def capture(label):
+        number, _, _, digest = FRAME.findall(text)[-1]
+        path = BUILD / "frames" / f"{number}.png"
+        if out is not None:
+            shutil.copy(path, out / f"selection-{label}.png")
+        frames.append((label, digest))
+        pixel = png(path)
+        field_highlight = pixel(fx + 1, fy + 1) != pixel(fx + fw + 4, fy + 1)
+        if label != "field" and field_highlight != (label == "before"):
+            sys.exit(f"ui-gallery: unexpected field highlight at {label}")
+        return [pixel(px, py) for py in range(y, y + height) for px in range(x, x + width)]
+
+    before = capture("before")
+    turns = exits(name)
+    garden("input", "-n", name, first, "down left", last, "up left",
+           f"key 29 down {NAMED + META}", f"key {C} down", f"key {C} up", f"key 29 up {NAMED + META}")
+    text = rest(name, len(FRAME.findall(text)))
+    selected = capture("selected")
+    if selected == before or exits(name) != turns:
+        sys.exit("ui-gallery: the selection did not draw or its gallery took a turn")
+    garden("load", "-n", name, "_build/tests/selectionclip.g.bin", "clipboard")
+    settle(name, "selectionclip: copied both rows with their original bytes")
+    garden("input", "-n", name, "key 16 down 233 c3a9", "key 16 up 233")
+    text = rest(name, len(FRAME.findall(text)))
+    if capture("field") != before or '"é"' not in garden("tree", "-n", name).stdout:
+        sys.exit("ui-gallery: typing into the field did not restore the paragraph")
+    return frames
+
+
+def boot(out, program, pixels=False, selection=False):
     name = "uig" + uuid.uuid4().hex[:6]
-    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
-           "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
+    options = ["offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2"]
+    binaries = ["_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin"]
+    if selection:
+        options.extend(["service=0", "buildport=0", "clipboard=3"])
+        binaries.append("_build/apps/clipboard.g.bin")
+    garden("boot", "-n", name, *options, *binaries)
     shown = []
     try:
         garden("load", "-n", name, program, "client")
         text = settle(name, "gallery: on screen")
+        if selection:
+            return selection_frames(name, text, out)
         if pixels:
             return pixel_frames(name, text, out)
         # The pointer is on Move for all three frames, so that they differ by the motion alone.
@@ -733,6 +830,8 @@ def boot(out, program, pixels=False):
                 low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
                 if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
+            elif what == "input":
+                garden("input", "-n", name, *label)
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
             elif what == "type":
@@ -796,7 +895,7 @@ def boot(out, program, pixels=False):
                 glass(name, said)
             if said in LIVED:
                 lives(name, said)
-            if said in FIELDS:
+            if said in FIELDS or said in COMPOSED:
                 fields(name, said)
             if said in DRAWN:
                 chartx = canvas(name, said, None if said == "canvas" else chartx) - DRAWN[said][1]
@@ -831,11 +930,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="copy the first boot's frame at each scale here")
     parser.add_argument("--text-pixels", action="store_true", help="hash six frames of the Device pixels page at rest and half a unit of scroll")
+    parser.add_argument("--text-selection", action="store_true", help="check wrapping, clipboard bytes, field dismissal and selection pixels in two boots")
     parser.add_argument("--whole-layout", help="use a gallery built with synchronous field layout for the second boot")
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
     program = "_build/programs/sys/ui_gallery.g.bin"
+    if args.text_selection:
+        first = boot(args.out, program, selection=True)
+        second = boot(None, program, selection=True)
+        if first != second:
+            sys.exit(f"ui-gallery: selection frames differ between boots: {first} vs {second}")
+        for label, digest in first:
+            print(f"ui-gallery: selection {label}: {digest}")
+        return
     if args.text_pixels:
         first = boot(args.out, program, pixels=True)
         second = boot(None, program, pixels=True)
@@ -870,7 +978,15 @@ def main():
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] in (frame["backdrop faded"], frame["backdrop scrolled"]):
         sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade or the wheel under it drew nothing")
-    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+    if frame["marked accent"] == frame["decided accent"] or frame["decided accent"] != frame["fields accent"]:
+        sys.exit("ui-gallery: the marked accent must lose its underline when decided and match the typed accent")
+    if frame["decided undo"] != frame["fields undo"] or frame["marked escape"] != frame["fields undo"]:
+        sys.exit("ui-gallery: undo or Escape did not restore the focused empty field")
+    if frame["decided emoji"] != frame["restored emoji"]:
+        sys.exit("ui-gallery: undo did not restore the complete emoji after replacement")
+    if frame["fields redo"] != frame["fields accent"]:
+        sys.exit("ui-gallery: FAILED: logical Cmd-Shift-Z after one Shift was released did not restore the accented text")
+    if len({frame[said] for said in FIELDS if said != "fields redo"}) != len(FIELDS) - 1:
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
         sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")

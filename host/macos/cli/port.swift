@@ -952,7 +952,7 @@ func halt(_ c: Connection) throws {
 
 // One event in the words of an input= script (sv/input_script.c): "move X
 // Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
-// them nonzero, "key CODE down|up|repeat"; a struct sys_input of 32 bytes
+// them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 240-byte sys_input
 // with time 0.
 func inputRecord(_ event: String) throws -> [UInt8] {
     let w = event.split(separator: " ").map(String.init)
@@ -961,6 +961,18 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         return v
     }
     var kind: UInt32 = 0, code: UInt32 = 0, value: Int32 = 0, x: Int32 = 0, y: Int32 = 0
+    var logical: UInt32 = 0, start: UInt32 = 0, end: UInt32 = 0, text = [UInt8]()
+    func utf8(_ hex: String, limit: Int) throws -> [UInt8] {
+        let digits = Array(hex.utf8)
+        guard digits.count <= 2 * limit, digits.count.isMultiple(of: 2),
+              digits.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { throw Failure("input text must be at most \(limit) hexadecimal UTF-8 byte pairs") }
+        let bytes = stride(from: 0, to: digits.count, by: 2).map {
+            UInt8(String(decoding: digits[$0..<($0 + 2)], as: UTF8.self), radix: 16)!
+        }
+        guard String(bytes: bytes, encoding: .utf8) != nil else { throw Failure("invalid UTF-8 input text") }
+        return bytes
+    }
     switch w.first ?? "" {
     case "move":
         if w.count != 3 { throw Failure("\(event): move X Y") }
@@ -985,19 +997,48 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         code = dx != 0 ? 1 : 0
         value = dx != 0 ? dx : dy
     case "key":
-        if w.count != 3 { throw Failure("\(event): key CODE down|up|repeat") }
+        if !(3...5).contains(w.count) { throw Failure("\(event): key CODE down|up|repeat [LOGICAL [TEXT_HEX]]") }
         kind = INPUT_KEY
-        code = UInt32(try number(w[1]))
+        guard let physical = UInt32(w[1]), (1...767).contains(physical) else { throw Failure("key code must be 1..767") }
+        code = physical
         switch w[2] {
         case "down": value = 1
         case "up": value = 0
         case "repeat": value = 2
         default: throw Failure("\(event): a key goes down, up or repeat")
         }
-    default: throw Failure("\(event): not move, down, up, wheel or key")
+        if w.count >= 4 {
+            guard let v = UInt32(w[3]), v != 0,
+                  Unicode.Scalar(v) != nil || (0x110000...0x1102ff).contains(v) else {
+                throw Failure("invalid logical key")
+            }
+            logical = v
+        }
+        if w.count == 5 {
+            guard value != 0 else { throw Failure("a key release has no text") }
+            text = try utf8(w[4], limit: 32)
+        }
+    case "mark", "decide":
+        guard (4...5).contains(w.count), let lo = UInt32(w[1]), let hi = UInt32(w[2]),
+              let before = UInt32(w[3]) else { throw Failure("\(event): mark|decide START END BEFORE [UTF8_HEX]") }
+        kind = 5
+        code = w[0] == "mark" ? 0 : 1
+        logical = before
+        text = w.count == 5 ? try utf8(w[4], limit: 192) : []
+        guard lo <= hi && hi <= UInt32(text.count),
+              [lo, hi].allSatisfy({ Int($0) == text.count || text[Int($0)] & 0xc0 != 0x80 })
+        else { throw Failure("composition selection must be on UTF-8 scalar boundaries") }
+        start = lo
+        end = hi
+    case "cancel":
+        guard w.count == 1 else { throw Failure("cancel takes no arguments") }
+        kind = 5
+        code = 2
+    default: throw Failure("\(event): not move, down, up, wheel, key, mark, decide or cancel")
     }
     return le32(kind) + le32(code) + le32(UInt32(bitPattern: value)) + le32(UInt32(bitPattern: x))
         + le32(UInt32(bitPattern: y)) + le32(0) + le64(0)
+        + le32(logical) + le32(UInt32(text.count)) + text + [UInt8](repeating: 0, count: 192 - text.count) + le32(start) + le32(end)
 }
 
 // The records to the gateway, answered with DONE and INPUT_WRITE's result:
@@ -1256,6 +1297,8 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 1 != 0 { f.append("input") }
         if flags & 2 != 0 { f.append("scroll") }
         if flags & 4 != 0 { f.append("dim") }
+        if kind == 1 && flags & 0x80 != 0 { f.append("selectable") }
+        if kind == 2 && flags & 0x80 != 0 { f.append("field-selection") }
         return f
     }
     // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
@@ -1350,9 +1393,13 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
     let description: String
     var glyphs: [String] = []
     if kind == 6 {
-        guard textSize <= 256, saidSize < textSize, (textSize - saidSize) % 12 == 0 else { throw Failure("invalid glyph-run size") }
+        let indexed = u32(p[(n + 112)..<(n + 116)]) & 0x80 != 0
+        let strideSize = indexed ? 13 : 12
+        guard textSize <= 256, textSize > 0, saidSize <= textSize, indexed || saidSize < textSize,
+              (textSize - saidSize) % strideSize == 0 else { throw Failure("invalid glyph-run size") }
+        let count = (textSize - saidSize) / strideSize
         // The placements, then the said_size bytes the run says (cell/scene.h).
-        glyphs = stride(from: 240, to: 240 + textSize - saidSize, by: 12).map { i in
+        glyphs = stride(from: 240, to: 240 + count * 12, by: 12).map { i in
             "\(u32(p[i..<i+4]))@\(i32(p[i+4..<i+8])),\(i32(p[i+8..<i+12]))"
         }
         description = String(decoding: p[(240 + textSize - saidSize)..<(240 + textSize)], as: UTF8.self)

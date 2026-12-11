@@ -26,7 +26,7 @@ void input_open(const struct display_mode* mode);
 /* A descriptor of the main thread's wait is readable: a device's events,
  * turned into records and given to the holder, or the scan's tick, or
  * the script's. 1 when fd was the layer's, else 0. */
-int input_readable(int64_t fd);
+int input_readable(int64_t fd, uint32_t signals);
 /* At the end of a run: how many records slow holders lost, if any. */
 void input_report(void);
 /* c is no longer the Input's holder: what it lost counts for the report.
@@ -42,9 +42,21 @@ void input_pointer_set(int32_t x, int32_t y);
 void input_pointer(int32_t* x, int32_t* y);
 /* A record for the Input's holder, from a device or the script: coalesced
  * and queued by cell_input; printed when there is no holder. */
-void input_record(const struct sys_input* r);
+void input_record(struct sys_input* r);
 /* The same from a cell's thread, INPUT_WRITE (docs/m6.md 4): under the lock. */
-void input_inject(const struct sys_input* r);
+void input_inject(struct sys_input* r);
+/* Validate key metadata before accepting a batch. Resolve layout-less keys
+ * under the input lock, in delivery order, after the whole batch is valid. */
+void input_caret(const struct sys_input_caret* report); /* sv lock held */
+int  input_mark_valid(const struct sys_input* r);
+int  input_key_valid(const struct sys_input* r);
+/* The last logical key at each evdev position, and how many positions still
+ * hold each logical modifier. A release retires only its own position. */
+struct input_keys {
+    uint32_t logical[0x300]; /* KEY_MAX + 1 */
+    uint16_t modifiers[4];   /* Shift, Control, Alt, Meta */
+};
+void input_key_resolve(struct sys_input* r, struct input_keys* held);
 
 /* input=<file> (docs/m5.md 2): the file read from the share and parsed at
  * boot, its records delivered at their times from a timerfd in the main

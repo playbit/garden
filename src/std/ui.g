@@ -100,11 +100,8 @@
 --                                    or waited after a field's Enter or behind a
 --                                    press, at most KEYS (64) a description, the
 --                                    rest waiting for the next, that are the
---                                    program's: std.ui.keycodes[i] (the
---                                    kernel's KEY_* code, std.ui.KEY_UP ...) and
---                                    std.ui.keymods[i] (std.scene.MOD_*) for i below it;
---                                    std.ui.character code, mods -> byte is a key's
---                                    character, 0 for none
+--                                    program's: std.ui.keyevents[i] holds the physical code,
+--                                    logical key, modifiers and UTF-8 text
 --     std.ui.used n int                  the first n of them read: taken out, so that a
 --                                    field that takes the keys now (std.ui.grab) edits
 --                                    those after them
@@ -423,6 +420,11 @@ type El = rec
   wrap bool,
   lineheight int,
   cut bool,
+  markx int,
+  markw int,
+  selectable bool,
+  indexed bool,
+  ending u32,
   caretx int,
   caretcolor u64,
   selx int,
@@ -1227,19 +1229,54 @@ fn title s str, color u64 = { let _ = latin.line s color NOWRAP (latin.semibold 
 fn para s str, color u64 = paraheight s color latin.LINE
 
 -- A paragraph with each line lineheight high, at least a line's own.
-fn paraheight s str, color u64, lineheight int = {
+fn paraheight s str, color u64, lineheight int = pararows s color lineheight false
+
+-- A paragraph the compositor can select without waking the program. Inside a
+-- press the paragraph belongs to the button and its press keeps the pointer.
+fn selectable s str, color u64 = {
+  var pos = 0
+  while pos < s.len {
+    let cp, size = std.text.codepoint s pos
+    if cp == 0xFFFFFFFF then {
+      para s color
+      return
+    }
+    pos = pos + size
+  }
+  var p = current
+  while p > 0 {
+    if els[p].press then {
+      para s color
+      return
+    }
+    p = els[p].parent
+  }
+  pararows s color latin.LINE true
+}
+
+fn pararows s str, color u64, lineheight int, selectable bool = {
   var start = 0
-  var many = false
+  var many = selectable
+  if selectable then {
+    enter { w = FILL }
+    if sunk == 0 then els[current].selectable = true
+  }
   loop {
     let end, next = std.text.linebreak.paragraph s start
-    if start == 0 && end != s.len then {
+    if !many && start == 0 && end != s.len then {
       many = true
       enter { w = FILL }
     }
-    if end == start && many then rect { h = max latin.LINE lineheight } else {
+    if end == start && many && !selectable then rect { h = max latin.LINE lineheight } else {
       let i = latin.line s[start..end] color NOWRAP (latin.medium ())
       if i >= 0 then {
         els[i].wrap = true
+        els[i].indexed = selectable
+        if selectable then {
+          var ending = u32 (next - end) << 24
+          for b in end..next { ending = ending | u32 s[b] << u32 ((b - end) * 8) }
+          els[i].ending = ending
+        }
         els[i].lineheight = max latin.LINE lineheight
         els[i].b.w = FILL
       }
@@ -1492,40 +1529,46 @@ fn set f ref Field, t view byte, s str -> bool = {
 
 const KEYS int = 64
 
-global keycodes arr 64 u32 = arr 64 u32
-global keymods arr 64 u32 = arr 64 u32
-global keygestures arr 64 u32 = arr 64 u32
-global keytimes arr 64 u64 = arr 64 u64
+-- The key press or repeat available to a description.
+type Key = rec
+  code u32,
+  logical u32,
+  modifiers u32,
+  gesture u32,
+  time u64,
+  textsize u32,
+  text arr 32 byte
+
+global keyevents arr KEYS Key = arr KEYS Key
 global keyn int = 0
 
 -- A field stopped at an Enter in this description with keys after it:
 -- they are kept for its next description, which is then due.
 global waiting bool = false
 
--- The kernel's KEY_* codes a field reads, and the arrows up and down,
+-- The logical keys a field reads, and the arrows up and down,
 -- which a program reads.
-const KEY_ESC u32 = 1
+const KEY_ESC u32 = scene.KEY_NAMED + 1
 
-const KEY_BACKSPACE u32 = 14
-const KEY_ENTER u32 = 28
-const KEY_HOME u32 = 102
-const KEY_UP u32 = 103
-const KEY_LEFT u32 = 105
-const KEY_RIGHT u32 = 106
-const KEY_END u32 = 107
-const KEY_DOWN u32 = 108
-const KEY_DELETE u32 = 111
+const KEY_BACKSPACE u32 = scene.KEY_NAMED + 14
+const KEY_ENTER u32 = scene.KEY_NAMED + 28
+const KEY_HOME u32 = scene.KEY_NAMED + 102
+const KEY_UP u32 = scene.KEY_NAMED + 103
+const KEY_LEFT u32 = scene.KEY_NAMED + 105
+const KEY_RIGHT u32 = scene.KEY_NAMED + 106
+const KEY_END u32 = scene.KEY_NAMED + 107
+const KEY_DOWN u32 = scene.KEY_NAMED + 108
+const KEY_DELETE u32 = scene.KEY_NAMED + 111
 
 -- The number of keys that came since the last description, or waited
 -- after a field's Enter or behind a press, at most KEYS a description and
--- the rest waiting for the next, and are the program's, keycodes[0..n] and
--- keymods[0..n]: all of them while no field has the keys and none is
+-- the rest waiting for the next, and are the program's, keyevents[0..n]: all of them while no field has the keys and none is
 -- about to take them (grab), else none. A field has the keys while it
 -- is described: when the one that had them was described no more, the
 -- description lets them go and is run again (describe), and the
 -- program reads the keys then. A field with the keys takes all there
 -- are and passes none on: a program reads a chord of its own, one no
--- field has, from keycodes before its fields' calls, and takes it and
+-- field has, from keyevents before its fields' calls, and takes it and
 -- the keys before it out (used).
 fn keys -> int = if focus == 0 && !grabbing && !tolast then keyn else 0
 
@@ -1534,12 +1577,8 @@ fn keys -> int = if focus == 0 && !grabbing && !tolast then keyn else 0
 -- a description again does not read them twice.
 fn used n int = {
   let k = min n keyn
-  for q in k..keyn {
-    keycodes[q - k] = keycodes[q]
-    keymods[q - k] = keymods[q]
-    keygestures[q - k] = keygestures[q]
-    keytimes[q - k] = keytimes[q]
-  }
+  for q in k..keyn { keyevents[q - k] = keyevents[q] }
+  for q in keyn - k..keyn { keyevents[q] = Key { } }
   keyn = keyn - k
 }
 
@@ -1549,21 +1588,6 @@ fn letgo = {
   focus = 0
   grabbing = false
   waiting = false
-}
-
--- The character of a key on a US keyboard, shifted when SHIFT is held: the
--- letters, the digits, the main block's punctuation and the space; 0 for
--- any other key, and for any key with another modifier held, so that a
--- shortcut is never typed. By code from KEY_1, 2, to KEY_SLASH, 53.
-const PLAIN str = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./"
-
-const SHIFTED str = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?"
-
-fn character code u32, mods u32 -> byte = {
-  if mods & (0xFFFFFFFF ^ scene.MOD_SHIFT) != 0 then return 0
-  if code == 57 then return 32
-  if code < 2 || code > 53 then return 0
-  if mods & scene.MOD_SHIFT != 0 then SHIFTED[int code - 2] else PLAIN[int code - 2]
 }
 
 -- ---- Layout ----
@@ -2281,7 +2305,7 @@ fn emit i int = {
   }
   let radii = corners i
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
-  let grouped = els[i].b.clip || els[i].b.scroll
+  let grouped = els[i].b.clip || els[i].b.scroll || els[i].selectable
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
@@ -2418,6 +2442,7 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
   var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = corners i }
+  if els[i].selectable then n.flags = scene.NODE_SELECTABLE
   if els[i].b.scroll then {
     n.flags = n.flags | scene.NODE_SCROLL
     let content = extent i
@@ -2766,9 +2791,21 @@ fn frame w ref Window, body (fn) = {
   present w
 }
 
+global toldcaret opt scene.Caret = None
+
 fn present w ref Window = {
   try send w.out (encode scene.Up { kind = scene.MsgPresent })
   inflight = true
+  let caret = composition.caret ()
+  var was = false
+  if let old = toldcaret then {
+    was = true
+    if old.node == caret.node && old.generation == caret.generation && old.field == caret.field && old.x == caret.x && old.y == caret.y && old.w == caret.w && old.h == caret.h then return
+  }
+  if caret.node != 0 || was then {
+    try send w.out (encode scene.Up { kind = scene.MsgCaret, caret = caret })
+    toldcaret = Some caret
+  }
 }
 
 -- A new field gets its width, then the height of its wrapped rows.
@@ -2809,7 +2846,7 @@ fn describe body (fn) = {
       if edit.roomed wrapids[q] (els[i].w - 2 * padw i) (max 0 (els[i].h - 2 * padh i)) then rewrap = true
     }
     if !rewrap then break
-    if pass == 2 then changed = true else if !waiting then keyn = 0
+    if pass == 2 then changed = true else if !waiting then used keyn
   }
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"
@@ -2819,7 +2856,7 @@ fn describe body (fn) = {
   saidcut = latin.textcut
   if cutrows > 0 && !saidlong then print "ui: a list of more than 16777216 units: its last " cutrows " rows are not shown\n"
   saidlong = cutrows > 0
-  if !waiting then keyn = 0
+  if !waiting then used keyn
   buildticks = t1 - t0
   layoutticks = cpuTicks () - t1
 }
@@ -2959,6 +2996,7 @@ fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 -- of the inputs that wait (readinputs).
 fn begin = {
   edit.morelayout = false
+  composition.begin ()
   latin.begin ()
   describing = describing + 1
   drawat = -1
@@ -3004,7 +3042,12 @@ fn begin = {
 fn readinputs = {
   if nended > 0 then return
   var take = 0
-  if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
+  composition.pending = None
+  if keyn == 0 && !keysread && inputn > 0 && inputs[0].kind == ComposeInput then {
+    composition.pending = inputs[0].composition
+    keysread = true
+    take = 1
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
     while take < inputn && inputs[take].kind == EndedInput && nended < endedkeys.len {
       endedkeys[nended] = inputs[take].owner
       nended = nended + 1
@@ -3029,16 +3072,14 @@ fn readinputs = {
     }
   } else {
     while take < inputn && inputs[take].kind == KeyInput && keyn < KEYS {
-      keycodes[keyn] = inputs[take].code
-      keymods[keyn] = inputs[take].mods
-      keygestures[keyn] = inputs[take].gesture
-      keytimes[keyn] = inputs[take].time
+      keyevents[keyn] = inputs[take].key
       keyn = keyn + 1
       take = take + 1
     }
     if keyn > 0 then keysread = true
   }
   for q in take..inputn { inputs[q - take] = inputs[q] }
+  for q in inputn - take..inputn { inputs[q] = Input { } }
   inputn = inputn - take
   if inputn == 0 then saidinputs = false
 }
@@ -3128,7 +3169,7 @@ global keysread bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
-type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4 | ComposeInput#5
 
 -- What no description has read yet: a key, and its time by the key's
 -- clock; the left button down on a press, owner its key, x and y where
@@ -3139,13 +3180,11 @@ type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInpu
 type Input = rec
   kind InputKind,
   owner u64,
-  code u32,
-  mods u32,
-  gesture u32,
+  key Key,
+  composition opt scene.Composition,
   x i32,
   y i32,
-  clicks int,
-  time u64
+  clicks int
 
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128 of the buttons and the keys: two input writes of
@@ -3210,9 +3249,11 @@ fn handle m scene.Msg = {
         }
       }
       scene.MsgPointer => pointer (try decode scene.Pointer m)
+      scene.MsgComposition => enqueue { kind = ComposeInput, composition = Some (try decode scene.Composition m) } 1
       scene.MsgKey => {
         let k = try decode scene.Key m
-        if k.value != scene.KeyUp then enqueue { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
+        if k.textsize > u32 k.text.len then panic "ui: key text exceeds the record\n"
+        if k.value != scene.KeyUp then enqueue { key = Key { k.code, k.logical, k.modifiers, k.gesture, k.time, k.textsize, k.text } } 1
       }
       scene.MsgScrolled => {
         let s = try decode scene.Scrolled m
@@ -3293,7 +3334,7 @@ fn pointer p scene.Pointer = {
     lastx = p.x
     lasty = p.y
     let before = inputn
-    enqueue { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks, time = p.time } 2
+    enqueue { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h

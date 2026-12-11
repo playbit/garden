@@ -195,8 +195,8 @@ fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.In
     while more {
       select {
         recv input e => if e.kind == sys.Key && e.value != 0 then {
-          if e.code == 1 then return
-          if step e.code e.value then {
+          if e.logical == std.scene.KEY_NAMED + 1 then return
+          if step e.logical e.value then {
             print "worldtext: through the door\n"
             return
           }
@@ -233,17 +233,17 @@ fn sine h int -> f32 = {
 }
 
 fn step code u32, value i32 -> bool = {
-  if code == 19 then {
+  if code == 114 then {
     eye = Camera { x = 0.9, z = 4, aspect = eye.aspect }
     heading = 0
     open = false
   }
-  if code == 57 && value == 1 then open = !open
-  if code == 16 then heading = (heading + 15) % 16
-  if code == 18 then heading = (heading + 1) % 16
+  if code == 32 && value == 1 then open = !open
+  if code == 113 then heading = (heading + 15) % 16
+  if code == 101 then heading = (heading + 1) % 16
   eye.yaw = f32 heading * 0.39269908
-  let side = if code == 30 then f32 (-0.25) else if code == 32 then 0.25 else 0
-  let forward = if code == 17 then f32 0.25 else if code == 31 then -0.25 else 0
+  let side = if code == 97 then f32 (-0.25) else if code == 100 then 0.25 else 0
+  let forward = if code == 119 then f32 0.25 else if code == 115 then -0.25 else 0
   let s = sine heading
   let c = sine (heading + 4)
   let x = clamp (eye.x + side * c + forward * s) (-3.8) 3.8

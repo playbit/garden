@@ -1529,6 +1529,32 @@ static int64_t op_display_present(struct cell* c, const struct sys_slot* s) {
     return (int64_t)display_present((uint32_t)s->b);
 }
 
+/* The sole Input reader can describe the focus, without injecting input.
+ * Check IEEE 754 bits in integer registers. Both signs of zero are valid. */
+static int64_t op_input_caret(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0)
+        return SYS_E_INVALID;
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INPUT);
+    if (k == NULL)
+        return SYS_E_INVALID;
+    if ((k->rights & SYS_RIGHT_READ) == 0 || c != sv_input_holder)
+        return SYS_E_RIGHTS;
+    struct sys_input_caret report;
+    if (!cell_in_ram(c, s->b, sizeof report))
+        return SYS_E_BOUNDS;
+    memcpy(&report, cell_ram_at(c, s->b), sizeof report);
+    if (report.field > 3 || (report.field != 0 && report.generation == 0))
+        return SYS_E_INVALID;
+    uint32_t coordinates[4];
+    memcpy(coordinates, &report.x, sizeof coordinates);
+    for (uint32_t i = 0; i < 4; i++) {
+        if (coordinates[i] > 0x3f800000u && coordinates[i] != 0x80000000u)
+            return SYS_E_INVALID;
+    }
+    input_caret(&report);
+    return 0;
+}
+
 /* INPUT_WRITE (docs/m6.md 4): c records at b, each checked whole before
  * any is taken, so that a bad one refuses them all; then each in order,
  * stamped with the clock, a move setting the pointer and the rest taking
@@ -1547,12 +1573,14 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->b, s->c * sizeof(struct sys_input))) {
         return SYS_E_BOUNDS;
     }
-    struct sys_input           records[SYS_INPUT_WRITE_MAX];
+    static struct sys_input    records[SYS_INPUT_WRITE_MAX]; /* the sv lock serializes writes */
     const struct display_mode* mode = display_mode();
     memcpy(records, cell_ram_at(c, s->b), s->c * sizeof records[0]); /* a copy: untrusted */
     for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
         const struct sys_input* r = &records[i];
-        if (r->paste_ticket != 0 || r->time_ns != 0) {
+        if (r->paste_ticket != 0 || r->time_ns != 0
+            || (r->kind == SYS_INPUT_COMPOSITION ? !input_mark_valid(r) : !input_key_valid(r)))
+        {
             return SYS_E_INVALID;
         }
         switch (r->kind) {
@@ -1575,6 +1603,7 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
                     return SYS_E_INVALID;
                 }
                 break;
+            case SYS_INPUT_COMPOSITION: break;
             case SYS_INPUT_KEY:
                 if (r->code == 0 || r->code > 0x2ff || r->value < 0 || r->value > 2) {
                     return SYS_E_INVALID;
@@ -2476,6 +2505,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);
         case SYS_OP_INSTANCE_HALT:    return op_instance_halt(c, s);
+        case SYS_OP_INPUT_CARET:      return op_input_caret(c, s);
         case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
         case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
         case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);

@@ -469,6 +469,67 @@ const DOT int = 5
 const DOTS int = 8
 const STUB int = 4
 
+-- Packet offsets and each source-only packet begin at a scalar boundary.
+fn prefix s str, bytes int -> int = {
+  var n = min bytes s.len
+  while n > 0 && n < s.len && s[n] & 192 == 128 { n = n - 1 }
+  n
+}
+
+-- An empty paragraph’s source packet names itself as the first of its row.
+const EMPTY_ROW u32 = 0xFFFFFFFF
+
+-- Source left after a full glyph packet, or bytes omitted at a break.
+fn sources i int, parent u32, x i32, y i32, start int, source str, row u32 = {
+  var pos = 0
+  while pos < source.len {
+    let size = prefix source[pos..source.len] scene.store.TEXT_MAX
+    let key = mix (mix els[i].key 8) (u64 (start + pos))
+    let id = claim key els[i].key
+    if id == 0 || nout == NODES then return
+    let off = placed
+    for b in 0..size { placements[placed + b] = source[pos + b] }
+    placed = placed + size
+    let n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = (if row == EMPTY_ROW then id else row), x = f32 x, y = f32 y, h = f32 els[i].lineheight, em = EM, weight = u32 std.text.variation.ONE, resource = std.text.fontname, flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    let _ = queue id n off size
+    pos = pos + size
+  }
+}
+
+-- One-byte cluster offsets follow the fixed placements. Keep source bytes
+-- in drawing order even across changes of font, skipped spaces and long clusters.
+fn indexedrow i int, parent u32, x i32, y i32, r ref std.text.Run, first int, end int, next int = {
+  var row = u32 0
+  var j = first
+  if first == 0 then sources i parent x y 0 r.source[0..clusterat r first] 0
+  while j < end {
+    let base = clusterat r j
+    let emoji = r.glyphs[j].emoji
+    var k = j + 1
+    while k < end && r.glyphs[k].emoji == emoji && (k - j + 1) * (scene.PLACEMENT + 1) + clusterat r k - base <= scene.store.TEXT_MAX {
+      k = k + 1
+    }
+    let after = clusterat r k
+    let size = prefix r.source[base..after] (scene.store.TEXT_MAX - (k - j) * (scene.PLACEMENT + 1))
+    let id = claim (mix els[i].key (u64 (16 + j))) els[i].key
+    if id == 0 || nout == NODES then return
+    if row == 0 then row = id
+    let off = placed
+    let l, t, w, h = bounded r r.glyphs[first].pen j k els[i].lineheight
+    for g in j..k { placements[placed + g - j] = byte (clusterat r g - base) }
+    placed = placed + k - j
+    for b in 0..size { placements[placed + b] = r.source[base + b] }
+    placed = placed + size
+    var n = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if emoji then std.text.noto.name () else std.text.fontname), flags = scene.NODE_SELECTABLE, saidsize = u32 size }
+    if els[i].lit && !emoji then n = shimmered n
+    if queue id n off (placed - off) then want i
+    sources i parent x y (base + size) r.source[base + size..after] row
+    j = k
+  }
+  let hidden = clusterat r end
+  sources i parent x y hidden r.source[hidden..clusterat r next] 0
+}
+
 fn emit i int, parent u32, x0 i32, y i32 = {
   if els[i].cut then {
     emitcut i parent x0 y
@@ -479,7 +540,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
   let high = els[i].lineheight
   let x = x0 - i32 els[i].shift
   if els[i].selw > 0 then {
-    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
+    let n = scene.Node { kind = scene.Box, flags = scene.NODE_SELECTABLE, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
   let slot = els[i].off
@@ -494,17 +555,26 @@ fn emit i int, parent u32, x0 i32, y i32 = {
       end = bounds.end
       next = bounds.next
     }
-    var j = s
-    var told = s
-    var rowfirst = u32 0
-    while j < end {
-      let last, upto = packetend r j end told
-      rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
-      j = last
-      told = upto
+    if els[i].indexed then indexedrow i parent x (y + i32 (high * row)) r s end next else {
+      var j = s
+      var told = s
+      var rowfirst = u32 0
+      while j < end {
+        let last, upto = packetend r j end told
+        rowfirst = packet i parent x (y + i32 (high * row)) r r.glyphs[s].pen j last 16 told upto rowfirst
+        j = last
+        told = upto
+      }
     }
     row = row + 1
     s = next
+  }
+  if els[i].indexed && r.glyphs.len == 0 then sources i parent x y 0 r.source 0
+  if els[i].indexed && els[i].ending != 0 then {
+    let n = int (els[i].ending >> 24)
+    var ending = arr 3 byte
+    for b in 0..n { ending[b] = byte (els[i].ending >> u32 (b * 8) & 255) }
+    sources i parent x (y + i32 (high * max 0 (row - 1))) r.source.len ending[0..n] (if r.glyphs.len == 0 then EMPTY_ROW else 0)
   }
   if els[i].dots > 0 then {
     let p = els[i].parent
@@ -514,6 +584,10 @@ fn emit i int, parent u32, x0 i32, y i32 = {
       let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 (d * DOTS + (DOTS - DOT) / 2)), y = f32 (y + i32 ((high - DOT) / 2)), w = f32 DOT, h = f32 DOT, radii = scene.round 2.5, color = els[i].color }
       let _ = queue (claim (mix me (u64 (32 + d))) me) n 0 0
     }
+  }
+  if els[i].markw > 0 then {
+    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].markx), y = f32 (y + i32 high - 1), w = f32 els[i].markw, h = 1, color = els[i].color }
+    let _ = queue (claim (mix me 4) me) n 0 0
   }
   if els[i].caretx > 0 then {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 (els[i].caretx - 1)), y = f32 y, w = 1, h = f32 high, color = els[i].caretcolor }
@@ -551,6 +625,17 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
   }
   els[i].shift = (edit.ed.scrollx + 32) / 64
   if !shown then return
+  if composition.owner != 0 && edit.ed.key == composition.preview.id then {
+    let first, last, after = edit.rowrange t r composition.lo (composition.lo + composition.marked)
+    if first < last || after then {
+      els[i].markx = xof t i a first
+      els[i].markw = max 1 (xof t i a last - els[i].markx + (if after then STUB else 0))
+    }
+  }
+  if edit.headrow () == r then {
+    composition.rowel = i
+    composition.x = xof t i a edit.ed.head - els[i].shift
+  }
   let lo, hi, past = edit.rowsel t r
   if hi > lo || past then {
     let x0 = xof t i a lo
@@ -629,6 +714,9 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   }
   let me = current
   let owner = els[me].key
+  if composition.owner == f.id then {
+    if f.flags & FIELD_SECRET != 0 then composition.cancel () else if composition.sourceversion != f.version then composition.apply f t composition.lastmark
+  }
   els[me].drags = true
   edit.ed.padx = padw me
   edit.ed.pady = padh me
@@ -650,6 +738,24 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     focus = owner
     grabbing = false
   }
+  if pressin.owner == owner && composition.owner == f.id then {
+    composition.bind f coord oldoff
+    edit.press composition.bytes (int pressin.x * 64) (int pressin.y) pressin.clicks
+    f.anchor = composition.source edit.ed.anchor
+    f.caret = composition.source edit.ed.head
+    f.upstream = edit.ed.upstream
+    edit.drag0 = composition.source edit.drag0
+    edit.drag1 = composition.source edit.drag1
+    edit.dragof = f.id
+    edit.dragversion = f.version
+    edit.unbind (ref composition.preview)
+    composition.cancel ()
+    edit.bindat f t coord oldoff
+    edit.ed.padx = padw me
+    edit.ed.pady = padh me
+    if multi then edit.ed.scrolly = edit.viewport t oldoff viewheight
+    pressin.owner = 0
+  }
   if pressin.owner == owner then {
     edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks
     pressin.owner = 0
@@ -662,12 +768,25 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   var submitted = false
   if focus == owner then {
     fieldkeyed = true
+    if let m = composition.pending then {
+      composition.apply f t m
+      composition.pending = None
+    }
     var q = 0
     var read = true
     while q < keyn {
-      let code = keycodes[q]
-      let mods = keymods[q]
+      let event = keyevents[q]
+      let code = event.logical
+      let mods = event.modifiers
       q = q + 1
+      if composition.owner == f.id then {
+        if code == KEY_ESC && mods == 0 then {
+          composition.cancel ()
+          continue
+        }
+        if event.textsize == 0 && code >= scene.KEY_NAMED && code != edit.KEY_TAB then continue
+        composition.cancel ()
+      }
       if code == KEY_ESC && mods == 0 then {
         used q
         letgo ()
@@ -683,7 +802,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         read = false
         break
       }
-      let what = edit.key t code mods keytimes[q - 1]
+      let what = edit.key t code mods event.text[0..int event.textsize] event.time
       if what == edit.SUBMIT then {
         used q
         waiting = keyn > 0
@@ -692,18 +811,46 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         break
       }
       if what == edit.COPY || what == edit.CUT then {
-        let took = clip what keygestures[q - 1] t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
-        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head keytimes[q - 1] }
+        let took = clip what event.gesture t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
+        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head event.time }
       } else if what == edit.PASTE then {
-        let _ = clip what keygestures[q - 1] ""
+        let _ = clip what event.gesture ""
       }
     }
-    if read then keyn = 0
+    if read then used keyn
   } else {
     edit.ed.anchor = edit.ed.head
     if edit.typingin f.id then edit.settle ()
   }
   let shown = focus == owner
+  if !shown && composition.owner == f.id then composition.cancel ()
+  let marked = shown && composition.owner == f.id
+  if marked then {
+    composition.bind f coord oldoff
+    if multi then edit.ed.scrolly = edit.viewport composition.bytes oldoff viewheight
+    edit.reveal composition.bytes
+    fieldrows composition.bytes me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind (ref composition.preview)
+  } else {
+    fieldrows t me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind f
+  }
+  fieldbefore = owner
+  leave ()
+  submitted
+}
+
+-- Describe the bound field. During composition t indexes the marked display.
+fn fieldrows t view byte, me int, owner u64, f ref Field, coord int, bb Box, color u64, hint str, hintcolor u64, multi bool, shown bool, oldoff int, viewheight int = {
+  if shown then {
+    composition.fieldowner = owner
+    composition.fieldel = me
+    composition.rowel = -1
+    composition.fieldid = f.id
+    composition.fieldkind = if f.flags & FIELD_SECRET != 0 then scene.SecretInput else if multi then scene.MultiInput else scene.TextInput
+    composition.x = edit.ed.padx
+    composition.y = edit.ed.pady + edit.headrow () * LINE - edit.ed.scrolly
+  }
   if !multi && (shown || edit.ed.scrollx > 0) then edit.reveal t
   if shown && bb.keyed != 0 then els[me].b.color = bb.keyed
   let measurebox = (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len
@@ -712,7 +859,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     wrapids[nwraps] = f.id
     nwraps = nwraps + 1
   }
-  if multi && boxstyle.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
+  if multi && bb.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
   if multi then {
     if edit.ed.moved then {
       edit.headready t
@@ -731,8 +878,4 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       }
     }
   } else rowline t 0 color hint hintcolor coord shown
-  edit.unbind f
-  fieldbefore = owner
-  leave ()
-  submitted
 }

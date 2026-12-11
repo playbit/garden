@@ -224,11 +224,11 @@ fn live g ref std.wgpu.Gpu, r Renderer, s std.wgpu.Surface, input rchan sys.Inpu
         exit 1
       }
       recv input e => if e.kind == sys.Key && e.value == 1 then {
-        if e.code == 57 then {
+        if e.logical == 32 then {
           grid = if grid == 1 then 4 else 1
           if grid == 1 then print "textwave: single specimen\n" else print "textwave: 16 specimens\n"
         }
-        if e.code == 1 then {
+        if e.logical == std.scene.KEY_NAMED + 1 then {
           print "textwave: presented " drawn " frames\n"
           return
         }

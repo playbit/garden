@@ -41,14 +41,11 @@ struct input_event { /* 24 bytes */
     int32_t  value;
 };
 
-#define EV_SYN     0x00
-#define EV_MSC     4 /* linux/input-event-codes.h */
-#define MSC_SERIAL 0
-#define KEY_V      47
-#define EV_KEY     0x01
-#define EV_REL     0x02
-#define EV_ABS     0x03
-#define EV_MAX     0x1f
+#define EV_SYN 0x00
+#define EV_KEY 0x01
+#define EV_REL 0x02
+#define EV_ABS 0x03
+#define EV_MAX 0x1f
 
 #define SYN_REPORT 0
 

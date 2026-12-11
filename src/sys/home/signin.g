@@ -390,7 +390,7 @@ fn view = {
   var q = 0
   while q < ui.keyn {
     q = q + 1
-    if ui.keycodes[q - 1] == ui.KEY_ESC then {
+    if ui.keyevents[q - 1].logical == ui.KEY_ESC then {
       ui.used q
       q = 0
       cancel ()
@@ -429,7 +429,7 @@ fn view = {
   }
   let n = ui.keys ()
   var entered = false
-  for i in 0..n { if ui.keycodes[i] == ui.KEY_ENTER then entered = true }
+  for i in 0..n { if ui.keyevents[i].logical == ui.KEY_ENTER then entered = true }
   ui.used n
   if entered && !needsupdate then submit ()
 }

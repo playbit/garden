@@ -138,6 +138,7 @@ static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t blob_read_port;
 static int64_t fs_number(const char** cursor);
 static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
+static bool compositor_clipboard; /* offered to the current display owner, once */
 static uint8_t clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t home_account;                        /* Private Channel to the AP client. */
 static int64_t quic = NONE, quic_client = NONE;
@@ -1553,11 +1554,13 @@ static int64_t display_inbox(void) {
 }
 
 static void grant_display(void) {
+    compositor_clipboard = display_owner != home_cell && clipboard_admin != 0;
     display_cap(
         display,
         SYS_BOOT_DISPLAY,
         (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
-            | (display_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0),
+            | (display_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0)
+            | (compositor_clipboard ? SYS_BOOT_DISPLAY_CLIPBOARD : 0),
         SYS_CAP_LEND);
     display_away = 1;
     int64_t input = cell_cap_clone(input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
@@ -6171,6 +6174,17 @@ static void lifecycle(const struct sys_event* e) {
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
         tree_away = 0;
     } else if (e->kind == SYS_EVENT_MESSAGE) {
+        /* Only the current standalone display owner can claim this incarnation's
+         * session. Readers that only consume DISPLAY and INPUT keep the usual boot. */
+        const uint32_t clipboard_request = SYS_BOOT_CLIENT_CLIPBOARD;
+        if (compositor_clipboard && e->endpoint == (uint64_t)to_display && e->ncaps == 1
+            && e->size == sizeof clipboard_request
+            && !memcmp(e->payload, &clipboard_request, sizeof clipboard_request)) {
+            compositor_clipboard = false;
+            int64_t reply = (int64_t)e->caps[0];
+            if (!clipboard_admin || offer_clipboard(reply, 0) < 0)
+                (void)tell(reply, SYS_BOOT_CLIENT, clipboard, clipboard_request, NULL, 0, 0);
+        }
         /* Only the current compositor's exact, empty boot record acknowledges a frame.
          * It is an ordinary cell: even a malformed reply may carry live handles. */
         static const struct sys_boot_message ready = { 0 };

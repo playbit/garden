@@ -171,8 +171,8 @@ fn keys = {
   enter ()
   let n = ui.keys ()
   for q in 0..n {
-    let code = ui.keycodes[q]
-    if ui.character code ui.keymods[q] != 0 then {
+    let code = ui.keyevents[q].logical
+    if ui.keyevents[q].textsize != 0 then {
       if panelfits && !data.concluded current then {
         ui.used q
         if !panelopen then ui.again ()

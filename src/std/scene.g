@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -46,7 +46,8 @@ type Up = rec
   handle u64,
   replytag byte,
   replypad arr 7 byte,
-  reply u64
+  reply u64,
+  caret Caret
 
 type Info = rec
   kind MessageKind,
@@ -83,6 +84,9 @@ type Pointer = rec
 
 type KeyAction = enum#u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
 
+-- A named logical key is KEY_NAMED plus its Linux input code; printable keys use a Unicode scalar.
+const KEY_NAMED u32 = 0x110000
+
 -- The modifiers held, a bit each, as the compositor counts them from the
 -- keys.
 const MOD_SHIFT u32 = 1
@@ -102,7 +106,40 @@ type Key = rec
   value KeyAction,
   modifiers u32,
   gesture u32,
-  time u64
+  time u64,
+  logical u32,
+  textsize u32,
+  text arr 32 byte
+
+const MARK_TEXT_MAX int = 192
+
+type MarkAction = enum#u32 Mark#0 | Decide#1 | CancelMark#2
+
+-- Byte offsets select the marked text. before counts graphemes back from
+-- a collapsed caret. A new generation belongs to a different field session.
+type Composition = rec
+  kind MessageKind,
+  node u32,
+  generation u32,
+  action MarkAction,
+  start u32,
+  end u32,
+  before u32,
+  textsize u32,
+  text arr MARK_TEXT_MAX byte
+
+type InputKind = enum#u32 NoInput#0 | TextInput#1 | MultiInput#2 | SecretInput#3
+
+-- The caret in the input node's local coordinates; the compositor puts
+-- it on the display before the window places native candidates.
+type Caret = rec
+  node u32,
+  generation u32,
+  field InputKind,
+  x f32,
+  y f32,
+  w f32,
+  h f32
 
 -- The wheel moved a scroll group of the client's: where the compositor
 -- put it, clamped to the content, struct scene_msg_scrolled.
@@ -167,12 +204,14 @@ const SURFACE_EDGE f32 = 4
 -- and weight the normalized Inter weight plus 16384, or zero for a color
 -- font. x/y place the baseline in signed 26.6 units from the node's top
 -- left. The node's rectangle encloses logical advance and ink. After
--- the placements the payload may say what the glyphs show: the node's
--- saidsize bytes of UTF-8, which the scene does not draw and the
--- inspector's tree gives (cell/scene.h, said_size).
+-- the placements an indexed run has one cluster offset per glyph. The
+-- payload's last saidsize bytes give the run’s source (cell/scene.h).
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
+
+-- Indexed glyph runs append one cluster byte per placement before their source.
+fn glyphcount n Node -> int = int (n.textsize - n.saidsize) / (if n.flags & NODE_SELECTABLE != 0 then PLACEMENT + 1 else PLACEMENT)
 
 -- What fills a box: its color, or the part of an image resource that
 -- source names, x, y, w, h in the image's pixels, or what the effect
@@ -211,6 +250,7 @@ const NODE_EXIT u32 = 8
 const NODE_QUIET u32 = 16
 const NODE_STATES u32 = 32
 const NODE_OPACITY u32 = 64
+const NODE_SELECTABLE u32 = 128
 
 -- How a node looks in a state (cell/scene.h, "States"): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a

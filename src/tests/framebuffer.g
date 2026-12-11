@@ -120,6 +120,7 @@ fn say r sys.InputRecord = {
     sys.Move => print "move"
     sys.Button => { if r.value != 0 then print "button down " else print "button up " }
     sys.Wheel => { if r.code == 0 then print "wheel " else print "wheel sideways " }
+    sys.Composition => print "composition"
     sys.Key => {
       if r.value == 1 then print "key down " else if r.value == 0 then print "key up " else print "key repeat "
     }

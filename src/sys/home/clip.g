@@ -69,6 +69,12 @@ fn publish text str -> bool = {
   true
 }
 
+-- The compositor hands the clipboard owner the shown text it selected. All
+-- publish transactions on this channel run in the same coroutine.
+fn selection port ref std.clipboard.Link, s arr byte = {
+  if available then { let _ = std.clipboard.publishtext port (next ()) s }
+}
+
 fn next -> u32 = {
   sequence = sequence + 1
   if sequence == 0 then sequence = 1

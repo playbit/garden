@@ -1,6 +1,6 @@
 /* tests/typer: a client that types (docs/m5.md 6). One field, a box that
  * asks for input with a text node in it; a click gives it the focus, and
- * keys become characters through the runtime's keymap, backspace takes
+ * keys supply their UTF-8 text, backspace takes
  * one back, and the line is put again on every change. Every key message
  * is printed. It presents once per frame for four seconds of the
  * display's period, 240 frames at 60 Hz, 480 at 120, then exits saying
@@ -80,16 +80,20 @@ static void key(const struct scene_msg_key* k) {
     if (k->value == 0) {
         return;
     }
-    if (k->code == 14) { /* KEY_BACKSPACE */
+    if (k->logical == SYS_KEY_NAMED + 14) { /* KEY_BACKSPACE */
         if (length != 0) {
-            length--;
+            do {
+                length--;
+            } while (length != 0 && ((unsigned char)field[length] & 0xc0) == 0x80);
         }
     } else {
-        char c = cell_key_char(k->code, k->modifiers);
-        if (c == 0 || length == sizeof field) {
+        if (k->text_size == 0 || k->text_size > sizeof k->text
+            || k->text_size > sizeof field - length)
+        {
             return;
         }
-        field[length++] = c;
+        memcpy(field + length, k->text, k->text_size);
+        length += k->text_size;
     }
     text(3, 2, 8, 12, 0x3C00236523652365ULL, field, length);
 }

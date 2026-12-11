@@ -71,15 +71,31 @@ or for USB.
   `time=host` (docs/time.md), and `sv` looks for the port with that word
   and not without it (sv/main.c, `devices_open`): a run without a
   window has a script's input or none (docs/m5.md 2).
-- **The records** are evdev's shape without its time, 8 bytes each,
+- **The records** start with an 8-byte little-endian evdev header,
   `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
   `ABS_X` and `ABS_Y` in 0 to 32767, `EV_KEY` for `BTN_LEFT`, `_RIGHT`,
   `_MIDDLE` and the `KEY_*` codes, `EV_REL` `REL_WHEEL` and `REL_HWHEEL`
-  in pixels of the screen, each report ended by `EV_SYN`. `sv/input.c` reads the port
+  in pixels of the screen. A resolved key uses type `0x8001`, the physical
+  code and its up, down or repeat value. Its tail is three little-endian
+  32-bit words (paste ticket, logical key and UTF-8 byte count) and 32
+  bytes of text storage. Each report ends with `EV_SYN`. `sv/input.c` reads the port
   as it reads an event device, through the same conversion to
   `struct sys_input`, with the pointer's axes scaled from that range as
   a USB pointer's are; the port is found by its node at boot, so the
   look for devices ends at once.
+- **The input method.** The window implements `NSTextInputClient`. It
+  keeps only text the Mac supplied. A native mark, decision or cancellation
+  uses port type `0x8002`, with the action in the code and a host generation
+  in the value. Four little-endian 32-bit words give the selection’s start
+  and end in UTF-8 bytes, the number of preceding graphemes to replace and
+  the text length. The record has 192 bytes of text storage. In the reverse
+  direction, a 24-byte caret report carries the generation, field kind and
+  four display fractions measured from the top left. The view converts the
+  rectangle to screen coordinates for the candidate window. A change of
+  target discards the native mark. A secret field accepts no composition.
+  Substring queries return nil. A suffix replacement can use complete
+  graphemes of text supplied by the Mac or one preceding grapheme of
+  unknown content. The host refuses other unknown replacement ranges.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
   the axis. `isMouseCoalescingEnabled` is off, so that AppKit does not
@@ -97,11 +113,11 @@ or for USB.
   macOS makes of them, each times the screen's pixels to a point, what
   is less than a pixel kept for the next event; `keyDown`, `keyUp` and
   `flagsChanged` give the Mac's virtual key codes, mapped by a table of
-  the US layout's keys to `KEY_*`, the modifiers from `flagsChanged`,
-  and from a press's own flags where they differ, then as the left key.
-  In a Garden window, Command-V follows the active Mac layout and sends
-  the guest `KEY_V` with or without Caps Lock. Its key-up uses the code
-  sent at key-down, even after a layout or modifier change. A named instance connects
+  physical positions to `KEY_*`, including the ISO and JIS keys. A press
+  reports the characters and shortcut key that AppKit resolved. A physical
+  key keeps its last logical value at release. Command-V follows the
+  active layout and keeps the physical key's code, including with Caps
+  Lock on. A named instance connects
   the vault socket (`<name>.vault`) to port 9 and the raw peer socket
   (`<name>.peer.sock`) to port 2. Garden.app by itself writes its
   [device secret](vault.md#unlocking) to port 9. Garden owns the public
