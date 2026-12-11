@@ -49,7 +49,7 @@ void input_inject(struct sys_input* r);
  * under the input lock, in delivery order, after the whole batch is valid. */
 void input_caret(const struct sys_input_caret* report); /* sv lock held */
 int  input_mark_valid(const struct sys_input* r);
-int input_key_valid(const struct sys_input* r);
+int  input_key_valid(const struct sys_input* r);
 /* The last logical key at each evdev position, and how many positions still
  * hold each logical modifier. A release retires only its own position. */
 struct input_keys {

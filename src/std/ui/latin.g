@@ -563,8 +563,8 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
     }
   }
   if edit.headrow () == r then {
-    composition.x = edit.ed.padx + xof t i a edit.ed.head - els[i].shift
-    composition.y = edit.ed.pady + r * LINE - edit.ed.scrolly
+    composition.rowel = i
+    composition.x = xof t i a edit.ed.head - els[i].shift
   }
   let lo, hi, past = edit.rowsel t r
   if hi > lo || past then {
@@ -774,6 +774,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
 fn fieldrows t view byte, me int, owner u64, f ref Field, coord int, bb Box, color u64, hint str, hintcolor u64, multi bool, shown bool, oldoff int, viewheight int = {
   if shown then {
     composition.fieldowner = owner
+    composition.fieldel = me
+    composition.rowel = -1
     composition.fieldid = f.id
     composition.fieldkind = if f.flags & FIELD_SECRET != 0 then scene.SecretInput else if multi then scene.MultiInput else scene.TextInput
     composition.x = edit.ed.padx

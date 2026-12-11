@@ -1046,9 +1046,10 @@ final class EventView: NSView, NSTextInputClient {
         syn()
     }
     func button(_ code: UInt16, _ down: Bool) {
-        if down { discardComposition(notify: true) }
         record(EV_KEY, code, down ? 1 : 0)
         syn()
+        // Hit-test the displayed mark before cancelling it.
+        if down { discardComposition(notify: true) }
     }
     override func mouseMoved(with event: NSEvent) { pointer(event) }
     override func mouseDragged(with event: NSEvent) { pointer(event) }
@@ -1112,6 +1113,15 @@ final class EventView: NSView, NSTextInputClient {
         if let clipboard, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
             let ticket = event.isARepeat ? 0 : clipboard.arm(in: window)
             key(event, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
+            return true
+        }
+        // Input methods can consume editing equivalents before keyDown.
+        // A focused Garden field owns these commands even during composition.
+        if composition.accepts, window?.isKeyWindow == true,
+           event.modifierFlags.intersection([.command, .control, .option]) == .command,
+           let shortcut = event.charactersIgnoringModifiers?.lowercased(),
+           ["a", "c", "x", "z"].contains(shortcut) {
+            key(event)
             return true
         }
         return super.performKeyEquivalent(with: event)

@@ -1110,7 +1110,7 @@
 /* INPUT_CARET(a = Input READ, b = IPA of sys_input_caret, c..f = 0):
  * the current holder reports its focused field and normalized caret only.
  * A machine without a native input method accepts the report locally. */
-#define SYS_OP_INPUT_CARET    45
+#define SYS_OP_INPUT_CARET 45
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2

@@ -231,15 +231,15 @@ static void look_port(void) {
     pointer = 1;
     count++;
     sv_watch(fd);
-    sv_lock();
     caret_fd = fd;
     caret_flush();
-    sv_unlock();
 }
 
 /* Every node not looked at yet; the scan's timer is stopped once both
  * are found or the tries are spent. */
 static void scan(void) {
+    if (!sv_locked())
+        sv_die("input: device discovery outside the supervisor lock");
     if (!keyboard) {
         look_port();
     }
@@ -557,7 +557,9 @@ int input_readable(int64_t fd, uint32_t signals) {
         if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries) {
             sv_die("input: the scan's tick could not be read");
         }
+        sv_lock();
         scan();
+        sv_unlock();
         return 1;
     }
     for (uint32_t i = 0; i < count; i++) {

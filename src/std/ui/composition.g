@@ -24,6 +24,8 @@ global reportedkind scene.InputKind = scene.NoInput
 global fieldowner u64
 global fieldid u64
 global fieldkind scene.InputKind = scene.NoInput
+global fieldel int
+global rowel int
 global x int
 global y int
 global pending opt scene.Composition = None
@@ -129,10 +131,13 @@ fn begin = {
   fieldowner = 0
   fieldid = 0
   fieldkind = scene.NoInput
+  rowel = -1
   x = 0
   y = 0
 }
 
+-- Layout places each row on the window. Only scrolls inside the field
+-- move its reported head relative to the field's own input node.
 fn caret -> scene.Caret = {
   let node = if fieldowner == 0 then u32 0 else find (mix fieldowner 1)
   let field = if node == 0 then scene.NoInput else fieldkind
@@ -144,5 +149,20 @@ fn caret -> scene.Caret = {
   reported = fieldowner
   reportedfield = fieldid
   reportedkind = field
-  scene.Caret { node = node, generation = generation, field = field, x = f32 x, y = f32 y, w = (if node == 0 then 0 else 1), h = (if node == 0 then 0 else 16) }
+  var cx = f32 x
+  var cy = f32 y
+  if node != 0 && rowel >= 0 then {
+    cx = f32 (els[rowel].x - els[fieldel].x + x)
+    cy = f32 (els[rowel].y - els[fieldel].y)
+    var p = els[rowel].parent
+    while p >= fieldel {
+      if els[p].b.scroll then {
+        let group = ref sent[int els[p].node].n
+        cx = cx + group.scrollx
+        cy = cy + group.scrolly
+      }
+      p = els[p].parent
+    }
+  }
+  scene.Caret { node = node, generation = generation, field = field, x = cx, y = cy, w = (if node == 0 then 0 else 1), h = (if node == 0 then 0 else 16) }
 }

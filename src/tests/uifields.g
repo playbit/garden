@@ -50,7 +50,8 @@ global heard buffer 1024 byte = buffer 1024 byte
 global grabs int = 0
 
 global hide bool = false
-global hinting bool = false
+global hinting bool
+global centered bool = false
 global redescribe bool = false
 global nwide int = 200
 global many bool = false
@@ -127,7 +128,13 @@ fn view = {
   if p.clicked then clicks = clicks + 1
   if !hide then {
     take 1
-    let sent = ui.latin.field 1 (ref a) atext { w = 150, h = 24, padx = 4, color = 11 } INK "hint" GREY coord { what gesture text =>
+    var style = ui.Box { w = 150, h = 24, padx = 4, color = 11 }
+    if centered then {
+      style.h = 64
+      style.across = ui.Center
+      style.along = ui.Center
+    }
+    let sent = ui.latin.field 1 (ref a) atext style INK "hint" GREY coord { what gesture text =>
       if what == ui.edit.PASTE then { let _ = ui.paste (ref a) atext board[0..board.len] }
       clipped what gesture text
     }
@@ -721,6 +728,9 @@ fn grows = {
   frame ()
   let end = scrollof (clipof (boxof 14)).id
   assert end.scrolly == -24 && hears end.id 5 "6x" INK
+  let one, bar = boxes end.id 1 16
+  let report = ui.composition.caret ()
+  assert one == 1 && report.x == end.x + bar.x && report.y == end.y + end.scrolly + bar.y
   key ui.KEY_UP META
   frame ()
   assert (scrollof (clipof (boxof 14)).id).scrolly == 0
@@ -1245,6 +1255,25 @@ fn compositions = {
   compose scene.Mark "never" 0 0 0
   compose scene.Decide "never" 0 0 0
   assert c.len == 0 && composition.owner == 0
+  centered = true
+  grabs = 1
+  assert ui.set (ref a) atext "abc"
+  frame ()
+  let one, centeredbar = boxes clip 1 16
+  let aligned = composition.caret ()
+  assert one == 1 && centeredbar.x > 4 + f32 (xof "abc" 3) && centeredbar.y == 24
+  assert aligned.x == centeredbar.x && aligned.y == centeredbar.y
+  compose scene.Mark "xy" 0 2 0
+  let selection = selected clip
+  let head = composition.caret ()
+  assert selection.id != 0 && head.x == selection.x + selection.w && head.y == selection.y
+  compose scene.CancelMark "" 0 0 0
+  assert ui.set (ref a) atext "WWWWWWWWWWWWWWWWWWWWWWWW"
+  frame ()
+  let visible, right = boxes clip 1 16
+  let scrolled = composition.caret ()
+  assert a.scrollx > 0 && visible == 1 && scrolled.x == right.x && scrolled.y == right.y
+  centered = false
   fresh ()
   print "uifields: marked updates left the source untouched, decided one grapheme in one undo step, underlined two rows, cancelled on Escape and stayed out of a secret\n"
 }
