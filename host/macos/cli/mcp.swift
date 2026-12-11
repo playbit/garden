@@ -772,10 +772,9 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     var said: [UInt8] = []
     var wrong: [UInt8] = []
     // The export goes to a new directory, which then takes the last one's
-    // place whole: the mirror's export writes a file through a link at its
-    // place, and the last build's directory may hold one a person put
-    // there, whose target is theirs. removeItem takes a link for itself,
-    // its target left alone; a src.part a build cut short left goes first.
+    // place whole. removeItem takes a link for itself, its target left alone;
+    // a src.part a build cut short left goes first, and mirror export refuses
+    // any link placed inside the new directory.
     try? FileManager.default.removeItem(atPath: part)
     let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource,
                                   out: { said += $0 }, err: { wrong += $0 })

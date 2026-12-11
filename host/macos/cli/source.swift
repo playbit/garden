@@ -57,8 +57,8 @@ struct MirrorSnapshot: Equatable {
             }
         }
         try checkDirectory()
-        base = try mirrorBase(dir)
-        (text, count) = try mirrorFiles(dir)
+        base = try mirrorBase(fd, dir)
+        (text, count) = try mirrorFiles(fd, dir)
         try checkDirectory()
     }
 }
@@ -435,23 +435,33 @@ func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportCont
 }
 
 // The files and .base into the directory, as mirrorExport says: how many
-// files were written and how many removed. A file is written through a
-// link at its place.
-func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?) throws -> (written: Int, removed: Int) {
+// files were written and how many removed. Every path stays under root;
+// a link at a file's or directory's place is refused.
+func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?,
+                 beforeBaseFinalize: (() throws -> Void)? = nil) throws -> (written: Int, removed: Int) {
+    // Refuse an unsafe .base before creating a namespace or changing a file.
+    let baseFile: MirrorFile?
+    if base != nil {
+        baseFile = try mirrorOpenFile(root, ".base", ".base", missing: true)
+    } else {
+        baseFile = nil
+    }
+    defer { if let baseFile { close(baseFile.fd) } }
     let caseSensitive = try mirrorSpellings(files.map { $0.path }, in: root)
-    func write(_ path: String, _ bytes: [UInt8]) throws -> Bool {
-        if let old = try? mirrorRead(root, path), old == bytes { return false }
-        for i in path.utf8.indices where path.utf8[i] == 47 {
-            let parent = String(decoding: path.utf8[..<i], as: UTF8.self)
-            if mkdirat(root, parent, 0o777) != 0 && errno != EEXIST {
-                throw Failure("cannot make the directory " + parent)
-            }
-        }
-        let fd = openat(root, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o666)
-        guard fd >= 0 else { throw Failure("cannot write " + path) }
-        let ok = writeAll(fd, bytes, bytes.count)
-        guard close(fd) == 0, ok else { throw Failure("cannot write " + path) }
+    func replace(_ parent: Int32, _ name: String, _ path: String, _ bytes: [UInt8], _ old: MirrorFile?) throws -> Bool {
+        let current = try mirrorCurrentFile(parent, name, path, expected: old)
+        defer { if let current { close(current.fd) } }
+        let contents = try current.map { try mirrorRead($0, path) }
+        if let contents, contents == bytes { return false }
+        try mirrorReplace(parent, name, path, bytes, current, contents)
         return true
+    }
+    func write(_ path: String, _ bytes: [UInt8]) throws -> Bool {
+        return try withMirrorParent(root, path, create: true) { parent, name in
+            let old = try mirrorOpenFile(parent, name, path, missing: true)
+            defer { if let old { close(old.fd) } }
+            return try replace(parent, name, path, bytes, old)
+        }
     }
 
     var kept = Set<String>()
@@ -481,7 +491,10 @@ func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ bas
             }
         }
     }
-    if let base { _ = try write(".base", Array(hashHex(base[0..<32]).utf8) + [10]) }
+    if let base {
+        try beforeBaseFinalize?()
+        _ = try replace(root, ".base", ".base", Array(hashHex(base[0..<32]).utf8) + [10], baseFile)
+    }
     for d in dirs.dropFirst().reversed() { pruneMirrorDirectory(root, d) }
     return (written, removed)
 }
@@ -489,10 +502,10 @@ func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ bas
 // <directory>/.base, as lang/mirror.c's read_base reads it: nil when there
 // is none, else the commit, which is 64 lowercase hexadecimal digits and a
 // line feed or is refused.
-func mirrorBase(_ dir: String) throws -> [UInt8]? {
-    let path = dir + "/.base"
-    guard let data = FileManager.default.contents(atPath: path) else { return nil }
-    let b = [UInt8](data)
+func mirrorBase(_ root: Int32, _ dir: String) throws -> [UInt8]? {
+    guard let file = try mirrorOpenFile(root, ".base", dir + "/.base", missing: true) else { return nil }
+    defer { close(file.fd) }
+    let b = try mirrorRead(file, dir + "/.base")
     func digit(_ c: UInt8) -> UInt8? { c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : nil } // 0-9, a-f
     var out: [UInt8] = []
     if b.count == 65 && b[64] == 10 {
@@ -501,7 +514,7 @@ func mirrorBase(_ dir: String) throws -> [UInt8]? {
             out.append(hi << 4 | lo)
         }
     }
-    if out.count != 32 { throw Failure("\(path) is not a commit's 64 digits and a line feed") }
+    if out.count != 32 { throw Failure("\(dir)/.base is not a commit's 64 digits and a line feed") }
     return out
 }
 
@@ -518,6 +531,12 @@ private func mirrorPathKey(_ path: String, _ caseSensitive: Bool) -> String {
     caseSensitive ? path : path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
 }
 
+private func mirrorPhysicalPath(_ fd: Int32) throws -> String {
+    var bytes = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    guard fcntl(fd, F_GETPATH, &bytes) == 0 else { throw Failure("cannot resolve mirror directory entry") }
+    return String(cString: bytes)
+}
+
 // Garden paths compare bytes. Refuse an export that would assign two
 // Garden files to one spelling on the selected Mac volume, or one whose
 // directories or file exist there spelled otherwise: whether the volume
@@ -526,24 +545,31 @@ private func mirrorSpellings(_ paths: [String], in root: Int32) throws -> Bool {
     let sensitivity = fpathconf(root, _PC_CASE_SENSITIVE)
     guard sensitivity >= 0 else { throw Failure("cannot determine mirror filename comparison") }
     let sensitive = sensitivity != 0
-    func physicalPath(_ fd: Int32) throws -> String {
-        var bytes = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(fd, F_GETPATH, &bytes) == 0 else { throw Failure("cannot resolve mirror directory entry") }
-        return String(cString: bytes)
-    }
     // Namespace directory names and source filenames must round-trip as G.
-    // An explicit symlink has its own spelling, independent of its target.
     func checkSpelling(_ path: String) throws {
         let names = try mirrorComponents(path)
+        var parent = fcntl(root, F_DUPFD_CLOEXEC, 0)
+        guard parent >= 0 else { throw Failure("cannot open mirror directory") }
+        defer { close(parent) }
         for i in names.indices {
             let prefix = names[...i].joined(separator: "/")
-            let fd = openat(root, prefix, O_EVTONLY | O_SYMLINK | O_CLOEXEC)
+            let fd = openat(parent, names[i], O_EVTONLY | O_SYMLINK | O_CLOEXEC)
             if fd < 0 && errno == ENOENT { return }
             guard fd >= 0 else { throw Failure("cannot inspect mirror spelling: " + prefix) }
             defer { close(fd) }
-            let actual = try physicalPath(fd).utf8.split(separator: 47).last
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else {
+                throw Failure("existing mirror entry is a symbolic link: " + prefix)
+            }
+            let actual = try mirrorPhysicalPath(fd).utf8.split(separator: 47).last
             guard actual?.elementsEqual(names[i].utf8) == true else {
                 throw Failure("existing mirror entry has a different spelling: " + prefix)
+            }
+            if i != names.index(before: names.endIndex) {
+                let child = openat(parent, names[i], O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
+                guard child >= 0 else { throw Failure("cannot open mirror directory " + names[i]) }
+                close(parent)
+                parent = child
             }
         }
     }
@@ -568,11 +594,15 @@ private func mirrorComponents(_ path: String) throws -> [String] {
     return parts.map { String(decoding: $0, as: UTF8.self) }
 }
 
-private func withMirrorDirectory<T>(_ root: Int32, _ parts: ArraySlice<String>, body: (Int32) throws -> T) throws -> T {
+private func withMirrorDirectory<T>(_ root: Int32, _ parts: ArraySlice<String>, create: Bool = false,
+                                    body: (Int32) throws -> T) throws -> T {
     var parent = fcntl(root, F_DUPFD_CLOEXEC, 0)
     guard parent >= 0 else { throw Failure("cannot open mirror directory") }
     defer { close(parent) }
     for i in parts.indices {
+        if create && mkdirat(parent, parts[i], 0o777) != 0 && errno != EEXIST {
+            throw Failure("cannot make the directory " + parts[i])
+        }
         let child = openat(parent, parts[i], O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
         guard child >= 0 else { throw Failure("cannot open mirror directory " + parts[i]) }
         close(parent)
@@ -581,9 +611,10 @@ private func withMirrorDirectory<T>(_ root: Int32, _ parts: ArraySlice<String>, 
     return try body(parent)
 }
 
-private func withMirrorParent<T>(_ root: Int32, _ path: String, body: (Int32, String) throws -> T) throws -> T {
+private func withMirrorParent<T>(_ root: Int32, _ path: String, create: Bool = false,
+                                 body: (Int32, String) throws -> T) throws -> T {
     let parts = try mirrorComponents(path)
-    return try withMirrorDirectory(root, parts.dropLast()) { try body($0, parts.last!) }
+    return try withMirrorDirectory(root, parts.dropLast(), create: create) { try body($0, parts.last!) }
 }
 
 private func mirrorNames(_ parent: Int32) throws -> [String] {
@@ -608,35 +639,237 @@ private func pruneMirrorDirectory(_ root: Int32, _ path: String) {
     _ = try? withMirrorParent(root, path) { parent, name in unlinkat(parent, name, AT_REMOVEDIR) }
 }
 
-private func mirrorRead(_ parent: Int32, _ path: String) throws -> [UInt8] {
-    let fd = openat(parent, path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+private struct MirrorFile {
+    let fd: Int32
+    let info: stat
+}
+
+private func mirrorSameFileVersion(_ a: stat, _ b: stat) -> Bool {
+    a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_mode == b.st_mode
+        && a.st_nlink == b.st_nlink && a.st_uid == b.st_uid && a.st_gid == b.st_gid
+        && a.st_size == b.st_size && a.st_flags == b.st_flags
+        && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec
+        && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+}
+
+private func mirrorOpenFile(_ parent: Int32, _ name: String, _ path: String, missing: Bool = false) throws -> MirrorFile? {
+    let fd = openat(parent, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    if fd < 0 && missing && errno == ENOENT { return nil }
     guard fd >= 0 else { throw Failure("cannot open mirror file " + path) }
-    defer { close(fd) }
     var sb = stat()
-    guard fstat(fd, &sb) == 0, sb.st_mode & S_IFMT == S_IFREG, sb.st_size <= SOURCE_IMPORT_MAX else {
+    guard fstat(fd, &sb) == 0, sb.st_mode & S_IFMT == S_IFREG else {
+        close(fd)
+        throw Failure("invalid mirror file " + path)
+    }
+    return MirrorFile(fd: fd, info: sb)
+}
+
+// Reopen the name without following it and require the same presence,
+// identity, contents version and access metadata observed earlier.
+private func mirrorCurrentFile(_ parent: Int32, _ name: String, _ path: String,
+                               expected: MirrorFile?) throws -> MirrorFile? {
+    let current = try mirrorOpenFile(parent, name, path, missing: true)
+    switch (expected, current) {
+    case (nil, nil): return nil
+    case let (expected?, current?) where mirrorSameFileVersion(expected.info, current.info): return current
+    default:
+        if let current { close(current.fd) }
+        throw Failure("mirror file changed during export: " + path)
+    }
+}
+
+private func mirrorRead(_ file: MirrorFile, _ path: String) throws -> [UInt8] {
+    guard file.info.st_size >= 0, file.info.st_size <= SOURCE_IMPORT_MAX else {
         throw Failure("invalid or oversized mirror file " + path)
     }
+    guard lseek(file.fd, 0, SEEK_SET) == 0 else { throw Failure("cannot read mirror file " + path) }
     var data = [UInt8](), buf = [UInt8](repeating: 0, count: 65536)
     while true {
-        let n = read(fd, &buf, buf.count)
+        let n = read(file.fd, &buf, buf.count)
         if n < 0 && errno == EINTR { continue }
-        if n == 0 { return data }
+        if n == 0 { break }
         guard n > 0, data.count <= SOURCE_IMPORT_MAX - n else { throw Failure("cannot read mirror file " + path) }
         data += buf.prefix(n)
+    }
+    var after = stat()
+    guard fstat(file.fd, &after) == 0, mirrorSameFileVersion(file.info, after) else {
+        throw Failure("mirror file changed while reading: " + path)
+    }
+    return data
+}
+
+private func mirrorRead(_ root: Int32, _ path: String) throws -> [UInt8] {
+    try withMirrorParent(root, path) { parent, name in
+        guard let file = try mirrorOpenFile(parent, name, path) else { throw Failure("cannot open mirror file " + path) }
+        defer { close(file.fd) }
+        return try mirrorRead(file, path)
+    }
+}
+
+// The system makes item-replacement directories privately on the destination
+// filesystem. Verify the held directory and its ACL before creating a payload,
+// then keep both descriptors until publication or cleanup.
+func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
+    errno = 0
+    guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
+        if errno == ENOENT { return 0 }
+        throw Failure("cannot inspect replacement staging ACL")
+    }
+    defer { _ = acl_free(acl) }
+    var entry: acl_entry_t?
+    var which = ACL_FIRST_ENTRY
+    var count = 0
+    while true {
+        let result = acl_get_entry(acl, which, &entry)
+        if result == 0 { return count }
+        guard result == 1 else { throw Failure("cannot inspect replacement staging ACL") }
+        count += 1
+        which = ACL_NEXT_ENTRY
+    }
+}
+
+func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int32) throws -> T) throws -> T {
+    let destination = URL(fileURLWithPath: try mirrorPhysicalPath(parent), isDirectory: true)
+    let stageURL: URL
+    do {
+        stageURL = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                               appropriateFor: destination, create: true)
+    } catch {
+        throw Failure("cannot stage " + path)
+    }
+    let stageName = stageURL.lastPathComponent
+    let stageParent = open(stageURL.deletingLastPathComponent().path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
+    defer { close(stageParent) }
+    let stage = openat(stageParent, stageName, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
+    guard stage >= 0 else { throw Failure("cannot stage " + path) }
+    defer {
+        var held = stat(), named = stat()
+        if fstat(stage, &held) == 0,
+           fstatat(stageParent, stageName, &named, AT_SYMLINK_NOFOLLOW) == 0,
+           held.st_dev == named.st_dev, held.st_ino == named.st_ino {
+            _ = unlinkat(stageParent, stageName, AT_REMOVEDIR)
+        }
+        close(stage)
+    }
+    var destinationInfo = stat(), held = stat(), named = stat()
+    guard fstat(parent, &destinationInfo) == 0, fstat(stage, &held) == 0,
+          fstatat(stageParent, stageName, &named, AT_SYMLINK_NOFOLLOW) == 0,
+          held.st_mode & S_IFMT == S_IFDIR, held.st_uid == geteuid(), held.st_mode & 0o777 == 0o700,
+          held.st_dev == destinationInfo.st_dev, held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+          try mirrorACLEntryCount(stage) == 0 else {
+        throw Failure("cannot protect replacement staging for " + path)
+    }
+    let fd = openat(stage, "file", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw Failure("cannot stage " + path) }
+    defer {
+        _ = unlinkat(stage, "file", 0)
+        close(fd)
+    }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == geteuid(), info.st_mode & 0o777 == 0o600,
+          try mirrorACLEntryCount(fd) == 0 else {
+        throw Failure("cannot protect staged file for " + path)
+    }
+    return try body(stage, fd)
+}
+
+// An empty probe created under parent receives exactly the owner, group, mode
+// and inherited ACL a new mirror file would receive. It never holds source
+// bytes and its random dot name is ignored by mirror traversal.
+private func withMirrorNewFileMetadata<T>(_ parent: Int32, _ path: String,
+                                          body: (MirrorFile) throws -> T) throws -> T {
+    for _ in 0..<16 {
+        let name = ".garden-metadata-" + UUID().uuidString
+        let fd = openat(parent, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
+        if fd < 0 && errno == EEXIST { continue }
+        guard fd >= 0 else { throw Failure("cannot prepare metadata for " + path) }
+        var held = stat(), named = stat()
+        guard fstat(fd, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+              fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+              held.st_dev == named.st_dev, held.st_ino == named.st_ino else {
+            close(fd)
+            throw Failure("cannot prepare metadata for " + path)
+        }
+        let file = MirrorFile(fd: fd, info: held)
+        defer {
+            var current = stat()
+            if fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+               current.st_dev == held.st_dev, current.st_ino == held.st_ino {
+                _ = unlinkat(parent, name, 0)
+            }
+            close(fd)
+        }
+        return try body(file)
+    }
+    throw Failure("cannot prepare metadata for " + path)
+}
+
+private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ path: String,
+                                extendedAttributes: Bool) throws {
+    var before = stat(), sourceAfter = stat(), result = stat()
+    let metadata = extendedAttributes
+        ? copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)
+        : copyfile_flags_t(COPYFILE_ACL)
+    guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
+          fchown(destination, before.st_uid, before.st_gid) == 0,
+          fchmod(destination, before.st_mode & 0o7777) == 0,
+          fcopyfile(source.fd, destination, nil, metadata) == 0,
+          fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
+          fstat(destination, &result) == 0,
+          result.st_uid == before.st_uid, result.st_gid == before.st_gid,
+          (result.st_mode & 0o7777) == (before.st_mode & 0o7777) else {
+        throw Failure("cannot preserve metadata for " + path)
+    }
+}
+
+// A complete regular file takes name's place without opening or truncating
+// name. Existing metadata comes from the no-follow descriptor after its name,
+// version and contents are revalidated. New files receive ordinary 0666
+// creation metadata, and RENAME_EXCL makes an absent-name conflict atomic.
+private func mirrorReplace(_ parent: Int32, _ name: String, _ path: String, _ bytes: [UInt8],
+                           _ old: MirrorFile?, _ oldContents: [UInt8]?) throws {
+    try withMirrorStagedFile(parent, path) { stage, fd in
+        guard writeAll(fd, bytes, bytes.count) else { throw Failure("cannot write " + path) }
+        if let old {
+            try mirrorCopyMetadata(old, fd, path, extendedAttributes: true)
+        } else {
+            try withMirrorNewFileMetadata(parent, path) {
+                try mirrorCopyMetadata($0, fd, path, extendedAttributes: false)
+            }
+        }
+        if let old {
+            guard let oldContents else { throw Failure("cannot write " + path) }
+            guard let current = try mirrorCurrentFile(parent, name, path, expected: old) else {
+                throw Failure("mirror file changed during export: " + path)
+            }
+            defer { close(current.fd) }
+            guard try mirrorRead(current, path) == oldContents else {
+                throw Failure("mirror file changed during export: " + path)
+            }
+            guard renameat(stage, "file", parent, name) == 0 else { throw Failure("cannot write " + path) }
+        } else {
+            guard oldContents == nil else { throw Failure("cannot write " + path) }
+            if renameatx_np(stage, "file", parent, name, UInt32(RENAME_EXCL)) != 0 {
+                if errno == EEXIST { throw Failure("mirror file changed during export: " + path) }
+                throw Failure("cannot write " + path)
+            }
+        }
     }
 }
 
 // The directory's files as lang/dir.c reads a tree (tree_load and
 // tree_entry): breadth first, a directory's entries in the order of their
 // bytes; a name that begins with "." skipped, file or directory; links
-// followed; more than 4,096 entries in one directory refused; a directory
+// refused; more than 4,096 entries in one directory refused; a directory
 // a namespace, which lang/tree.c's tree_ns holds to a lower word with no
 // capital, at most 64 bytes, at most 8 deep and, in the root, not prelude,
 // refused when it is not, files or no files; a name that does not end in
-// ".g" skipped, and one that does refused when it is a link to nothing or
-// not a regular file. The source cell holds each file's namespace to the same
+// ".g" skipped, and one that does refused when it is not a regular file.
+// The source cell holds each file's namespace to the same
 // as it reads the text.
-func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
+func mirrorFiles(_ root: Int32, _ dir: String) throws -> (text: [UInt8], count: Int) {
     var found: [(path: String, size: Int)] = []
     var queue: [(rel: String, depth: Int)] = [("", 0)] // depth: of the namespace the directory is, the root's 0
     var i = 0
@@ -644,31 +877,35 @@ func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
         let (rel, depth) = queue[i]
         i += 1
         let full = rel.isEmpty ? dir : dir + "/" + rel
-        guard let all = try? FileManager.default.contentsOfDirectory(atPath: full) else { throw Failure("cannot open the directory \(full)") }
-        let names = all.filter { $0.utf8.first != 46 }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
-        if names.count > 4096 { throw Failure("\(full): more than 4096 entries") }
-        for name in names {
-            let path = full + "/" + name
-            let relPath = rel.isEmpty ? name : rel + "/" + name
-            let named = isGSource(name)
-            var sb = stat()
-            if stat(path, &sb) != 0 {
-                if !named { continue } // a link to nothing that is no namespace's
-                throw Failure("cannot stat \(path)")
-            }
-            if sb.st_mode & S_IFMT == S_IFDIR {
-                if !lowerWord(name) { throw Failure("\(path): a namespace is a lower word with no capital, of at most 64 bytes") }
-                if depth == 0 && name == "prelude" {
-                    throw Failure("\(path): prelude.g is the root namespace's file, so no namespace of the root is named prelude")
+        let components = rel.isEmpty ? [] : try mirrorComponents(rel)
+        try withMirrorDirectory(root, components[...]) { parent in
+            let names = try mirrorNames(parent).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            if names.count > 4096 { throw Failure("\(full): more than 4096 entries") }
+            for name in names {
+                let path = full + "/" + name
+                let relPath = rel.isEmpty ? name : rel + "/" + name
+                let named = isGSource(name)
+                var sb = stat()
+                guard fstatat(parent, name, &sb, AT_SYMLINK_NOFOLLOW) == 0 else {
+                    if !named && errno == ENOENT { continue }
+                    throw Failure("cannot stat \(path)")
                 }
-                if depth == 8 { throw Failure("\(path): namespaces nest deeper than 8") }
-                queue.append((relPath, depth + 1))
-                continue
+                if sb.st_mode & S_IFMT == S_IFLNK { throw Failure("\(path): a symbolic link is not a mirror entry") }
+                if sb.st_mode & S_IFMT == S_IFDIR {
+                    if !lowerWord(name) { throw Failure("\(path): a namespace is a lower word with no capital, of at most 64 bytes") }
+                    if depth == 0 && name == "prelude" {
+                        throw Failure("\(path): prelude.g is the root namespace's file, so no namespace of the root is named prelude")
+                    }
+                    if depth == 8 { throw Failure("\(path): namespaces nest deeper than 8") }
+                    queue.append((relPath, depth + 1))
+                    continue
+                }
+                if !named { continue }
+                if sb.st_mode & S_IFMT != S_IFREG { throw Failure("\(path): not a file") } // a pipe could wait for ever
+                if sb.st_size < 0 || sb.st_size > SOURCE_IMPORT_MAX { throw Failure("invalid or oversized mirror file " + path) }
+                if relPath.utf8.count > SOURCE_PATH_MAX { throw Failure("\(path): a path under \(dir) longer than \(SOURCE_PATH_MAX) bytes") }
+                found.append((relPath, Int(sb.st_size)))
             }
-            if !named { continue }
-            if sb.st_mode & S_IFMT != S_IFREG { throw Failure("\(path): not a file") } // a pipe could wait for ever
-            if relPath.utf8.count > SOURCE_PATH_MAX { throw Failure("\(path): a path under \(dir) longer than \(SOURCE_PATH_MAX) bytes") }
-            found.append((relPath, Int(sb.st_size)))
         }
     }
     found.sort { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
@@ -680,9 +917,9 @@ func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
     if size > SOURCE_IMPORT_MAX { throw tooLarge(size) }
     var text: [UInt8] = []
     for f in found {
-        guard let data = FileManager.default.contents(atPath: dir + "/" + f.path) else { throw Failure("cannot read \(dir)/\(f.path)") }
+        let data = try mirrorRead(root, f.path)
         let p = Array(f.path.utf8)
-        text += le32(UInt32(p.count)) + le32(UInt32(data.count)) + p + [UInt8](data)
+        text += le32(UInt32(p.count)) + le32(UInt32(data.count)) + p + data
         text += [UInt8](repeating: 0, count: (8 - (p.count + data.count) % 8) % 8)
         if text.count > SOURCE_IMPORT_MAX { throw tooLarge(text.count) } // a file that grew since its stat
     }
