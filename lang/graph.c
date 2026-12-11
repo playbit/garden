@@ -1757,6 +1757,11 @@ int graph_end(struct graph* g, int status) {
     return status;
 }
 
+int graph_session_snapshot(struct graph* g, const char* name, struct session* s) {
+    int named = readers_begin(g) ? graph_session_get(g, name, s) : -1;
+    return graph_end(g, named);
+}
+
 /* ---- open, sessions, abort --------------------------------------------------- */
 
 static uint32_t    session_count;

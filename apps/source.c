@@ -1487,14 +1487,12 @@ static int64_t run(const struct source_request* q) {
      * interleave between this comparison and the operation below. */
     if ((q->flags & SOURCE_IF_SESSION) || (q->kind == SOURCE_SESSIONS && q->session[0])) {
         struct session s;
-        if (!graph_begin(g))
-            return graph_end(g, 2);
-        int named = graph_session_get(g, q->session, &s);
+        int            named = graph_session_snapshot(g, q->session, &s);
         if (named < 0)
-            return graph_end(g, 2);
+            return 2;
         if (!named) {
             out_printf(g->err, "No source session is named %s.\n", q->session);
-            return graph_end(g, SOURCE_CHANGED);
+            return SOURCE_CHANGED;
         }
         if (q->kind == SOURCE_SESSIONS) {
             char base[65], root[65], other[65];
@@ -1502,7 +1500,7 @@ static int64_t run(const struct source_request* q) {
             graph_hex(s.root, root);
             graph_hex(s.other, other);
             out_printf(g->out, "%s %s %s %s\n", s.ref, base, root, other);
-            return graph_end(g, 0);
+            return 0;
         }
         uint8_t revision[64], digest[32];
         memcpy(revision, s.base, 32);
@@ -1514,9 +1512,8 @@ static int64_t run(const struct source_request* q) {
             out_put(
                 g->err,
                 "The source session no longer matches the expected ref, base and draft tree.\n");
-            return graph_end(g, SOURCE_CHANGED);
+            return SOURCE_CHANGED;
         }
-        graph_end(g, 0);
     }
     const char* read_at = q->flags & SOURCE_IF_SESSION ? q->session : q->where;
     switch (q->kind) {
