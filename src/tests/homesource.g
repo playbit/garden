@@ -154,7 +154,7 @@ fn continuedheaders = {
   continuedheader "fn identity x ref int ->\n    ref\n    int = x\n"
   continuedheader "fn apply f (fn\n    int -> int) -> int = f 42\n"
   continuedheader "fn echo x ref\n    int -> ref int = x\n"
-  continuedheader "fn echo x @app.\n    Point -> @\n    app.Point = x\n"
+  continuedheader "fn echo x @app.\n    Point -> @app.Point = x\n"
   var unfinished = sys.home.llm.Stream { start = -1, comments = -1 }
   let _, pending = sys.home.llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
   assert pending == 0 && !unfinished.code

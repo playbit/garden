@@ -842,7 +842,7 @@ fn signature line str -> Head = {
   }
   if end == 0 then return Prose
   let last = line[end - 1]
-  if last == 44 || last == 40 || last == 46 || last == 64 || real.ends line[0..end] "->" then return Continued
+  if last == 44 || last == 40 || last == 46 || real.ends line[0..end] "->" then return Continued
   var start = end
   while start > 0 && (source.letter line[start - 1] || source.digitish line[start - 1]) {
     start = start - 1
