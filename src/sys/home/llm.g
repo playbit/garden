@@ -890,18 +890,21 @@ fn storagetype tail str -> bool = {
   if tail.len == 0 then return false
   if tail[0] == 40 then return true
   var end = if tail[0] == 64 then 1 else 0
+  var afterword = end
   var leaf = end
   loop {
     leaf = end
     while end < tail.len && tail[end] != 46 && source.inword tail end { end = end + 1 }
     if end == leaf then return false
-    if end == tail.len || tail[end] != 46 then break
-    end = end + 1
+    afterword = end
+    while afterword < tail.len && (tail[afterword] == 32 || tail[afterword] == 9) {
+      afterword = afterword + 1
+    }
+    if afterword == tail.len || tail[afterword] != 46 then break
+    end = afterword + 1
     while end < tail.len && (tail[end] == 32 || tail[end] == 9) { end = end + 1 }
   }
-  var k = end
-  while k < tail.len && (tail[k] == 32 || tail[k] == 9) { k = k + 1 }
-  let rest = tail[k..tail.len]
+  let rest = tail[afterword..tail.len]
   if rest.len > 0 && rest[0] == 58 then return false
   if tail[leaf] >= 65 && tail[leaf] <= 90 then return true
   for kind in 0..2 {

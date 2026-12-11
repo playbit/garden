@@ -164,6 +164,8 @@ fn continuedheaders = {
   continuedheader "persist\n    weight int\n"
   continuedheader "global selected ref\n    int = ref value\n"
   continuedheader "persist state app. -- type namespace\n    State\n"
+  continuedheader "persist state app .State\n"
+  continuedheader "persist state app\t.\n    State\n"
   continuedheader "global -- storage\n\n    -- its name\n    selected ref\n    int = ref value\n"
   continuedheader "type Callback = (\nfn\n int -> int)\n"
   continuedheader "fn label -> str = {\n  -- }\n  \"escaped \\\" and delimiters (}] --\"\n}\n"
