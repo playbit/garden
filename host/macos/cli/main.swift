@@ -329,10 +329,11 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     _ = try push(c, binary: bootstrap + "/apps/init.bin")
     try sendRecord(c, AGENT_STAGE_SOURCE, hash)
     var trial: RootInfo?
-    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_500_000) { type, p in
+    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_590_000) { type, p in
         if type == AGENT_ROOT { trial = try parseRoot(p) }
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
+    if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
     if result == -36 { throw Failure("source stage failed: trusted compiler unavailable") }
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible supervisor or unsupported executable") }

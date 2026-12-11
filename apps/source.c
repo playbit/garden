@@ -1136,12 +1136,12 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
      * same verified local install as Add before allowing this cache to build. */
     struct kv_stat before;
     kv_stat(g->s, &before);
-    install_deadline = build_now() + 90 * UINT64_C(1000000000);
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     result = share_pin(g, source, SHARE_INSTALLED, &closure);
     install_deadline = 0;
     if (result == SHARE_MISSING)
         return INIT_E_NOSOURCE;
-    return result == SHARE_OK && store_settle(&before) == 0 ? 0 : INIT_E_BUILD;
+    return result == SHARE_OK && store_settle(&before) == 0 ? 0 : INIT_E_SOURCEPIN;
 }
 
 /* IMPORT's loader: the files of the text (struct source_file each, then
@@ -1386,8 +1386,9 @@ static int shared_source(const struct source_request* q) {
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
         enum share_result result = share_walk(g, root, &closure, name);
-        if (result == SHARE_OK
-            && (!closure.assets.count || verify_local_assets(&closure.assets, 0)))
+        if (result == SHARE_OK && closure.assets.count)
+            result = verify_local_assets(&closure.assets, 0);
+        if (result == SHARE_OK)
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
@@ -1541,7 +1542,7 @@ static int64_t run(const struct source_request* q) {
         }
         case SOURCE_ADD:
         case SOURCE_PREVIEW: {
-            install_deadline = build_now() + 90 * UINT64_C(1000000000);
+            install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
             int status = shared_source(q);
             install_deadline = 0;
             return status;

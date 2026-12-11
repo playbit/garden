@@ -88,12 +88,13 @@ typedef int (*graph_loader)(struct unit* u, void* arg);
 typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uint32_t len);
 
 struct share_assets;
+enum share_result { SHARE_OK, SHARE_MISSING, SHARE_ERROR };
 struct graph {
     /* Sharing moves the blobs of a closure, or checks this instance has them
      * before a local installation (lang/share.c). */
     int (*hold_assets)(const struct share_assets*);
     int (*transfer_assets)(const struct share_assets*, int publish);
-    int (*verify_local_assets)(const struct share_assets*, int retain);
+    enum share_result (*verify_local_assets)(const struct share_assets*, int retain);
     struct kv*           s;   /* the embedder's, open */
     struct out*          out; /* the embedder's: what an operation answers */
     struct out*          err; /* and what is wrong, the compiler's diagnostics among it */

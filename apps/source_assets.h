@@ -242,10 +242,6 @@ static int fs_describe(const uint8_t id[32], uint64_t* length) {
     return (int)r.status;
 }
 
-static int blob_have(const uint8_t id[32], uint64_t* length) {
-    return cell_asset(&catalog, id, length) || fs_describe(id, length) == FS_OK;
-}
-
 /* A put reaches the file system a piece at a time through this one Memory,
  * so no cell holds a blob whole. */
 #define FS_PIECE_MAX (UINT64_C(1) << 20)
@@ -327,25 +323,25 @@ static int retain_catalog_asset(const uint8_t id[32], const uint8_t* bytes, uint
     return fs_put(bytes, length, sealed) && !memcmp(id, sealed, 32);
 }
 
-static int verify_local_assets(const struct share_assets* assets, int retain) {
+static enum share_result verify_local_assets(const struct share_assets* assets, int retain) {
     for (uint32_t i = 0; i < assets->count; i++) {
         if (build_now() >= install_deadline)
-            return 0;
+            return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        if (!retain) {
-            if (!blob_have(id, &length))
-                return 0;
-            continue;
-        }
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
+        if (bytes && !retain)
+            continue;
         if (bytes && !ap_link) {
             if (!retain_catalog_asset(id, bytes, length))
-                return 0;
-        } else if (fs_describe(id, &length) != FS_OK)
-            return 0;
+                return SHARE_ERROR;
+        } else {
+            int status = fs_describe(id, &length);
+            if (status != FS_OK)
+                return status == FS_MISSING ? SHARE_MISSING : SHARE_ERROR;
+        }
     }
-    return build_now() < install_deadline;
+    return build_now() < install_deadline ? SHARE_OK : SHARE_ERROR;
 }
 
 /* The operator names the public audience explicitly. A source hash alone
@@ -372,7 +368,7 @@ static int export_asset(struct fs_message* q) {
 static int transfer_assets(const struct share_assets* assets, int publish) {
     if (!ensure_asset_session())
         return 0;
-    install_deadline = build_now() + 90 * UINT64_C(1000000000);
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     int ok = 1;
     for (uint32_t i = 0; ok && i < assets->count; i++) {
         struct fs_message q = { .op = publish ? FSHARE_EXPORT : FSHARE_FETCH };
@@ -459,7 +455,7 @@ static int blob_read(const char* where, const uint8_t* text, uint32_t size) {
         return 2;
     }
     const uint8_t* bytes = cell_asset(&catalog, id, &length);
-    if (!bytes && !blob_have(id, &length)) {
+    if (!bytes && fs_describe(id, &length) != FS_OK) {
         out_printf(graph.err, "source: this instance has no blob %s\n", where);
         return 2;
     }
