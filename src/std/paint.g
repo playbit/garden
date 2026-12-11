@@ -61,7 +61,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "GCGaPhZfVQsQBLkRv3sQRkYzR7GzsXEFqRkETBDUSEvP"
+const SHADER str = blob "4PcndrmwhqBtYMkk2VmZbfwTmLoXzKfaZ5zQjEtLEjbo"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -90,7 +90,8 @@ type Instance = rec
   limy1 f32,
   kind u32,
   round u32,
-  pad arr 2 u32
+  first u32,
+  pad u32
 
 type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
 
@@ -651,16 +652,16 @@ fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u
 -- step across it leaves what a binary32 holds as the box nears nothing.
 const SPECK f32 = 0.0009765625
 
--- A prepared outline, group's texture, over box from x, y, in ink. Its
+-- A prepared outline at word first of the group's texture, over box from x, y, in ink. Its
 -- quad reaches a pixel past the box, where an edge on the box's side
 -- still covers part of a pixel.
-fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
+fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32, first u32 = {
   if box.w * batch.screen.scale < SPECK || box.h * batch.screen.scale < SPECK then return
   let m = 1 / batch.screen.scale
   let b = clipto k (x + box.x - m) (y + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
   if b.x0 >= b.x1 || b.y0 >= b.y1 then return
   let n = batch.numbers
-  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round }
+  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round, first = first }
   batch.groups[batch.count] = group
   batch.pipes[batch.count] = batch.pipeline
   batch.count = batch.count + 1
@@ -673,6 +674,7 @@ fn room n int -> bool = batch.count + n <= INSTANCES
 -- what the parts before it drew.
 fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   use wgpu.renderpass
+  partnumber = partnumber + 1
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
   let encoder = wgpu.device.createcommandencoder g renderer.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
@@ -717,3 +719,6 @@ fn release g ref wgpu.Gpu, t Texture = {
   wgpu.textureview.release g t.view
   wgpu.texture.release g t.texture
 }
+
+-- The next pass to submit. An outline records the part that last used its rows.
+global partnumber u64 = 1

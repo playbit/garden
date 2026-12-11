@@ -124,7 +124,7 @@ unless marked as a guess.
 | T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
 | T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
-| T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
+| T9, built | Glyph outlines in one texture | Per-glyph textures | [The painter](scene.md#33-shape-coverage-paint) and [the comparison](measurements/shared-glyph-outlines.md) | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
 
 ### T4. Keep more shaped work, only what T1 shows to cost
@@ -313,37 +313,6 @@ has no turn.
   run holds fewer glyphs when each has a byte more: 256 bytes hold 19
   placements of 13 bytes where they hold 21 of 12, before what the run
   says.
-
-### T9. Glyph outlines in one texture
-
-An experiment comes first and decides which text goes round the shared
-texture. The build follows it.
-
-- **Replaces.** `std.paint.glyphs` keeps two instances of a glyph, each
-  with a texture and a bind group of its own. A third weight gives up
-  the older, and a part's draw is split at each change of glyph.
-- **The experiment.** Three texts: a screen of Home at rest, a few
-  digits at 200 units an em, and the wave of `tests.textwave`. Three
-  paths: a texture a glyph as today, the shared texture with its entries
-  kept, and outlines written to a place that is rewritten each frame and
-  never kept. Counted in draws, bytes uploaded a frame and time a frame,
-  in one measurement entry.
-- **The build.** An entry's texture becomes a starting word in one
-  shared outline texture. The shader's `coverage` and
-  `std.outline.prepare` already take a starting word, and the painter
-  passes 0. It needs an allocator that gives room back by age, partial
-  texture writes, and a bound on how many weights of a glyph are kept.
-  About 150 lines of G and a few of WGSL. The shader is the file
-  `src/std/outline/gpu.wgsl`, named by a blob constant, so a change to
-  it gives that constant a new ID (`lang blob`).
-- **Done when.** Home at rest draws its text in fewer draws, with both
-  counts in the entry. Its frames hash as before, since the same curves
-  are drawn: a hash that differs is a finding. The wave is no slower
-  than `docs/measurements/textwave.md` has it. The entry is against
-  `ui-baseline.md`.
-- **Unsure.** What the draws cost today. The text benchmark's frame of
-  2,312 glyphs took the compositor 6.28 ms with its readback, and how
-  much of that is draw calls is not measured.
 
 ### T10. A chain of faces
 

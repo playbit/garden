@@ -745,9 +745,10 @@ python3 tests/home-latin.py /tmp/garden-latin
 
 For the weight axis, compare the guest’s outline points and placements at
 100, 122, 175, 250, 310, 400, 550 and 900 with FontTools 4.58.5 and HarfBuzz.
-The canvas test draws one instance at two sizes, checks its GPU bind group
-and reads back both sizes across cache eviction. It also checks that changing
-the whole alphabet's weight takes one submission. The panel test opens the
+The canvas test draws three weights at two sizes from one bind group. It
+checks that pending quads keep their pixels across both the per-glyph weight
+limit and atlas wraparound, and that a change of the whole alphabet's weight
+fits in one submission. The panel test opens the
 sign-in dialog over a history with thousands of lines. The Home check above
 steps the weight beside a focused draft and verifies reflow and caret ink.
 It also compares mixed Inter and Noto runs to HarfBuzz, checks the colors

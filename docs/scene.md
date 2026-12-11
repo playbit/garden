@@ -181,6 +181,17 @@ A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
 
+Inter glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
+instance passes the first word of its curves and winding bands from
+`std/paint.wgsl` to `coverage` in `std/outline/gpu.wgsl`. Adjacent
+outlines on the same pipeline can then draw in one call, keeping their
+order. The painter reuses an outline at any em size and retains up to
+65 normalized weights of each glyph. New outlines go into consecutive
+rows. At the end of the texture allocation starts again at the top.
+It submits any staged quads that still read rows before replacing them.
+Only the new outline's rows are uploaded.
+[Shared outline measurements](measurements/shared-glyph-outlines.md)
+
 A **texture paint** fills the shape with pixels that something else
 made. Every source is the same paint, so each can be masked by any
 shape:

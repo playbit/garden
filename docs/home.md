@@ -950,7 +950,7 @@ flowchart LR
     run --> wrap["Wrap by advance"]
     wrap --> packet["GlyphRun nodes by face, with 26.6 origins, the first of a row with its text"]
     packet --> draw["Desktop draws glyph at that coordinate"]
-    weight --> geometry["Glyph outlines cached by face, coordinate and ID"]
+    weight --> geometry["Inter outlines share one texture across sizes"]
     geometry --> draw
     font["Client supplies a COLRv1 font object"] --> miss["Prepare visible glyph on cache miss"]
     miss --> color["Paints and curves cached by font hash and glyph ID"]

@@ -178,7 +178,7 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
     var v = fill;
     if (kind == 3u) {
         let step = 1.0 / (scale * q.box.zw);
-        v = fill * coverage(0u, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
+        v = fill * coverage(q.kind.z, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
     } else if (kind == 0u && q.params.y > 0.0) {
         let half = q.box.zw * 0.5 * scale;
         v = fill * blurred(pos - (q.box.xy * scale + half), half, q.radii * scale, q.params.y * scale);
