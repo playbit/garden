@@ -129,18 +129,17 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
 -- and only as many whole messages as the element and scene budgets can show.
--- The history notice, activity and refusal take two elements each. The
--- composer needs up to 12 with its selection chip and a
--- field of one row, and what its field takes beyond that is counted
--- from its text (draftcost). Keep
--- another 18 for the sign-in dialog, including its error and both buttons,
--- so opening it doesn't change which messages are shown.
+-- Reserve 42 elements and scene nodes for the history notice, activity,
+-- refusal, composer with its chip, and sign-in dialog with both actions.
+-- The dialog's secret field can draw a node for each visible dot. Keep
+-- the reserve even when the dialog is closed so opening it keeps the
+-- same history. Count the draft's additional rows separately (draftcost).
 -- What a message costs is its text's, shaped and wrapped as it is drawn
 -- (messagecost). The sharing dialog's installed list needs three elements
 -- per pin line.
 fn shownfrom t int, panelwidth int -> int = {
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
-  let remaining = 6 + 12 + 18
+  let remaining = 42
   var elements = std.ui.ELEMENTS - std.ui.count - remaining
   var nodes = std.ui.NODES - chromenodes () - remaining
   if !data.concluded t then {

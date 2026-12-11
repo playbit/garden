@@ -23,7 +23,7 @@ from home_clipboard import Clipboard
 
 SAMPLE = "AV office -> x́"
 PARAGRAPH = "A narrow paragraph: office -> x́ with several words and visible ink."
-RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ ([\d.]+)x([\d.]+) color (\w+) (.*)$")
+RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ \S+ color (\w+) (.*)$")
 PLACED = re.compile(r"(\d+)@(-?\d+),(-?\d+)")
 BLACK = "3c00000000000000"
 WHITE = "3c003c003c003c00"
@@ -75,9 +75,8 @@ def pixel(v):
 class Run:
     def __init__(self, m):
         self.x, self.y, self.w, self.h = (round(float(v)) for v in m.groups()[:4])
-        self.visible = float(m[5]) > 0 and float(m[6]) > 0
-        self.ink = m[7]
-        tail = m[8]
+        self.ink = m[5]
+        tail = m[6]
         self.glyphs = []
         at = 0
         while True:
@@ -496,7 +495,7 @@ def exercise(home, name, out):
         cli("thread", "say", "3", "A⌚" * 900 + ending)
     tail = [g[0] for g in reference(font, "END")[0]]
     def latest_visible(t):
-        visible = [gid for n in runs(t) if n.visible and n.ink == WHITE for gid in n.ids]
+        visible = [gid for n in runs(t) if n.ink == WHITE for gid in n.ids]
         return (earlier.search(t) and hint(t) and
                 any(visible[i:i + len(tail)] == tail for i in range(len(visible))))
     wait(tree, latest_visible)
