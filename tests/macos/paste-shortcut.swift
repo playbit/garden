@@ -2,9 +2,9 @@ import AppKit
 
 @main struct PasteShortcutTest {
     static func event(_ key: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = .command,
-                      up: Bool = false, repeated: Bool = false, keyboard: Int64? = nil) -> NSEvent {
+                      up: Bool = false, repeated: Bool = false, keyboard: Int64? = nil, ignoring: String? = nil) -> NSEvent {
         let event = NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                         windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                         windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: ignoring ?? text,
                          isARepeat: repeated, keyCode: key)!
         guard let keyboard else { return event }
         let cg = event.cgEvent!
@@ -76,6 +76,13 @@ import AppKit
         precondition(keys.update(event(47, ".", up: true)) == nil)
         let escape = keys.update(event(11, "\u{1b}", []))!
         precondition(escape.code == 48 && escape.logical == 0x110001 && escape.text.isEmpty)
+        let deadOptionE = keys.update(event(14, "", [.option], ignoring: "e"))!
+        precondition(deadOptionE.code == 18 && deadOptionE.logical == 0x110000 && deadOptionE.text.isEmpty)
+        precondition(keys.update(event(14, "", up: true, ignoring: "e"))!.logical == 0x110000)
+        let logo = keys.update(event(40, "\u{f8ff}", [.shift, .option], ignoring: "K"))!
+        precondition(logo.logical == 107 && logo.text == [0xef, 0xa3, 0xbf])
+        precondition(GuestKeys.logicalKey(event(40, "\u{f8ff}", []), physical: 37) == 0xf8ff)
+        precondition(keys.update(event(0, "", .command, ignoring: "a"))!.logical == 97)
         let accented = keys.update(event(10, "é", [.option], keyboard: 40))!
         precondition(accented.code == 86 && accented.text == [0xc3, 0xa9])
         let multibyte = keys.update(event(93, "日本", []))!

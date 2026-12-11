@@ -243,14 +243,15 @@ export class InputHost {
 		} else {
 			this.#down.set(code, logical);
 			// A modifier's own release does come while Command is held.
-			if (e.metaKey && !KEY_MODIFIERS.includes(code)) {
+			if (e.metaKey && !KEY_MODIFIERS.includes(logical - KEY_NAMED)) {
 				this.#chord.add(code);
 			}
 		}
 		// A browser on a Mac sends no keyup for a key released while Command
 		// is held, as AppKit sends a window none (docs/vzrun.md 1): when the
 		// last Command goes up, the keys of its chords go up for the guest.
-		if (value === 0 && KEY_META.includes(code) && !KEY_META.some((k) => this.#down.has(k))) {
+		if (value === 0 && KEY_META.includes(logical - KEY_NAMED)
+			&& ![...this.#down.values()].some((key) => KEY_META.includes(key - KEY_NAMED))) {
 			for (const held of this.#chord) {
 				records.push([PORT_KEY, held, 0, this.#down.get(held)]);
 				this.#down.delete(held);

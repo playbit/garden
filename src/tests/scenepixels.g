@@ -85,7 +85,7 @@ fn fallbacks r ref std.text.Run = {
     for j in 0..frame.drawn {
       let row = ref frame.rows[j]
       if row.tree.node.id == 11 then {
-        assert row.shiftx == scene.store.pixelshift x 1.5 && row.shifty == scene.store.pixelshift y 1.5
+        assert row.x == 5.0 + float l + scene.store.pixelshift x 1.5 / 1.5 && row.y == 7.0 + float t + scene.store.pixelshift y 1.5 / 1.5
         found = true
       }
     }
@@ -99,7 +99,7 @@ fn fallbacks r ref std.text.Run = {
   var checked = false
   for j in 0..frame.drawn {
     if frame.rows[j].tree.node.id == 11 then {
-      assert frame.rows[j].shiftx == -0.25
+      assert frame.rows[j].x == 5.0 + float l - 0.25
       checked = true
     }
   }
