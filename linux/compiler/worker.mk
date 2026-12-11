@@ -7,16 +7,17 @@ export MUSL_CROSS_ROOT
 TOOLCHAIN ?= linux/compiler/musl.cmake
 NATIVE_TOOLS ?= /opt/homebrew/opt/llvm/bin
 
-.PHONY: linux-worker linux-worker-package
-linux-worker: $(GUEST_LLVM_PKG)/package.ok
-
+.PHONY: linux-worker-package
 GUEST_LLVM_DIST := _build/deps/garden-llvm-$(LLVM_RELEASE)-aarch64-linux.tar.xz
 linux-worker-package: $(GUEST_LLVM_DIST)
 $(GUEST_LLVM_DIST): $(WORKER_BUILD)/worker.ok linux/compiler/package.py linux/compiler/musl-COPYRIGHT
 	python3 linux/compiler/package.py $(LLVM_SOURCE) $(LLVM_PKG) $(WORKER_BUILD) $@
 	shasum -a 256 $@
 
-$(WORKER_BUILD)/worker.ok: $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOOLCHAIN) $(wildcard linux/compiler/*.c) linux/compiler/CMakeLists.txt linux/compiler/worker.mk deps/llvm/garden-llvm.cpp deps/llvm/cc1.py cell/build.h cell/build_cache.h cell/init.h cell/sys.h lib/kv.h lib/sha256.c lib/sha256.h | check-release-compiler
+$(WORKER_BUILD)/worker.ok: deps/llvm/package $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOOLCHAIN) \
+    $(wildcard linux/compiler/*.c) linux/compiler/CMakeLists.txt linux/compiler/worker.mk \
+    deps/llvm/garden-llvm.cpp deps/llvm/cc1.py cell/build.h cell/build_cache.h cell/init.h \
+    cell/sys.h lib/kv.h lib/sha256.c lib/sha256.h | check-release-compiler
 	@test -f "$(TOOLCHAIN)" || { echo 'Set TOOLCHAIN to an AArch64 Linux CMake toolchain file' >&2; exit 1; }
 	@mkdir -p $(WORKER_BUILD)
 	@cd $(WORKER_BUILD) && python3 $(abspath deps/llvm/cc1.py) $(abspath $(LLVM_PKG))/bin/llvm $(firstword $(subst ., ,$(LLVM_RELEASE))) $(CELL_FLAGS)
