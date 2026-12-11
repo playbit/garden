@@ -788,6 +788,7 @@ type Stream = rec
   list bool,
   foreign bool,
   header int,
+  depth int,
   definition bool,
   code bool
 
@@ -922,6 +923,22 @@ fn storagetype tail str -> bool = {
   false
 }
 
+-- The next definition starts outside the parentheses, brackets and braces
+-- of its predecessor. Quoted strings and comments can contain any of them.
+fn groupdepth before int, line str -> int = {
+  var depth = before
+  var quoted = false
+  var i = 0
+  while i < line.len {
+    let c = line[i]
+    if c == 34 then quoted = !quoted else if quoted then {
+      if c == 92 then i = i + 1
+    } else if real.starts line[i..line.len] "--" then break else if c == 40 || c == 91 || c == 123 then depth = depth + 1 else if (c == 41 || c == 93 || c == 125) && depth > 0 then depth = depth - 1
+    i = i + 1
+  }
+  depth
+}
+
 -- Indented examples under a Markdown list item belong to the conversation.
 fn listitem line str -> bool = {
   if line.len == 0 then return false
@@ -962,6 +979,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       if listitem line then p.list = true
       if p.list && !p.definition then {
         p.header = 0
+        p.depth = 0
         p.comments = -1
         continue
       }
@@ -984,6 +1002,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       p.start = if g then p.line else -1
       p.comments = -1
       p.header = 0
+      p.depth = 0
       p.definition = false
       if old >= 0 && first > old then return old, first - old
     } else if p.width > 0 && width >= p.width && width == fence.len && fence[0] == p.fence && indent <= 3 then {
@@ -992,19 +1011,22 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       p.start = -1
       p.comments = -1
       p.header = 0
+      p.depth = 0
       p.definition = false
       if old >= 0 && first > old then return old, first - old
     } else if p.foreign || line.len == 0 then {
       continue
     } else if real.starts line "--" then {
-      if p.header == 0 && p.comments < 0 then p.comments = first
+      if p.depth == 0 && p.header == 0 && p.comments < 0 then p.comments = first
     } else {
       if p.header > 0 && p.definition then {
+        p.depth = groupdepth p.depth line
         if !continues line then p.header = 0
         continue
       }
       var head = Prose
-      if p.header > 0 || left == first || p.width > 0 && !p.definition then head = readhead p a left right (p.width > 0 && p.start >= 0)
+      if p.header > 0 || p.depth == 0 && (left == first || p.width > 0 && !p.definition) then head = readhead p a left right (p.width > 0 && p.start >= 0)
+      p.depth = if p.start >= 0 || head != Prose then groupdepth p.depth line else 0
       if head == Continued && !p.definition then {
         if p.comments < 0 then p.comments = first
       } else if head != Prose then {

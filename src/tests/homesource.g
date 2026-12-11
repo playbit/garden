@@ -161,10 +161,12 @@ fn continuedheaders = {
   continuedheader "type\n    Point = rec value int\n"
   continuedheader "const\n    LIMIT int = 2\n"
   continuedheader "global\n    value int = 42\n"
-  continuedheader "persist\n    weight int = 500\n"
+  continuedheader "persist\n    weight int\n"
   continuedheader "global selected ref\n    int = ref value\n"
   continuedheader "persist state app. -- type namespace\n    State\n"
   continuedheader "global -- storage\n\n    -- its name\n    selected ref\n    int = ref value\n"
+  continuedheader "type Callback = (\nfn\n int -> int)\n"
+  continuedheader "fn label -> str = {\n  -- }\n  \"escaped \\\" and delimiters (}] --\"\n}\n"
   var unfinished = llm.Stream { start = -1, comments = -1 }
   let _, pending = llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
   assert pending == 0 && !unfinished.code
