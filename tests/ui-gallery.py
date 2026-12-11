@@ -641,13 +641,18 @@ def button(tree, label):
 
 
 def compact_sidebar(name, text, scale):
-    """At the highest zoom, scroll to Live and keep it visible through a resize."""
+    """At the highest zoom, select Live and check that resize reveals it again."""
     garden("input", "-n", name, f"move {round(20 * scale)} {round(40 * scale)}", "wheel 0 -2400")
     text = rest(name, len(FRAME.findall(text)))
     x, y, w, h = button(garden("tree", "-n", name).stdout, "Live")
     garden("input", "-n", name, f"move {round((x + w / 2) * scale)} {round((y + h / 2) * scale)}", "down left", "up left")
     text = rest(name, len(FRAME.findall(text)))
     button(garden("tree", "-n", name).stdout, "Next")
+    garden("input", "-n", name, "wheel 0 2400")
+    text = rest(name, len(FRAME.findall(text)))
+    tree = garden("tree", "-n", name).stdout
+    if re.search(r'glyph-run at \S+ \S+ visible [^\n]*"Live"$', tree, re.M):
+        sys.exit("ui-gallery: FAILED: Live remained visible after scrolling the compact sidebar to its top")
     garden("input", "-n", name, f"key {META} down", f"key {MINUS} down", f"key {MINUS} up", f"key {META} up")
     rest(name, len(FRAME.findall(text)))
     button(garden("tree", "-n", name).stdout, "Live")
