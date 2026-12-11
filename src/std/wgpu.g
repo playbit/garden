@@ -1435,20 +1435,14 @@ fn into q view byte, pos int, src str, s int, n int = {
   blit q 0 src (s + first) (n - first)
 }
 
--- n bytes from src at s to dst at d, a page at a time where there is one.
+-- Copy n bytes between two disjoint ranges. Slice once so the loop
+-- reads and writes the same number of elements.
 fn blit dst view byte, d int, src str, s int, n int = {
-  var k = 0
-  while n - k >= 4096 {
-    store dst (d + k) (try decode Page src[s + k..s + k + 4096])
-    k = k + 4096
-  }
-  while k < n {
-    dst[d + k] = src[s + k]
-    k = k + 1
-  }
+  if n <= 0 then return
+  let out = dst[d..d + n]
+  let bytes = src[s..s + n]
+  for i in 0..n { out[i] = bytes[i] }
 }
-
-type Page = rec b arr 4096 byte
 
 fn fail what str = {
   print "wgpu: FAILED: " what "\n"
