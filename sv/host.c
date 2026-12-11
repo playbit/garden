@@ -6,6 +6,18 @@
 #include "sv/print.h"
 #include "sv/sv.h"
 
+/* A slot's chunk is published before its thread starts and outlives it.
+ * Diagnostics can also come from boot or from a flush outside sv_lock. */
+struct print_line* sv_print_line(void) {
+    static struct print_line main_line, flush_line;
+    uint64_t                 t = sv_thread();
+    if (t == 0)
+        return &main_line;
+    if (t == SV_THREAD_FLUSH)
+        return &flush_line;
+    return &sv_slot_at(t - 1)->diagnostic;
+}
+
 int64_t host_reserve(uint64_t size) {
     return linux_mmap(
         size,

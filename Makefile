@@ -644,7 +644,13 @@ $(B)/ringtest: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TE
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
-$(B)/captest.ok $(B)/ringtest.ok: $(B)/%.ok: $(B)/%
+$(B)/printtest: sv/print.c sv/test/print_test.c sv/print.h sv/host.h sv/test/print.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -DSV_PRINT_TEST $(filter %.c,$^) -o $@
+
+$(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok: $(B)/%.ok: $(B)/%
 	@echo "test $<"
 	@$<
 	@touch $@
@@ -762,7 +768,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
-    $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok $(B)/assetstest.ok
+    $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.

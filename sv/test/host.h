@@ -10,6 +10,8 @@
  * host_failed, when set, is called there to say where the test was. */
 extern bool host_quiet;
 extern void (*host_failed)(void);
+/* Optional observer of diagnostic fragments, also while host_quiet. */
+extern void (*host_printed)(const char*);
 /* Refuse the refusable call this many calls from now, as a host short of
  * memory would; 0 refuses none. host_refused counts one such call. */
 extern uint32_t host_refuse;

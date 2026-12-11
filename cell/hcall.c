@@ -130,7 +130,7 @@ void cell_write(const void* p, uint64_t n) {
     }
     /* The heap, a data stack or the launcher's signal stack passes through
      * cell RAM, the only range sv accepts for WRITE. */
-    static uint8_t bounce[SYS_PAGE_SIZE];
+    static uint8_t bounce[SYS_WRITE_MAX];
     const uint8_t* src = p;
     while (n > 0) {
         uint64_t k = n < SYS_WRITE_MAX ? n : SYS_WRITE_MAX;

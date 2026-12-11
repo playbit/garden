@@ -99,6 +99,7 @@
 #include "sv/host.h"
 #include "sv/input.h"
 #include "sv/inspect.h"
+#include "sv/mailbox.h"
 #include "sv/port.h"
 #include "sv/print.h"
 #include "sv/room.h"
@@ -188,12 +189,17 @@ static struct {
 static struct {
     pthread_mutex_t mutex;
     pthread_cond_t  changed;
-    bool            block, entered, resume;
+    bool            block, entered, resume, waiting;
+    uint32_t        wakes;
     uint64_t        bytes;
 } stdout_case = {
     .mutex = PTHREAD_MUTEX_INITIALIZER,
     .changed = PTHREAD_COND_INITIALIZER,
 };
+static struct {
+    bool     active, init;
+    unsigned step;
+} final_output;
 #endif
 
 static _Noreturn void fail(const char* what, int line) {
@@ -244,11 +250,24 @@ _Noreturn void sv_die(const char* msg) {
 }
 
 _Noreturn void sv_exit(int64_t code) {
+#ifndef RING_FUZZ
+    if (final_output.active && final_output.init) {
+        CHECK(code == SV_EXIT_CELL_DEAD && final_output.step == 4);
+        longjmp(m.halted, 1);
+    }
+#endif
     (void)code;
     fail("sv_exit", 0);
 }
 
 void sv_init_dead(void) {
+#ifndef RING_FUZZ
+    if (final_output.active && final_output.init) {
+        CHECK(final_output.step == 3);
+        final_output.step++;
+        return;
+    }
+#endif
     fail("sv_init_dead with no init", 0);
 }
 
@@ -802,15 +821,32 @@ void host_wake(volatile uint32_t* word) {
 }
 
 int64_t linux_futex_wait(volatile uint32_t* word, uint32_t value) {
+#ifndef RING_FUZZ
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    stdout_case.waiting = true;
+    CHECK(pthread_cond_broadcast(&stdout_case.changed) == 0);
+    while (__atomic_load_n(word, __ATOMIC_RELAXED) == value)
+        CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+#else
     (void)word;
     (void)value;
-    CHECK(false); /* The deterministic case has one stdout writer. */
+    CHECK(false); /* The fuzzer runs one thread. */
+#endif
     return 0;
 }
 
 int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
     (void)word;
-    (void)count;
+    CHECK(count == 1);
+#ifndef RING_FUZZ
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    stdout_case.wakes++;
+    CHECK(pthread_cond_broadcast(&stdout_case.changed) == 0);
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+#else
+    CHECK(false);
+#endif
     return 0;
 }
 
@@ -818,6 +854,15 @@ int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
 int64_t write_all(int64_t fd, const void* buf, uint64_t n) {
     CHECK(fd == SV_STDOUT);
 #ifndef RING_FUZZ
+    if (final_output.active) {
+        if (n == 6 && memcmp(buf, "prior\n", 6) == 0) {
+            CHECK(final_output.init && final_output.step == 0);
+        } else {
+            CHECK(n == 4 && memcmp(buf, "tail", 4) == 0);
+            CHECK(final_output.step == (unsigned)final_output.init);
+        }
+        final_output.step++;
+    }
     CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
     if (stdout_case.block) {
         CHECK(!sv_locked());
@@ -3682,6 +3727,12 @@ static void* stdout_writer_run(void* arg) {
     return NULL;
 }
 
+static void* stdout_second_writer(void* unused) {
+    (void)unused;
+    CHECK(write_stdout("ok\n", 3) == 0);
+    return NULL;
+}
+
 /* Hold stdout in the production serializer while management stops take
  * sv_lock. An unrelated cell's request must progress during backpressure,
  * then both cells' own threads must finish them cleanly once output resumes. */
@@ -3701,6 +3752,8 @@ static void stdout_backpressure_stop(void) {
     stdout_case.block = true;
     stdout_case.entered = false;
     stdout_case.resume = false;
+    stdout_case.waiting = false;
+    stdout_case.wakes = 0;
     stdout_case.bytes = 0;
     CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
 
@@ -3712,6 +3765,10 @@ static void stdout_backpressure_stop(void) {
     while (!stdout_case.entered)
         CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
     CHECK(stdout_case.bytes == SYS_WRITE_MAX && !sv_locked());
+    pthread_t other_writer;
+    CHECK(pthread_create(&other_writer, NULL, stdout_second_writer, NULL) == 0);
+    while (!stdout_case.waiting)
+        CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
     sv_lock();
     CHECK(sv_cell_stop(other->index) == 0); /* unrelated management work progresses */
     CHECK(sv_cell_stop(c->index) == 0);
@@ -3726,6 +3783,8 @@ static void stdout_backpressure_stop(void) {
     CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
 
     CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(pthread_join(other_writer, NULL) == 0);
+    CHECK(stdout_case.wakes > 0);
     CHECK(sv_locked());
     CHECK(writer.result == (int64_t)SYS_WRITE_MAX);
     CHECK(c->state == CELL_FREE && c->exit_code == SYS_EXIT_STOPPED && !c->stopping);
@@ -3735,10 +3794,70 @@ static void stdout_backpressure_stop(void) {
 }
 #endif
 
+#ifndef RING_FUZZ
+static void terminal_text(const char* s) {
+    if (strcmp(s, "terminated: ") == 0 || strstr(s, "no room in its capability table") != NULL) {
+        CHECK(final_output.step == (unsigned)final_output.init + 1);
+        final_output.step++;
+    }
+}
+
+/* Complete a previously registered init write only once its shutdown is
+ * waiting. The writer can finish and wake the waiter without sv_lock. */
+static void* finish_init_write(void* arg) {
+    (void)arg;
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    while (!stdout_case.waiting)
+        CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+    CHECK(write_stdout("prior\n", 6) == 0);
+    init_stdout_end();
+    return NULL;
+}
+
+static void final_output_order(bool init) {
+    struct cell* c = sv_cell(1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(c, "tail", 4), .b = 4 }) == 4);
+    final_output.active = true;
+    final_output.init = init;
+    final_output.step = 0;
+    host_printed = terminal_text;
+    if (init) {
+        pthread_t writer;
+        sv_init_cell = c;
+        stdout_case.waiting = false;
+        init_stdout_begin();
+        CHECK(pthread_create(&writer, NULL, finish_init_write, NULL) == 0);
+        if (setjmp(m.halted) == 0) {
+            cell_dead(c, "test terminal delivery");
+            CHECK(false);
+        }
+        CHECK(pthread_join(writer, NULL) == 0);
+        CHECK(final_output.step == 4 && c->line_len == 0 && c->output_len == 0);
+        sv_init_cell = NULL;
+    } else {
+        cell_receiver_full(c);
+        CHECK(final_output.step == 0 && c->output_len == 4);
+        m.thread = c->index;
+        CHECK(!cell_step(c));
+        m.thread = NO_THREAD;
+        CHECK(final_output.step == 2 && c->state == CELL_FREE && c->exit_code == SYS_EXIT_STOPPED);
+    }
+    host_printed = NULL;
+    final_output.active = false;
+}
+#endif
+
 static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
 #ifndef RING_FUZZ
     stdout_backpressure_stop();
+    world_end();
+    run_start(bytes, size, seed);
+    final_output_order(false);
+    world_end();
+    run_start(bytes, size, seed);
+    final_output_order(true);
     world_end();
     run_start(bytes, size, seed);
 #endif

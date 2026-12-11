@@ -73,13 +73,18 @@ static int64_t cell_out_drain(struct cell* c) {
     if (c->output_len == 0) {
         return 0;
     }
-    uint8_t  output[SYS_WRITE_MAX + 256];
+    uint8_t  output[sizeof c->output];
     uint32_t n = c->output_len;
     memcpy(output, c->output, n);
     c->output_len = 0;
     cell_handoff_off(); /* this doorbell is no longer served in one lock hold */
+    bool init = c == sv_init_cell;
+    if (init)
+        init_stdout_begin();
     sv_unlock();
     int64_t r = write_stdout(output, n);
+    if (init)
+        init_stdout_end(); /* shutdown may be waiting with sv_lock held */
     sv_lock();
     return r < 0 ? SYS_E_IO : 0;
 }
@@ -103,29 +108,50 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
     return r < 0 ? r : (int64_t)n;
 }
 
-/* What the cell printed of a line so far, before sv prints about it. */
-static void cell_out_flush(struct cell* c) {
+/* Preserve the last partial line in the log before a diagnostic is added.
+ * A delivery callback leaves the console write to the cell's own thread. */
+static void cell_out_save(struct cell* c) {
     if (c->line_len != 0) {
         cell_out_queue(c, c->line, c->line_len);
         c->line_len = 0;
     }
 }
 
-/* Flush from a cell's own turn, where no delivery is half-finished. */
 static void cell_out_flush_now(struct cell* c) {
-    cell_out_flush(c);
+    cell_out_save(c);
     (void)cell_out_drain(c);
+}
+
+/* Called after any earlier WRITE and final partial line reach the console. */
+static void stop_diagnostic(struct cell* c) {
+    if (c->receiver_full) {
+        say(c, "no room in its capability table for a message's capabilities: ended\n");
+        c->receiver_full = false;
+    }
+    if (c->fault_reason != NULL) {
+        say(c, "terminated: ");
+        print_str(SV_STDERR, c->fault_reason);
+        print_str(SV_STDERR, "\n");
+        c->fault_reason = NULL;
+    }
 }
 
 /* A bad CQ can be discovered by the thread delivering to a running cell.
  * Its own thread stops the task before releasing any of its grants. */
 void cell_dead(struct cell* c, const char* why) {
-    cell_out_flush(c);
+    cell_out_save(c);
     log_reason(c, why);
-    say(c, "terminated: ");
-    print_str(SV_STDERR, why);
-    print_str(SV_STDERR, "\n");
+    if (c->fault_reason == NULL)
+        c->fault_reason = why; /* trusted static reason for the first fault */
     if (c == sv_init_cell) {
+        /* No later stop turn: finish the preceding WRITE and its partial
+         * line before the shutdown diagnostic. Keep delivery intact. */
+        init_stdout_wait();
+        if (c->output_len != 0) {
+            (void)write_all(SV_STDOUT, c->output, c->output_len);
+            c->output_len = 0;
+        }
+        stop_diagnostic(c);
         sv_init_dead(); /* a root's init: the restart, or the power off saying which */
         sv_exit(SV_EXIT_CELL_DEAD);
     }
@@ -901,6 +927,11 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     sv_unlock();
     vm_reap(&c->vm);
     sv_lock();
+    /* A delivery can report a stop while the task is being reaped.
+     * Finish its output before publishing EXITED. */
+    cell_out_flush_now(c);
+    stop_diagnostic(c);
+    c->stopping = 0;
     sv_cell_state_set(c, CELL_DONE);
     c->exit_code = code;
     lend_finish(c);
@@ -1155,8 +1186,8 @@ void cell_handoff_off(void) {
  * hear cells after it (docs/source.md 8), and init ends the run when a
  * role cell ends this way. */
 void cell_receiver_full(struct cell* c) {
-    cell_out_flush(c);
-    say(c, "no room in its capability table for a message's capabilities: ended\n");
+    cell_out_save(c);
+    c->receiver_full = true;
     if (c == sv_init_cell) {
         cell_dead(c, "no room in init's capability table");
         return;
@@ -3450,9 +3481,11 @@ static void cell_turn(struct cell* c) {
     } else {
         cell_run(c);
     }
-    /* A callback on another cell's delivery may only queue c's final
-     * partial line. Its own turn reaches this safe drain before reuse. */
-    (void)cell_out_drain(c);
+    /* A completed WRITE has drained its queue. In particular we must not
+     * unlock between cell_finish publishing EXITED and cell_ended. */
+    if (c->state == CELL_DONE && c->output_len != 0) {
+        sv_die("bug: an ended cell has output queued");
+    }
     if (c->state == CELL_FREE) {
         /* sv_queue_left frees the slot of an exit owed, and nothing takes
          * from init's queue between a cell's end and its turn's (cell_finish) */
@@ -3571,14 +3604,11 @@ bool cell_step(struct cell* c) {
         return true; /* woken when the lend ends with the cell runnable or to stop (lend_end) */
     }
     if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+        cell_out_flush_now(c);
+        stop_diagnostic(c);
         uint32_t fault = c->stopping == 2;
-        c->stopping = 0;
-        if (!fault) {
-            cell_out_flush_now(c);
+        if (!fault)
             say(c, "stopped\n");
-        } else {
-            (void)cell_out_drain(c);
-        }
         cell_finish(c, fault ? SYS_EXIT_FAULTED : SYS_EXIT_STOPPED, fault);
         cell_ended(c);
         return false;

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "sv/cell.h"
+#include "sv/print.h"
 #include "sv/space.h" /* struct window: a slot holds its windows */
 
 /* Every way out. As init the machine powers off; otherwise the process exits
@@ -31,20 +32,20 @@ extern uint64_t sv_start_ns;
  * mapping from the host that sv/main.c makes at the first start into the
  * chunk (chunk_make) and that is never moved and never unmapped, since the
  * lists through struct cell point into it and a slot's thread runs on its
- * stack for the run. The table is read and written through sv_cell and
- * sv_cell_slot alone, under the lock, so that what it is made of is theirs
- * and slot_make's to know. 64 slots a chunk: about 9 MiB of address space, of
- * which the host backs what the slots in use touch, a page at a time, so
- * a run of a few cells pays for their slots and not for a table; and a
- * directory of 2,048 pointers for every index there is. */
+ * stack for the run. The supervisor lock protects cell state. Each service
+ * thread owns its slot's diagnostic buffer and can use it outside the
+ * lock. A chunk of 64 slots reserves about 12 MiB of address space. The
+ * host backs pages as they are touched. A directory of 2,048 pointers
+ * covers every slot index. */
 #define SV_CHUNK_SLOTS 64
 #define SV_CHUNKS_MAX  (SYS_CELL_INDEX_LIMIT / SV_CHUNK_SLOTS)
 _Static_assert(
     SYS_CELL_INDEX_LIMIT % SV_CHUNK_SLOTS == 0, "the directory's chunks are every index there is");
 struct sv_slot {
-    struct cell   cell;
-    struct window windows[SYS_SPACE_WINDOWS];
-    uint8_t       stack[CELL_THREAD_STACK_SIZE] __attribute__((aligned(16)));
+    struct cell       cell;
+    struct print_line diagnostic; /* the slot thread's, including when lent */
+    struct window     windows[SYS_SPACE_WINDOWS];
+    uint8_t           stack[CELL_THREAD_STACK_SIZE] __attribute__((aligned(16)));
 };
 extern struct sv_slot* sv_chunks[SV_CHUNKS_MAX]; /* NULL: a chunk not made */
 extern uint32_t        sv_cell_count;

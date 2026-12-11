@@ -62,12 +62,11 @@ what they do.
 | 24 | `TIME` | — | the wall clock in ns, and the time zone if asked | [The clock](time.md#1-the-clock) |
 | 33 | `RANDOM` | — | up to 256 bytes of kernel entropy | [Boot and authority](quic.md#boot-and-authority) |
 
-`WRITE`'s 4 KiB limit applies to each submission-ring slot. An oversized
-raw `WRITE` returns `SYS_E_INVALID`, including one submitted by a binary
-built against the earlier unbounded ABI. Callers that use the C or G runtime
-must be rebuilt to pick up its ordered chunking. A direct ring caller adapts
-by submitting consecutive slots of at most `SYS_WRITE_MAX` bytes and keeping
-the bytes valid until the batch's ordinary flush and completion.
+The 4 KiB limit applies per submission-ring slot. The C and G runtimes split
+larger writes into consecutive chunks. A direct caller keeps each chunk's
+bytes valid until its slot completes. An oversized slot returns
+`SYS_E_INVALID` and writes no bytes. A caller that batches writes must
+inspect the slot result to detect that error.
 
 ### Memory and stacks
 

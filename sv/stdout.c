@@ -1,5 +1,6 @@
 /* sv/stdout.c: serialized cell output, separate from sv's diagnostic writes. */
 #include "sv/print.h"
+#include "sv/sv.h"
 
 #ifdef SV_STDOUT_TEST
     #include "sv/test/stdout.h"
@@ -25,17 +26,42 @@ static void stdout_lock(void) {
     }
 }
 
-static int64_t stdout_unlock(void) {
-    if (__atomic_exchange_n(&stdout_word, 0, __ATOMIC_RELEASE) != 2) {
-        return 0;
+static void stdout_unlock(void) {
+    if (__atomic_exchange_n(&stdout_word, 0, __ATOMIC_RELEASE) == 2) {
+        if (linux_futex_wake(&stdout_word, 1) < 0) {
+            sv_die("futex wake failed");
+        }
     }
-    int64_t r = linux_futex_wake(&stdout_word, 1);
-    return r < 0 ? r : 0;
 }
 
 int64_t write_stdout(const void* buf, uint64_t n) {
     stdout_lock();
     int64_t r = write_all(SV_STDOUT, buf, n);
-    int64_t unlocked = stdout_unlock();
-    return r < 0 ? r : unlocked;
+    stdout_unlock();
+    return r;
+}
+
+/* Only init's fatal shutdown can skip its service thread's next turn.
+ * begin and wait are serialized by sv_lock. end runs before reacquiring
+ * it; the ordinary end needs no syscall. 1: in flight, 2: shutdown waits. */
+static volatile uint32_t init_write;
+
+void init_stdout_begin(void) {
+    __atomic_store_n(&init_write, 1, __ATOMIC_RELAXED);
+}
+
+void init_stdout_end(void) {
+    if (__atomic_exchange_n(&init_write, 0, __ATOMIC_RELEASE) == 2) {
+        if (linux_futex_wake(&init_write, 1) < 0)
+            sv_die("init stdout wake failed");
+    }
+}
+
+void init_stdout_wait(void) {
+    uint32_t busy = 1;
+    if (__atomic_compare_exchange_n(&init_write, &busy, 2, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&init_write, __ATOMIC_ACQUIRE) != 0) {
+            (void)linux_futex_wait(&init_write, 2);
+        }
+    }
 }

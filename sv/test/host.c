@@ -23,6 +23,7 @@ bool     host_quiet;
 uint32_t host_refuse;
 void (*host_between)(void);
 void (*host_failed)(void);
+void (*host_printed)(const char*);
 
 /* The line the core is printing, kept while quiet. */
 static char   said[512];
@@ -49,6 +50,8 @@ bool host_refused(void) {
 
 void print_str(int64_t fd, const char* s) {
     assert(fd == SV_STDERR);
+    if (host_printed != NULL)
+        host_printed(s);
     say(s);
 }
 
