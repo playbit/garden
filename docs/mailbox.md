@@ -181,8 +181,10 @@ sequenceDiagram
   left that queue or its direction has closed. The event says to send
   again and no more: every sender that waited is told at once, in the
   order they asked, so another may have the slot by then, and that
-  refusal asks anew; after a close the send again is `SYS_E_CLOSED`. One
-  event for a handle, however many of its sends asked before it came.
+  refusal asks anew; after a close the send again is `SYS_E_CLOSED`.
+  Repeated requests through one handle share a wait until the next take
+  or close. If the queue fills again, the handle can start another wait
+  while its previous event still awaits space on the CQ.
   To the `WAIT` that shares its doorbell `SYS_E_AGAIN` is a refusal like
   any other, and that `WAIT` does not park ("A send and the `WAIT`"
   below). The wait is the handle's: it goes with the handle when that
@@ -192,13 +194,14 @@ sequenceDiagram
   as a TAKEN does ("Who is told" below). No op takes a wait back: it
   stays until the queue moves or closes, whatever became of the sender.
   A wait is one of the cell's pending sends until its event
-  is on the CQ, so a cell at `SYS_SENDS_PENDING_MAX` gets `SYS_E_FULL`
-  and is told nothing, and the event comes among the cell's TAKEN and
-  CLOSED in the order they arose. With `SYS_MSG_NOW` the flag is `SYS_E_INVALID`: no
+  is on the CQ. At `SYS_SENDS_PENDING_MAX` a new wait is refused with
+  `SYS_E_FULL`. A request on a handle already waiting still returns
+  `SYS_E_AGAIN`. ROOM, TAKEN and CLOSED notes are posted in the order
+  they arose. With `SYS_MSG_NOW` the flag is `SYS_E_INVALID`: no
   event says when a send would complete at once, which on a rendezvous
   is when a receiver is ready, and `select`'s send case is still tried
   and not waited for. An end `sv` keeps for a device, the clipboard's, a
-  port's or the network's, has no such queue, and its refusal stays
+  port's or the network's, sends no ROOM event, and its refusal stays
   `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
   until the send completes (lang.md 4).
 
@@ -273,12 +276,10 @@ sequenceDiagram
   `SYS_SENDS_PENDING_MAX` sends pending, counting the TAKEN and CLOSED
   events they will produce until those are on its CQ, and each handle
   that waits for room as one until its ROOM is; a send that would
-  be pending beyond it is `SYS_E_FULL`. 128: the language's coroutine
-  table has 128 slots and a coroutine parks on at most one send, so a
-  program of the language reaches it only by canceling senders. A
-  pending send, and a handle's wait for room, outlive a coroutine
-  canceled while it was parked on them, until the queue moves or
-  closes; at the limit the language's `send` reads `false`.
+  be pending beyond it is `SYS_E_FULL`. The limit of 128 matches the
+  language's coroutine table. A pending `sendraw` counts even after the
+  call returns. A pending send or a handle's wait for room also keeps
+  its slot when the coroutine waiting for it is canceled.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
@@ -768,7 +769,7 @@ The event, one page, read in place:
 ```mermaid
 flowchart TB
   subgraph page["struct sys_event: 4096 bytes, one CQ entry"]
-    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED or 0 once it has left the table, the Cell handle for READY and ENDED, 0 for the rest"]
+    H1["0: endpoint, uint64_t#59; the cell's handle named by the event kind, or 0"]
     H2["8: size, uint32_t#59; 12: kind, uint32_t"]
     H3["16: seq, uint64_t#59; send order across every endpoint, 0 for an event that is not a message"]
     H4["24: ncaps, uint32_t#59; 28: reserved, 0"]
@@ -823,8 +824,8 @@ flowchart TB
   offer E's queue in cursor order until it is empty or none can take
   (section 4). Draining a closed queue schedules every remaining credited
   receiver for delivery, including when a later doorbell takes the last
-  message. A cell's TAKEN and
-  CLOSED notes wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
+  message. A cell's TAKEN, CLOSED and ROOM notes
+  wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
   bounded by the pending count they come from; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
   credit) is the event until delivery emits it. The walk of the cell's

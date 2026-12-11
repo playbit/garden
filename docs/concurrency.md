@@ -233,8 +233,8 @@ flowchart LR
   when it would be, `sendraw` never waits, a send toward a device's
   end that has no room is `false`
   ([mailbox.md](mailbox.md#13-decisions) decision 14), and so is a send
-  of a cell that has 128 pending or waiting, which takes canceling
-  senders that wait (mailbox.md 3, "A pending send is bounded").
+  that needs a new pending slot when the cell has used all 128
+  (mailbox.md 3, "A pending send is bounded").
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

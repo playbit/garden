@@ -725,8 +725,7 @@ static struct cap* waiter_at(struct cell* k, uint32_t slot) {
 
 /* c's send through ep found every slot of q used and asked to be told:
  * the slot waits, after those that came before, unless it waits already.
- * SYS_E_AGAIN, or SYS_E_FULL for a cell with as many sends pending as it
- * may have (cell/sys.h, SYS_SENDS_PENDING_MAX), which is told nothing. */
+ * SYS_E_AGAIN, or SYS_E_FULL if a new wait would exceed SYS_SENDS_PENDING_MAX. */
 static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
     if (q->count != SYS_CHANNEL_DEPTH) {
         sv_die("bug: a slot waits for room at a queue that has some");
@@ -1065,8 +1064,8 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
     return 0;
 }
 
-/* The oldest TAKEN or CLOSED the cell is owed for a send (docs/mailbox.md
- * 3): the send is no longer pending once the note is on the CQ. */
+/* The oldest TAKEN, CLOSED or ROOM the cell is owed for a send
+ * (docs/mailbox.md 3). Posting it releases one pending slot. */
 static int deliver_note(struct cell* c, struct sys_event* e) {
     if (c->note_count == 0) {
         return 0;

@@ -767,8 +767,7 @@ static int ap_event(const struct sys_event* e) {
 }
 
 static int send_fragment(const uint8_t* wire, uint32_t n) {
-    /* sv has no room notification for a full pending queue. Let the
-     * consumer drain a bounded burst, then close a stalled conversation. */
+    /* Retry a full queue until the deadline, then close a stalled conversation. */
     uint64_t deadline = cell_ticks() + 5 * cell_ticks_per_second();
     int64_t  r;
     do {

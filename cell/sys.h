@@ -347,11 +347,11 @@
  * used is SYS_E_AGAIN in place of SYS_E_FULL, and the cell is owed one
  * SYS_EVENT_ROOM naming the handle, posted when a message has left that
  * queue or its direction has closed, which is when to send again
- * (docs/mailbox.md 3). One event for a handle however many of its sends
- * ask before it comes, one of the cell's pending sends until it is on the
- * CQ, and gone with the handle. A cell with SYS_SENDS_PENDING_MAX sends
- * pending gets SYS_E_FULL and is owed nothing for this one. An end sv
- * keeps for a device has no such queue, and its refusal stays SYS_E_FULL.
+ * (docs/mailbox.md 3). Requests on one handle share a wait until that
+ * take or close. Dropping the handle cancels the wait. After the take
+ * or close its event stays pending until posted and names 0 if the
+ * handle leaves before posting. Each new wait needs one pending slot,
+ * else SYS_E_FULL. Device ends give no ROOM event on SYS_E_FULL.
  * With SYS_MSG_NOW the flag is SYS_E_INVALID: no event says when a send
  * would complete at once. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
@@ -2005,9 +2005,7 @@ struct sys_inspect_space { /* 64 bytes */
  * it only to move an unread entry one place toward the newest ("Protocol").
  * The header is 96 bytes (docs/mailbox.md 7). */
 struct sys_event {
-    uint64_t endpoint;            /* the cell's handle of the endpoint a message arrived */
-                                  /* on, the sender's for TAKEN and CLOSED, the Cell     */
-                                  /* capability for READY and ENDED, else 0              */
+    uint64_t endpoint;            /* the handle named by the SYS_EVENT_* kind, or 0 */
     uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
     uint32_t kind;                /* SYS_EVENT_*: what the entry is */
     uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
