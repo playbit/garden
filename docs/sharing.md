@@ -13,6 +13,53 @@ to fetch both versions of Pong through the relay.
 [Frame contract and fixtures](source-pack.md) · [Source identity](source.md#sharing-source-by-hash)
 · [Implementation plan](sharing_plan.md)
 
+## Publish and run a range-backed app
+
+On the author's Garden, put the complete file, then explicitly export it
+to the configured public provider. The second command prints the v2 range
+ID. Use that ID in the G source, for example `const ATLAS str = blob "..."`.
+The first command prints the v1 whole-blob ID for the same file.
+
+```sh
+whole=$(garden blob -n author put atlas.bin)
+garden blob -n author export-range "$whole"
+# After putting the printed range ID in src/viewer.g
+garden src -n author import src
+source_hash=$(garden src -n author hash main viewer.main | cut -d' ' -f1)
+garden src -n author publish "$source_hash" --export-public
+```
+
+Publication with `--export-public` repeats the range upload from the author’s
+complete blob to obtain retention from the currently selected provider.
+Apps can also reference stock range descriptors supplied by the Garden image.
+Sharing one of those declarations uses the image’s configured origin. Offline
+Add still verifies its payload.
+
+Give the friend just `$source_hash`. On a Garden with source sharing and a
+public read origin configured, run the viewer as a compositor client.
+
+```sh
+garden run -n friend "$source_hash" client
+garden src -n friend status "$source_hash"
+```
+
+The verified closure is kept beside the friend's authored graph. The
+descriptor supplies `ATLAS.len`. Ordinary indexing fetches the manifest
+and the selected 2 MiB chunks. The same run command reopens the revision
+after reboot. With the origin offline, visited chunks remain readable and
+an uncached touch faults with `Unavailable`.
+
+To install the revision for offline use, run the following commands. If
+Add reports `fetching`, check status until it reports `installed`. A
+transfer failure can be retried with the same Add command. Verified chunks
+survive a failed attempt. Status reports `on-demand` for a retained run
+after reboot until Add succeeds.
+
+```sh
+garden src -n friend add "$source_hash"
+garden src -n friend status "$source_hash"
+```
+
 ## Follow one hash
 
 A share carries the full SHA-256 of the main definition, including its kind
@@ -39,7 +86,12 @@ sequenceDiagram
   A->>L: Stream selected objects packed together
   L->>B: Deliver bytes
   B->>B: Verify objects, program and reachable blob inventory
-  B->>B: Ask sys.fs to retain each payload, then pin, build and start
+  alt Run by hash
+    B->>B: Verify range descriptors and retain whole v1 assets
+    B->>B: Pin source, build and start with first-touch paging
+  else Add by hash
+    B->>B: Obtain and verify every required chunk before marking installed
+  end
 ```
 
 **One graph walk serves transfer and collection.** Read the outgoing hashes

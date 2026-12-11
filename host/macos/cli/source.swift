@@ -315,7 +315,7 @@ func blobRead(_ c: Connection, _ id: String, write: ([UInt8]) throws -> Void) th
 }
 
 // A blob operation's status other than 0 thrown, with the cell's diagnostics.
-private func blobStatus(_ c: Connection, _ op: String, _ status: Int64, _ err: [UInt8]) throws {
+func blobStatus(_ c: Connection, _ op: String, _ status: Int64, _ err: [UInt8]) throws {
     if status == 0 { return }
     if status < 0 && err.isEmpty { throw Failure(sourceRefusal(c, status)) }
     let said = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

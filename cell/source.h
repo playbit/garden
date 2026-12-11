@@ -77,17 +77,20 @@ enum source_ap_op {
 #define SOURCE_STATUS      24 /* where: source hash, installed/published/fetch state */
 #define SOURCE_DROP        25 /* where: source hash, remove pin and cancel pending fetch */
 #define SOURCE_COLLECT     26 /* collect unreachable source cache objects */
-#define SOURCE_PIN_TREE    27 /* where: installed hash; OUT logical name, FILE per namespace */
-#define SOURCE_PREVIEW     28 /* where: verified local function name, empty on a cache miss */
-#define SOURCE_INSTALLED   29 /* local installed pins: source hash and verified name per line */
-#define SOURCE_BUILD       30 /* where, name: checked flat binary bytes on OUT */
+#define SOURCE_PIN_TREE \
+    27 /* where: installed or on-demand hash; OUT logical name, FILE per namespace */
+#define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
+#define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
+#define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
 #define SOURCE_BLOB_PUT                                                       \
     31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \
         */
 #define SOURCE_BLOB_READ                                                                         \
     32 /* where: a base58 ID; socket text: u64 offset. The broker appends its u64 client number. \
         */
-#define SOURCE_KINDS 32
+#define SOURCE_ON_DEMAND    33 /* where: source hash, prepare to run with first-touch assets */
+#define SOURCE_EXPORT_RANGE 34 /* where: base58 public blob ID; OUT retained range ID */
+#define SOURCE_KINDS        34
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -111,8 +114,8 @@ enum source_ap_op {
 #define SOURCE_EXPORT_PUBLIC                                             \
     0x100 /* PUBLISH: export reachable bytes to the public blob provider \
            */
-#define SOURCE_BUILD_INSTALLED \
-    0x200                       /* BUILD: checked installed closure at the source hash in where */
+#define SOURCE_BUILD_PINNED \
+    0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

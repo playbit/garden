@@ -12,7 +12,7 @@ const PRESSURE_SIZE int = 12 * 1048576 + 17
 fn publiccall op int, id std.fs.Digest, count int, client ref sys.fs.shared.Client -> std.fs.Reply = {
   var q = std.fs.Request { op = op, count = count }
   store q.data 0 id
-  sys.fs.shared.call client q
+  sys.fs.shared.call client q None
 }
 
 fn cacheput seed int, size int, client ref sys.fs.shared.Client -> std.fs.Digest = {
@@ -193,7 +193,7 @@ fn cachejob request ref blobworker.Request -> sys.fs.blobs.Status = {
     assert !fs.cache.loaded && !fs.cache.inventoried
     var read = std.fs.Request { op = std.fs.SHARE_RANGE, offset = 13, count = 1 }
     store read.data 0 id
-    var reply = fs.shared.call client read
+    var reply = fs.shared.call client read None
     assert reply.status == std.fs.Ok && reply.count == 1
     let bytes = try map (try reply.memory)
     assert bytes[0] == 14

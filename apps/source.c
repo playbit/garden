@@ -561,15 +561,14 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
     struct commit commit;
     /* Installed packages, including their checked children, are available
      * independently of how much editing history this Garden has retained. */
-    struct kv_cursor local;
-    uint8_t          prefix = 'p';
-    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
-         r = kv_next(g->s, &local))
-    {
+    struct share_roots roots;
+    if (!share_roots(g, &roots))
+        return 2;
+    for (uint32_t i = 0; i < roots.count; i++) {
         if (lookup_expired())
             return 2;
-        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
-            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+        if ((roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
+            && share_walk(g, roots.id[i], &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
             && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
             return graph_read_loaded(g, 1);
     }
@@ -580,7 +579,8 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
         if (find_tree(g, main_root, name))
             return graph_tree_read(g, main_root, 1);
     }
-    prefix = KEY_SESSION;
+    struct kv_cursor local;
+    uint8_t          prefix = KEY_SESSION;
     for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
          r = kv_next(g->s, &local))
     {
@@ -785,14 +785,15 @@ static int source_build(struct graph* g, const struct source_request* q) {
     char         found[DEF_STR_MAX];
     const char*  name = private_build ? found : q->name;
     struct where snapshot;
-    uint8_t      installed[32];
-    int          pinned = q && (q->flags & SOURCE_BUILD_INSTALLED);
+    uint8_t      pinned_root[32];
+    int          pinned = q && (q->flags & SOURCE_BUILD_PINNED);
     int          status =
         !graph_begin(g) ? 2
         : private_build ? find_build(g, found)
         : pinned
-            ? (graph_unhex(q->where, installed) && share_pinned(g, installed, SHARE_INSTALLED)
-                       && share_walk(g, installed, &closure, found) == SHARE_OK
+            ? (graph_unhex(q->where, pinned_root)
+                       && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
+                       && share_walk(g, pinned_root, &closure, found) == SHARE_OK
                        && !strcmp(found, name)
                    ? 0
                    : 2)
@@ -1187,6 +1188,8 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_APPS] = F_WHERE,
     [SOURCE_PUBLISH] = F_WHERE,
     [SOURCE_ADD] = F_WHERE,
+    [SOURCE_ON_DEMAND] = F_WHERE,
+    [SOURCE_EXPORT_RANGE] = F_WHERE,
     [SOURCE_STATUS] = F_WHERE,
     [SOURCE_PREVIEW] = F_WHERE,
     [SOURCE_DROP] = F_WHERE,
@@ -1218,11 +1221,11 @@ static int request_fields(const struct source_request* q) {
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
-        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_PUBLISH                      ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_BUILD                        ? SOURCE_BUILD_INSTALLED | SOURCE_IF_ROOT
-        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
+        : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_BUILD                            ? SOURCE_BUILD_PINNED | SOURCE_IF_ROOT
+        : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
         : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
@@ -1457,13 +1460,22 @@ static int shared_source(const struct source_request* q) {
             (void)send_ap(AP_DROP, root, 32);
         return 0;
     }
-    if (q->kind == SOURCE_ADD) {
-        enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+    if (q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND) {
+        int               on_demand = q->kind == SOURCE_ON_DEMAND;
+        enum share_result result = share_pin(
+            g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
+        if (result == SHARE_OK && on_demand) {
+            if (!memcmp(peer.root, root, 32))
+                fetch_failed = 0;
+            out_put(g->out, "ready locally\n");
+            return 0; /* A local run leaves the active publication serving. */
+        }
         publication = PUB_NONE;
         ap_pending = 0;
         peer.fetching = 0;
+        peer.on_demand = on_demand;
         peer.objects = peer.bytes = 0;
         elapsed = 0;
         fetch_failed = 0;
@@ -1514,9 +1526,10 @@ static int shared_source(const struct source_request* q) {
         status_watched = 1;
         int         last = !memcmp(root, peer.root, 32);
         const char* state =
-            last && (peer.fetching || ap_pending) ? "fetching"
-            : last && fetch_failed                ? "failed"
-            : installed                           ? "installed"
+            last && (peer.fetching || ap_pending)    ? "fetching"
+            : last && fetch_failed                   ? "failed"
+            : installed                              ? "installed"
+            : share_pinned(g, root, SHARE_ON_DEMAND) ? "on-demand"
             : share_pinned(g, root, SHARE_PUBLISHED)
                 ? "published"
                 : "absent";
@@ -1545,8 +1558,10 @@ static int shared_source(const struct source_request* q) {
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
-    if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
-        out_put(g->err, "source: no verified installed program at this hash\n");
+    if ((!installed && !share_pinned(g, root, SHARE_ON_DEMAND))
+        || share_walk(g, root, &closure, name) != SHARE_OK)
+    {
+        out_put(g->err, "source: no verified program pinned at this hash\n");
         return graph_end(g, 2);
     }
     out_put(g->out, name);
@@ -1736,7 +1751,8 @@ static int64_t run(const struct source_request* q) {
             return status;
         }
         case SOURCE_ADD:
-        case SOURCE_PREVIEW: {
+        case SOURCE_ON_DEMAND:
+        case SOURCE_PREVIEW:   {
             install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
             int status = shared_source(q);
             install_deadline = 0;
@@ -1754,9 +1770,10 @@ static int64_t run(const struct source_request* q) {
             out_printf(g->out, "%u cached objects collected\n", removed);
             return 0;
         }
-        case SOURCE_APPS:      return graph_apps(g, q->where);
-        case SOURCE_BLOB_PUT:  return blob_put((const uint8_t*)transfer, q->text);
-        case SOURCE_BLOB_READ: return blob_read(q->where, (const uint8_t*)transfer, q->text);
+        case SOURCE_APPS:         return graph_apps(g, q->where);
+        case SOURCE_EXPORT_RANGE: return export_range(q->where);
+        case SOURCE_BLOB_PUT:     return blob_put((const uint8_t*)transfer, q->text);
+        case SOURCE_BLOB_READ:    return blob_read(q->where, (const uint8_t*)transfer, q->text);
     }
     return SYS_E_INVALID;
 }
@@ -1773,7 +1790,8 @@ static void serve(const struct source_request* q) {
     }
     serving = 0;
     answer_send(SOURCE_DONE, status);
-    if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_DROP)
+    if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
+        || q->kind == SOURCE_DROP)
         status_changed();
 }
 
@@ -1870,6 +1888,10 @@ void cell_main(const struct sys_boot_info* boot) {
     peer.g = &graph;
     peer.send = send_peer;
     store_open();
+    struct kv_stat at_open;
+    kv_stat(graph.s, &at_open);
+    if (share_restore_runs(&graph, &closure) || store_settle(&at_open))
+        fail("restoring retained source runs");
     graph.hold_assets = hold_assets;
     graph.transfer_assets = transfer_assets;
     graph.verify_local_assets = verify_local_assets;

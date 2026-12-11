@@ -756,7 +756,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     let path = URL(fileURLWithPath: out).appendingPathComponent(relative)
     var contents: [UInt8] = []
     var overflow = false
-    let request = SourceRequest(kind: SOURCE_BUILD, flags: pinned ? SOURCE_BUILD_INSTALLED : SOURCE_IF_ROOT,
+    let request = SourceRequest(kind: SOURCE_BUILD, flags: pinned ? SOURCE_BUILD_PINNED : SOURCE_IF_ROOT,
                                 base: root, at: point, name: name)
     let built = try sourceRequest(c, request, out: { part in
         if part.count > BINARY_MAX - contents.count { overflow = true }

@@ -24,23 +24,26 @@ type Operation = rec
   digest std.fs.Digest,
   memory opt cap Memory,
   reply opt wchan std.fs.Reply,
-  assigned opt Assignment
+  assigned opt Assignment,
+  cachedonly bool,
+  progress opt wchan std.fs.Reply
 
 type Client = rec out opt wchan Operation
 
 -- A put that cannot start is told so now, not once the worker is free:
 -- a seal keeps the worker for as long as its hash takes.
-fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
+fn call client ref Client, q ref std.fs.Request, progress opt wchan std.fs.Reply -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_RANGE && (q.offset < 0 || q.count < 0 || q.count > fs.WINDOW) then return fs.Reply { status = fs.Invalid }
+  if (q.op == fs.SHARE_INSTALL_RANGE || q.op == fs.SHARE_EXPORT_RANGE) && (q.mode < 0 || q.mode > 1) then return fs.Reply { status = fs.Invalid }
   let digest = try decode fs.Digest q.data[0..32]
   if q.op == fs.SHARE_MAP || q.op == fs.SHARE_GRANT || q.op == fs.SHARE_RANGE then {
     var local = read digest q.op q.offset q.count
     if q.op != fs.SHARE_RANGE || local.status != fs.Missing then return local
   }
-  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE then return fs.Reply { status = fs.Denied }
+  if (q.op < fs.SHARE_EXPORT || q.op > fs.SHARE_WRITE) && q.op != fs.SHARE_RANGE && q.op != fs.SHARE_EXPORT_RANGE && q.op != fs.SHARE_INSTALL_RANGE then return fs.Reply { status = fs.Denied }
   if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
-  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None }
+  submit client Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, None, None, q.mode == 1, progress }
 }
 
 fn submit client ref Client, request Operation -> std.fs.Reply = {
@@ -263,6 +266,13 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   if q.op == fs.SHARE_WRITE then return piece q
   if q.op == fs.SHARE_RANGE then return ranges.read q.digest q.offset q.count provider false
+  if q.op == fs.SHARE_INSTALL_RANGE then {
+    if q.cachedonly then {
+      var offline = Provider { }
+      return ranges.install q.digest offline
+    }
+    return ranges.install q.digest provider
+  }
   var id = q.digest
   var kept = fs.Missing
   var sealing = -1
@@ -288,7 +298,15 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     var pin = blobs.Pin { id, info.descriptor, cached }
     cache.upload = Some id
     if q.op == fs.SHARE_EXPORT_RANGE then {
-      let result = ranges.publish pin provider
+      let result = ranges.publish pin provider { ordinal =>
+        if let tx = q.progress then {
+          q.progress = Some (clone tx)
+          select {
+            send tx fs.Reply { status = fs.Busy, info = fs.FileInfo { file = ordinal } } => { }
+            default => { }
+          }
+        }
+      }
       cache.upload = None
       if cached && result.status == fs.Ok then cache.touch id
       return result

@@ -173,7 +173,7 @@ a compositor client drew Clicker's first frame and exited 0.
    candidate out of use.
 3. **Miss.** The source cell resolves the requested P against a retained
    graph snapshot. For Clicker it follows the constant's `prog` reference
-   at the indexed commit. A hash-only request checks installed closures
+   at the indexed commit. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
    its absolute 90-second deadline. Source reserves the 60-second worker job
    and its one-second terminal reply allowance before submitting any C.
@@ -302,7 +302,7 @@ precedes the optional named-program trailer. Bit 1 in the binary flags,
 
 For GBD1, source checks the hash B of the complete compiler reply and
 verifies its manifest against the live checker before returning the binary.
-Building by an installed source hash checks the exact local program closure.
+Building by source hash checks the exact local program closure pinned by Add or an on-demand run.
 For a local installation, Source checks each reachable blob in the
 public catalog or the filesystem's public blobs. For a shared installation,
 Source reconstructs the closure and

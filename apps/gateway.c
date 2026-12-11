@@ -1869,7 +1869,8 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
             /* File exports, executable bytes and blobs are Mac transfers. Home's
              * Run continues to use AGENT_RUN and its existing build service. */
             return kind != SOURCE_EXPORT && kind != SOURCE_BUILD && kind != SOURCE_BLOB_PUT
-                && kind != SOURCE_BLOB_READ;
+                && kind != SOURCE_BLOB_READ && kind != SOURCE_EXPORT_RANGE
+                && kind != SOURCE_ON_DEMAND;
         }
         case AGENT_THREADS:     /* the home would be asking itself */
         case AGENT_THREAD_READ:
