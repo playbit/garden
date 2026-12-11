@@ -3352,6 +3352,69 @@ static void room_limit(struct cell* t, uint32_t had) {
     CHECK(c->pending == had);
 }
 
+/* A handle that waits for room leaves its cell's table in a message,
+ * moved and then lent (sv/mailbox.c, attachment_sent): its wait goes with
+ * it as with a dropped one's, no event comes, and the queue's list keeps
+ * the other. The fuzzed streams fill no queue, so no stream has a waiter
+ * to move. Cell 0 waits through two handles at a queue cell 1 filled,
+ * and sends each on a buffered Channel to cell 3. */
+static void room_leaves(struct cell* t) {
+    struct cell*  c = sv_cell(0);
+    int64_t       rx;
+    uint32_t      sending, carrying, receiving;
+    struct queue* q = object_queue(room_queue(t, &rx, &sending));
+    object_create_channel(2, 3, &t->share, &carrying, &receiving);
+    int64_t         carried = give(t, receiving, SYS_RIGHT_RECV);
+    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = (uint64_t)carried };
+    count.flags = SYS_RECV_CANCEL;
+    CHECK(mail_op(3, count) == 0);
+    int64_t         carrier = give(c, carrying, SYS_RIGHT_SEND);
+    int64_t         other = give(sv_cell(1), sending, SYS_RIGHT_SEND);
+    uint32_t        others = sv_cell(1)->pending;
+    uint32_t        had = c->pending;
+    struct sys_slot fill = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)other };
+    struct sys_slot nop = { .op = SYS_OP_NOP };
+    for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++)
+        CHECK(mail_op(1, fill) > 0);
+    int64_t h[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        h[i] = give(c, sending, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+        CHECK(send_room(0, h[i]) == SYS_E_AGAIN);
+    }
+    CHECK(c->pending == had + 2 && q->room_cell == 0 && q->room_slot != q->room_last_slot);
+    uint32_t head = c->cq_head;
+    for (uint32_t i = 0; i < 2; i++) { /* moved, then lent */
+        struct sys_attachment at = { .handle = (uint64_t)h[i], .rights = SYS_RIGHT_SEND };
+        at.disposition = i == 0 ? SYS_CAP_MOVE : SYS_CAP_LEND;
+        m.scratch = 0;
+        struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)carrier, .e = 1 };
+        send.d = put(c, &at, sizeof at);
+        CHECK(mail_op(0, send) == 0);
+        CHECK(c->pending == had + 1 - i && c->cq_head == head);
+        if (i == 0) {
+            CHECK(q->room_slot != 0 && q->room_slot == q->room_last_slot);
+        } else {
+            CHECK(q->room_slot == 0 && q->room_last_slot == 0);
+        }
+        audit();
+    }
+    /* the carrier closes with both queued: the loan comes back, and waits for nothing */
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)carried }) == 0);
+    c->ring->cq_tail = c->cq_head;
+    CHECK(mail_op(0, nop) == 0);
+    CHECK(c->pending == had && q->room_slot == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[1] }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)carrier }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)other }) == 0);
+    for (uint32_t n = 0; n < 8 && sv_cell(1)->pending != others; n++) { /* its CLOSEDs, read */
+        sv_cell(1)->ring->cq_tail = sv_cell(1)->cq_head;
+        CHECK(mail_op(1, nop) == 0);
+    }
+    CHECK(sv_cell(1)->pending == others && c->pending == had);
+    audit();
+}
+
 static void room_waiters(void) {
     struct cell* t = sv_cell(3);
     uint32_t     had[CELLS]; /* the sends earlier runs left pending: counted from them */
@@ -3481,6 +3544,7 @@ static void room_waiters(void) {
     CHECK(sv_cell(2)->pending == 0 && send_room(2, h[2]) == SYS_E_CLOSED);
     CHECK(mail_op(2, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[2] }) == 0);
     room_limit(t, had[0]);
+    room_leaves(t);
     for (uint32_t k = 0; k < CELLS; k++) { /* what the takes and the close owed, read */
         sv_cell(k)->ring->cq_tail = sv_cell(k)->cq_head;
         CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
