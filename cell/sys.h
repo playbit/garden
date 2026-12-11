@@ -1935,7 +1935,7 @@ struct sys_log_chunk {
     uint64_t time_ns; /* wall clock when flushed */
     uint32_t size;
     uint8_t  text[256];
-    uint32_t reserved;
+    uint32_t diagnostic; /* 1 for a complete supervisor message, 0 for stdout */
 };
 _Static_assert(
     sizeof(struct sys_log_header) == 16 && sizeof(struct sys_log_chunk) == 272,

@@ -440,7 +440,8 @@ fn composer = {
           ui.again ()
         }
       }
-      if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
+      let row = if selected == PageCell then cell.selectedrow () else -1
+      if !nochip && (selected == PageNode || row >= 0) then chip row
       let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { what gesture text =>
         if what == ui.edit.PASTE then clip.draftpaste gesture
         what != ui.edit.PASTE && clip.publish text
@@ -453,11 +454,11 @@ fn composer = {
             data.addtext (ref about) "About "
             data.addtext (ref about) full
             data.addtext (ref about) ": "
-          } else if !nochip && selected == PageCell && data.cellindex selcell >= 0 then {
+          } else if !nochip && row >= 0 then {
             let cell = look.num "About cell " selcell
             data.addtext (ref about) cell
             data.addtext (ref about) ", "
-            data.addtext (ref about) data.cells[data.cellindex selcell].label
+            data.addtext (ref about) data.cells[row].label
             data.addtext (ref about) ": "
           }
           let q = data.say current drafttext[0..draft.len] about
@@ -478,7 +479,7 @@ fn composer = {
 -- What is selected, on dark grey: the node's icon and path, or the
 -- cell's label and machine, cut where it does not fit; the cross at the
 -- right end takes it off the composer.
-fn chip = {
+fn chip row int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
     var name = buffer 64 byte
@@ -487,13 +488,10 @@ fn chip = {
       ui.icon (look.kindicon data.entries[e].kind) true
       name = look.path (data.fullname e)
     } else {
-      let c = data.cellindex selcell
       ui.icon ui.icons.Circle true
-      if c >= 0 then {
-        data.add (ref name) data.cells[c].label
-        data.add (ref name) " on "
-        data.add (ref name) data.machines[data.cells[c].machine].name
-      }
+      data.add (ref name) data.cells[row].label
+      data.add (ref name) " on "
+      data.add (ref name) data.machines[data.cells[row].machine].name
     }
     ui.cut name look.ONCHROME ui.Start
     ui.press 1 { w = look.ICON, h = look.ICON } { p =>

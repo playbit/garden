@@ -16,6 +16,20 @@ fn main = {
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell
   data.ncells = 1
+  data.add (ref data.cells[0].label) "replacement"
+  data.add (ref data.machines[0].name) "here"
+  data.cells[0].incarnation = 2
+  for inc in 1..3 {
+    home.selinc = u64 inc
+    ui.describe { panel.composer () }
+    var chip = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && data.same latin.lines[e.off].run.source "replacement on here" then chip = true
+    }
+    assert chip == (inc == 2)
+  }
+  print "homepanel: a reused cell slot supplied no context chip for its old page\n"
   signin.dialog = true
   signin.error = signin.Missing
   assert data.post 0 data.Agent 0 "Agent" "Earlier"

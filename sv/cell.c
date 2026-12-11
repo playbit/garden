@@ -34,9 +34,10 @@ static void say(const struct cell* c, const char* what) {
 
 /* Save exactly what is flushed to stdout. Zero the unused bytes before
  * they can be read by the Instance inspector, including after slot reuse. */
-static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size) {
+static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size, bool diagnostic) {
     struct sys_log_chunk* chunk = &c->log[c->log_past++ % SYS_LOG_CHUNKS];
-    *chunk = (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size };
+    *chunk =
+        (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size, .diagnostic = diagnostic };
     memcpy(chunk->text, bytes, size);
 }
 
@@ -45,7 +46,7 @@ static void log_reason(struct cell* c, const char* reason) {
     uint32_t n = 0;
     while (n < sizeof c->log[0].text && reason[n] != 0)
         n++;
-    log_chunk(c, (const uint8_t*)reason, n);
+    log_chunk(c, (const uint8_t*)reason, n, true);
 }
 
 /* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
@@ -56,7 +57,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         c->line[c->line_len++] = bytes[i];
         if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
-            log_chunk(c, c->line, c->line_len);
+            log_chunk(c, c->line, c->line_len, false);
             int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
             c->line_len = 0;
             if (r < 0) {
@@ -70,7 +71,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
 /* What the cell printed of a line so far, before sv prints about it. */
 static void cell_out_flush(struct cell* c) {
     if (c->line_len != 0) {
-        log_chunk(c, c->line, c->line_len);
+        log_chunk(c, c->line, c->line_len, false);
         (void)write_all(SV_STDOUT, c->line, c->line_len);
         c->line_len = 0;
     }
@@ -3021,6 +3022,7 @@ int cell_ram_writable(const struct cell* c, uint64_t ipa, uint64_t len) {
  * reported address. The other cells continue. */
 static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why);
     say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
     print_hex(SV_STDERR, e->addr);
     print_str(SV_STDERR, ": ");
@@ -3241,7 +3243,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
             say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
             print_hex(SV_STDERR, e->addr);
             print_str(SV_STDERR, ": ");
-            space_access_say(c, e->addr, r);
+            log_reason(c, space_access_say(c, e->addr, r));
             cell_finish(c, SYS_EXIT_FAULTED, 1);
             return;
         case SPACE_ACCESS_DEAD: break;
@@ -3316,7 +3318,11 @@ static void cell_run(struct cell* c) {
             /* A kick can precede the doorbell even after the cell has
              * advanced head. Only a doorbell authorizes a new drain. */
             break;
-        case VM_EXIT_FAILED: cell_finish(c, SYS_EXIT_FAULTED, 1); break;
+        case VM_EXIT_FAILED:
+            cell_out_flush(c);
+            log_reason(c, "Cell task ended unexpectedly");
+            cell_finish(c, SYS_EXIT_FAULTED, 1);
+            break;
     }
 }
 
