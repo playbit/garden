@@ -738,7 +738,9 @@ type Stream = rec
   line int,
   start int,
   comments int,
-  block bool,
+  fence byte,
+  width int,
+  foreign bool,
   definition bool,
   code bool
 
@@ -765,13 +767,33 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
     }
     let line = a[left..right]
     let old = p.start
-    if data.same line "```" || data.same line "```g" || data.same line "```G" then {
-      p.block = !p.block
-      p.code = true
-      p.start = if p.block then p.line else -1
+    var width = 0
+    if line.len >= 3 && (line[0] == 96 || line[0] == 126) then {
+      while width < line.len && line[width] == line[0] { width = width + 1 }
+    }
+    if width >= 3 && p.width == 0 then {
+      p.fence = line[0]
+      p.width = width
+      var tag = width
+      while tag < line.len && (line[tag] == 32 || line[tag] == 9) { tag = tag + 1 }
+      var end = tag
+      while end < line.len && line[end] != 32 && line[end] != 9 { end = end + 1 }
+      let g = data.same line[tag..end] "g" || data.same line[tag..end] "G"
+      p.foreign = tag < line.len && !g
+      p.code = p.code || g
+      p.start = if g then p.line else -1
       p.comments = -1
       p.definition = false
       if old >= 0 && first > old then return old, first - old
+    } else if p.width > 0 && width >= p.width && width == line.len && line[0] == p.fence then {
+      p.width = 0
+      p.foreign = false
+      p.start = -1
+      p.comments = -1
+      p.definition = false
+      if old >= 0 && first > old then return old, first - old
+    } else if p.foreign then {
+      continue
     } else if (left == first || !p.definition) && declaration line then {
       let start = if p.comments >= 0 then p.comments else first
       let split = p.definition

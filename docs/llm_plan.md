@@ -72,7 +72,7 @@ then starts a fresh ask with the compiler's diagnostic. Repairs update
 the draft in place. If repair stops, definitions accepted by the graph
 remain in the session. A draft open with edits before the turn is left
 uncommitted for its owner. Home compares the complete draft and ref tree hashes,
-including free headings.
+including free headings. Fences tagged with another language stay in chat.
 The ask id distinguishes any remaining pieces of the cancelled reply.
 At the reply limit, Home checks the complete prefix and tells the person
 if only that prefix was committed.

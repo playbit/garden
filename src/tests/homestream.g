@@ -41,7 +41,7 @@ fn main = {
           if inspect then {
             assert body && scrubbed
             print "homestream: follow-up received the current main body and scrub fn\n"
-            emit (clone out) h.id "The app prints the result of broken."
+            emit (clone out) h.id "The app prints the result of broken.\n\n```text\n42\n```"
             try send out (sys.llm.done h.id { status = llm.Stop } "")
           } else if hold then {
             held = h.id

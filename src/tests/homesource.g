@@ -56,6 +56,7 @@ fn main = {
   real.cell ap
   real.finish 0
   assert data.cells[0].program.len == 0
+  explanationfences ()
   cancelledop ()
   aliaslinks ()
   print "homesource: old and current AP source links resolved\n"
@@ -98,4 +99,20 @@ fn cancelledop = {
   llm.closed 2
   assert real.nasks == 3 && real.nsent == 3 && !llm.slots[0].opdone
   print "homesource: concluded thread withdrew only the unsent source request\n"
+}
+
+-- A fenced example stays in chat even when its body looks like G. The
+-- following G fence can arrive in pieces and only its own body is staged.
+fn explanationfences = {
+  use sys.home.llm
+  var p = llm.Stream { start = -1, comments = -1 }
+  let s = "See this example:\n````text\n42\n```\nfn bogus = 0\n````\n```\n42\n```\n"
+  let _, size = llm.nextdefinition (ref p) s true true
+  assert size == 0 && !p.code
+  var q = llm.Stream { start = -1, comments = -1 }
+  let mixed = "~~~text\nfn wrong = 0\n~~~\n```g\tapp\nfn right = 1\n```"
+  let _, incomplete = llm.nextdefinition (ref q) mixed[0..mixed.len - 1] false false
+  assert incomplete == 0 && q.code
+  let start, n = llm.nextdefinition (ref q) mixed true true
+  assert sys.home.data.same mixed[start..start + n] "fn right = 1\n"
 }
