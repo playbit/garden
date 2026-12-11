@@ -737,14 +737,14 @@ func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int3
         stageURL = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                appropriateFor: destination, create: true)
     } catch {
-        throw Failure("cannot create replacement directory for " + path + ": " + error.localizedDescription)
+        throw Failure("cannot stage " + path)
     }
     let stageName = stageURL.lastPathComponent
     let stageParent = open(stageURL.deletingLastPathComponent().path, O_SEARCH | O_CLOEXEC)
-    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot open replacement parent for " + path + ": " + String(cString: strerror(errno))) }
+    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
     defer { close(stageParent) }
     let stage = openat(stageParent, stageName, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
-    guard stage >= 0 else { throw Failure("cannot open replacement directory for " + path + ": " + String(cString: strerror(errno))) }
+    guard stage >= 0 else { throw Failure("cannot stage " + path) }
     defer {
         var held = stat(), named = stat()
         if fstat(stage, &held) == 0,
@@ -763,7 +763,7 @@ func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int3
         throw Failure("cannot protect replacement staging for " + path)
     }
     let fd = openat(stage, "file", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { throw Failure("cannot create replacement file for " + path + ": " + String(cString: strerror(errno))) }
+    guard fd >= 0 else { throw Failure("cannot stage " + path) }
     defer {
         _ = unlinkat(stage, "file", 0)
         close(fd)
@@ -812,20 +812,20 @@ private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ pa
                                 extendedAttributes: Bool) throws {
     var before = stat(), sourceAfter = stat(), result = stat()
     guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
+          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0,
           fchown(destination, before.st_uid, before.st_gid) == 0,
-          fchmod(destination, before.st_mode & 0o7777) == 0,
-          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0 else {
+          fchmod(destination, before.st_mode & 0o7777) == 0 else {
         throw Failure("cannot preserve metadata for " + path)
     }
-    // fcopyfile omits inherited ACEs. A new mirror file needs the same
-    // inherited ACL as the empty file created in its destination directory.
+    // fcopyfile omits inherited entries. Install the ACL last because it can
+    // deny metadata writes on the staged file.
     if let acl = acl_get_fd_np(source.fd, ACL_TYPE_EXTENDED) {
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
         guard acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED) == 0 else {
-            throw Failure("cannot preserve ACL for " + path)
+            throw Failure("cannot preserve metadata for " + path)
         }
     } else if errno != ENOENT {
-        throw Failure("cannot read ACL for " + path)
+        throw Failure("cannot inspect metadata for " + path)
     }
     guard fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
           fstat(destination, &result) == 0,
