@@ -481,9 +481,8 @@ void mailbox_discard(void) {
         sv_queue_left(e); /* init's boot queue: what sv owed it goes with its messages */
     }
     while (unbound_count != 0) { /* Bound: SYS_ASSET_TABLES_MAX */
-        /* A Space or the image's catalog each (sv/cell.c, op_assets_bind):
-         * no endpoint and no blob table, so a release lists nothing above
-         * and nothing here. */
+        /* Only a Space, the catalog or a SEND hold. None holds RECV or
+         * names another table, so none queues more discards above. */
         static uint32_t objects[SYS_ASSET_OBJECTS_MAX];
         uint32_t        payer;
         uint32_t        count = object_unbind(unbound_list[--unbound_count], objects, &payer);
@@ -491,7 +490,7 @@ void mailbox_discard(void) {
             share_repay(share_of(payer), count); /* the table's share paid one each */
         }
         for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
-            cap_release(objects[i], SYS_RIGHT_READ);
+            cap_release(objects[i], bound_rights(objects[i]));
         }
     }
     while (unheld_count != 0) { /* Bound: the table; a free makes no entry */
@@ -1147,12 +1146,102 @@ static bool offer_cells(struct object* o, struct queue* q, uint64_t lo, uint32_t
     return false;
 }
 
+/* A private one-message channel for this fault. The stopped cell owns the
+ * only RECV. Its zero credits keep even an immediate reply off the CQ.
+ * Teardown closes it with the rest of the cell's caps. */
+int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s) {
+    if (s->flags || s->c || s->d || s->e || s->f || s->b % SYS_BLOCK_SIZE || !c->assets)
+        return SYS_E_INVALID;
+    int64_t bound = object_bound(c->assets - 1, s->a);
+    if (bound < 0 || object_at((uint32_t)bound)->kind != SYS_OBJ_CHANNEL)
+        return SYS_E_RIGHTS;
+    uint32_t dest = object_at((uint32_t)bound)->peer;
+    if (!object_at(dest)->receivers)
+        return SYS_E_CLOSED;
+    /* The privileged binder sponsors the reply channel: its far end may
+     * stay with sys.fs after this reader's slot is available for reuse. */
+    uint32_t owner = object_at((uint32_t)bound)->owner;
+    if (object_queue(dest)->count >= object_at(dest)->depth)
+        return SYS_ASSET_PAGE_FULL;
+    if (cell_cap_reserve(c, 1) < 0)
+        return SYS_E_FULL;
+    if (!channels_room(share_of(owner)))
+        return SYS_ASSET_PAGE_FULL;
+    uint32_t rx, tx;
+    object_create_channel(1, owner, share_of(owner), &rx, &tx);
+    int64_t h = cell_cap_give(c, rx, SYS_RIGHT_RECV);
+    if (h < 0)
+        sv_die("bug: no slot for reserved pager reply");
+    struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_CHANNEL);
+    cap_receiver(&c->caps, k)->counted = 1;
+    struct sys_asset_page page = { .offset = s->b };
+    struct msg_cap        reply = { .object = tx, .rights = SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE };
+    object_hold(tx, reply.rights);
+    if (!queue_push(
+            object_queue(dest), (const uint8_t*)&page, sizeof page, &reply, 1, UINT32_MAX, 0, 0))
+        sv_die("bug: no reserved pager queue entry");
+    c->page_reply = h;
+    c->wait_until = sv_now_ns() + SYS_ASSET_PAGE_WAIT_NS;
+    sv_cell_state_set(c, CELL_WAITING);
+    cell_offer(dest);
+    return 0;
+}
+
+/* The cell's own turn consumes the answer. Only a read-only Space can
+ * cross here, with the same charge transfer as a normal message. Closing
+ * an invalid answer releases every attachment still in the mailbox. */
+void mailbox_page_finish(struct cell* c) {
+    struct cap*     k = cap_lookup(&c->caps, c->page_reply, SYS_OBJ_CHANNEL);
+    uint32_t        rx = k->object;
+    struct message* m = queue_peek(object_queue(rx));
+    int64_t         result = SYS_E_CLOSED;
+    bool            waiting = sv_now_ns() < c->wait_until;
+    if (m && waiting) {
+        struct sys_asset_page_reply reply;
+        result = SYS_E_INVALID;
+        if (m->size == sizeof reply) {
+            memcpy(&reply, m->payload, sizeof reply);
+            if (reply.status && !reply.space.tag && !m->ncaps)
+                result = -(int64_t)SYS_ASSET_PAGE_STATUS - reply.status;
+            if (!reply.status && reply.space.tag == 1 && m->ncaps == 1
+                && object_at(m->caps[0].object)->kind == SYS_OBJ_SPACE
+                && (m->caps[0].rights & ~SYS_RIGHT_TRANSFER) == SYS_RIGHT_READ)
+            {
+                result = cell_cap_reserve(c, 1);
+                if (result >= 0) {
+                    result = take_cap(c, m, &m->caps[0]);
+                    queue_take(rx, c->index);
+                }
+            }
+        }
+    } else if (waiting && object_at(object_at(rx)->peer)->senders) {
+        sv_cell_state_set(c, CELL_WAITING);
+        return;
+    }
+    k = cap_lookup(&c->caps, c->page_reply, SYS_OBJ_CHANNEL);
+    c->page_reply = 0;
+    c->wait_until = 0;
+    cell_cap_close(c, k);
+    mailbox_discard();
+    struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
+    slot->result = result;
+}
+
 /* Choose a taker anew for each queued message. Only sv_queue_left can add
  * to this queue under us, at most one EXITED per cell slot. An unsuccessful
  * lap leaves the oldest message queued for a later credit or CQ release. */
 static void offer(uint32_t e) {
     struct object* o = object_at(e);
     struct queue*  q = object_queue(e);
+    if (o->recv_first) {
+        struct cell* c = sv_cell(o->recv_first->cell);
+        if (c->page_reply && o->recv_first->pull_handle == (uint64_t)c->page_reply
+            && c->state == CELL_WAITING)
+        {
+            sv_cell_state_set(c, CELL_RUNNABLE);
+            cell_wake(c);
+        }
+    }
     if (!q->count) {
         tell_if_closed(o); /* a last SEND drop with no messages to offer */
         return;

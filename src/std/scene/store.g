@@ -381,6 +381,8 @@ fn resourceof k int, hash arr 32 byte -> int = {
 -- child of its own, so one is never put over a node that has some.
 -- v is its sender's to change, so what is kept of it is a copy, and a
 -- refusal leaves the node as it was.
+-- The wheel or scrollbar may have moved the group since its last put.
+-- An active scroll motion still compares against its target.
 fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> RefusalReason = {
   if r.id == 0 || int r.id > NODES then return BadId
   if !numbers r then return BadNumber
@@ -479,6 +481,10 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
   if same then {
     let to = look i r
+    if scrolled && nodes[i].tracks[SCROLL].curve == NoCurve then {
+      was[SX] = nodes[i].cur[SX]
+      was[SY] = nodes[i].cur[SY]
+    }
     if elsewhere then {
       was[0] = to[0]
       was[1] = to[1]
@@ -906,9 +912,10 @@ fn unsend i int, k int = {
 -- of. SX and SY are where the scroll is among the 18.
 const TRACKS int = 5
 
--- The track of the two colors.
-const COLORS int = 4
+-- The tracks of the scroll offsets and of the two colors.
+const SCROLL int = 2
 
+const COLORS int = 4
 const SX int = 4
 const SY int = 5
 
@@ -1616,7 +1623,7 @@ fn since tick float, start float -> float = if tick > start then tick - start el
 -- there at once, and whatever motion its scroll was in is over.
 fn scrollto i int, axis int, v f32 = {
   nodes[i].cur[if axis == 0 then SY else SX] = v
-  nodes[i].tracks[2] = Track { }
+  nodes[i].tracks[SCROLL] = Track { }
 }
 
 -- ---- Scrollbars ----

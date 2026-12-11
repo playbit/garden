@@ -1474,7 +1474,7 @@ int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
     bound_lists[list - 1].payer = OBJECT_OWNER_SV;
     for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
         bound_lists[list - 1].object[had + j] = objects[j];
-        object_hold(objects[j], SYS_RIGHT_READ);
+        object_hold(objects[j], bound_rights(objects[j]));
     }
     bound_lists[list - 1].count = had + count;
     o->bound = list;

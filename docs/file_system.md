@@ -697,7 +697,7 @@ Memory, including when verification of its second chunk fails.
 A locally complete, marked v1 blob also supports this operation. On a v1
 cache miss the reader can recognize a v1 descriptor and return `Invalid`
 after fetching metadata alone. `SHARE_FETCH` remains the explicit whole
-fetch. Installation, launch and `SHARE_GRANT` require complete v1 blobs.
+fetch. Installation pins and `SHARE_GRANT` require complete v1 blobs.
 [Format and cache records](store.md#public-range-descriptor-v2)
 
 ```mermaid
@@ -714,6 +714,83 @@ sequenceDiagram
     F-->>C: Requested bytes in one Memory
 ```
 
+### First touch of a public range
+
+An ordinary executable can declare the trusted v2 range ID in a G blob
+constant. Init checks the binary's sorted asset declarations. For an ID
+outside the image catalog it requests a one-shot lookup on the filesystem's
+public root. The lookup returns a complete local grant when available.
+Otherwise the filesystem authenticates the 64-byte range descriptor or reads
+its verified cache entry. No lookup takes a session lease. Only a nonempty v2
+range needs a pager. Init opens one for the declared ID, checks its length
+against the lookup and binds its SEND endpoint into the frozen asset table.
+The runtime reserves addresses before G global initializers run. Taking a
+slice or asking its length needs no payload.
+An empty range needs neither addresses nor a live session.
+
+```mermaid
+sequenceDiagram
+    participant I as Init
+    participant C as G cell
+    participant V as Supervisor
+    participant F as sys.fs
+    participant O as HTTP/3 origin
+    I->>F: Look up declared ID
+    F-->>I: Authenticated descriptor
+    I->>F: Attach pager for that ID
+    F-->>I: Confirm descriptor and close reply channel
+    I->>V: Bind endpoint and start with frozen table
+    C->>V: First load faults, ASSET_PAGE(index, aligned offset)
+    V->>F: Offset and fresh one-shot reply channel
+    Note over C,V: Reader waits. Other cells run.
+    F->>O: Fetch missing manifest and selected chunk
+    F->>F: Verify and commit complete objects
+    F-->>V: READ Space for the verified chunk
+    V-->>C: Resume fault handler with grant
+    C->>V: Map block read-only and resolve page
+    Note over C: Retry original load
+```
+
+A fault requests one aligned 2 MiB chunk, including the short final chunk.
+The supervisor selects the endpoint from the running executable's own
+table. The filesystem takes the ID from its session and checks the
+offset against the authenticated length. A reader receives a read-only
+Space for the verified record. A same-binary spawn inherits the table.
+Each nonempty pager takes one of the eight ordinary filesystem session
+leases until the last table reference closes its SEND endpoint. Init waits
+up to ten seconds per lookup or admission. If it abandons a cold lookup,
+the worker can finish caching the descriptor. The reply belongs only to
+the abandoned lookup. The pager drops its metadata reply endpoint before
+serving offsets. The filesystem, its AP, QUIC and vault boot roles use
+local assets. G4 staged
+system roots continue to admit only image-catalog assets. The permanent named
+program catalog requires complete local grants that survive service restarts.
+
+The session serves verified cache hits directly, including while a transfer
+worker awaits an unrelated origin. The filesystem shares one transfer and
+its result among pending faults for the same ID and chunk, with room for
+four waiters. This leaves G channel records for session admission and
+transfer completion. One transfer runs and one job can wait in the worker's inbox.
+A further distinct miss returns `Full` when that inbox is occupied. The
+session keeps serving hits and joining existing transfers, including for
+children that share the same table. Every fault owns a fresh reply channel. The privileged binder pays for it while either end
+lives. The supervisor parks only that cell, releases its lock and waits up
+to 30 seconds. Exit closes the receive end. At expiry the reader releases
+any queued grant and faults. A paused reader makes this check on resume.
+A late grant is dropped even if another reader occupies the old slot. A surviving
+reader pays for its received Space until the runtime closes it. The runtime
+keeps at most 64 extent mappings across its local and remote blobs.
+Closing a mapping releases its handle. Verified range records persist
+across reboot under their existing cache keys. They grant no whole-blob
+receipt or installation pin.
+
+An unsatisfied byte load ends the cell with `SYS_EXIT_FAULTED`. Its console
+line gives the range ID in hex, the exact byte offset and the cause before
+the ordinary data-abort record. `Damaged` identifies a verification or
+store integrity failure, `Full` a resource limit, and `Unavailable` a
+missing provider, timeout or lost session. Failed verification publishes
+no chunk. [Guest recipe](running.md#first-touch-public-blob-paging)
+
 ### Blob constants in G
 
 The G constant `const GRADIENT str = blob "<Blob ID>"` names a public blob
@@ -725,8 +802,8 @@ Decoding and preparing GPU resources belong to consumers.
 
 | What is being named? | What to keep and who uses it |
 | --- | --- |
-| The bytes | The constant holds the Blob ID of a public descriptor, whose two times are zero. The descriptor carries the byte length and the SHA-256 of the **raw payload bytes**, so the id follows from the bytes alone. The same bytes in any file give the same id. |
-| The author's file | Nothing. The source holds no path, `FileRef`, timestamp or grant, and nothing looks a name up at launch. A person or an agent picks a file, gets its id from `lang blob <file>` or `garden blob put <file>`, and writes the constant. |
+| The bytes | The constant holds the ID of a public descriptor with zero timestamps. A v1 descriptor commits to length and raw payload digest. A v2 descriptor commits to length and the digest of the ordered chunk manifest. The two formats give different IDs for the same bytes. |
+| The author's file | For a complete local blob, use the v1 ID printed by `lang blob <file>` or `garden blob put <file>`. For a public remote range, publish it with `SHARE_EXPORT_RANGE` and put the base58 spelling of the returned `info.blob` in the constant. The source holds no path or private grant. |
 | A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 
 **Storing and reading.** `garden blob put <file>` sends a file's bytes to
@@ -778,24 +855,20 @@ from it at cold boot, including before the filesystem exists. Such a
 program maps the catalog itself, with no copy. Keep the
 filesystem and its boot dependencies to blobs of the catalog.
 
-When the catalog lacks a slot, init asks the filesystem for each such blob
-with `SHARE_GRANT` (39), on a public-blob session it makes for that one
-launch. The filesystem checks the blob's descriptor against the id and
-that the blob is public. It answers with a READ capability to the Space
-the blob's record is in and the record's size, as a whole-body
-[`map`](#mapping-a-whole-body) does, and with neither for a blob of no bytes.
-It reads none of the body: the body was checked against the descriptor
-when the filesystem kept it. Init reads none either. It binds each
-capability to a blob table in the supervisor as it has it
-(`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
-that places each slot in the image's catalog or in a Space, and freezes
-it. The supervisor holds the capabilities' objects while the page lives. A
-cell of the program opens one (`SYS_OP_ASSET_OPEN`) and maps it where it
-first uses that blob's constant: the store's own blocks, read-only, loaded and
-checked against the store's hashes at the first read, shared by every
-cell that maps the blob and copied for none. A program that reads a few
-bytes of a large blob loads the 2 MiB blocks it touches and no more. G
-exposes each slot as a slice before global initializers run. A named
+For each slot outside the catalog, an ordinary launch asks the public
+filesystem root about the declared ID. A complete local blob yields
+its record size and a READ Space, as a whole-body [map](#mapping-a-whole-body)
+does. An empty blob needs no backing. For a nonempty v2 range init opens
+a scoped session to serve [page requests](#first-touch-of-a-public-range).
+Enrollment in the permanent named program catalog uses `SHARE_GRANT` (39)
+on one transient session and requires a complete local grant for each such slot.
+
+Init binds each Space or pager to the blob table with `SYS_OP_ASSETS_BIND`,
+drops its own handle and freezes the completed table. The supervisor holds
+the bound objects while the table lives. The cell opens a local Space with
+`SYS_OP_ASSET_OPEN` and maps its blocks read-only. The store checks them
+at first read. A remote reader requests a verified chunk with
+`SYS_OP_ASSET_PAGE`. G exposes each slot as a slice before global initializers run. A named
 spawn uses its enrolled program's table. A same-binary spawn inherits the parent's. A session for the
 public blob operations needs no root grant: init makes its own, and gives
 Source one for put, read and its installation checks.
@@ -805,11 +878,12 @@ Source one for put, read and its installation checks.
 flowchart LR
     P["garden blob put"] -->|file bytes| S["source cell"]
     S -->|SHARE_WRITE: a piece#59; SHARE_PUT: seal and mark public| F["fs cell"]
-    I["init"] -->|SHARE_GRANT by Blob ID| F
-    F -->|the record's Space, READ, and its size| I
-    I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
+    I["init"] -->|ordinary launch: Attach for one ID| F
+    I -->|catalog enrollment: SHARE_GRANT| F
+    F -->|local Space and record size, or v2 descriptor on Attach| I
+    I -->|ASSETS_BIND: Space or scoped pager| V["sv"]
     I -->|CELL_SPAWN with the table| C["G cell"]
-    C -->|at a blob's first use: ASSET_OPEN its Space, map the store's blocks| V
+    C -->|ASSET_OPEN for a local Space or ASSET_PAGE for a remote chunk| V
 ```
 
 Six debts are named here. One put or fetch runs at a time, so a small
@@ -818,9 +892,11 @@ A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
-Each launch's session takes one of the filesystem's eight session leases
-while init asks, one round trip for each slot outside the catalog, and a
-start is refused when none is free. A grant's capability is one object of
+Each session takes one of the filesystem's eight leases. Looking up a
+complete local grant or a range descriptor takes none. A nonempty v2 pager
+keeps its lease until the last table referencing it goes away. An ordinary
+start that requires another lease is refused while all eight are occupied.
+A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's
 until init has bound it and dropped it, one grant at a time
 ([above](#mapping-a-whole-body)). Each object bound to a table is then one

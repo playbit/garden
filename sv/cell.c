@@ -374,6 +374,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->note_head = 0;
     c->note_count = 0;
     c->assets = 0;
+    c->page_reply = 0;
     c->client = 0;
     c->exit_count = 0;
     c->exit_code = 0;
@@ -1051,7 +1052,7 @@ static bool lend_kick(struct cell* c) {
  * finds runnable again at its next turn (lend_turn). A paused cell stays
  * in WAIT, its events on its queue, until it is resumed (cell_pause). */
 void cell_wake_if_waiting(struct cell* k) {
-    if (k->state != CELL_WAITING || k->paused || k->cq_head == k->ring->cq_tail) {
+    if (k->state != CELL_WAITING || k->paused || k->page_reply || k->cq_head == k->ring->cq_tail) {
         return;
     }
     sv_cell_state_set(k, CELL_RUNNABLE);
@@ -1625,11 +1626,18 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     return 0;
 }
 
-/* The object a blob table may have bound, which a cell of the program
- * then opens with READ: a Space the binder reads, or the image's catalog. */
+/* A cell opens a bound Space or catalog with READ. A pager stays behind
+ * ASSET_PAGE and its binder sponsors the one-shot reply channels. */
 static int64_t bindable(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
     if (!k) {
+        k = cap_lookup(&c->caps, handle, SYS_OBJ_CHANNEL);
+        if (k) {
+            const struct object* pager = object_at(k->object);
+            if (!(k->rights & SYS_RIGHT_SEND) || pager->owner != c->charged)
+                return SYS_E_RIGHTS;
+            return pager->depth ? (int64_t)k->object : SYS_E_INVALID;
+        }
         k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
         if (!k || k->object != system_assets)
             return SYS_E_INVALID;
@@ -1680,6 +1688,8 @@ static int64_t op_asset_open(struct cell* c, const struct sys_slot* s) {
     int64_t object = object_bound(k->object, s->b);
     if (object < 0)
         return object;
+    if (object_at((uint32_t)object)->kind == SYS_OBJ_CHANNEL)
+        return SYS_E_RIGHTS; /* usable only through ASSET_PAGE */
     if (cell_cap_reserve(c, 1) < 0)
         return SYS_E_FULL;
     return cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ);
@@ -3200,15 +3210,16 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
  * (op_leaving), which a doorbell serves and a fault's call does not. */
 static bool fault_op(struct cell* c, const struct sys_slot* s) {
     switch (s->op) {
-        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_OPEN:    return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_PREPARE: return s->b == SYS_RIGHT_READ;
         case SYS_OP_SPACE_MAP:
         case SYS_OP_SPACE_GROW:
         case SYS_OP_WRITE:
         case SYS_OP_PANIC:
         case SYS_OP_STACK_MAP:
-        case SYS_OP_STACK_UNMAP: return true;
-        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
-        default:                 return false;
+        case SYS_OP_STACK_UNMAP:   return true;
+        case SYS_OP_CAP_DROP:      return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                   return false;
     }
 }
 
@@ -3217,6 +3228,10 @@ static bool fault_op(struct cell* c, const struct sys_slot* s) {
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
+    if (s.op == SYS_OP_ASSET_PAGE) {
+        slot->result = mailbox_page_request(c, &s);
+        return;
+    }
     if (!fault_op(c, &s)) {
         slot->result = SYS_E_INVALID;
         return;
@@ -3292,7 +3307,9 @@ static void cell_ended(struct cell* c) {
  * sleeps on, as on any free slot (cell_ended, which keeps the slot when
  * the EXITED is owed). */
 static void cell_turn(struct cell* c) {
-    if (c->parked) {
+    if (c->page_reply) {
+        mailbox_page_finish(c);
+    } else if (c->parked) {
         c->parked = 0; /* before the drain: its WAIT may park the cell again */
         /* The WAIT is at the tail unless the head moved since, which
          * the stopped cell cannot do but an op of that drain can for

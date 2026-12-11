@@ -1877,7 +1877,7 @@ static void audit(void) {
             int64_t bound = object_bound(id, j);
             if (bound < 0)
                 break;
-            count((uint32_t)bound, SYS_RIGHT_READ, false);
+            count((uint32_t)bound, bound_rights((uint32_t)bound), false);
         }
     }
     CHECK(free == made - alive);
@@ -3207,7 +3207,16 @@ static void blob_table_bound(void) {
     for (uint32_t i = 0; i < SYS_ASSET_OBJECTS_MAX; i++) {
         handles[i] = named;
     }
-    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = instance, .b = ours, .d = 2 };
+    uint32_t left, right;
+    object_create_channel(0, a->charged, cell_share(a), &left, &right);
+    uint64_t        send = give(a, left, SYS_RIGHT_SEND);
+    uint64_t        recv = give(a, right, SYS_RIGHT_RECV);
+    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = instance, .b = ours, .d = 1 };
+    bind.c = put(a, &send, sizeof send);
+    CHECK(mail_op(0, bind) == SYS_E_INVALID);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = send }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = recv }) == 0);
+    bind.d = 2;
     bind.c = put(a, handles, sizeof handles);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
     bind.d = SYS_ASSET_OBJECTS_MAX - 2;
