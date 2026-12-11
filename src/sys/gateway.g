@@ -29,14 +29,15 @@ global skip int
 global records int
 global errors int
 
-type Output = rec channel wchan arr byte, home bool
+-- Zero routes to the operator. A Home reply belongs to the generation that asked.
+type Output = rec channel wchan arr byte, homeGeneration int
 
 fn min a int, b int -> int = if a < b then a else b
 
 -- Port replies are a byte stream. Each mailbox write fits SYS_MSG_MAX.
 fn emit out ref Output, kind u32, payload str = {
-  if out.home then {
-    home.put kind payload
+  if out.homeGeneration != 0 then {
+    if out.homeGeneration == home.generation then home.put kind payload
     return
   }
   var chunk = arr 4000 byte
@@ -63,12 +64,12 @@ fn done out ref Output, kind u32, result int = emit out (u32 std.gateway.MsgDone
 fn record state ref State, out ref Output, kind u32, payload str = {
   use std.gateway
   records = records + 1
-  if !out.home && kind == 8 && payload.len == 0 then {
+  if out.homeGeneration == 0 && kind == 8 && payload.len == 0 then {
     print "gateway: halt: " records " records processed, " errors " errors"
     inspect.report ()
     print "\n"
   }
-  if !out.home && home.port out kind payload then return
+  if out.homeGeneration == 0 && home.port out kind payload then return
   if inspect.handle (ref state.inspect) out kind payload then return
   if service.handle state out kind payload then return
   if kind == AP_SETUP || kind == AP_SELECT then {
@@ -123,8 +124,7 @@ type State = rec
   reader opt task int,
   writer opt task int,
   homeCell u32,
-  sourceCell int,
-  generation int
+  sourceCell int
 
 type Sent = rec generation int, ok bool
 
@@ -141,7 +141,6 @@ fn closehome state ref State, port ref Output = {
   state.homeRx = None
   state.reader = None
   state.writer = None
-  state.generation = state.generation + 1
 }
 
 fn event state ref State, b ref Boot, port ref Output = {
@@ -170,7 +169,7 @@ fn event state ref State, b ref Boot, port ref Output = {
 
 fn servehome state ref State, port ref Output, msg str = {
   if home.active then {
-    var out = Output { channel = clone port.channel, home = true }
+    var out = Output { channel = clone port.channel, homeGeneration = home.generation }
     if let bytes = home.request msg port out then record state out (load u32 bytes 0) bytes[8..bytes.len]
   }
 }
@@ -203,7 +202,7 @@ fn run state ref State, port ref Output, input rchan arr byte = {
       } else {
         home.tell ()
         if let bytes = home.next () then {
-          state.writer = Some (spawn coro writehome (clone tx) bytes state.generation (clone ack))
+          state.writer = Some (spawn coro writehome (clone tx) bytes home.generation (clone ack))
           busy = true
         }
       }
@@ -232,7 +231,7 @@ fn run state ref State, port ref Output, input rchan arr byte = {
         event state b port
       }
       recv written sent => {
-        if sent.generation == state.generation then {
+        if sent.generation == home.generation then {
           state.writer = None
           if !sent.ok then closehome state port
         }

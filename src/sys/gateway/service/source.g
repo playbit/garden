@@ -95,7 +95,7 @@ fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet,
         good = false
       }
       if r.kind == DONE then {
-        if !out.home && good && (r.status == 0 || r.status == 3) then wrote op payload
+        if out.homeGeneration == 0 && good && (r.status == 0 || r.status == 3) then wrote op payload
         done out (u32 std.gateway.MsgSource) (if good then r.status else INVALID)
         return true
       }

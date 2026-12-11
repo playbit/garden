@@ -14,6 +14,7 @@ const RAN u32 = 28
 const RUN_ASKED u32 = 123
 
 global active bool
+global generation int = 1
 global output arr OUT_SIZE byte
 global head int
 global tail int
@@ -131,6 +132,7 @@ fn close port ref Output = {
   if relaying () then bad port relaykind relaysize std.gateway.ErrorNoHome
   relaykind = 0
   active = false
+  generation = generation + 1
   head = 0
   tail = 0
   have = 0
