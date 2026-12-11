@@ -811,7 +811,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if standalone { env["GARDEN_PROFILE"] = home }
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
-        var selected = root == nil, started = binaries, exited = false, succeeded = binaries, missing = false
+        var selected = root == nil, started = binaries, succeeded = binaries, missing = false
         var initCell: Substring?
         if binaries {
             try proc.run()
@@ -821,7 +821,6 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
                 if line.hasPrefix("sv: boot: the root ") {
                     selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true
                     started = false
-                    exited = false
                     succeeded = false
                     initCell = nil
                 }
@@ -829,10 +828,9 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
                 if started && initCell == nil && line.hasPrefix("sv: cell ") && line.hasSuffix(" is init: every root capability") {
                     initCell = line.split(separator: " ")[2]
                 }
-                if let initCell, line.hasPrefix("sv: cell \(initCell): exit 0: exits=") { exited = true }
-                if exited && line.hasPrefix("sv: init of the root ") && line.hasSuffix(" ended: the run ends") {
-                    succeeded = true
-                }
+                // G4 init exits with zero only after readiness and a clean
+                // root exit. A stored supervisor can predate the final ack.
+                if let initCell, line.hasPrefix("sv: cell \(initCell): exit 0: exits=") { succeeded = true }
             }
         }
         proc.waitUntilExit()
