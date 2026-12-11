@@ -113,6 +113,9 @@ fn explanationfences = {
   let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
   let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
   assert diagnosticbytes == 0 && !diagnostic.code
+  assert !llm.declaration "global variable not initialized" false
+  assert llm.declaration "global count int -- Requests handled" false
+  assert llm.declaration "global place @Point" false
   var inferred = llm.Stream { start = -1, comments = -1 }
   let untagged = "```\nfn main = {}\n```"
   let pos, count = llm.nextdefinition (ref inferred) untagged true true

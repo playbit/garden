@@ -805,14 +805,45 @@ fn declaration line str, tagged bool -> bool = {
     if i == line.len then return false
     if line[i] != 32 && line[i] != 9 && line[i] != 61 then return false
     while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
-    let typed = storage && i < line.len && source.letter line[i]
+    if storage then return storagetype line[i..line.len]
     while i < line.len {
       if line[i] == 61 then return i + 1 == line.len || line[i + 1] != 61 && line[i + 1] != 62
       if line[i] == 58 || line[i] == 34 || line[i] == 45 && i + 1 < line.len && line[i + 1] == 45 then return false
       i = i + 1
     }
-    return typed || line[line.len - 1] == 44 || line[line.len - 1] == 40
+    return line[line.len - 1] == 44 || line[line.len - 1] == 40
   }
+}
+
+-- The start of the storage type disambiguates an unlabelled G declaration
+-- from diagnostics such as "global variable not initialized".
+fn storagetype tail str -> bool = {
+  if tail.len == 0 then return false
+  if tail[0] == 40 then return true
+  var end = 0
+  var leaf = if tail[0] == 64 then 1 else 0
+  while end < tail.len && source.inword tail end {
+    if tail[end] == 46 then leaf = end + 1
+    end = end + 1
+  }
+  if leaf >= end || end < tail.len && tail[end] != 32 && tail[end] != 9 && tail[end] != 61 then return false
+  if tail[leaf] >= 65 && tail[leaf] <= 90 then return true
+  for kind in 0..2 {
+    let types = if kind == 0 then "int byte float bool i8 i16 i32 u16 u32 u64 f32 cell str" else "view slice ref link opt packed cap wchan rchan task prog obj opened arr buffer"
+    var i = 0
+    while i < types.len {
+      let next = real.wordend types i
+      if data.same tail[0..end] types[i..next] then {
+        var k = end
+        while k < tail.len && (tail[k] == 32 || tail[k] == 9) { k = k + 1 }
+        let rest = tail[k..tail.len]
+        if kind == 1 then return rest.len > 0
+        return rest.len == 0 || rest[0] == 61 || real.starts rest "--" || real.starts rest "align " || real.starts rest "section " || real.starts rest "in "
+      }
+      i = next + 1
+    }
+  }
+  false
 }
 
 -- Indented examples under a Markdown list item belong to the conversation.
