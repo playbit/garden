@@ -32,6 +32,7 @@ const QUESTION str = "Add a function lines that counts the lines of the notes ab
 -- channel of old Go records must leave all four slots available.
 fn main = {
   use std.llm
+  blockedreply ()
   readywithbacklog ()
   let _, boot = endpoint std.gateway.Boot
   var first = try recv boot
@@ -132,6 +133,38 @@ fn main = {
   print "llmask: ok\n"
   drop first
   drop second
+}
+
+-- A client can cancel while the engine is waiting for it to take a reply.
+-- The engine must be able to finish before the client reads the old record.
+fn blockedreply = {
+  use sys.llm
+  let out, inbox = channel std.scene.Msg 1
+  try send out (copy "prior")
+  llm.outs[0] = llm.Out { used = true, client = 10, serial = 44 }
+  let report, finished = channel bool 1
+  let task = spawn coro blockedworker llm.Job { 0, 44, out } report
+  yield ()
+  let slot = ref llm.outs[0]
+  if let parked = slot.delivery then slot.delivery = Some parked else fail "send did not park"
+  var links = llm.Links { }
+  llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
+  llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }
+  select {
+    recv finished sent => assert !sent
+    until (monotime () + 1000ms) => fail "cancel left a blocked sender"
+  }
+  let _ = await task
+  assert llm.outs[0].serial == 45
+  assert llm.tok.same (try recv inbox) "prior"
+  llm.outs[0] = llm.Out { }
+}
+
+fn blockedworker job sys.llm.Job, report wchan bool -> int = {
+  var j = job
+  let sent = sys.llm.deliver (ref j) "blocked"
+  try send report sent
+  0
 }
 
 -- A client may have replies buffered before model loading finishes.

@@ -52,7 +52,8 @@ type Out = rec
   serial u64,
   maxtokens u32,
   bytes int,
-  messages int
+  messages int,
+  delivery opt task int
 
 -- A message of an ask's conversation: its role, and where its text lies
 -- in the ask's part of texts.
@@ -399,7 +400,7 @@ fn piece j ref Job, id u32, x u32 -> bool = {
     let head = encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Piece, id = id, size = u32 n }
     for b in head { push r b }
     for b in text[off..off + n] { push r b }
-    if !send j.out (copy r[0..r.len]) then {
+    if !deliver j r[0..r.len] then {
       release j.place j.serial
       return false
     }
@@ -412,6 +413,29 @@ fn piece j ref Job, id u32, x u32 -> bool = {
 fn finish j ref Job, status std.llm.Status, why str, prompttokens int, tokens int, promptus int, answerus int = {
   if !mine j.place j.serial then return release j.place j.serial
   let fields = std.llm.Outcome { status = status, prompttokens = u32 prompttokens, tokens = u32 tokens, promptus = u64 promptus, answerus = u64 answerus }
-  let _ = send j.out (done outs[j.place].client fields why)
+  let _ = deliver j (done outs[j.place].client fields why)
   release j.place j.serial
+}
+
+-- When the reply channel fills, the slot owns the parked sender. Clearing
+-- the slot cancels the send and wakes the engine even if the client no
+-- longer reads. The ordinary buffered send needs no worker.
+fn deliver j ref Job, record str -> bool = {
+  if !mine j.place j.serial then return false
+  if select {
+    send j.out (copy record) => true
+    default => false
+  } then return true
+  let ack, sent = channel bool 1
+  outs[j.place].delivery = Some (spawn coro waitdelivery (clone j.out) (copy record) ack)
+  let ok = if let r = recv sent then r else false
+  if !mine j.place j.serial then return false
+  outs[j.place].delivery = None
+  ok
+}
+
+fn waitdelivery out wchan std.scene.Msg, record std.scene.Msg, ack wchan bool -> int = {
+  let ok = send out record
+  let _ = send ack ok
+  0
 }

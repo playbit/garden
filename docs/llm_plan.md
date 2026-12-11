@@ -86,8 +86,8 @@ take 1.25 GiB in addition to the weights. QSA scores all visible pools
 in tiles, keeping the best 512 across tiles. Long prompts use fewer
 queries per submission to bound the work given to the GPU at once. The engine
 releases this GPU history after each ask, including cancellation. Cancel frees
-the admission slot immediately. The tokenizer scans UTF-8 by byte offset and
-refuses a single pre-tokenization word over 256 KiB to bound its merge scratch.
+the admission slot immediately and wakes a sender stalled on a full reply channel.
+The tokenizer scans UTF-8 by byte offset and refuses a single pre-tokenization word over 256 KiB to bound its merge scratch.
 
 ## 2) Steps
 
