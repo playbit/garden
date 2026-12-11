@@ -37,5 +37,5 @@ fn origin requests rchan sys.fs.transfer.Open -> int = {
   0
 }
 
--- Give init a short-lived fsclient in probes where the reader already has a GUI role.
+-- Give init a short-lived fs_client in probes where the reader already has a GUI role.
 fn done = { }

@@ -6,7 +6,7 @@ hands the client the store's own blocks, loaded as they are read, and a
 pin checks the descriptor alone. This entry times one cell and then a
 second mapping the same 36 MB body, before and after, and says what each
 is charged.
-[Mapping a whole body](../file_system.md#mapping-a-whole-body) · [Benchmark](../../src/tests/fsmap.g) · [Recipe](../running.md#local-file-service)
+[Mapping a whole body](../file_system.md#mapping-a-whole-body) · [Benchmark](../../src/tests/fs_map.g) · [Recipe](../running.md#local-file-service)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB, with

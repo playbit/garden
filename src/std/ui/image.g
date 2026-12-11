@@ -128,11 +128,11 @@ fn drawn g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, w int, h int -> D
 -- buffer was not mapped.
 fn pixels g ref wgpu.Gpu, d ref Drawn, into view byte -> bool = {
   let encoder = wgpu.device.createcommandencoder g d.device
-  wgpu.commandencoder.copytexturetobuffer g encoder { texture = d.texture } wgpu.TexelCopyBufferInfo { d.readback, 0, u32 (d.w * 4), u32 d.h } wgpu.Extent3D { u32 d.w, u32 d.h, 1 }
-  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.command_encoder.copytexturetobuffer g encoder { texture = d.texture } wgpu.TexelCopyBufferInfo { d.readback, 0, u32 (d.w * 4), u32 d.h } wgpu.Extent3D { u32 d.w, u32 d.h, 1 }
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g d.queue commands
-  wgpu.commandbuffer.release g commands
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  wgpu.command_encoder.release g encoder
   let size = d.w * d.h * 4
   let came = wgpu.buffer.mapasync g d.readback wgpu.MAP_READ 0 (u64 size) into[0..size]
   wgpu.buffer.unmap g d.readback
@@ -142,6 +142,6 @@ fn pixels g ref wgpu.Gpu, d ref Drawn, into view byte -> bool = {
 -- d's texture, its view and its buffer given back.
 fn discard g ref wgpu.Gpu, d Drawn = {
   wgpu.buffer.release g d.readback
-  wgpu.textureview.release g d.view
+  wgpu.texture_view.release g d.view
   wgpu.texture.release g d.texture
 }

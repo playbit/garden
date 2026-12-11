@@ -189,7 +189,7 @@ decimal or hexadecimal IPv4 number, including shortened IPv4 spellings.
 
 The G echo client takes the same address, name, ALPN and DER arguments
 as an AP client. The harness fills them in for each boot.
-[G client example](../src/tests/quicecho.g) · [G bindings](../src/std/quic.g) ·
+[G client example](../src/tests/quic_echo.g) · [G bindings](../src/std/quic.g) ·
 [Native measurements](measurements/quic-native.md).
 
 ## Native G provider

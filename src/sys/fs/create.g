@@ -76,7 +76,7 @@ fn found keeper ref std.vault.Link, f ref Founder, first int, last int -> std.fs
   let staged = membership.install journal.current next
   if staged != fs.Ok then return staged
   let id = membership.credential filesystem f.account.id e.writer e.recipient
-  var ctx = std.fswrap.Context { filesystem, head, id, std.fswrap.EPOCH_SECRET }
+  var ctx = std.fs_wrap.Context { filesystem, head, id, std.fs_wrap.EPOCH_SECRET }
   let wrapped, bytes = vault.fsenvelope keeper f.epochkey e.recipient ctx
   if wrapped != vault.Ok then return status wrapped
   if bytes.len != journal.WRAP then return fs.Damaged

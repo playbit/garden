@@ -699,7 +699,7 @@ sequenceDiagram
   (docs/m6.md 5).
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `.` and the word for a spawn with
-  one, e.g. `/garden/_build/tests/spawncount.g.bin.fred`. An unnamed
+  one, e.g. `/garden/_build/tests/spawn_count.g.bin.fred`. An unnamed
   child appends `#` and its entry index. The store of an unnamed worker
   has READ alone when the binary declares one writer (docs/kv.md 5). A word holds no `.`,
   `/`, `#` or NUL, so a cell names a table only below its own name, and

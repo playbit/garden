@@ -5,7 +5,7 @@ From the repository root after gmake:
     python3 tests/scene-motion.py
 
 Boots a disposable offscreen instance with the standalone compositor and
-tests.motionrest as its client, which starts a spring of half a second
+tests.motion_rest as its client, which starts a spring of half a second
 and then only waits. sv prints a line for every frame the Display shows.
 The frames must stop, which is the motion at rest, and none may follow in
 the second after: a scene at rest draws nothing. Then the pointer is
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
-HEARD = re.compile(r"motionrest: the pointer came: (\d+) frames heard")
+HEARD = re.compile(r"motion_rest: the pointer came: (\d+) frames heard")
 
 
 def garden(*args, check=True):
@@ -59,9 +59,9 @@ def main():
     garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=400", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.g.bin")
     try:
-        garden("load", "-n", name, "_build/tests/motionrest.g.bin", "client")
-        text = rest(name, "motionrest: moving")
-        at = text.index("motionrest: moving")
+        garden("load", "-n", name, "_build/tests/motion_rest.g.bin", "client")
+        text = rest(name, "motion_rest: moving")
+        at = text.index("motion_rest: moving")
         before = len(FRAME.findall(text[:at]))
         drawn = FRAME.findall(text)
         time.sleep(1.0)

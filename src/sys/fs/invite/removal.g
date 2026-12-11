@@ -57,7 +57,7 @@ fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, h
     if let replacement = replacing then {
       if blobs.same member.id replacement.retired then continue
     } else if blobs.same member.entry.account target then continue
-    var ctx = std.fswrap.Context { journal.current.fs, head, member.id, std.fswrap.EPOCH_SECRET }
+    var ctx = std.fs_wrap.Context { journal.current.fs, head, member.id, std.fs_wrap.EPOCH_SECRET }
     let made, wrap = vault.fsenvelope keeper head member.entry.recipient ctx
     if made != vault.Ok || wrap.len != journal.WRAP then return false
     membership.append contents member.id

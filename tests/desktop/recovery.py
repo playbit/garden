@@ -113,7 +113,7 @@ def exercise(private, name, direct, mode):
     def show_demo(home, client):
         # The initial cell list selects no client. Use Home's Running row
         # on both desktops to embed the app and drive its display clock.
-        x, y = wait(lambda: visible_text(home, "uidemo"), "Home's UI demo row")[0]
+        x, y = wait(lambda: visible_text(home, "ui_demo"), "Home's UI demo row")[0]
         cli("input", f"move {round(float(x))+2} {round(float(y))+2}", "down left", "up left")
         return wait(lambda: visible_text(client, "apps"), "UI demo sidebar")
 
@@ -123,26 +123,26 @@ def exercise(private, name, direct, mode):
     if direct:
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
             "replicator=4", "clipboard=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
-            "_build/apps/gpu.g.bin", replicator, "_build/apps/clipboard.g.bin", "_build/tests/uidemo.g.bin")
+            "_build/apps/gpu.g.bin", replicator, "_build/apps/clipboard.g.bin", "_build/tests/ui_demo.g.bin")
     else:
         cli("boot", "background=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3",
             "gpu=4", "replicator=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
-            "_build/apps/home.g.bin", "_build/apps/gpu.g.bin", replicator, "_build/tests/uidemo.g.bin")
+            "_build/apps/home.g.bin", "_build/apps/gpu.g.bin", replicator, "_build/tests/ui_demo.g.bin")
     try:
         wait(lambda: "home: on screen" in logs(), "original Home frame")
         home_cell = next(v[0] for k, v in cell_records(name).items()
                          if k.endswith("/home.bin" if direct else "/home.g.bin"))
-        wait(lambda: visible_text(home_cell, "uidemo"), "boot client in Home's first cell list")
+        wait(lambda: visible_text(home_cell, "ui_demo"), "boot client in Home's first cell list")
         cli("load", witness_bin)
         before = cell_records(name)
         def label(fragment):
             return next(k for k in before if fragment in k)
         comp = label(owner)
         home = comp if direct else label("/home.g.bin")
-        app = label("/uidemo.g.bin")
+        app = label("/ui_demo.g.bin")
         init, peer = label("/init.bin"), label("/witness.bin")
         show_demo(before[home][0], before[app][0])
-        wait(lambda: "uidemo: on screen" in logs(), "original client frame")
+        wait(lambda: "ui_demo: on screen" in logs(), "original client frame")
         def display(cell):
             caps = cli("caps", str(cell))
             match = re.search(r"slot (\d+): Display .*?object (\d+), [^\n]+, lent", caps)
@@ -178,7 +178,7 @@ def exercise(private, name, direct, mode):
         wait(lambda: witness() > old_count, "witness increment after the fault")
         client = after[app][0]
         rows = show_demo(after[home][0], client)
-        wait(lambda: logs().count("uidemo: on screen") >= 2, "replacement client frame")
+        wait(lambda: logs().count("ui_demo: on screen") >= 2, "replacement client frame")
         x, y = rows[0]
         cli("input", f"move {round(float(x))+2} {round(float(y))+2}", "down left", "up left")
         wait(lambda: len(visible_text(client, "apps")) == 2, "client's changed heading")

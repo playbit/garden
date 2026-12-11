@@ -473,7 +473,7 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("start: recovered unused grants\n");
     } else if (!memcmp(name, "counter.g.bin", sizeof "counter.g.bin")) {
         writers();
-    } else if (!memcmp(name, "spawncount.g.bin", sizeof "spawncount.g.bin")) {
+    } else if (!memcmp(name, "spawn_count.g.bin", sizeof "spawn_count.g.bin")) {
         /* Reopen the table created by admission.bin as the G parent's heap. */
         int64_t               owner = root("admission owner", SYS_SPACE_OPEN_DEFAULT_STORE);
         struct sys_cell_spawn a = args(0, cell_space_open(owner, fred_id), owner);
@@ -493,7 +493,10 @@ void cell_main(const struct sys_boot_info* boot) {
         old_tables();
     } else if (!memcmp(name, "owner.bin", 10)) {
         old_owner();
-    } else if (!memcmp(name, "spawnbinding.bin", 17) || !memcmp(name, "snaproots.g.bin", 16)) {
+    } else if (
+        !memcmp(name, "spawnbinding.bin", 17)
+        || !memcmp(name, "snap_roots.g.bin", sizeof "snap_roots.g.bin"))
+    {
         struct sys_cell_spawn a = args(
             0, root(name, SYS_SPACE_OPEN_HEAP), root(name, SYS_SPACE_OPEN_DEFAULT_STORE));
         uint8_t digest[SHA256_SIZE];

@@ -856,7 +856,7 @@ big-endian 64-bit chunk index. Append the plaintext descriptor's SHA-256
 and three little-endian 64-bit values to the context for authenticated
 data. They are the plaintext offset, total size and chunk length.
 The reader verifies all chunks and the original file digest before it
-publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
+publishes the decoded revision. [Encoder and reader](../src/sys/fs/private_blob.g)
 
 ## Local file publications
 

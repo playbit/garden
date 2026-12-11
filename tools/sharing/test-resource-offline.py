@@ -123,7 +123,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     tree = private / "src"
     shutil.copytree(repo / "src", tree, ignore=shutil.ignore_patterns(".base", "tests"))
     (tree / "tests").mkdir()
-    for program in ("framebuffer.g", "gpugradient.g"):
+    for program in ("framebuffer.g", "gpu_gradient.g"):
         shutil.copy2(repo / "src/tests" / program, tree / "tests" / program)
     for name in ("gradient.g", "plain.g"):
         shutil.copy2(fixture / name, tree / name)
@@ -378,8 +378,8 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 capture(friend, evidence)
             adapter.wait_log(friend, b"sv: cell 4: exit 0:", 90)
             log = (build / f"{friend}.console").read_text()
-            assert "then 1200 frames in" in log and "gpugradient: ok" in log
-            print("\n".join(s for s in log.splitlines() if "gpugradient:" in s or "cell 4: exit 0:" in s))
+            assert "then 1200 frames in" in log and "gpu_gradient: ok" in log
+            print("\n".join(s for s in log.splitlines() if "gpu_gradient:" in s or "cell 4: exit 0:" in s))
             halt(friend)
         boot(friend, online=False, program=build / "pins" / held / "program.g.bin")
         adapter.wait_log(friend, b"waiting to read after collection")

@@ -23,8 +23,8 @@ const struct sys_event* __wrap_cell_event_wait(void) {
     if (m.kind != SYS_BOOT_EXITED || m.cell != 0 || m.code != SYS_EXIT_FAULTED)
         return e;
 
-    static const char heap[] = "garden heap\0/garden/_build/tests/uidemo.g.bin";
-    static const char store[] = "garden store\0/garden/_build/tests/uidemo.g.bin";
+    static const char heap[] = "garden heap\0/garden/_build/tests/ui_demo.g.bin";
+    static const char store[] = "garden store\0/garden/_build/tests/ui_demo.g.bin";
     int64_t h = CONTENTION == 0 ? open_id(heap, sizeof heap - 1) : open_id(store, sizeof store - 1);
     if (CONTENTION == 2) {
         uint64_t va = cell_space_reserve(h, 1);

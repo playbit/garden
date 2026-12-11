@@ -174,7 +174,7 @@ fn most a int, b int -> int = if a > b then a else b
 
 -- A multiline field can contain program-written Unicode separators.
 -- A single line retains its LF boundary for word navigation.
-fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.linebreak.separator t i else if t[i] == 10 then 1 else 0
+fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.line_break.separator t i else if t[i] == 10 then 1 else 0
 
 -- Start of the paragraph containing i. An offset inside a separator
 -- still belongs to its preceding paragraph.
@@ -260,7 +260,7 @@ fn wrapped n int -> int = {
   var count = 0
   var a = 0
   while true {
-    let b, after = std.text.linebreak.paragraph scratch[0..n] a
+    let b, after = std.text.line_break.paragraph scratch[0..n] a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == fresh.len then return -1
       fresh[count] = Row { u32 a, u32 b, false }
@@ -367,7 +367,7 @@ fn startrows t view byte = {
       wraps t
       return
     }
-    let end, next = std.text.linebreak.paragraph t[0..ed.len] start
+    let end, next = std.text.line_break.paragraph t[0..ed.len] start
     let pending = end > start
     rows[ed.rows] = Row { u32 start, u32 end, pending }
     if pending then cache.pending = cache.pending + 1
@@ -391,7 +391,7 @@ fn placed t view byte, p RowPlace -> int = {
   let pos = least ed.len p.pos
   let first = rowof pos false
   if p.within == 0 then return first
-  let end, _ = std.text.linebreak.paragraph t[0..ed.len] pos
+  let end, _ = std.text.line_break.paragraph t[0..ed.len] pos
   least (rowof end true) (first + p.within)
 }
 
@@ -588,7 +588,7 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   let lf = hi < f.len && t[hi] == 10
   let p0 = parastart t (if cr then lo - 1 else lo)
   let joins = lf && (if s.len > 0 then s[s.len - 1] == 13 else cr)
-  let oldend, _ = std.text.linebreak.paragraph t[0..f.len] (if joins then hi + 1 else hi)
+  let oldend, _ = std.text.line_break.paragraph t[0..f.len] (if joins then hi + 1 else hi)
   let delta = s.len - (hi - lo)
   let n = oldend + delta - p0
   for i in p0..lo { scratch[i - p0] = t[i] }

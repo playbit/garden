@@ -88,7 +88,7 @@ def main(measure):
             # one-megabyte transfer window within the emitted-C limit.
             (tree / "g2big.g").write_text(
                 'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
-                '    tests.fscross.main ()\n  }\n'
+                '    tests.fs_cross.main ()\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
             boot()
             garden("src", "import", tree)
@@ -128,9 +128,9 @@ def main(measure):
             start(new, "revision-two")
             garden("unpin", "app/revision-two")  # this revision must be collectible below
             assert "G2 revision two" in console.read_text(errors="replace")
-            parent, child = code("tests.progspawn.main"), code("tests.progreader.main")
+            parent, child = code("tests.prog_spawn.main"), code("tests.prog_reader.main")
             start(parent, "g2-parent")
-            assert "progspawn: committed 41" in console.read_text(errors="replace")
+            assert "prog_spawn: committed 41" in console.read_text(errors="replace")
             assert child in garden("binaries")
             garden("pin", "g2-parent", parent)
             # Keep only the installed source root. Neither the parent nor the

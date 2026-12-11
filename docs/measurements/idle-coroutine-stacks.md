@@ -137,6 +137,6 @@ the surrounding Memory allocation. Multiple retired stacks can be
 revoked in the same scan. Neither the longest such scan nor the delay
 observed by a third cell was measured.
 
-Run `./run.sh incognito=1 _build/tests/cocache.g.bin` and
-`./run.sh incognito=1 _build/tests/coshare.g.bin` after `make` to
+Run `./run.sh incognito=1 _build/tests/co_cache.g.bin` and
+`./run.sh incognito=1 _build/tests/co_share.g.bin` after `make` to
 repeat the two application workloads.

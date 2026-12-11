@@ -102,7 +102,7 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
     if history[prev - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
     return fs.Reply { info = history[prev - 1].info }
   }
-  if epocharchive.active () && (!membership.journal.current.pinned || q.op != fs.COPY_PREPARE) then return fs.Reply { status = fs.Denied }
+  if epoch_archive.active () && (!membership.journal.current.pinned || q.op != fs.COPY_PREPARE) then return fs.Reply { status = fs.Denied }
   if fs.same q.destination (fs.any ()) then return fs.Reply { status = fs.Invalid }
   var trace = tree.emptytrace ()
   let access, base = parentnode owner scope q.destination trace

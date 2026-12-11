@@ -1262,7 +1262,7 @@ fn pararows s str, color u64, lineheight int, selectable bool = {
     if sunk == 0 then els[current].selectable = true
   }
   loop {
-    let end, next = std.text.linebreak.paragraph s start
+    let end, next = std.text.line_break.paragraph s start
     if !many && start == 0 && end != s.len then {
       many = true
       enter { w = FILL }

@@ -29,9 +29,9 @@ def build_guests(private, output):
     tree = private / "src"
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns("tests", ".base"))
     (tree / "tests").mkdir()
-    for name in ("reader", "afterremoval", "exclusion"):
+    for name in ("reader", "after_removal", "exclusion"):
         shutil.copy2(fixture / (name + ".g"), tree / "tests" / (name + ".g"))
-    shutil.copy2(pong.REPO / "src/tests/fsclient.g", tree / "tests/fsclient.g")
+    shutil.copy2(pong.REPO / "src/tests/fs_client.g", tree / "tests/fs_client.g")
     consent = tree / "sys/fs/membership/consent.g"
     issuer = (private / "issuer.hex").read_text().strip()
     assert re.fullmatch(r"[0-9a-f]{64}", issuer)
@@ -43,9 +43,9 @@ def build_guests(private, output):
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
                         ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
                         ("copy", "tests.reader.copyfolder"),
-                        ("history", "tests.afterremoval.history"), ("write", "tests.afterremoval.main"),
-                        ("shared", "tests.afterremoval.shared"),
-                        ("replaced", "tests.afterremoval.replaced"), ("recovered", "tests.reader.recovered"),
+                        ("history", "tests.after_removal.history"), ("write", "tests.after_removal.main"),
+                        ("shared", "tests.after_removal.shared"),
+                        ("replaced", "tests.after_removal.replaced"), ("recovered", "tests.reader.recovered"),
                         ("exclusion", "tests.exclusion.main")):
         out = output / name
         out.mkdir()
@@ -158,7 +158,7 @@ def run(host, private, programs, accept):
             boot("alice", "_build/apps/fscreate.g.bin", ["fsids=1000-1999"])
             ap.wait_log(guests["alice"], b"fs: private filesystem ready")
             halt("alice")
-            boot("alice", "_build/apps/fs.g.bin", ["fsids=1000-1015"], "_build/tests/fsfounder.g.bin")
+            boot("alice", "_build/apps/fs.g.bin", ["fsids=1000-1015"], "_build/tests/fs_founder.g.bin")
             ap.wait_log(guests["alice"], b"founder: encrypted note saved")
             halt("alice")
             boot("alice", "_build/apps/fs.g.bin", ["fsids=1016-1031"], programs["history"])
@@ -199,7 +199,7 @@ def run(host, private, programs, accept):
             halt("bob")
             for online, marker in ((False, b"unavailable source preserved the destination"),
                                    (True, b"opened previously cold descendants on the destination")):
-                boot("bob", "_build/tests/fscopymounts.g.bin", ["fsids=6000-6999"],
+                boot("bob", "_build/tests/fs_copy_mounts.g.bin", ["fsids=6000-6999"],
                      client=programs["copy"], online=online)
                 ap.wait_log(guests["bob"], marker, seconds=60)
                 halt("bob")
@@ -329,7 +329,7 @@ def run(host, private, programs, accept):
                 phase("fresh", "advance", ids["alice"], previous, path, expected=(path != tampered))
                 halt("fresh")
             exclude("fresh", previous)
-            boot("fresh", "_build/apps/fs.g.bin", client="_build/tests/fsfounder.g.bin")
+            boot("fresh", "_build/apps/fs.g.bin", client="_build/tests/fs_founder.g.bin")
             ap.wait_log(guests["fresh"], b"founder: session denied")
             halt("fresh")
             print("Founder reopened the new file. All retained epoch keys refused its encrypted descriptor and payload on the removed reader.", flush=True)

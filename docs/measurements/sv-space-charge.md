@@ -7,7 +7,7 @@ Each capability to it is charged to the share of the cell that holds it,
 or to the sender's share while a message carries it. This entry counts
 who is charged and times `tests/hello` and `tests.fsmap` before and
 after.
-[Objects of a mapping](../file_system.md#mapping-a-whole-body) · [Benchmark](../../src/tests/fsmap.g) · [Whole-body map, Dec 8](blob-map.md)
+[Objects of a mapping](../file_system.md#mapping-a-whole-body) · [Benchmark](../../src/tests/fs_map.g) · [Whole-body map, Dec 8](blob-map.md)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB, `driver_async_probe=virtio-pci`

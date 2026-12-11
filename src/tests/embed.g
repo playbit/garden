@@ -13,14 +13,14 @@
 -- prints what it does, and every key it hears; it ends 4 s after it
 -- shows nothing, after the clickers. The script leaves the home most of a
 -- second to take each click, its frames coming every other refresh or
--- so beside two clients that present every frame. tests.nothome beside it, a client
+-- so beside two clients that present every frame. tests.not_home beside it, a client
 -- that is no home, puts a CELL node and asks for the keys, both refused.
 -- ./run.sh compositor=0 gpu=5 home=1 input=tests/embed.input frames=400
 -- _build/apps/compositor.g.bin _build/tests/embed.g.bin _build/tests/clicker.bin
--- _build/tests/clicker.g.bin _build/tests/nothome.g.bin _build/apps/gpu.g.bin
+-- _build/tests/clicker.g.bin _build/tests/not_home.g.bin _build/apps/gpu.g.bin
 -- run: embed: showing cell 2, the keys to it
 -- run: embed: on screen
--- run: nothome: a CELL node refused for its reason, 9, and KEYS refused, as a client that is no home's
+-- run: not_home: a CELL node refused for its reason, 9, and KEYS refused, as a client that is no home's
 -- run: clicker: key 30 down for node 0
 -- run: clicker: pointer enter node 10 at 40,30, t <ms> ms ... down, up, leave
 -- run: embed: showing cell 3 dimmed, the keys to it

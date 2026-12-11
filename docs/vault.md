@@ -552,7 +552,7 @@ typed sign-in key in memory. **Retry sign-in** retries the deposit, which
 finishes any pending cleanup. Cancel discards the typed key. After a reboot
 the device secret that authorized the reset can finish cleanup on unlock.
 Enter never starts a reset.
-[Home's dialog](../src/sys/home/signin.g) · [AP custody](../src/sys/ap/account.g)
+[Home's dialog](../src/sys/home/sign_in.g) · [AP custody](../src/sys/ap/account.g)
 
 A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and

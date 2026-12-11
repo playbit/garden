@@ -1,0 +1,321 @@
+-- Multiline history must leave room for the chip and
+-- the two actions in Home's signed-out dialog.
+-- Fewer lines fit beside the installed-program rows of the sharing dialog.
+-- Line-heavy and face-switch-heavy bubbles draw on different budgets.
+-- A text of both faces in a shimmer's block (std.ui.shimmer) shimmers
+-- in Inter's runs alone: the scene refuses an effect on a run of the
+-- color font.
+-- Of a thread's notes, what an agent does shimmers and so does the
+-- note that it waits while an agent is named in a live Home; no other.
+fn main = {
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.sign_in std.ui.latin
+  use std.scene
+  var name = arr 32 byte
+  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  data.begin ()
+  push data.threads data.Thread { state = data.Open }
+  home.selected = home.PageCell
+  data.ncells = 1
+  data.add (ref data.cells[0].label) "replacement"
+  data.add (ref data.machines[0].name) "here"
+  data.cells[0].incarnation = 2
+  for inc in 1..3 {
+    home.selinc = u64 inc
+    ui.describe { panel.composer () }
+    var chip = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && data.same latin.lines[e.off].run.source "replacement on here" then chip = true
+    }
+    assert chip == (inc == 2)
+  }
+  print "home_panel: a reused cell slot supplied no context chip for its old page\n"
+  sign_in.dialog = true
+  sign_in.error = sign_in.Missing
+  assert data.post 0 data.Agent 0 "Agent" "Earlier"
+  var message = buffer byte
+  for _ in 0..2029 { push message 10 }
+  assert data.post 0 data.Agent 0 "Agent" message
+  assert data.post 0 data.Agent 0 "Agent" message[0..2026]
+  ui.describe {
+    panel.view 280
+    sign_in.view ()
+  }
+  assert ui.lost == 0
+  var cancel = false
+  var submit = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let label = latin.lines[e.off].run.source
+    if data.same label "Cancel" then cancel = true
+    if data.same label "Sign in" then submit = true
+  }
+  assert cancel && submit
+  print "home_panel: full history preserved both sign-in actions\n"
+  sign_in.dialog = false
+  sharing.phase = sharing.Entry
+  data.retext 1 message[0..2010]
+  for _ in 0..32 {
+    for _ in 0..64 { push sharing.pins 97 }
+    for b in " App\n" { push sharing.pins b }
+  }
+  ui.describe {
+    panel.view 280
+    sharing.view ()
+  }
+  assert ui.lost == 0
+  print "home_panel: full history preserved all 32 installed-program rows\n"
+  sharing.phase = sharing.Closed
+  assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
+  push data.threads data.Thread { state = data.Open }
+  assert data.post 1 data.Agent 0 "Agent" message[0..1900]
+  var mixed = buffer byte
+  for _ in 0..950 { for b in "A⌚" { push mixed b } }
+  assert data.post 1 data.Agent 0 "Agent" mixed
+  assert data.post 1 data.Agent 0 "Agent" mixed[0..2000]
+  home.current = 1
+  ui.describe {
+    assert panel.shownfrom 1 248 == 0
+    panel.view 280
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2800
+  print "home_panel: all three mixed-budget bubbles and the composer fit\n"
+  push data.threads data.Thread { state = data.Open }
+  var note = buffer byte
+  for _ in 0..980 {
+    push note 120
+    push note 10
+  }
+  for _ in 0..4 { assert data.post 2 data.Note 0 "" note }
+  home.current = 2
+  var filled = buffer home.DRAFT byte
+  for _ in 0..home.DRAFT { push filled 97 }
+  assert ui.set (ref home.draft) home.drafttext filled
+  ui.describe { panel.view 280 }
+  ui.changes { _ _ _ _ => }
+  let cost = panel.draftcost 224
+  let rows = (cost.elements - 2) / 2
+  assert rows > 1 && ui.nout > 3920 && ui.lost == 0 && ui.dropped == 0
+  print "home_panel: four 980-line notes and the filled composer fit\n"
+  for _ in 0..20 {
+    push note 120
+    push note 10
+  }
+  for m in data.messages.len - 4..data.messages.len { data.retext m note }
+  data.entries[0] = data.Entry { parent = data.ROOT, kind = data.Program }
+  data.add (ref data.entries[0].name) "app"
+  data.add128 (ref data.runprogram) "app.main"
+  data.runstate = data.RunFailed
+  for _ in 0..100 { for b in "error\n" { push data.runtext b } }
+  ui.describe {
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box { w = 319, h = ui.FILL, scroll = true } { home.source.running 0 }
+      panel.view 280
+    }
+  }
+  ui.changes { _ _ _ _ => }
+  let a = u32 (std.text.shape "a" (latin.medium ())).glyphs[0].id
+  var packets = 0
+  var glyphs = 0
+  for i in 0..ui.nout {
+    let out = ref ui.outs[i]
+    if out.n.kind != scene.GlyphRun then continue
+    var draft = true
+    let placed = (out.len - int out.n.saidsize) / scene.PLACEMENT
+    for p in 0..placed {
+      if load u32 latin.placements (out.off + p * scene.PLACEMENT) != a then draft = false
+    }
+    if draft then {
+      packets = packets + 1
+      glyphs = glyphs + placed
+    }
+  }
+  print "home_panel: diagnostic frame used " ui.nout " nodes, dropped " ui.dropped " and emitted " packets " draft packets\n"
+  assert ui.nout > 3100 && ui.lost == 0 && ui.dropped == 0 && packets == cost.nodes - rows && glyphs == home.DRAFT
+  print "home_panel: 100 diagnostic lines, three 1000-line notes and all " packets " composer packets fit\n"
+  trim note
+  for _ in 0..890 {
+    push note 120
+    push note 10
+  }
+  for m in data.messages.len - 4..data.messages.len { data.retext m note }
+  for i in 1..101 {
+    data.entries[i] = data.Entry { parent = data.ROOT, kind = data.Function }
+    data.add (ref data.entries[i].name) "fun"
+    data.add (ref data.entries[i].sig) "int"
+  }
+  trim data.runtext
+  for _ in 0..10 { for b in "diagnostic\n" { push data.runtext b } }
+  ui.describe {
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box { w = 319, h = ui.FILL, scroll = true } {
+        for i in 1..101 { home.source.entryrow 0 i }
+        home.source.running 0
+      }
+      panel.view 280
+    }
+  }
+  ui.changes { _ _ _ _ => }
+  let x = u32 (std.text.shape "x" (latin.medium ())).glyphs[0].id
+  var lines = 0
+  for i in 0..ui.nout {
+    let out = ref ui.outs[i]
+    if out.n.kind == scene.GlyphRun && out.len - int out.n.saidsize == scene.PLACEMENT && load u32 latin.placements out.off == x then lines = lines + 1
+  }
+  assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
+  print "home_panel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"
+  ui.describe { ui.shimmer { ui.text "waits 😀 here" 0x3C00000000000000 } }
+  ui.changes { _ _ _ _ => }
+  var waves = 0
+  var faces = 0
+  for i in 0..ui.nout {
+    let n = ui.outs[i].n
+    if n.kind != scene.GlyphRun then continue
+    if n.weight == 0 then {
+      assert n.paint == scene.ColorPaint && n.effect == 0 && n.seed == 0 && n.source[0] == 0
+      faces = faces + 1
+    } else {
+      assert n.paint == scene.EffectPaint && n.effect == scene.EFFECT_SHIMMER
+      waves = waves + 1
+    }
+  }
+  assert faces == 1 && waves == 2
+  print "home_panel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
+  waits ()
+  separators ()
+}
+
+-- Which of a thread's lines shimmer (sys.home.panel, doing and
+-- waiting), in a thread of its own after the others.
+fn waits = {
+  use sys.home.data
+  let t = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  sys.home.current = t
+  sys.home.sign_in.dialog = false
+  assert data.post t data.Person 0 "Anne" "Why does it grow?"
+  assert data.post t data.Note 0 "Home" "Started thread from main"
+  data.agent = buffer 64 byte
+  data.live = true
+  assert shimmers () == 0 && notes == 1
+  data.add (ref data.agent) "Claude"
+  assert shimmers () == 1 && samestr waited "Waiting for agent..." && notes == 0
+  data.live = false
+  assert shimmers () == 0 && notes == 1
+  data.live = true
+  data.add128 (ref data.activity[t]) "reading files"
+  assert shimmers () == 1 && samestr waited "Claude: reading files"
+  data.agent = buffer 64 byte
+  assert shimmers () == 1 && samestr waited "The agent: reading files"
+  data.live = false
+  assert shimmers () == 1
+  data.live = true
+  data.activity[t] = buffer 128 byte
+  data.add (ref data.agent) "Claude"
+  assert data.post t data.Agent 0 "Claude" "It keeps every stroke."
+  assert shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Fix it"
+  assert shimmers () == 1 && samestr waited "Waiting for agent..."
+  assert data.post t data.Note 0 "G model" "8096 tokens of G written"
+  assert data.waiting t == 1
+  let failure = "The G model did not answer: the conversation has more tokens than the context's 8192"
+  assert data.post t data.Note 0 "Home" failure
+  assert data.waiting t == 1
+  assert data.post t data.Note 0 "G model" failure
+  assert data.waiting t == 0 && shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Try again"
+  assert data.waiting t == 1 && shimmers () == 1
+  data.agent = buffer 64 byte
+  assert shimmers () == 0
+  data.live = false
+  print "home_panel: what an agent does shimmered, named or not, live or in the sample, and the note that a thread waits while an agent was named and Home was live: white, the notes' grey between bands; with no agent named or in the sample the note was still and the notes' grey, and once the agent answered nothing shimmered\n"
+}
+
+-- The text of the one line that shimmered in the panel described last.
+global waited buffer 512 byte = buffer 512 byte
+
+-- How many texts of the panel described last say that the thread
+-- waits, or that no agent is there, and do not shimmer: each is the
+-- notes' grey.
+global notes int = 0
+
+-- The panel described: how many texts of it shimmer. Each of their runs
+-- is the scene's shimmer of white and no other node is an effect's.
+fn shimmers -> int = {
+  use std.ui sys.home.look
+  ui.describe { sys.home.panel.view 280 }
+  ui.changes { _ _ _ _ => }
+  var n = 0
+  notes = 0
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    if !e.lit then {
+      if said ui.latin.lines[e.off].run.source "Waiting for agent..." || said ui.latin.lines[e.off].run.source "No agent connected" then {
+        assert e.color == look.DIMCHROME
+        notes = notes + 1
+      }
+      continue
+    }
+    n = n + 1
+    waited = buffer 512 byte
+    for c in ui.latin.lines[e.off].run.source { push waited c }
+  }
+  var runs = 0
+  for i in 0..ui.nout {
+    let o = ui.outs[i].n
+    if o.paint != std.scene.EffectPaint then continue
+    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.ONCHROME
+    runs = runs + 1
+  }
+  assert runs == 0 == (n == 0)
+  n
+}
+
+fn said a str, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..b.len { if a[i] != b[i] then return false }
+  true
+}
+
+fn samestr a buffer 512 byte, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..b.len { if a[i] != b[i] then return false }
+  true
+}
+
+-- The predictor and the actual text call count physical paragraphs
+-- alike, including the empty one after a final separator. In the full
+-- history, dropping an older message preserves room for the composer.
+fn separators = {
+  use sys.home sys.home.data std.ui sys.home.answers
+  assert answers.oneline "日本語"
+  assert !answers.oneline "ab"
+  assert !answers.oneline "a b"
+  assert !answers.oneline "a b"
+  var note = buffer byte
+  for _ in 0..1200 { for b in " " { push note b } }
+  let predicted = home.panel.textcost note 240
+  assert predicted.elements == 1201 && predicted.nodes == 0
+  ui.describe {
+    let start = ui.count
+    ui.latin.paragraph note 0 240 (ui.latin.medium ())
+    assert ui.count - start == predicted.elements
+  }
+  let thread = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  for _ in 0..4 { assert data.post thread data.Note 0 "" note }
+  home.current = thread
+  assert ui.set (ref home.draft) home.drafttext "A\nB\r\ńC ́Dcomposer"
+  let cost = home.panel.draftcost 240
+  assert cost.elements == 12
+  ui.describe { home.panel.view 280 }
+  var found = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.TextElement && ui.latin.identical ui.latin.lines[e.off].run.source "composer" then found = true
+  }
+  assert found && ui.lost == 0
+}

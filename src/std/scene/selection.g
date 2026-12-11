@@ -322,7 +322,7 @@ fn span line int, lo int, hi int, cursor ref int -> float, float = {
   }
   cursor = l.end + 1
   if end > l.after && hi > l.after then {
-    let begin, after = text.linebreak.paragraph source[l.after..end] 0
+    let begin, after = text.line_break.paragraph source[l.after..end] 0
     if after > begin && l.after + begin < hi && l.after + after > lo then return (if active then left else l.drawright), l.drawright + 4
   }
   left, right

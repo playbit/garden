@@ -38,7 +38,7 @@ fn accountkey -> arr 16 byte = {
 }
 
 -- The transcript and proof of ap/testdata/v3.json, which Node generated
--- from the account key 00 01 .. 0f (tests/fixtures/ap-store/apvector.g).
+-- from the account key 00 01 .. 0f (tests/fixtures/ap-store/ap_vector.g).
 fn transcript -> buffer 128 byte = {
   var message = buffer 128 byte
   for b in "garden.ap.email.v2\0localhost\0alice@example.invalid\0" { push message b }
@@ -448,13 +448,13 @@ fn credentialproof name str, account str = {
   for b in "alice@example.invalid" { push q.data b }
   for b in arr 32 byte { push q.data b }
   var proof = std.vault.AccountReply { }
-  assert vault.accountproof.prove c q proof == std.vault.Ok
+  assert vault.account_proof.prove c q proof == std.vault.Ok
   assert proof.data.len == 3374 && vault.same proof.account account
   let stored = ref vault.kept.rows[registered]
   let kind = stored.kind
   stored.kind = vault.DEPOSITED
   var damaged = std.vault.AccountReply { }
-  assert vault.accountproof.prove c q damaged == std.vault.Damaged && damaged.data.len == 0
+  assert vault.account_proof.prove c q damaged == std.vault.Damaged && damaged.data.len == 0
   stored.kind = kind
 }
 

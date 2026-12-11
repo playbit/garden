@@ -91,5 +91,5 @@ at
 with nesting on. Each timed boot started with a fresh disk. Across the
 12-round profile and six record pairs, thermal pressure was nominal,
 die readings 36.7–41.2 °C, and one-minute load 2.65–3.67.
-Run `./run.sh incognito=1 _build/tests/recordappend.g.bin` after `make`
+Run `./run.sh incognito=1 _build/tests/record_append.g.bin` after `make`
 to repeat the application workload on EL0.

@@ -18,7 +18,7 @@ Rasmus's decisions are marked **Decided** where they arose (2.1, 4 and
 
 | Hand-off | Measured | Source |
 |---|---|---|
-| Two coroutines in one cell, one round trip | 19 to 21 ns | `tests.pingpong` |
+| Two coroutines in one cell, one round trip | 19 to 21 ns | `tests.ping_pong` |
 | Two cells through the supervisor, one round trip | 91 to 104 µs | `tests.ping` |
 | Two running cells through a shared-memory ring, one round trip | 271 to 434 ns | prototype, not in the tree |
 | The same ring when the peer sleeps | 85 to 158 µs | prototype |

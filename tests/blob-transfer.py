@@ -440,11 +440,11 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
         words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
-                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blobworker.g.bin prog1=/tests/blobcache.g.bin "
-                 "-- /apps/gateway.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blobtransfer.g.bin "
+                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blob_worker.g.bin prog1=/tests/blob_cache.g.bin "
+                 "-- /apps/gateway.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blob_transfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
         if args.ranges:
-            words = words.replace(" -- ", " prog2=/tests/rangeworker.g.bin -- ")
+            words = words.replace(" -- ", " prog2=/tests/range_worker.g.bin -- ")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
             for attempt in range(12):

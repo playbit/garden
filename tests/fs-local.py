@@ -20,7 +20,7 @@ def reserve(ledger, *args):
                                    text=True).strip()
 
 
-def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin", cut=None, timeout=90):
+def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bin", cut=None, timeout=90):
     with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
@@ -32,7 +32,7 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
             words += " gateway=2 cells=12"
             programs += " /apps/gateway.bin"
         # Both copies of the filesystem binary share the parent's RAM budget.
-        nested_mount = program == "fscross" or service == "/tests/fscopymounts.g.bin"
+        nested_mount = program == "fs_cross" or service == "/tests/fs_copy_mounts.g.bin"
         memory_mib = 2560 if nested_mount else 2048
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                    f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
@@ -144,7 +144,7 @@ def main():
         sparse = tmp / "concurrent-seal.img"
         with sparse.open("wb") as disk:
             disk.truncate(256 << 20)
-        log = boot(sparse, "fsids=2-20", program="fsseal")
+        log = boot(sparse, "fsids=2-20", program="fs_seal")
         digest = hashlib.sha256()
         zeros = bytes(1 << 20)
         for _ in range(1024):
@@ -166,7 +166,7 @@ def main():
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", disk], check=True)
         descriptor = re.search(r"fs: old descriptor ([0-9a-f]{64})", log)[1]
-        only = boot(disk, "fspayload=" + descriptor, program="fspayload")
+        only = boot(disk, "fspayload=" + descriptor, program="fs_payload")
         assert "mapped old through init payload grant" in only, only[-6000:]
         damaged = tmp / "damaged.img"
         shutil.copyfile(disk, damaged)
@@ -195,10 +195,10 @@ def main():
         full = tmp / "full.img"
         with full.open("wb") as file:
             file.truncate(256 << 20)
-        pressure = boot(full, reserve(a, "take", 1), program="fsfull")
+        pressure = boot(full, reserve(a, "take", 1), program="fs_full")
         revision = re.search(r"capacity refusal preserved revision (\d+)", pressure)
         assert revision, pressure[-6000:]
-        again = boot(full, "", program="fsfull")
+        again = boot(full, "", program="fs_full")
         assert "complete full-disk generation reopened " + revision[1] in again, again[-6000:]
         receipts = re.search(r"full archive receipts through request (\d+)", pressure)
         assert receipts and receipts[0] in again, again[-6000:]
@@ -206,22 +206,22 @@ def main():
         namespace = tmp / "namespace.img"
         with namespace.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(namespace, reserve(a, "take", 40), program="fsnamespace")
+        log = boot(namespace, reserve(a, "take", 40), program="fs_namespace")
         assert "pinned sorted listing and path bounds verified" in log, log[-5000:]
-        log = boot(namespace, reserve(a, "take", 1), program="fsnamespace")
+        log = boot(namespace, reserve(a, "take", 1), program="fs_namespace")
         assert "exhausted range left no prefix" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", namespace], check=True)
         print("Garden fs: scoped paths, ID lookup and snapshot listing survived reboot")
         aliases = tmp / "aliases.img"
         with aliases.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(aliases, "fsids=8100-8199", program="fsaliases")
+        log = boot(aliases, "fsids=8100-8199", program="fs_aliases")
         for marker in ("alias chains, target writes, pinned views and physical deletes verified",
                        "scoped, dangling and looping aliases verified"):
             assert marker in log, log[-5000:]
-        log = boot(aliases, "", program="fsaliases")
+        log = boot(aliases, "", program="fs_aliases")
         assert "alias fields, old descriptors and metadata receipts reopened" in log, log[-5000:]
-        log = boot(aliases, "fsids=8200-8299", program="fsaliasgrant")
+        log = boot(aliases, "fsids=8200-8299", program="fs_alias_grant")
         assert "writer rechecked the moved alias prefix target" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", aliases], check=True)
         print("Garden fs: physical alias edits and checked traversal survived reboot")
@@ -230,14 +230,14 @@ def main():
             ("", "competing edit invalidated the root writer"),
             ("", "initial and edited root receipts reopened"),
         ]:
-            log = boot(aliases, grant, program="fsrootrevision")
+            log = boot(aliases, grant, program="fs_root_revision")
             assert marker in log, log[-5000:]
         births = tmp / "birth-revisions.img"
         with births.open("wb") as file:
             file.truncate(256 << 20)
         tokens = []
         for grant in ("fsids=8400-8499", ""):
-            log = boot(births, grant, program="fsbirthrevisions")
+            log = boot(births, grant, program="fs_birth_revisions")
             selected = [line for line in log.splitlines() if line.startswith("fs: selected ")]
             assert len(selected) == 2, log[-5000:]
             tokens.append(selected)
@@ -247,10 +247,10 @@ def main():
         with moves.open("wb") as file:
             file.truncate(256 << 20)
         for program, marker, grant in [
-            ("fsmoves", "move rules, observed delete and pinned entries verified", "fsids=5000-5050"),
-            ("fscross", "cross-filesystem refusal preserved both bindings", ""),
-            ("fsscope", "scoped writers verified", "fsids=5100-5150"),
-            ("fsscope", "leaf replacement and scoped close receipts reopened", ""),
+            ("fs_moves", "move rules, observed delete and pinned entries verified", "fsids=5000-5050"),
+            ("fs_cross", "cross-filesystem refusal preserved both bindings", ""),
+            ("fs_scope", "scoped writers verified", "fsids=5100-5150"),
+            ("fs_scope", "leaf replacement and scoped close receipts reopened", ""),
         ]:
             log = boot(moves, grant, program=program)
             assert marker in log, log[-5000:]
@@ -263,7 +263,7 @@ def main():
             ("fsids=8000-8099", "scoped backlink chains, detach and pinned names verified"),
             ("", "incremental backlink maps rebuilt and verified after reboot"),
         ]:
-            log = boot(backlinks, grant, program="fsrefs")
+            log = boot(backlinks, grant, program="fs_refs")
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", backlinks], check=True)
         print("Garden fs: scoped backlink queries and full index rebuild verified")
@@ -272,32 +272,32 @@ def main():
             with image.open("wb") as file:
                 file.truncate(256 << 20)
             marker = f"fs: mutation power cut {point}"
-            log = boot(image, f"fsids={6000 + point}-6099", program="fsatomic", cut=marker)
+            log = boot(image, f"fsids={6000 + point}-6099", program="fs_atomic", cut=marker)
             assert marker in log, log[-5000:]
-            log = boot(image, "", program="fsatomic")
+            log = boot(image, "", program="fs_atomic")
             assert f"complete tree and receipts after cut {point}" in log, log[-5000:]
             subprocess.run([BUILD / "storeverify", image], check=True)
         print("Garden fs: full tree and grant receipts verified at five power cuts")
         legacy = tmp / "legacy.img"
         with legacy.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(legacy, "", program="fsupgrade", service="/tests/fslegacy.g.bin")
+        log = boot(legacy, "", program="fs_upgrade", service="/tests/fs_legacy.g.bin")
         assert "v7 replaced v1 after mixed v1-v6 replay" in log, log[-5000:]
-        log = boot(legacy, "", program="fsupgrade")
+        log = boot(legacy, "", program="fs_upgrade")
         assert "v1-v6 receipts and v7 replacement reopened" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", legacy], check=True)
         print("Garden fs: mixed v1-v7 archive and grant-scoped receipts survived remount")
         prefix = tmp / "edit-prefix.img"
         with prefix.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(prefix, "fsids=7000-7001", program="fseditmount")
+        log = boot(prefix, "fsids=7000-7001", program="fs_edit_mount")
         assert "v4 fixture prefix committed" in log, log[-5000:]
         for variant in range(6):
             image = tmp / "edit-admission.img"
             shutil.copyfile(prefix, image)
             selector = 7100 + variant
-            log = boot(image, f"fsids={selector}-{selector}", program="fseditmount",
-                       service="/tests/fseditarchive.g.bin")
+            log = boot(image, f"fsids={selector}-{selector}", program="fs_edit_mount",
+                       service="/tests/fs_edit_archive.g.bin")
             marker = "valid v4 edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert f"fs: {marker}" in log, log[-5000:]
         print("Garden fs: v4 replay admitted the control and refused five invalid edits")
@@ -305,13 +305,13 @@ def main():
             image = tmp / "metadata-admission.img"
             shutil.copyfile(prefix, image)
             selector = 7200 + variant
-            log = boot(image, f"fsids={selector}-{selector}", program="fseditmount",
-                       service="/tests/fsmetaarchive.g.bin")
+            log = boot(image, f"fsids={selector}-{selector}", program="fs_edit_mount",
+                       service="/tests/fs_meta_archive.g.bin")
             marker = "valid v5 type edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert marker in log, log[-5000:]
             if variant:
                 assert "rejected v5 record left the original generation intact" in log, log[-5000:]
-            reopened = boot(image, "", program="fseditmount")
+            reopened = boot(image, "", program="fs_edit_mount")
             assert marker in reopened, reopened[-5000:]
         print("Garden fs: v5 replay checked inherited fields, grant authority and the local blob limit")
         copied = tmp / "copy.img"
@@ -321,47 +321,47 @@ def main():
             ("fsids=9000-9199", "deep and shallow copies, snapshot, grants, aliases and backlinks verified"),
             ("fsids=9300-9300", "complete copied generation, receipts and capacity refusal verified"),
         ):
-            log = boot(copied, grant, program="fscopy")
+            log = boot(copied, grant, program="fs_copy")
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", copied], check=True)
         across = tmp / "cross-copy.img"
         with across.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(across, "fsids=9400-9499", program="fscopycross", service="/tests/fscopymounts.g.bin")
+        log = boot(across, "fsids=9400-9499", program="fs_copy_cross", service="/tests/fs_copy_mounts.g.bin")
         assert "independent mounts preserved immediate references, shared bytes and destination authority" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", across], check=True)
         for first in (9460, 9461):
             image = tmp / f"copy-capacity-{first}.img"
             with image.open("wb") as file:
                 file.truncate(256 << 20)
-            log = boot(image, f"fsids={first}-9499", program="fscopycapacity",
-                       service="/tests/fscopymounts.g.bin")
+            log = boot(image, f"fsids={first}-9499", program="fs_copy_capacity",
+                       service="/tests/fs_copy_mounts.g.bin")
             assert "full publication table refused before retaining" in log, log[-5000:]
         canceled = tmp / "copy-cancel.img"
         with canceled.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(canceled, "fsids=9450-9499", program="fscopycancel")
+        log = boot(canceled, "fsids=9450-9499", program="fs_copy_cancel")
         assert "canceling 17 pending exports released destination reservations" in log, log[-5000:]
         for point in range(3):
             image = tmp / f"copy-cut-{point}.img"
             with image.open("wb") as file:
                 file.truncate(256 << 20)
             marker = f"fs: mutation power cut {point}"
-            log = boot(image, f"fsids={9500 + point}-9599", program="fscopycut", cut=marker)
+            log = boot(image, f"fsids={9500 + point}-9599", program="fs_copy_cut", cut=marker)
             assert marker in log, log[-5000:]
-            log = boot(image, "", program="fscopycut")
+            log = boot(image, "", program="fs_copy_cut")
             assert f"copy tree, indexes and receipt after power cut {point}" in log, log[-5000:]
             subprocess.run([BUILD / "storeverify", image], check=True)
         for variant in range(5):
             image = tmp / f"copy-admission-{variant}.img"
             with image.open("wb") as file:
                 file.truncate(256 << 20)
-            program = "fscopyexport" if variant >= 3 else "fscopydormant"
+            program = "fs_copy_export" if variant >= 3 else "fs_copy_dormant"
             log = boot(image, f"fsids={9800 + variant}-9899", program=program,
-                       service="/tests/fscopyarchive.g.bin")
+                       service="/tests/fs_copy_archive.g.bin")
             if variant == 0:
                 assert "shallow copy activated its alias" in log, log[-5000:]
-                again = boot(image, "", program="fscopydormant")
+                again = boot(image, "", program="fs_copy_dormant")
                 assert "dormant alias edits reopened at their original IDs" in again, again[-5000:]
             elif variant >= 3:
                 assert "source refused unverified blob at export" in log, log[-5000:]
@@ -371,26 +371,26 @@ def main():
         branches = tmp / "branches.img"
         with branches.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(branches, "fsids=10000-10099", program="fsbranches")
+        log = boot(branches, "fsids=10000-10099", program="fs_branches")
         assert "first offline branch published" in log, log[-5000:]
         for variant in range(5):
             malformed = tmp / "invalid-group.img"
             shutil.copyfile(branches, malformed)
             first = 10200 + variant
-            log = boot(malformed, f"fsids={first}-{first}", program="fseditmount",
-                       service="/tests/fsbranchinvalid.g.bin")
+            log = boot(malformed, f"fsids={first}-{first}", program="fs_edit_mount",
+                       service="/tests/fs_branch_invalid.g.bin")
             assert "invalid edit refused at admission" in log, log[-5000:]
-        log = boot(branches, "fsids=10100-10199", program="fsbranchright",
-                   service="/tests/fsbranchmount.g.bin")
+        log = boot(branches, "fsids=10100-10199", program="fs_branch_right",
+                   service="/tests/fs_branch_mount.g.bin")
         assert "second offline branch published" in log, log[-5000:]
         reverse = tmp / "branches-reversed.img"
         shutil.copyfile(branches, reverse)
         selections = []
-        for image, service in ((branches, "apps/fs"), (reverse, "tests/fsbranchmount")):
-            log = boot(image, "", program="fsbranches", service=f"/{service}.g.bin")
+        for image, service in ((branches, "apps/fs"), (reverse, "tests/fs_branch_mount")):
+            log = boot(image, "", program="fs_branches", service=f"/{service}.g.bin")
             assert "backlinks and pinned heads verified" in log, log[-5000:]
             selections.append([line for line in log.splitlines() if line.startswith("fs: merged row ")])
-            log = boot(image, "", program="fsbranches")
+            log = boot(image, "", program="fs_branches")
             assert "superseded heads stayed superseded after remount" in log, log[-5000:]
             subprocess.run([BUILD / "storeverify", image], check=True)
         assert selections[0] and selections[0] == selections[1], selections
@@ -399,10 +399,10 @@ def main():
         with volume.open("wb") as file:
             file.truncate(256 << 20)
         for grant, marker in (("fsids=2-2", "committed"), ("", "reopened")):
-            log = boot(volume, grant, program="fsvolume")
+            log = boot(volume, grant, program="fs_volume")
             assert f"full edit history {marker}" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", volume], check=True)
-        log = boot(volume, "", program="fsheadvolume")
+        log = boot(volume, "", program="fs_head_volume")
         assert "full concurrent head history and late pinned inspection verified" in log, log[-5000:]
         print("Garden fs: 1024 sequential publications reopened and 1023 competing heads remained accessible")
         root_disk = tmp / "roots.img"

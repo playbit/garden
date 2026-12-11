@@ -257,7 +257,7 @@ fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved
   }
   if changes.len == 0 then {
     if writing then {
-      let r = groupwire.install c saved e.context sync
+      let r = group_wire.install c saved e.context sync
       if r != fs.Ok then return r
     }
     push history (copy saved)
@@ -274,7 +274,7 @@ fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved
   if !resolver.snapshot 1 nextgroups nextfacts ready nextrows nextheads (ref work) then return fs.Damaged
   if !projection.room nextrows then return fs.Full
   if writing then {
-    let r = groupwire.install c saved e.context sync
+    let r = group_wire.install c saved e.context sync
     if r != fs.Ok then return r
   }
   if e.context.len == groups.len then projection.remember changes nextrows nextheads c saved.op else {
@@ -295,7 +295,7 @@ fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved
 }
 
 fn local c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
-  if epocharchive.active () then return std.fs.Denied
+  if epoch_archive.active () then return std.fs.Denied
   let ctx = context ()
   var base = rows
   apply base (event c.stamp ctx) c saved writing sync

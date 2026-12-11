@@ -27,7 +27,7 @@ def run(secret, alternate):
     def boot(unlock=True, vault="_build/apps/vault.g.bin"):
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
                "gardenap=3", "vault=4", "clipboard=5",
-               "prog0=/garden/_build/tests/vaultclient/reader.g.bin", "_build/apps/gateway.bin",
+               "prog0=/garden/_build/tests/vault_client/reader.g.bin", "_build/apps/gateway.bin",
                "_build/apps/source.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
                vault, "_build/apps/clipboard.g.bin")
         if not unlock:
@@ -61,7 +61,7 @@ def run(secret, alternate):
 
     try:
         boot()
-        first, other = push("vaultclient/first.g.bin"), push("vaultclient/other.g.bin")
+        first, other = push("vault_client/first.g.bin"), push("vault_client/other.g.bin")
         large = push("swell.bin")
         assert first != other
         a, b = "vault-fixture-a", "vault-fixture-b"

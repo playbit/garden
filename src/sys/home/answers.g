@@ -132,7 +132,7 @@ fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
 -- by garden thread list, so none may hold a newline.
 fn oneline s str -> bool = {
   for i in 0..s.len {
-    if s[i] < 32 || s[i] == 127 || std.text.linebreak.separator s i > 0 then return false
+    if s[i] < 32 || s[i] == 127 || std.text.line_break.separator s i > 0 then return false
   }
   true
 }

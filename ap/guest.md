@@ -230,8 +230,8 @@ transmits a maximum-size frame across four three-second backpressure waits,
 then drains a slow unrelated broadcast while the selected pair stays active.
 
 ```sh
-./run.sh incognito=1 _build/tests/apstorevector.g.bin
-./run.sh incognito=1 quic=0 quic_client=1 _build/apps/quicprovider.g.bin _build/tests/apstoreslow.g.bin
+./run.sh incognito=1 _build/tests/ap_store_vector.g.bin
+./run.sh incognito=1 quic=0 quic_client=1 _build/apps/quicprovider.g.bin _build/tests/ap_store_slow.g.bin
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-store.py --host "$(ipconfig getifaddr en0)"
 ```

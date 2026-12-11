@@ -55,9 +55,9 @@ global uniform wgpu.Buffer
 fn evict g ref wgpu.Gpu, i int = {
   let e = ref glyphs[i]
   if e.bytes > 0 then {
-    wgpu.bindgroup.release g e.group
+    wgpu.bind_group.release g e.group
     wgpu.buffer.release g e.paints
-    wgpu.textureview.release g e.view
+    wgpu.texture_view.release g e.view
     wgpu.texture.release g e.tex
     resident = resident - e.bytes
   }
@@ -124,8 +124,8 @@ fn setup g ref wgpu.Gpu = {
   let dev = renderer.device
   let kernel = text.colr.module g dev COMPUTE
   painter = device.createcomputepipeline g dev kernel "main"
-  layout = wgpu.computepipeline.getbindgrouplayout g painter 0
-  wgpu.shadermodule.release g kernel
+  layout = wgpu.compute_pipeline.getbindgrouplayout g painter 0
+  wgpu.shader_module.release g kernel
   let module = device.createshadermodule g dev RESOLVE
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
@@ -134,15 +134,15 @@ fn setup g ref wgpu.Gpu = {
   var attrs = buffer wgpu.VertexAttribute
   pipe = device.createrenderpipeline g dev { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" targets
   uniform = device.createbuffer g dev wgpu.BufferDescriptor { 64, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
-  wgpu.shadermodule.release g module
+  wgpu.shader_module.release g module
 }
 
 fn room g ref wgpu.Gpu, n int = {
   if n <= capacity then return
   let dev = renderer.device
   if capacity != 0 then {
-    wgpu.bindgroup.release g readgroup
-    wgpu.bindgroup.release g writegroup
+    wgpu.bind_group.release g readgroup
+    wgpu.bind_group.release g writegroup
     wgpu.buffer.release g pixels
   }
   capacity = (n + 4095) / 4096 * 4096
@@ -150,12 +150,12 @@ fn room g ref wgpu.Gpu, n int = {
   var entries = arr 2 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 64 }
   entries[1] = wgpu.BindGroupEntry { binding = 1, buffer = pixels, size = u64 capacity }
-  let a = wgpu.computepipeline.getbindgrouplayout g painter 1
-  let b = wgpu.renderpipeline.getbindgrouplayout g pipe 0
+  let a = wgpu.compute_pipeline.getbindgrouplayout g painter 1
+  let b = wgpu.render_pipeline.getbindgrouplayout g pipe 0
   writegroup = wgpu.device.createbindgroup g dev a entries
   readgroup = wgpu.device.createbindgroup g dev b entries
-  wgpu.bindgrouplayout.release g a
-  wgpu.bindgrouplayout.release g b
+  wgpu.bind_group_layout.release g a
+  wgpu.bind_group_layout.release g b
 }
 
 type Draw = rec
@@ -272,29 +272,29 @@ fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x float, y fl
 }
 
 fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = {
-  use wgpu.computepass wgpu.renderpass
+  use wgpu.compute_pass wgpu.render_pass
   room g (int u.w * int u.h * 16)
   wgpu.queue.writebuffer g renderer.queue uniform 0 (encode u)
   let enc = wgpu.device.createcommandencoder g renderer.device
-  let compute = wgpu.commandencoder.begincomputepass g enc
-  computepass.setpipeline g compute painter
-  computepass.setbindgroup g compute 0 glyph
-  computepass.setbindgroup g compute 1 writegroup
-  computepass.dispatchworkgroups g compute ((u.w + 7) / 8) ((u.h + 7) / 8) 1
-  computepass.end g compute
+  let compute = wgpu.command_encoder.begincomputepass g enc
+  compute_pass.setpipeline g compute painter
+  compute_pass.setbindgroup g compute 0 glyph
+  compute_pass.setbindgroup g compute 1 writegroup
+  compute_pass.dispatchworkgroups g compute ((u.w + 7) / 8) ((u.h + 7) / 8) 1
+  compute_pass.end g compute
   var targets = arr 1 wgpu.RenderPassColorAttachment
   targets[0] = wgpu.RenderPassColorAttachment { view = target, loadop = wgpu.LOAD_LOAD, storeop = wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g enc targets
-  renderpass.setpipeline g pass pipe
-  renderpass.setbindgroup g pass 0 readgroup
-  renderpass.draw g pass 6 1 0 0
-  renderpass.end g pass
-  let cmd = wgpu.commandencoder.finish g enc
+  let pass = wgpu.command_encoder.beginrenderpass g enc targets
+  render_pass.setpipeline g pass pipe
+  render_pass.setbindgroup g pass 0 readgroup
+  render_pass.draw g pass 6 1 0 0
+  render_pass.end g pass
+  let cmd = wgpu.command_encoder.finish g enc
   wgpu.queue.submit g renderer.queue cmd
-  wgpu.commandbuffer.release g cmd
-  renderpass.release g pass
-  computepass.release g compute
-  wgpu.commandencoder.release g enc
+  wgpu.command_buffer.release g cmd
+  render_pass.release g pass
+  compute_pass.release g compute
+  wgpu.command_encoder.release g enc
 }
 
 -- The WGSL is src/std/paint/emoji-compute.wgsl.
