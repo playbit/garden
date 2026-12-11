@@ -34,13 +34,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       install caps.peers ui.color
     }
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
-      let reply, grant = channel std.gateway.Boot 1
-      let control = clone caps.ready
-      if sendraw control (encode (u32 0x80000000)) reply then {
-        let copies, requests = channel bool 1
-        caps.copies = Some copies
-        caps.clipworker = Some (spawn coro publishcopies grant requests)
-      }
+      let _ = sendraw caps.ready (encode (u32 0x80000000)) None
     }
     var second = try recv caps.boot
     while second.kind != u32 BootGpuCell {
@@ -175,9 +169,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     let owed = window && treeheld && captured != host.snapshots[host.visible].frame.id && fits ()
     if window && (inflight || (host.dirty || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
-    waitgpu c g
-    if std.wgpu.shared.fresh g then host.dirty = true
-    turn c
+    turn c g
     var rest = false
     if window && slept != g.window.asleep then {
       ready = false
@@ -337,52 +329,72 @@ global keyswanted bool = false
 
 -- The next event, waited for, the gpu cell's notes among them and first,
 -- so that a tick is not kept waiting by whatever else comes.
-fn waitgpu c ref Caps, g ref std.wgpu.Gpu = select {
-  recv g.rx n => std.wgpu.heard g n
-  recv c.shown f => onframe c f
-  recv c.commands m => localcommand c m
-  recv c.records r => oninput c r
-  recv c.boot b => {
-    var m = b
-    bootmsg c m true
+fn waitgpu c ref Caps, g ref std.wgpu.Gpu -> opt InputRecord = {
+  select {
+    recv g.rx n => std.wgpu.heard g n
+    recv c.shown f => onframe c f
+    recv c.commands m => localcommand c m
+    recv c.records r => return Some r
+    recv c.boot b => {
+      var m = b
+      bootmsg c m true
+    }
+    recv c.fwd w => {
+      var x = w
+      clientmsg c x
+    }
   }
-  recv c.fwd w => {
-    var x = w
-    clientmsg c x
-  }
+  None
 }
 
--- Every event that is there, taken, the forwarders let run first, until
--- a turn brings no message of init's or a client's. What an event ended
+-- Wait for the first event, then take every event there is until
+-- a turn brings no message of init's or a client's. Both waits return an
+-- Input record to one handler before taking another event. The forwarders
+-- run before each draining turn. What an event ended
 -- of the surfaces is told before the next is taken, so that a program
 -- hears an end before what the next input sends it (cell/scene.h,
 -- "Surfaces"), and here alone, since what sends is compiled into each
 -- place that tells; an end that did not go is tried again once a turn.
-fn turn c ref Caps = {
-  var more = true
+fn turn c ref Caps, g ref std.wgpu.Gpu = {
+  var record = waitgpu c g
+  var first = true
+  var letforwardersrun = true
+  var more = false
   var told = false
-  while more {
-    yield ()
-    more = false
-    var any = true
-    while any {
-      if !told || std.scene.store.endings != std.scene.host.toldendings then std.scene.host.tellends c.peers
-      told = true
-      select {
-        recv c.shown f => onframe c f
-        recv c.commands m => localcommand c m
-        recv c.records r => oninput c r
-        recv c.boot b => {
-          var m = b
-          bootmsg c m true
-          more = true
-        }
-        recv c.fwd w => {
-          var x = w
-          clientmsg c x
-          more = true
-        }
-        default => any = false
+  loop {
+    use std.scene.host
+    if let r = record then {
+      oninput c r
+      record = None
+    }
+    if first then {
+      if std.wgpu.shared.fresh g then host.dirty = true
+      first = false
+    }
+    if letforwardersrun then {
+      yield ()
+      letforwardersrun = false
+    }
+    if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
+    told = true
+    select {
+      recv c.shown f => onframe c f
+      recv c.commands m => localcommand c m
+      recv c.records r => record = Some r
+      recv c.boot b => {
+        var m = b
+        bootmsg c m true
+        more = true
+      }
+      recv c.fwd w => {
+        var x = w
+        clientmsg c x
+        more = true
+      }
+      default => {
+        if !more then break
+        more = false
+        letforwardersrun = true
       }
     }
   }
@@ -563,7 +575,7 @@ global copysize int
 
 fn copied -> arr byte = copy copybytes[0..copysize]
 
-fn publishcopies grant rchan std.gateway.Boot, requests rchan bool -> int = {
+fn publishcopies grant rchan std.clipboard.Grant, requests rchan bool -> int = {
   var m = try recv grant
   if m.kind != u32 BootClient || m.flags != 0x80000000 then std.scene.host.fail "a clipboard reply of the wrong kind"
   if let tx = m.gpusend then if let rx = m.gpurecv then {
@@ -602,6 +614,14 @@ fn publishcopies grant rchan std.gateway.Boot, requests rchan bool -> int = {
 -- handoff before admitting the next CLIENT, in init's boot-channel order.
 fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   use std.scene.host
+  if m.kind == u32 BootClient && m.flags == 0x80000000 then {
+    if let grant = m.clipboardgrant then {
+      let copies, requests = channel bool 1
+      c.copies = Some copies
+      c.clipworker = Some (spawn coro publishcopies grant requests)
+    }
+    return
+  }
   if m.kind == u32 BootInput then {
     if let i = m.input then c.input = Some i else host.fail "the Input"
     sentcaret = None
@@ -1274,7 +1294,8 @@ fn input c ref Caps, r InputRecord = {
       if r.value == 0 then copymeta[int r.code] = false
       return
     }
-    if r.value == 1 && u32 heldmods[int r.code] == scene.MOD_META && selection.anchor != selection.head then {
+    let shown = ref host.snapshots[host.visible]
+    if r.value == 1 && u32 heldmods[int r.code] == scene.MOD_META && selection.permitted shown.frame (host.chain ()) then {
       copymeta[int r.code] = true
       return
     }
@@ -1282,7 +1303,7 @@ fn input c ref Caps, r InputRecord = {
       if r.value == 0 then copyheld = false
       return
     }
-    if r.value == 1 && r.logical == 99 && modifiers == scene.MOD_META && selection.anchor != selection.head && host.onscreen host.snapshots[host.visible] selection.owner && selection.index host.snapshots[host.visible].frame then {
+    if r.value == 1 && r.logical == 99 && modifiers == scene.MOD_META && selection.permitted shown.frame (host.chain ()) && host.onscreen shown selection.owner then {
       copycode = r.code
       copyheld = true
       if let tx = c.copies then {
@@ -1373,7 +1394,7 @@ fn windowtick last u64 -> u64 = {
 -- The frame in flight is on screen: every client whose present it holds
 -- hears.
 fn onframe c ref Caps, f std.scene.host.Shown = {
-  use std.scene.host
+  use std.scene.host std.scene
   let now = u64 (monotime ())
   lastshown = f.when
   heardns = now
@@ -1389,12 +1410,13 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   if !inflight then return
   inflight = false
   let previous = ref host.snapshots[host.visible]
-  host.visible = std.scene.store.composited % 2
+  host.visible = scene.store.composited % 2
   let displayed = ref host.snapshots[host.visible]
+  scene.selection.displayed displayed.frame
   hiddenroutes previous displayed
   updatecaret c
   mapinput ()
-  if cursorshown && !std.scene.selection.dragging then {
+  if cursorshown && !scene.selection.dragging then {
     let before = target
     if grab.slot >= 0 then grab = host.relocate displayed grab
     let h = pointerhit ()

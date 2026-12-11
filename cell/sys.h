@@ -1316,13 +1316,13 @@
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 /* A standalone display owner may request its clipboard session once. Send
- * SYS_BOOT_CLIENT_CLIPBOARD as one u32 on its boot channel with a SEND
- * reply channel. Init answers with the usual clipboard CLIENT grant. */
+ * SYS_BOOT_CLIENT_CLIPBOARD as one u32 without attachments. Init returns the
+ * private grant inbox to that incarnation on its display boot channel. */
 #define SYS_BOOT_DISPLAY_CLIPBOARD 4
-#define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
-#define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
-#define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang  */
-                                /* CELL_READY                                          */
+#define SYS_BOOT_DISPLAY_GPU       2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
+#define SYS_BOOT_EXITED_FAULT      1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
+#define SYS_BOOT_EXITED_START      2 /* EXITED: the cell ended in its start: it never rang  */
+                                     /* CELL_READY                                          */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
@@ -1722,13 +1722,14 @@ struct sys_boot_message {
      * Channel with both rights have no slot, since no program in the
      * language receives one yet: they go beside the payload with no tag
      * set. */
-    struct sys_cap_slot display;  /* DISPLAY */
-    struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
-    struct sys_cap_slot send;     /* CLIENT */
-    struct sys_cap_slot recv;     /* CLIENT */
-    struct sys_cap_slot gpu_send; /* GPU_CELL */
-    struct sys_cap_slot gpu_recv; /* GPU_CELL */
+    struct sys_cap_slot display;         /* DISPLAY */
+    struct sys_cap_slot input;           /* INPUT */
+    struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot send;            /* CLIENT */
+    struct sys_cap_slot recv;            /* CLIENT */
+    struct sys_cap_slot gpu_send;        /* GPU_CELL */
+    struct sys_cap_slot gpu_recv;        /* GPU_CELL */
+    struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: init-created grant inbox */
 };
 
 /* The slots of the n capabilities that go with a boot message tagged, by
@@ -1746,6 +1747,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         return 0;
     }
     if (m->kind == SYS_BOOT_CLIENT || m->kind == SYS_BOOT_GPU_CELL) {
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_CLIPBOARD && n == 1) {
+            m->clipboard_grant.tag = 1;
+            return 1;
+        }
         if (n != 2) {
             return -1;
         }
@@ -2103,12 +2108,14 @@ _Static_assert(
     "pager messages match std.fs.Page and PageReply");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
-    sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),
+    sizeof(struct sys_boot_message) == 256 + 8 * sizeof(struct sys_cap_slot),
     "a boot message is 256 bytes and seven slots");
 _Static_assert(
     offsetof(struct sys_boot_message, display) == 256
-        && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot),
-    "the slots where the language lays out seven opt handles after the 256 bytes");
+        && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot)
+        && offsetof(struct sys_boot_message, clipboard_grant)
+               == 256 + 7 * sizeof(struct sys_cap_slot),
+    "the slots where the language lays out eight opt handles after the 256 bytes");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");

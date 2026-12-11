@@ -14,7 +14,8 @@ type Boot = rec
   send opt wchan arr byte,
   recv opt rchan arr byte,
   gpusend opt wchan std.wgpu.Note,
-  gpurecv opt rchan std.wgpu.Note
+  gpurecv opt rchan std.wgpu.Note,
+  clipboardgrant opt rchan std.clipboard.Grant
 
 type Owner = rec display cap Display
 

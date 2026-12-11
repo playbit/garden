@@ -98,7 +98,8 @@ type Boot = rec
   send opt wchan arr byte,
   recv opt rchan arr byte,
   gpusend opt wchan arr byte,
-  gpurecv opt rchan arr byte
+  gpurecv opt rchan arr byte,
+  clipboardgrant opt rchan std.clipboard.Grant
 
 -- What DISPLAY_INFO says, struct sys_display_info.
 type Mode = rec

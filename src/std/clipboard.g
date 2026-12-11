@@ -23,6 +23,18 @@ const CHUNK int = MAX_PACKET - HEADER
 
 fn textformat -> str = "public.utf8-plain-text"
 
+-- The CLIENT clipboard session record on the standalone display's private
+-- grant inbox (struct sys_boot_message). Only its two session slots are used.
+type Grant = rec
+  kind u32,
+  cell u32,
+  code int,
+  flags u32,
+  unused arr 316 byte,
+  gpusend opt wchan arr byte,
+  gpurecv opt rchan arr byte,
+  grantpad arr 16 byte
+
 type Link = rec out wchan arr byte, inbox rchan arr byte
 
 type Head = rec

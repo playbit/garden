@@ -290,7 +290,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_STATES 0x20
 /* group: its color's alpha is its opacity (below, "Scopes"). */
 #define SCENE_NODE_OPACITY 0x40
-#define SCENE_NODE_SELECTABLE 0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
+#define SCENE_NODE_SELECTABLE \
+    0x80 /* group: select text; glyph run: indexed; color box alone: field selection */
 
 /* Scopes. A group shows what is under it inside its clip and at its
  * opacity.

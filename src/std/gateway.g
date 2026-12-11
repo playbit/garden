@@ -32,7 +32,8 @@ type Boot = rec
   send opt wchan scene.Msg,
   recv opt rchan scene.Msg,
   gpusend opt wchan arr byte,
-  gpurecv opt rchan arr byte
+  gpurecv opt rchan arr byte,
+  grantpad arr 16 byte
 
 fn open -> opt Home = {
   let _, boot = endpoint Boot

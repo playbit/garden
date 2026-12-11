@@ -13,7 +13,7 @@ fn same a str, b str -> bool = {
 }
 
 fn main = {
-  use std.scene std.scene.store std.ui
+  use std.scene std.scene.selection std.scene.store std.ui
   ui.start { kind = scene.MsgInfo, w = 600, h = 600 } (arr 32 byte)
   store.make 0
   longtext[0] = 97
@@ -36,7 +36,6 @@ fn main = {
   shown.above = shown.drawn
   var groups = 0
   for i in 0..shown.drawn {
-    use std.scene.selection
     let r = ref shown.rows[i]
     let n = r.tree.node
     if n.kind == scene.Group && n.flags & scene.NODE_SELECTABLE != 0 then {
@@ -47,7 +46,46 @@ fn main = {
       assert selection.start (ref shown) i x y
       selection.move (ref shown) 10000 10000
       assert same (selection.bytes ()) (if groups == 1 then EXPECTED else if groups == 2 then longtext[0..490] else "\n\r\n")
-      if groups == 1 then assert selection.lines.len >= 3
+      if groups == 1 then {
+        assert selection.lines.len >= 3
+        assert selection.permitted (ref shown) false && !selection.permitted (ref shown) true
+        var soft = false
+        for line in 0..selection.lines.len - 1 {
+          let l = selection.lines[line]
+          let next = selection.stops[selection.lines[line + 1].first].offset
+          if next > l.after && selection.source[l.after] == 32 then {
+            let left, right = selection.span line l.after next
+            assert left == right
+            soft = true
+          }
+        }
+        assert soft
+        let packet = selection.lines[0].packet
+        let record = ref shown.rows[packet].tree
+        let bytepos = int (record.node.textsize - record.node.saidsize)
+        let old = record.text[bytepos]
+        shown.id = 2
+        record.text[bytepos] = 120
+        assert !selection.index (ref shown)
+        assert same (selection.bytes ()) EXPECTED
+        shown.id = 1
+        record.text[bytepos] = old
+        assert selection.permitted (ref shown) false
+        shown.id = 2
+        record.text[bytepos] = 120
+        selection.displayed (ref shown)
+        assert selection.owner < 0
+        shown.id = 1
+        record.text[bytepos] = old
+      }
+      if groups == 3 then {
+        let left, right = selection.span 0 0 1
+        assert right - left == 4
+        let cr, lf = selection.span 1 1 3
+        assert lf - cr == 4
+        let a, b = selection.span 0 1 3
+        assert a == b
+      }
       if groups == 2 then {
         assert selection.stops.len == 2
         assert selection.stops[1].offset == 489
@@ -80,5 +118,24 @@ fn main = {
   highlight.flags = scene.NODE_SELECTABLE
   highlight.paint = scene.BackdropPaint
   assert store.put 0 highlight "" 0 scene.NoReason == scene.BadKind
+  let ok = scene.NoReason
+  assert store.put 0 { id = 503, kind = scene.Surface, w = 64, h = 20 } "" 0 ok == ok
+  assert store.put 0 { id = 504, parent = 503, kind = scene.Group, flags = scene.NODE_SELECTABLE, w = 64, h = 20 } "" 0 ok == ok
+  var letter = arr 14 byte
+  letter[13] = 97
+  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 8, h = 16, textsize = 14, saidsize = 1 } letter 0 ok == ok
+  store.open (ref shown) 3 1 1 1
+  store.place (ref shown) 0 { x1 = 600, y1 = 600 } 0
+  shown.above = shown.rows.len
+  store.above (ref shown) { x1 = 600, y1 = 600 }
+  shown.drawn = shown.rows.len
+  let edge = scene.SURFACE_EDGE + 1
+  let hit = store.pick (ref shown) edge edge store.PICK_SELECT
+  assert hit >= shown.above && shown.rows[hit].tree.node.id == 504
+  assert selection.start (ref shown) hit edge edge
+  selection.move (ref shown) 60 15
+  assert selection.permitted (ref shown) true
+  store.endsurface (store.node 0 503)
+  assert !selection.permitted (ref shown) true
   print "uiselection: exact wrapped and long-cluster bytes, scoped hits and packet validation\n"
 }

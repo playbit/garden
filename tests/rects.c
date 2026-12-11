@@ -326,6 +326,17 @@ static void refusals(const struct scene_resource* disc) {
     run.said[1] = 'i';
     expect_refusal(
         "a glyph run that says text, naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
+    /* Indexed C writers include the cluster byte with their placements. The missing
+     * font is refused by the compositor after the library puts each valid packet. */
+    run.node.flags = SCENE_NODE_SELECTABLE;
+    run.node.text_size = sizeof run.glyph + 3;
+    run.said[0] = 0;
+    run.said[1] = 'H';
+    run.said[2] = 'i';
+    expect_refusal("indexed glyph run naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
+    run.node.text_size = 2;
+    run.node.said_size = 2;
+    expect_refusal("source-only run naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
     /* A font where an image is wanted: the font is taken, the node is not. */
     struct scene_resource font;
     memset(&font, 0, sizeof font);
