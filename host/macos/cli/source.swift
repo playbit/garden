@@ -811,8 +811,14 @@ private func withMirrorNewFileMetadata<T>(_ parent: Int32, _ path: String,
 private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ path: String,
                                 extendedAttributes: Bool) throws {
     var before = stat(), sourceAfter = stat(), result = stat()
-    // fcopyfile omits inherited entries. Preserve the ACL of the actual source
-    // or, for a new file, the one inherited in its destination directory.
+    guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
+          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0,
+          fchown(destination, before.st_uid, before.st_gid) == 0,
+          fchmod(destination, before.st_mode & 0o7777) == 0 else {
+        throw Failure("cannot preserve metadata for " + path)
+    }
+    // fcopyfile omits inherited entries. Install the ACL last because it can
+    // deny metadata writes on the staged file.
     if let acl = acl_get_fd_np(source.fd, ACL_TYPE_EXTENDED) {
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
         guard acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED) == 0 else {
@@ -821,11 +827,7 @@ private func mirrorCopyMetadata(_ source: MirrorFile, _ destination: Int32, _ pa
     } else if errno != ENOENT {
         throw Failure("cannot inspect metadata for " + path)
     }
-    guard fstat(source.fd, &before) == 0, mirrorSameFileVersion(source.info, before),
-          fchown(destination, before.st_uid, before.st_gid) == 0,
-          fchmod(destination, before.st_mode & 0o7777) == 0,
-          !extendedAttributes || fcopyfile(source.fd, destination, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0,
-          fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
+    guard fstat(source.fd, &sourceAfter) == 0, mirrorSameFileVersion(before, sourceAfter),
           fstat(destination, &result) == 0,
           result.st_uid == before.st_uid, result.st_gid == before.st_gid,
           (result.st_mode & 0o7777) == (before.st_mode & 0o7777) else {
