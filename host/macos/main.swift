@@ -258,6 +258,16 @@ let bootParentWatch: DispatchSourceProcess? = {
     watch.activate()
     return watch
 }()
+// A preparation timeout sends SIGTERM while the CLI is still alive. Retire
+// the same SDK and disk on the setup thread, including a signal mid-copy.
+let preparationStop: DispatchSourceSignal? = {
+    guard bootParentWatch != nil && agentPath != nil else { return nil }
+    signal(SIGTERM, { _ in })
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stop.setEventHandler { unlinkClone(); standaloneExit(1) }
+    stop.activate()
+    return stop
+}()
 // Put runner-owned words before the guest binary arguments. The build
 // marker is first, and the complete trusted line (including its NUL) must
 // fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
