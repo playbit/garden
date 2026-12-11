@@ -457,13 +457,15 @@ static int fetch_asset(const uint8_t id[32], enum share_pin purpose) {
 }
 
 static int transfer_assets(const struct share_assets* assets, enum share_pin purpose) {
-    if (!ensure_asset_session())
+    if (purpose != SHARE_ON_DEMAND && !ensure_asset_session())
         return 0;
     install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     int ok = 1;
     for (uint32_t i = 0; ok && i < assets->count; i++) {
         const uint8_t* id = assets->entries[i].id;
         uint64_t       installed_length;
+        if (purpose == SHARE_ON_DEMAND && cell_asset(&catalog, id, &installed_length))
+            continue; /* init binds the image's bytes even on a source-only boot */
         if ((purpose == SHARE_ON_DEMAND || graph.ck->defs[graph.ck->root].supervisor)
             && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;

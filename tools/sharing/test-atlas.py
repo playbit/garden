@@ -129,8 +129,11 @@ def exercise(tmp, host, author, friend, live):
         pong.src(friend, "open", "main", "mine")
         installed = next(bytes.fromhex(line) for line in (repo / "tools/system-ranges.txt").read_text().splitlines()
                          if line and not line.startswith("#"))
+        shader = (repo / "src/std/paint/sdr.wgsl").read_bytes()
         pong.src(friend, "put", "mine", "mine",
-                 text=f'const IMAGE str = blob "{key(installed)}"\nfn main = exit IMAGE.len')
+                 text=f'const IMAGE str = blob "{key(installed)}"\nfn main = exit IMAGE.len\n'
+                      f'const SHADER str = blob "{resource.ident(shader)}"\n'
+                      'fn shader = exit (int SHADER[0])')
         pong.src(friend, "commit", "mine", "My program")
         authored = pong.src(friend, "hash", "main")
         # Publisher PUT receipts also probe the origin. Start the log only
@@ -226,6 +229,13 @@ def exercise(tmp, host, author, friend, live):
     assert refused.returncode, refused
     assert not pong.src(friend, "status", image_only).startswith("installed ")
     traffic()
+    bundled = pong.src(friend, "hash", "main", "mine.shader").split()[0]
+    expected = f"exited with {shader[0]}"
+    assert expected in pong.garden("run", friend, "-w", "12", bundled).stdout
+    resource.state(friend, bundled, "on-demand")
+    halt(friend)
+    boot(friend, False, fs=None, compositor=False)
+    assert expected in pong.garden("run", friend, "-w", "12", bundled).stdout
     halt(friend)
 
 
