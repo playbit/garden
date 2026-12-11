@@ -608,6 +608,7 @@ of Home's first frame, on the Mac and the web host:
 [scrollbars](measurements/ui-scrollbars.md) ·
 [menus](measurements/ui-menus.md) ·
 [fields](measurements/ui-fields.md) ·
+[shaping and wrapping text](measurements/ui-text.md) ·
 [the library](measurements/ui-library.md) ·
 [Inter](measurements/ui-inter.md).
 [The current numbers](measurements/README.md#current-numbers) are in
