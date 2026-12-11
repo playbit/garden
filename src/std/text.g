@@ -257,6 +257,87 @@ fn shape s str, coord int -> Run = {
   Run { s, glyphs[0..count], pen, coord }
 }
 
+-- The paragraph containing byte i, including its mandatory separator. A
+-- caret at the end of a terminated paragraph is in the next paragraph.
+fn paragraphstart s str, i int -> int = {
+  var p = i
+  while p > 0 {
+    p = p - 1
+    let n = linebreak.separator s p
+    if n > 0 && p + n <= i then return p + n
+  }
+  0
+}
+
+fn paragraphspan s str, i int -> int, int = {
+  let a = paragraphstart s i
+  var b = i
+  while b < s.len {
+    let n = linebreak.separator s b
+    if n > 0 then return a, b + n
+    b = b + 1
+  }
+  a, b
+}
+
+-- Word navigation and pointer selection use the same grapheme classification.
+fn wordy cp u32 -> bool = {
+  if cp < 128 then return cp >= 48 && cp <= 57 || cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122 || cp == 95
+  if cp < 0xC0 || cp == 0xD7 || cp == 0xF7 then return false
+  if cp >= 0x2000 && cp <= 0x206F || cp >= 0x3000 && cp <= 0x303F || cp == 0xFEFF then return false
+  unicode.properties cp & unicode.PICTOGRAPH == 0
+}
+
+fn inword t str, i int, before int -> bool = {
+  if i < 0 || i >= t.len then return false
+  let cp, n = codepoint t i
+  if wordy cp then return true
+  if cp != 39 && cp != 46 && cp != 0x2019 then return false
+  if i == 0 || i + n >= t.len || before == -1 then return false
+  let after, _ = codepoint t (i + n)
+  var b = before
+  if b < 0 then {
+    let prev, _ = prevstop t i
+    b = prev
+  }
+  let last, _ = codepoint t b
+  wordy after && wordy last
+}
+
+-- Scan forward once so long runs of regional indicators stay linear.
+fn lastword t str, p0 int, stop int, on bool, multi bool -> int, int = {
+  var q = p0
+  var before = -1
+  var was = false
+  var start = -1
+  while q < t.len && (q < stop || on && was) {
+    let next = nextstop t q
+    let hard = if multi then linebreak.separator t q != 0 else t[q] == 10
+    let w = !hard && inword t q before
+    if on && q < stop && next >= stop && !w then return q, next
+    if hard then break
+    if w && !was && q < stop then start = q
+    was = w
+    if q >= stop && !w then return start, q
+    before = q
+    q = next
+  }
+  start, q
+}
+
+fn wordspan s str, i int -> int, int = {
+  if i == s.len then return i, i
+  let a, b = lastword s (paragraphstart s i) (i + 1) true true
+  a, b
+}
+
+-- Keep the entire initially pressed unit selected when a drag crosses
+-- back over it, including when the hit is a caret on its near edge.
+fn dragrange first int, end int, lo int, hi int -> int, int = {
+  if lo < first then return end, lo
+  first, if hi > end then hi else end
+}
+
 -- A chain is walked for an extended grapheme. An explicit emoji presentation
 -- and an emoji ligature request the color glyph when that face has it.
 type Fonts = rec order buffer 3 FontKind, color noto.Face

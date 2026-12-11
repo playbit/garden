@@ -3298,15 +3298,12 @@ fn handle m scene.Msg = {
 }
 
 -- The last press: on what, when by the pointer's clock, where, and how
--- many presses in a row it was. A press within CLICKTIME of the one
--- before, on the same element and no further than CLICKNEAR units
+-- many presses in a row it was. A press within half a second of the one
+-- before, on the same element and no further than five units
 -- from it, is one more of the row: a field's second press takes a
--- word and its third all.
-const CLICKTIME u64 = 500000000
-
-const CLICKNEAR f32 = 5
-
+-- word and its third a paragraph.
 global lastdown u64 = 0
+
 global lasttime u64 = 0
 global lastx f32 = 0
 global lasty f32 = 0
@@ -3340,8 +3337,7 @@ fn pointer p scene.Pointer = {
     if hover == owner then hover = 0
     changed = true
   } else if p.what == scene.PointerDown && left then {
-    let near = p.x - lastx <= CLICKNEAR && lastx - p.x <= CLICKNEAR && p.y - lasty <= CLICKNEAR && lasty - p.y <= CLICKNEAR
-    clicks = if lastdown == owner && p.time - lasttime <= CLICKTIME && near then clicks + 1 else 1
+    clicks = scene.clickcount (lastdown == owner) clicks p.time lasttime (p.x - lastx) (p.y - lasty)
     lastdown = owner
     lasttime = p.time
     lastx = p.x

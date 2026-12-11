@@ -36,12 +36,19 @@ global bottom f32
 global anchor int
 global head int
 global dragging bool
+global clicks int
+global presstime u64
+global pressx f32
+global pressy f32
+global presslo int
+global presshi int
 
 fn clear = {
   owner = -1
   cached = -1
   sourcelen = -1
   dragging = false
+  clicks = 0
   anchor = 0
   head = 0
 }
@@ -136,10 +143,12 @@ fn permitted f ref store.Frame, chain bool -> bool = {
   !chain
 }
 
-fn offset x f32, y f32 -> int = {
+-- Return the nearest caret and the cluster under the pointer. A word
+-- press on the right half of its final glyph still belongs to that word.
+fn hit x f32, y f32 -> int, int = {
   let py = if y < top then top else if y > bottom then bottom else y
-  if py < lines[0].top then return 0
-  if py > lines[lines.len - 1].bottom then return sourcelen
+  if py < lines[0].top then return 0, 0
+  if py > lines[lines.len - 1].bottom then return sourcelen, sourcelen
   var line = 0
   var distance = f32 1000000000000
   for i in 0..lines.len {
@@ -151,24 +160,50 @@ fn offset x f32, y f32 -> int = {
     }
   }
   let l = lines[line]
+  var under = stops[l.first].offset
+  var left = stops[l.first].x
   var best = l.after
   var dx = if x < l.right then l.right - x else x - l.right
   for i in l.first..l.end {
     let q = stops[i]
+    if q.x <= x && q.x >= left then {
+      under = q.offset
+      left = q.x
+    }
     let d = if x < q.x then q.x - x else x - q.x
     if d < dx then {
       dx = d
       best = q.offset
     }
   }
-  best
+  best, under
 }
 
-fn start f ref store.Frame, j int, x f32, y f32 -> bool = {
-  clear ()
+fn range x f32, y f32 -> int, int = {
+  let caret, under = hit x y
+  let s = source[0..sourcelen]
+  if clicks == 2 then {
+    let a, b = text.wordspan s under
+    return a, b
+  }
+  if clicks >= 3 then {
+    let a, b = text.paragraphspan s under
+    return a, b
+  }
+  caret, caret
+}
+
+fn start f ref store.Frame, j int, x f32, y f32, time u64 -> bool = {
   if j < 0 then return false
   let r = ref f.rows[j]
   if r.input || r.tree.node.kind != Group || r.tree.node.flags & NODE_SELECTABLE == 0 then return false
+  let same = owner == r.slot && node == r.tree.node.id && lifetime == r.lifetime
+  let count = clickcount same clicks time presstime (x - pressx) (y - pressy)
+  clear ()
+  clicks = count
+  presstime = time
+  pressx = x
+  pressy = y
   owner = r.slot
   node = r.tree.node.id
   lifetime = r.lifetime
@@ -176,13 +211,22 @@ fn start f ref store.Frame, j int, x f32, y f32 -> bool = {
     clear ()
     return false
   }
-  anchor = offset x y
-  head = anchor
+  let a, b = range x y
+  presslo = a
+  presshi = b
+  anchor = a
+  head = b
   dragging = true
   true
 }
 
-fn move f ref store.Frame, x f32, y f32 = { if dragging && index f then head = offset x y }
+fn move f ref store.Frame, x f32, y f32 = {
+  if !dragging || !index f then return
+  let a, b = range x y
+  let fixed, moving = text.dragrange presslo presshi a b
+  anchor = fixed
+  head = moving
+}
 
 -- The drawing loop maintains its own line cursor through each scope pass.
 fn paintline i int, cursor ref int, k paint.Clip, dim u32, scale f32 = {

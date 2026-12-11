@@ -309,7 +309,7 @@ fn graphemes = {
 -- over what is between. The word at a place is its start and end, and
 -- at a place in no word the one grapheme there.
 fn words = {
-  use std.ui.edit
+  use std.ui.edit std.text
   begin (ref line) text "don't e.g. naïve 👍ok_1"
   assert edit.ed.len == 26
   assert edit.wordend text 0 == 5 && edit.wordend text 5 == 9 && edit.wordend text 9 == 17 && edit.wordend text 17 == 26 && edit.wordend text 26 == 26
@@ -320,7 +320,7 @@ fn words = {
   let h, i = edit.wordat text 9
   let j, k = edit.wordat text 3
   assert a == 11 && b == 17 && c == 5 && d == 6 && e == 18 && g == 22 && h == 9 && i == 10 && j == 0 && k == 5
-  assert edit.wordy 95 && edit.wordy 0xE9 && !edit.wordy 0xD7 && !edit.wordy 0x2014 && !edit.wordy 0x3001 && !edit.wordy 0x1F44D && !edit.wordy 32
+  assert text.wordy 95 && text.wordy 0xE9 && !text.wordy 0xD7 && !text.wordy 0x2014 && !text.wordy 0x3001 && !text.wordy 0x1F44D && !text.wordy 32
   edit.unbind (ref line)
   begin (ref line) text "a..b 'c' x."
   assert edit.wordend text 0 == 1 && edit.wordend text 1 == 4 && edit.wordend text 4 == 7 && edit.wordend text 7 == 10 && edit.wordstart text 11 == 9 && edit.wordstart text 9 == 6
@@ -698,6 +698,10 @@ fn presses = {
   begin (ref line) text "abcdefx"
   edit.unbind (ref line)
   begin (ref line) text "one two  x"
+  edit.press text (x64 text 1) 6 2
+  edit.drag text (-640) 6
+  assert sel 0 3
+  edit.release ()
   let w = x64 text 5
   edit.press text (w + 1) 6 2
   assert sel 4 7 && edit.dragging == 2
@@ -823,8 +827,19 @@ fn lines = {
   edit.drag page (2 * 64) 2
   assert sel 0 4
   edit.release ()
-  edit.press page (2 * 64) 2 3
+  edit.press page (2 * 64) 18 3
+  assert sel 0 20
+  edit.drag page (2 * 64) 82
   assert sel 0 23
+  edit.drag page (2 * 64) 34
+  assert sel 0 20
+  edit.release ()
+  edit.press page (2 * 64) 66 3
+  assert sel 20 21
+  edit.drag page (2 * 64) 2
+  assert sel 21 0
+  edit.drag page (2 * 64) 82
+  assert sel 20 23
   edit.release ()
   edit.press page (2 * 64) 200 1
   assert sel 23 23

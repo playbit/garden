@@ -622,3 +622,10 @@ fn glyph px view byte, g int, s str = {
     }
   }
 }
+
+-- Consecutive primary presses on the same target select by word and then
+-- by paragraph, in both a program's text field and a shown paragraph.
+fn clickcount same bool, count int, now u64, previous u64, dx f32, dy f32 -> int = {
+  if !same || now < previous || now - previous > 500000000 || dx < -5 || dx > 5 || dy < -5 || dy > 5 then return 1
+  if count < 3 then count + 1 else 3
+}
