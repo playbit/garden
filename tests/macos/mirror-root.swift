@@ -45,7 +45,7 @@ func testMirrorRoot() throws {
     }
 
     func acl(_ file: URL) throws -> String {
-        let lines = try command("/bin/ls", ["-le", file.path]).split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = try command("/bin/ls", ["-lde", file.path]).split(separator: "\n", omittingEmptySubsequences: false)
         return lines.dropFirst().joined(separator: "\n")
     }
 
@@ -90,7 +90,7 @@ func testMirrorRoot() throws {
         let file = try FileHandle(forReadingFrom: main)
         defer { file.closeFile() }
         guard try mirrorACLEntryCount(file.fileDescriptor) == mainACL.split(separator: "\n").count else {
-            throw Failure("source ACL entry count disagrees with ls -le")
+            throw Failure("source ACL entry count disagrees with ls -lde")
         }
     }
     var sameBefore = stat()
