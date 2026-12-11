@@ -53,7 +53,6 @@ void worker_confine(void) {
         SYS_getegid,
         SYS_uname,
         SYS_sysinfo,
-        SYS_prlimit64,
         SYS_sched_getaffinity,
         SYS_futex,
         SYS_set_tid_address,

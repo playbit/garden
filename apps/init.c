@@ -6300,7 +6300,7 @@ static int export_request(const struct sys_event* e) {
     int64_t reply = (int64_t)e->caps[0];
     cell_event_done();
     cell_msg_recv(build_jobs, 1);
-    int64_t r, cap = 0;
+    int64_t             r, cap = 0;
     struct build_result built;
     uint8_t             key[COMPILED_KEY];
     held = q.identity.program;

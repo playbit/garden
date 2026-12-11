@@ -26,11 +26,8 @@ static int read_recipe(FILE* f, struct recipe* r) {
     struct {
         const char* key;
         char**      value;
-    } fields[] = {
-        { "APP_CC", &r->cc },        { "APP_LD", &r->ld },
-        { "APP_OBJS", &r->objects }, { "APP_NM", &r->nm }, { "APP_OBJCOPY", &r->copy },
-        { "APP_START", &r->start }
-    };
+    } fields[] = { { "APP_CC", &r->cc }, { "APP_LD", &r->ld },        { "APP_OBJS", &r->objects },
+                   { "APP_NM", &r->nm }, { "APP_OBJCOPY", &r->copy }, { "APP_START", &r->start } };
     char*   line = NULL;
     size_t  cap = 0;
     ssize_t n;
@@ -51,18 +48,13 @@ static int read_recipe(FILE* f, struct recipe* r) {
         }
     }
     free(line);
-    return !ferror(f) && r->cc && r->objects
-        && r->ld && r->nm && r->copy && r->start;
+    return !ferror(f) && r->cc && r->objects && r->ld && r->nm && r->copy && r->start;
 bad:
     free(line);
     return 0;
 }
 
-static int invoke(
-    const char*       command,
-    const char*       objects,
-    const char* const args[],
-    int               output) {
+static int invoke(const char* command, const char* objects, const char* const args[], int output) {
     char*       argv[1024];
     size_t      n = 0;
     const char* lists[] = { command, objects };

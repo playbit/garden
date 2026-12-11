@@ -74,7 +74,7 @@ if __name__ == "__main__":
         manifest = Path("_build/initramfs.list").read_text()
         for case in ("diagnostic", "boundary", "unavailable"):
             extra = ('#define f_report _Pragma("GCC error \\"G2 diagnostic ' + 'x' * 9000 +
-                     '\\"") f_report\n' if case == "diagnostic" else f'#include "{outside}"\n')
+                     '\\"") f_report\n' if case == "diagnostic" else '#include "/outside.h"\n')
             header.write_text(Path("cell/obj.h").read_text() + "\n" + extra)
             # Each fixture has its own verified image and SDK identity.
             sdk = directory / "sdk"
@@ -82,7 +82,8 @@ if __name__ == "__main__":
                                            + header.read_bytes()).digest())
             listing = directory / "fixture.list"
             listing.write_text(manifest.replace("/cc/cell/obj.h cell/obj.h ", f"/cc/cell/obj.h {header} ")
-                               .replace("/cc-sdk _build/linux-worker/sdk-digest ", f"/cc-sdk {sdk} "))
+                               .replace("/cc-sdk _build/linux-worker/sdk-digest ", f"/cc-sdk {sdk} ")
+                               + f"\nfile /outside.h {outside} 0444 0 0\n")
             with image.open("wb") as f:
                 subprocess.run(["_build/linux/gen_init_cpio", listing], stdout=f, check=True)
             resources = directory / "Garden.app/Contents/Resources/build-images"

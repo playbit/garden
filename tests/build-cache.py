@@ -18,7 +18,7 @@ HEX = r"[0-9a-f]{64}"
 
 def main(measure):
     name = "g2" + uuid.uuid4().hex[:8]
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         profile = Path(tmp)
         disk = profile / "disk.img"
         link = BUILD / (name + ".store.img")

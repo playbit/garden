@@ -406,7 +406,8 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
             open = asked == at;
             if (!open)
                 sent = (int64_t)asked < 0 && e->kind == SYS_EVENT_MESSAGE
-                           ? (int64_t)asked : SYS_E_CLOSED;
+                         ? (int64_t)asked
+                         : SYS_E_CLOSED;
             cell_event_remove(i);
             if (!open)
                 break;
@@ -606,7 +607,6 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
 /* One credit per cache response. Competing init builds get the ordinary
  * busy reply while this graph snapshot is in use. */
 static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) {
-    cell_msg_recv(channel, 1);
     while (cell_ticks() < deadline) {
         (void)build_now();
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -624,8 +624,8 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
             if (e->kind == SYS_EVENT_MESSAGE) {
                 if (e->size == sizeof r)
                     memcpy(&r, e->payload, sizeof r);
-                if (e->size != sizeof r || r > BUILD_BINARY_MAX
-                    || e->ncaps != (r > 0 ? 1u : 0u) || (r > 0 && !memory))
+                if (e->size != sizeof r || r > BUILD_BINARY_MAX || e->ncaps != (r > 0 ? 1u : 0u)
+                    || (r > 0 && !memory))
                 {
                     for (uint32_t c = 0; c < e->ncaps; c++)
                         cell_cap_drop((int64_t)e->caps[c]);
@@ -641,6 +641,10 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
 }
 
 static int compile_program(struct graph* g, const char* name) {
+    if (!compiler) {
+        out_put(g->err, "source: build port unavailable\n");
+        return 2;
+    }
     int status;
     build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
     if (!build_buffer) {
@@ -739,6 +743,7 @@ static int export_cached(struct graph* g, int64_t* channel, uint64_t deadline) {
         &peer);
     int64_t r = *channel;
     if (r >= 0) {
+        cell_msg_recv(*channel, 1); /* switch from standing before handing init the peer */
         r = cell_msg_send(build_jobs, job.identity.program, 32, &peer, 1, SYS_MSG_NOW);
         if (r < 0)
             cell_cap_drop(peer);
@@ -766,7 +771,7 @@ static int export_cached(struct graph* g, int64_t* channel, uint64_t deadline) {
 }
 
 static int source_build(struct graph* g, const struct source_request* q) {
-    if (!compiler) {
+    if (!compiler && !info_ready) {
         out_put(g->err, "source: build port unavailable\n");
         return 2;
     }
@@ -787,6 +792,11 @@ static int source_build(struct graph* g, const struct source_request* q) {
         : graph_where_get(g, q->where, &snapshot)
             ? graph_tree_read(g, snapshot.root, 0)
             : 2;
+    if (private_build && lookup_expired()) {
+        diagnostic_size = 0;
+        out_put(g->err, "source: deadline expired checking the requested program\n");
+        return graph_end(g, 2);
+    }
     if (status)
         return graph_end(g, status);
     if (private_build)
@@ -798,7 +808,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
         return graph_end(g, 2);
-    if (!wait_compiler(1, build_now() + UINT64_C(1000000000)))
+    if (!info_ready && !wait_compiler(1, build_now() + UINT64_C(1000000000)))
         return graph_end(g, 2);
     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
     int64_t  channel = 0;
@@ -810,8 +820,10 @@ static int source_build(struct graph* g, const struct source_request* q) {
             status = compile_program(g, name);
         if (!status) {
             int64_t r = job_answer(channel, deadline);
-            if (!r)
+            if (!r) {
+                cell_msg_recv(channel, 1);
                 r = cache_reply(channel, deadline, NULL);
+            }
             if (r < 0) {
                 out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
                 status = 2;

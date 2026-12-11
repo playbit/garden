@@ -108,10 +108,11 @@ enum source_ap_op {
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
-#define SOURCE_EXPORT_PUBLIC                                                                   \
-    0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
-                                 */
-#define SOURCE_BUILD_INSTALLED 0x200 /* BUILD: checked installed closure at the source hash in where */
+#define SOURCE_EXPORT_PUBLIC                                             \
+    0x100 /* PUBLISH: export reachable bytes to the public blob provider \
+           */
+#define SOURCE_BUILD_INSTALLED \
+    0x200                       /* BUILD: checked installed closure at the source hash in where */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

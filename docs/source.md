@@ -1194,8 +1194,8 @@ cache, then asks Source to find and build the checked program. [Explicit build a
 sequenceDiagram
   participant I as init
   participant S as source cell
-  participant V as vzrun
-  participant C as clang, lld
+  participant V as guest worker
+  participant C as fresh Clang and LLD processes
   I->>S: build this hash
   S->>S: the program's definitions from the graph#59; check#59; emit C
   S->>V: BUILD, the C (build port)

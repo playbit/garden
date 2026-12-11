@@ -889,6 +889,6 @@ device. The Dawn package they link was built for the Mac that made it,
 27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
 nothing here says the app runs on 27.0 or 27.1.
 
-Garden.app can build a pinned program with its bundled Mac compiler.
+Garden.app builds pinned programs through Source and the guest LLVM worker.
 Updating a person's existing disk to a newer packaged root still requires
 the backup-and-replace flow. [Compiler qualification](measurements/bundled-compiler.md)

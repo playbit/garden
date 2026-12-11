@@ -113,11 +113,13 @@ The unit, checker and compiler passes stay live beside it. Each send
 reads directly from cell RAM. The deadline uses the monotonic
 nanoseconds returned by `SYS_OP_CLOCK`.
 
-**Compiler filesystem.** The service enters a read-only SDK root. Each
+**Compiler filesystem.** The service enters a read-only SDK root in a private mount namespace. Each
 request gets a fresh size-limited tmpfs for its inputs, outputs and
 diagnostics. The compiler children use fixed arguments and an empty
 environment, inherit only their diagnostic output and run with a Linux
-syscall filter, a 1 GiB address-space limit and the job deadline.
+syscall filter, a 1 GiB address-space limit and the job deadline. Garden’s
+single-user kernel has no UID transition. The filter therefore denies changes
+to process limits after setup, including changes targeting another process.
 [Service](../linux/compiler/service.c) · [Filter](../linux/compiler/confine.c)
 
 At A9 the checker must parse `asm` in the restricted runtime package

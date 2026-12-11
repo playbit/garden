@@ -48,9 +48,9 @@ static struct port ports[PORT_COUNT];
 static uint8_t out_rings[PORT_VAULT][PORT_OUT_MAX];
 static uint8_t vault_ring[PORT_VAULT_OUT_MAX];
 _Static_assert(PORT_VAULT == PORT_COUNT - 1, "the vault port is the one without a whole ring");
-#define BUILD_KEY ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
+#define BUILD_KEY        ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
 #define WORKER_WRITE_KEY ((UINT64_C(1) << 32) + 6)
-#define BLOB_KEY  ((UINT64_C(1) << 32) + 5) /* the browser may close independently of sv */
+#define BLOB_KEY         ((UINT64_C(1) << 32) + 5) /* the browser may close independently of sv */
 
 static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build", "vault" };
 

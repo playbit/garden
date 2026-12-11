@@ -372,9 +372,8 @@ neither.
 Run `python3 tests/resource-start.py` on a Mac with a visible
 display for the launch acceptance test. Leave each gradient window visible
 until it exits. The test puts the gradient shader, and its `gradient.main`
-passes the blob constant to `tests.gpugradient.render`. `garden build`
-(SDK) and `garden src build` (in-instance compiler) produce the same
-executable. It renders that executable and one built after a put of a
+passes the blob constant to `tests.gpugradient.render`. The test compares the guest’s ref-qualified and explicit builds with an
+independent checkout build of the same executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
@@ -386,7 +385,7 @@ boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.
 
 Run `python3 tests/resource-launch.py` to exercise launches
-from the SDK, in-instance compiler, binary cache and program catalog with
+from the guest compiler, binary cache and program catalog with
 the full Noto font, an empty blob and a 3-byte blob.
 
 ### Verified public range reads

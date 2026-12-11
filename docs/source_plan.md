@@ -39,13 +39,13 @@ app under its label (G3). A small system boots by G root source hash (G4), inclu
 
 ## Where they meet
 
-### G2 Building through the host
+### G2 Building inside Garden
 
 On a trusted Mac boot, `garden src build <program> [<where>]` holds a
 graph snapshot while the source cell checks the program and emits C.
-The dedicated build port returns the SDK-built binary. The CLI writes
-it under its verified SHA-256. Home's Run can also export a tree, build
-on the Mac, push the binary to init and start it by byte hash.
+Source uses the guest Linux worker on a miss and init admits the binary
+to its authenticated cache. The CLI writes the verified bytes locally.
+Home’s Run can export the same revision and start its binary by byte hash.
 [Build protocol and authority](source-build.md) · [Measured builds](measurements/g2-build-workspace.md)
 
 Init starts the requested P from the authenticated (P, T) cache or asks Source
