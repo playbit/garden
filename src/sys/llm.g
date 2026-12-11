@@ -380,7 +380,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   if !mine k j.serial then return release k j.serial
   if n == -2 then return finish (ref j) llm.Failed "one tokenizer word exceeds 256 KiB" 0 0 0 0
   if n < 0 then return finish (ref j) llm.Failed "a role is system, user or assistant" 0 0 0 0
-  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the conversation leaves no room to reply in the 1,048,576-token context" n 0 0 0
+  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the prompt has at least 1,048,576 tokens and leaves no room to reply" ops.MAX_CTX 0 0 0
   let t0 = monotime ()
   let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
   if !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0 0 0

@@ -94,7 +94,7 @@ fn main = {
       } else if k == 8 then {
         if d.status != llm.Failed || d.tokens != 0 || !sys.llm.tok.same (llm.why m) "one tokenizer word exceeds 256 KiB" then wrong = wrong + 1
       } else if k == 7 then {
-        if d.status != llm.Failed || d.tokens != 0 || d.prompttokens < u32 sys.llm.ops.MAX_CTX then wrong = wrong + 1
+        if d.status != llm.Failed || d.tokens != 0 || d.prompttokens != u32 sys.llm.ops.MAX_CTX || !sys.llm.tok.same (llm.why m) "the prompt has at least 1,048,576 tokens and leaves no room to reply" then wrong = wrong + 1
       } else if k == 6 then {
         if d.status != llm.Length || d.tokens != 1 || d.prompttokens <= 8192 then wrong = wrong + 1
       } else if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1

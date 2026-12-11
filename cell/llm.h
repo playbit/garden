@@ -45,7 +45,8 @@ struct llm_text {
     uint32_t role, flags;
 };
 #define LLM_TEXT_FIRST 1u
-/* DONE: then, with LLM_FAILED, why, in a line */
+/* DONE: then, with LLM_FAILED, why, in a line. On context exhaustion
+ * prompt_tokens saturates at 1,048,576 and is a lower bound. */
 struct llm_done {
     uint32_t status, prompt_tokens, tokens, reserved;
     uint64_t prompt_us, answer_us;

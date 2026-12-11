@@ -78,7 +78,9 @@ The ask id distinguishes any remaining pieces of the cancelled reply.
 At the reply limit, Home checks the complete prefix and tells the person
 if only that prefix was committed.
 
-The engine accepts 1,048,576 tokens across prompt and reply. The reply
+The engine accepts 1,048,576 tokens across prompt and reply. On context
+exhaustion, DONE reports a saturated prompt count of 1,048,576 and the
+diagnostic identifies it as a lower bound. The reply
 budget is 8,192 tokens. Each attention layer binds its own KV history and
 pooled index keys, sized for the prompt and requested reply in multiples
 of a prefill chunk. At full capacity KV takes 20 GiB and pooled keys

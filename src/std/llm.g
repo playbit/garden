@@ -49,7 +49,8 @@ type TextRecord = rec
   flags u32,
   bytes arr TEXT_MAX byte
 
--- struct llm_done: then, with Failed, why.
+-- struct llm_done: then, with Failed, why. On context exhaustion
+-- prompttokens saturates at 1,048,576 and is a lower bound.
 type Outcome = rec
   status Status,
   prompttokens u32,
