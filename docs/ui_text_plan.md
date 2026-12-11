@@ -12,10 +12,10 @@ docs of what it changed. The last one removes the file (AGENTS.md 3.12).
 ## What this covers
 
 Ten steps take the text decisions of 2026-12-08 from decided to built.
-Nine need no choice, and one is built only if a measurement asks for it.
 T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
-This plan was last checked against `cd8ce84f` on 2026-12-11. [Its three tables](measurements/ui-text.md)
-give T2 its baseline and call for both halves of T4.
+The [three tables](measurements/ui-text.md) gave T2 its baseline and
+identified the two costs addressed by T4. This plan was last checked
+against `1298a3e8` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
@@ -32,8 +32,8 @@ steps here:
   wrote the text.
 - One undo list for the window's fields, 64 steps, each step its
   field's.
-- The shaped run of each row of a field, kept by the row's key while it
-  says the same (`std.ui.latin.line`), and the row breaks of four fields
+- The shaped run of each row of a field, shared by its bytes and
+  normalized weight (`std.ui.latin.line`), and the row breaks of four fields
   of many lines (`std.ui.edit.laid`).
 
 Each step follows AGENTS.md: one concern a change, a measurement entry
@@ -87,7 +87,7 @@ flowchart LR
   subgraph kit["The kit: no protocol change"]
     T1["T1 Measure"] --> T2["T2 Slices"]
     T3["T3 Line breaking"]
-    T1 -. if it shows a cost .-> T4["T4 Keep more"]
+    T1 --> T4["T4 Share runs and row breaks"]
   end
   subgraph protocol["The protocol: one reviewed change each"]
     T5["T5 Device pixels"] --> T8["T8 Selection"]
@@ -119,35 +119,13 @@ unless marked as a guess.
 | [T1, measured](measurements/ui-text.md) | Measure the kit's text: the shaper by stage, lines shaped again, wrap walks | Nothing. The rows of `ui-fields.md` are its baseline | Timers in `tests.uiedit` and `tests.uifields`, or a benchmark beside them, and one measurement entry | None |
 | [T2, built](measurements/ui-text-slices.md) | Large multiline fields lay out the visible paragraphs first | Whole-field layout on set, resize or change of weight | See [the kit](home.md#5-the-kit-stdui) | None |
 | [T3, built](../tools/ui-assets/README.md#unicode-text-properties) | Unicode 16.0.0 line breaking for shown text and fields | The two last-space wraps | See [the kit](home.md#5-the-kit-stdui) and [the conformance test](../tests/text_line_break.py) | None |
-| T4 | Keep more shaped work, only what T1 shows to cost | `std.ui.latin.lineof`'s lookup by key, and shown text's two wrap walks | About 100 and 40 lines of G | None |
+| [T4, built](measurements/ui-text-cache.md) | Share shaped lines by their bytes and weight. Keep each line’s breaks at its last width | Element-key lookup and two wrap walks per description | See [the kit](home.md#5-the-kit-stdui) | None |
 | T5 | Text on device pixels | "A node may sit between pixels", for baselines, bounds and line starts | Tens of lines in the store's draw and `std.paint.glyphs.run` | `cell/scene.h`: wording, and one word of a glyph run that names its row's first run |
 | T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
 | T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T4. Keep more shaped work, only what T1 shows to cost
-
-Build both halves. [T1](measurements/ui-text.md) measured the rows shaped
-again after an Enter and the two wrap walks of an unchanged paragraph.
-
-- **Lines found by what they say.** `std.ui.latin.lineof` finds a shaped
-  line by its element's key, so a line that moved under another key is
-  shaped again: the rows in view under an inserted row, and `para`'s
-  lines after an inserted line. A hash of the bytes and the weight finds
-  it instead, and the byte comparison the kit already does confirms it.
-  About 100 lines of G.
-- **Why it waits.** A field describes only its rows in view, so an Enter
-  shapes those rows and no more. By `ui-fields.md`, a letter into a
-  field of 1,000 bytes and its window's description take 56 to 63 µs
-  together.
-- **Row breaks kept for shown text.** A wrapped text is broken into rows
-  twice a description. A list of break positions beside its run, good
-  for one width, makes that once a change. About 40 lines.
-- **Done when.** On T1's scripted session the count of lines shaped
-  again falls to the lines whose text changed, and every frame hashes as
-  before.
 
 ### T5. Text on device pixels
 

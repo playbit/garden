@@ -496,8 +496,8 @@ reads. The block is run all the same while a press holds something in
 it, or the pointer is on a press in it that watches it, or a field in
 it has the keys or is to take them,
 when keys wait to be read, when a list asked for rows or a scrolled
-list in it has lost its node, and when it holds rich text, which is
-shaped anew at each description. A block at
+list in it has lost its node, or when its saved text exceeds the bytes
+left in this description. A kept text refers to its immutable run. A block at
 whose end the description had run out of room for text or elements is
 not kept: what it described may be short, and the next description may
 have the room. A function's
@@ -821,8 +821,16 @@ unsupported clusters stay in Inter. Each color glyph has one advance.
 Zero-width formatting characters in Inter keep their source bytes and occupy no
 space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
-The kit reuses the run while its source, element key and normalized weight
-match. Resizing a paragraph rewraps that run. Shown text and multiline fields
+The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the
+weight and compares the bytes before sharing the run. The same line can move
+under another key or be shown by two elements without shaping again.
+A wrapped line keeps the end of each row and the start of the next at its
+last width. Height and drawing read those same boundaries. Changing the
+width rewrites the same row storage and keeps the glyphs. A wrapped run
+reserves at most one row entry per glyph. Collection releases the entries
+when it releases their run. [Measurements](measurements/ui-text-cache.md)
+
+Shown text and multiline fields
 take the last Unicode 16.0.0 line break that fits at both a shaping-cluster
 and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
 expression, an emoji sequence and text joined by a no-break space stay
@@ -947,7 +955,7 @@ flowchart LR
     weight["Weight → normalized Inter coordinate"] --> run
     source["UTF-8 in the program"] --> run["Inter and Noto glyphs with byte clusters"]
     run --> edit["Pointer, caret and selection"]
-    run --> wrap["Wrap by advance"]
+    run --> wrap["Row ends and next starts at the last width"]
     wrap --> packet["GlyphRun nodes by face, with 26.6 origins, the first of a row with its text"]
     packet --> draw["Desktop draws glyph at that coordinate"]
     weight --> geometry["Glyph outlines cached by face, coordinate and ID"]

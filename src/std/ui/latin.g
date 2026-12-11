@@ -47,43 +47,42 @@ fn weigh = {
   weighed = true
 }
 
+-- The end of the glyphs shown in a row and where the next row starts.
+type WrappedRow = rec end int, next int
+
+-- Runs are immutable and shared by all elements with the same bytes and
+-- weight. A run keeps the breaks of the last width it was wrapped to.
 type Cached = rec
-  key u64,
+  hash u32,
+  chain int,
   stamp int,
-  shaped int,
-  run std.text.Run
+  run std.text.Run,
+  width int,
+  rowbase int,
+  rows int
 
--- The shaped lines of the last description and of this one: a line is
--- its element's, by its key, and shaped anew only when its text or its
--- weight is another. A line's stamp is the description that came to it
--- last, and shaped the one that shaped it anew in its slot last. visits are the lines of this description in the
--- order it came to them, which is the order begin leaves them in, so
--- that a description that says what the last one said finds each line
--- where it looks first.
+-- The hash buckets hold a line slot plus one; zero ends a chain.
+global buckets arr ELEMENTS int
+
 global generation int
-
 global lines buffer Cached
 global visits buffer int
 
--- Where each line of the last description is now, by the slot it had
--- then: what begin did to lines, for a kept block's texts, which know
--- their lines by those slots (keep). Empty when begin left every line
--- where it was.
+-- Where a kept block's slots from the last description are after begin
+-- collects unused lines. Empty when every slot is still where it was.
 global moved buffer int
 
--- A line shaped anew in its slot leaves the glyphs it had behind in
--- lines' storage, which gives nothing back until lines is made anew
--- (docs/lang.md 3, "Data stacks"). stale is how many glyphs were so
--- left since then, and STALE how many begin lets there be: a megabyte
--- of them, 64 bytes a glyph. A label that changes under its key in a
--- description that is otherwise the last one's, a clock's or a field's,
--- would else grow its cell until it ends.
-global stale int
+-- Keep inactive lines until collecting them pays for copying the live
+-- runs. Charge each line one plus its bytes and glyphs.
+global charged int
+
+global livecost int
+
+-- Space for one row per glyph of a wrapped run. Changing widths reuses
+-- that run’s range. Dead ranges leave with their run in begin.
+global rowtable buffer WrappedRow
 
 const STALE int = 16384
-
--- Where lineof looks first: the line after the one it found last.
-global nextline int
 
 -- The bytes of text a description may say, about what a scene's 4,096
 -- nodes of 21 glyphs can show: a shaped glyph is 64 bytes here, so
@@ -102,49 +101,61 @@ global shapes int
 global emoji std.text.noto.Face
 
 fn begin = {
-  var same = visits.len == lines.len && stale < STALE
-  for j in 0..visits.len { if visits[j] != j then same = false }
   trim moved
-  if !same then {
+  if charged - livecost >= STALE then {
+    for i in 0..buckets.len { buckets[i] = 0 }
     for _ in 0..lines.len { push moved (-1) }
     var live = buffer Cached
+    var keptrows = buffer WrappedRow
     for j in 0..visits.len {
-      moved[visits[j]] = j
-      push live lines[visits[j]]
+      let slot = visits[j]
+      moved[slot] = j
+      let bucket = int (lines[slot].hash % u32 ELEMENTS)
+      lines[slot].chain = buckets[bucket]
+      buckets[bucket] = j + 1
+      if lines[slot].rows > 0 then {
+        let base = lines[slot].rowbase
+        lines[slot].rowbase = keptrows.len
+        for i in base..base + lines[slot].run.glyphs.len { push keptrows rowtable[i] }
+      }
+      push live lines[slot]
     }
     lines = live
-    stale = 0
+    charged = livecost
+    rowtable = keptrows
   }
   trim visits
-  nextline = 0
+  livecost = 0
   said = 0
   textcut = false
   generation = generation + 1
 }
 
--- Line slot is one of this description's.
+-- Count a shared line once among this description's live lines.
 fn visit slot int = {
   if lines[slot].stamp == generation then return
   lines[slot].stamp = generation
+  livecost = livecost + lines[slot].run.source.len + lines[slot].run.glyphs.len + 1
   push visits slot
 }
 
--- The line of the element with key k, -1 for none: the one after the
--- line found last, which it is while a description says its texts in
--- the order the last one did, from wherever the two fell in step (a
--- list scrolled a row, a block that came or went); else wherever it is.
-fn lineof k u64 -> int = {
-  var slot = -1
-  if nextline < lines.len && lines[nextline].key == k then slot = nextline else {
-    for j in 0..lines.len {
-      if lines[j].key == k then {
-        slot = j
-        break
-      }
-    }
+-- FNV-1a of the source bytes, mixed with the normalized font weight.
+fn fingerprint s str, coord int -> u32 = {
+  var h = u64 2166136261
+  for b in s { h = (h ^ u64 b) * 16777619 & 0xFFFFFFFF }
+  u32 ((h ^ u64 (coord + std.text.variation.ONE)) * 16777619 & 0xFFFFFFFF)
+}
+
+-- Confirm both parts of the key, including the bytes on a hash collision.
+fn lineof s str, coord int, h u32 -> int = {
+  var link = buckets[int (h % u32 ELEMENTS)]
+  while link > 0 {
+    let slot = link - 1
+    let c = ref lines[slot]
+    if c.hash == h && c.run.coord == coord && identical s c.run.source then return slot
+    link = c.chain
   }
-  if slot >= 0 then nextline = slot + 1
-  slot
+  -1
 }
 
 fn identical s str, t str -> bool = {
@@ -157,9 +168,8 @@ fn shaperun s str, coord int -> std.text.Run = if emoji.cmap.len > 0 then std.te
 
 -- A line of text s in ink at the weight coord: an element as wide as
 -- the line, or, with a limit, limit where that is less, which wraps it;
--- its index, -1 when the description has no room. Two elements of one
--- description that share a key and say the same share a line; two that
--- differ have a line each, which each finds again while the order holds.
+-- its index, -1 when the description has no room. Equal text at the same
+-- weight shares a run even when it moves to another element.
 -- Past TEXTMAX bytes in the description the line is cut at a character.
 fn line all str, ink u64, limit int, coord int -> int = {
   let i = add TextElement
@@ -171,20 +181,15 @@ fn line all str, ink u64, limit int, coord int -> int = {
   }
   let s = all[0..fits]
   said = said + fits
-  let k = els[i].key
-  var slot = lineof k
-  if slot >= 0 && (lines[slot].run.coord != coord || !identical s lines[slot].run.source) then {
-    if lines[slot].stamp == generation then slot = -1 else {
-      stale = stale + lines[slot].run.glyphs.len + 1
-      lines[slot].run = shaperun s coord
-      lines[slot].shaped = generation
-      shapes = shapes + 1
-    }
-  }
+  let h = fingerprint s coord
+  var slot = lineof s coord h
   if slot < 0 then {
     slot = lines.len
     let run = shaperun s coord
-    push lines Cached { key = k, run = run }
+    let bucket = int (h % u32 ELEMENTS)
+    push lines Cached { hash = h, chain = buckets[bucket], run = run }
+    buckets[bucket] = slot + 1
+    charged = charged + s.len + run.glyphs.len + 1
     shapes = shapes + 1
   }
   visit slot
@@ -205,12 +210,6 @@ fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i
 -- line an element of that description had is one begin kept.
 fn now off int -> int = if moved.len == 0 then off else moved[off]
 
--- Whether the line that had slot off at the last description says
--- something else in this one already: an element of the same key came
--- first and shaped it anew. One that came first and says the same
--- shares the line, which is then still the kept element's.
-fn taken off int -> bool = lines[now off].shaped == generation
-
 -- How many bytes the line that had slot off at the last description
 -- says: what keeping its element takes of the description's text.
 fn keptbytes off int -> int = lines[now off].run.source.len
@@ -218,8 +217,7 @@ fn keptbytes off int -> int = lines[now off].run.source.len
 -- A kept block's text element i, put back as it was: its line, which it
 -- knows by the slot it had at the last description, is one of this
 -- description's too. The caller has seen that the description has room
--- for the block's text (keptbytes) and that no element before the block
--- shaped the line anew (taken).
+-- for the block's text (keptbytes).
 fn keep i int = {
   let slot = now els[i].off
   said = said + lines[slot].run.source.len
@@ -296,19 +294,34 @@ fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
   i, i
 }
 
+-- Measure and draw from the same row boundaries. A shared run can be
+-- shown at several widths: each caller asks for its own before use.
+fn rowsfor slot int, width int = {
+  let c = ref lines[slot]
+  if c.run.glyphs.len == 0 || c.rows > 0 && c.width == width then return
+  let r = ref c.run
+  let marks = breakmap r.source
+  if c.rows == 0 then {
+    c.rowbase = rowtable.len
+    for _ in 0..r.glyphs.len { push rowtable WrappedRow { } }
+  }
+  c.rows = 0
+  var first = 0
+  while first < r.glyphs.len {
+    let end, next = wrap r marks first width
+    rowtable[c.rowbase + c.rows] = WrappedRow { end = end, next = next }
+    c.rows = c.rows + 1
+    first = next
+  }
+  c.width = width
+}
+
 fn height i int -> int = {
   let line = els[i].lineheight
   if !els[i].wrap then return line
-  let r = ref lines[els[i].off].run
-  let marks = breakmap r.source
-  var s = 0
-  var h = 0
-  while s < r.glyphs.len {
-    let _, next = wrap r marks s els[i].w
-    h = h + line
-    s = next
-  }
-  max line h
+  let slot = els[i].off
+  rowsfor slot els[i].w
+  line * max 1 lines[slot].rows
 }
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
@@ -465,16 +478,17 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
-  let marks = if els[i].wrap then breakmap r.source else buffer byte
+  let slot = els[i].off
+  if els[i].wrap then rowsfor slot els[i].w
   var s = 0
   var row = 0
   while s < r.glyphs.len {
     var end = r.glyphs.len
     var next = end
     if els[i].wrap then {
-      let stop, after = wrap r marks s els[i].w
-      end = stop
-      next = after
+      let bounds = rowtable[lines[slot].rowbase + row]
+      end = bounds.end
+      next = bounds.next
     }
     var j = s
     var told = s

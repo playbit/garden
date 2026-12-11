@@ -21,7 +21,7 @@
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
--- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
+-- run: uilibrary: 4000 label edits kept bounded storage, kept text shared identical lines across keys, and a hash collision kept each text its own run
 -- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
@@ -1114,6 +1114,12 @@ fn more = {
         }
       }
     }
+    48 => {
+      let _ = ui.latin.line "b3d9b9d2f2727257" INK 30 0
+      let _ = ui.latin.line "09b11c4fb62316fc" INK 30 0
+      let _ = ui.latin.line "b3d9b9d2f2727257" INK 100 0
+      let _ = ui.latin.line "b3d9b9d2f2727257" INK 100 (-1)
+    }
     23 => {
       ui.text "a label that stays" INK
       ui.text label[0..label.len] INK
@@ -1751,19 +1757,10 @@ fn saying n int -> int = {
   found
 }
 
--- The kit's shaped lines (std.ui.latin). A label of 200 glyphs that
--- says another text at each of 4,000 descriptions, with nothing else
--- changing, is shaped anew in its line each time: 51 MiB of glyphs,
--- which the kit gives back as it goes. A kept block's texts come back
--- by the lines they had, also three under one key, two of them alike.
--- And a kept block that the text before it leaves no room for is
--- described anew with all the room there is: its first line whole and
--- its second cut, 30,000 + 20,000 + 15,536 bytes. A press that a
--- program gave a kept block's key, described before it for the first
--- time, takes the line the block's text had: the block is described
--- anew and its text has a line of its own, and is kept from then on.
--- A press that says what the block says shares its line and the block
--- stays kept, until the press says something else.
+-- Changing text eventually collects its old runs. Kept elements retain
+-- their runs even if a press uses the same key, while a block too large
+-- for the remaining text budget is still described anew. Two different
+-- 16-byte labels have the same FNV-1a hash at the same weight.
 fn reshapes = {
   use std.ui.latin
   mode = 23
@@ -1772,7 +1769,7 @@ fn reshapes = {
     label[round % 200] = byte (97 + round % 26)
     label[(round + 7) % 200] = byte (65 + round % 26)
     frame ()
-    assert (round == 0 || latin.lines.len == 2) && latin.stale < latin.STALE + 201
+    assert latin.charged - latin.livecost < latin.STALE + 401 || round == 0
   }
   mode = 24
   version = 40
@@ -1788,7 +1785,7 @@ fn reshapes = {
   before = 0
   frame ()
   frame ()
-  assert runs == 1 && saying 20000 == 2
+  assert runs == 1 && saying 20000 == 1 && latin.said == 40000
   before = 30000
   frame ()
   assert runs == 2 && latin.textcut && saying 30000 == 1 && saying 20000 == 1 && saying 15536 == 1
@@ -1801,21 +1798,51 @@ fn reshapes = {
   assert runs == 1 && saying 24 == 1
   before = 1
   frame ()
-  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  assert runs == 1 && saying 19 == 1 && saying 24 == 1
   frame ()
-  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  assert runs == 1 && saying 19 == 1 && saying 24 == 1
   before = 0
   frame ()
   frame ()
-  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  assert runs == 1 && saying 24 == 1 && latin.visits.len == 1
   before = 2
   frame ()
   frame ()
-  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  assert runs == 1 && saying 24 == 1 && latin.visits.len == 1
   before = 1
   frame ()
-  assert runs == 3 && saying 19 == 1 && saying 24 == 1
-  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept\n"
+  assert runs == 1 && saying 19 == 1 && saying 24 == 1
+  mode = 48
+  let start = latin.shapes
+  frame ()
+  assert latin.shapes == start + 3
+  let a = "b3d9b9d2f2727257"
+  let b = "09b11c4fb62316fc"
+  let h = latin.fingerprint a 0
+  assert h == latin.fingerprint b 0
+  let first = latin.lineof a 0 h
+  let other = latin.lineof b 0 h
+  assert first >= 0 && other >= 0 && first != other
+  assert latin.lineof a (-1) (latin.fingerprint a (-1)) >= 0
+  latin.rowsfor first 1
+  let rowbase = latin.lines[first].rowbase
+  let held = latin.rowtable.len
+  let narrow = copy latin.rowtable[rowbase..rowbase + latin.lines[first].rows]
+  latin.rowsfor first 2000
+  assert latin.lines[first].rows == 1 && narrow.len > 1
+  for _ in 0..20 {
+    latin.rowsfor first 1
+    latin.rowsfor first 2000
+  }
+  latin.rowsfor first 1
+  assert latin.rowtable.len == held && latin.lines[first].rowbase == rowbase
+  assert latin.lines[first].rows == narrow.len
+  for i in 0..narrow.len {
+    assert latin.rowtable[rowbase + i].end == narrow[i].end && latin.rowtable[rowbase + i].next == narrow[i].next
+  }
+  frame ()
+  assert latin.shapes == start + 3
+  print "uilibrary: 4000 label edits kept bounded storage, kept text shared identical lines across keys, and a hash collision kept each text its own run\n"
 }
 
 -- The put of the nth SURFACE in the last description's records.

@@ -562,8 +562,9 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
 - A keyed block whose version did not change is not run, and its nodes
   stay: `std.ui.memo`. A text in it keeps its shaped line.
 - Text is Inter Variable at the design's one size, shaped in the
-  program and sent as glyph runs: a line is shaped once and kept by
-  its element's key while it says the same
+  program and sent as glyph runs. Elements share a shaped line while its
+  UTF-8 bytes and normalized weight match. A wrapped line keeps its row
+  boundaries at one width
   ([the kit](home.md#5-the-kit-stdui), "Text").
 - A box with a curve is a group of its own in the scene and moves with
   what is in it. It says where it comes in from and goes out to, and
