@@ -21,7 +21,7 @@ The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
 section 3.9 describes selecting shown text in the compositor. The remaining
-steps cover outline textures and a chain of font faces. The steps are named
+step adds a chain of font faces. The steps are named
 T1 to T10 to distinguish them from the steps that built the scene.
 
 Three things the egui study asked for came with kit fields and are not
@@ -120,39 +120,8 @@ unless marked as a guess.
 | [T6, built](m5.md#52-cellsceneh) | Keys carry physical code, logical key and counted UTF-8 | The two client US tables | See [input](m5.md#3-the-input-object-and-its-event) | `sys_input` and `scene_msg_key` |
 | [T7, built](home.md#5-the-kit-stdui) | Marked text, grapheme replacement and the focused caret rectangle | Direct text entry during composition | [Mac input method](vzrun.md) | A scene message each way and the Input caret report |
 | [T8, built](scene.md#39-what-the-scene-does-without-the-program) | Select and copy shown text in one paragraph group | Plain display-only paragraphs at opt-in sites | See [the kit](home.md#5-the-kit-stdui) and [clipboard sessions](clipboard.md#garden-clients) | A selectable group and indexed glyph runs |
-| T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
+| T9, built | Glyph outlines in one texture | Per-glyph textures | [The painter](scene.md#33-shape-coverage-paint) and [the comparison](measurements/shared-glyph-outlines.md) | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T9. Glyph outlines in one texture
-
-An experiment comes first and decides which text goes round the shared
-texture. The build follows it.
-
-- **Replaces.** `std.paint.glyphs` keeps two instances of a glyph, each
-  with a texture and a bind group of its own. A third weight gives up
-  the older, and a part's draw is split at each change of glyph.
-- **The experiment.** Three texts: a screen of Home at rest, a few
-  digits at 200 units an em, and the wave of `tests.textwave`. Three
-  paths: a texture a glyph as today, the shared texture with its entries
-  kept, and outlines written to a place that is rewritten each frame and
-  never kept. Counted in draws, bytes uploaded a frame and time a frame,
-  in one measurement entry.
-- **The build.** An entry's texture becomes a starting word in one
-  shared outline texture. The shader's `coverage` and
-  `std.outline.prepare` already take a starting word, and the painter
-  passes 0. It needs an allocator that gives room back by age, partial
-  texture writes, and a bound on how many weights of a glyph are kept.
-  About 150 lines of G and a few of WGSL. The shader is the file
-  `src/std/outline/gpu.wgsl`, named by a blob constant, so a change to
-  it gives that constant a new ID (`lang blob`).
-- **Done when.** Home at rest draws its text in fewer draws, with both
-  counts in the entry. Its frames hash as before, since the same curves
-  are drawn: a hash that differs is a finding. The wave is no slower
-  than `docs/measurements/textwave.md` has it. The entry is against
-  `ui-baseline.md`.
-- **Unsure.** What the draws cost today. The text benchmark's frame of
-  2,312 glyphs took the compositor 6.28 ms with its readback, and how
-  much of that is draw calls is not measured.
 
 ### T10. A chain of faces
 

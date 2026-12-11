@@ -3030,7 +3030,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           paint.box k b (clampalpha n.color) dim
         }
       } else if n.kind == Outline then {
-        paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+        paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim 0
       } else if n.kind == GlyphRun then {
         let size = glyphcount n * PLACEMENT
         var gx = worldx

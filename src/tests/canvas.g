@@ -93,16 +93,16 @@ fn magnifier g ref std.wgpu.Gpu = {
   let clip = paint.Clip { 0, 0, 96, 64, 0 }
   var none = arr 1 paint.Round
   paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
-  paint.contour clip 0 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 resource.group 0
-  paint.contour clip 32 0 outline.Bounds { 0, 0, 64, 64 } 0x3C0000003C000000 resource.group 0
-  paint.contour clip 16 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 second.group 0
-  paint.contour clip 0 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0
+  paint.contour clip 0 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 resource.group 0 0
+  paint.contour clip 32 0 outline.Bounds { 0, 0, 64, 64 } 0x3C0000003C000000 resource.group 0 0
+  paint.contour clip 16 0 outline.Bounds { 0, 0, 16, 16 } 0x3C00000000003C00 second.group 0 0
+  paint.contour clip 0 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0 0
   let strip = paint.Clip { 0, 44, 8, 49, 0 }
-  paint.contour strip (-12000000) 44 outline.Bounds { 0, 0, 16000000, 5 } 0x3C003C003C003C00 shape.group 0
+  paint.contour strip (-12000000) 44 outline.Bounds { 0, 0, 16000000, 5 } 0x3C003C003C003C00 shape.group 0 0
   paint.part g view
   paint.begin g paint.Screen { 96, 64, 1.5 } none[0..0]
   paint.batch.cleared = true
-  paint.contour clip 11 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0
+  paint.contour clip 11 22 outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shape.group 0 0
   paint.part g view
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var pixels = arr 49152 byte
@@ -228,7 +228,7 @@ fn diagonals g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
       assert prepared.bounds.w == 10 && prepared.bounds.h == 10
       let i = 6 * row + col
       shapes[i] = paint.picture g 256 1 wgpu.FORMAT_RGBA8UNORM data
-      paint.contour clip (f32 (10 * col)) (f32 (10 * row)) outline.Bounds { 0, 0, 10, 10 } 0x3C003C003C003C00 shapes[i].group 0
+      paint.contour clip (f32 (10 * col)) (f32 (10 * row)) outline.Bounds { 0, 0, 10, 10 } 0x3C003C003C003C00 shapes[i].group 0 0
     }
   }
   paint.part g view
@@ -321,7 +321,7 @@ fn bows g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
       if row == 0 && col == 0 then markformat data
       let i = 2 * row + col
       shapes[i] = paint.picture g 256 1 wgpu.FORMAT_RGBA8UNORM data
-      paint.contour clip (f32 (5 * col)) (f32 (5 * row)) outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shapes[i].group 0
+      paint.contour clip (f32 (5 * col)) (f32 (5 * row)) outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shapes[i].group 0 0
     }
   }
   paint.part g view
@@ -405,11 +405,8 @@ fn markformat data view byte = {
   assert found == 1 && vertical
 }
 
--- Runs of Inter through std.paint.glyphs. The first two quads name one
--- uploaded A at two em sizes. A third instance evicts the first after
--- submitting its queued quads. All four must survive in the target.
--- Three frames replace every letter's older instance. Each frame's
--- quads use only its current weight and can all be submitted together.
+-- Inter at two sizes and three weights in one draw group. A submitted A
+-- must keep its pixels when its weight or its atlas rows are evicted.
 fn weights g ref std.wgpu.Gpu = {
   use std.paint std.paint.glyphs std.text std.text.variation std.wgpu
   let extent = wgpu.Extent3D { 96, 64, 1 }
@@ -431,9 +428,9 @@ fn weights g ref std.wgpu.Gpu = {
   glyphs.run g paint.Clip { 96, 0, 96, 64, 0 } 96 0 28 medium white placed 0 view
   assert paint.batch.count == 2
   glyphs.run g paint.Clip { 44, 0, 76, 64, 0 } 44 0 28 0 white placed 0 view
-  assert paint.batch.count == 3 && paint.batch.groups[2].id != first
+  assert paint.batch.count == 3 && paint.batch.groups[2].id == first
   glyphs.run g paint.Clip { 68, 0, 96, 64, 0 } 68 0 28 (u32 (variation.ONE * 2)) white placed 0 view
-  assert paint.batch.cleared && paint.batch.count == 1
+  assert !paint.batch.cleared && paint.batch.count == 4 && paint.batch.groups[3].id == first
   paint.part g view
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var px = arr 49152 byte
@@ -449,6 +446,20 @@ fn weights g ref std.wgpu.Gpu = {
   }
   assert counts[0] > 0 && counts[1] > 2 * counts[0] && counts[2] > 0 && counts[3] > counts[2]
   print "canvas: weight 550 at 14 and 28 reused group " first ", covered pixels " counts[0] " " counts[1] "; weights 100 and 900: " counts[2] " " counts[3] "\n"
+  var reference = arr 32 byte
+  let other = try text.truetype.glyph text.inter.FONT text.face 66
+  for pressure in 0..3 {
+    paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
+    glyphs.run g paint.Clip { 0, 0, 96, 64, 0 } 16 0 28 medium white placed 0 view
+    if pressure == 1 then { for i in 0..glyphs.WEIGHTS { let _ = glyphs.prepare g id i view } }
+    if pressure == 2 then { for i in 0..glyphs.ROWS + 1 { let _ = glyphs.prepare g other i view } }
+    assert paint.batch.cleared == (pressure != 0)
+    paint.part g view
+    snapshot g target buf px
+    let pixels = sha256 px
+    if pressure == 0 then reference = pixels else assert std.scene.samename reference pixels
+  }
+  print "canvas: pending outlines survived weight and texture eviction\n"
   for frame in 0..3 {
     paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
     let weight = u32 (variation.coord (400 + frame * 100) + variation.ONE)
