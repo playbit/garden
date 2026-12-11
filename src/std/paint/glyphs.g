@@ -96,7 +96,7 @@ fn prepare g ref wgpu.Gpu, id int, coord int, target wgpu.TextureView -> int = {
 
 -- A run of Inter in color. Placements give the baseline in 26.6 units
 -- from x, y. Weight is the normalized design coordinate plus 16384.
-fn run g ref wgpu.Gpu, k Clip, x f32, y f32, em f32, weight u32, color u64, placements str, dim u32, target wgpu.TextureView = {
+fn run g ref wgpu.Gpu, k Clip, x float, y float, em f32, weight u32, color u64, placements str, dim u32, target wgpu.TextureView = {
   let scale = em / f32 text.face.units
   let coord = int weight - text.variation.ONE
   for i in 0..placements.len / PLACEMENT {
@@ -110,7 +110,7 @@ fn run g ref wgpu.Gpu, k Clip, x f32, y f32, em f32, weight u32, color u64, plac
     if b.w == 0 then continue
     let box = outline.Bounds { b.x * scale, b.y * scale, b.w * scale, b.h * scale }
     let next = batch.count
-    contour k (f32 (float x + float px / 64.0)) (f32 (float y + float py / 64.0)) box color atlas.group dim (u32 ((slot - 1) * outline.WIDTH))
+    contour k (f32 (x + float px / 64.0)) (f32 (y + float py / 64.0)) box color atlas.group dim (u32 ((slot - 1) * outline.WIDTH))
     if batch.count > next then e.part = partnumber
   }
 }

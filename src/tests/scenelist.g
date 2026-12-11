@@ -359,13 +359,15 @@ fn changed -> int = {
 -- than a part of a frame holds, each whole, the first picked over all
 -- its box and the others not; and at 7 nothing, the frame's canvas
 -- gone before the frame was drawn (between).
+-- The H starts at display x=11 after its half-unit origin snaps.
+-- Its left stem covers the two pixels across it, beside the counter.
 fn reads step int = {
   match step {
     0 => {
       assert pixel 14 12 == OPAQUE | RED && pixel 10 10 == 0 && pixel 17 17 == OPAQUE | BLUE && pixel 22 22 == WHITE
       assert alpha 36 16 > 0.3 && alpha 36 16 < 0.55 && alpha 41 16 > 0.01 && alpha 41 16 < 0.3
       assert pixel 47 37 == WHITE && pixel 48 37 == 0 && pixel 47 38 == 0 && pixel 37 29 == 0
-      assert alpha 12 29 > 0.9 && pixel 16 29 == 0 && alpha 16 30 > 0.4 && frame.scopen == 0
+      assert alpha 12 29 + alpha 13 29 > 1 && pixel 16 29 == 0 && alpha 16 30 > 0.4 && frame.scopen == 0
       print "scenelist: a canvas showed its list cut to its box, " (inked ()) " pixels inked, "
     }
     1 => assert changed () == 0 && inked () > 400

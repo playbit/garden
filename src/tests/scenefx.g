@@ -161,10 +161,10 @@ fn refusals = {
   n.blur = 2
   assert why n == scene.BadKind
   n = box 1 0
-  n.reserved[0] = 1
+  n.rowfirst = 1
   assert why n == scene.BadKind
   n = box 1 0
-  n.reserved[1] = 1
+  n.reserved = 1
   assert why n == scene.BadKind
   n = box 1 0
   n.kind = scene.Group

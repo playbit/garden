@@ -1102,12 +1102,10 @@ fn listfull = {
 -- whose rows are for a room the layout says after it; when keys wait
 -- to be read;
 -- when a list asked for rows, or a list in it that was scrolled has no
--- node in the scene any more; and when the description has no room
--- left for its text, or an element before it that the program gave the
--- same key shaped a line of its text to say something else; and when
--- a canvas waits to be drawn (redraw); and when the block is in a
--- shimmer's block and was in none, or the other way about. A kept block
--- in a kept block is part of it.
+-- node in the scene any more. A block also runs when its text exceeds
+-- the room left in the description, when a canvas waits to be drawn
+-- (redraw), or when it enters or leaves a shimmer's block. A kept
+-- block in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -1139,10 +1137,7 @@ fn recall k int, version u64, b Box -> bool = {
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
     if c.floats then { for q in 0..nended { if endedkeys[q] == c.key then return false } }
-    if c.kind == TextElement then {
-      if latin.taken c.off then return false
-      bytes = bytes + latin.keptbytes c.off
-    }
+    if c.kind == TextElement then bytes = bytes + latin.keptbytes c.off
   }
   if bytes > latin.TEXTMAX - latin.said then return false
   for l in 0..e.rowsn {
@@ -1974,7 +1969,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
-  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
+  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.rowfirst != b.rowfirst || a.cell != b.cell then return false
   if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun && a.paint != scene.ImagePaint || scene.samename a.resource b.resource

@@ -29,11 +29,14 @@ fn main = {
   describe ()
   assert latin.shapes == 1
   var packets = 0
+  var rowfirst = u32 0
   var run = text.shape line[0..len] 0
   var j = 0
   for i in 0..ui.nout {
     let o = ref ui.outs[i]
     if o.n.kind != scene.GlyphRun then continue
+    if packets == 0 then rowfirst = o.id
+    assert o.n.rowfirst == rowfirst
     packets = packets + 1
     let payload = ui.payload o
     let glyphs = payload.len - int o.n.saidsize

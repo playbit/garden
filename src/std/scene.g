@@ -278,7 +278,8 @@ type Node = rec
   blur f32,
   effect u32,
   seed u32,
-  reserved arr 2 u32
+  rowfirst u32,
+  reserved u32
 
 -- The same radius at each corner, of a box or of a group's clip.
 fn round r f32 -> arr 4 f32 = {
