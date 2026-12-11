@@ -715,14 +715,16 @@ func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
         if errno == ENOENT { return 0 }
         throw Failure("cannot inspect replacement staging ACL")
     }
-    defer { _ = acl_free(acl) }
+    defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
     var entry: acl_entry_t?
     var which = ACL_FIRST_ENTRY
     var count = 0
     while true {
-        let result = acl_get_entry(acl, which, &entry)
-        if result == 0 { return count }
-        guard result == 1 else { throw Failure("cannot inspect replacement staging ACL") }
+        // Darwin returns zero for an entry and EINVAL past the last one.
+        if acl_get_entry(acl, which.rawValue, &entry) != 0 {
+            if errno == EINVAL { return count }
+            throw Failure("cannot inspect replacement staging ACL")
+        }
         count += 1
         which = ACL_NEXT_ENTRY
     }
