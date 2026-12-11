@@ -83,7 +83,9 @@ pooled index keys, sized for the prompt and requested reply in multiples
 of a prefill chunk. At full capacity KV takes 20 GiB and pooled keys
 take 1.25 GiB in addition to the weights. QSA scores all visible pools
 in tiles, keeping the best 512 across tiles. Long prompts use fewer
-queries per submission to bound the work given to the GPU at once.
+queries per submission to bound the work given to the GPU at once. The tokenizer
+scans UTF-8 by byte offset and refuses a single pre-tokenization word over
+256 KiB to bound its merge scratch.
 
 ## 2) Steps
 

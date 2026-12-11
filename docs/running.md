@@ -1101,8 +1101,9 @@ Home's grants, the cell's Channel among them. It sends three asks at once,
 which the cell answers in turn: a short one of Home's kind, one of 2,724
 tokens whose message spans three Text records, and the short one with
 max_tokens 8. It exercises replacement of two asks, then requests one token
-from a conversation longer than 8,192 tokens. A final ask fills the
-context with one token per digit and checks the refusal. It prints each
+from a conversation longer than 8,192 tokens. It fills the context with one token
+per digit, submits an 8 MiB word, checks both refusals and gets a token
+from the next ask. It prints each
 answer's text and its Done.
 
 ```sh

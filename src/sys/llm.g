@@ -301,14 +301,17 @@ fn render asks rchan int, counts wchan int -> int = {
 global prompt buffer i32
 
 -- The conversation at place k in the history (sys.llm.engine.settoken),
--- up to the context: its tokens, -1 for a role that is none.
+-- up to the context: its tokens, -1 for an invalid role, -2 for an oversized word.
 fn tokens k int -> int = {
   trim prompt
   chat.start (ref prompt)
   for m in 0..outs[k].messages {
     let msg = messages[k * MESSAGES_MAX + m]
     let base = k * CONVERSATION_MAX + msg.start
-    if let role = decode std.llm.Role (encode msg.role) then chat.message role texts[base..base + msg.len] (ref prompt) else return -1
+    let role = if let r = decode std.llm.Role (encode msg.role) then r else return -1
+    let ok = chat.message role texts[base..base + msg.len] (ref prompt)
+    if prompt.len >= ops.MAX_CTX then return prompt.len
+    if !ok then return -2
   }
   chat.prompt (ref prompt)
   let n = prompt.len
@@ -331,6 +334,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   if !send p.asks k then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
   let n = if let x = recv p.counts then x else -1
   if !mine k j.serial then return release k j.serial
+  if n == -2 then return finish (ref j) llm.Failed "one tokenizer word exceeds 256 KiB" 0 0 0 0
   if n < 0 then return finish (ref j) llm.Failed "a role is system, user or assistant" 0 0 0 0
   if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the conversation leaves no room to reply in the 1,048,576-token context" n 0 0 0
   let t0 = monotime ()

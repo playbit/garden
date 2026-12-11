@@ -42,7 +42,7 @@ fn main = {
     for special in 0..2 {
       trim ids
       let t0 = monotime ()
-      sys.llm.tok.encode CORPUS[a..b] (special == 1) (ref ids)
+      assert sys.llm.tok.encode CORPUS[a..b] (special == 1) (ref ids)
       spent = spent + (monotime () - t0)
       bytes = bytes + b - a
       tokens = tokens + ids.len
@@ -171,9 +171,9 @@ fn chats = {
         chat.start (ref ids)
       }
       bytes = bytes + b - a
-      if same role "system" then chat.message llm.System CORPUS[a..b] (ref ids)
-      if same role "user" then chat.message llm.User CORPUS[a..b] (ref ids)
-      if same role "assistant" then chat.message llm.Assistant CORPUS[a..b] (ref ids)
+      if same role "system" then assert chat.message llm.System CORPUS[a..b] (ref ids)
+      if same role "user" then assert chat.message llm.User CORPUS[a..b] (ref ids)
+      if same role "assistant" then assert chat.message llm.Assistant CORPUS[a..b] (ref ids)
     }
     p = b + 1
   }

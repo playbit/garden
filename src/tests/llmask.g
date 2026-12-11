@@ -57,7 +57,7 @@ fn main = {
   var done = 0
   var wrong = 0
   var open = false
-  var dones = arr 8 int
+  var dones = arr 10 int
   for m in link.inbox {
     let r = if let x = llm.header m then x else return fail "a record that is none"
     if r.kind == u32 llm.Ready then {
@@ -77,12 +77,16 @@ fn main = {
       print "\n"
       let k = if r.id == LAST then 3 else int r.id
       let want = if k >= 3 then llm.Length else llm.Stop
-      if k == 7 then {
+      if k == 9 then {
+        if d.status != llm.Length || d.tokens != 1 then wrong = wrong + 1
+      } else if k == 8 then {
+        if d.status != llm.Failed || d.tokens != 0 || !sys.llm.tok.same (llm.why m) "one tokenizer word exceeds 256 KiB" then wrong = wrong + 1
+      } else if k == 7 then {
         if d.status != llm.Failed || d.tokens != 0 || d.prompttokens < u32 sys.llm.ops.MAX_CTX then wrong = wrong + 1
       } else if k == 6 then {
         if d.status != llm.Length || d.tokens != 1 || d.prompttokens <= 8192 then wrong = wrong + 1
       } else if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1
-      if k > 0 && k <= 7 then dones[k] = dones[k] + 1
+      if k > 0 && k <= 9 then dones[k] = dones[k] + 1
       done = done + 1
       if done == 3 then again (ref c)
       if done == 5 then {
@@ -97,12 +101,24 @@ fn main = {
         try llm.text (ref c) 7 llm.User digits[0..digits.len]
         try llm.complete (ref c) 7
       }
-      if done == 7 then break
+      if done == 7 then {
+        var word = buffer byte
+        for _ in 0..sys.llm.CONVERSATION_MAX { push word 97 }
+        try llm.ask (ref c) 8 1
+        try llm.text (ref c) 8 llm.User word[0..word.len]
+        try llm.complete (ref c) 8
+      }
+      if done == 8 then {
+        try llm.ask (ref c) 9 1
+        try llm.text (ref c) 9 llm.User SHORT
+        try llm.complete (ref c) 9
+      }
+      if done == 9 then break
     }
   }
   if !ready then fail "no Ready from the loaded engine"
   if wrong != 0 then fail "an answer of another status or length"
-  for k in 1..8 { if dones[k] != 1 then fail "an ask answered other than once" }
+  for k in 1..10 { if dones[k] != 1 then fail "an ask answered other than once" }
   print "llmask: ok\n"
   drop first
   drop second
