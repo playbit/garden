@@ -198,7 +198,7 @@ fn main = {{
     @contextmanager
     def garden(online):
         roles = ["offscreen=1", "service=0", "buildport=0", "gateway=0", "source=1", "fs=2"]
-        bins = ["gateway.bin", "source.bin", "fs.g.bin"]
+        bins = ["gateway.g.bin", "source.bin", "fs.g.bin"]
         if online:
             roles += ["quic=3", "gardenap=4", "vault=5", "apsetup=1",
                       "mac=" + ap.guest_mac("pager" + name)]

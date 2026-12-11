@@ -46,7 +46,7 @@ def run(host, native):
 
     def boot(instance, online):
         roles = ["compositor=0", "gateway=1", "source=2", "home=3", "gpu=4"]
-        cells = ["compositor.g", "gateway", "source", "home.g", "gpu.g"]
+        cells = ["compositor.g", "gateway.g", "source", "home.g", "gpu.g"]
         if online:
             mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
             roles += ["quic=5", "gardenap=6", "apsetup=1", "vault=7", "mac=" + mac.hex(":")]

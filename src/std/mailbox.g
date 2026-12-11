@@ -16,6 +16,19 @@ fn write port ref cap Mailbox, bytes str, gift opt cap Memory -> bool
 -- directions share its one capability until the last direction is dropped.
 fn open port cap Mailbox -> wchan arr byte, rchan arr byte
 
+-- The bytes of one cross-cell message and its optional Memory attachment.
+type Packet = rec size int, gift opt cap Memory, bytes arr 4000 byte
+
+-- Consume a duplex endpoint. Its outgoing direction sends byte messages.
+-- Its incoming direction takes one message per receive, checking and
+-- retiring invalid attachments as a typed channel does.
+fn packets port cap Mailbox -> wchan arr byte, rchan mailbox.Packet
+
+-- Configure a counted receiver before it processes its first message.
+-- A fixed record may arrive at full size or with exactly prefix bytes;
+-- the shorter form ends in zeros and both undergo ordinary wire checks.
+fn padded input ref rchan T, prefix int -> bool
+
 -- Watch a typed input. A malformed message wakes a waiting receiver with
 -- None. Test valid to acknowledge the fault and resume receiving.
 fn valid input ref rchan T -> bool
@@ -23,3 +36,7 @@ fn valid input ref rchan T -> bool
 -- Submit a typed message without waiting for its receiver. True means
 -- delivered, buffered, or pending across cells. The message moves either way.
 fn post output wchan T, message T -> bool
+
+-- Post bytes on a cross-cell writer. Returns the send sequence (0 if
+-- buffered or delivered) or the supervisor error.
+fn submit writer ref wchan arr byte, bytes str -> int

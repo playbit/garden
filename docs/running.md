@@ -168,7 +168,7 @@ disposable Home desktop and launch an unchanged scene binary:
 
 ```sh
 _build/garden boot -n canvas-home offscreen=1 incognito=1 home=0 gateway=1 source=2 gpu=3 \
-  _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.g.bin
+  _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin
 _build/garden load -n canvas-home _build/tests/coloratlas.g.bin client
 _build/garden tree -n canvas-home
 _build/garden halt -n canvas-home
@@ -188,7 +188,7 @@ cell control, named instances and the scope of each command.
 
 ```sh
 _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1 gpu=2 \
-  _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin
+  _build/apps/compositor.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin
 _build/garden load _build/tests/uidemo.g.bin client
 _build/garden input -f tests/uidemo.input
 _build/garden tree
@@ -226,7 +226,7 @@ The instance's graph is canonical. Git and the Mac build see its export in
 
 ```sh
 _build/garden boot offscreen=1 gateway=0 source=1 \
-  _build/apps/gateway.bin _build/apps/source.bin
+  _build/apps/gateway.g.bin _build/apps/source.bin
 _build/garden src import src
 _build/garden src list main
 ```
@@ -273,7 +273,7 @@ cp tests/fixtures/g4/*.g "$tree/"
 sv=$(shasum -a 256 _build/sv | cut -d' ' -f1)
 printf 'const SV str = "%s"\n' "$sv" > "$tree/platform.g"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
-garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$tree"
 first=$(garden src hash main system.main | cut -d' ' -f1)
 garden stage "$first"
@@ -290,7 +290,7 @@ reports ready, init copies that build to good. After the VM powers off,
 start the management boot again to edit and stage the second edition.
 
 ```sh
-garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 sed -i '' 's/first edition/second edition/' "$tree/child.g"
 garden src import "$tree"
 second=$(garden src hash main system.main | cut -d' ' -f1)
@@ -592,7 +592,7 @@ with the following roles. Run the link in another terminal.
 g=_build/garden
 for n in author friend; do
   "$g" boot -n "$n" offscreen=1 service=0 gateway=0 source=1 peer=1 \
-    _build/apps/gateway.bin _build/apps/source.bin
+    _build/apps/gateway.g.bin _build/apps/source.bin
 done
 "$g" link -w 60 author friend
 ```
@@ -623,7 +623,7 @@ After making room, repeat `add` to reuse the objects already committed.
 "$g" halt -n author
 "$g" halt -n friend
 "$g" boot -n friend offscreen=1 service=0 gateway=0 source=1 \
-  _build/apps/gateway.bin _build/apps/source.bin
+  _build/apps/gateway.g.bin _build/apps/source.bin
 "$g" run -n friend -w 3 "$root"
 "$g" src -n friend drop "$root"
 "$g" src -n friend collect
@@ -677,6 +677,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpuask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpushare.g) · [A texture shows the texels another stream drew](../src/tests/gpushow.g) · [WebGPU compute and readback](../src/tests/wgputest.g) |
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `room`, `pingpong`, `cogrow`, `rideshare`, `ridetwo`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacksout`, `startfail` and `timer` have expected faults in their headers. |
+| Short and full mailbox records | Build with `tools/build-app.sh tests.mailprefix.main` and run `./run.sh incognito=1 _build/tests/mailprefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mailprefix.g) |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
@@ -1133,7 +1134,7 @@ An incognito instance throws the blob away.
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 service=0 fs=0 gateway=1 source=2 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
+  _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/apps/source.bin
 _build/garden blob put -n llmstore <file>
 _build/garden halt -n llmstore
 ```
@@ -1150,7 +1151,7 @@ of its start, diff them:
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmgguf.g.bin
+  _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/tests/llmgguf.g.bin
 _build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
   | grep -E '^(gguf: |key |tensor |lookup )' | diff - <(python3 tools/qwen4/gguf-dump.py <file>)
 _build/garden halt -n llmstore
@@ -1168,7 +1169,7 @@ exit, within a second of its start, diff them:
 
 ```sh
 _build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmtok.g.bin
+  _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/tests/llmtok.g.bin
 _build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
   | grep -E '^(vocab: |control |special |piece |encode |back |chat )' \
   | diff - <(python3 tools/qwen4/tokcheck.py <file> src/tests/llmtok/corpus.txt)
@@ -1186,7 +1187,7 @@ Run nothing else on the GPU meanwhile: q4 and the cell each hold 33.5 GB.
 
 ```sh
 _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 gpu=2 llm=3 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/tests/llmengine.g.bin
+  _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin _build/tests/llmengine.g.bin
 _build/garden console -n llmstore -l 100 | grep llmengine
 _build/garden halt -n llmstore
 ```
@@ -1207,7 +1208,7 @@ answer's text and its Done.
 
 ```sh
 _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
-  _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/apps/fs.g.bin \
+  _build/tests/llmask.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin _build/apps/fs.g.bin \
   _build/apps/llm.g.bin
 _build/garden console -n llmstore -l 100 | grep llmask
 _build/garden halt -n llmstore
@@ -1276,7 +1277,7 @@ allocation ledger outside guest disks and backups.
 ```sh
 python3 tools/fs-ids.py init studio-writer.sqlite 1000 1999
 _build/garden boot -n studio offscreen=1 service=0 gateway=0 source=1 fs=2 vault=3 fsids=1000-1999 \
-    _build/apps/gateway.bin _build/apps/source.bin _build/apps/fscreate.g.bin _build/apps/vault.g.bin
+    _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/fscreate.g.bin _build/apps/vault.g.bin
 node host/macos/profile.mjs _build/studio.vault /path/to/studio.device-secret
 ```
 

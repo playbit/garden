@@ -7,7 +7,7 @@
 -- until its instance is halted, redrawing the background when its tile
 -- changes size.
 -- _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1 gpu=2
--- _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin,
+-- _build/apps/compositor.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin,
 -- then _build/garden load _build/tests/uiassets.g.bin client, garden shot
 -- and garden halt.
 -- run: uiassets: on screen

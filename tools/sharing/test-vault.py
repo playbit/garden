@@ -73,7 +73,7 @@ class Garden:
 
     def boot(self):
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1", "quic=2", "gardenap=3", "apsetup=1", "vault=4"]
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/quicprovider.g.bin",
+        binaries = ["_build/apps/gateway.g.bin", "_build/apps/source.bin", "_build/apps/quicprovider.g.bin",
                     self.client, self.vault]
         # VZ releases a killed VM's disk attachment asynchronously.
         for attempt in range(12):

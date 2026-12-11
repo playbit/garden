@@ -1,0 +1,58 @@
+-- A counted C-wire receiver can choose two exact sizes for a fixed record.
+-- Its zero extension still goes through the ordinary type and grant checks.
+type Record = rec value u64, reply opt wchan int, tail u64
+
+type Prefix = rec value u64, tag u64, handle u64
+
+-- The poll leaves a credit. While waiting on byteinput, the short
+-- record and its grant arrive in the stash before the first receive.
+fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
+  use std.mailbox
+  var rx = input
+  var byteinput = bytes
+  assert !mailbox.padded byteinput 8
+  assert !mailbox.padded rx 0
+  assert !mailbox.padded rx 32
+  assert mailbox.padded rx 24
+  assert !mailbox.padded rx 16
+  assert mailbox.valid rx
+  select {
+    recv rx _ => panic "unexpected early packet"
+    default => { }
+  }
+  try send ack 0
+  let _ = try recv byteinput
+  var a = try recv rx
+  assert a.value == 17 && a.tail == 0
+  if let reply = a.reply then try send reply 17 else panic "missing prefix grant"
+  let full = try recv rx
+  assert full.value == 31 && full.tail == 92
+  for i in 1..4 {
+    if let _ = recv rx then panic "accepted malformed prefix"
+    assert !mailbox.valid rx
+    try send ack i
+  }
+}
+
+fn main = {
+  let tx, input = channel Record 4
+  let proceed, byteinput = channel arr byte 1
+  var local = input
+  assert !std.mailbox.padded local 24
+  let ack, heard = channel int 1
+  let _ = try spawn cell receiver local byteinput ack
+  assert try recv heard == 0
+  let grant, accepted = channel int
+  try sendraw tx (encode Prefix { value = 17, tag = 1 }) grant
+  try send proceed (copy "continue")
+  assert try recv accepted == 17
+  try send tx Record { value = 31, tail = 92 }
+  let long = arr 33 byte
+  try sendraw tx long[0..25] None
+  assert try recv heard == 1
+  try sendraw tx long None
+  assert try recv heard == 2
+  try sendraw tx (encode Prefix { value = 17, tag = 1 }) None
+  assert try recv heard == 3
+  print "mailprefix: exactly two record sizes, zero extension and checked attachments\n"
+}

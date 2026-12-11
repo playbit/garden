@@ -162,7 +162,7 @@ let tools: [Tool] = [
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
              + "the index of the cell that serves this port. Home holds the Display when home is set and compositor is omitted. The gpu is the "
              + "index of the GPU cell. For the standalone compositor, use binaries "
-             + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.g.bin\"], compositor 0, gateway 1, "
+             + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.g.bin\",\"_build/apps/gpu.g.bin\"], compositor 0, gateway 1, "
              + "gpu 2; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
              + "is shown in a window on the Mac, in the foreground, for the person watching: background true leaves the "
@@ -1502,7 +1502,7 @@ let graphStartInstructions = "Read garden_apps for the instance to get main's ap
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
-    + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.g.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
+    + "\"_build/apps/gateway.g.bin\",\"_build/apps/gpu.g.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
     + "namespace of the source tree, conventionally <username>.<name>. For example, src/rsms/pong.g holds the definitions of rsms.pong in the "

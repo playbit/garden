@@ -37,7 +37,7 @@ def main(measure):
 
         def boot(*options):
             garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
-                   *options, "_build/apps/gateway.bin", "_build/apps/source.bin")
+                   *options, "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
         def code(program, where="main"):
             return re.findall(HEX, garden("src", "hash", where, program))[1]

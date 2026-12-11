@@ -159,7 +159,7 @@ def main():
         if peer:
             args.append("peer=1")
         live.append(name)
-        garden("boot", name, *args, "_build/apps/gateway.bin", "_build/apps/source.bin")
+        garden("boot", name, *args, "_build/apps/gateway.g.bin", "_build/apps/source.bin")
     def halt(name):
         garden("halt", name)
         live.remove(name)

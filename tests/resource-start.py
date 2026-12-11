@@ -49,7 +49,7 @@ def main():
         screen = ["offscreen=1"] if renderer is None else ["display=640x400", "background=1", "gpu=3"]
         assert source or (filesystem and renderer is None)
         roles = ["gateway=0"] + (["source=1"] if source else []) + ([f"fs={1 + source}"] if filesystem else [])
-        binaries = ["_build/apps/gateway.bin"] + (["_build/apps/source.bin"] if source else [])
+        binaries = ["_build/apps/gateway.g.bin"] + (["_build/apps/source.bin"] if source else [])
         binaries += ["_build/apps/fs.g.bin"] if filesystem else []
         if renderer is not None:
             binaries += ["_build/apps/gpu.g.bin", renderer.resolve().relative_to(ROOT)]
@@ -455,7 +455,7 @@ def main():
             wait_log("parent: named child read @")
             success("start", cached, "cold-hit")
             root = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
-                          "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin",
+                          "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin",
                           "fs=_build/apps/fs.g.bin", "fsclient=" + str(app.relative_to(ROOT)))
             root = re.search(r"staged the root ([0-9a-f]{64})", root)[1]
             garden("halt")

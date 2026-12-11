@@ -24,7 +24,7 @@ def exercise(private, name):
 
     comp = str(private.relative_to(ROOT) / "compositor.bin")
     cli("boot", "offscreen=1", "incognito=1", "service=0", "compositor=0", "gateway=1",
-        "home=2", "clipboard=3", "gpu=4", comp, "_build/apps/gateway.bin",
+        "home=2", "clipboard=3", "gpu=4", comp, "_build/apps/gateway.g.bin",
         "_build/tests/clipboard.g.bin", "_build/apps/clipboard.g.bin", "_build/apps/gpu.g.bin")
     try:
         marker("clipboard-test: ready")

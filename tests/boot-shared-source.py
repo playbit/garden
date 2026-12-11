@@ -99,7 +99,7 @@ def exercise(tmp, package):
 
     def manage(n):
         garden(n, "boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1", "peer=1",
-               "_build/apps/gateway.bin", "_build/apps/source.bin")
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
     def import_tree(n):
         garden(n, "src", "import", tree)

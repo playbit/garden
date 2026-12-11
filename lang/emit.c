@@ -267,6 +267,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
                 x->a == CAP_MEMORY      ? "capmem"
                 : x->a == CAP_CHANNEL   ? "capchan"
                 : x->a == CAP_DISPLAY   ? "capdisp"
+                : x->a == CAP_INSTANCE  ? "capinstance"
                 : x->a == CAP_MAILBOX   ? "capmailbox"
                 : x->a == CAP_SPACE     ? "capspace"
                 : x->a == CAP_CLIPBOARD ? "capclip"

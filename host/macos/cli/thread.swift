@@ -2,7 +2,7 @@
 // Home's threads from the Mac (docs/home.md 3): the conversations a person
 // has in Garden Home with an agent, which Home keeps. The four requests of
 // cell/agent.h go to the gateway, which sends each on to the root's home
-// and relays the home's answer (apps/gateway.c, "The threads"); with no
+// and relays the home's answer (src/sys/gateway/home.g); with no
 // home on the line it refuses them with AGENT_E_NOHOME.
 import Foundation
 

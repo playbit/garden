@@ -374,7 +374,7 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
         // Only these embedded binaries can receive this profile's device
         // secret. The selected G root receives its G4 readiness grant.
         var roles = " gateway=0 source=1"
-        var apps = ["gateway.bin", "source.bin"]
+        var apps = ["gateway.g.bin", "source.bin"]
         var devices = ["agent=" + home + "/garden.sock"]
         switch args[2] {
         case "local", "direct":

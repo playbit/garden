@@ -89,6 +89,9 @@ static void rt_tables(struct emitter* em) {
         "#define G_CHANNEL_BYTES_MAX %u\n"
         "#define G_INPUT_STASH_BYTES %s\n"
         "#define G_CHANNEL_VBYTES %u\n"
+        "#define G_PADDED %u\n"
+        "#define G_PACKET_TAG %u\n"
+        "#define G_PACKET_SEND_TAG %u\n"
         "#define G_WAIT_MAX %u\n"
         "\n",
         CO_FRAMES_MAX,
@@ -97,6 +100,9 @@ static void rt_tables(struct emitter* em) {
         em->inputs_tag ? "((8 + ((sizeof(struct sys_input) + 7) & ~(size_t)7)) * SYS_INPUT_QUEUE)"
                        : "0",
         CO_CHANNEL_VBYTES,
+        (unsigned)em->padded,
+        em->packet_tag,
+        em->packet_send_tag,
         em->co->select_max);
     dput(
         em,
@@ -192,6 +198,9 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t  closed_w; /* sv said no receiver is left */\n"
         "    uint8_t  duplex; /* both directions own one local-only capability */\n"
         "    uint8_t  strict, malformed; /* checked input wakes on malformed messages */\n"
+        "#if G_PADDED\n"
+        "    uint16_t prefix; /* short wire length; UINT16_MAX once ordinary delivery began */\n"
+        "#endif\n"
         "    uint8_t  closed_r; /* sv said no sender is left and the queue is drained */\n"
         "    uint8_t  settling; /* it came counted from now: what is on the queue came unasked */\n"
         "    uint8_t  events;   /* fed by the cell's own events (lang/crtsv.c): a full stash drops "

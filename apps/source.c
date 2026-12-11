@@ -16,7 +16,7 @@
  * operation made it take a block and it holds four or more) and its space
  * committed alone with SYNC, before the DONE: a DONE is the word that the
  * write is kept. lang's C library here is lang/cell/libc.c's.
- *   ./run.sh agent=1 incognito=1 gateway=0 source=1 _build/apps/gateway.bin
+ *   ./run.sh agent=1 incognito=1 gateway=0 source=1 _build/apps/gateway.g.bin
  *       _build/apps/source.bin, then _build/garden src import src */
 #include <stdio.h>
 #include <string.h>

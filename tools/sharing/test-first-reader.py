@@ -75,7 +75,7 @@ def run(host, private, programs, accept):
             name = guests[actor]
             account = "bob" if actor == "fresh" else actor
             roles = ["offscreen=1", "service=0", "gateway=0", "source=1"]
-            cells = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+            cells = ["_build/apps/gateway.g.bin", "_build/apps/source.bin"]
             if fs:
                 roles.append(f"fs={len(cells)}")
                 cells.append(fs)

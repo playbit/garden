@@ -30,7 +30,7 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
             words += " share=garden"
         if restart:
             words += " gateway=2 cells=12"
-            programs += " /apps/gateway.bin"
+            programs += " /apps/gateway.g.bin"
         # Both copies of the filesystem binary share the parent's RAM budget.
         nested_mount = program == "fscross" or service == "/tests/fscopymounts.g.bin"
         memory_mib = 2560 if nested_mount else 2048
@@ -105,7 +105,7 @@ def staged_roots(disk):
         root = None
         for phase in range(3):
             offset = console.tell()
-            options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /apps/gateway.bin /garden/_build/apps/init.bin")
+            options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /apps/gateway.g.bin /garden/_build/apps/init.bin")
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                    "console=hvc0 share=garden " + options,
                                    "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={sock}"],
@@ -123,7 +123,7 @@ def staged_roots(disk):
                     phase_log = Path(console.name).read_bytes()[offset:]
                     assert b"the build port" in phase_log, phase_log[-4000:]
                 if phase < 2:
-                    roles = ["sv=_build/sv", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin"]
+                    roles = ["sv=_build/sv", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin"]
                     if phase == 1:
                         roles.append("fs=_build/apps/fs.g.bin")
                     root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", *roles))[1]

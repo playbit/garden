@@ -647,7 +647,7 @@ none, whatever the Finder shows for it.
 - **The guest compiler** builds G offline using the Linux helper and SDK
   inside the initramfs. `garden run HASH client` can fetch the pinned source
   on demand before building it. The Mac provisions a cache key to verified boots.
-  Packaging compares the guest’s Home and counter binaries with independent
+  Packaging compares the guest’s gateway, Home and counter binaries with independent
   release builds before signing. [Build and cache protocol](source-build.md)
 - **The loader.** With no binary on the line, `sv` boots the selected disk
   root and executes its supervisor when the digest differs. The loader

@@ -1,0 +1,162 @@
+-- Requests to the root's init and Source services. Each has one request
+-- outstanding until its final reply, so their shared objects are stable
+-- while we deliver the reply, including while the requester is blocked.
+type InitReply = rec
+  kind u32,
+  reserved u32,
+  result int,
+  incarnation u64,
+  hash arr 32 byte
+
+type SourceReply = rec kind u32, bytes u32, status int
+type Mapped = rec memory cap Memory, bytes view byte in memory
+
+type State = rec
+  initTx opt wchan arr byte,
+  initRx opt rchan std.mailbox.Packet,
+  sourceTx opt wchan arr byte,
+  sourceRx opt rchan std.mailbox.Packet,
+  transfer opt Mapped,
+  listing opt Mapped,
+  answers opt Mapped,
+  sentInit bool,
+  sentSource bool
+
+type Request = rec
+  kind u32,
+  flags u32,
+  cell u64,
+  incarnation u64,
+  size u64,
+  hash arr 32 byte,
+  initHash arr 32 byte,
+  name arr 1024 byte
+
+type Target = rec cell u32, reserved u32, incarnation u64
+
+-- The root service operations on the private Channel (cell/init.h).
+const INIT_START u32 = 1
+
+const INIT_STOP u32 = 2
+const INIT_HALT u32 = 3
+const INIT_PUSH u32 = 4
+const INIT_PIN u32 = 5
+const INIT_UNPIN u32 = 6
+const INIT_BINARIES u32 = 7
+const INIT_COLLECT u32 = 8
+const INIT_STAGE u32 = 9
+const INIT_ACTIVATE u32 = 10
+const INIT_GOOD u32 = 11
+const INIT_ROOTS u32 = 12
+const INIT_PAUSE u32 = 13
+const INIT_RESUME u32 = 14
+const INIT_RETIRE u32 = 15
+const INIT_STAGE_SOURCE u32 = 16
+const HALT u32 = 8
+const STATUS_CHANGED u32 = 102
+const TRANSFER_SIZE int = 0x100000
+const INVALID int = -1
+const FULL int = -5
+const CLOSED int = -8
+
+fn mapped mem cap Memory -> opt Mapped = {
+  if memsize mem < TRANSFER_SIZE then return None
+  let b = try map mem
+  Some Mapped { mem, b }
+}
+
+-- The producer keeps its writer and gives each reader a READ clone on
+-- the first request with bulk data. A TAKEN carries no bulk data.
+fn fill mem view byte, data str = {
+  let bytes = mem[0..data.len]
+  for i in 0..data.len { bytes[i] = data[i] }
+}
+
+fn submit state ref State, source bool, writer wchan arr byte, request str, data str -> int = {
+  if data.len == 0 then return if sendraw writer request None then 0 else CLOSED
+  if data.len > TRANSFER_SIZE then return INVALID
+  if let held = state.transfer then state.transfer = Some held else {
+    if let mem = memcreate TRANSFER_SIZE then state.transfer = mapped mem
+  }
+  if let obj = state.transfer then {
+    fill obj.bytes data
+    let first = if source then !state.sentSource else !state.sentInit
+    let ok = if first then sendraw writer request (Some (clone obj.memory)) else sendraw writer request None
+    state.transfer = Some obj
+    if !ok then return CLOSED
+    if source then state.sentSource = true else state.sentInit = true
+    return 0
+  }
+  FULL
+}
+
+fn ask state ref State, out ref Output, q Request, data str -> InitReply = {
+  if let tx = state.initTx then {
+    let status = submit state false (clone tx) (encode q) data
+    state.initTx = Some tx
+    if status < 0 then return InitReply { result = status }
+    if let rx = state.initRx then {
+      let reply = recv rx
+      state.initRx = Some rx
+      if let answer = reply then {
+        var packet = answer
+        if packet.size < 56 || packet.size > 568 then panic "gateway: invalid init reply"
+        let r = try decode InitReply packet.bytes[0..56]
+        if r.kind != q.kind || packet.size != 56 && (r.kind != INIT_START || r.result >= 0) then panic "gateway: unexpected init reply"
+        if packet.size != 56 then emit out (u32 std.gateway.MsgSourceErr) packet.bytes[56..packet.size]
+        if let mem = packet.gift then {
+          if q.kind == INIT_BINARIES || q.kind == INIT_STAGE || q.kind == INIT_ROOTS || q.kind == INIT_STAGE_SOURCE then {
+            if let held = state.listing then state.listing = Some held else state.listing = mapped mem
+          }
+        }
+        return r
+      }
+      return InitReply { result = CLOSED }
+    }
+  }
+  InitReply { result = INVALID }
+}
+
+fn idle reply std.mailbox.Packet = {
+  var p = reply
+  if p.size != 4 || load u32 p.bytes 0 != STATUS_CHANGED then panic "gateway: unexpected unsolicited Source reply"
+  if let _ = p.gift then panic "gateway: Source notice with Memory"
+  home.share ()
+}
+
+fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
+  use std.gateway
+  if kind == u32 gateway.MsgSource then {
+    source.serve state out payload
+    return true
+  }
+  if kind == u32 gateway.MsgStop || kind == u32 gateway.MsgPause || kind == u32 gateway.MsgResume then {
+    if payload.len != 4 && payload.len != 16 then {
+      bad out kind (u32 payload.len) gateway.ErrorSize
+      return true
+    }
+    let cell = load u32 payload 0
+    var generation = u64 0
+    if payload.len == 16 then {
+      if load u32 payload 4 != 0 then {
+        done out kind INVALID
+        return true
+      }
+      generation = load u64 payload 8
+    }
+    let op = if kind == u32 gateway.MsgStop then INIT_STOP else if kind == u32 gateway.MsgPause then INIT_PAUSE else INIT_RESUME
+    let r = ask state out { kind = op, cell = u64 cell, incarnation = generation } ""
+    if kind != u32 gateway.MsgStop && r.result == 0 then home.cells ()
+    done out kind r.result
+    return true
+  }
+  if kind == HALT then {
+    if payload.len != 0 then bad out kind (u32 payload.len) gateway.ErrorSize else {
+      done out kind 0
+      let _ = ask state out { kind = INIT_HALT } ""
+      panic "gateway: init answered HALT"
+    }
+    return true
+  }
+  cache.serve state out kind payload
+}

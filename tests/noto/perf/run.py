@@ -114,7 +114,7 @@ def boot(share, label, client, version, owner=None, capture=False):
     if client == "hold":
         instance = "paint-" + uuid.uuid4().hex[:8]
         roles += " gateway=3 service=0 fs=4 fsclient=5 first=6"
-        bins += " /garden/gateway.bin"
+        bins += " /garden/gateway.g.bin"
         options.append(f"agent={BUILD}/{instance}.sock")
     else:
         roles += " fs=3 fsclient=4 first=5"
@@ -179,7 +179,7 @@ def measure(trials):
             (share/"_build/frames").mkdir(parents=True)
             shutil.copyfile(OUT/"origin/fs.g.bin", share/"origin.bin")
             shutil.copyfile(OUT/"origin/done.bin", share/"done.bin")
-            for role in ("gpu.g", "init", "gateway"):
+            for role in ("gpu.g", "init", "gateway.g"):
                 shutil.copyfile(BUILD/f"apps/{role}.bin", share/f"{role}.bin")
             modes = list(MODES)
             for mode in modes[trial % len(modes):] + modes[:trial % len(modes)]:

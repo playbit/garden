@@ -30,7 +30,7 @@ def run(private, host):
 
     def boot(options, binaries):
         pong.garden("boot", instance.name, "offscreen=1", "service=0", "gateway=0", "source=1",
-                    *options, "_build/apps/gateway.bin", "_build/apps/source.bin", *binaries)
+                    *options, "_build/apps/gateway.g.bin", "_build/apps/source.bin", *binaries)
         instance.live = True
 
     def filesystem(service, interval, *markers):

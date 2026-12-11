@@ -17,8 +17,8 @@
 -- inspector's tree, which then has the client's nodes, each said not
 -- shown (garden tree, and garden load's first frame). The tree is
 -- written by a frame and by nothing else, one writing a frame number,
--- which is what lets its reader know it read one whole (apps/gateway.c,
--- tree_reply): so what such a client puts later is in the tree at the
+-- which is what lets its reader know it read one whole (src/sys/gateway/inspect.g,
+-- snap): so what such a client puts later is in the tree at the
 -- next frame drawn. While an effect's frames flow that is the next of
 -- them (unseen): it writes the tree and is no change of the pixels, so
 -- the desktop rests through it as through the others.
@@ -167,6 +167,21 @@ type Shown = rec frame u64, when u64, period u64
 const CLIENTS int = store.SCENES
 
 const TREE_NODES_MAX int = 8192
+const TREE_SIZE int = 37748736
+
+-- The picture in the tree object (cell/scene.h, "The picture"): its
+-- header, where its rows start and how many bytes of them it holds.
+type Picture = rec
+  frame u64,
+  w u32,
+  h u32,
+  pitch u32,
+  reserved u32,
+  pad u64
+
+const PICTURE int = 4194304
+const PICTURE_ROWS int = 4198400
+const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 
 -- A ring's record header, struct scene_record.
 type RecordHead = rec size u32, kind u32, seq u64

@@ -155,7 +155,12 @@ static int64_t g_sv_ride(
  * would ring, one doorbell (g_sv_then, g_sv_ride). */
 G_COLD int g_sv_msg(
     struct g_chan* ch, void* src, int64_t size, uint32_t flags, int64_t* seq, int64_t next) {
-    const struct g_msgt* m = &g_msgs[ch->tag];
+    uint32_t tag = ch->tag;
+#if G_PACKET_TAG
+    if (ch->duplex && tag == G_PACKET_TAG)
+        tag = G_PACKET_SEND_TAG;
+#endif
+    const struct g_msgt* m = &g_msgs[tag];
     const uint8_t*       p = (const uint8_t*)src;
     int64_t              n = size;
     struct g_xfer        x;
@@ -174,7 +179,7 @@ G_COLD int g_sv_msg(
         G_FAIL("send: a message larger than SYS_MSG_MAX\n");
     }
     x.n = 0;
-    if (!g_msg_out(ch->tag, src, &x)) {
+    if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
         return 0;
     }
@@ -454,17 +459,17 @@ G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     return result;
 }
 
-G_RT int g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift) {
+G_RT int64_t
+g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift, uint32_t flags) {
     int64_t result = SYS_E_BOUNDS;
     if (size >= 0 && size <= SYS_MSG_MAX) {
         struct sys_attachment mem = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
         memcpy(g_bounce, bytes, (size_t)size);
-        result = cell_msg_send_attached(
-            port, size ? g_bounce : NULL, size, &mem, gift != 0, SYS_MSG_NOW);
+        result = cell_msg_send_attached(port, size ? g_bounce : NULL, size, &mem, gift != 0, flags);
     }
     if (result < 0 && gift)
         g_sv_drop(gift);
-    return result >= 0;
+    return result;
 }
 
 G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {

@@ -389,6 +389,14 @@ static int64_t tell(
     if (sys_boot_slots(&m, n) < 0) {
         fail("a boot message with capabilities its kind's slots do not hold");
     }
+    /* The gateway reads these grants in typed slots. A duplex port
+     * stays one capability, as it is in an existing stored root. */
+    if (endpoint == to_gateway && n == 1) {
+        if (kind == SYS_BOOT_INSTANCE)
+            m.display.tag = 1;
+        if (kind == SYS_BOOT_AGENT || kind == SYS_BOOT_INIT || kind == SYS_BOOT_SOURCE)
+            m.gpu_send.tag = 1;
+    }
     int64_t r;
     if (split && kind == SYS_BOOT_CLIENT
         && (flags == SYS_BOOT_CLIENT_CLIPBOARD || flags == SYS_BOOT_CLIENT_COMPARTMENT))
@@ -1809,9 +1817,9 @@ static void start_gateway(void) {
         if (writer < 0 || uncounted(ap_setup_reader) < 0)
             fail("AP setup Channel");
         struct sys_boot_message m = { .kind = SYS_BOOT_AP_SETUP, .cell = (uint32_t)quic_client };
+        m.send.tag = 1;
         const struct sys_attachment grant = { (uint64_t)writer, SYS_RIGHT_SEND, SYS_CAP_MOVE };
-        if (sys_boot_slots(&m, 1) < 0
-            || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
+        if (cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
             fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
@@ -1820,13 +1828,11 @@ static void start_gateway(void) {
     }
     /* A root's home: a Channel between it and the gateway, the gateway's
      * end as a CLIENT naming the home, which the gateway serves as it
-     * serves the agent port (apps/gateway.c); the home's end waits for
-     * the home's start (start_home). Depth half the queue: the home may
-     * ask that many times before a send of its waits, and past that many
-     * messages to the home not taken yet, each is a pending send of the
-     * gateway's whose TAKEN says that the home took one, so that a full
-     * queue always has a TAKEN coming. No other cell gets such a
-     * Channel. */
+     * serves the agent port (src/sys/gateway.g); the home's end waits for
+     * the home's start (start_home). Half the queue may hold requests
+     * before a send from the home waits. In the other direction a single
+     * gateway writer waits on a pending send, so a slow home leaves the
+     * operator port available. Only the home gets this Channel. */
     if (home_cell != NONE && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
         fail("CHANNEL_CREATE");
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);

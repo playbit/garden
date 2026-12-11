@@ -200,7 +200,7 @@ head of an ordinary call a local hides a builtin.
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
 | `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. A slice has no option: `opt str` is `E026`, so hold the slice in a record and take an `opt` of that. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
-| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
+| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Instance`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
 | `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
@@ -920,9 +920,12 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle the supervisor will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative supervisor status identifies a refusal. |
 | `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a duplex Mailbox and open a local writer and reader of byte messages. Dropping both releases the endpoint. The two directions cannot be forwarded. |
+| `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
+| `std.mailbox.padded input prefix` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record may also arrive at exactly `prefix` bytes (1 through its size minus one). Its omitted tail is zeroed before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
 | `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with the supervisor. The value moves on success and is dropped on refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
+| `std.mailbox.submit writer bytes` | `int` | Submit bytes to a cross-cell writer and return the supervisor’s send sequence or error. A positive sequence identifies a pending send. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
 | `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
@@ -954,6 +957,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
+| `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a supervisor error. |
+| `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a supervisor error. |
 | `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |
 
 `std.display.frames` and `std.input.events` each require one type per program and return handles to
@@ -1130,7 +1135,7 @@ cell may be variable-size. Crossing a cell boundary imposes further rules.
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, `cap Mailbox`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Instance`, `cap Space`, `cap Mailbox`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
 
 For a record containing slices, visit the fixed fields in declaration order,

@@ -60,7 +60,7 @@ def exercise(helper, objects):
             return r.stdout.strip()
 
         line = ("console=hvc0 driver_async_probe=virtio-pci "
-                "gateway=0 source=1 first=2 -- /apps/gateway.bin /apps/source.bin /apps/init.bin")
+                "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
         for boot in ("cold", "reboot"):
             console = results / (boot + ".log")
             with console.open("wb") as log:

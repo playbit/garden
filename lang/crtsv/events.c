@@ -14,6 +14,20 @@ static struct g_chan* g_sv_record(uint64_t h, int recv) {
     return (struct g_chan*)0;
 }
 
+#if G_PADDED
+/* The input protocol is chosen once, before processing (including stashing)
+ * any message. Ordinary receivers retain their original exact-size check. */
+G_RT int g_sv_padded(struct g_chan* ch, int64_t prefix) {
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    if (!ch->sv || ch->sv_r == 0 || ch->closed_r || m->take || prefix <= 0 || prefix >= m->size
+        || m->size > SYS_MSG_MAX || (ch->prefix != 0 && ch->prefix != prefix))
+        return 0;
+    ch->prefix = (uint16_t)prefix;
+    return 1;
+}
+
+#endif
+
 /* A message, or a frame event, to the record ch, 0 for none: verified as
  * a value of its record's type and its
  * capabilities counted against the descriptor, then copied to the first
@@ -40,10 +54,44 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     const struct g_msgt* m = &g_msgs[ch->tag];
     int64_t              n = (int64_t)e->size;
-    int                  ok = !(ch->strict && ch->malformed) && g_msg_ok(ch->tag, e->payload, n);
-    if (ok) {
-        g_msg_in(ch->tag, (void*)(uintptr_t)e->payload, &x, 0);
+    const uint8_t*       payload = e->payload;
+    int                  ok = !(ch->strict && ch->malformed);
+#if G_PADDED
+    if (ch->prefix == 0) {
+        ch->prefix = UINT16_MAX;
+    } else if (ok && n == ch->prefix && ch->prefix != UINT16_MAX) {
+        memcpy(g_bounce, payload, (size_t)n);
+        memset(g_bounce + n, 0, (size_t)(m->size - n));
+        payload = g_bounce;
+        n = m->size;
+    }
+#endif
+#if G_PACKET_TAG
+    /* Construct the G value locally. No peer-provided bytes determine a
+     * handle slot. The size query checks a Memory without mapping it. */
+    if (ch->duplex && ch->tag == G_PACKET_TAG) {
+        static struct {
+            int64_t             size;
+            struct sys_cap_slot gift;
+            uint8_t             bytes[SYS_MSG_MAX];
+        } packet;
+        ok = ok && n <= SYS_MSG_MAX && x.n <= 1
+          && (!x.n || hcall(SYS_OP_MEM_MAP, x.caps[0].handle, 0, 0, 0, 0, 0) >= 0);
+        if (ok) {
+            packet.size = n;
+            packet.gift.tag = x.n;
+            memcpy(packet.bytes, payload, (size_t)n);
+            memset(packet.bytes + n, 0, SYS_MSG_MAX - (size_t)n);
+            payload = (const uint8_t*)&packet;
+            n = sizeof packet;
+        }
+    }
+#endif
+    if (ok && g_msg_ok(ch->tag, payload, n)) {
+        g_msg_in(ch->tag, (void*)(uintptr_t)payload, &x, 0);
         ok = x.i == x.n;
+    } else {
+        ok = 0;
     }
     int32_t  node = ch->recvq;
     uint8_t* dst = (uint8_t*)0;
@@ -85,12 +133,12 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     if (m->elem != 0) { /* an arr: the length is the message's size */
         *(int64_t*)(void*)dst = n / m->elem;
-        memcpy(dst + 8, e->payload, (size_t)n);
+        memcpy(dst + 8, payload, (size_t)n);
     } else {
         if (node != 0)
-            g_msg_take(ch->tag, dst, e->payload, n);
+            g_msg_take(ch->tag, dst, payload, n);
         else
-            memcpy(dst, e->payload, (size_t)n); /* relocatable bytes in the stash */
+            memcpy(dst, payload, (size_t)n); /* relocatable bytes in the stash */
     }
     x.i = 0;
     g_msg_in(ch->tag, dst, &x, 1);

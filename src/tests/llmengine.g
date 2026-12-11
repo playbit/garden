@@ -9,7 +9,7 @@
 -- which follow each prompt in PROMPTS: the first that differs is said.
 -- Exits 0 when every prompt's are q4's.
 -- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 gpu=2 llm=3 \
---   _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin _build/tests/llmengine.g.bin
+--   _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin _build/tests/llmengine.g.bin
 -- run: llmengine: the header parsed in <ms> ms
 -- run: llmengine: loaded: <bytes> bytes uploaded in <ms> ms, <MB/s> MB/s; pipelines and buffers in <ms> ms
 -- run: llmengine: <n> ops, <n> a step, digest <64 hex>

@@ -33,7 +33,7 @@ def garden(op, *args, check=True):
 
 
 def boot():
-    garden("boot", "offscreen=1", "service=0", "gateway=0", "_build/apps/gateway.bin")
+    garden("boot", "offscreen=1", "service=0", "gateway=0", "_build/apps/gateway.g.bin")
 
 
 def fixture(directory, source):
@@ -42,6 +42,19 @@ def fixture(directory, source):
     subprocess.run([build / "app-backend", "--direct", build / "app.env",
                     root / "tests/fixtures" / (source + ".c"), out], check=True)
     return out / "app.bin"
+
+
+def large_gateway(directory):
+    # Grow the real G gateway at link time. This relocates its writable
+    # data and BSS and keeps its asset manifest and program trailer last.
+    (directory / "pad.ld").write_text(
+        "SECTIONS { .gateway_padding : { BYTE(1) . += 2M; } } INSERT AFTER .rodata;\n")
+    subprocess.run(["/bin/sh", "-ec", """
+        . _build/app.env
+        $APP_LD $APP_OBJS _build/obj/apps/gateway.g.o -Wl,-T,"$1/pad.ld" -o "$1/gateway.elf"
+        $APP_OBJCOPY -O binary "$1/gateway.elf" "$1/gateway.bin"
+    """, "large-gateway", directory], cwd=root, check=True)
+    return directory / "gateway.bin"
 
 
 def piece(port, total, offset, data):
@@ -107,7 +120,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     big.write_bytes(image)
     digest = hashlib.sha256(image).hexdigest()
     assert len(image) > 3 << 20
-    gateway = fixture(temp, "binary-cache-gateway")
+    gateway = large_gateway(temp)
     assert gateway.stat().st_size > 2 << 20
     with disk.open("xb") as f:
         f.truncate(512 << 20)

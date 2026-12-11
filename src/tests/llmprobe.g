@@ -5,7 +5,7 @@
 -- Home's Channel, which the probe holds until the next one replaces it
 -- and reads nothing from. It needs no model in the store: it names none.
 --   ./run.sh agent=1 incognito=1 home=0 gateway=1 source=2 gpu=3 fs=4 llm=5 \
---     _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin \
+--     _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin \
 --     _build/apps/gpu.g.bin _build/apps/fs.g.bin _build/tests/llmprobe.g.bin
 --   _build/garden halt
 -- run: llmprobe: grant 2, the GPU: tx and rx

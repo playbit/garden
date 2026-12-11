@@ -79,7 +79,7 @@ def replicate():
             # Boot can fail after launching the VM. Attempt HALT in either case.
             cleanup.callback(stop_peer, instance)
             garden("boot", "-n", instance, "offscreen=1", "service=0", "gateway=0", "replicator=1",
-                   "_build/apps/gateway.bin", "_build/apps/replicator.bin", app)
+                   "_build/apps/gateway.g.bin", "_build/apps/replicator.bin", app)
             deadline = time.monotonic() + 10
             while "replicator: cell 2 ended" not in garden("console", "-n", instance, "-l", "60"):
                 if time.monotonic() >= deadline:

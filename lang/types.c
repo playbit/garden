@@ -382,6 +382,8 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     }
     if (tok_is(ck, tok, "Mailbox"))
         return type_new(ck, TY_CAP, CAP_MAILBOX, 0);
+    if (tok_is(ck, tok, "Instance"))
+        return type_new(ck, TY_CAP, CAP_INSTANCE, 0);
     if (tok_is(ck, tok, "Space"))
         return type_new(ck, TY_CAP, CAP_SPACE, 0);
     if (tok_is(ck, tok, "Clipboard"))
@@ -1070,6 +1072,7 @@ const char* cap_word(uint32_t kind) {
         case CAP_CLIPBOARD: return "Clipboard";
         case CAP_SPACE:     return "Space";
         case CAP_MAILBOX:   return "Mailbox";
+        case CAP_INSTANCE:  return "Instance";
         default:            return NULL;
     }
 }

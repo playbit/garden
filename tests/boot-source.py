@@ -39,7 +39,7 @@ def exercise(tmp, name, packaged):
 
     def manage():
         garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
-               "_build/apps/gateway.bin", "_build/apps/source.bin")
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
     builds = {}
 
@@ -92,8 +92,11 @@ def exercise(tmp, name, packaged):
         sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
         (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
         manage()
+        gateway = packaged / "apps/gateway.g.bin"
+        if not gateway.exists():
+            gateway = packaged / "apps/gateway.bin"
         parts = (f"sv={packaged}/sv", f"init={packaged}/apps/init.bin",
-                 f"gateway={packaged}/apps/gateway.bin")
+                 f"gateway={gateway}")
         legacy = garden("stage", *parts)
         old = re.search(r"trial: root (" + HEX + ")", legacy)[1]
         garden("halt")
@@ -260,7 +263,7 @@ fn app = {
 
         # An old packaged current cannot promote a replacement it hasn't booted.
         packaged_slot = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
-                               "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin")
+                               "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin")
         packaged_hash = re.search(r"trial: root (" + HEX + ")", packaged_slot)[1]
         garden("activate", packaged_hash)
         assert first in garden("stage", first)

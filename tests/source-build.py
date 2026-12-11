@@ -14,7 +14,7 @@ def exercise(directory, runner, image, case):
     line = "console=hvc0 driver_async_probe=virtio-pci "
     if case == "unavailable":
         line += "loglevel=4 "  # outside the runner's trusted boot profile
-    line += "gateway=0 source=1 first=2 -- /apps/gateway.bin /apps/source.bin /apps/init.bin"
+    line += "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
     with tempfile.TemporaryFile() as log:
         # The VM size every boot uses (run.sh, the CLI, Garden.app): an explicit build must fit
         # the source cell's share at that size.

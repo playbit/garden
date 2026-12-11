@@ -28,7 +28,7 @@ rm -rf "$out"
 garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
-  _build/apps/init.bin _build/apps/gateway.bin \
+  _build/apps/init.bin _build/apps/gateway.g.bin \
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
@@ -70,10 +70,10 @@ rm -f _build/package.store.img
 cp -R src "$part/src"
 rm -f "$part/src/.base"
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
-$garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
+$garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
 $garden src -n package-check import "$part/src" >/dev/null
 # Compare the compiler in the shipping guest with the independent release ELF builds.
-for pair in "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
+for pair in "sys.gateway.main apps/gateway.g" "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
   set -- $pair
   built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
   cmp "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
@@ -82,7 +82,7 @@ $garden halt -n package-check >/dev/null
 # Only the destination profile can authenticate its compiled-program cache.
 rm -f "$part/src/.base"
 trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/package.store.img' EXIT
-$garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
+$garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null
 # Boot the new init with the old AP roles before asking it to stage the
 # combined root. Its last known good root stays bootable during the upgrade.
@@ -91,7 +91,7 @@ stage_root() {
   root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
   [ -n "$root" ] || _err "garden stage named no root: $staged"
 }
-set -- gateway=_build/apps/gateway.bin source="$part/source.bin" gpu=$ref/apps/gpu.g.bin \
+set -- gateway=$ref/apps/gateway.g.bin source="$part/source.bin" gpu=$ref/apps/gpu.g.bin \
   home=$ref/apps/home.g.bin quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin \
   clipboard=$ref/apps/clipboard.g.bin vault=$ref/apps/vault.g.bin
 stage_root "$@"

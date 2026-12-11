@@ -122,11 +122,11 @@ def exercise(private, name, direct, mode):
     replicator = str(private.relative_to(ROOT) / f"replicator{mode}.bin")
     if direct:
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
-            "replicator=4", "clipboard=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "replicator=4", "clipboard=5", owner, "_build/apps/gateway.g.bin", "_build/apps/source.bin",
             "_build/apps/gpu.g.bin", replicator, "_build/apps/clipboard.g.bin", "_build/tests/uidemo.g.bin")
     else:
         cli("boot", "background=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3",
-            "gpu=4", "replicator=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "gpu=4", "replicator=5", owner, "_build/apps/gateway.g.bin", "_build/apps/source.bin",
             "_build/apps/home.g.bin", "_build/apps/gpu.g.bin", replicator, "_build/tests/uidemo.g.bin")
     try:
         wait(lambda: "home: on screen" in logs(), "original Home frame")

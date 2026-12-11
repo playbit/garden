@@ -48,7 +48,7 @@ def run(host, private, binaries, dual):
 
     def boot(service=None, *, online=False, reader=False):
         roles = ["offscreen=1", "service=0", "gateway=0", "source=1"]
-        cells = ["apps/gateway.bin", "apps/source.bin"]
+        cells = ["apps/gateway.g.bin", "apps/source.bin"]
         if service:
             roles.append(f"fs={len(cells)}")
             cells.append(service)

@@ -44,10 +44,13 @@ static const struct builtin builtins[] = {
     { "std.display.map", "cap Display, int -> opt view byte", SB_NONE },
     { "std.display.present", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
     { "std.mailbox.post", "wchan T, T -> bool", SB_NONE },
+    { "std.mailbox.packets", "cap Mailbox -> wchan arr byte, rchan Packet", SB_NONE },
     { "std.mailbox.open", "cap Mailbox -> wchan arr byte, rchan arr byte", SB_NONE },
+    { "std.mailbox.padded", "ref rchan T, int -> bool", SB_NONE },
     { "std.mailbox.valid", "ref rchan T -> bool", SB_NONE },
     { "std.mailbox.offer", "ref wchan arr byte, str -> int, opt cap Mailbox", SB_NONE },
     { "std.mailbox.read", "ref cap Mailbox, view byte -> int, opt cap Memory", SB_NONE },
+    { "std.mailbox.submit", "ref wchan arr byte, str -> int", SB_NONE },
     { "std.mailbox.write", "ref cap Mailbox, str, opt cap Memory -> bool", SB_NONE },
     { "std.clipboard.device.open",
       "ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte",
@@ -55,6 +58,8 @@ static const struct builtin builtins[] = {
     { "std.display.frames",
       "-> rchan T",
       SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
+    { "std.instance.inspect", "ref cap Instance, u32, u64, u64, view byte -> int", SB_NONE },
+    { "std.input.write", "ref cap Input, str -> int", SB_NONE },
     { "std.input.caret", "cap Input, u32, u32, f32, f32, f32, f32 -> bool", SB_NONE },
     { "std.input.events",
       "-> rchan T",
@@ -250,6 +255,10 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     if (word_is(word, len, "str")) {
         return type_new(ck, TY_SLICE, TY_BYTE, 0);
     }
+    if (word_is(word, len, "Packet")) {
+        uint32_t d = names_full(ck, "std.mailbox.Packet");
+        return d && ck->defs[d].kind == D_TYPE ? type_of_def(ck, d) : TY_ERR;
+    }
     if (word_is(word, len, "MonoTime")) {
         return sig_monotime(ck);
     }
@@ -263,6 +272,7 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         uint32_t kind =
             word_is(word, len, "Memory")      ? CAP_MEMORY
             : word_is(word, len, "Channel")   ? CAP_CHANNEL
+            : word_is(word, len, "Instance")  ? CAP_INSTANCE
             : word_is(word, len, "Mailbox")   ? CAP_MAILBOX
             : word_is(word, len, "Space")     ? CAP_SPACE
             : word_is(word, len, "Clipboard") ? CAP_CLIPBOARD

@@ -68,7 +68,7 @@ for w in windows where w[kCGWindowOwnerPID as String] as? Int == pid && w[kCGWin
 
 
 def boot_resource(live, name, role, online=True, fs="fs.g.bin", program=None, display=False, fsclient=False, compositor=False):
-    cells = ["gateway.bin", "source.bin"]
+    cells = ["gateway.g.bin", "source.bin"]
     roles = ["service=0", "gateway=0", "source=1"]
     if fs:
         roles += ["fs=2"]
