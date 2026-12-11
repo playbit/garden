@@ -326,9 +326,14 @@ static int g_promote(struct g_chan* ch) {
     int64_t size = 0;
     int64_t seq = 0;
     for (uint8_t* p = g_buf_first(ch, &size); p != (uint8_t*)0; p = g_buf_first(ch, &size)) {
-        if (receivers && (g_sv_msg(ch, p, size, 0, &seq, 0) != 1 || seq != 0)) {
-            g_msg_drop(ch->tag, p);
-            g_untaken++;
+        if (receivers) {
+            int sent = g_sv_msg(ch, p, size, 0, &seq, 0);
+            if (sent != 1)
+                g_require_xfer_room();
+            if (sent != 1 || seq != 0) {
+                g_msg_drop(ch->tag, p);
+                g_untaken++;
+            }
         }
         g_buf_pop(ch); /* Bound: the buffer's values */
     }

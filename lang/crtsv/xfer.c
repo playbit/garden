@@ -25,6 +25,13 @@ static int g_promote(struct g_chan* ch);
 enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
 
+/* A spawn or a value already accepted into a channel buffer cannot
+ * return a send refusal to its caller. Report an allocation failure. */
+static void g_require_xfer_room(void) {
+    if (g_refused == G_NO_ROOM)
+        G_FAIL("channel: sv has no room to transfer the channel value\n");
+}
+
 /* The seq of a wait whose send found every slot of the queue used and
  * waits for sv's word of room (SYS_EVENT_ROOM): no seq of sv's, which
  * count up from 1. */

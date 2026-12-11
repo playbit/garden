@@ -567,6 +567,7 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         if (has_handle(em->st, pts[i])) {
             eline(em, "if (!g_msg_out(%u, &%s.p%u, &%s)) {", msg_tag(em, pts[i]), rec, i, x);
             em->indent++;
+            eline(em, "g_require_xfer_room();");
             emit_fail(em, "spawn: an argument's channel is closed here and cannot be passed on");
             eclose(em);
             consume(em, a); /* the cell holds it now */

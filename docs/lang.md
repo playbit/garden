@@ -1520,7 +1520,9 @@ A channel stays local until a handle crosses in a message, `spawn cell` or
 runtime then creates supervisor endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through the supervisor. A cell holds one capability per side regardless of
-its local holder count. Passing the last holder transfers its capability.
+its local holder count. If the supervisor runs out of room transferring
+a previously buffered value or a spawn argument, the cell ends with a
+capacity error. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
