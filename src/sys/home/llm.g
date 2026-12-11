@@ -784,11 +784,13 @@ type Stream = rec
 
 -- A tagged block explicitly requests G checking. For inferred G, require
 -- a named definition with a body or a typed storage declaration.
+-- Only the declaration's identifier belongs to its name. A following
+-- punctuation token can start the type or signature without a space.
 fn declaration line str, tagged bool -> bool = {
   var i = 0
   var start = 0
   loop {
-    while i < line.len && line[i] != 32 && line[i] != 9 { i = i + 1 }
+    while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
     let word = line[start..i]
     while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
     if i == line.len then return false
@@ -801,9 +803,13 @@ fn declaration line str, tagged bool -> bool = {
     if tagged then return true
     if !source.letter line[i] && line[i] != 96 then return false
     if data.same word "type" && (line[i] < 65 || line[i] > 90) then return false
-    while i < line.len && source.inword line i { i = i + 1 }
+    if line[i] == 96 then {
+      if !real.starts line[i..line.len] "`use`" then return false
+      i = i + 5
+    } else {
+      while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
+    }
     if i == line.len then return false
-    if line[i] != 32 && line[i] != 9 && line[i] != 61 then return false
     while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
     if storage then return storagetype line[i..line.len]
     while i < line.len {
