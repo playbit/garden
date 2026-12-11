@@ -1866,11 +1866,10 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
                 if (flags & SOURCE_EXPORT_PUBLIC)
                     return 0; /* Only the operator port can authorize a public byte export. */
             }
-            /* File exports, executable bytes and blobs are Mac transfers. Home's
-             * Run continues to use AGENT_RUN and its existing build service. */
+            /* Home can prepare the source pin for Run, then launch it with
+             * AGENT_RUN. File exports, executable bytes and blobs are Mac transfers. */
             return kind != SOURCE_EXPORT && kind != SOURCE_BUILD && kind != SOURCE_BLOB_PUT
-                && kind != SOURCE_BLOB_READ && kind != SOURCE_EXPORT_RANGE
-                && kind != SOURCE_ON_DEMAND;
+                && kind != SOURCE_BLOB_READ && kind != SOURCE_EXPORT_RANGE;
         }
         case AGENT_THREADS:     /* the home would be asking itself */
         case AGENT_THREAD_READ:

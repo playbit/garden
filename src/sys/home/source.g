@@ -344,7 +344,7 @@ fn empty w int = {
       look.note "The source graph could not be read."
       ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
     }
-    sharing.addbutton ()
+    sharing.hashbuttons ()
   }
 }
 
@@ -372,8 +372,7 @@ const PAGESTOP int = 2900
 -- from the one before it, so a column costs one pass over the entries.
 -- The row picked by a key or from a link is brought into view, wherever
 -- it is in the list, and its column with it in the strip of columns.
--- Over the root's rows, the button that adds a
--- namespace by hash, which stays while they scroll.
+-- Run and Add by hash stay above the root's rows while they scroll.
 fn column level int = {
   use std.ui
   let parent = if level == 0 then data.ROOT else path[level - 1]
@@ -381,7 +380,7 @@ fn column level int = {
   if level == 0 && data.live then {
     ui.box { w = ui.FILL, padx = 8 } {
       ui.rect { h = 8 }
-      sharing.addbutton ()
+      sharing.hashbuttons ()
     }
   }
   var n = 0
