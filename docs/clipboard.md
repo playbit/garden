@@ -55,7 +55,10 @@ claims one ordinary port with a four-byte request on its private display boot
 endpoint. Init creates a one-shot inbox for the grant and moves its receive handle
 onto that display endpoint. The display boot handle, the grant inbox and the
 clipboard port cannot be transferred out of that incarnation. Init offers it once
-per display incarnation when the session clipboard is available. A start request
+per display incarnation when the session clipboard is available. If admission
+fails, init sends a CLIENT clipboard reply with the negative error and no
+handles. A full display boot queue delays the reply until the display reads
+or exits. The compositor reports a refusal and keeps drawing. A start request
 with every client port occupied returns `SYS_E_FULL`. The private
 client endpoints stay in the receiving cell. When it closes its port or
 exits, the service retires the reader and returns the slot to init.
@@ -103,7 +106,7 @@ sequenceDiagram
 
 `python3 tests/desktop/clipboard.py` boots offscreen, where the virtual clipboard device is absent. It publishes eager text, empty bytes and a promise and reads all three locally. A separate provider publishes the same fixture. The test faults the running compositor, then reads all three representations from the restarted client. After the provider exits, its promise reports provider loss and both eager values remain available. A paused reader and an independent reader each verify a 32-format manifest and 100,001-byte eager and promised values. A paused provider can also be replaced while eight reads are outstanding.
 
-`python3 tests/desktop/clipboard-admission.py` fills all 14 ordinary ports in an offscreen instance. Each client reads a service response. Further starts return `SYS_E_FULL` without creating a cell. Init admits a replacement provider while a paused reader holds eight outstanding requests to its predecessor. The reader receives all eight provider-loss replies when it resumes.
+`python3 tests/desktop/clipboard-admission.py` fills all 14 ordinary ports in an offscreen instance. Each client reads a service response. Further starts return `SYS_E_FULL` without creating a cell. The standalone display receives the same refusal on its boot channel, with no grant handles. Init admits a replacement provider while a paused reader holds eight outstanding requests to its predecessor. The reader receives all eight provider-loss replies when it resumes.
 
 `./run.sh _build/tests/clipboardsnapshots.g.bin` exercises the session dispatcher on Garden. Two imports from the same client remain independently readable and private to that client. At the eight-snapshot limit, a new physical paste follows the preceding release and arrives ahead of a subsequent publication. All seven retained snapshots and the replacement remain readable. Client exit releases its snapshots and any native offer that arrives afterward.
 
