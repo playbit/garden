@@ -2219,7 +2219,7 @@ static void say_no_unit(const struct cell* c, int small) {
     print_str(SV_STDERR, "\n");
 }
 
-void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
+const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
     locked();
     uint32_t w = window_of(c, ipa);
     if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
@@ -2241,12 +2241,17 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     switch (why) {
         case SPACE_ACCESS_UNREADABLE:
             print_str(SV_STDERR, " cannot be read here, which the store said\n");
-            return;
-        case SPACE_ACCESS_LIMIT:   say_limit(c, win->space, block_small(win->index)); return;
-        case SPACE_ACCESS_NO_UNIT: say_no_unit(c, block_small(win->index)); return;
+            return "Space block could not be read";
+        case SPACE_ACCESS_LIMIT:
+            say_limit(c, win->space, block_small(win->index));
+            return "Space dirty block limit reached";
+        case SPACE_ACCESS_NO_UNIT:
+            say_no_unit(c, block_small(win->index));
+            return "No memory available for the space block";
         case SPACE_ACCESS_AGAIN:
-        case SPACE_ACCESS_DEAD:    sv_die("bug: a refused access said of no refusal");
+        case SPACE_ACCESS_DEAD:  sv_die("bug: a refused access said of no refusal");
     }
+    sv_die("bug: unknown space access refusal");
 }
 
 /* Every open window onto these spaces closes, in every cell, before the

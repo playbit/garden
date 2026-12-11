@@ -343,13 +343,14 @@ fn readlog id int, inc u64, result int, s str -> bool = {
     let n = int (load u32 s (off + 8))
     let seq = end - u64 count + u64 i + 1
     if n <= 0 || n > 256 || seq <= cleared then continue
-    if !continued then {
+    let diagnostic = load u32 s (off + 268) != 0
+    if !continued || diagnostic then {
       lines[nrows] = Line { stamp = load u64 s off, start = logbytes.len }
       nrows = nrows + 1
     }
     var length = n
     if s[off + 12 + n - 1] == 10 then length = n - 1
-    continued = length == 256
+    continued = !diagnostic && length == 256
     if length < n && length > 0 && s[off + 11 + length] == 13 then length = length - 1
     for b in s[off + 12..off + 12 + length] { push logbytes b }
     lines[nrows - 1].end = logbytes.len

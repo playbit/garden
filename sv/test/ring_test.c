@@ -304,6 +304,7 @@ void sv_queue_left(uint32_t endpoint) {
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     CHECK(c->state == CELL_DONE && !c->exit_owed && c->exit_code == code);
     CHECK((fault != 0) == (code == SYS_EXIT_FAULTED));
+    CHECK(c->line_len == 0);
 }
 
 int64_t sv_cell_stop(uint64_t index) {
@@ -1048,10 +1049,11 @@ enum space_access space_load(struct cell* c, uint64_t ipa) {
     return SPACE_ACCESS_DEAD;
 }
 
-void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
+const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
     (void)c;
     (void)ipa;
     (void)why;
+    return "Space access failed";
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
@@ -3578,6 +3580,16 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     blob_table_bound();
     pull_if_sent();
     space_charge_follows();
+    /* A task can disappear between doorbells with an unterminated line. */
+    struct cell* c = sv_cell(1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(c, "tail", 4), .b = 4 }) == 4);
+    uint64_t past = c->log_past;
+    vm_reap(&c->vm);
+    (void)mail_step(1);
+    CHECK(c->exit_code == SYS_EXIT_FAULTED && c->log_past == past + 2);
+    const struct sys_log_chunk* tail = &c->log[past % SYS_LOG_CHUNKS];
+    CHECK(!tail->diagnostic && tail->size == 4 && memcmp(tail->text, "tail", 4) == 0);
+    CHECK(c->log[(past + 1) % SYS_LOG_CHUNKS].diagnostic);
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {
