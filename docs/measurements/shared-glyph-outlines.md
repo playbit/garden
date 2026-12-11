@@ -79,7 +79,8 @@ no draws over retaining entries and uploaded more bytes in all cases.
 **Machine.** Apple M1 Max, MacBookPro18,4, macOS 27.0 (26A428), 16 KiB
 host pages, on AC. The incognito VM used Virtualization.framework,
 Garden Linux 7.3.3 with 4 KiB guest pages, four virtual CPUs, 2 GiB RAM
-and a 1280 × 800 memory Display at 60 Hz.
+and a 1280 × 800 memory Display at 60 Hz. Cells ran as EL0 Linux processes
+with nesting disabled.
 All runs were serial. Each series held a system-idle assertion. A boot
 waited for two consecutive CPU samples above 85% idle and for compilers,
 other VMs and headless browsers to finish. The screen had last received
