@@ -81,6 +81,8 @@ global moved bool = false
 -- The pages, and the name of each.
 const PAGES int = 16
 
+global menuview int = 0
+
 -- The Images page's place among them, and the Live page's.
 const IMAGES int = 13
 
@@ -147,14 +149,18 @@ fn screen ch wchan std.scene.Msg = {
   let rowh = 24
   let menugap = 4
   let menuh = (PAGES + 1) * rowh + PAGES * menugap
+  let scrollmenu = ui.winh < menuh + 2 * outerpad
+  let revealpage = scrollmenu && menuview != ui.winh
+  menuview = ui.winh
   ui.box { row = true, w = ui.FILL, h = ui.FILL, color = CHROME, pad = outerpad, gap = gap } {
     let menu = ui.count
-    ui.box { w = ui.HUG, h = ui.FILL, gap = menugap, scroll = ui.winh < menuh + 2 * outerpad } {
+    ui.box { w = ui.HUG, h = ui.FILL, gap = menugap, scroll = scrollmenu } {
       ui.box { row = true, w = ui.FILL, h = rowh, padx = 8, across = ui.Center } {
         ui.text "UI Gallery" ONCHROME
       }
       for i in 0..PAGES {
         let p = ui.press (100 + i) { row = true, w = ui.FILL, h = rowh, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 } {
+          if revealpage && i == page then ui.reveal ()
           ui.text (pagename i) (if i == page then ONCHROME else DIMCHROME)
         }
         if p.clicked && page != i then {
@@ -171,7 +177,9 @@ fn screen ch wchan std.scene.Msg = {
       if cardwidth < 320 then pad = 6
       textwidth = ui.max 1 (cardwidth - 2 * pad)
     }
-    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = pad, gap = 24, clip = true } {
+    let scrollcard = page == 0 || page == 6
+    if scrollcard then ui.key (100 + page)
+    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = pad, gap = 24, clip = true, scroll = scrollcard } {
       match page {
         0 => boxes ()
         1 => textpage (clone ch) textwidth
@@ -198,8 +206,10 @@ fn screen ch wchan std.scene.Msg = {
 -- A part of a page: its title over what the caller describes next.
 fn heading title str = std.ui.text title INK
 
--- A row of swatches, which the block describes.
-fn swatches body (fn) = std.ui.box { row = true, w = std.ui.FILL, gap = 16 } { body () }
+-- A row of samples, which may scroll when their widths exceed the card.
+fn samplerow scroll bool, body (fn) = std.ui.box { row = true, w = std.ui.FILL, gap = 16, scroll = scroll } {
+  body ()
+}
 
 -- A swatch b with what it shows said under it.
 fn swatch b std.ui.Box, said str = {
@@ -232,7 +242,7 @@ fn number v int -> buffer 16 byte = {
 fn boxes = {
   use std.ui
   heading "Corners"
-  swatches {
+  samplerow true {
     for i in 0..7 {
       let r = match i {
         0 => 0
@@ -252,7 +262,7 @@ fn boxes = {
     swatch { w = 24, h = 64, color = INK, radius = 32 } "32"
   }
   heading "Borders"
-  swatches {
+  samplerow true {
     for i in 0..4 {
       let b = match i {
         0 => 1
@@ -273,7 +283,7 @@ fn boxes = {
     swatch { w = 64, h = 64, color = BLUE, radius = 32, border = 4, bordercolor = INK } "disc"
   }
   heading "Home"
-  ui.box { row = true, w = ui.FILL, gap = 16 } {
+  samplerow true {
     ui.box { w = 320, color = CHROME, radius = 6, pad = 8, gap = 0 } {
       row "Crash Reporter" false
       row "City Builder" true
@@ -560,7 +570,7 @@ fn memos = {
   use std.ui
   heading "Memoized blocks"
   ui.para "Rebuilding the window reuses blocks whose versions stay the same. Change a block's version to run it again." INK
-  ui.box { row = true, gap = 16 } {
+  samplerow true {
     for k in 0..3 {
       ui.box { gap = 8 } {
         ui.memo k versions[k] { w = 180, h = 72, pad = 12, gap = 6, color = BUBBLE, radius = 6 } {
@@ -1201,14 +1211,14 @@ fn glazed b std.ui.Box, said str = {
 fn backdrops = {
   use std.ui
   heading "Glass: what is under a box, blurred"
-  swatches {
+  samplerow false {
     glazed { backdrop = 2 } "By 2 units"
     glazed { backdrop = 8 } "By 8"
     glazed { backdrop = 24 } "By 24"
     glazed { backdrop = 64 } "By 64, the most"
   }
   heading "A tint, round corners and an edge"
-  swatches {
+  samplerow false {
     glazed { backdrop = 8, color = FROST, radius = 12 } "Frosted"
     glazed { backdrop = 8, color = SMOKE, radius = 12 } "Smoked"
     glazed { backdrop = 8, color = FROST, radius = 32, border = 1, bordercolor = EDGE } "With an edge"
@@ -1263,7 +1273,7 @@ fn pair red u64, blue u64, fade f32, said str = {
 fn scopes = {
   use std.ui
   heading "A fade, of what overlaps as of one thing"
-  swatches {
+  samplerow false {
     pair HALFRED HALFBLUE 0 "Each at half"
     pair RED BLUE 0.5 "Faded by half"
     pair HALFRED HALFBLUE 0.5 "Each at half, faded by half"
@@ -1287,7 +1297,7 @@ fn scopes = {
     }
   }
   heading "A clip with round corners"
-  swatches {
+  samplerow false {
     ui.box { gap = 6, across = ui.Center } {
       ui.box { w = 96, h = 64, radius = 16, clip = true, color = BUBBLE } {
         ui.rect { w = ui.FILL, h = 16, color = RED }
