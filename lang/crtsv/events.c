@@ -274,6 +274,16 @@ G_COLD int g_sv_dispatch(void) {
             cell_event_done();
             continue;
         }
+        if (e->kind == SYS_EVENT_ROOM) {
+            /* Released first: the sends below ring, and sv has the entry
+             * for what they bring. */
+            struct g_chan* ch = g_sv_record(e->endpoint, 0);
+            cell_event_done();
+            if (ch != (struct g_chan*)0) {
+                g_sv_resend(ch);
+            }
+            continue;
+        }
         if (e->kind == SYS_EVENT_MESSAGE) {
             if (!g_sv_message(e)) {
                 return 1;
@@ -329,8 +339,9 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
 }
 
 /* Whether a coroutine waits on something only sv can bring: a receive on
- * a record that crosses and is not closed, a send sv holds pending, or a
- * spawn's cell's start, which comes whatever this cell does. */
+ * a record that crosses and is not closed, a send sv holds pending or one
+ * that waits for room (G_SEQ_ROOM), or a spawn's cell's start, which comes
+ * whatever this cell does. */
 G_COLD int g_sv_waiting(void) {
     if (g_spawns != 0) {
         return 1;

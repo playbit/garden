@@ -98,8 +98,9 @@ void eprintf(struct emitter* em, const char* fmt, ...) {
 }
 
 void eline(struct emitter* em, const char* fmt, ...) {
+    /* Deeply nested coroutine bodies share the program's bounded code buffer. */
     for (uint32_t i = 0; i < em->indent; i++) {
-        buf_put(&em->code, "    ", 4);
+        buf_put(&em->code, "\t", 1);
     }
     va_list ap;
     va_start(ap, fmt);

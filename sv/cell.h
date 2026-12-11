@@ -43,12 +43,12 @@ enum cell_state {
                    /* or sv does once init's queue holds its EXITED (exit_owed below) */
 };
 
-/* A TAKEN or CLOSED event a cell is owed for a send of its (docs/mailbox.md
- * 3), waiting for room on its CQ. */
+/* A TAKEN, CLOSED or ROOM event a cell is owed for a send of its
+ * (docs/mailbox.md 3), waiting for room on its CQ. */
 struct cell_note {
-    uint32_t kind;   /* SYS_EVENT_TAKEN or SYS_EVENT_CLOSED */
+    uint32_t kind;   /* SYS_EVENT_TAKEN, SYS_EVENT_CLOSED or SYS_EVENT_ROOM */
     uint64_t handle; /* the handle the send named, 0 once it left the table */
-    uint64_t seq;    /* the message's */
+    uint64_t seq;    /* the message's; 0 for a ROOM, whose send queued none */
 };
 
 /* A cell's transactions without SYNC and the flush that tells it of them

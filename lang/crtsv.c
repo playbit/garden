@@ -32,21 +32,27 @@
  *  - Sending. A send completes at once, or sv holds it pending and says
  *    TAKEN or CLOSED with its seq, which the sender parks on (docs/mailbox.md
  *    3). Decision: nothing the other side of a channel can bring about ends
- *    the cell in a send. A queue with all its slots used is false, since sv
- *    has no event for room (docs/mailbox.md decision 14) and a channel's
- *    depth and fill are whoever made it's; so is a message whose handles sv
- *    will not carry on that channel. The coroutine keeps which it was, and
- *    a failed try says so. A message is at most SYS_MSG_MAX bytes; a
- *    canceled sender sends with SYS_MSG_NOW and never waits; a send sv
- *    holds pending cannot be taken back, so a sender canceled while it
- *    waits may still be received. A send whose next step is a recv, which
- *    the compiler finds (lang/cco.c send_then), rides with that recv's
- *    pull and WAIT when nothing else in the cell would run or ring first
- *    (lang/crtsv/send.c g_sv_then): one doorbell where a request and its
- *    reply rang two, and the one that ends in WAIT, which sv's hand-off
- *    needs (docs/m3.md 2). sv makes the pull when the send completes, at
- *    once or as its TAKEN or CLOSED is owed (SYS_RECV_IF_SENT), so that
- *    no credit is out for a recv the coroutine has not reached.
+ *    the cell in a send. A queue with all its slots used is a wait: the
+ *    send asks sv to say when there is room (SYS_MSG_ROOM, docs/mailbox.md
+ *    decision 14), the sender parks on the record, and the ROOM event
+ *    sends for those parked, in order (lang/crtsv/send.c g_sv_resend); a
+ *    channel's depth and fill are whoever made it's. A message whose
+ *    handles sv will not carry on that channel is false, and so is a send
+ *    sv has no room for and tells nothing more of: one toward a device's
+ *    end, or of a cell with SYS_SENDS_PENDING_MAX sends pending. The
+ *    coroutine keeps which it was, and a failed try says so. A message is
+ *    at most SYS_MSG_MAX bytes; a canceled sender sends with SYS_MSG_NOW
+ *    and never waits; a send sv holds pending cannot be taken back, so a
+ *    sender canceled while it waits for its TAKEN may still be received,
+ *    and one canceled while it waits for room has sent nothing. A send
+ *    whose next step is a recv, which the compiler finds (lang/cco.c
+ *    send_then), rides with that recv's pull and WAIT when nothing else
+ *    in the cell would run or ring first (lang/crtsv/send.c g_sv_then):
+ *    one doorbell where a request and its reply rang two, and the one
+ *    that ends in WAIT, which sv's hand-off needs (docs/m3.md 2). sv makes
+ *    the pull when the send completes, at once or as its TAKEN or CLOSED
+ *    is owed (SYS_RECV_IF_SENT), so that no credit is out for a recv the
+ *    coroutine has not reached.
  *  - Receiving. The cell is counted on every endpoint it receives from, by
  *    a MSG_RECV with SYS_RECV_CANCEL when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of
@@ -82,8 +88,8 @@
  *
  * Limits stated rather than built, each for want of something sv does not
  * say (lang.md 8): a select does not wait on a send to another cell; a
- * full queue is a false send; a cell that waits on other cells while a
- * message it has no room for heads its queue ends with a message, which a
+ * cell that waits on other cells while a message it has no room for
+ * heads its queue ends with a message, which a
  * peer that sends it large or handle-laden messages unasked can bring
  * about, but for a spawn, whose start is read from behind that message
  * (g_sv_starts) in a loop of WAITs that return at once, for want of an op

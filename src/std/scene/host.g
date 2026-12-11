@@ -294,6 +294,11 @@ global mode Mode = Mode { }
 -- (cell/scene.h, SCENE_CLIENT_HOME), which has the whole display.
 global home int = -1
 
+-- The slot whose channel is one of this cell's and no other cell's: the
+-- window of a Home that owns the display (sys.desktop.drive). -1 when
+-- every client is a cell.
+global own int = -1
+
 global clients arr 7 Client = arr 7 Client
 
 -- The names given to clients' GPU streams so far: each is one more than
@@ -327,13 +332,33 @@ fn live -> int = {
 
 -- ---- Clients ----
 
--- A message to client k, never a wait: a queue with no room, or a closed
--- Channel, loses it with a line. The language's send says only that it
--- did not go, so the line says that.
+-- Sends bytes to client k on t, the channel taken from its slot, puts t
+-- back there, and never waits for a cell: a send waits for room in a
+-- queue (docs/lang.md 4, "Limits"), so this is a select's case beside a
+-- default, which goes only if it completes at once. False when the
+-- Channel's buffer is full or it closed. A Channel that init makes for a
+-- client buffers all 16 slots of its queue, so there false is a full
+-- queue. One of less depth, which a worker's program may make, loses
+-- what its program is not there to take. The window of a Home that owns
+-- the display is a channel of this cell (own), which Home's coroutine
+-- empties in its turn: there the send waits for it, as a send within a
+-- cell does.
+fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
+  var went = false
+  if k == own then went = send t bytes else went = select {
+    send t bytes => true
+    default => false
+  }
+  c.txs[k] = Some t
+  went
+}
+
+-- A message to client k, never a wait (offer): a Channel whose buffer is
+-- full, or a closed one, loses it with a line. The offer says only that
+-- it did not go, so the line says that.
 fn tell c ref PeerCaps, k int, bytes arr byte, what str = {
   if let t = c.txs[k] then {
-    if !send t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its queue is full or its Channel closed\n"
-    c.txs[k] = Some t
+    if !offer c k t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its Channel's buffer is full or it closed\n"
   }
 }
 
@@ -437,6 +462,7 @@ const DRAIN int = 32
 fn gone c ref PeerCaps, k int = {
   clients[k].gone = true
   if home == k then home = -1
+  if own == k then own = -1
   clients[k].presented = false
   revoked[k] = true
   store.clearnodes k
@@ -910,10 +936,7 @@ fn tellends c ref PeerCaps = {
     let id = store.ends[e].id
     if !clients[k].used || clients[k].gone || clients[k].dropped || !store.isended k id then continue
     var went = true
-    if let t = c.txs[k] then {
-      went = send t (encode Ended { kind = MsgEnded, node = id })
-      c.txs[k] = Some t
-    }
+    if let t = c.txs[k] then { went = offer c k t (encode Ended { kind = MsgEnded, node = id }) }
     if went then continue
     store.ends[kept] = store.ends[e]
     kept = kept + 1

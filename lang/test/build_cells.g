@@ -8,7 +8,7 @@
 -- run: cells: a canceled receiver found -1
 -- run: cells: after it the next value still arrives: 7
 -- run: cells: a send to a cell that is gone is false
--- run: cells: a send into a queue with every slot used is false
+-- run: cells: a select send into a full queue took the default
 -- run: cells: strings of length 0 2 0 crossed
 -- run: cells: a select with default received 6 across cells
 -- run: cells: sixteen requests of five handles each, buffered before their cell ran: 120
@@ -29,9 +29,9 @@
 -- that was passed on. Two coroutines receive on one channel across cells,
 -- each its value, in order. A canceled receiver finds None, and the credit
 -- it left takes the next value into the cell, where the next recv finds
--- it. A send to a cell that returned is false. A seventeenth send into a
--- channel of sixteen that nobody reads is false, since sv has no event
--- for room. An empty string crosses. A select with default polls a
+-- it. A send to a cell that returned is false. A select that offers a
+-- seventeenth value to a channel of sixteen takes its default while the
+-- reader waits elsewhere. An empty string crosses. A select with default polls a
 -- channel across cells and gets its values. Sixteen requests of five
 -- handles each, buffered before the cell that answers them ran, take no
 -- more records there than it has. Twenty unbuffered channels whose rchans
@@ -170,8 +170,10 @@ fn main = {
   let _ = try spawn cell keeper frx held kready
   try recv kstarted
   for i in 0..16 { try send ftx i }
-  let more = send ftx 16
-  print "cells: a send into a queue with every slot used is " more "\n"
+  select {
+    send ftx 16 => panic "cells: the full queue accepted another value\n"
+    default => print "cells: a select send into a full queue took the default\n"
+  }
   drop hup
   let stx, srx = channel arr byte 4
   let lens, lensrx = channel int 4

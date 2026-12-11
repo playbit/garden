@@ -1219,7 +1219,7 @@ void try_fail(struct emitter* em, uint32_t v) {
         /* across cells a send is false for two more reasons (lang/crtsv.c) */
         eline(em, "if (co->refused == G_NO_ROOM) {");
         em->indent++;
-        emit_fail(em, "send on a channel across cells whose queue is full");
+        emit_fail(em, "send across cells: no room for the message or another pending send");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;

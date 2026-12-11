@@ -177,10 +177,10 @@ cell's engine has not run them yet:
   store without the model's blob, and the cell ends when the model does
   not load, so either leaves the threads to the outside agent until the
   next boot.
-- **No flow control on the client's Channel.** A send to the llm cell
-  fails when the Channel's 16 slots are full. Home then notes that the
-  model was not asked and sends CANCEL. If both sends fail, the unfinished
-  ask holds its place until the client's Channel is granted again.
+- **An incomplete ask occupies a place.** Home's sender waits for room
+  on the model's Channel. If a request fails after ASK, Home sends CANCEL.
+  If CANCEL also fails, the unfinished ask can keep a place until the
+  client's Channel is granted again.
 - **A thread past the model's limits stays failed.** Home sends a
   thread's whole conversation at each turn, so one past 8,192 messages,
   8 MiB of text or the context's 1,048,576 tokens is answered Failed at every turn,

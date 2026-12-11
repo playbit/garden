@@ -240,7 +240,8 @@ fn map m cap Memory -> opt view byte
 -- handle, passed bare, which moves, so that the message brings the place
 -- its answer goes to. False when the direction is closed, the peer's
 -- queue is full, a device write failed, a port was sent an empty message
--- or sv will not carry the handle.
+-- or sv will not carry the handle. Also false when a new pending send
+-- would exceed the cell's limit.
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 
 -- The bytes of a flat value without handles, copied: the inverse of decode.
@@ -327,11 +328,10 @@ fn recordmap space cap Space, size int -> int, str
 fn sha256 bytes str -> arr 32 byte
 
 -- Sends v on the channel and waits until a receiver takes it or a buffer
--- has room. False when no receiver remains. A channel that has crossed to
--- another cell does not wait for room: false also when its 16 slots are
--- taken, or the value holds a handle that may not cross. In a cancelled
--- coroutine it does not wait at all (docs/lang.md 4, "Channels across
--- cells" and the cancelling of a task).
+-- has room, including across cells. False when the direction is closed,
+-- the supervisor refuses the message or its handles, or a new pending
+-- send would exceed the cell's limit. A canceled coroutine sends only
+-- if it can complete immediately (docs/lang.md 4, "Channels across cells").
 fn send ch wchan T, v T -> bool
 
 -- Waits for the next value of the channel. None once the last writer has

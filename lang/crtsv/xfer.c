@@ -18,11 +18,17 @@
 
 static void g_promote(struct g_chan* ch);
 
-/* Why g_sv_msg did not send, when no close did it: every slot of the queue
- * is used, or sv will not carry these handles on this channel. A failed
- * try names it (lang/cco.c try_fail). */
+/* Why g_sv_msg did not send, when no close did it: sv has no room for the
+ * message and says nothing of when it will (a device's end, or a cell
+ * with as many sends pending as it may have), or sv will not carry these
+ * handles on this channel. A failed try names it (lang/cco.c try_fail). */
 enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
+
+/* The seq of a wait whose send found every slot of the queue used and
+ * waits for sv's word of room (SYS_EVENT_ROOM): no seq of sv's, which
+ * count up from 1. */
+enum { G_SEQ_ROOM = -1 };
 
 /* A negative handle is a capability sv refused the cell in an event, SYS_E_FULL in
  * its place (cell/sys.h, SYS_EVENT_MESSAGE): none to drop. */

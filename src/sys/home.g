@@ -143,19 +143,31 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- described when it is due, else the next message, the compositor's or
 -- the gateway's, whichever comes first.
 -- The vault's request first: a deposit comes before the BEGIN that names it.
+-- A request never waits for its service, which would stop the window:
+-- each is a select's case beside a default (docs/lang.md 4, "Limits"),
+-- lost when 16 wait untaken in the service's queue, as it is when the
+-- Channel closed. Sign-in asks nothing of a service this Garden lacks
+-- (signin.submit, on available and keeps), so the stand-in channels
+-- that desktop makes see no send.
 -- The G model's coroutines are started in the pass and poke it when they
 -- changed what is shown or queued a request (sys.home.llm).
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, copies rchan bool, llmin rchan std.scene.Msg, poked rchan int = {
   var frames = 0
   loop {
     if signin.outgoing.len > 0 then {
-      let sent = send vaultout (copy signin.outgoing[0..signin.outgoing.len])
+      let sent = select {
+        send vaultout (copy signin.outgoing[0..signin.outgoing.len]) => true
+        default => false
+      }
       for i in 0..signin.outgoing.len { signin.outgoing[i] = 0 }
       trim signin.outgoing
       if !sent then signin.kept ""
     }
     if signin.command.len > 0 then {
-      let sent = send accountout (copy signin.command[0..signin.command.len])
+      let sent = select {
+        send accountout (copy signin.command[0..signin.command.len]) => true
+        default => false
+      }
       for i in 0..signin.command.len { signin.command[i] = 0 }
       trim signin.command
       if !sent then signin.disconnected ()
