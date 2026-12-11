@@ -97,7 +97,7 @@ fn step w ref std.ui.Window = {
 fn screen = {
   use std.ui
   let n = ui.keys ()
-  for i in 0..n { print "embed: key " ui.keycodes[i] "\n" }
+  for i in 0..n { print "embed: key " ui.keyevents[i].code "\n" }
   ui.used n
   ui.box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
     ui.box { w = 240, h = ui.FILL, pad = 16, gap = 8 } {

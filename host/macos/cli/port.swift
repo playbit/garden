@@ -952,7 +952,7 @@ func halt(_ c: Connection) throws {
 
 // One event in the words of an input= script (sv/input_script.c): "move X
 // Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
-// them nonzero, "key CODE down|up|repeat"; a struct sys_input of 32 bytes
+// them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 72-byte sys_input
 // with time 0.
 func inputRecord(_ event: String) throws -> [UInt8] {
     let w = event.split(separator: " ").map(String.init)
@@ -961,6 +961,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         return v
     }
     var kind: UInt32 = 0, code: UInt32 = 0, value: Int32 = 0, x: Int32 = 0, y: Int32 = 0
+    var logical: UInt32 = 0, text = [UInt8]()
     switch w.first ?? "" {
     case "move":
         if w.count != 3 { throw Failure("\(event): move X Y") }
@@ -985,19 +986,38 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         code = dx != 0 ? 1 : 0
         value = dx != 0 ? dx : dy
     case "key":
-        if w.count != 3 { throw Failure("\(event): key CODE down|up|repeat") }
+        if !(3...5).contains(w.count) { throw Failure("\(event): key CODE down|up|repeat [LOGICAL [TEXT_HEX]]") }
         kind = INPUT_KEY
-        code = UInt32(try number(w[1]))
+        guard let physical = UInt32(w[1]), (1...767).contains(physical) else { throw Failure("key code must be 1..767") }
+        code = physical
         switch w[2] {
         case "down": value = 1
         case "up": value = 0
         case "repeat": value = 2
         default: throw Failure("\(event): a key goes down, up or repeat")
         }
+        if w.count >= 4 {
+            guard let v = UInt32(w[3]), v != 0,
+                  Unicode.Scalar(v) != nil || (0x110000...0x1102ff).contains(v) else {
+                throw Failure("invalid logical key")
+            }
+            logical = v
+        }
+        if w.count == 5 {
+            let digits = Array(w[4].utf8)
+            guard value != 0, digits.count <= 64, digits.count.isMultiple(of: 2),
+                  digits.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+            else { throw Failure("key text must be at most 32 hex byte pairs on down or repeat") }
+            for i in stride(from: 0, to: digits.count, by: 2) {
+                text.append(UInt8(String(decoding: digits[i..<(i + 2)], as: UTF8.self), radix: 16)!)
+            }
+            guard String(bytes: text, encoding: .utf8) != nil else { throw Failure("invalid UTF-8 key text") }
+        }
     default: throw Failure("\(event): not move, down, up, wheel or key")
     }
     return le32(kind) + le32(code) + le32(UInt32(bitPattern: value)) + le32(UInt32(bitPattern: x))
         + le32(UInt32(bitPattern: y)) + le32(0) + le64(0)
+        + le32(logical) + le32(UInt32(text.count)) + text + [UInt8](repeating: 0, count: 32 - text.count)
 }
 
 // The records to the gateway, answered with DONE and INPUT_WRITE's result:

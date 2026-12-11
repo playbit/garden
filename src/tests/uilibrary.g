@@ -2055,7 +2055,9 @@ fn manymenus = {
   pointer idle.id scene.PointerDown
   ends third.id
   for _ in 0..4 {
-    ui.handle (encode scene.Key { kind = scene.MsgKey, code = 30, value = scene.KeyDown })
+    var letter = scene.Key { kind = scene.MsgKey, code = 30, value = scene.KeyDown, logical = 97, textsize = 1 }
+    letter.text[0] = 97
+    ui.handle (encode letter)
   }
   pointer idle.id scene.PointerUp
   var reads = 0

@@ -107,7 +107,7 @@ fn says t view byte, s str -> bool = {
 fn sel a int, h int -> bool = std.ui.edit.ed.anchor == a && std.ui.edit.ed.head == h
 
 -- What a key with its modifiers came to in the field worked on.
-fn key t view byte, code u32, mods u32 -> int = std.ui.edit.key t code mods 0
+fn key t view byte, code u32, mods u32 -> int = std.ui.edit.key t code mods "" 0
 
 -- Whether a key changed the text or the selection.
 fn went t view byte, code u32, mods u32 -> bool = key t code mods == std.ui.edit.CHANGED
@@ -118,9 +118,7 @@ fn went t view byte, code u32, mods u32 -> bool = key t code mods == std.ui.edit
 fn typed t view byte, s str, now u64, gap u64 -> u64 = {
   var time = now
   for i in 0..s.len {
-    var code = u32 0
-    for c in 2..58 { if std.ui.character (u32 c) 0 == s[i] then code = u32 c }
-    assert code != 0 && std.ui.edit.key t code 0 time == std.ui.edit.CHANGED
+    assert std.ui.edit.key t (u32 s[i]) 0 s[i..i + 1] time == std.ui.edit.CHANGED
     time = time + gap
   }
   time
@@ -208,7 +206,7 @@ fn deletes = {
   let _ = typed text "abc" 0 0
   assert went text edit.KEY_LEFT SHIFT && went text edit.KEY_LEFT SHIFT && sel 3 1
   let _ = typed text "x" 0 0
-  assert says text "ax" && sel 2 2 && text[2] == 0 && edit.one[0] == 0
+  assert says text "ax" && sel 2 2 && text[2] == 0
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE ALT && says text ""
   edit.unbind (ref line)
   begin (ref line) text "abc def ghi"
@@ -346,7 +344,7 @@ fn limits = {
   assert edit.ed.limit == 8
   assert edit.paste tight "abc" 0 && says tight "one xyab" && sel 8 8
   assert edit.paste tight "c" 0 && says tight "one xyab" && sel 8 8
-  assert key tight 45 0 == edit.QUIET && says tight "one xyab" && edit.one[0] == 0
+  assert edit.key tight edit.KEY_X 0 "x" 0 == edit.QUIET && says tight "one xyab"
   assert went tight edit.KEY_BACKSPACE 0 && says tight "one xya"
   assert edit.paste tight "é" 0 && says tight "one xya" && sel 7 7
   assert edit.paste tight "zé" 0 && says tight "one xyaz" && sel 8 8
@@ -445,7 +443,7 @@ fn undoes = {
   assert edit.paste text "" 0 && edit.paste text "\r" 0 && edit.steps == before
   assert edit.paste text "pq" 0 && edit.steps == before + 1 && went text edit.KEY_Z META && says text "yabc"
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE 0
-  assert edit.key text 45 0 (1000 * MS) == edit.CHANGED && edit.key text 45 0 (500 * MS) == edit.CHANGED && edit.key text 45 0 (510 * MS) == edit.CHANGED && says text "xxx"
+  assert edit.key text edit.KEY_X 0 "x" (1000 * MS) == edit.CHANGED && edit.key text edit.KEY_X 0 "x" (500 * MS) == edit.CHANGED && edit.key text edit.KEY_X 0 "x" (510 * MS) == edit.CHANGED && says text "xxx"
   assert went text edit.KEY_Z META && says text "x" && went text edit.KEY_Z (META | SHIFT) && says text "xxx"
   let kept = edit.steps
   place (ref line) text 1 2
@@ -961,7 +959,7 @@ fn keytime t view byte -> int = {
   for n in 0..8 {
     use std.ui.edit
     let t0 = cpuTicks ()
-    let what = edit.key t edit.KEY_A 0 0
+    let what = edit.key t edit.KEY_A 0 "a" 0
     let ns = (cpuTicks () - t0) * 1000000000 / cpuHz ()
     assert what == edit.CHANGED && went t edit.KEY_BACKSPACE 0
     if n == 0 || ns < least then least = ns
@@ -1149,8 +1147,8 @@ fn positions = {
   let cache = ref edit.laid[edit.ed.slot]
   let pending = cache.pending
   assert pending > 0 && edit.rows[0].pending
-  assert edit.key bytes edit.KEY_C edit.META 0 == edit.COPY
-  assert edit.key bytes 999 0 0 == edit.PASS
+  assert edit.key bytes edit.KEY_C edit.META "" 0 == edit.COPY
+  assert edit.key bytes 999 0 "" 0 == edit.PASS
   assert cache.pending == pending && edit.ed.scrolly == off
   edit.unbind (ref f)
   f.version = f.version + 1

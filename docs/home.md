@@ -719,9 +719,9 @@ millisecond when nothing changed (docs/measurements/home-kit.md).
 **Input.** The kit turns POINTER messages into which key is held and
 which was clicked, and for a press that watches which is under the
 pointer, SCROLLED into a scroll
-box's offset, and KEY messages into characters by a table of the US
-layout (the compositor sends key codes; a held key repeats, and the kit
-takes a repeat as a press). One element has the keys: the field that was last pressed,
+box's offset, and KEY messages into edits and shortcuts. A field inserts
+the event's UTF-8 text in one edit. Shortcuts read the logical key. A held
+key repeats and the kit takes a repeat as a press. One element has the keys: the field that was last pressed,
 or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. Tab typed in a field gives them to the field
 described next, the first after the last, and Shift-Tab to the one
@@ -731,7 +731,7 @@ let them go. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description, and any a field
-left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+left after an Enter (`std.ui.keys`, the pending records in `std.ui.keyevents`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its

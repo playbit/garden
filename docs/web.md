@@ -129,7 +129,12 @@ the fault's syndrome in the signal frame, which the launcher reads.
   past the turn it was copied in, so the picture as presented would
   be a third texture a shared one.
 - [input.js](../host/web/input.js) sends the canvas's keyboard and
-  pointer on the input port, as vzrun's view does.
+  pointer on the input port. `KeyboardEvent.code` supplies the physical
+  key and `KeyboardEvent.key` supplies its logical value and UTF-8 text.
+  The host keeps the last logical value for releases, including keys
+  released on loss of focus. A Mac browser can omit a chord key’s release
+  while Meta is held. The final logical Meta release releases those keys.
+  Run `node tests/web-input.mjs` to check remapped and overlapping Meta keys.
 - [blob.js](../host/web/blob.js) serves the filesystem's public reads on vsock
   port 7010. The page sets `webblob=1` and serves one HTTPS base, by default
   `https://blob.garden`. Set the page's `blobReadBase` parameter to use a

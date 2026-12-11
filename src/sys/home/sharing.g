@@ -255,7 +255,7 @@ fn installed = {
 fn view = {
   use std.ui
   for i in 0..ui.keyn {
-    if ui.keycodes[i] == ui.KEY_ESC then {
+    if ui.keyevents[i].logical == ui.KEY_ESC then {
       ui.used (i + 1)
       close ()
       return

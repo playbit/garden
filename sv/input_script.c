@@ -88,6 +88,19 @@ static int64_t number(const uint8_t* w, uint64_t n, uint32_t line) {
     return negative ? -v : v;
 }
 
+/* The optional key text is hex so spaces and multi-scalar strings use
+ * exactly the same spelling in an input= file and on the CLI. */
+static uint8_t nibble(uint8_t c, uint32_t line) {
+    if (c >= '0' && c <= '9')
+        return (uint8_t)(c - '0');
+    if (c >= 'a' && c <= 'f')
+        return (uint8_t)(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F')
+        return (uint8_t)(c - 'A' + 10);
+    bad(line, "key text must be hexadecimal UTF-8 bytes");
+    return 0;
+}
+
 /* One line into events[count]. */
 static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
     uint64_t       i = 0;
@@ -162,6 +175,22 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
                 : 3;
         if (e->r.value == 3) {
             bad(line, "a key goes down, up or repeat");
+        }
+        an = word(s, end, &i, &a);
+        if (an != 0) {
+            int64_t logical = number(a, an, line);
+            if (logical < 1 || logical > SYS_KEY_NAMED + 0x2ff)
+                bad(line, "a logical key is a Unicode scalar or a named key");
+            e->r.logical = (uint32_t)logical;
+            an = word(s, end, &i, &a);
+            if (an > 2 * SYS_KEY_TEXT_MAX || (an & 1))
+                bad(line, "key text is at most 32 hex byte pairs");
+            e->r.text_size = (uint32_t)(an / 2);
+            for (uint32_t k = 0; k < e->r.text_size; k++)
+                e->r.text[k] =
+                    (uint8_t)((nibble(a[2 * k], line) << 4) | nibble(a[2 * k + 1], line));
+            if (!input_key_valid(&e->r))
+                bad(line, "invalid logical key or UTF-8 key text");
         }
     } else {
         bad(line, "not move, down, up, wheel or key");

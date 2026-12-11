@@ -15,13 +15,12 @@ Ten steps take the text decisions of 2026-12-08 from decided to built.
 T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
 The [three tables](measurements/ui-text.md) gave T2 its baseline and
 identified the two costs addressed by T4. This plan was last checked
-against `90030f3d` on 2026-12-11.
+against `dfd3a6e8` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
-section 5 lists as left out what is planned here: a key's own text,
-composed text and selecting shown text. The steps
+section 5 lists as left out what is planned here: composed text and selecting shown text. The steps
 are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
 which its measurement entries and pull requests cite.
 
@@ -118,45 +117,11 @@ unless marked as a guess.
 | [T3, built](../tools/ui-assets/README.md#unicode-text-properties) | Unicode 16.0.0 line breaking for shown text and fields | The two last-space wraps | See [the kit](home.md#5-the-kit-stdui) and [the conformance test](../tests/text_line_break.py) | None |
 | [T4, built](measurements/ui-text-cache.md) | Share shaped lines by their bytes and weight. Keep each line’s breaks at its last width | Element-key lookup and two wrap walks per description | See [the kit](home.md#5-the-kit-stdui) | None |
 | [T5, built](scene.md#32-one-draw-vocabulary-in-floats) | Snap box edges and row origins to display pixels | Fractional box edges and baselines | The compositor rounds each box edge and the row's first baseline origin | `scene_node.row_first` names a sibling glyph run or the first draw of a canvas line |
-| T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
+| [T6, built](m5.md#52-cellsceneh) | Keys carry physical code, logical key and counted UTF-8 | The two client US tables | See [input](m5.md#3-the-input-object-and-its-event) | `sys_input` and `scene_msg_key` |
 | T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T6. A key carries its text and its logical key
-
-A key's record says the text the key made and which key it is on the
-person's layout. A host decides both where there is one, and a system
-key map where there is none.
-
-- **Replaces.** Characters read from a US table in each program:
-  `std.ui.character` in the kit and `cell_key_char` in `cell/keymap.c`.
-  Both go. The table becomes the system key map, used where no host gave
-  the text.
-- **The path.** A key crosses two records of 32 bytes: `struct
-  sys_input`, from the host through sv to the Input's holder, and
-  `struct scene_msg_key`, from the compositor to the client. Both grow
-  by the text and the logical key. Scripted input writes the same
-  record, so a test can send a key with its text.
-- **One record, not two.** sv's queue drops its oldest record when it is
-  full. A key and its text sent as two records could be parted there.
-- **Chords** match the logical key, as egui's do: with a Dvorak layout
-  Cmd-Z is the key that types z.
-- **Done when.** With a layout that is not US on the Mac, a gallery
-  field takes the character each key types and Cmd-Z undoes. The web
-  host fills the same fields. A scripted test types é with one key. With
-  no text from a host, the system key map gives what the US table gives
-  today. The run is a boot with a window: an offscreen run never reads
-  the input port.
-- **Size.** Not sized: neither host's key path is read. The places are
-  sv's input port, the Mac runner, the web host, the compositor's
-  forward, the kit's field and the two tables.
-- **Protocol.** `cell/sys.h` is the ABI and `cell/scene.h` the scene's
-  protocol. Both are flagged for human review.
-- **Unsure.** The text's form. Playbit Engine's `PBSysKeyboardEvent`
-  holds 8 code points. A field's text is UTF-8, so bytes and a length
-  would need no conversion. One key can make more than one code point.
 
 ### T7. Composed text
 
@@ -451,12 +416,10 @@ list that has it.
 - **The cache.** `std.paint.glyphs` has a slot for each of Inter's 284
   glyph IDs. T9's texture holds the glyphs in use and gives room back by
   age, so 65,535 glyphs set no size there.
-- **Not read.** Whether a program that Home starts holds a channel to
-  `sys.fs`. In `src/` only tests call `std.fs.pin`. If a program holds
-  none, giving it one changes a cell's authority, and the PR asks for
-  human review (AGENTS.md 3.9). Who but the source cell may send
-  `SHARE_FETCH`. How many tuples a glyph has in `gvar`: `std.text.gvar`
-  was written for Inter's two.
+- **Checked against init.** An ordinary Home-started program gets its scene
+  channel and the requested clipboard and vault grants in `program_boot`.
+  It has no channel to `sys.fs`. The operator can select a filesystem
+  client with `fsclient=`. Ask Rasmus before changing a program's grants.
 
 ## Left out, by name
 

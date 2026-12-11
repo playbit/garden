@@ -116,6 +116,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+NAMED = 0x110000
 A, C, END, ENTER = 30, 46, 107, 28
 # The key of each letter the Fields page is typed.
 LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 24}
@@ -297,7 +298,16 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
-    ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("click", "Fields", "fields"), ("into", "Type here", None),
+    # The layout makes physical Control a Caps Lock; the guest still inserts the accent.
+    ("input", (f"key 29 down {NAMED + 58}", "key 16 down 233 c3a9", "key 16 up 233", f"key 29 up {NAMED + 58}"), "fields accent"),
+    # Both Caps Lock and physical A act as left Meta. Releasing just one leaves Cmd-Z.
+    ("input", (f"key 58 down {NAMED + META}", f"key 30 down {NAMED + META}", f"key 58 up {NAMED + META}",
+               "key 21 down 122", "key 21 up 122", f"key 30 up {NAMED + META}"), "fields undo"),
+    ("input", ("key 42 down", "key 54 down", "key 42 up", f"key {META} down", "key 21 down 122", "key 21 up 122",
+               f"key {META} up", "key 54 up"), "fields redo"),
+    ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), None),
+    ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
     ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
@@ -313,6 +323,9 @@ PAGES = [
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
 FIELDS = {
     "fields": ([], ["0", "0"]),
+    "fields accent": (["é"], ["2", "0"]),
+    "fields redo": (["é"], ["2", "0"]),
+    "fields undo": ([], ["0", "0"]),
     "fields typed": (["hello"], ["5", "0"]),
     "fields capitals": (["HELLO"], ["5", "0"]),
     "fields copied": (["HELLO", "HELLO"], ["5", "0"]),
@@ -321,7 +334,7 @@ FIELDS = {
     "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
     "large field": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
 }
-GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi|é)\"$", re.M)
 HINT = '"Write a note. Enter sends it."'
 
 
@@ -733,6 +746,8 @@ def boot(out, program, pixels=False):
                 low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
                 if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
+            elif what == "input":
+                garden("input", "-n", name, *label)
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
             elif what == "type":
@@ -870,7 +885,9 @@ def main():
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] in (frame["backdrop faded"], frame["backdrop scrolled"]):
         sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade or the wheel under it drew nothing")
-    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+    if frame["fields redo"] != frame["fields accent"]:
+        sys.exit("ui-gallery: FAILED: logical Cmd-Shift-Z after one Shift was released did not restore the accented text")
+    if len({frame[said] for said in FIELDS if said != "fields redo"}) != len(FIELDS) - 1:
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
         sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")

@@ -24,10 +24,11 @@
 #define WHEEL_NOTCH 40
 
 struct device {
-    uint32_t             paste_ticket; /* only a garden-input report can set it */
+    uint8_t              partial[52]; /* longest garden-input record, including its header */
+    uint32_t             have;
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
-    int                  port; /* vzrun's input port: 8-byte records, no time (docs/vzrun.md 1) */
+    int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
 };
 
@@ -37,19 +38,30 @@ struct port_event { /* a record on the port */
     int32_t  value;
 };
 
-static struct device devices[INPUT_DEVICES_MAX];
-static uint32_t      count;
-static uint8_t       opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
-static int64_t       scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
-static uint32_t      scans;        /* looks so far */
-static int           keyboard;     /* found */
-static int           pointer;
-static uint32_t      width; /* the display's, for the scaling */
-static uint32_t      height;
-static int32_t       pointer_x; /* the pointer, in pixels */
-static int32_t       pointer_y;
-static int           moved; /* an axis changed since the last report */
-static int           said_no_holder;
+/* A resolved key after the common port header. The ticket travels only on
+ * the host's physical Paste press. Pointer and sync records have no tail. */
+struct port_key {
+    struct port_event event;
+    uint32_t          ticket, logical, text_size;
+    uint8_t           text[SYS_KEY_TEXT_MAX];
+};
+_Static_assert(sizeof(struct port_key) == sizeof(((struct device*)0)->partial), "port key size");
+#define PORT_KEY 0x8001u
+
+static struct device     devices[INPUT_DEVICES_MAX];
+static uint32_t          count;
+static uint8_t           opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
+static int64_t           scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
+static uint32_t          scans;        /* looks so far */
+static int               keyboard;     /* found */
+static int               pointer;
+static uint32_t          width; /* the display's, for the scaling */
+static uint32_t          height;
+static int32_t           pointer_x; /* the pointer, in pixels */
+static int32_t           pointer_y;
+static int               moved; /* an axis changed since the last report */
+static int               said_no_holder;
+static struct input_keys held_keys; /* updated under the input lock */
 
 /* Which event types the device has, a bit per EV_*. */
 static uint32_t event_types(int64_t fd) {
@@ -254,20 +266,17 @@ static void say_record(const struct sys_input* r) {
     print_str(SV_STDERR, "\n");
 }
 
-void input_record(const struct sys_input* r) {
+void input_record(struct sys_input* r) {
     sv_lock(); /* the holder changes under it, with the capability */
-    if (sv_input_holder == NULL) {
-        say_record(r);
-    } else {
-        cell_input(sv_input_holder, r);
-    }
+    input_inject(r);
     sv_unlock();
 }
 
-void input_inject(const struct sys_input* r) {
+void input_inject(struct sys_input* r) {
     if (!sv_locked()) {
         sv_die("bug: an injected record without the lock");
     }
+    input_key_resolve(r, &held_keys);
     if (sv_input_holder == NULL) {
         say_record(r);
         return;
@@ -310,14 +319,6 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
     r.x = pointer_x;
     r.y = pointer_y;
     r.time_ns = now;
-    if (d->port && e->type == EV_MSC && e->code == MSC_SERIAL) {
-        d->paste_ticket = (uint32_t)e->value;
-        return;
-    }
-    if (d->port && e->type == EV_KEY && e->code == KEY_V && e->value == 1) {
-        r.paste_ticket = d->paste_ticket;
-    }
-    d->paste_ticket = 0; /* applies only to the immediately following V down */
     switch (e->type) {
         case EV_ABS:
             if (d->has_abs && e->code == ABS_X) {
@@ -376,28 +377,57 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
     }
 }
 
-static void input_read(struct device* d) {
-    static struct input_event events[EVENTS_MAX];
-    static struct port_event  records[EVENTS_MAX];
-    uint64_t                  now = sv_now_ns();
-    if (d->port) { /* the port's records, each made an event of */
-        int64_t n = linux_read(d->fd, records, sizeof records);
-        if (n == -LINUX_EAGAIN) {
-            return;
-        }
-        if (n < 0 || n % (int64_t)sizeof records[0] != 0) {
-            sv_die("input: a read of the port failed, or gave a part of a record");
-        }
-        for (int64_t k = 0; k < n / (int64_t)sizeof records[0]; k++) { /* Bound: EVENTS_MAX */
-            struct input_event e = {
-                .sec = 0,
-                .usec = 0,
-                .type = records[k].type,
-                .code = records[k].code,
-                .value = records[k].value
+/* A virtio-console read can split a record anywhere. Accumulate one
+ * header and its optional key tail before delivering anything. */
+static void port_read(struct device* d, uint64_t now) {
+    uint8_t bytes[EVENTS_MAX * sizeof(struct port_event)];
+    int64_t n = linux_read(d->fd, bytes, sizeof bytes);
+    if (n == -LINUX_EAGAIN)
+        return;
+    if (n < 0)
+        sv_die("input: port read failed");
+    for (uint32_t i = 0; i < (uint32_t)n; i++) { /* Bound: sizeof bytes. */
+        d->partial[d->have++] = bytes[i];
+        if (d->have < sizeof(struct port_event))
+            continue;
+        struct port_event h;
+        memcpy(&h, d->partial, sizeof h);
+        if (h.type == PORT_KEY) {
+            if (d->have != sizeof(struct port_key))
+                continue;
+            struct port_key k;
+            memcpy(&k, d->partial, sizeof k);
+            struct sys_input r = {
+                .kind = SYS_INPUT_KEY,
+                .code = h.code,
+                .value = h.value,
+                .x = pointer_x,
+                .y = pointer_y,
+                .logical = k.logical,
+                .text_size = k.text_size,
+                .time_ns = now
             };
+            memcpy(r.text, k.text, sizeof r.text);
+            if (r.code && r.code <= KEY_MAX && r.value >= 0 && r.value <= 2 && r.logical
+                && input_key_valid(&r))
+            {
+                if (r.logical == 'v' && r.value == 1)
+                    r.paste_ticket = k.ticket;
+                input_record(&r);
+            }
+        } else {
+            struct input_event e = { .type = h.type, .code = h.code, .value = h.value };
             event(d, &e, now);
         }
+        d->have = 0;
+    }
+}
+
+static void input_read(struct device* d) {
+    static struct input_event events[EVENTS_MAX];
+    uint64_t                  now = sv_now_ns();
+    if (d->port) {
+        port_read(d, now);
         return;
     }
     int64_t n = linux_read(d->fd, events, sizeof events);

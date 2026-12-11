@@ -446,10 +446,10 @@ do {
     fail("configuration rejected: \(error.localizedDescription)")
 }
 
-// The input port's records: evdev's shape without its time, 8 bytes each
-// (docs/vzrun.md 1); a report is some of them and an EV_SYN.
+// An input record starts with an 8-byte evdev header. PORT_KEY adds 44 bytes
+// of ticket, logical key and counted text. EV_SYN ends the report (docs/vzrun.md 1).
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
-let EV_MSC: UInt16 = 4, MSC_SERIAL: UInt16 = 0 // sv/input_abi.h
+let PORT_KEY: UInt16 = 0x8001 // sv/input.c, struct port_key
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
 let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
@@ -916,13 +916,8 @@ func gardenDrawableFits(_ layer: UnsafeMutableRawPointer, _ drawable: UnsafeMuta
 final class EventView: NSView {
     let writer: Int32
     var report = [UInt8]()
-    var flags = NSEvent.ModifierFlags()
-    // What the guest has down: the codes of the keys whose press it was
-    // sent and whose release it was not yet, and for each modifier that
-    // is down the code of the key that was said for it, the left one or
-    // the right. Caps Lock is in neither: it is a state, not a held key.
     var keys = GuestKeys()
-    var modifierKey = [UInt: UInt16]()
+    var modifiers = GuestModifiers()
     var wheelRest = 0.0 // of a pixel, from a trackpad's fractions
     var hwheelRest = 0.0
 
@@ -1082,48 +1077,40 @@ final class EventView: NSView {
         if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
-    func key(_ event: NSEvent, paste: Bool = false, ticket: UInt32 = 0) {
-        guard let (code, value) = keys.update(event, paste: paste) else { return }
-        if event.type == .keyDown && !event.isARepeat {
-            modifiers(event.modifierFlags, key: event.keyCode)
+    func recordKey(_ key: GuestKey, ticket: UInt32 = 0) {
+        record(PORT_KEY, key.code, key.value)
+        for word in [ticket, key.logical, UInt32(key.text.count)] {
+            withUnsafeBytes(of: word.littleEndian) { report.append(contentsOf: $0) }
         }
-        if ticket != 0 { record(EV_MSC, MSC_SERIAL, Int32(bitPattern: ticket)) }
-        record(EV_KEY, code, value)
+        report.append(contentsOf: key.text)
+        report.append(contentsOf: repeatElement(UInt8(0), count: 32 - key.text.count))
+    }
+
+    func key(_ event: NSEvent, pasteIn window: NSWindow? = nil) {
+        guard let key = keys.update(event, paste: window != nil) else { return }
+        if key.value == 1 { sendModifiers(event.modifierFlags) }
+        var ticket: UInt32 = 0
+        if key.value == 1, let window, let clipboard { ticket = clipboard.arm(in: window) }
+        recordKey(key, ticket: ticket)
         syn()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if let clipboard, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
-            let ticket = event.isARepeat ? 0 : clipboard.arm(in: window)
-            key(event, paste: true, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
+        if clipboard != nil, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
+            key(event, pasteIn: window)
             return true
         }
         return super.performKeyEquivalent(with: event)
     }
     override func keyDown(with event: NSEvent) { key(event) }
     override func keyUp(with event: NSEvent) { key(event) }
-    // The Mac's keys of each modifier, the left one first, which is said
-    // when the event's own key is not one of them.
-    static let modifiers: [(NSEvent.ModifierFlags, [UInt16])] = [
-        (.shift, [56, 60]), (.control, [59, 62]), (.option, [58, 61]), (.command, [55, 54]),
-        (.capsLock, [57]),
-    ]
-    // A modifier's own key: down when its flag appears, up when it goes,
-    // and then the key that was said down, whichever of the two the
-    // event names. key is the Mac's key of the event, which is a
-    // modifier's own at a change of the modifiers and not at a press.
     override func flagsChanged(with event: NSEvent) {
-        modifiers(event.modifierFlags, key: event.keyCode)
+        sendModifiers(event.modifierFlags, changed: event.keyCode)
     }
-    func modifiers(_ now: NSEvent.ModifierFlags, key: UInt16) {
-        for (mask, keys) in EventView.modifiers where flags.contains(mask) != now.contains(mask) {
-            let down = now.contains(mask)
-            let mac = keys.contains(key) ? key : keys[0]
-            let code = down ? keyCodes[mac]! : modifierKey[mask.rawValue] ?? keyCodes[mac]!
-            modifierKey[mask.rawValue] = down && mask != .capsLock ? code : nil
+    func sendModifiers(_ flags: NSEvent.ModifierFlags, changed: UInt16? = nil) {
+        for (code, down) in modifiers.update(flags, changed: changed) {
             record(EV_KEY, code, down ? 1 : 0)
             syn()
         }
-        flags = now
     }
     // The window lost the keyboard, to another window or another
     // application: the releases of what is held now go there and not
@@ -1150,12 +1137,11 @@ final class EventView: NSView {
     @objc func released(_ notification: Notification) {
         hide(false) // the Mac's pointer is the person's again
         clipboard?.disarm()
-        for code in keys.releaseAll().union(modifierKey.values).sorted() { // Bound: the keys of a keyboard
+        for key in keys.releaseAll() { recordKey(key) }
+        for code in modifiers.releaseAll() {
             record(EV_KEY, code, 0)
-            syn()
         }
-        modifierKey.removeAll()
-        flags.formIntersection(.capsLock)
+        if !report.isEmpty { syn() }
     }
 }
 

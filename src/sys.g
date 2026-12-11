@@ -13,4 +13,7 @@ type InputRecord = rec
   x i32,
   y i32,
   gesture u32,
-  time u64
+  time u64,
+  logical u32,
+  textsize u32,
+  text arr 32 byte
