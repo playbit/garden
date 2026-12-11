@@ -651,12 +651,13 @@ final class AgentService {
         let id = u32(p[0..<4])
         let program = cstring(p[8..<136]), at = cstring(p[136..<208])
         agentSay("run \(id): \(program) at \(at)")
-        var status: UInt32 = 0, cell: UInt32 = 0, text = ""
+        var status: UInt32 = 0, cell: UInt32 = 0, incarnation: UInt64 = 0, text = ""
         do {
             switch u32(p[4..<8]) {
             case 0:
                 let r = try runAt(c, program: program, at: at, client: true)
                 cell = r.start.cell
+                incarnation = r.start.incarnation
                 text = r.start.line
                 agentSay("run \(id): cell \(cell)")
             default:
@@ -674,7 +675,7 @@ final class AgentService {
         var t = Array(text.utf8)
         if t.count > RAN_TEXT_MAX { t = Array(t[0..<RAN_TEXT_MAX]) }
         do {
-            _ = try request(c, AGENT_RAN, le32(id) + le32(status) + le32(cell) + le32(0) + t)
+            _ = try request(c, AGENT_RAN, le32(id) + le32(status) + le32(cell) + le32(0) + le64(incarnation) + t)
         } catch let e as Failure where !e.lost {
             agentSay("run \(id): the outcome did not reach Home: \(e.message)")
         }
@@ -683,7 +684,7 @@ final class AgentService {
 
 // A RAN's text at most: what one message to the home holds beside the
 // record's header and struct agent_ran (cell/agent.h, AGENT_RAN_TEXT_MAX).
-let RAN_TEXT_MAX = 4000 - 8 - 16
+let RAN_TEXT_MAX = 4000 - 8 - 24
 
 // A connection to the instance's gateway that vzrun took as the runner
 // (RUNNER), once the gateway answers; nil once vzrun is gone or a signal

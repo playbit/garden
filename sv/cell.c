@@ -32,6 +32,22 @@ static void say(const struct cell* c, const char* what) {
     print_str(SV_STDERR, what);
 }
 
+/* Save exactly what is flushed to stdout. Zero the unused bytes before
+ * they can be read by the Instance inspector, including after slot reuse. */
+static void log_chunk(struct cell* c, const uint8_t* bytes, uint32_t size) {
+    struct sys_log_chunk* chunk = &c->log[c->log_past++ % SYS_LOG_CHUNKS];
+    *chunk = (struct sys_log_chunk){ .time_ns = sv_wall_ns(), .size = size };
+    memcpy(chunk->text, bytes, size);
+}
+
+/* Supervisor diagnostics are trusted strings, bounded here by a chunk. */
+static void log_reason(struct cell* c, const char* reason) {
+    uint32_t n = 0;
+    while (n < sizeof c->log[0].text && reason[n] != 0)
+        n++;
+    log_chunk(c, (const uint8_t*)reason, n);
+}
+
 /* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
  * cell's buffer until a newline, or until the buffer is full, so that the
  * lines of cells on other threads do not interleave with a line a cell
@@ -40,6 +56,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         c->line[c->line_len++] = bytes[i];
         if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
+            log_chunk(c, c->line, c->line_len);
             int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
             c->line_len = 0;
             if (r < 0) {
@@ -53,6 +70,7 @@ static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
 /* What the cell printed of a line so far, before sv prints about it. */
 static void cell_out_flush(struct cell* c) {
     if (c->line_len != 0) {
+        log_chunk(c, c->line, c->line_len);
         (void)write_all(SV_STDOUT, c->line, c->line_len);
         c->line_len = 0;
     }
@@ -62,6 +80,7 @@ static void cell_out_flush(struct cell* c) {
  * Its own thread stops the task before releasing any of its grants. */
 void cell_dead(struct cell* c, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why);
     say(c, "terminated: ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
@@ -343,6 +362,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         sv_die("bug: a cell in a slot that was not made, or made with another index");
     }
+    c->log_past = 0;
     c->incarnation++; /* a Cell capability to the last cell here is inert now */
     if (c->incarnation == 0) {
         sv_die("bug: a slot's incarnation went round to 0, which names any cell (CELL_STOP)");
@@ -865,6 +885,7 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     struct sys_fault f;
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
     cell_out_flush(c);
+    log_reason(c, esr_class_name(f.esr));
     print_fault(c, &f);
     cell_finish(c, SYS_EXIT_FAULTED, 1);
     return 0;
@@ -2133,10 +2154,36 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     return cell_pause(k, s->c == SYS_PAUSE);
 }
 
+/* Snapshot the most recent console output while holding the same lock as WRITE. */
+static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, uint64_t size) {
+    if (index >= sv_cell_count || incarnation == 0)
+        return SYS_E_INVALID;
+    const struct cell* target = sv_cell(index);
+    if (target->incarnation != incarnation)
+        return SYS_E_INVALID;
+    uint64_t              past = target->log_past;
+    uint64_t              count = past < SYS_LOG_CHUNKS ? past : SYS_LOG_CHUNKS;
+    struct sys_log_header h = {
+        .past = past,
+        .status = target->state == CELL_DONE || target->state == CELL_FREE
+                    ? target->exit_code
+                    : SYS_LOG_LIVE
+    };
+    uint64_t bytes = sizeof h + count * sizeof target->log[0];
+    if (size < bytes)
+        return SYS_E_FULL;
+    memcpy(dst, &h, sizeof h);
+    for (uint64_t i = 0; i < count; i++) {
+        const struct sys_log_chunk* chunk = &target->log[(past - count + i) % SYS_LOG_CHUNKS];
+        memcpy(dst + sizeof h + i * sizeof *chunk, chunk, sizeof *chunk);
+    }
+    return (int64_t)bytes;
+}
+
 /* INSTANCE_INSPECT (docs/m6.md 6): the records of what d names, into the cell's
  * buffer at b, by the Instance's holder of READ. */
 static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 && s->d != SYS_INSPECT_CAPS) {
+    if (s->f != 0 && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG) {
         return SYS_E_INVALID;
     }
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
@@ -2151,6 +2198,7 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     }
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
+        case SYS_INSPECT_LOG:     return inspect_log(s->e, s->f, dst, s->c);
         case SYS_INSPECT_CELLS:   return inspect_cells(s->e, dst, s->c);
         case SYS_INSPECT_CAPS:    return inspect_caps(s->e, s->f, dst, s->c);
         case SYS_INSPECT_SPACES:  return inspect_spaces(s->e, dst, s->c);
@@ -2987,6 +3035,7 @@ static const char ram_past_share[] = "past its slot's share of ";
  * its saved context. A second uncommitted RAM fault ends the task here. */
 static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
+    log_reason(c, why == ram_past_share ? "Cell memory limit reached" : why);
     say(c, e->is_write ? "refused a store to " : "refused a load from ");
     print_hex(SV_STDERR, e->addr);
     print_str(SV_STDERR, ": ");

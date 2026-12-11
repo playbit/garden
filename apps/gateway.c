@@ -1372,6 +1372,21 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
                 tree_reply();
             }
             return;
+        case AGENT_LOG: {
+            struct agent_target t;
+            if (h->size != sizeof t) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            memcpy(&t, payload, sizeof t);
+            int64_t n =
+                t.reserved ? SYS_E_INVALID : inspect_call(SYS_INSPECT_LOG, t.cell, t.incarnation);
+            if (n >= 0)
+                send(AGENT_LOG_DATA, inspect_buf, (uint32_t)n);
+            done(h->type, n);
+            return;
+        }
         case AGENT_CAPS: {
             if (h->size != sizeof(uint32_t)) {
                 error(h, AGENT_E_SIZE);
@@ -1674,7 +1689,7 @@ static void home_put(uint32_t type, const void* payload, uint32_t size) {
         d.result = SYS_E_FULL;
         payload = &d;
     }
-    int            pieces = type == AGENT_SOURCE_OUT || type == AGENT_SOURCE_ERR;
+    int pieces = type == AGENT_LOG_DATA || type == AGENT_SOURCE_OUT || type == AGENT_SOURCE_ERR;
     const uint8_t* p = payload;
     if (size > HOME_RECORD_MAX && !pieces) {
         home_overflow = 1;
@@ -1833,6 +1848,7 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
         case AGENT_PAUSE:
         case AGENT_RESUME:
         case AGENT_CELLS:
+        case AGENT_LOG:
         case AGENT_CAPS:
         case AGENT_TREE:
         case AGENT_SPACES:

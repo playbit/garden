@@ -992,12 +992,13 @@ fn runout -> bool = runstate == RunAsked || runstate == RunBuilding
 -- What became of run id, as the gateway told (sys.home.real, ran): started
 -- as cell, and the cells asked again, which brings its row, and with it
 -- its page and the keys (fresh); failed, its lines kept; no service.
-fn ran id int, status u32, cell int, text str = {
+fn ran id int, status u32, cell int, inc u64, text str = {
   if id != runid || runstate != RunBuilding then return
   std.ui.again ()
   if status == u32 std.gateway.RunStarted then {
     runstate = RunIdle
     runcell = cell
+    runinc = inc
     cellsagain ()
   } else if status == u32 std.gateway.RunFailed then {
     runstate = RunFailed
@@ -1009,8 +1010,11 @@ fn ran id int, status u32, cell int, text str = {
 -- record after it came: -1 for none.
 global runcell int = -1
 
+global runinc u64
+
 -- Select newly arrived compositor clients, skipping the initial snapshot. A
 -- client started by Home's Run also gets the keys (real.arrived).
 global showcell int = -1
 
+global showinc u64
 global givekeys bool = false

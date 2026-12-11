@@ -852,7 +852,7 @@ final class AgentPort {
     }
     // A RAN of vzrun's own for the run of id, first in the round, under the lock.
     func ownRan(_ id: [UInt8], _ status: Int32, _ text: String) {
-        own.append(record(AGENT_RAN, id + le32(UInt32(bitPattern: status)) + le32(0) + le32(0) + Array(text.utf8)))
+        own.append(record(AGENT_RAN, id + le32(UInt32(bitPattern: status)) + le32(0) + le32(0) + le64(0) + Array(text.utf8)))
         lock.broadcast()
     }
 

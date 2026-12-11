@@ -554,7 +554,7 @@ global grabs bool = false
 global typed std.ui.Field
 global typedtext arr 64 byte = arr 64 byte
 global listkey int = 5
-global long buffer 131072 byte = buffer 131072 byte
+global long buffer 30000 byte = buffer 30000 byte
 global hovers u64 = 32
 global presses u64 = 33
 global rowcount int = 10000
@@ -1253,15 +1253,11 @@ fn more = {
       }
     }
     12 => {
-      ui.text long[0..131070] INK
-      ui.text long[0..131070] INK
+      filltext ()
       ui.memo 1 version { w = 60 } { ui.cut "a label longer than sixty units" INK ui.Start }
     }
     13 => {
-      if shown then {
-        ui.text long[0..131070] INK
-        ui.text long[0..131070] INK
-      }
+      if shown then { filltext () }
       ui.memo 1 version { w = 200 } {
         runs = runs + 1
         ui.text "hello world" INK
@@ -1498,6 +1494,15 @@ fn leaves = {
   print "uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's " (kept ()) " nodes and no other\n"
 }
 
+-- Fill the description's byte budget with instances of one cached line.
+-- These checks exercise text admission, including the last cut line.
+fn filltext = {
+  for _ in 0..std.ui.latin.TEXTMAX / 1024 + 1 {
+    std.ui.key 901
+    std.ui.text long[0..1024] INK
+  }
+}
+
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
 -- nothing; a list in it is asked for rows when the window grows; and a
@@ -1505,6 +1510,8 @@ fn leaves = {
 -- the block twice: for the grab, and once more for the room the field
 -- has, which the layout says the first time it has the keys
 -- (std.ui.edit.roomed).
+-- The admission limit counts UTF-8 bytes. Four bytes per glyph exercise
+-- the same cut offsets with fewer positioned glyphs in the test cell.
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -1530,7 +1537,7 @@ fn stands = {
   ui.handle (encode scene.Info { kind = scene.MsgInfo, w = 800, h = 400 })
   mode = 12
   version = 13
-  for _ in 0..131072 { push long 97 }
+  for _ in 0..7500 { for b in "𐐀" { push long b } }
   frame ()
   frame ()
   mode = 8

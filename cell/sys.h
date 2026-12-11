@@ -862,9 +862,10 @@
                                    /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                    /* e = for CELLS and SPACES the index to      */
                                    /* start from, for CAPS the cell's index, for */
-                                   /* DISPLAY a rectangle; f = for CAPS the slot */
-                                   /* to start from, else 0. As many whole       */
-                                   /* records as fit, in the order of their      */
+                                   /* DISPLAY a rectangle, for LOG a cell. For   */
+                                   /* CAPS, f is the first slot. For LOG, f is   */
+                                   /* the exact incarnation. Else zero. As many  */
+                                   /* whole records as fit, in the order of their*/
                                    /* indices (docs/m6.md 6). result = their     */
                                    /* count, for CELLS, CAPS and SPACES 0 when   */
                                    /* there is none from where the page starts,  */
@@ -893,7 +894,8 @@
                                    /* rectangle not within the display or with a  */
                                    /* side of 0, SYS_E_FULL for a buffer the rows */
                                    /* do not fit.                                 */
-#define SYS_OP_TIME 24             /* a = 0, or the IPA of a struct sys_zone that  */
+#define SYS_INSPECT_LOG 5          /* sys_log_header and stdout chunks below     */
+#define SYS_OP_TIME     24         /* a = 0, or the IPA of a struct sys_zone that  */
                                    /* sv fills with the time zone in force then.   */
                                    /* result = the wall clock in ns since          */
                                    /* 1970-01-01 UTC (docs/time.md): the kernel's  */
@@ -1919,6 +1921,25 @@ struct sys_inspect_cell { /* 256 bytes */
     uint64_t held;        /* bytes that share holds */
     uint64_t limit;       /* bytes it may hold */
 };
+
+    /* SYS_INSPECT_LOG: e = cell index, f = exact nonzero incarnation. A snapshot
+     * begins with the header followed by the most recent chunks, oldest first.
+     * Result = bytes or SYS_E_FULL when the entire snapshot does not fit. */
+    #define SYS_LOG_CHUNKS 32
+    #define SYS_LOG_LIVE   256 /* exit codes are 0..255 or SYS_EXIT_* */
+struct sys_log_header {
+    uint64_t past;   /* number of chunks written since this incarnation started */
+    int64_t  status; /* SYS_LOG_LIVE or exit code */
+};
+struct sys_log_chunk {
+    uint64_t time_ns; /* wall clock when flushed */
+    uint32_t size;
+    uint8_t  text[256];
+    uint32_t reserved;
+};
+_Static_assert(
+    sizeof(struct sys_log_header) == 16 && sizeof(struct sys_log_chunk) == 272,
+    "log snapshot wire layout");
 
 struct sys_inspect_cap { /* 48 bytes */
     uint32_t slot;

@@ -9,7 +9,7 @@
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22
 
 type Ask = rec
   kind RequestKind,
@@ -133,6 +133,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let other = asks[i].other
   if kind == AskCells then return gateway.cells g
   if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)
+  if kind == AskLog then return gateway.celllog g (u32 asks[i].cell) asks[i].inc
   if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
   if kind == AskList then return gateway.list g where name
   if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
@@ -200,7 +201,7 @@ fn take g ref std.gateway.Gateway, m str = {
     if sized p 256 then { if let c = decode gateway.Cell p then cell c }
   } else if kind == u32 gateway.MsgCap && asks[0].kind == AskCaps then {
     if sized p 48 then { if let c = decode gateway.Cap p then capability c }
-  } else if kind == u32 gateway.MsgSourceOut then {
+  } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
     if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
@@ -215,7 +216,7 @@ fn told t std.gateway.Told = match t {
   std.gateway.Source where => data.touched where
   std.gateway.Ran q text => {
     sharing.outcome (int q.id) q.status
-    data.ran (int q.id) q.status (int q.cell) text
+    data.ran (int q.id) q.status (int q.cell) q.incarnation text
   }
 }
 
@@ -245,6 +246,7 @@ fn finish result int = {
   let a = asks[0]
   let name = a.name
   let here = data.same a.where data.listedat
+  let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
   if a.kind == AskCells then cells result
   if a.kind == AskCaps then caps a.cell result
   if a.kind == AskStop then stopped a.cell result
@@ -284,7 +286,7 @@ fn finish result int = {
   text = buffer 65536 byte
   cut = false
   err = buffer 512 byte
-  std.ui.again ()
+  if redraw then std.ui.again ()
 }
 
 -- Whether the node whose page is shown is the one full names.
@@ -437,15 +439,16 @@ fn cells result int = {
 -- that a slot used again, by another program or the same, is new; none
 -- from the first record, at Home's start.
 fn arrived first bool = {
-  for i in 0..nfresh {
-    if fresh[i].id == data.runcell then {
-      data.showcell = data.runcell
-      data.givekeys = fresh[i].client
-      data.runcell = -1
-      return
+  if data.runcell >= 0 then {
+    data.showcell = data.runcell
+    data.showinc = data.runinc
+    data.givekeys = false
+    for i in 0..nfresh {
+      if fresh[i].id == data.runcell && fresh[i].incarnation == data.runinc then data.givekeys = fresh[i].client
     }
+    data.runcell = -1
+    return
   }
-  data.runcell = -1
   if first then return
   for i in 0..nfresh {
     if fresh[i].client && !fresh[i].home then {
@@ -455,6 +458,7 @@ fn arrived first bool = {
       }
       if !known then {
         data.showcell = fresh[i].id
+        data.showinc = fresh[i].incarnation
         data.givekeys = false
       }
     }

@@ -115,7 +115,7 @@ what they do.
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
-| 23 | `INSTANCE_INSPECT` | Instance, READ | pages of cells, capabilities, spaces or the display | [The inspector](m6.md#6-the-inspector) |
+| 23 | `INSTANCE_INSPECT` | Instance, READ | inspects cells, capabilities, spaces, the display and recent cell output | [The inspector](m6.md#6-the-inspector) |
 | 19 | `INSTANCE_HALT` | Instance, WRITE | ends the run, or restarts `sv` into the boot space | [The port](m6.md#2-the-port) |
 
 ### Programs
