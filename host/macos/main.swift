@@ -153,6 +153,7 @@ var displaySize: (width: Int, height: Int)? = nil
 var background = false // the window without activation: the keyboard stays where it was
 var fullscreen = false // the window fullscreen before the VM starts
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 1)
+var caretPipe: Pipe? // the input port’s fixed-size caret replies
 var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
@@ -375,10 +376,12 @@ do {
     if displaySize != nil {
         let pipe = Pipe()
         inputPipe = pipe
+        let feedback = Pipe()
+        caretPipe = feedback
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-input"
         port.attachment = VZFileHandleSerialPortAttachment(
-            fileHandleForReading: pipe.fileHandleForReading, fileHandleForWriting: nil)
+            fileHandleForReading: pipe.fileHandleForReading, fileHandleForWriting: feedback.fileHandleForWriting)
         consoleDevice.ports[0] = port
     }
     if let path = agentPath {
@@ -913,7 +916,13 @@ func gardenDrawableFits(_ layer: UnsafeMutableRawPointer, _ drawable: UnsafeMuta
     return fits ? 1 : 0
 }
 
-final class EventView: NSView {
+final class EventView: NSView, NSTextInputClient {
+    var composition = NativeComposition()
+    var interpreting: NSEvent?
+    var imeAnswered = false
+    var forwardCommand = false
+    var discarding = false
+    var rejectedMark = false
     let writer: Int32
     var report = [UInt8]()
     var keys = GuestKeys()
@@ -1037,6 +1046,7 @@ final class EventView: NSView {
         syn()
     }
     func button(_ code: UInt16, _ down: Bool) {
+        if down { discardComposition(notify: true) }
         record(EV_KEY, code, down ? 1 : 0)
         syn()
     }
@@ -1091,6 +1101,10 @@ final class EventView: NSView {
         if event.type == .keyDown && !event.isARepeat {
             sendModifiers(event.modifierFlags)
         }
+        if event.type == .keyDown && composition.accepts {
+            if hasMarkedText() || key.text.isEmpty { discardComposition(notify: true) }
+            if !key.text.isEmpty { composition.remember(String(decoding: key.text, as: UTF8.self)) }
+        }
         recordKey(key, ticket: ticket)
         syn()
     }
@@ -1102,7 +1116,152 @@ final class EventView: NSView {
         }
         return super.performKeyEquivalent(with: event)
     }
-    override func keyDown(with event: NSEvent) { key(event) }
+    override var inputContext: NSTextInputContext? {
+        composition.accepts ? super.inputContext : nil
+    }
+    func sendMark(_ record: [UInt8]?) {
+        guard let record else { return }
+        report.append(contentsOf: record)
+        syn()
+    }
+    func discardComposition(notify: Bool) {
+        let context = inputContext
+        if notify { sendMark(composition.cancel()) }
+        composition.reset()
+        rejectedMark = false
+        discarding = true
+        context?.discardMarkedText()
+        discarding = false
+    }
+    // Only the main thread touches AppKit. One fixed-size record is outstanding
+    // on this reader, including when the window thread is busy.
+    func readCaret(_ handle: FileHandle) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var bytes = [UInt8](repeating: 0, count: 24)
+            var have = 0
+            while true {
+                let n = bytes.withUnsafeMutableBytes { read(handle.fileDescriptor, $0.baseAddress! + have, 24 - have) }
+                if n == -1 && errno == EINTR { continue }
+                if n <= 0 { return }
+                have += n
+                if have != 24 { continue }
+                let words = bytes.withUnsafeBytes { buf in
+                    (0..<6).map { UInt32(littleEndian: buf.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self)) }
+                }
+                DispatchQueue.main.sync {
+                    let rect = NSRect(x: CGFloat(Float(bitPattern: words[2])), y: CGFloat(Float(bitPattern: words[3])),
+                                      width: CGFloat(Float(bitPattern: words[4])), height: CGFloat(Float(bitPattern: words[5])))
+                    let valid = [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].allSatisfy { $0.isFinite }
+                        && rect.size.width >= 0 && rect.size.height >= 0
+                    let field = valid && words[1] <= 3 ? words[1] : 0
+                    let changed = words[0] != self.composition.generation || field != self.composition.field
+                    if changed {
+                        let old = self.inputContext
+                        self.discardComposition(notify: false)
+                        if let old, NSTextInputContext.current === old {
+                            self.discarding = true
+                            old.deactivate()
+                            self.discarding = false
+                        }
+                    }
+                    self.composition.generation = words[0]
+                    self.composition.field = field
+                    self.composition.caret = valid ? rect : .zero
+                    // The native responder stays the same when the guest changes fields.
+                    if changed && self.canCompose { self.inputContext?.activate() }
+                    self.inputContext?.invalidateCharacterCoordinates()
+                }
+                have = 0
+            }
+        }
+    }
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        discardComposition(notify: true)
+        return true
+    }
+    var canCompose: Bool {
+        composition.accepts && !discarding && window?.isKeyWindow == true && window?.firstResponder === self
+    }
+    func hasMarkedText() -> Bool { !composition.mark.isEmpty }
+    func markedRange() -> NSRange { composition.markedRange }
+    func selectedRange() -> NSRange { composition.selectedRange }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        actualRange?.pointee = NativeComposition.missing
+        return nil
+    }
+    func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard composition.accepts, let window else {
+            actualRange?.pointee = NativeComposition.missing
+            return .zero
+        }
+        actualRange?.pointee = NSRange(location: NSMaxRange(selectedRange()), length: 0)
+        let c = composition.caret
+        let box = NSRect(x: bounds.minX + c.minX * bounds.width, y: bounds.maxY - c.maxY * bounds.height,
+                         width: c.width * bounds.width, height: c.height * bounds.height)
+        return window.convertToScreen(convert(box, to: nil))
+    }
+    func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard canCompose else { return }
+        imeAnswered = true
+        guard let text = (value as? NSAttributedString)?.string ?? value as? String else { return }
+        let range = selectedRange.location == NSNotFound ? NSRange(location: text.utf16.count, length: 0) : selectedRange
+        let packet = composition.replace(text, selected: range, range: replacementRange, decide: false)
+        rejectedMark = packet == nil && hasMarkedText()
+        sendMark(packet)
+    }
+    func insertText(_ value: Any, replacementRange: NSRange) {
+        guard canCompose else { return }
+        let alreadyAnswered = imeAnswered
+        imeAnswered = true
+        guard let text = (value as? NSAttributedString)?.string ?? value as? String else { return }
+        if let event = interpreting, !alreadyAnswered, !hasMarkedText(),
+           replacementRange.location == NSNotFound || replacementRange == selectedRange(),
+           text.utf8.count <= 32, let chars = event.characters, text.utf8.elementsEqual(chars.utf8) {
+            key(event)
+            return
+        }
+        let packet = composition.replace(text, selected: NSRange(location: text.utf16.count, length: 0),
+                                         range: replacementRange, decide: true)
+        rejectedMark = packet == nil && hasMarkedText()
+        sendMark(packet)
+    }
+    func unmarkText() {
+        guard !discarding, hasMarkedText() else { return }
+        // An unmark after an unrepresentable update cannot decide the old bytes.
+        if rejectedMark { discardComposition(notify: true) }
+        else { insertText(composition.mark, replacementRange: NativeComposition.missing) }
+    }
+    override func doCommand(by selector: Selector) {
+        if selector == #selector(cancelOperation(_:)) && hasMarkedText() {
+            imeAnswered = true
+            discardComposition(notify: true)
+        } else if interpreting != nil {
+            forwardCommand = true
+        } else {
+            super.doCommand(by: selector)
+        }
+    }
+    override func keyDown(with event: NSEvent) {
+        if !event.isARepeat { sendModifiers(event.modifierFlags) }
+        if hasMarkedText(), event.charactersIgnoringModifiers == "\u{1b}" {
+            discardComposition(notify: true)
+            return
+        }
+        guard event.modifierFlags.intersection([.command, .control]).isEmpty, let context = inputContext else {
+            key(event)
+            return
+        }
+        imeAnswered = false
+        forwardCommand = false
+        interpreting = event
+        let handled = context.handleEvent(event)
+        interpreting = nil
+        // Candidate navigation may consume a key without any text callback.
+        if !imeAnswered && (!handled || forwardCommand) { key(event) }
+    }
     override func keyUp(with event: NSEvent) { key(event) }
     override func flagsChanged(with event: NSEvent) {
         sendModifiers(event.modifierFlags, changed: event.keyCode)
@@ -1136,6 +1295,7 @@ final class EventView: NSView {
         hideIfInside()
     }
     @objc func released(_ notification: Notification) {
+        discardComposition(notify: true)
         hide(false) // the Mac's pointer is the person's again
         clipboard?.disarm()
         for key in keys.releaseAll() { recordKey(key) }
@@ -1457,6 +1617,7 @@ if let size = displaySize {
     events.autoresizingMask = [.width, .height]
     container.addSubview(events)
     eventView = events
+    events.readCaret(caretPipe!.fileHandleForReading)
     // AppKit puts moves of the pointer that wait together, as when the
     // main thread is busy, and a guest that draws the pointer shows it
     // only as often as it is told: that is off. With it off the reports

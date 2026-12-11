@@ -111,7 +111,7 @@ global tables arr 16385 Row = arr 16385 Row
 -- The bound field's rows. An overflow field uses fresh until unbind.
 global rows view Row
 
-global scratch arr 65536 byte = arr 65536 byte
+global scratch arr composition.DISPLAY_MAX byte = arr composition.DISPLAY_MAX byte
 global fresh arr 4096 Row = arr 4096 Row
 
 -- The background layout budget in bytes for one frame. A single larger
@@ -1246,7 +1246,11 @@ fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
 -- one text. It is a step of its own. False, and nothing changed, when
 -- s is not text the field holds, whatever of it the field has room
 -- for. The bytes are erased from where they were gathered.
-fn paste t view byte, s str, time u64 -> bool = {
+fn paste t view byte, s str, time u64 -> bool = pasteat t s time (least ed.anchor ed.head) (most ed.anchor ed.head)
+
+-- A decision can replace graphemes before the caret. Keep the source selection
+-- in the undo record even when it differs from the replacement range.
+fn pasteat t view byte, s str, time u64, lo int, hi int -> bool = {
   let f = ref ed
   if s.len > TEXT then return false
   var n = 0
@@ -1259,8 +1263,6 @@ fn paste t view byte, s str, time u64 -> bool = {
     erasebytes pasted[0..n]
     return false
   }
-  let lo = least f.anchor f.head
-  let hi = most f.anchor f.head
   var fits = least n (most 0 (f.limit - (f.len - (hi - lo))))
   while fits > 0 && fits < n && pasted[fits] & 0xC0 == 0x80 { fits = fits - 1 }
   if fits == 0 && (lo == hi || n > 0) then {
@@ -1400,11 +1402,12 @@ fn selectall t view byte = {
 -- What the selection covers of row r: positions a to b of the text,
 -- b no more than a for nothing, and whether it goes on past the row's
 -- mandatory separator, which is drawn as a STUB after the row's end.
-fn rowsel t view byte, r int -> int, int, bool = {
+fn rowsel t view byte, r int -> int, int, bool = rowrange t r (least ed.anchor ed.head) (most ed.anchor ed.head)
+
+-- Clip a selected or marked range to this row, including its separator.
+fn rowrange t view byte, r int, lo int, hi int -> int, int, bool = {
   let f = ref ed
   let row = rows[r]
-  let lo = least f.anchor f.head
-  let hi = most f.anchor f.head
   if lo == hi || hi <= int row.start || lo > int row.end then return 0, 0, false
   let past = hi > int row.end && int row.end < f.len && separator t[0..f.len] (int row.end) != 0
   most lo (int row.start), least hi (int row.end), past
@@ -1427,15 +1430,16 @@ fn bind f ref Field, t view byte, coord int = bindat f t coord 0
 
 -- Bind at the current scroll offset. Before replacing row breaks, keep
 -- the source byte at the top of the view for the new layout.
-fn bindat f ref Field, t view byte, coord int, off int = {
+fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len TEXT)
+
+-- The marked display may exceed a full source field by the size of one mark.
+fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = {
   if f.id == 0 then {
     nextid = nextid + 1
     f.id = nextid
   }
-  let limit = least t.len TEXT
   let n = most 0 (least f.len limit)
   ed = Editing { key = f.id, flags = f.flags, version = f.version, len = n, limit = limit, anchor = most 0 (least f.anchor n), head = most 0 (least f.caret n), upstream = f.upstream, goal = f.goal - 1, scrollx = f.scrollx, coord = coord }
-  let want = (wanted ed.key).room
   ed.room = want * 64
   if ed.flags & MULTI == 0 then {
     rows = tables[KEPT * ROWS..KEPT * ROWS + 1]

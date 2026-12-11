@@ -47,6 +47,19 @@ fn main = {
   let fractional = ref host.snapshots[1]
   assert (host.pickframe fractional 10.5 20.25 (-1)).node == 5 && (host.pickframe fractional 99.75 99.5 (-1)).node == 5
   assert (host.pickframe fractional 10.25 50 (-1)).slot < 0 && (host.pickframe fractional 99.75 99.75 (-1)).slot < 0
+  desktop.displayw = 200
+  desktop.displayh = 200
+  var caret = scene.Caret { node = box.id, generation = 7, field = scene.TextInput, x = 89, y = 2.75, w = 1, h = 16 }
+  host.reportcaret 0 caret
+  let target, boxcaret = desktop.showncaret fractional 0
+  assert target.slot == 0 && target.node == box.id && target.generation == 7
+  assert boxcaret.x == f32 99.5 / 200 && boxcaret.y == f32 23 / 200 && boxcaret.w == f32 0.5 / 200
+  let other, _ = desktop.showncaret fractional 1
+  assert other.slot == -1
+  caret.x = bits 0x7FC00000
+  host.reportcaret 0 caret
+  let invalid, _ = desktop.showncaret fractional 0
+  assert invalid.slot == -1
   assert store.delete 0 box.id
   assert store.put 0 group "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason

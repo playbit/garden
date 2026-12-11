@@ -882,6 +882,19 @@ it is shaped or said to the scene, it is not copied or cut, no step
 that undoes it is kept, and a second press takes all of it wherever
 it is.
 
+Marked text belongs to the focused field. The kit lays out the mark in
+place of the selection, or in place of the requested number of preceding
+graphemes when the selection is empty. The program continues to read its
+own bytes. A mark can contain up to 192 UTF-8 bytes. The kit underlines it
+and displays its selection across wrapped rows. A decision replaces the
+range in one undo step. Escape cancels the mark and leaves the field focused.
+Secret fields receive no marks.
+
+If the program calls `std.ui.set` or changes the text and its version while
+a mark is visible, the kit keeps the mark. It lays the same marked text over
+the program’s new selection or caret, applying the preceding-grapheme count
+again there. Undo after a decision restores the program’s replacement text.
+
 A field is described again when layout gives it a new width. If rewrapping
 also changes its height, a third pass fills the measured viewport before
 the first present. A pass uses each key once. The kit remembers the rooms

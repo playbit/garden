@@ -551,6 +551,8 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   use std.scene.host
   if m.kind == u32 BootInput then {
     if let i = m.input then c.input = Some i else host.fail "the Input"
+    sentcaret = None
+    updatecaret c
     return
   }
   if m.kind == u32 BootTree then {
@@ -568,6 +570,7 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   }
   host.attach c.peers m
   routes ()
+  updatecaret c
   if running && host.live () == host.CLIENTS then {
     for k in 0..host.CLIENTS {
       if host.clients[k].leaving && !host.clients[k].gone then {
@@ -621,6 +624,7 @@ fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   host.receive c.peers w
   if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = boot }
   routes ()
+  updatecaret c
 }
 
 fn routes = {
@@ -998,11 +1002,107 @@ fn modifier code u32, down bool = {
 -- Each physical side stays held through its own release.
 global heldmods u32
 
+-- The input method addresses one displayed field by a host generation.
+-- A client generation alone cannot distinguish two clients' first fields.
+type InputCaret = rec
+  generation u32,
+  field std.scene.InputKind,
+  x f32,
+  y f32,
+  w f32,
+  h f32
+
+type InputTarget = rec
+  slot int,
+  client int,
+  node u32,
+  generation u32,
+  lifetime u64
+
+global inputtarget InputTarget = InputTarget { slot = -1 }
+global inputcaret InputCaret
+global sentcaret opt InputCaret
+global caretrow int = -1
+global composing bool
+
+-- Return the caret clipped to the shown field in top-left display fractions.
+-- Try the row from the previous frame first. A scrolling or moving field
+-- often stays at the same place in the traversal.
+fn showncaret f ref std.scene.host.Snapshot, k int -> InputTarget, InputCaret = {
+  use std.scene.host std.paint
+  let none = InputTarget { slot = -1 }
+  if !host.onscreen f k then return none, InputCaret { }
+  let a = host.clients[k].caret
+  if a.field == std.scene.NoInput || host.chainin f then return none, InputCaret { }
+  if caretrow < 0 || caretrow >= f.frame.drawn || f.frame.rows[caretrow].slot != k || f.frame.rows[caretrow].tree.node.id != a.node then {
+    caretrow = -1
+    for i in 0..f.frame.drawn {
+      let r = ref f.frame.rows[i]
+      if r.slot == k && r.tree.node.id == a.node && r.tree.bar == 0 then {
+        caretrow = i
+        break
+      }
+    }
+  }
+  if caretrow < 0 then return none, InputCaret { }
+  let r = ref f.frame.rows[caretrow]
+  let t = ref r.tree
+  if t.bar != 0 || t.node.flags & std.scene.NODE_INPUT == 0 then return none, InputCaret { }
+  let width = f.frame.ux * f32 displayw
+  let height = f.frame.uy * f32 displayh
+  let x0 = paint.high 0 (paint.high t.visx (t.x + a.x))
+  let y0 = paint.high 0 (paint.high t.visy (t.y + a.y))
+  let x1 = paint.low width (paint.low (t.visx + t.visw) (t.x + a.x + a.w))
+  let y1 = paint.low height (paint.low (t.visy + t.vish) (t.y + a.y + a.h))
+  if x1 <= x0 || y1 <= y0 then return none, InputCaret { }
+  InputTarget { k, host.clients[k].gen, a.node, a.generation, r.lifetime }, InputCaret { field = a.field, x = x0 / width, y = y0 / height, w = (x1 - x0) / width, h = (y1 - y0) / height }
+}
+
+fn updatecaret c ref Caps = {
+  use std.scene.host std.scene
+  let next, box = showncaret host.snapshots[host.visible] focus.slot
+  let old = inputtarget
+  var generation = inputcaret.generation
+  if next.slot != old.slot || next.client != old.client || next.node != old.node || next.generation != old.generation || next.lifetime != old.lifetime || box.field != inputcaret.field then {
+    if composing && old.slot >= 0 && old.client == host.clients[old.slot].gen && !host.clients[old.slot].gone then {
+      tellinput c old.slot (encode scene.Composition { kind = scene.MsgComposition, node = old.node, generation = old.generation, action = scene.CancelMark })
+    }
+    composing = false
+    generation = generation + 1
+    if generation == 0 then generation = 1
+  }
+  inputtarget = next
+  inputcaret = box
+  inputcaret.generation = generation
+  if generation == 0 then return
+  if let sent = sentcaret then {
+    if sent.generation == generation && sent.field == box.field && sent.x == box.x && sent.y == box.y && sent.w == box.w && sent.h == box.h then return
+  }
+  if let device = c.input then {
+    if std.input.caret device generation (u32 box.field) box.x box.y box.w box.h then sentcaret = Some inputcaret
+    c.input = Some device
+  }
+}
+
+-- Native marks carry the generation the host saw. The client receives
+-- only its own field identifier and generation.
+fn sendcomposition c ref Caps, generation u32, m std.scene.Composition = {
+  if inputtarget.slot < 0 || generation != 0 && generation != inputcaret.generation then return
+  if inputcaret.field != std.scene.TextInput && inputcaret.field != std.scene.MultiInput then return
+  var event = m
+  event.kind = std.scene.MsgComposition
+  event.node = inputtarget.node
+  event.generation = inputtarget.generation
+  tellinput c inputtarget.slot (encode event)
+  composing = event.action == std.scene.Mark
+}
+
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r InputRecord = {
   input c r
+  if r.kind == Button then updatecaret c
   scrolltell c
 }
 
@@ -1011,6 +1111,11 @@ fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene
   lastinput = r.time
   inputrecords = inputrecords + 1
+  if r.kind == Composition then {
+    let action = if r.code == 0 then scene.Mark else if r.code == 1 then scene.Decide else scene.CancelMark
+    sendcomposition c r.gesture { kind = scene.MsgComposition, action = action, start = r.start, end = r.end, before = r.logical, textsize = r.textsize, text = compositiontext r }
+    return
+  }
   if !cursorshown || rawx != int r.x || rawy != int r.y then host.dirty = true
   cursorshown = true
   rawx = int r.x
@@ -1172,6 +1277,7 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   host.visible = std.scene.store.composited % 2
   let displayed = ref host.snapshots[host.visible]
   hiddenroutes previous displayed
+  updatecaret c
   mapinput ()
   if cursorshown then {
     let before = target
@@ -1318,7 +1424,7 @@ fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
 
 -- Local commands originate from Home's own UI coroutine.
 fn localcommand c ref Caps, m std.scene.Msg = {
-  use std.scene std.scene.host
+  use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
     use std.ui
@@ -1335,9 +1441,10 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     host.clients[0].presented = true
     host.clients[0].heard = false
     host.dirty = true
-  } else if cmd.kind == scene.MsgKeys then givekeys cmd.cell else if cmd.kind == scene.MsgInfo then {
+  } else if cmd.kind == scene.MsgCaret then host.reportcaret 0 cmd.caret else if cmd.kind == scene.MsgKeys then givekeys cmd.cell else if cmd.kind == scene.MsgInfo then {
     let i = host.info 0
     host.clients[0].told = i
     host.tell c.peers 0 (encode i) "the local window size"
   } else panic "desktop: invalid local scene command"
+  updatecaret c
 }

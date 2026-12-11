@@ -983,6 +983,33 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eclose(em);
         return;
     }
+    if (strcmp(bi->name, "std.input.caret") == 0) {
+        char     values[7][CX_MAX], caret[CX_MAX];
+        uint32_t i = 0;
+        for (uint32_t p = args; p; p = at(em, p)->next) {
+            xoperand(em, p, may_run_list(em, at(em, p)->next), v);
+            temp_init(em, ntype(em, p), v, values[i++]);
+        }
+        temp_c(em, "struct sys_input_caret", NULL, caret);
+        eline(
+            em,
+            "%s = (struct sys_input_caret){ %s, %s, %s, %s, %s, %s };",
+            caret,
+            values[1],
+            values[2],
+            values[3],
+            values[4],
+            values[5],
+            values[6]);
+        temp_new(em, ntype(em, n), out);
+        eline(
+            em,
+            "%s = hcall(SYS_OP_INPUT_CARET, %s, (uintptr_t)&%s, 0, 0, 0, 0) == 0;",
+            out,
+            values[0],
+            caret);
+        return;
+    }
     if (strcmp(bi->name, "std.display.map") == 0) {
         xdisplaymap(em, n, out);
         return;

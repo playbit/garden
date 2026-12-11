@@ -785,7 +785,7 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
-test-host: $(B)/paste-shortcut.ok
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
@@ -827,6 +827,12 @@ $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swi
 	@mkdir -p $(B)
 	@swiftc -warnings-as-errors $^ -o $(B)/paste-shortcut
 	@$(B)/paste-shortcut
+	@touch $@
+
+$(B)/composition.ok: host/macos/composition.swift tests/macos/marked-input.swift
+	@mkdir -p $(B)
+	@swiftc -warnings-as-errors $^ -o $(B)/test-composition
+	@$(B)/test-composition
 	@touch $@
 
 # linux/build.sh makes the two prebuilts. Cache the verified archive by

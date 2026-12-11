@@ -298,6 +298,14 @@ PAGES = [
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
     ("click", "Fields", "fields"), ("into", "Type here", None),
+    ("input", ("mark 2 2 0 c2b4",), "marked acute"),
+    ("input", ("mark 0 1 0 65",), "marked e"),
+    ("input", ("mark 2 2 0 c3a9",), "marked accent"),
+    ("input", ("decide 2 2 0 c3a9",), "decided accent"), ("chord", (META, 44), "decided undo"),
+    ("input", ("mark 1 1 0 65",), None), ("key", ESCAPE, "marked escape"),
+    ("input", ("decide 0 0 0 f09f91a9e2808df09f9a80",), "decided emoji"),
+    ("input", ("decide 0 0 1 65",), "replaced emoji"), ("chord", (META, 44), "restored emoji"),
+    ("chord", (META, 44), None),
     ("input", ("key 16 down 233 c3a9", "key 16 up 233"), "fields accent"),
     ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), "fields undo"),
     ("input", ("key 42 down", "key 54 down", "key 42 up", f"key {META} down", "key 21 down 122", "key 21 up 122",
@@ -305,7 +313,9 @@ PAGES = [
     ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), None),
     ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
-    ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
+    ("into", "At most 32 bytes", None),
+    ("input", ("mark 2 2 0 c3a9", "decide 2 2 0 c3a9", "key 30 down", "key 30 up",
+               "key 48 down", "key 48 up", "key 46 down", "key 46 up"), "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
     ("click", "Move back", None), ("point", "Move", "canvas back"),
@@ -330,7 +340,18 @@ FIELDS = {
     "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
     "large field": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
 }
-GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi|é)\"$", re.M)
+COMPOSED = {
+    "marked acute": (["´"], ["0", "0"]),
+    "marked e": (["e"], ["0", "0"]),
+    "marked accent": (["é"], ["0", "0"]),
+    "decided accent": (["é"], ["2", "0"]),
+    "decided undo": ([], ["0", "0"]),
+    "marked escape": ([], ["0", "0"]),
+    "decided emoji": ([], ["11", "0"]),
+    "replaced emoji": (["e"], ["1", "0"]),
+    "restored emoji": ([], ["11", "0"]),
+}
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi|é|e|´)\"$", re.M)
 HINT = '"Write a note. Enter sends it."'
 
 
@@ -339,8 +360,9 @@ def fields(name, said):
     tree = garden("tree", "-n", name).stdout
     texts, numbers = GIVEN.findall(tree), counts(name)
     row = '"The garden path turns at the gate and runs"' if said == "large field" else HINT
-    if [texts, numbers] != list(FIELDS[said]) or row not in tree:
-        sys.exit(f"ui-gallery: FAILED: at {said} expected {FIELDS[said]} and {row}, got {texts} and {numbers}:\n{tree[-2500:]}")
+    expected = FIELDS.get(said) or COMPOSED[said]
+    if [texts, numbers] != list(expected) or row not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} expected {expected} and {row}, got {texts} and {numbers}:\n{tree[-2500:]}")
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
@@ -807,7 +829,7 @@ def boot(out, program, pixels=False):
                 glass(name, said)
             if said in LIVED:
                 lives(name, said)
-            if said in FIELDS:
+            if said in FIELDS or said in COMPOSED:
                 fields(name, said)
             if said in DRAWN:
                 chartx = canvas(name, said, None if said == "canvas" else chartx) - DRAWN[said][1]
@@ -881,6 +903,12 @@ def main():
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] in (frame["backdrop faded"], frame["backdrop scrolled"]):
         sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade or the wheel under it drew nothing")
+    if frame["marked accent"] == frame["decided accent"] or frame["decided accent"] != frame["fields accent"]:
+        sys.exit("ui-gallery: the marked accent must lose its underline when decided and match the typed accent")
+    if frame["decided undo"] != frame["fields undo"] or frame["marked escape"] != frame["fields undo"]:
+        sys.exit("ui-gallery: undo or Escape did not restore the focused empty field")
+    if frame["decided emoji"] != frame["restored emoji"]:
+        sys.exit("ui-gallery: undo did not restore the complete emoji after replacement")
     if frame["fields redo"] != frame["fields accent"]:
         sys.exit("ui-gallery: FAILED: logical Cmd-Shift-Z after one Shift was released did not restore the accented text")
     if len({frame[said] for said in FIELDS if said != "fields redo"}) != len(FIELDS) - 1:

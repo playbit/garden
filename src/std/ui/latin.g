@@ -515,6 +515,10 @@ fn emit i int, parent u32, x0 i32, y i32 = {
       let _ = queue (claim (mix me (u64 (32 + d))) me) n 0 0
     }
   }
+  if els[i].markw > 0 then {
+    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 els[i].markx), y = f32 (y + i32 high - 1), w = f32 els[i].markw, h = 1, color = els[i].color }
+    let _ = queue (claim (mix me 4) me) n 0 0
+  }
   if els[i].caretx > 0 then {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 (els[i].caretx - 1)), y = f32 y, w = 1, h = f32 high, color = els[i].caretcolor }
     let _ = queue (claim (mix me 3) me) n 0 0
@@ -551,6 +555,17 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
   }
   els[i].shift = (edit.ed.scrollx + 32) / 64
   if !shown then return
+  if composition.owner != 0 && edit.ed.key == composition.preview.id then {
+    let first, last, after = edit.rowrange t r composition.lo (composition.lo + composition.marked)
+    if first < last || after then {
+      els[i].markx = xof t i a first
+      els[i].markw = max 1 (xof t i a last - els[i].markx + (if after then STUB else 0))
+    }
+  }
+  if edit.headrow () == r then {
+    composition.x = edit.ed.padx + xof t i a edit.ed.head - els[i].shift
+    composition.y = edit.ed.pady + r * LINE - edit.ed.scrolly
+  }
   let lo, hi, past = edit.rowsel t r
   if hi > lo || past then {
     let x0 = xof t i a lo
@@ -629,6 +644,9 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   }
   let me = current
   let owner = els[me].key
+  if composition.owner == f.id then {
+    if f.flags & FIELD_SECRET != 0 then composition.cancel () else if composition.sourceversion != f.version then composition.apply f t composition.lastmark
+  }
   els[me].drags = true
   edit.ed.padx = padw me
   edit.ed.pady = padh me
@@ -650,6 +668,24 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     focus = owner
     grabbing = false
   }
+  if pressin.owner == owner && composition.owner == f.id then {
+    composition.bind f coord oldoff
+    edit.press composition.bytes (int pressin.x * 64) (int pressin.y) pressin.clicks
+    f.anchor = composition.source edit.ed.anchor
+    f.caret = composition.source edit.ed.head
+    f.upstream = edit.ed.upstream
+    edit.drag0 = composition.source edit.drag0
+    edit.drag1 = composition.source edit.drag1
+    edit.dragof = f.id
+    edit.dragversion = f.version
+    edit.unbind (ref composition.preview)
+    composition.cancel ()
+    edit.bindat f t coord oldoff
+    edit.ed.padx = padw me
+    edit.ed.pady = padh me
+    if multi then edit.ed.scrolly = edit.viewport t oldoff viewheight
+    pressin.owner = 0
+  }
   if pressin.owner == owner then {
     edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks
     pressin.owner = 0
@@ -662,6 +698,10 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   var submitted = false
   if focus == owner then {
     fieldkeyed = true
+    if let m = composition.pending then {
+      composition.apply f t m
+      composition.pending = None
+    }
     var q = 0
     var read = true
     while q < keyn {
@@ -669,6 +709,14 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       let code = event.logical
       let mods = event.modifiers
       q = q + 1
+      if composition.owner == f.id then {
+        if code == KEY_ESC && mods == 0 then {
+          composition.cancel ()
+          continue
+        }
+        if event.textsize == 0 && code >= scene.KEY_NAMED && code != edit.KEY_TAB then continue
+        composition.cancel ()
+      }
       if code == KEY_ESC && mods == 0 then {
         used q
         letgo ()
@@ -705,6 +753,32 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     if edit.typingin f.id then edit.settle ()
   }
   let shown = focus == owner
+  if !shown && composition.owner == f.id then composition.cancel ()
+  let marked = shown && composition.owner == f.id
+  if marked then {
+    composition.bind f coord oldoff
+    if multi then edit.ed.scrolly = edit.viewport composition.bytes oldoff viewheight
+    edit.reveal composition.bytes
+    fieldrows composition.bytes me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind (ref composition.preview)
+  } else {
+    fieldrows t me owner f coord bb color hint hintcolor multi shown oldoff viewheight
+    edit.unbind f
+  }
+  fieldbefore = owner
+  leave ()
+  submitted
+}
+
+-- Describe the bound field. During composition t indexes the marked display.
+fn fieldrows t view byte, me int, owner u64, f ref Field, coord int, bb Box, color u64, hint str, hintcolor u64, multi bool, shown bool, oldoff int, viewheight int = {
+  if shown then {
+    composition.fieldowner = owner
+    composition.fieldid = f.id
+    composition.fieldkind = if f.flags & FIELD_SECRET != 0 then scene.SecretInput else if multi then scene.MultiInput else scene.TextInput
+    composition.x = edit.ed.padx
+    composition.y = edit.ed.pady + edit.headrow () * LINE - edit.ed.scrolly
+  }
   if !multi && (shown || edit.ed.scrollx > 0) then edit.reveal t
   if shown && bb.keyed != 0 then els[me].b.color = bb.keyed
   let measurebox = (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len
@@ -713,7 +787,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     wrapids[nwraps] = f.id
     nwraps = nwraps + 1
   }
-  if multi && boxstyle.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
+  if multi && bb.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
   if multi then {
     if edit.ed.moved then {
       edit.headready t
@@ -732,8 +806,4 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
       }
     }
   } else rowline t 0 color hint hintcolor coord shown
-  edit.unbind f
-  fieldbefore = owner
-  leave ()
-  submitted
 }

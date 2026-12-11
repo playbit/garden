@@ -952,7 +952,7 @@ func halt(_ c: Connection) throws {
 
 // One event in the words of an input= script (sv/input_script.c): "move X
 // Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
-// them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 72-byte sys_input
+// them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 240-byte sys_input
 // with time 0.
 func inputRecord(_ event: String) throws -> [UInt8] {
     let w = event.split(separator: " ").map(String.init)
@@ -961,7 +961,18 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         return v
     }
     var kind: UInt32 = 0, code: UInt32 = 0, value: Int32 = 0, x: Int32 = 0, y: Int32 = 0
-    var logical: UInt32 = 0, text = [UInt8]()
+    var logical: UInt32 = 0, start: UInt32 = 0, end: UInt32 = 0, text = [UInt8]()
+    func utf8(_ hex: String, limit: Int) throws -> [UInt8] {
+        let digits = Array(hex.utf8)
+        guard digits.count <= 2 * limit, digits.count.isMultiple(of: 2),
+              digits.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { throw Failure("input text must be at most \(limit) hexadecimal UTF-8 byte pairs") }
+        let bytes = stride(from: 0, to: digits.count, by: 2).map {
+            UInt8(String(decoding: digits[$0..<($0 + 2)], as: UTF8.self), radix: 16)!
+        }
+        guard String(bytes: bytes, encoding: .utf8) != nil else { throw Failure("invalid UTF-8 input text") }
+        return bytes
+    }
     switch w.first ?? "" {
     case "move":
         if w.count != 3 { throw Failure("\(event): move X Y") }
@@ -1004,20 +1015,30 @@ func inputRecord(_ event: String) throws -> [UInt8] {
             logical = v
         }
         if w.count == 5 {
-            let digits = Array(w[4].utf8)
-            guard value != 0, digits.count <= 64, digits.count.isMultiple(of: 2),
-                  digits.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
-            else { throw Failure("key text must be at most 32 hex byte pairs on down or repeat") }
-            for i in stride(from: 0, to: digits.count, by: 2) {
-                text.append(UInt8(String(decoding: digits[i..<(i + 2)], as: UTF8.self), radix: 16)!)
-            }
-            guard String(bytes: text, encoding: .utf8) != nil else { throw Failure("invalid UTF-8 key text") }
+            guard value != 0 else { throw Failure("a key release has no text") }
+            text = try utf8(w[4], limit: 32)
         }
-    default: throw Failure("\(event): not move, down, up, wheel or key")
+    case "mark", "decide":
+        guard (4...5).contains(w.count), let lo = UInt32(w[1]), let hi = UInt32(w[2]),
+              let before = UInt32(w[3]) else { throw Failure("\(event): mark|decide START END BEFORE [UTF8_HEX]") }
+        kind = 5
+        code = w[0] == "mark" ? 0 : 1
+        logical = before
+        text = w.count == 5 ? try utf8(w[4], limit: 192) : []
+        guard lo <= hi && hi <= UInt32(text.count),
+              [lo, hi].allSatisfy({ Int($0) == text.count || text[Int($0)] & 0xc0 != 0x80 })
+        else { throw Failure("composition selection must be on UTF-8 scalar boundaries") }
+        start = lo
+        end = hi
+    case "cancel":
+        guard w.count == 1 else { throw Failure("cancel takes no arguments") }
+        kind = 5
+        code = 2
+    default: throw Failure("\(event): not move, down, up, wheel, key, mark, decide or cancel")
     }
     return le32(kind) + le32(code) + le32(UInt32(bitPattern: value)) + le32(UInt32(bitPattern: x))
         + le32(UInt32(bitPattern: y)) + le32(0) + le64(0)
-        + le32(logical) + le32(UInt32(text.count)) + text + [UInt8](repeating: 0, count: 32 - text.count)
+        + le32(logical) + le32(UInt32(text.count)) + text + [UInt8](repeating: 0, count: 192 - text.count) + le32(start) + le32(end)
 }
 
 // The records to the gateway, answered with DONE and INPUT_WRITE's result:

@@ -420,6 +420,8 @@ type El = rec
   wrap bool,
   lineheight int,
   cut bool,
+  markx int,
+  markw int,
   caretx int,
   caretcolor u64,
   selx int,
@@ -2750,9 +2752,21 @@ fn frame w ref Window, body (fn) = {
   present w
 }
 
+global toldcaret opt scene.Caret = None
+
 fn present w ref Window = {
   try send w.out (encode scene.Up { kind = scene.MsgPresent })
   inflight = true
+  let caret = composition.caret ()
+  var was = false
+  if let old = toldcaret then {
+    was = true
+    if old.node == caret.node && old.generation == caret.generation && old.field == caret.field && old.x == caret.x && old.y == caret.y && old.w == caret.w && old.h == caret.h then return
+  }
+  if caret.node != 0 || was then {
+    try send w.out (encode scene.Up { kind = scene.MsgCaret, caret = caret })
+    toldcaret = Some caret
+  }
 }
 
 -- A new field gets its width, then the height of its wrapped rows.
@@ -2943,6 +2957,7 @@ fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 -- of the inputs that wait (readinputs).
 fn begin = {
   edit.morelayout = false
+  composition.begin ()
   latin.begin ()
   describing = describing + 1
   drawat = -1
@@ -2988,7 +3003,12 @@ fn begin = {
 fn readinputs = {
   if nended > 0 then return
   var take = 0
-  if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
+  composition.pending = None
+  if keyn == 0 && !keysread && inputn > 0 && inputs[0].kind == ComposeInput then {
+    composition.pending = inputs[0].composition
+    keysread = true
+    take = 1
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
     while take < inputn && inputs[take].kind == EndedInput && nended < endedkeys.len {
       endedkeys[nended] = inputs[take].owner
       nended = nended + 1
@@ -3110,7 +3130,7 @@ global keysread bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
-type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4 | ComposeInput#5
 
 -- What no description has read yet: a key, and its time by the key's
 -- clock; the left button down on a press, owner its key, x and y where
@@ -3122,6 +3142,7 @@ type Input = rec
   kind InputKind,
   owner u64,
   key Key,
+  composition opt scene.Composition,
   x i32,
   y i32,
   clicks int
@@ -3189,6 +3210,7 @@ fn handle m scene.Msg = {
         }
       }
       scene.MsgPointer => pointer (try decode scene.Pointer m)
+      scene.MsgComposition => enqueue { kind = ComposeInput, composition = Some (try decode scene.Composition m) } 1
       scene.MsgKey => {
         let k = try decode scene.Key m
         if k.textsize > u32 k.text.len then panic "ui: key text exceeds the record\n"

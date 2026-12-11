@@ -96,6 +96,7 @@ fn main = {
   std.scene.store.make 0
   coord = std.ui.latin.medium ()
   keys ()
+  compositions ()
   submitting ()
   clipboard ()
   nodes ()
@@ -1152,4 +1153,98 @@ fn mounted = {
   let one = edit.rows[0]
   assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
   print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
+}
+
+-- Exercise the same message and frame paths as a remote input method.
+fn compose action std.scene.MarkAction, text str, start u32, end u32, before u32 = {
+  let report = std.ui.composition.caret ()
+  var m = std.scene.Composition { kind = std.scene.MsgComposition, node = report.node, generation = report.generation, action = action, start = start, end = end, before = before, textsize = u32 text.len }
+  for i in 0..text.len { m.text[i] = text[i] }
+  std.ui.handle (encode m)
+  frame ()
+}
+
+fn compositions = {
+  use std.ui.composition std.ui std.scene
+  fresh ()
+  assert ui.set (ref a) atext "a👩‍🚀"
+  grabs = 1
+  frame ()
+  let report = composition.caret ()
+  assert report.node == (boxof 11).id && report.field == scene.TextInput
+  let clip = (clipof (boxof 11)).id
+  compose scene.Mark "e" 1 1 1
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "ae" INK
+  let under, bar = boxes clip (f32 (xof "ae" 2 - xof "ae" 1)) 1
+  assert under == 1 && int bar.x == 4 + xof "ae" 1
+  compose scene.Mark "ee" 0 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aee" INK && (selected clip).id != 0
+  compose scene.Mark "é" 2 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aé" INK
+  compose scene.Decide "é" 0 0 0
+  assert same atext a.len "aé"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "a👩‍🚀"
+  a.anchor = a.len
+  a.caret = a.len
+  compose scene.Mark "x" 1 1 1
+  key ui.KEY_ESC 0
+  frame ()
+  assert has 11 && same atext a.len "a👩‍🚀" && hears clip 0 "a👩‍🚀" INK
+  assert ui.set (ref a) atext "abcd"
+  a.caret = 1
+  a.anchor = 1
+  frame ()
+  compose scene.Mark "XX" 2 2 0
+  click (boxof 11).id (4 + xof "aXXbcd" 5) (8000 * MS)
+  settle ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3 && composition.owner == 0
+  compose scene.Decide "Q\r\nW" 0 0 2
+  assert same atext a.len "aQWd"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3
+  compose scene.Mark "o" 1 1 1
+  compose scene.Mark "ö" 2 2 0
+  let beforewrite = composition.caret ()
+  assert ui.set (ref a) atext "new👩‍🚀"
+  frame ()
+  let afterwrite = composition.caret ()
+  assert same atext a.len "new👩‍🚀" && hears clip 0 "newö" INK && afterwrite.generation == beforewrite.generation
+  compose scene.Decide "ö" 0 0 0
+  assert same atext a.len "newö"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "new👩‍🚀"
+  compose scene.Mark "z" 1 1 0
+  assert ui.set (ref a) atext "second"
+  a.anchor = 1
+  a.caret = 4
+  frame ()
+  assert hears clip 0 "sznd" INK && same atext a.len "second"
+  compose scene.CancelMark "" 0 0 0
+  assert hears clip 0 "second" INK && same atext a.len "second"
+  assert ui.set (ref n) ntext "one\nTAIL"
+  n.caret = 3
+  n.anchor = 3
+  grabs = 4
+  frame ()
+  compose scene.Mark "X\nY" 3 3 1
+  assert same ntext n.len "one\nTAIL" && same composition.bytes composition.preview.len "onX\nY\nTAIL"
+  let multi = composition.caret ()
+  assert multi.field == scene.MultiInput && multi.y == 20
+  var bars = 0
+  for i in 0..ui.count { if ui.els[i].markw > 0 then bars = bars + 1 }
+  assert bars == 2 && composition.source 6 == 4
+  compose scene.CancelMark "" 0 0 0
+  assert same ntext n.len "one\nTAIL" && composition.owner == 0
+  grabs = 3
+  frame ()
+  assert (composition.caret ()).field == scene.SecretInput
+  compose scene.Mark "never" 0 0 0
+  compose scene.Decide "never" 0 0 0
+  assert c.len == 0 && composition.owner == 0
+  fresh ()
+  print "uifields: marked updates left the source untouched, decided one grapheme in one undo step, underlined two rows, cancelled on Escape and stayed out of a secret\n"
 }

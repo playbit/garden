@@ -24,7 +24,7 @@
 #define WHEEL_NOTCH 40
 
 struct device {
-    uint8_t              partial[52]; /* longest garden-input record, including its header */
+    uint8_t              partial[216]; /* longest garden-input record, including its header */
     uint32_t             have;
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
@@ -45,8 +45,15 @@ struct port_key {
     uint32_t          ticket, logical, text_size;
     uint8_t           text[SYS_KEY_TEXT_MAX];
 };
-_Static_assert(sizeof(struct port_key) == sizeof(((struct device*)0)->partial), "port key size");
-#define PORT_KEY 0x8001u
+_Static_assert(sizeof(struct port_key) == 52, "port key size");
+struct port_mark {
+    struct port_event event; /* code = action, value bits = native generation */
+    uint32_t          start, end, before, size;
+    uint8_t           text[SYS_MARK_TEXT_MAX];
+};
+_Static_assert(sizeof(struct port_mark) == sizeof(((struct device*)0)->partial), "port mark size");
+#define PORT_MARK 0x8002u
+#define PORT_KEY  0x8001u
 
 static struct device devices[INPUT_DEVICES_MAX];
 static uint32_t      count;
@@ -62,6 +69,64 @@ static int32_t       pointer_y;
 static int           moved; /* an axis changed since the last report */
 static int           said_no_holder;
 static uint32_t      held_modifiers; /* updated under the input lock */
+
+/* The native session is unique across transfers of the Input. The holder
+ * receives its own generation back. Only the latest geometry is needed,
+ * but a partially written record must finish before its successor starts.
+ * All these fields belong to the sv lock. */
+static int64_t                caret_fd = -1;
+static struct sys_input_caret caret_latest, caret_sending;
+static uint32_t               holder_generation, caret_left;
+static int                    caret_dirty, caret_watched;
+
+static void caret_flush(void) {
+    if (caret_fd < 0)
+        return;
+    /* Finish a previous partial record, then its newest replacement. */
+    for (int i = 0; i < 2; i++) {
+        if (!caret_left) {
+            if (!caret_dirty)
+                break;
+            caret_sending = caret_latest;
+            caret_left = sizeof caret_sending;
+            caret_dirty = 0;
+        }
+        const uint8_t* p = (const uint8_t*)&caret_sending + sizeof caret_sending - caret_left;
+        int64_t        n = linux_write(caret_fd, p, caret_left);
+        if (n == -LINUX_EAGAIN || n == -LINUX_EINTR)
+            break;
+        if (n <= 0) {
+            /* A disconnected window no longer takes candidate positions. */
+            if (caret_watched)
+                sv_watch_set(caret_fd, LINUX_EPOLLIN);
+            caret_fd = -1;
+            caret_left = 0;
+            caret_watched = 0;
+            return;
+        }
+        if ((uint64_t)n > caret_left)
+            sv_die("input: caret write exceeded its record");
+        caret_left -= (uint32_t)n;
+    }
+    int pending = caret_left != 0 || caret_dirty;
+    if (pending != caret_watched) {
+        sv_watch_set(caret_fd, LINUX_EPOLLIN | (pending ? LINUX_EPOLLOUT : 0));
+        caret_watched = pending;
+    }
+}
+
+void input_caret(const struct sys_input_caret* report) {
+    uint32_t native = caret_latest.generation;
+    if (report->generation != holder_generation || report->field != caret_latest.field) {
+        if (++native == 0)
+            native = 1;
+    }
+    holder_generation = report->generation;
+    caret_latest = *report;
+    caret_latest.generation = native;
+    caret_dirty = 1;
+    caret_flush();
+}
 
 /* Which event types the device has, a bit per EV_*. */
 static uint32_t event_types(int64_t fd) {
@@ -148,7 +213,7 @@ static void look_port(void) {
     if (count >= INPUT_DEVICES_MAX) {
         return;
     }
-    int64_t fd = port_node_open(0, LINUX_O_RDONLY, path);
+    int64_t fd = port_node_open(0, LINUX_O_RDWR, path);
     if (fd < 0) {
         return;
     }
@@ -166,6 +231,10 @@ static void look_port(void) {
     pointer = 1;
     count++;
     sv_watch(fd);
+    sv_lock();
+    caret_fd = fd;
+    caret_flush();
+    sv_unlock();
 }
 
 /* Every node not looked at yet; the scan's timer is stopped once both
@@ -238,7 +307,8 @@ static void say_record(const struct sys_input* r) {
     }
     print_str(SV_STDERR, "sv: input: ");
     switch (r->kind) {
-        case SYS_INPUT_MOVE: print_str(SV_STDERR, "move"); break;
+        case SYS_INPUT_MOVE:        print_str(SV_STDERR, "move"); break;
+        case SYS_INPUT_COMPOSITION: print_str(SV_STDERR, "composition"); break;
         case SYS_INPUT_BUTTON:
             print_str(SV_STDERR, r->value ? "button down " : "button up ");
             break;
@@ -288,6 +358,7 @@ static uint64_t dropped_before; /* by holders that are gone */
 
 void input_holder_gone(const struct cell* c) {
     dropped_before += cell_input_dropped(c);
+    input_caret(&(struct sys_input_caret){ 0 });
 }
 
 void input_report(void) {
@@ -377,12 +448,37 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
     }
 }
 
+static void native_mark(const struct port_mark* m, uint64_t now) {
+    struct sys_input r = {
+        .kind = SYS_INPUT_COMPOSITION,
+        .code = m->event.code,
+        .start = m->start,
+        .end = m->end,
+        .before = m->before,
+        .text_size = m->size,
+        .x = pointer_x,
+        .y = pointer_y,
+        .time_ns = now
+    };
+    memcpy(r.mark, m->text, sizeof r.mark);
+    if (!input_mark_valid(&r) || m->event.value == 0)
+        return;
+    sv_lock();
+    if ((uint32_t)m->event.value == caret_latest.generation
+        && (caret_latest.field == 1 || caret_latest.field == 2))
+    {
+        r.mark_generation = holder_generation;
+        input_inject(&r);
+    }
+    sv_unlock();
+}
+
 /* A virtio-console read can split a record anywhere. Accumulate one
  * header and its optional key tail before delivering anything. */
 static void port_read(struct device* d, uint64_t now) {
     uint8_t bytes[EVENTS_MAX * sizeof(struct port_event)];
     int64_t n = linux_read(d->fd, bytes, sizeof bytes);
-    if (n == -LINUX_EAGAIN)
+    if (n == -LINUX_EAGAIN || n == -LINUX_EINTR)
         return;
     if (n < 0)
         sv_die("input: port read failed");
@@ -415,6 +511,12 @@ static void port_read(struct device* d, uint64_t now) {
                     r.paste_ticket = k.ticket;
                 input_record(&r);
             }
+        } else if (h.type == PORT_MARK) {
+            if (d->have != sizeof(struct port_mark))
+                continue;
+            struct port_mark mark;
+            memcpy(&mark, d->partial, sizeof mark);
+            native_mark(&mark, now);
         } else {
             struct input_event e = { .type = h.type, .code = h.code, .value = h.value };
             event(d, &e, now);
@@ -449,7 +551,7 @@ int input_pending(void) {
     return count != 0 || input_script_pending();
 }
 
-int input_readable(int64_t fd) {
+int input_readable(int64_t fd, uint32_t signals) {
     if (fd == scan_fd) {
         uint64_t expiries;
         if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries) {
@@ -460,6 +562,23 @@ int input_readable(int64_t fd) {
     }
     for (uint32_t i = 0; i < count; i++) {
         if (devices[i].fd == fd) {
+            if (devices[i].port) {
+                /* HUP/ERR: retire this watch; they fire even with a zero mask. */
+                if ((signals & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)) != 0) {
+                    sv_lock();
+                    caret_fd = -1;
+                    caret_left = 0;
+                    caret_watched = 0;
+                    sv_unlock();
+                    if (linux_close(fd) < 0)
+                        sv_die("input: could not close the departed native port");
+                    devices[i].fd = -1;
+                    return 1;
+                }
+                sv_lock();
+                caret_flush();
+                sv_unlock();
+            }
             input_read(&devices[i]);
             return 1;
         }

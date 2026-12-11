@@ -3124,7 +3124,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             } else if (events[i].data == (uint64_t)display_fd()) {
                 on_display();
             } else if (
-                !input_readable((int64_t)events[i].data)
+                !input_readable((int64_t)events[i].data, events[i].events)
                 && !port_readable((int64_t)events[i].data, events[i].events)
                 && !clipboard_ready(events[i].data, events[i].events)
                 && !udp_readable(events[i].data) && !time_readable((int64_t)events[i].data))

@@ -757,7 +757,9 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * client that stands on its end or has a credit out there, or by a
  * Channel with room. A GPU with no reply slot is dropped with a line. A
  * client that ends closes its stream. */
-#define SCENE_MSG_GPU 14
+#define SCENE_MSG_GPU         14
+#define SCENE_MSG_COMPOSITION 15 /* compositor to focused client: mark, decide, or cancel */
+#define SCENE_MSG_CARET       16 /* focused client to compositor: input kind and local caret box */
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
@@ -772,13 +774,23 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * the home does not show hears none until it is shown; GPU with the
  * Channel its answer goes on, SEND, in the reply slot. The rest is
  * zero. */
-#define SCENE_KEYS_HOME 0xFFFFFFFF
+#define SCENE_KEYS_HOME    0xFFFFFFFF
+#define SCENE_NO_INPUT     0u
+#define SCENE_TEXT_INPUT   1u
+#define SCENE_MULTI_INPUT  2u
+#define SCENE_SECRET_INPUT 3u
+struct scene_caret {
+    uint32_t node, generation, field;
+    float    x, y, w, h; /* local to node, in scene units */
+};
+
 struct scene_msg_client {
     uint32_t              kind;
     uint32_t              cell;     /* KEYS */
     struct scene_resource resource; /* RESOURCE; RELEASE, its hash */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
     struct sys_cap_slot   reply;    /* GPU: the Channel the answer goes on, SEND, tagged */
+    struct scene_caret    caret;    /* CARET: the currently focused field */
 };
 
 /* The INFO reply, the compositor's first message to a client; and, sent
@@ -848,6 +860,20 @@ struct scene_msg_key {     /* 72 bytes */
     uint8_t  text[SYS_KEY_TEXT_MAX];
 };
 
+/* The native input method sees only the caret box and its own composition.
+ * node and generation identify the field that accepted this composition.
+ * start and end select UTF-8 byte boundaries in text. before counts whole
+ * graphemes to replace before a collapsed caret. The message fits one value. */
+#define SCENE_MARK_TEXT_MAX 192u
+#define SCENE_MARK          0u
+#define SCENE_DECIDE        1u
+#define SCENE_CANCEL_MARK   2u
+struct scene_msg_composition {
+    uint32_t kind, node, generation, action;
+    uint32_t start, end, before, text_size;
+    uint8_t  text[SCENE_MARK_TEXT_MAX];
+};
+
 struct scene_msg_scrolled {      /* 16 bytes */
     uint32_t kind;               /* SCENE_MSG_SCROLLED */
     uint32_t node;               /* the scroll group */
@@ -905,13 +931,14 @@ struct scene_msg_refused {
 union scene_reply {
     uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, or, */
                    /* to a client that follows its tile's size, an unasked _INFO     */
-    struct scene_msg_info     info;
-    struct scene_msg_frame    frame;
-    struct scene_msg_refused  refused;
-    struct scene_msg_pointer  pointer;
-    struct scene_msg_key      key;
-    struct scene_msg_scrolled scrolled;
-    struct scene_msg_ended    ended;
+    struct scene_msg_info        info;
+    struct scene_msg_frame       frame;
+    struct scene_msg_refused     refused;
+    struct scene_msg_pointer     pointer;
+    struct scene_msg_key         key;
+    struct scene_msg_composition composition;
+    struct scene_msg_scrolled    scrolled;
+    struct scene_msg_ended       ended;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -952,12 +979,15 @@ _Static_assert(sizeof(struct scene_texture) == 20, "a canvas's texture is 20 byt
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(
-    sizeof(struct scene_msg_client) == 112 && offsetof(struct scene_msg_client, object) == 80
-        && offsetof(struct scene_msg_client, reply) == 96,
-    "a client's message is a kind, a resource and the two slots after them");
+    sizeof(struct scene_msg_client) == 144 && offsetof(struct scene_msg_client, object) == 80
+        && offsetof(struct scene_msg_client, reply) == 96
+        && offsetof(struct scene_msg_client, caret) == 112,
+    "client message keeps its object and reply slots before the caret");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 72, "a key message is 72 bytes");
+_Static_assert(sizeof(struct scene_msg_composition) == 224, "a composition fits one message");
+_Static_assert(sizeof(struct scene_caret) == 28, "a caret description is 28 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_msg_ended) == 8, "an ended message is 8 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
