@@ -1,7 +1,7 @@
 // host/macos/standalone.swift: Garden.app by itself (docs/vzrun.md 9). A
 // Garden.app that host/macos/package.sh made holds, beside its programs,
 // what vzrun is otherwise given by a repository: in Contents/Resources the
-// kernel (Image), the loader (initramfs.cpio, sv alone), the first disk
+// kernel (Image), the loader and source bootstrap (initramfs.cpio), the first disk
 // (disk.tar.xz, a tar of one sparse file, disk.img, a store with a root in
 // its boot space) and that disk's version (disk.version). Started with no
 // arguments, as a double click starts it, vzrun in such a bundle boots the
@@ -141,8 +141,8 @@ func standaloneStopped() {
 // that is open already.
 func standaloneFail(_ message: String) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
-    standaloneRelease() // no VM was started: the profile is nobody's while the alert waits
-    standaloneAlert("Garden cannot start", message)
+    standaloneRelease() // no VM was started
+    if CommandLine.arguments.count == 1 { standaloneAlert("Garden cannot start", message) }
     exit(1)
 }
 
@@ -180,7 +180,7 @@ func standaloneRelease() {
     standaloneProfile = nil
 }
 func standaloneExit(_ status: Int32) -> Never {
-    if let root = buildPort?.root { try? FileManager.default.removeItem(at: root) }
+    buildPort?.stop()
     standaloneGuard.lock()
     if let home = standaloneProfile { unlink(home + "/garden.pid") }
     standaloneGuard.unlock()
@@ -306,7 +306,11 @@ func replaceDisk(home: String, have: String?, want: String) {
 // a garden boot that waits for it too. A start that fails before that,
 // with no profile or no lock, has no console: its alert says why, and the
 // file is the last run's still.
-func standaloneArguments() -> (arguments: [String], vaultAccount: String?)? {
+func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unlock: Bool)? {
+    let args = CommandLine.arguments
+    let selecting = args.count == 3 && args[1] == "--boot-source"
+    let preparing = args.count == 3 && args[1] == "--prepare-source"
+    guard args.count == 1 || selecting || preparing else { return nil }
     guard let resources = Bundle.main.resourcePath, FileManager.default.fileExists(atPath: resources + "/disk.tar.xz") else {
         return nil
     }
@@ -319,6 +323,10 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?)? {
     // Resolve a profile symlink once. Its target can change during launch.
     let directory = requested.resolvingSymlinksInPath()
     let home = directory.path
+    let reservation: Int32
+    do { reservation = try reserveProfileBoot(home, selecting || preparing ? .child : .ordinary) }
+    catch { standaloneFail("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
+    defer { close(reservation) }
     lockProfile(home)
     let ids = try? directory.resourceValues(forKeys: [.fileIdentifierKey, .volumeUUIDStringKey,
                                                       .volumeSupportsPersistentIDsKey])
@@ -331,28 +339,61 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?)? {
     // The console: the guest's and vzrun's own lines, where garden console
     // and the person find them, since a double click gives a process no
     // terminal.
-    let console = open(home + "/garden.console", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-    let null = open("/dev/null", O_RDONLY)
-    if console < 0 || null < 0 || dup2(console, 1) < 0 || dup2(console, 2) < 0 || dup2(null, 0) < 0 {
-        standaloneFail("cannot open \(home)/garden.console: \(String(cString: strerror(errno)))")
+    if !selecting {
+        let console = open(home + "/garden.console", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        let null = open("/dev/null", O_RDONLY)
+        if console < 0 || null < 0 || dup2(console, 1) < 0 || dup2(console, 2) < 0 || dup2(null, 0) < 0 {
+            standaloneFail("cannot open \(home)/garden.console: \(String(cString: strerror(errno)))")
+        }
+        close(console)
+        close(null)
     }
-    close(console)
-    close(null)
     guard let want = diskVersion(resources + "/disk.version"), !want.isEmpty else {
         standaloneFail("\(resources)/disk.version is missing or empty: this Garden.app is not whole")
     }
     if FileManager.default.fileExists(atPath: home + "/disk.img") {
         let have = diskVersion(home + "/disk.version")
         if have != want {
+            if selecting || preparing { standaloneFail("profile disk version differs from the installed bootstrap") }
             replaceDisk(home: home, have: have, want: want)
             unpackDisk(resources: resources, home: home, version: want)
         }
     } else {
         unpackDisk(resources: resources, home: home, version: want)
     }
-    return ([
-        CommandLine.arguments[0], resources + "/Image", resources + "/initramfs.cpio", standaloneLine, "2048", "4",
-        "disk=" + home + "/disk.img", "network=1", "display=1", "gpu=1", "agent=" + home + "/garden.sock", "service=1",
-        "pid=" + home + "/garden.pid",
-    ], vaultAccount)
+    let vm = [args[0], resources + "/Image", resources + "/initramfs.cpio"]
+    let machine = ["2048", "4", "disk=" + home + "/disk.img", "pid=" + home + "/garden.pid"]
+    if selecting {
+        let hash = args[2]
+        guard hash.utf8.count == 64 && hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            standaloneFail("expected a full lowercase source hash")
+        }
+        return (vm + [standaloneLine + " system=" + hash] + machine, nil, false)
+    }
+    if preparing {
+        // Only these embedded binaries can receive this profile's device
+        // secret. The selected G root receives its G4 readiness grant.
+        var roles = " gateway=0 source=1"
+        var apps = ["gateway.bin", "source.bin"]
+        var devices = ["agent=" + home + "/garden.sock"]
+        switch args[2] {
+        case "local", "direct":
+            roles += " fs=2"
+            apps.append("fs.g.bin")
+            if args[2] == "direct" {
+                roles += " peer=1"
+                devices.append("peer=" + home + "/garden.peer.sock")
+            }
+        case "ap":
+            roles += " quic=2 gardenap=3 vault=4 fs=5"
+            apps += ["quicprovider.g.bin", "gardenap.g.bin", "vault.g.bin", "fs.g.bin"]
+            devices.append("network=1")
+        default: standaloneFail("unknown source preparation transport")
+        }
+        let line = standaloneLine + roles + " first=\(apps.count) -- "
+            + (apps + ["init.bin"]).map { "/garden/_build/apps/" + $0 }.joined(separator: " ")
+        return (vm + [line] + machine + devices, vaultAccount, args[2] == "ap")
+    }
+    return (vm + [standaloneLine] + machine + ["network=1", "display=1", "gpu=1",
+            "agent=" + home + "/garden.sock", "service=1"], vaultAccount, true)
 }

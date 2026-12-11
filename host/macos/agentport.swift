@@ -507,7 +507,7 @@ final class AgentPort {
         switch type {
         case AGENT_THREADS...AGENT_THREAD_SET: return (threadSeconds * s, 0)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
-        case AGENT_STAGE_SOURCE: return (1500 * s, otherSeconds * s) // root lookup and up to 16 cold builds
+        case AGENT_STAGE_SOURCE: return (1590 * s, otherSeconds * s) // 120 s lookup, 16 × 90 s builds, 30 s to commit
         case AGENT_START: return (200 * s, 0) // build and up to nine resource lookups
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)

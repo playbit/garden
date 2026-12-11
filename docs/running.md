@@ -302,6 +302,49 @@ automated test also faults a candidate before readiness. An explicit
 `try` on a clone ends after that fault. Activating it on the original
 disk boots current twice, then boots good and prints the first edition.
 
+### Boot a shared G system
+
+On a stopped instance, give the CLI the root's full source hash in hex or
+the base58 spelling copied by Home's Share action. The CLI streams the guest
+console until power-off or interruption. A root that exits before signaling
+readiness returns a boot error. Only a missing slot starts preparation. A complete local
+source closure builds offline. On a source miss, the preparation boot runs
+Source's Add protocol and waits for the verified closure before staging.
+Accepted inventory batches and payload pieces extend the 120-second idle
+deadline. The progress clock spans AP reconnections. Object and byte
+counts report completed, verified objects in the current conversation.
+The checked closure gets the usual installed source pin. Every boot uses
+the named instance's disk. The selected boot has no agent
+port, compiler or network device. The CLI reads init's exit status from
+the supervisor on a separate console. Init exits successfully after the
+G root signals readiness and exits successfully. Use `garden activate`
+to change current.
+
+A packaged Garden uses the signed-in profile's Garden AP connection. In a
+checkout, a named instance enrolled with the built-in AP uses its existing
+device secret file from `GARDEN_VAULT_SECRET`. For two development Gardens
+on the same Mac, configure a direct link to a publisher booted with
+`peer=1` on Source. With the system authored on that publisher:
+
+```sh
+g=_build/garden
+hash=$("$g" src -n author hash main system.main | cut -d' ' -f1)
+"$g" src -n author publish "$hash"
+export GARDEN_SOURCE_PEER="$PWD/_build/author.peer.sock"
+"$g" boot -n friend "$hash"
+"$g" halt -n author
+"$g" boot -n friend network=0 buildport=0 "$hash"
+```
+
+For the self-contained two-disk recipe, run `gmake` then
+`python3 tests/boot-shared-source.py`. It creates both instances, publishes a
+new child revision, cuts and retries a transfer, and checks the recipient's
+build traffic, child output, readiness, authored history and all three slots.
+Allow about ten minutes. The fixture deliberately paces a healthy transfer
+and keeps a ready root alive past the runner's 120-second test deadline.
+To exercise the packaged CLI too, run `host/macos/package.sh` and pass
+`--package _build/release/Garden.app` to the same fixture.
+
 ### Programs with blob constants
 
 `lang blob` prints the Blob ID of a file's bytes on the host.

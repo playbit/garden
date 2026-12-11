@@ -126,7 +126,7 @@ var agent: AgentPort? = nil
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
     unlinkClone()
-    if standalone != nil { // by itself: to the person, who has no terminal
+    if standalone != nil && CommandLine.arguments.count == 1 { // by itself: to the person, who has no terminal
         if !runLock.withLock({ guestRuns }) { standaloneRelease() }
         standaloneAlert("Garden stopped", message)
     }
@@ -137,7 +137,7 @@ let usage =
     "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
-let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
+let standalone = standaloneArguments()
 let args = standalone?.arguments ?? CommandLine.arguments
 if args.count < 6 || args.count > 21 {
     fail(usage)
@@ -244,10 +244,36 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
     fail("cannot read \(url.path)")
 }
 
+// A foreground CLI boot owns this VM. Watch its parent before starting the
+// guest. If the CLI ended during setup, release the private SDK and profile.
+let bootParentWatch: DispatchSourceProcess? = {
+    guard let word = ProcessInfo.processInfo.environment["GARDEN_BOOT_PARENT"] else { return nil }
+    func end() -> Never { unlinkClone(); standaloneExit(1) }
+    guard let pid = pid_t(word), pid > 1, pid == getppid() else { end() }
+    // Setup owns the SDK directory and disk clone on the main thread.
+    // Finish that handoff before cleanup, even if the CLI exits mid-copy.
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+    watch.setEventHandler { end() }
+    watch.setRegistrationHandler { if getppid() != pid { end() } }
+    watch.activate()
+    return watch
+}()
+// A preparation timeout sends SIGTERM while the CLI is still alive. Retire
+// the same SDK and disk on the setup thread, including a signal mid-copy.
+let preparationStop: DispatchSourceSignal? = {
+    guard bootParentWatch != nil && agentPath != nil else { return nil }
+    signal(SIGTERM, { _ in })
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stop.setEventHandler { unlinkClone(); standaloneExit(1) }
+    stop.activate()
+    return stop
+}()
 // Put runner-owned words before the guest binary arguments. The build
 // marker is first, and the complete trusted line (including its NUL) must
 // fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
+let reportBoot = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
 let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
+    + (reportBoot ? " bootreport=1" : "")
 let ordinaryLine: String
 if let dashes = args[3].range(of: " -- ") {
     ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")
@@ -369,7 +395,7 @@ do {
         peer = bridge
         consoleDevice.ports[2] = bridge.port("garden-peer")
     }
-    if let standalone {
+    if let standalone, standalone.unlock {
         // The vault's answers have no reader here. They go to /dev/null
         // opened as a file, since the attachment refuses
         // FileHandle.nullDevice, which has no descriptor.
@@ -397,6 +423,13 @@ do {
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
         consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, sv's alone
+    }
+    if reportBoot {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-boot-report"
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: FileHandle.standardError,
+                                                          fileHandleForWriting: FileHandle.standardError)
+        consoleDevice.ports[11] = port
     }
     if let buildPort {
         let port = VZVirtioConsolePortConfiguration()
@@ -1277,7 +1310,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
         // By itself, a run that nobody asked to end is one the system
         // ended: sv refused something or init is gone. The person has no
         // terminal, and the next start begins the console anew.
-        if standalone != nil && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
+        if standalone != nil && CommandLine.arguments.count == 1 && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
         standaloneExit(0) // exit, and by itself the pid file with it
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
@@ -1301,6 +1334,10 @@ let vm = vmQueue.sync {
 // fullscreen (WindowDelegate), so that nothing of the run is shown in the
 // window or in the change from it.
 func startVM() {
+    if let owner = bootParentWatch, pid_t(owner.handle) != getppid() {
+        unlinkClone()
+        standaloneExit(1)
+    }
     runLock.withLock { guestRuns = true }
     vmQueue.async {
         vm.start(completionHandler: didStart)
@@ -1356,13 +1393,16 @@ func didStart(_ result: Result<Void, Error>) {
 // Ordinary runs are timed from the VM start request. Fullscreen runs share
 // one deadline for entering fullscreen and running, starting at window setup.
 func armRunTimeout() {
-    if !fullscreen && agentPath != nil { return }
+    // The CLI owns a foreground system until the guest powers off or the
+    // operator ends the CLI. A line of test binaries still has its deadline.
+    let timedRun = agentPath == nil && !reportBoot
+    if !fullscreen && !timedRun { return }
     let queue = fullscreen ? DispatchQueue.main : DispatchQueue.global()
     queue.asyncAfter(deadline: .now() + timeoutSeconds) {
         if fullscreen && !windowDelegate.started {
             fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
         }
-        if agentPath == nil && runLock.withLock({ guestRuns }) {
+        if timedRun && runLock.withLock({ guestRuns }) {
             fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
         }
     }
