@@ -180,8 +180,9 @@ or for USB.
   fails during AppKit startup. The ring serves GPU streams once the host
   has configured the rendering backend. The VM start callback unlinks the
   incognito disk and arms the boot watchdog independently of AppKit.
-  An ordinary run without an agent has 120 seconds from its VM start
-  request. The main thread updates the window and shows alerts.
+  An ordinary test run without an agent has 120 seconds from its VM start
+  request. A foreground CLI system boot runs until the guest powers off or
+  the CLI exits. The main thread updates the window and shows alerts.
 
   ```mermaid
   flowchart LR
@@ -606,7 +607,8 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, plus the management binaries for preparing a source boot |
+| `bootstrap/` | the supervisor and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
@@ -640,10 +642,16 @@ none, whatever the Finder shows for it.
   link of the same objects. It stages the release roles on the disk and
   rebuilds Home and the counter through the copied SDK. Both binaries
   must match their references byte for byte before signing.
-- **The loader.** With no binary on the line `sv` boots the root the
-  disk holds, executing the root's `sv` when that is not itself, so the
-  initramfs needs `sv` and nothing else: 244 KB where the repository's,
-  with every app and test, is 10.8 MB.
+- **The loader.** With no binary on the line, `sv` boots the selected disk
+  root and executes its supervisor when the digest differs. The loader
+  also carries the signed management programs for preparing a missing
+  source root on that disk. For a foreground system boot, the loader sends
+  supervisor diagnostics to virtio console port 11. A slot's supervisor
+  inherits that descriptor across exec. Cells write to the ordinary
+  console, so their output can be displayed alongside the supervisor's
+  report while the CLI reads init's exit status from port 11. Before
+  power-off, the supervisor sends a final record and waits up to ten
+  seconds for the CLI to acknowledge it on the same port.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
   (host/macos/standalone.swift). The disk and the run's files are the
@@ -700,7 +708,10 @@ none, whatever the Finder shows for it.
   would find one nobody answers. The console is opened next and is
   this start's from there: what is said before there is a disk, `tar`'s
   lines and that the start waits at its dialog among it, is what a
-  `garden boot` that waits for the start reads.
+  `garden boot` that waits for the start reads. For `garden boot HASH`, the
+  CLI resolves the profile directory once and reserves `garden.boot.lock`
+  across slot selection, preparation and retry. Each runner checks that its
+  parent holds that reservation before it takes the VM lock.
 - **The disk's version** is the hash of the root the app's disk holds,
   which `package.sh` writes beside the disk when it has staged that
   root. A root is named by its `sv`, its init and the binaries of its

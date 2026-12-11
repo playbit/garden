@@ -52,6 +52,9 @@ trap 'rm -rf "$part"' EXIT
 ditto $bundle "$part/Garden.app"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
+mkdir -p "$res/bootstrap/apps"
+cp _build/sv "$res/bootstrap/sv"
+cp _build/apps/init.bin "$res/bootstrap/apps/init.bin"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
 # Ship the notices for the fonts and Unicode data in the disk's source graph.
 mkdir -p "$res/licenses"
