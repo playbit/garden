@@ -1091,6 +1091,8 @@ fn costs = {
 
 -- The first description of a populated field, before it has a scene node.
 -- The last paragraph starts below the list's overscan.
+-- The first narrow-glyph paragraph predicts too few rows for the
+-- four wide-glyph paragraphs. The first present must reach the bottom.
 fn mounted = {
   use std.ui std.ui.edit
   var text = arr 65536 byte
@@ -1117,6 +1119,13 @@ fn mounted = {
   present { }
   present { let _ = ui.field 988 (ref growing) text { w = 240, h = 480, color = 988 } INK }
   assert hears (scrollof (clipof (boxof 988)).id).id 29 text[int bottom.start..int bottom.end] INK
+  for i in 0..4604 { text[i] = if i < 1800 then 105 else if (i - 1800) % 701 == 0 then 10 else 87 }
+  var mixed = ui.Field { flags = ui.FIELD_MULTI, len = 4604 }
+  ui.winh = 1440
+  present { let _ = ui.field 990 (ref mixed) text { w = 240, maxh = 1440, color = 990 } INK }
+  let mixedbox = scrollof (clipof (boxof 990)).id
+  let mixedrow = edit.rows[89]
+  assert mixedbox.h == 1440 && !mixedrow.pending && hears mixedbox.id 89 text[int mixedrow.start..int mixedrow.end] INK
   var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
   present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
   let hug = boxof 989

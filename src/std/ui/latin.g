@@ -555,6 +555,9 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- Before layout gives a large field its first width, these rows
 -- are unwrapped paragraphs. A field that hugs its width uses their
 -- glyphs for its intrinsic width. Other fields need only their boxes.
+-- A hugged field takes its rows' height, up to its own maximum.
+-- Measure toward that maximum: measuring a new paragraph can grow
+-- the field and put the next paragraph in view in this same frame.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
@@ -588,6 +591,9 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     if cache.shiftframe != edit.frameid then {
       cache.shiftframe = edit.frameid
       cache.shift = 0
+    }
+    if bb.h == HUG && edit.ed.room > 0 then {
+      viewheight = if bb.maxh > 0 then max 0 (bb.maxh - 2 * padh me) else edit.ROWS * LINE
     }
     edit.ed.scrolly = edit.viewport t (max 0 (oldoff + cache.shift)) viewheight
     if memoat >= 0 then memohot = true
