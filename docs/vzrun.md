@@ -624,7 +624,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
+| `initramfs.cpio` | the zstd-compressed loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
 | `bootstrap/` | the supervisor and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |

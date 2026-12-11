@@ -13,10 +13,10 @@
 #                            (_build/ because sv/ is the source directory)
 #   _build/apps/<name>.bin   flat cell binaries: the cells the system runs
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
-#   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
-#                            root file system (macOS only, see below)
-#   _build/loader.cpio       sv and the source preparation programs for a
-#                            Garden.app that runs by itself
+#   _build/initramfs.cpio    zstd-compressed root file system with sv as /init
+#                            plus the binaries (macOS only, see below)
+#   _build/loader.cpio       zstd-compressed loader with sv and the source
+#                            preparation programs for a standalone Garden.app
 #   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
 #                            runner, which is the application, as GardenVM,
@@ -680,12 +680,17 @@ $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Make
 $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile
 	$(call compile,$(SV_FLAGS))
 
+# Use fast zstd blocks to limit unpacking time (docs/measurements/initramfs-zstd.md).
+# Fail if either gen_init_cpio or zstd fails so make removes a partial image.
+pack-initramfs = /bin/bash -o pipefail -c \
+	'_build/linux/gen_init_cpio "$$1" | zstd -q --fast=8 -c' -- "$(@:.cpio=.list)" > "$@"
+
 # The offline sign-in test releases the normal DHCP client after Home opens.
 $(B)/offline-network.cpio: tests/network/hold-link.c $(SV_OBJS) $(B)/initramfs.cpio
 	@$(CC) $(SV_FLAGS) -nostdlib -static -fuse-ld=lld -Wl,--no-pie,--wrap=dhcp_request \
 	  $< $(SV_OBJS) -o $(B)/sv-offline-network
 	@sed 's|^file /init $(B)/sv |file /init $(B)/sv-offline-network |' $(B)/initramfs.list > $(B)/offline-network.list
-	@$(B)/linux/gen_init_cpio $(B)/offline-network.list > $@
+	@$(pack-initramfs)
 
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
@@ -885,7 +890,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv 
 	    echo "file /$${bin#$(B)/} $$bin 0644 0 0"; \
 	  done; \
 	} > $(B)/initramfs.list
-	@_build/linux/gen_init_cpio $(B)/initramfs.list > $@
+	@$(pack-initramfs)
 
 # The packaged loader can prepare a source root on the profile disk even
 # after all three slots have been replaced. Use the normal init path so
@@ -905,7 +910,7 @@ $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B
 	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
 	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
 	} > $(B)/loader.list
-	@_build/linux/gen_init_cpio $(B)/loader.list > $@
+	@$(pack-initramfs)
 
 SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xcode-select --install)" >&2; exit 1; }
 

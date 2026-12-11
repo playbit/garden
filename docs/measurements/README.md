@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Native boot image, kernel plus development initramfs | Zstd `--fast=8` reduced it from 124.8 to 88.8 MiB. On the M1 Max, launch to Hello rose from 227 to 266 ms and a compiler-enabled launch to source graph ready rose from 358 to 369 ms. | [Dec 11, initramfs size and boot time](initramfs-zstd.md) |
 | `tests/hello`, one synchronous NOP / batched NOP | M5 Max, 1.190 µs / 5 ns after the GPU relay wakeup changes, 1.615 µs / 9 ns before (one boot each). M1 Max, 1.473 µs / 9 ns at the median of three T10 boots. | [Dec 11, GPU relay wakeups](gpu-relay-wakeup.md#testshello) · [Dec 11, first-use font mapping](ui-text-cjk.md#testshello) |
 | GPU client, 16 MiB write / mapped readback | After the wakeup changes, 2,079 / 742 MiB/s through G and 2,851 / 614 through C with the same client, with wide ranges in both. The earlier bulk-copy series measured 3,300 / 5,475 through G and 3,375 / 4,703 through C. Medians of nine transfers each on Metal. | [Dec 11, final relay](gpu-relay-wakeup.md#gpu-transfers) · [Dec 11, payload copy and per-stage profile](gpu-relay-blit.md#end-to-end-benchmark) |
 | First load from a remote 2 MiB chunk, cold / verified on disk after reboot | 1,484–1,792 ms / 1.35–2.65 ms in seven runs. A 97-byte tail took 18.6–20.7 ms / 0.114–0.360 ms. | [Dec 10, first-touch paging](blob-first-touch-paging.md#first-load) |
