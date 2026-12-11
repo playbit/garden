@@ -234,7 +234,8 @@ def run(host, native):
         while len(retired.read_text().splitlines()) < 3 and time.monotonic() < end:
             time.sleep(.25)
         find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
-        assert retired.read_text().splitlines() == ["denied"] * 3
+        # The first admission can try a saved token and then the account key.
+        assert retired.read_text().splitlines() in (["denied"] * 3, ["denied"] * 4)
         retired.unlink()
         click(author, "Retry")
         find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
