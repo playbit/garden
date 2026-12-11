@@ -284,6 +284,7 @@ def counts(name):
 
 # The library's pages after Motion: what is done, and the name the frame it rests at is hashed under, None for none.
 PAGES = [
+    ("click", "Device pixels", "device pixels"), ("click", "Back to curves", None),
     ("click", "Sizes", "sizes"), ("click", "Line breaks", "line breaks"),
     ("click", "Presence", None), ("point", "Open", "drawer in"), ("click", "Open", "drawer out"), ("click", "Close", "drawer back"),
     ("click", "Remove the first", "chips"),
@@ -637,7 +638,42 @@ def exits(name):
     return int(found[2])
 
 
-def boot(out, program):
+def pixel_frames(name, text, out):
+    """The same scroll group at rest and half a unit from rest, at each scale."""
+    for label in ("Motion", "Device pixels"):
+        point(name, label, True)
+        text = rest(name, len(FRAME.findall(text)))
+    garden("input", "-n", name, "move 0 0")
+    text = rest(name, len(FRAME.findall(text)))
+    frames = []
+    for step, (scale, offset) in enumerate(((1, 0), (1.5, 0), (2, 0), (2, 0.5), (1.5, 0.5), (1, 0.5))):
+        if step == 3:
+            # The pointer and wheel speak display pixels. At 2x a single
+            # pixel is half a unit. Keep that scroll through both resizes.
+            tree = garden("tree", "-n", name).stdout
+            row = re.search(r'glyph-run at (-?[\d.]+),(-?[\d.]+) [^\n]*"Scroll this row"$', tree, re.M)
+            if row is None:
+                sys.exit("ui-gallery: the scroll fixture's row is missing")
+            x, y = (round((float(c) + 4) * scale) for c in row.groups())
+            garden("input", "-n", name, f"move {x} {y}", "wheel 0 -1", "move 0 0")
+        elif step != 0:
+            key = EQUAL if step < 3 else MINUS
+            garden("input", "-n", name, f"key {META} down", f"key {key} down", f"key {key} up", f"key {META} up")
+        if step != 0:
+            text = rest(name, len(FRAME.findall(text)))
+        shown_scale = float(SCALE.findall(text)[-1][0]) if step else 1
+        actual_scroll = scrolled(name)
+        if shown_scale != scale or actual_scroll != offset:
+            sys.exit(f"ui-gallery: expected scale {scale} and scroll {offset}, got {shown_scale} and {actual_scroll}")
+        number, _, _, digest = FRAME.findall(text)[-1]
+        label = f"pixels-{scale:g}x-{'rest' if offset == 0 else 'half'}"
+        frames.append((label, digest))
+        if out is not None:
+            shutil.copy(BUILD / "frames" / f"{number}.png", out / f"{label}.png")
+    return frames
+
+
+def boot(out, program, pixels=False):
     name = "uig" + uuid.uuid4().hex[:6]
     garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
@@ -645,6 +681,8 @@ def boot(out, program):
     try:
         garden("load", "-n", name, program, "client")
         text = settle(name, "gallery: on screen")
+        if pixels:
+            return pixel_frames(name, text, out)
         # The pointer is on Move for all three frames, so that they differ by the motion alone.
         steps = [("click" if label else "point", label or "Move", said) for said, label in ((None, "Motion"), ("motion", None), ("moved", "Move"), ("back", "Move"))]
         for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
@@ -792,11 +830,20 @@ def boot(out, program):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="copy the first boot's frame at each scale here")
+    parser.add_argument("--text-pixels", action="store_true", help="hash six frames of the Device pixels page at rest and half a unit of scroll")
     parser.add_argument("--whole-layout", help="use a gallery built with synchronous field layout for the second boot")
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
     program = "_build/programs/sys/ui_gallery.g.bin"
+    if args.text_pixels:
+        first = boot(args.out, program, pixels=True)
+        second = boot(None, program, pixels=True)
+        if first != second:
+            sys.exit(f"ui-gallery: pixel-alignment frames differ between boots: {first} vs {second}")
+        for label, digest in first:
+            print(f"ui-gallery: {label}: {digest}")
+        return
     first = boot(args.out, program)
     second = boot(None, args.whole_layout or program)
     same = True

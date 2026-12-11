@@ -312,6 +312,10 @@ fn tool icon std.ui.icons.Icon, held bool = {
 -- sleeps.
 fn motion = {
   use std.ui std.scene
+  if pixelgrid then {
+    devicepixels ()
+    return
+  }
   heading "Curves"
   let p = ui.press 200 { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 } {
     ui.text "Move" CARD
@@ -343,6 +347,41 @@ fn motion = {
   }
   heading "Size, corners and color"
   ui.rect { w = (if moved then 240 else 64), h = 64, color = (if moved then RED else BLUE), radius = (if moved then 32 else 6), curve = scene.Spring, duration = 500, bounce = 0.25 }
+  if button 207 "Device pixels" then {
+    pixelgrid = true
+    ui.again ()
+  }
+}
+
+global pixelgrid bool
+
+-- A long line crosses packet boundaries. The neighbouring rectangles
+-- start on odd units, so at fractional scale their shared edges move
+-- to the same device pixel as the group scrolls.
+fn devicepixels = {
+  use std.ui
+  if button 208 "Back to curves" then {
+    pixelgrid = false
+    ui.again ()
+  }
+  heading "Text and edges on device pixels"
+  ui.box { w = 480, h = 99, scroll = true, color = BUBBLE, padx = 5, pady = 3, gap = 5 } {
+    ui.text "Scroll this row" INK
+    for j in 0..6 {
+      ui.key j
+      ui.box { gap = 3 } {
+        let line = "One line across several packets, with the same glyph spacing."
+        if j % 2 == 0 then ui.text line INK else ui.canvas 209 450 16 0 {
+          let _ = ui.draw.text 0 0 line INK
+        }
+        ui.box { row = true } {
+          ui.rect { w = 31, h = 7, color = RED }
+          ui.rect { w = 47, h = 7, color = BLUE }
+          ui.rect { w = 19, h = 7, color = RED }
+        }
+      }
+    }
+  }
 }
 
 -- A black pill with said on it, keyed k: true when clicked.

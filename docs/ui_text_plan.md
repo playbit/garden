@@ -15,13 +15,13 @@ Ten steps take the text decisions of 2026-12-08 from decided to built.
 T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
 The [three tables](measurements/ui-text.md) gave T2 its baseline and
 identified the two costs addressed by T4. This plan was last checked
-against `1298a3e8` on 2026-12-11.
+against `5256ac51` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
 section 5 lists as left out what is planned here: a key's own text,
-composed text, selecting shown text and text on device pixels. The steps
+composed text and selecting shown text. The steps
 are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
 which its measurement entries and pull requests cite.
 
@@ -70,12 +70,9 @@ blob storage.
 | 15 | Whether Inter and the emoji face move to blob storage too | Inter stays in the image, since it is needed before the file system is ready. The emoji face moves to blob storage | T10 |
 | 16 | The 21 glyphs of Noto CJK that are over the outline bounds | Left out for now. The bounds stay, and those glyphs draw as the glyph the face lacks | T10 |
 
-Choice 1 was checked against the store's walk and draw at `f2028350`
-after it was decided, and it holds. The draw can find a row's first run
-by its id among the run's siblings. That run's x and first placement
-give the line's start, and the same placement gives the baseline. On
-`main` the store still finds a node by its id and keeps a parent's
-children as a list, which is what that takes.
+T5 built choice 1 into the scene. T8 can use each packet's
+`row_first` to identify the runs of a row.
+[Display coordinates](scene.md#32-one-draw-vocabulary-in-floats)
 
 ## The order
 
@@ -106,8 +103,8 @@ change to blob mapping, which T10's map of the face builds on, is on
 `main` since
 [playbit/garden#108](https://github.com/playbit/garden/pull/108) of
 2026-12-09. The scene's last parts, a canvas that shows a texture and
-the backdrop, are on `main` too, and took neither the node flag T8
-names nor a reserved word of a node, of which T5 takes one of two.
+the backdrop, are on `main` too. The node flag T8 names is free. T5
+used one reserved word of a node for the row's first run.
 
 ## The steps
 
@@ -120,53 +117,12 @@ unless marked as a guess.
 | [T2, built](measurements/ui-text-slices.md) | Large multiline fields lay out the visible paragraphs first | Whole-field layout on set, resize or change of weight | See [the kit](home.md#5-the-kit-stdui) | None |
 | [T3, built](../tools/ui-assets/README.md#unicode-text-properties) | Unicode 16.0.0 line breaking for shown text and fields | The two last-space wraps | See [the kit](home.md#5-the-kit-stdui) and [the conformance test](../tests/text_line_break.py) | None |
 | [T4, built](measurements/ui-text-cache.md) | Share shaped lines by their bytes and weight. Keep each line’s breaks at its last width | Element-key lookup and two wrap walks per description | See [the kit](home.md#5-the-kit-stdui) | None |
-| T5 | Text on device pixels | "A node may sit between pixels", for baselines, bounds and line starts | Tens of lines in the store's draw and `std.paint.glyphs.run` | `cell/scene.h`: wording, and one word of a glyph run that names its row's first run |
+| [T5, built](scene.md#32-one-draw-vocabulary-in-floats) | Snap box edges and row origins to display pixels | Fractional box edges and baselines | The compositor rounds each box edge and the row's first baseline origin | `scene_node.row_first` names a sibling glyph run or the first draw of a canvas line |
 | T6 | A key carries its text and its logical key | The US tables in programs: `std.ui.character` and `cell/keymap.c` | Six places, not sized | `cell/sys.h` `struct sys_input`, `cell/scene.h` `struct scene_msg_key` |
 | T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T5. Text on device pixels
-
-Baselines, a box's bounds and the x where a line starts are on device
-pixels, always. The glyphs within a line are not.
-
-- **Replaces.** The protocol's sentence that a node may sit between
-  pixels and is drawn by how much of each pixel it covers, for those
-  three. The kit puts them on whole units today, which is device pixels
-  only at a whole scale and at rest.
-- **Adds.** Rounding in the compositor's draw, where a node's place on
-  the display and the scale are both known. A box's edges go to the
-  nearest pixel, each edge by itself, so that neighbours still touch. A
-  run's baseline goes to the nearest pixel row. A line's start goes to
-  the nearest pixel column, and every glyph of the line moves by that
-  amount. `std.scene.store.snap` is the function, used for the
-  scrollbar's thumb today.
-- **A row's runs.** A glyph run names the first run of its row in one
-  word of `struct scene_node`'s `reserved`, and the kit's `packet` fills
-  it. The draw finds that run by its id among the run's siblings. It
-  takes the line's start from that run's x and first placement and the
-  baseline from the same placement, and moves every run of the row by
-  the one amount.
-- **A name it cannot use.** A run whose word names no glyph run of its
-  own parent is its own row's first. The word is a cell's and is checked
-  as any other.
-- **Follows.** Text in a scroll or a motion moves by whole pixels.
-- **Done when.** Screenshots before and after at 1×, 1.5× and 2×, at
-  rest and scrolled by half a unit. At 1.5× a line of 60 glyphs sent as
-  three runs gives the same pixels as the line drawn as one run. Frames
-  at 1× and 2× at rest hash as before, since the kit already puts
-  baselines and line starts on whole units: a hash that differs is a
-  finding. A measurement entry against `ui-baseline.md`, since the
-  compositor's turn changes.
-- **Protocol.** The sentence in `cell/scene.h` and the word of
-  `reserved`, flagged for human review.
-- **Unsure.** How rounding composes under a moving group at a scale that
-  is not whole. Rounded from the display's origin, two blocks can move a
-  pixel against each other during a motion. Rounded from the parent's
-  rounded origin they keep their distance, but boxes of two groups that
-  touch can part by a pixel. Screenshots at 1.5× settle it.
 
 ### T6. A key carries its text and its logical key
 
@@ -259,8 +215,8 @@ has no turn.
   bit after `SCENE_NODE_OPACITY`. For each glyph of a run in a flagged
   group, the byte it stands for in what the run says.
 - **Its reach.** A selection stays within one flagged group, so a
-  paragraph's rows select as one and two labels do not. The rows are
-  known from T5: each run names its row's first run.
+  paragraph's rows select as one and two labels do not. Each
+  run names its row's first run (`row_first`, T5).
 - **Adds, to the compositor.** The selection by press and drag, its
   boxes drawn behind the glyphs, and the copy chord answered with the
   selected text. About 300 lines of G.
@@ -277,7 +233,6 @@ has no turn.
   Text with no flag is not selected, nor is flagged text in a button. A
   key typed into a field ends the selection. Screenshots before and
   after.
-- **After T5,** for the word that names a row's first run.
 - **Left out.** System actions on the selection: reading aloud and a
   dictionary's lookup.
 - **Unsure.** How the compositor writes the clipboard. By

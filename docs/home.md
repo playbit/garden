@@ -508,6 +508,8 @@ which is where its lines stop.
 **Canvases.** `std.ui.canvas k w h version { ... }` is a rectangle of
 `w` by `h` units that its block draws in, with `std.ui.draw.box` and
 `std.ui.draw.text`, each at a place from the canvas's top left corner.
+All the packets of one `draw.text` call share the first glyph's shift
+to a device pixel, including when the canvas scrolls.
 What it draws is one node and a display list (docs/m4.md 4,
 "Canvases"): a chart of a hundred marks is no hundred elements, is not
 laid out or compared, and is none of the 4096. The block is run when
@@ -804,7 +806,10 @@ design's one size: an em of 13.75 units on a line 16 high, the baseline
 the names in Home's top bar and in its thread menu are titles, and a
 cell's id after the breadcrumb is text. The program
 shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
-glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
+glyph runs. Each packet names the first run of its row, including
+a packet for a different face or the dots of a truncated line. The
+compositor places the start and baseline on device pixels and keeps
+the spacing the program shaped. `std.ui.wide` says how wide a
 line will be, and `widetitle` a title, for a box sized by what it will
 say.
 The thread panel's conversation and composer have a weight of their

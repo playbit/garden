@@ -855,7 +855,7 @@ fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
 -- Row i of frame f as a hit.
 fn placedhit f ref Snapshot, i int -> Hit = {
   let r = ref f.frame.rows[i]
-  Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above }
+  Hit { r.slot, r.tree.node.id, r.tree.x, r.tree.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above }
 }
 
 -- Whether frame f shows a surface that is open still: one ended or

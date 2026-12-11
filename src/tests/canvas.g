@@ -455,7 +455,7 @@ fn weights g ref std.wgpu.Gpu = {
     for j in 0..26 {
       let letter = try text.truetype.glyph text.inter.FONT text.face (u32 (65 + j))
       store placed 0 (u32 letter)
-      glyphs.run g paint.Clip { 0, 0, 96, 64, 0 } (f32 (3 * j)) 0 14 weight white placed 0 view
+      glyphs.run g paint.Clip { 0, 0, 96, 64, 0 } (float (3 * j)) 0 14 weight white placed 0 view
     }
     assert !paint.batch.cleared && paint.batch.count == 26
     paint.part g view

@@ -395,9 +395,14 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 
 /* Positions and sizes are binary32 numbers of scene units, y down. Every
  * one must be finite and within SCENE_UNIT_MAX, and a size, a radius or
- * a width not below zero. A
- * unit is as many pixels as the display's scale says, so a node may sit
- * between pixels: the compositor draws how much of each pixel it covers.
+ * a width not below zero. For drawing, each edge of a box goes to the
+ * nearest device pixel on the display, after the parent's position and
+ * scroll. Text's first baseline origin goes to the nearest pixel, its
+ * other glyphs moved by exactly the same amount. For a glyph run the
+ * first placement of row_first gives that origin. It names a glyph run
+ * of the same parent in this scene, or the run uses its own placement.
+ * Ties go toward increasing display coordinates. The tree and hit
+ * testing keep the positions in units.
  *
  * Wire colors are straight, linear-light extended Display P3. Four binary16
  * words in RGBA memory order give 0xAAAABBBBGGGGRRRR on little endian.
@@ -442,7 +447,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* 0 for a box with an edge */
     uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
     uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
-    uint32_t reserved[2];  /* zero */
+    uint32_t row_first;    /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
+    uint32_t reserved;     /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -603,10 +609,13 @@ struct scene_state {    /* 40 bytes */
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
  * A run is placements alone: its said_size is zero, a draw being in no
- * record of the tree. The compositor keeps a copy: the record's bytes
- * are the client's again once it has read them. An empty list, size 0,
- * is no draws. A canvas's delete, or a put of it as another kind, takes
- * its list.
+ * record of the tree. Its row_first names its line's first glyph draw
+ * by its byte offset in this list plus one. A draw starts a new line
+ * unless it names the current line's first draw. Zero always starts a
+ * line. A box leaves the current line alone. The compositor keeps a
+ * copy: the record's bytes are the client's again once it has read
+ * them. An empty list, size 0, is no draws. A canvas's delete, or a
+ * put of it as another kind, takes its list.
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and

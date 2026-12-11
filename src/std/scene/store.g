@@ -526,7 +526,7 @@ fn plain r scene.Node -> bool = {
   let image = box && r.paint == ImagePaint
   let shaded = (box || r.kind == GlyphRun) && r.paint == EffectPaint
   let glass = box && r.paint == BackdropPaint
-  for i in 0..2 { if r.reserved[i] != 0 then return false }
+  if r.reserved != 0 || r.kind != GlyphRun && r.rowfirst != 0 then return false
   if !shaded && (r.effect != 0 || r.seed != 0) then return false
   if r.blur != 0 && (!box || image || shaded || glass || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
@@ -1815,7 +1815,60 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
 
 -- v units as the nearest whole pixel of a target of scale pixels to a
 -- unit, in units.
-fn snap v f32, scale f32 -> f32 = f32 (int (v * scale + 0.5)) / scale
+fn snap v f32, scale f32 -> f32 = pixel v scale / scale
+
+fn pixel v f32, scale f32 -> f32 = f32 (under (float v * float scale + 0.5))
+
+-- The four display edges of a box. Boxes that meet have the same edge
+-- however their parents moved: each rounds that edge from the display.
+-- Their size is the difference in pixels before division by scale,
+-- which keeps an opaque shared edge whole.
+fn snapbox x f32, y f32, w f32, h f32, scale f32 -> f32, f32, f32, f32 = {
+  let left = pixel x scale
+  let top = pixel y scale
+  let right = pixel (x + w) scale
+  let bottom = pixel (y + h) scale
+  left / scale, top / scale, (right - left) / scale, (bottom - top) / scale
+}
+
+-- The shift to the nearest device pixel, in pixels. Compute the
+-- fraction before narrowing: a distant first packet still sets the
+-- phase of a sibling on screen, even past binary32's last half pixel.
+fn pixelshift v float, scale f32 -> f32 = {
+  let px = v * float scale
+  f32 (float (under (px + 0.5)) - px)
+}
+
+fn glyphshift x float, y float, first str, scale f32 -> f32, f32 = pixelshift (x + float (load i32 first 4) / 64.0) scale, pixelshift (y + float (load i32 first 8) / 64.0) scale
+
+-- Freeze the first run's shift with the frame: a later put or motion
+-- can change that run by the time the frame is drawn again.
+fn rowshift e Walk, i int, scale f32 -> f32, f32 = {
+  let named = nodeof e.slot nodes[i].n.rowfirst
+  let first = if named >= 0 && nodes[named].n.kind == GlyphRun && nodes[named].n.parent == nodes[i].n.parent then named else i
+  let x = e.ox + float nodes[first].cur[0]
+  let y = e.oy + float nodes[first].cur[1]
+  glyphshift x y nodes[first].text[0..PLACEMENT] scale
+}
+
+-- A display list has no node ids. While reading it, keep the shift
+-- of the current row's first glyph command and its offset plus one.
+type ListRow = rec first u32, dx f32, dy f32
+
+fn listshift row ref ListRow, off int, first u32, x float, y float, placements str, scale f32 -> f32, f32 = {
+  if first == 0 || first != row.first then {
+    let dx, dy = glyphshift x y placements scale
+    row.first = u32 (off + 1)
+    row.dx = dx
+    row.dy = dy
+  }
+  row.dx, row.dy
+}
+
+-- Move the packet by the row's shift. Keep the sum in binary64 until
+-- its own 26.6 glyph offsets have been added, so a packet boundary
+-- introduces no extra rounding of the glyph positions.
+fn glyphplace x f32, y f32, shiftx f32, shifty f32, scale f32 -> float, float = float x + float shiftx / float scale, float y + float shifty / float scale
 
 -- The rows of the bars of the scroll group that walk entry e is for,
 -- into frame f after what is in the group: for each axis that has a
@@ -1867,7 +1920,7 @@ fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long 
     tr.visw = vis.x1 - vis.x0
     tr.vish = vis.y1 - vis.y0
   }
-  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = -1, input = input, dim = e.dim }
+  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, clip = e.k, resource = -1, input = input, dim = e.dim }
 }
 
 -- ---- The frame ----
@@ -1897,8 +1950,8 @@ type Placed = rec
   tree TreeNode,
   slot int,
   lifetime u64,
-  x f32,
-  y f32,
+  shiftx f32,
+  shifty f32,
   clip paint.Clip,
   resource int,
   scrollx int,
@@ -2129,7 +2182,7 @@ fn above f ref Frame, display paint.Clip = {
       tr.visw = vis.x1 - vis.x0
       tr.vish = vis.y1 - vis.y0
     }
-    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = display, resource = -1, input = true, dim = e.dim }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, clip = display, resource = -1, input = true, dim = e.dim }
     walks[0] = Walk { id = nodes[i].firstchild, ox = float x, oy = float y, k = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
     walk f region
   }
@@ -2185,7 +2238,14 @@ fn walk f ref Frame, region u32 = {
     let scroll = tr.node.flags & NODE_SCROLL != 0
     let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
     let sy = if scroll && tr.node.contenth > tr.node.h then f.rows.len + 1 else e.scrolly
-    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    var shiftx = f32 0
+    var shifty = f32 0
+    if tr.node.kind == GlyphRun then {
+      let gx, gy = rowshift e i f.scale
+      shiftx = gx
+      shifty = gy
+    }
+    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, shiftx = shiftx, shifty = shifty, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
     if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
     var next = e
     next.id = nodes[i].nextsibling
@@ -2301,23 +2361,35 @@ fn shownof r ref Placed -> int = {
 -- one with nothing in it for a row that draws nothing. A shadow reaches
 -- past its box, and a canvas draws inside its own. A box of a backdrop
 -- paint with a blur draws whatever its color is.
-fn drawnof r ref Placed, scale f32 -> paint.Clip = {
+fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
+  let scale = f.scale
   let n = ref r.tree.node
   if n.kind == Group || n.kind == Cell || n.kind == Surface || n.kind == Canvas && drawsof r == 0 then return paint.Clip { }
+  if n.kind == Text && r.resource >= 0 then {
+    let face = f.faces[r.resource]
+    let x = snap r.tree.x scale
+    let y = snap (r.tree.y + f32 face.baseline) scale - f32 face.baseline
+    return paint.clipto r.clip x y (f32 (int n.textsize * face.cellw)) (f32 face.cellh)
+  }
+  if n.kind == GlyphRun then {
+    let x, y = glyphplace r.tree.x r.tree.y r.shiftx r.shifty scale
+    return paint.clipto r.clip (f32 x) (f32 y) n.w n.h
+  }
   if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
   let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
   if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
-  paint.clipto r.clip (r.x - m) (r.y - m) (n.w + 2 * m) (n.h + 2 * m)
+  let x, y, w, h = snapbox r.tree.x r.tree.y n.w n.h scale
+  paint.clipto r.clip (x - m) (y - m) (w + 2 * m) (h + 2 * m)
 }
 
 -- Whether row r of a frame is a box that reads what the frame has
 -- under it (cell/scene.h, SCENE_PAINT_BACKDROP) and shows: a backdrop
 -- paint with a blur, not faded to nothing, some of it inside its clip.
-fn reads r ref Placed, scale f32 -> bool = {
+fn reads r ref Placed, f ref Frame -> bool = {
   let n = ref r.tree.node
   if n.kind != Box || n.paint != BackdropPaint || !(n.source[0] > 0) || r.fade >= 1 then return false
-  let d = drawnof r scale
+  let d = drawnof r f
   d.x0 < d.x1 && d.y0 < d.y1
 }
 
@@ -2335,7 +2407,7 @@ fn reading f ref Frame -> bool = {
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
       continue
     }
-    if reads (ref f.rows[j]) f.scale then return true
+    if reads (ref f.rows[j]) f then return true
     j = j + 1
   }
   false
@@ -2405,10 +2477,10 @@ fn closescope f ref Frame, s int = {
       j = held.end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
     } else {
-      d = drawnof (ref f.rows[j]) f.scale
+      d = drawnof (ref f.rows[j]) f
       gone = f.rows[j].fade
       many = f.rows[j].tree.node.kind == Canvas && drawsof (ref f.rows[j]) > 1
-      if f.backdrops != 0 && reads (ref f.rows[j]) f.scale then glass = true
+      if f.backdrops != 0 && reads (ref f.rows[j]) f then glass = true
       j = j + 1
     }
     if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 then continue
@@ -2799,6 +2871,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       py = sc.py
     }
     paint.beginat g screen (f32 px / f.scale) (f32 py / f.scale) f.rounds[0..f.roundn]
+    var listrow = ListRow { }
     var inner = pass + 1
     var next = 0
     while i < end {
@@ -2821,17 +2894,18 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var k = r.clip
       k.round = roundsin k.round outer
       var n = r.tree.node
-      var x = r.x
-      var y = r.y
+      var x = r.tree.x
+      var y = r.tree.y
       var listed = -1
+      let command = next
       var picture = 0
-      let glassy = pass < 0 && glass && read < BACKDROPS && reads r f.scale
+      let glassy = pass < 0 && glass && read < BACKDROPS && reads r f
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
         if !pictured && r.tree.vish != 0 && shownof r != 0 then {
           pictured = true
           picture = shownof r
-          k = paint.clipto k r.x r.y n.w n.h
+          k = paint.clipto k r.tree.x r.tree.y n.w n.h
         } else {
           if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
             next = 0
@@ -2839,14 +2913,22 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
             i = i + 1
             continue
           }
-          k = paint.clipto k r.x r.y n.w n.h
+          k = paint.clipto k r.tree.x r.tree.y n.w n.h
+          if next == 0 then listrow.first = 0
           listed = c.listat + next + NODE_BYTES
           n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
           next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
-          x = r.x + n.x
-          y = r.y + n.y
+          x = r.tree.x + n.x
+          y = r.tree.y + n.y
         }
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
+      if n.kind == Box then {
+        let bx, by, bw, bh = snapbox x y n.w n.h f.scale
+        x = bx
+        y = by
+        n.w = bw
+        n.h = bh
+      }
       let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
       wet = wgpu.TextureView { }
@@ -2861,7 +2943,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       let lit = n.paint == EffectPaint && clampalpha n.color >> 48 != 0 && r.fade < 1
       if lit then {
         paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (u64 f.ticks[r.slot]) (float f.period / 1000000000.0))
-        let seen = drawnof r f.scale
+        let seen = drawnof r f
         if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then {
           stillmoving = stillmoving + 1
           effects = effects + 1
@@ -2872,26 +2954,38 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       } else if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
-          if pass < 0 && glass && listed < 0 && reads r f.scale then unserved 32 "a backdrop's picture"
+          if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
           paint.box k b (clampalpha n.color) dim
         }
       } else if n.kind == Outline && r.tree.vish != 0 then {
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-      } else if n.kind == GlyphRun && r.tree.vish != 0 then {
-        let run = paint.clipto k x y n.w n.h
+      } else if n.kind == GlyphRun then {
         let size = int (n.textsize - n.saidsize)
-        if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run x y n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
-          let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
-          paint.glyphs.run g run x y n.em n.weight (clampalpha n.color) placements dim onto
+        var shiftx = r.shiftx
+        var shifty = r.shifty
+        if listed >= 0 then {
+          let lx, ly = listshift (ref listrow) command n.rowfirst (float r.tree.x + float n.x) (float r.tree.y + float n.y) lists[r.slot].bytes[listed..listed + PLACEMENT] f.scale
+          shiftx = lx
+          shifty = ly
         }
-      } else if n.kind == Text && r.tree.vish != 0 then {
+        let gx, gy = glyphplace x y shiftx shifty f.scale
+        let run = paint.clipto k (f32 gx) (f32 gy) n.w n.h
+        if run.x0 < run.x1 && run.y0 < run.y1 then {
+          if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run gx gy n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
+            let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
+            paint.glyphs.run g run gx gy n.em n.weight (clampalpha n.color) placements dim onto
+          }
+        }
+      } else if n.kind == Text && r.resource >= 0 then {
         let face = f.faces[r.resource]
+        x = snap x f.scale
+        let baseline = snap (y + f32 face.baseline) f.scale
         let bytes = r.tree.text[0..int n.textsize]
         var pen = 0
         var offset = 0
-        while offset < bytes.len && x + f32 pen < r.clip.x1 {
+        while offset < bytes.len && x + f32 pen < r.clip.x1 && baseline > k.y0 && baseline - f32 face.cellh < k.y1 {
           let glyph, after = text.place face bytes offset pen
-          paint.glyph k x (y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+          paint.glyph k x baseline face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
           pen = pen + face.cellw
           offset = after
         }

@@ -35,6 +35,7 @@ fn add bytes view byte, end int, n Node, placements str -> int = {
 -- draws its frame draws a list's draws too (std.scene.store.draw), so
 -- that a compositor holds one copy of what paints a box and a run.
 fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgpu.TextureView = {
+  var row = store.ListRow { }
   var off = 0
   while off + NODE_BYTES <= draws.len {
     if let n = decode Node draws[off..off + NODE_BYTES] then {
@@ -43,11 +44,18 @@ fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgp
       if off + size > draws.len || n.saidsize != 0 then return
       if n.kind == Box then {
         if !paint.room 1 then paint.part g onto
-        paint.box k paint.Box { x + n.x, y + n.y, n.w, n.h, n.radii, store.clampalpha n.bordercolor, n.border, n.blur } (store.clampalpha n.color) dim
+        let bx, by, bw, bh = store.snapbox (x + n.x) (y + n.y) n.w n.h paint.batch.screen.scale
+        paint.box k paint.Box { bx, by, bw, bh, n.radii, store.clampalpha n.bordercolor, n.border, n.blur } (store.clampalpha n.color) dim
       } else if n.kind == GlyphRun then {
         let count = int n.textsize / PLACEMENT
+        if count == 0 then return
         if !paint.room count then paint.part g onto
-        paint.glyphs.run g (paint.clipto k (x + n.x) (y + n.y) n.w n.h) (x + n.x) (y + n.y) n.em n.weight (store.clampalpha n.color) draws[run..run + count * PLACEMENT] dim onto
+        let placements = draws[run..run + count * PLACEMENT]
+        let lx = x + n.x
+        let ly = y + n.y
+        let shiftx, shifty = store.listshift (ref row) off n.rowfirst (float x + float n.x) (float y + float n.y) placements paint.batch.screen.scale
+        let gx, gy = store.glyphplace lx ly shiftx shifty paint.batch.screen.scale
+        paint.glyphs.run g (paint.clipto k (f32 gx) (f32 gy) n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) placements dim onto
       }
       off = off + size
     } else return
