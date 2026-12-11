@@ -77,6 +77,7 @@ fn main = {
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
   wrapgrapheme ()
   breakplaces ()
+  hardlines ()
 }
 
 -- Replicate the last narrow line under the scene host and probe its four
@@ -189,4 +190,26 @@ fn keptword sample str, inside int = {
   let width = latin.across (std.text.caretx (ref run) inside)
   let end, next = latin.wrap (ref run) (latin.breakmap sample) 0 width
   assert run.glyphs[end].cluster == 3 && run.glyphs[next].cluster == 4
+}
+
+-- Mandatory separators end a paragraph before its glyphs are shaped.
+-- A leading mark on the next line keeps its own byte and the last
+-- separator leaves one empty line, as a final LF does.
+fn hardlines = {
+  use std.ui
+  let sample = "W ́X\r\nW"
+  let end, after = std.text.linebreak.paragraph sample 0
+  assert end == 1 && after == 4
+  ui.describe { ui.box { w = 1 } { ui.para sample 0 } }
+  var n = 0
+  for i in 0..ui.count {
+    if ui.els[i].kind != ui.TextElement then continue
+    let run = ref ui.latin.lines[ui.els[i].off].run
+    if n == 1 then assert ui.latin.identical run.source "́X" else assert ui.latin.identical run.source "W"
+    n = n + 1
+  }
+  assert n == 3
+  let height = ui.els[1].h
+  ui.describe { ui.box { w = 1 } { ui.para "W\ńX\nW\n" 0 } }
+  assert ui.els[1].h == height
 }

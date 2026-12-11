@@ -837,7 +837,8 @@ the kit takes the last cluster and grapheme boundary that fits, or one whole
 cluster if none fits. A separating ASCII space can hang off the edge.
 Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
 A soft hyphen is left unbroken until the kit can draw the discretionary
-hyphen. The gallery’s Sizes page opens “Line breaks” at three widths.
+hyphen. Mandatory line separators end a paragraph before shaping. CR followed
+by LF is one separator, and a final separator leaves an empty line. The gallery’s Sizes page opens “Line breaks” at three widths.
 [Unicode tables and conformance test](../tools/ui-assets/README.md#unicode-text-properties)
 
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes

@@ -220,11 +220,11 @@ fn keep i int = {
 -- at limit: an empty one is a line's height of nothing.
 fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
-  for j in 0..s.len + 1 {
-    if j == s.len || s[j] == 10 then {
-      if j == start then rect { h = LINE } else { line s[start..j] ink limit coord }
-      start = j + 1
-    }
+  loop {
+    let end, next = std.text.linebreak.paragraph s start
+    if end == start then rect { h = LINE } else { line s[start..end] ink limit coord }
+    if end == s.len then break
+    start = next
   }
 }
 
@@ -583,6 +583,9 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- Before layout gives a large field its first width, these rows
 -- are unwrapped paragraphs. A field that hugs its width uses their
 -- glyphs for its intrinsic width. Other fields need only their boxes.
+-- A hugged field takes its rows' height, up to its own maximum.
+-- Measure toward that maximum: measuring a new paragraph can grow
+-- the field and put the next paragraph in view in this same frame.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
@@ -616,6 +619,10 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     if cache.shiftframe != edit.frameid then {
       cache.shiftframe = edit.frameid
       cache.shift = 0
+    }
+    if bb.h == HUG && edit.ed.room > 0 then {
+      let padding = 2 * padh me
+      viewheight = max 0 (bound (edit.ROWS * LINE + padding) bb.minh bb.maxh - padding)
     }
     edit.ed.scrolly = edit.viewport t (max 0 (oldoff + cache.shift)) viewheight
     if memoat >= 0 then memohot = true
