@@ -83,7 +83,7 @@ fn column k int, title str, width int, inset int = {
   use std.ui
   let measure = ui.max 1 (width - 2 * inset)
   ui.memo k (u64 measure) { w = width, h = ui.FILL, minh = 128, padx = inset, pady = 12, gap = 8, scroll = true, color = STRIPE, radius = 6 } {
-    ui.title title INK
+    if ui.widetitle title <= measure then ui.title title INK else ui.para title INK
     notebook measure
   }
 }
