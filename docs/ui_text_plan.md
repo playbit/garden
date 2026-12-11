@@ -15,7 +15,7 @@ Ten steps take the text decisions of 2026-12-08 from decided to built.
 T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
 The [three tables](measurements/ui-text.md) gave T2 its baseline and
 identified the two costs addressed by T4. This plan was last checked
-against `5256ac51` on 2026-12-11.
+against `90030f3d` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in

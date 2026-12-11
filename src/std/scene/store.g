@@ -1815,35 +1815,35 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
 
 -- v units as the nearest whole pixel of a target of scale pixels to a
 -- unit, in units.
-fn snap v f32, scale f32 -> f32 = pixel v scale / scale
+fn snap v f32, scale f32 -> f32 = f32 (pixel (float v) scale) / scale
 
-fn pixel v f32, scale f32 -> f32 = f32 (under (float v * float scale + 0.5))
+fn pixel v float, scale f32 -> int = under (v * float scale + 0.5)
 
 -- The four display edges of a box. Boxes that meet have the same edge
 -- however their parents moved: each rounds that edge from the display.
 -- Their size is the difference in pixels before division by scale,
 -- which keeps an opaque shared edge whole.
-fn snapbox x f32, y f32, w f32, h f32, scale f32 -> f32, f32, f32, f32 = {
+fn snapbox x float, y float, w f32, h f32, scale f32 -> f32, f32, f32, f32 = {
   let left = pixel x scale
   let top = pixel y scale
-  let right = pixel (x + w) scale
-  let bottom = pixel (y + h) scale
-  left / scale, top / scale, (right - left) / scale, (bottom - top) / scale
+  let right = pixel (x + float w) scale
+  let bottom = pixel (y + float h) scale
+  f32 left / scale, f32 top / scale, f32 (right - left) / scale, f32 (bottom - top) / scale
 }
 
--- The shift to the nearest device pixel, in pixels. Compute the
--- fraction before narrowing: a distant first packet still sets the
--- phase of a sibling on screen, even past binary32's last half pixel.
-fn pixelshift v float, scale f32 -> f32 = {
+-- The shift to the nearest device pixel, in pixels. A distant first
+-- packet still sets the phase of a sibling on screen, even past
+-- binary32's last half pixel.
+fn pixelshift v float, scale f32 -> float = {
   let px = v * float scale
-  f32 (float (under (px + 0.5)) - px)
+  float (under (px + 0.5)) - px
 }
 
-fn glyphshift x float, y float, first str, scale f32 -> f32, f32 = pixelshift (x + float (load i32 first 4) / 64.0) scale, pixelshift (y + float (load i32 first 8) / 64.0) scale
+fn glyphshift x float, y float, first str, scale f32 -> float, float = pixelshift (x + float (load i32 first 4) / 64.0) scale, pixelshift (y + float (load i32 first 8) / 64.0) scale
 
 -- Freeze the first run's shift with the frame: a later put or motion
 -- can change that run by the time the frame is drawn again.
-fn rowshift e Walk, i int, scale f32 -> f32, f32 = {
+fn rowshift e Walk, i int, scale f32 -> float, float = {
   let named = nodeof e.slot nodes[i].n.rowfirst
   let first = if named >= 0 && nodes[named].n.kind == GlyphRun && nodes[named].n.parent == nodes[i].n.parent then named else i
   let x = e.ox + float nodes[first].cur[0]
@@ -1853,9 +1853,9 @@ fn rowshift e Walk, i int, scale f32 -> f32, f32 = {
 
 -- A display list has no node ids. While reading it, keep the shift
 -- of the current row's first glyph command and its offset plus one.
-type ListRow = rec first u32, dx f32, dy f32
+type ListRow = rec first u32, dx float, dy float
 
-fn listshift row ref ListRow, off int, first u32, x float, y float, placements str, scale f32 -> f32, f32 = {
+fn listshift row ref ListRow, off int, first u32, x float, y float, placements str, scale f32 -> float, float = {
   if first == 0 || first != row.first then {
     let dx, dy = glyphshift x y placements scale
     row.first = u32 (off + 1)
@@ -1868,7 +1868,11 @@ fn listshift row ref ListRow, off int, first u32, x float, y float, placements s
 -- Move the packet by the row's shift. Keep the sum in binary64 until
 -- its own 26.6 glyph offsets have been added, so a packet boundary
 -- introduces no extra rounding of the glyph positions.
-fn glyphplace x f32, y f32, shiftx f32, shifty f32, scale f32 -> float, float = float x + float shiftx / float scale, float y + float shifty / float scale
+fn glyphplace x float, y float, shiftx float, shifty float, scale f32 -> float, float = x + shiftx / float scale, y + shifty / float scale
+
+-- A wide packet can cross the display with its origin far outside it.
+-- Intersect its final edges only after adding the width and height.
+fn clipwide k paint.Clip, x float, y float, w f32, h f32 -> paint.Clip = paint.Clip { paint.high k.x0 (f32 x), paint.high k.y0 (f32 y), paint.low k.x1 (f32 (x + float w)), paint.low k.y1 (f32 (y + float h)), k.round }
 
 -- The rows of the bars of the scroll group that walk entry e is for,
 -- into frame f after what is in the group: for each axis that has a
@@ -1905,8 +1909,10 @@ fn placebars f ref Frame, e Walk = {
 -- pill when it has a color, with a border when it has one.
 fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long f32, color u64, bordercolor u64, border f32, input bool = {
   let i = e.bar - 1
-  let x = f32 e.ox + (if axis == 0 then across else along)
-  let y = f32 e.oy + (if axis == 0 then along else across)
+  let px = e.ox + float (if axis == 0 then across else along)
+  let py = e.oy + float (if axis == 0 then along else across)
+  let x = f32 px
+  let y = f32 py
   let w = if axis == 0 then thick else long
   let h = if axis == 0 then long else thick
   let round = if color != 0 then thick / 2 else 0
@@ -1920,7 +1926,7 @@ fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long 
     tr.visw = vis.x1 - vis.x0
     tr.vish = vis.y1 - vis.y0
   }
-  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, clip = e.k, resource = -1, input = input, dim = e.dim }
+  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = e.k, resource = -1, input = input, dim = e.dim }
 }
 
 -- ---- The frame ----
@@ -1945,13 +1951,16 @@ type TreeNode = rec
   text arr 256 byte,
   incarnation u64
 
--- A row is one retained node. Glyph instances are expanded only into the painter's bounded batch.
+-- A retained node. x and y are its display origin in binary64 until
+-- both box edges or the glyph placements have been added. For a glyph
+-- packet they already include its row's common shift. The inspector's
+-- binary32 position and hit geometry are in tree.
 type Placed = rec
   tree TreeNode,
   slot int,
   lifetime u64,
-  shiftx f32,
-  shifty f32,
+  x float,
+  y float,
   clip paint.Clip,
   resource int,
   scrollx int,
@@ -2148,10 +2157,10 @@ global ndeferred int = 0
 -- Where a surface that asks for v, size long, is along an axis of the
 -- display from lo to hi: there, or as near as leaves it SURFACE_EDGE
 -- inside each end, the near end first when it is longer than that.
-fn kept v f32, size f32, lo f32, hi f32 -> f32 = {
+fn kept v float, size f32, lo f32, hi f32 -> float = {
   var p = v
-  if p + size > hi - SURFACE_EDGE then p = hi - SURFACE_EDGE - size
-  if p < lo + SURFACE_EDGE then p = lo + SURFACE_EDGE
+  if p + float size > float hi - float SURFACE_EDGE then p = float hi - float SURFACE_EDGE - float size
+  if p < float lo + float SURFACE_EDGE then p = float lo + float SURFACE_EDGE
   p
 }
 
@@ -2171,8 +2180,10 @@ fn above f ref Frame, display paint.Clip = {
     let i = node e.slot (u32 e.id)
     let w = nodes[i].cur[2]
     let h = nodes[i].cur[3]
-    let x = kept (f32 (e.ox + float nodes[i].cur[0])) w display.x0 display.x1
-    let y = kept (f32 (e.oy + float nodes[i].cur[1])) h display.y0 display.y1
+    let px = kept (e.ox + float nodes[i].cur[0]) w display.x0 display.x1
+    let py = kept (e.oy + float nodes[i].cur[1]) h display.y0 display.y1
+    let x = f32 px
+    let y = f32 py
     var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, node = nodes[i].n }
     if nodes[i].moving then tr.node = shown i
     let vis = paint.clipto display x y w h
@@ -2182,8 +2193,8 @@ fn above f ref Frame, display paint.Clip = {
       tr.visw = vis.x1 - vis.x0
       tr.vish = vis.y1 - vis.y0
     }
-    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, clip = display, resource = -1, input = true, dim = e.dim }
-    walks[0] = Walk { id = nodes[i].firstchild, ox = float x, oy = float y, k = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = display, resource = -1, input = true, dim = e.dim }
+    walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
     walk f region
   }
   ndeferred = 0
@@ -2238,14 +2249,15 @@ fn walk f ref Frame, region u32 = {
     let scroll = tr.node.flags & NODE_SCROLL != 0
     let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
     let sy = if scroll && tr.node.contenth > tr.node.h then f.rows.len + 1 else e.scrolly
-    var shiftx = f32 0
-    var shifty = f32 0
+    var gx = px
+    var gy = py
     if tr.node.kind == GlyphRun then {
-      let gx, gy = rowshift e i f.scale
-      shiftx = gx
-      shifty = gy
+      let dx, dy = rowshift e i f.scale
+      let ax, ay = glyphplace px py dx dy f.scale
+      gx = ax
+      gy = ay
     }
-    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, shiftx = shiftx, shifty = shifty, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
     if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
     var next = e
     next.id = nodes[i].nextsibling
@@ -2367,19 +2379,17 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   if n.kind == Group || n.kind == Cell || n.kind == Surface || n.kind == Canvas && drawsof r == 0 then return paint.Clip { }
   if n.kind == Text && r.resource >= 0 then {
     let face = f.faces[r.resource]
-    let x = snap r.tree.x scale
-    let y = snap (r.tree.y + f32 face.baseline) scale - f32 face.baseline
+    let x = f32 (pixel r.x scale) / scale
+    let y = f32 (pixel (r.y + float face.baseline) scale) / scale - f32 face.baseline
     return paint.clipto r.clip x y (f32 (int n.textsize * face.cellw)) (f32 face.cellh)
   }
-  if n.kind == GlyphRun then {
-    let x, y = glyphplace r.tree.x r.tree.y r.shiftx r.shifty scale
-    return paint.clipto r.clip (f32 x) (f32 y) n.w n.h
-  }
+  if n.kind == GlyphRun then return clipwide r.clip r.x r.y n.w n.h
   if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
   let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
   if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
-  let x, y, w, h = snapbox r.tree.x r.tree.y n.w n.h scale
+  let x, y, w, h = snapbox r.x r.y n.w n.h scale
+  if w <= 0 || h <= 0 then return paint.Clip { }
   paint.clipto r.clip (x - m) (y - m) (w + 2 * m) (h + 2 * m)
 }
 
@@ -2894,8 +2904,8 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var k = r.clip
       k.round = roundsin k.round outer
       var n = r.tree.node
-      var x = r.tree.x
-      var y = r.tree.y
+      var worldx = r.x
+      var worldy = r.y
       var listed = -1
       let command = next
       var picture = 0
@@ -2905,7 +2915,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         if !pictured && r.tree.vish != 0 && shownof r != 0 then {
           pictured = true
           picture = shownof r
-          k = paint.clipto k r.tree.x r.tree.y n.w n.h
+          k = clipwide k worldx worldy n.w n.h
         } else {
           if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
             next = 0
@@ -2913,17 +2923,19 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
             i = i + 1
             continue
           }
-          k = paint.clipto k r.tree.x r.tree.y n.w n.h
+          k = clipwide k worldx worldy n.w n.h
           if next == 0 then listrow.first = 0
           listed = c.listat + next + NODE_BYTES
           n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
           next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
-          x = r.tree.x + n.x
-          y = r.tree.y + n.y
+          worldx = worldx + float n.x
+          worldy = worldy + float n.y
         }
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
+      var x = f32 worldx
+      var y = f32 worldy
       if n.kind == Box then {
-        let bx, by, bw, bh = snapbox x y n.w n.h f.scale
+        let bx, by, bw, bh = snapbox worldx worldy n.w n.h f.scale
         x = bx
         y = by
         n.w = bw
@@ -2961,15 +2973,15 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
       } else if n.kind == GlyphRun then {
         let size = int (n.textsize - n.saidsize)
-        var shiftx = r.shiftx
-        var shifty = r.shifty
+        var gx = worldx
+        var gy = worldy
         if listed >= 0 then {
-          let lx, ly = listshift (ref listrow) command n.rowfirst (float r.tree.x + float n.x) (float r.tree.y + float n.y) lists[r.slot].bytes[listed..listed + PLACEMENT] f.scale
-          shiftx = lx
-          shifty = ly
+          let dx, dy = listshift (ref listrow) command n.rowfirst worldx worldy lists[r.slot].bytes[listed..listed + PLACEMENT] f.scale
+          let ax, ay = glyphplace worldx worldy dx dy f.scale
+          gx = ax
+          gy = ay
         }
-        let gx, gy = glyphplace x y shiftx shifty f.scale
-        let run = paint.clipto k (f32 gx) (f32 gy) n.w n.h
+        let run = clipwide k gx gy n.w n.h
         if run.x0 < run.x1 && run.y0 < run.y1 then {
           if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run gx gy n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
             let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
@@ -2978,8 +2990,8 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
       } else if n.kind == Text && r.resource >= 0 then {
         let face = f.faces[r.resource]
-        x = snap x f.scale
-        let baseline = snap (y + f32 face.baseline) f.scale
+        x = f32 (pixel worldx f.scale) / f.scale
+        let baseline = f32 (pixel (worldy + float face.baseline) f.scale) / f.scale
         let bytes = r.tree.text[0..int n.textsize]
         var pen = 0
         var offset = 0

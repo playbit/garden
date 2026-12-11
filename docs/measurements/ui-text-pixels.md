@@ -2,12 +2,12 @@
 
 The compositor rounds box edges after their parents move and uses the
 first glyph of a row to snap the entire row. This compares T5 with its
-T4 base (`9222dc77`) on the same M1 Max. The later T4 integration
-at `5256ac51` left the compositor and painter source unchanged.
-The scene node stays 192 bytes.
-The frozen frame uses the two words that held a second copy of its
-tree position to keep the row's shift. Canvas painters keep the shift
-of one row while walking its display list.
+T4 base (`90030f3d`) on the same M1 Max. The scene node stays 192 bytes.
+To preserve shared edges and glyph positions after fractional scrolls,
+each frame row holds its painter position in two binary64 words,
+including a glyph packet's row shift. This is eight bytes more per
+row than T4, 229,760 bytes at the 28,720-row bound. Canvas painters
+keep one row's shift while walking its display list.
 [Display coordinates](../scene.md#32-one-draw-vocabulary-in-floats)
 
 ## Machine and series
@@ -23,9 +23,9 @@ three-packet text probe on both draw-only builds. The order rotated
 each round and reversed on alternate rounds. Each boot was a new
 `incognito=1` instance. Before each boot the host was at least 85%
 idle for the two-second sample and had no compiler or VM running.
-Observed CPU idle was 94.0–97.4%, one-minute load
-1.55–2.94, and the time since keyboard or pointer
-input 209.44–209.53 hours.
+Observed CPU idle was 93.2–97.6%, one-minute load
+1.63–2.74, and the time since keyboard or pointer
+input 209.94–210.02 hours.
 
 The [original baseline](ui-baseline.md) uses the same two clocks.
 `tests/scenebench` presents each scene 20 times. The stock frame
@@ -37,23 +37,24 @@ mean), rounded to the nearest microsecond.
 
 | Scene | Draw before | Draw after | Stock before | Stock after |
 |---|---:|---:|---:|---:|
-| An empty frame | 45 (41–48) | 46 (40–49) | 4,814 (4,678–4,956) | 4,840 (4,700–5,062) |
-| 100 rects | 425 (288–459) | 420 (338–474) | 7,801 (6,617–8,174) | 7,938 (7,459–8,272) |
-| 1,000 rects | 1,255 (1,043–1,365) | 1,386 (1,344–1,456) | 8,900 (8,528–9,936) | 8,934 (8,387–9,513) |
-| A full-tile image | 261 (232–301) | 248 (196–277) | 7,573 (7,331–7,808) | 7,657 (7,482–8,020) |
-| 50 lines of 48 glyphs | 1,130 (967–1,202) | 1,084 (851–1,200) | 8,818 (7,318–9,109) | 9,139 (8,389–9,397) |
-| 100 shadows of blur 8, corners of 8 | 278 (233–343) | 291 (254–320) | 9,569 (9,297–9,854) | 9,870 (8,660–10,260) |
-| 100 rects in a group at a half, one picture | 494 (414–605) | 478 (440–571) | 8,750 (7,982–9,357) | 8,816 (8,213–9,112) |
-| 100 rects in a group with a rounded clip | 277 (194–355) | 288 (236–361) | 7,824 (7,445–8,171) | 7,906 (7,522–8,201) |
-| 8 groups at a half of two rects that overlap, 8 pictures | 802 (544–899) | 819 (675–965) | 7,992 (7,660–8,486) | 8,176 (7,905–8,622) |
-| 100 rects that shimmer | 326 (281–408) | 297 (266–320) | 8,532 (8,059–9,053) | 8,450 (8,245–8,860) |
-| 100 rects under glass of 320 by 200, blur 8 | 488 (316–592) | 520 (468–575) | 9,856 (9,452–10,255) | 9,856 (9,651–10,900) |
-| 100 rects under glass over the tile, blur 24 | 630 (454–730) | 642 (527–677) | 9,798 (8,367–10,185) | 9,752 (9,275–10,073) |
-| 100 rects under 8 panes of glass of 120 by 200, blur 8 | 3,302 (2,529–3,868) | 3,742 (2,108–4,233) | 10,412 (9,939–10,744) | 10,372 (10,039–11,107) |
+| An empty frame | 46 (35–49) | 47 (45–59) | 4,734 (4,702–5,050) | 4,808 (4,487–4,887) |
+| 100 rects | 424 (315–463) | 446 (372–482) | 7,682 (7,246–8,347) | 7,739 (7,565–8,117) |
+| 1,000 rects | 1,300 (1,170–1,468) | 1,441 (1,202–1,610) | 9,122 (8,637–9,525) | 9,131 (8,741–9,748) |
+| A full-tile image | 242 (228–281) | 230 (178–248) | 7,474 (7,019–8,252) | 7,663 (7,326–7,859) |
+| 50 lines of 48 glyphs | 1,148 (996–1,237) | 1,054 (724–1,357) | 8,706 (8,554–9,391) | 8,812 (8,121–9,302) |
+| 100 shadows of blur 8, corners of 8 | 269 (242–386) | 294 (261–338) | 9,664 (9,419–9,912) | 9,652 (8,323–10,216) |
+| 100 rects in a group at a half, one picture | 506 (294–602) | 508 (321–568) | 8,812 (8,603–9,466) | 8,700 (7,878–9,388) |
+| 100 rects in a group with a rounded clip | 266 (224–310) | 281 (253–310) | 7,880 (7,535–8,228) | 8,050 (7,667–8,761) |
+| 8 groups at a half of two rects that overlap, 8 pictures | 814 (616–977) | 882 (820–1,139) | 8,318 (8,031–9,227) | 7,976 (7,357–8,469) |
+| 100 rects that shimmer | 304 (289–348) | 313 (256–359) | 8,374 (7,642–9,131) | 8,550 (8,139–8,813) |
+| 100 rects under glass of 320 by 200, blur 8 | 526 (448–590) | 569 (468–646) | 9,895 (9,515–10,581) | 9,600 (9,262–10,424) |
+| 100 rects under glass over the tile, blur 24 | 612 (554–914) | 678 (614–799) | 9,650 (9,062–9,803) | 9,592 (8,559–10,382) |
+| 100 rects under 8 panes of glass of 120 by 200, blur 8 | 3,688 (2,829–4,007) | 3,236 (2,865–4,262) | 10,258 (9,599–11,326) | 10,546 (9,822–11,198) |
 
-The 1,000-rectangle draw took 1.255 ms before and 1.386 ms after, against the
+The 1,000-rectangle draw took 1.300 ms
+before and 1.441 ms after, against the
 4 ms turn budget. The stock frame on this M1 took
-8.93 ms including readback. The
+9.13 ms including readback. The
 [previous quiet series](ui-baseline-quiet.md) measured 0.52 ms for
 the draw alone and 3.56 ms with readback on the M5 Max. The two
 machines have different GPU and idle-clock behavior.
@@ -72,7 +73,7 @@ the same scene 20 times and read `scene.Frame.composite` each time.
 
 | Scene | Draw before, µs | Draw after, µs |
 |---|---:|---:|
-| 50 Inter rows × 48 glyphs | 778 (649–962) | 825 (701–999) |
+| 50 Inter rows × 48 glyphs | 772 (751–865) | 704 (642–785) |
 
 Each pair used `./run.sh incognito=1 compositor=0 gpu=2 COMPOSITOR
 CLIENT _build/apps/gpu.bin`, with the C scene benchmark or the Inter

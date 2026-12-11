@@ -42,20 +42,20 @@ fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgp
       let run = off + NODE_BYTES
       let size = (NODE_BYTES + int n.textsize + 15) / 16 * 16
       if off + size > draws.len || n.saidsize != 0 then return
+      let lx = float x + float n.x
+      let ly = float y + float n.y
       if n.kind == Box then {
         if !paint.room 1 then paint.part g onto
-        let bx, by, bw, bh = store.snapbox (x + n.x) (y + n.y) n.w n.h paint.batch.screen.scale
+        let bx, by, bw, bh = store.snapbox lx ly n.w n.h paint.batch.screen.scale
         paint.box k paint.Box { bx, by, bw, bh, n.radii, store.clampalpha n.bordercolor, n.border, n.blur } (store.clampalpha n.color) dim
       } else if n.kind == GlyphRun then {
         let count = int n.textsize / PLACEMENT
         if count == 0 then return
         if !paint.room count then paint.part g onto
         let placements = draws[run..run + count * PLACEMENT]
-        let lx = x + n.x
-        let ly = y + n.y
-        let shiftx, shifty = store.listshift (ref row) off n.rowfirst (float x + float n.x) (float y + float n.y) placements paint.batch.screen.scale
+        let shiftx, shifty = store.listshift (ref row) off n.rowfirst lx ly placements paint.batch.screen.scale
         let gx, gy = store.glyphplace lx ly shiftx shifty paint.batch.screen.scale
-        paint.glyphs.run g (paint.clipto k (f32 gx) (f32 gy) n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) placements dim onto
+        paint.glyphs.run g (store.clipwide k gx gy n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) placements dim onto
       }
       off = off + size
     } else return

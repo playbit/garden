@@ -447,8 +447,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* 0 for a box with an edge */
     uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
     uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
-    uint32_t row_first;    /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
-    uint32_t reserved;     /* zero */
+    uint32_t row_first; /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
+    uint32_t reserved;  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
