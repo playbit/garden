@@ -882,9 +882,13 @@ def font_frames(name, text, out):
         (out / "font-shape.log").write_text(transcript + "\n" + "\n".join(placed) + "\n")
     point(name, "Text", True)
     text = rest(name, len(FRAME.findall(text)))
-    for _ in range(6):
+    for step in range(6):
         garden("input", "-n", name, f"key {META} down", f"key {EQUAL} down", f"key {EQUAL} up", f"key {META} up")
         text = rest(name, len(FRAME.findall(text)))
+        if step == 1:  # 2×, a short window with two side-by-side panes
+            _, narrow, wide = panes(garden("tree", "-n", name).stdout)
+            if narrow[1] != wide[1] or min(narrow[3], wide[3]) < 128:
+                sys.exit("ui-gallery: reading panes collapsed under the header")
     tree = capture("compact", ())
     if SCALE.findall(text)[-1][0] != "4.0":
         sys.exit("ui-gallery: compact Text check did not reach 4× zoom")

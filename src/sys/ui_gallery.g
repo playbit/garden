@@ -181,7 +181,8 @@ fn screen ch wchan std.scene.Msg = {
   use std.ui
   ui.box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 } {
     navigation ()
-    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
+    let pad = if page == 1 then textpad () else 24
+    ui.box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = pad, gap = 24 } {
       match page {
         0 => boxes ()
         1 => textpage (clone ch)
@@ -1461,11 +1462,13 @@ const TEXT_LABEL u64 = 0x3C00300030003000
 
 global reflowed bool
 
+fn textpad -> int = if std.ui.winw < 320 then 6 else 24
+
 -- The specimen and script samples share a row when there is room. The
 -- remaining height goes to the reading panes, each with its own scroll.
 fn textpage ch wchan std.scene.Msg = {
   use std.ui
-  let width = ui.max 1 (ui.winw - 64)
+  let width = ui.max 1 (ui.winw - 16 - 2 * textpad ())
   let beside = width >= 650
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true, gap = 16 } {
     ui.box { row = beside, w = ui.FILL, gap = 12 } {
@@ -1479,7 +1482,7 @@ fn textpage ch wchan std.scene.Msg = {
         scriptline "Mixed" "Camélia · 椿 · 동백 🍃"
       }
     }
-    ui.box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    ui.box { row = width >= 200, w = ui.FILL, gap = 12, across = (if width >= 200 then ui.Center else ui.Start) } {
       ui.title "Reading columns" INK
       if width >= 400 then ui.text "1,150 words per column" TEXT_LABEL
       if button 738 "Reflow" then {
@@ -1493,7 +1496,7 @@ fn textpage ch wchan std.scene.Msg = {
 
 fn scriptline label str, sample str = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, gap = 12 } {
+  ui.box { row = ui.winw >= 240, w = ui.FILL, gap = (if ui.winw >= 240 then 12 else 2) } {
     ui.box { w = 68 } { ui.text label TEXT_LABEL }
     ui.selectable sample INK
   }

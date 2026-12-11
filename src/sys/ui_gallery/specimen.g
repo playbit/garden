@@ -56,19 +56,20 @@ fn show ch wchan std.scene.Msg, available int, ink u64, caption u64 = {
   use std.ui
   if italicbounds.w == 0 then prepareitalic ch
   let italicwidth = int (italicbounds.w + 0.5)
-  let uprightwidth = 156
+  let uprightwidth = ui.min 156 available
   let beside = uprightwidth + 12 + italicwidth <= available
   ui.box { row = beside, gap = 12, across = (if beside then ui.End else ui.Start) } {
     ui.box { gap = 3 } {
-      ui.canvas 731 uprightwidth 44 0 {
-        let advance = word "Field" 0 36 700 ink
-        let _ = word "notes" (advance + 6.0) 24 300 ink
+      ui.canvas 731 uprightwidth 44 (u64 uprightwidth) {
+        let advance = word "Field" 0 (ui.max 1 (36 * uprightwidth / 156)) 700 ink
+        let _ = word "notes" (advance + f32 uprightwidth / 26.0) (ui.max 1 (24 * uprightwidth / 156)) 300 ink
       }
-      ui.text "36 bold · 24 light" caption
+      ui.text (if uprightwidth == 156 then "36 bold · 24 light" else "Bold · light") caption
     }
     ui.box { gap = 3, across = ui.Center } {
-      ui.vector.draw italicname italicwidth (int (italicbounds.h + 0.5)) ink
-      ui.text "24 italic" caption
+      let drawn = ui.min available italicwidth
+      ui.vector.draw italicname drawn (int (italicbounds.h * f32 drawn / f32 italicwidth + 0.5)) ink
+      ui.text (if available >= italicwidth then "24 italic" else "Italic") caption
     }
   }
 }

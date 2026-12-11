@@ -79,10 +79,10 @@ fn notebook width int = {
   ui.paraheight "After the door is shut we walk once more from the gate to the apple tree. The outline of the beds is clear again. A blackbird pulls at a fallen leaf, hears our steps and waits. We wait too. In a moment it goes back to work, and we leave it the garden for the evening." INK 20
 }
 
-fn column k int, title str, width int, inset int, stacked bool = {
+fn column k int, title str, width int, inset int = {
   use std.ui
   let measure = ui.max 1 (width - 2 * inset)
-  ui.memo k (u64 measure) { w = width, h = ui.FILL, minh = (if stacked then 128 else 1), padx = inset, pady = 12, gap = 8, scroll = true, color = STRIPE, radius = 6 } {
+  ui.memo k (u64 measure) { w = width, h = ui.FILL, minh = 128, padx = inset, pady = 12, gap = 8, scroll = true, color = STRIPE, radius = 6 } {
     ui.title title INK
     notebook measure
   }
@@ -95,21 +95,22 @@ fn show available int, height int, alternate bool = {
   let step = if alternate then 2 else 1
   let total = 2 * panes + step * panes * (panes - 1) / 2
   let usable = ui.max 1 (available - 12 * (panes - 1))
-  ui.box { row = !stacked, w = ui.FILL, h = height, minh = (if stacked then 268 else 1), gap = 12 } {
+  ui.box { row = !stacked, w = ui.FILL, h = height, minh = (if stacked then 268 else 128), gap = 12 } {
     var left = usable
     for i in 0..panes {
       let rank = if i == 0 then 0 else if i == 1 then panes - 1 else i - 1
       let share = if i == panes - 1 then left else usable * (2 + rank * step) / total
       left = left - share
       let width = if stacked then ui.max 1 available else share
-      let inset = if stacked && i == 0 then ui.max 12 (width / (if alternate then 6 else 10)) else 12
+      let margin = ui.min 12 (width / 8)
+      let inset = if stacked && i == 0 then margin + width / (if alternate then 7 else 14) else margin
       let title = match i {
         0 => "Narrow measure"
         1 => "Wide measure"
         2 => "Middle measure"
         _ => "Broad measure"
       }
-      column i title width inset stacked
+      column i title width inset
     }
   }
 }
