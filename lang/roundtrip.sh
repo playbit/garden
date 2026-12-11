@@ -280,6 +280,17 @@ graph a.store export uses "$OUT/short"
 graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store list uses app)" = "$before" ] || fail "branch binding captured on reimport"
 
+# The session root includes a free heading in a new namespace, even when
+# the definition diff is empty.
+graph headings.store open main w >/dev/null
+echo 'fn seed = { }' | graph headings.store put w app >/dev/null
+graph headings.store commit w base >/dev/null
+head=$(graph headings.store hash main)
+[ "$(graph headings.store hash w)" = "$head" ] || fail "new session root differs from its ref"
+printf '%s\n\n' '-- A heading' | graph headings.store put w notes >/dev/null
+[ -z "$(graph headings.store diff main w)" ] || fail "heading fixture has a definition diff"
+[ "$(graph headings.store hash w)" != "$head" ] || fail "heading missing from session root"
+
 # A unit of the number 0 keeps its value where its shortest name would make
 # the two a hexadecimal number: committed, exported and imported again.
 zero=lang/test/tree_unitzero

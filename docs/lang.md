@@ -945,7 +945,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
-| `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 32-byte `sys_input` layout. |
+| `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |
 
 `std.display.frames` and `std.input.events` each require one type per program and return handles to
 a cell-lifetime channel initialized before entry. Overflow drops the oldest
@@ -2094,7 +2094,7 @@ names following `after` are local to the named namespace.
 | `merge ref where [session]` | Merge a ref or commit into the ref. A checked fast-forward advances it directly. A clean merge creates a two-parent commit. On conflicts or a tree that fails to check, a named merge session receives the result (status 3). Invalid syntax, invalid names or compiler faults leave the ref unchanged. |
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
-| `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where name` | Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
+| `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
 | `apps ref` | List app constants at the ref head in full-name order, with program hash, name and description, or the schema for an unfamiliar `App`. Ref advancement updates the index. A missing or inconsistent index is rebuilt from the head. |
 
 The source-graph specification defines session transactions, conflict

@@ -154,7 +154,7 @@ fn bubble s str, mine bool, widest int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) } {
     ui.box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY), radius = BUBBLEROUND } {
-      ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) panel.coord
+      ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) (ui.latin.medium ())
     }
   }
 }

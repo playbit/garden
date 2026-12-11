@@ -20,10 +20,10 @@ const MODEL str = blob "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
 -- most (LLM_CONVERSATION_MAX) and its messages (LLM_MESSAGES_MAX).
 const ASKS int = 4
 
-const CONVERSATION_MAX int = 262144
-const MESSAGES_MAX int = 64
+const CONVERSATION_MAX int = 8388608
+const MESSAGES_MAX int = 8192
 
--- The time an ask may take from the start of its prefill.
+-- The time to generate a reply, after prefilling its conversation.
 const DEADLINE Duration = 15minute
 
 -- Init's grants (apps/init.c, struct llm_grant), each with the ends of a
@@ -41,20 +41,19 @@ type Grant = rec
   gputx opt wchan std.wgpu.Note,
   gpurx opt rchan std.wgpu.Note
 
--- An ask out: the client's id and this cell's number for it (serial);
--- its max_tokens; whether its Go came (ready) and the engine has it; its
--- conversation's bytes and messages so far. A refused ask keeps its place
+-- A place holds the client's id, reply budget and conversation. Serial
+-- is zero during assembly and gives ready asks their Go order. A refused ask keeps its place
 -- until its Go, so that its records are passed over and not taken for a
 -- new ask's.
 type Out = rec
   used bool,
   refused bool,
-  ready bool,
   client u32,
-  serial u32,
+  serial u64,
   maxtokens u32,
   bytes int,
-  messages int
+  messages int,
+  delivery opt task int
 
 -- A message of an ask's conversation: its role, and where its text lies
 -- in the ask's part of texts.
@@ -62,30 +61,40 @@ type Message = rec role u32, start int, len int
 
 -- An ask the engine runs: its place, its serial, and a clone of the end
 -- the client is sent its answer on.
-type Job = rec place int, serial u32, out wchan std.scene.Msg
+type Job = rec place int, serial u64, out wchan std.scene.Msg
 
--- The ends this cell sends on: the client's, and the engine's queue of
--- asks.
-type Links = rec client opt wchan std.scene.Msg, queue opt wchan Job
+-- The client receives replies, and the engine receives a wake on Go.
+type Links = rec
+  client opt wchan std.scene.Msg,
+  queue opt wchan int,
+  control opt wchan std.scene.Msg,
+  writer opt task int,
+  controlwriter opt task int,
+  reader opt task int
 
 global outs arr ASKS Out
-global texts arr 1048576 byte
-global messages arr 256 Message
-global serial u32
+
+const TEXT_BYTES int = ASKS * CONVERSATION_MAX
+const MESSAGE_SLOTS int = ASKS * MESSAGES_MAX
+
+global texts arr TEXT_BYTES byte
+global messages arr MESSAGE_SLOTS Message
+global serial u64
 global links Links
+global loaded bool
 
 -- The coroutines that read the client and run the engine, and the
--- engine's end of its queue of asks until the engine starts (jobs).
-type Tasks = rec reader opt task int, engine opt task int, jobs opt rchan Job
+-- engine's wake channel until the engine starts (jobs).
+type Tasks = rec engine opt task int, jobs opt rchan int
 
 -- The grants on the boot endpoint, and the client's records. Each client's
 -- records come on a channel of their own, so that a new client's grant
 -- drops what still waits of the one before it.
 fn main = {
   let _, boot = endpoint Grant
-  let _, unasked = channel std.scene.Msg 16
+  let _, unasked = channel std.scene.Msg
   var clientrx = unasked
-  let queue, jobs = channel Job 16
+  let queue, jobs = channel int 1
   var tasks = Tasks { jobs = Some jobs }
   let l = ref links
   l.queue = Some queue
@@ -98,17 +107,21 @@ fn main = {
             if let tx = grant.gputx then if let rx = grant.gpurx then if let j = tasks.jobs then tasks.engine = Some (spawn coro serve tx rx j)
           }
           GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
-            tasks.reader = None
-            let fromclient, records = channel std.scene.Msg 16
+            l.reader = None
+            let fromclient, records = channel std.scene.Msg
             clientrx = records
-            l.client = Some tx
             for i in 0..ASKS { outs[i] = Out { } }
-            tasks.reader = Some (spawn coro forward rx fromclient)
+            bindclient l tx
+            if loaded then readyclient l
+            l.reader = Some (spawn coro forward rx fromclient)
           }
           _ => { }
         }
       }
-      recv clientrx m => asked l m
+      recv clientrx m => if let client = l.client then {
+        l.client = Some client
+        asked l m
+      }
     }
   }
 }
@@ -119,30 +132,68 @@ fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
   0
 }
 
+-- One writer owns the wire end. An abandoned Piece can already be on
+-- the wire, but cancellation cannot pile up pending remote sends. Engine
+-- deliveries wait on a local rendezvous and refusals have a bounded FIFO
+-- so that the input loop remains available to a client sending Cancel.
+fn bindclient l ref Links, out wchan std.scene.Msg = {
+  l.client = None
+  l.control = None
+  l.controlwriter = None
+  l.writer = None
+  yield ()
+  let wire, pending = channel std.scene.Msg
+  l.writer = Some (spawn coro forward pending out)
+  l.client = Some (clone wire)
+  let tx, rx = channel std.scene.Msg 8
+  l.control = Some tx
+  l.controlwriter = Some (spawn coro forward rx wire)
+}
+
+fn readyclient l ref Links = tellclient l (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Ready })
+
+fn tellclient l ref Links, reply std.scene.Msg = if let tx = l.control then {
+  let accepted = select {
+    send tx reply => true
+    default => false
+  }
+  if accepted then l.control = Some tx else {
+    print "sys.llm: closing client with unread control replies\n"
+    l.client = None
+    l.controlwriter = None
+    l.writer = None
+    l.reader = None
+    for i in 0..ASKS { outs[i] = Out { } }
+  }
+}
+
 -- A client's record. An Ask takes a place; a Text adds to its
 -- conversation; a Go hands it to the engine, behind the asks before it.
 -- What is not a record of a client's is passed over, and so is what comes
 -- for an ask after its Go. An ask asked again before its Go is forgotten
--- at once; one asked again after it is ended without its Done, and its
--- place freed when the engine comes to it (release).
+-- at once; one asked again after its Go is invalidated by serial, so its
+-- place is immediately available.
 fn asked l ref Links, m str = {
   use std.llm
   let h = if let x = llm.header m then x else return
   var i = place h.id
+  if h.kind == u32 llm.Cancel then {
+    if m.len == 16 && i >= 0 then outs[i] = Out { }
+    return
+  }
   if h.kind == u32 llm.Ask then {
     if m.len != 24 then return
-    if i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }
+    if i >= 0 then outs[i] = Out { }
     let free = freeplace ()
     if free < 0 then return answer l h.id llm.Busy "this client has 4 asks out"
-    serial = serial + 1
-    outs[free] = Out { used = true, client = h.id, serial = serial, maxtokens = load u32 m 16 }
+    outs[free] = Out { used = true, client = h.id, maxtokens = load u32 m 16 }
     if outs[free].maxtokens == 0 || outs[free].maxtokens > llm.TOKENS_MAX then {
       outs[free].refused = true
       return answer l h.id llm.Failed "max_tokens is 1 to 8192"
     }
     return
   }
-  if i < 0 || outs[i].ready then return
+  if i < 0 || outs[i].serial != 0 then return
   if outs[i].refused then {
     if h.kind == u32 llm.Go then outs[i] = Out { }
     return
@@ -153,12 +204,12 @@ fn asked l ref Links, m str = {
     let text = m[24..m.len]
     if o.bytes + text.len > CONVERSATION_MAX then {
       o.refused = true
-      return answer l h.id llm.Failed "the conversation is past 262144 bytes"
+      return answer l h.id llm.Failed "the conversation is past 8 MiB"
     }
     if load u32 m 20 & llm.FIRST != 0 || o.messages == 0 then {
       if o.messages == MESSAGES_MAX then {
         o.refused = true
-        return answer l h.id llm.Failed "the conversation has more than 64 messages"
+        return answer l h.id llm.Failed "the conversation has more than 8192 messages"
       }
       messages[i * MESSAGES_MAX + o.messages] = Message { load u32 m 16, o.bytes, 0 }
       o.messages = o.messages + 1
@@ -170,22 +221,35 @@ fn asked l ref Links, m str = {
     return
   }
   if h.kind != u32 llm.Go then return
-  if let end = l.client then if let q = l.queue then {
-    let out = clone end
-    l.client = Some end
-    let queue = clone q
+  if let q = l.queue then {
+    let wake = clone q
     l.queue = Some q
-    outs[i].ready = true
-    if !send queue Job { i, outs[i].serial, out } then outs[i] = Out { }
+    serial = serial + 1
+    outs[i].serial = serial
+    select {
+      send wake 1 => { }
+      default => { }
+    }
   }
 }
 
--- The place of the client's ask id, any u32 the client chose; -1 when
--- there is none. An ask asked again after its Go is no longer the id's.
-fn place id u32 -> int = {
+-- Go order lives in the admission slots. A wake covers every ready slot,
+-- including when the client cancelled and reused a slot before the engine ran.
+fn nextjob l ref Links -> opt Job = {
+  var k = -1
   for i in 0..ASKS {
-    if outs[i].used && outs[i].client == id && !(outs[i].ready && outs[i].refused) then return i
+    if outs[i].serial != 0 && (k < 0 || outs[i].serial < outs[k].serial) then k = i
   }
+  if k >= 0 then if let client = l.client then {
+    let out = clone client
+    l.client = Some client
+    return Some Job { k, outs[k].serial, out }
+  }
+  None
+}
+
+fn place id u32 -> int = {
+  for i in 0..ASKS { if outs[i].used && outs[i].client == id then return i }
   -1
 }
 
@@ -196,13 +260,7 @@ fn freeplace -> int = {
 }
 
 -- A Done of this cell's own, to the client.
-fn answer l ref Links, id u32, status std.llm.Status, why str = {
-  if let end = l.client then {
-    let out = clone end
-    l.client = Some end
-    let _ = send out (done id { status = status } why)
-  }
-}
+fn answer l ref Links, id u32, status std.llm.Status, why str = tellclient l (done id { status = status } why)
 
 -- A Done record: its fields, then why.
 fn done id u32, fields std.llm.Outcome, why str -> arr byte = {
@@ -221,20 +279,28 @@ fn done id u32, fields std.llm.Outcome, why str -> arr byte = {
 -- bounds check (sys.llm.gguf, sys.llm.tok). A conversation is made tokens by a coroutine of its own
 -- (render), outside the GPU's block, in which the tokenizer's growing
 -- tables could not shrink.
-fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan Job -> int = {
+fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan int -> int = {
   let t0 = monotime ()
   gguf.parse ()
   tok.load ()
   print "sys.llm: the model's header read and its tokenizer made in " ((monotime () - t0) / 1ms) " ms\n"
-  let tx, asks = channel int 1
+  let tx, asks = channel u64 1
   let counts, rx = channel int 1
   let renderer = spawn coro render asks counts
   var p = Pipe { tx, rx }
   std.wgpu.runon gputx gpurx { g =>
     let t1 = monotime ()
     if engine.loadmodel g then {
+      loaded = true
+      readyclient (ref links)
       print "sys.llm: the model loaded in " ((monotime () - t1) / 1ms) " ms: " engine.uploaded " bytes, " (engine.uploaded / (engine.uploadns / 1000 + 1)) " MB/s\n"
-      for job in jobs { run g job (ref p) }
+      for _ in jobs {
+        loop {
+          let job = if let j = nextjob (ref links) then j else break
+          run g job (ref p)
+          engine.releasehistory g
+        }
+      }
     }
   }
   drop renderer
@@ -253,22 +319,25 @@ fn quit why str = {
 
 -- Whether the ask of a job, at its place with its serial, is still the
 -- client's: not ended, replaced or asked again.
-fn mine k int, serial u32 -> bool = outs[k].used && outs[k].serial == serial && !outs[k].refused
+fn mine k int, serial u64 -> bool = outs[k].used && outs[k].serial == serial && !outs[k].refused
 
--- A job's place freed when it still holds the job's ask: one asked again
--- after its Go, which nothing else frees, or one whose client took no
--- record. A place a new ask took meanwhile is its own.
-fn release k int, serial u32 = {
+-- A job can finish sending after its slot has been reused. Free it only
+-- while the serial still identifies this ask.
+fn release k int, serial u64 = {
   if outs[k].used && outs[k].serial == serial then outs[k] = Out { }
 }
 
 -- The ends of render's: a place to make tokens of, and their count.
-type Pipe = rec asks wchan int, counts rchan int
+type Pipe = rec asks wchan u64, counts rchan int
 
 -- Each ask's conversation whose place comes made tokens: their count, -1
 -- for a role that is none of std.llm's (sys.llm.chat).
-fn render asks rchan int, counts wchan int -> int = {
-  for k in asks { if !send counts (tokens k) then return 0 }
+fn render asks rchan u64, counts wchan int -> int = {
+  for id in asks {
+    var n = -1
+    for k in 0..ASKS { if mine k id then n = tokens k }
+    if !send counts n then return 0
+  }
   0
 }
 
@@ -276,18 +345,21 @@ fn render asks rchan int, counts wchan int -> int = {
 global prompt buffer i32
 
 -- The conversation at place k in the history (sys.llm.engine.settoken),
--- up to the context: its tokens, -1 for a role that is none.
+-- up to the context: its tokens, -1 for an invalid role, -2 for an oversized word.
 fn tokens k int -> int = {
   trim prompt
   chat.start (ref prompt)
   for m in 0..outs[k].messages {
     let msg = messages[k * MESSAGES_MAX + m]
     let base = k * CONVERSATION_MAX + msg.start
-    if let role = decode std.llm.Role (encode msg.role) then chat.message role texts[base..base + msg.len] (ref prompt) else return -1
+    let role = if let r = decode std.llm.Role (encode msg.role) then r else return -1
+    let ok = chat.message role texts[base..base + msg.len] (ref prompt)
+    if prompt.len >= ops.MAX_CTX then return prompt.len
+    if !ok then return -2
   }
   chat.prompt (ref prompt)
   let n = prompt.len
-  for i in 0..(if n < ops.MAX_CTX then n else ops.MAX_CTX) { engine.settoken i (u32 prompt[i]) }
+  if n < ops.MAX_CTX then { for i in 0..n { engine.settoken i (u32 prompt[i]) } }
   n
 }
 
@@ -303,24 +375,26 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   if !mine j.place j.serial then return release j.place j.serial
   let k = j.place
   let id = outs[k].client
-  if !send p.asks k then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
+  if !send p.asks j.serial then return finish (ref j) llm.Failed "the tokenizer is gone" 0 0 0 0
   let n = if let x = recv p.counts then x else -1
+  if !mine k j.serial then return release k j.serial
+  if n == -2 then return finish (ref j) llm.Failed "one tokenizer word exceeds 256 KiB" 0 0 0 0
   if n < 0 then return finish (ref j) llm.Failed "a role is system, user or assistant" 0 0 0 0
-  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the conversation has more tokens than the context's 8192" n 0 0 0
+  if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the prompt has at least 1,048,576 tokens and leaves no room to reply" ops.MAX_CTX 0 0 0
   let t0 = monotime ()
-  let deadline = t0 + DEADLINE
-  engine.reset g
+  let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
+  if !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0 0 0
+  if !mine k j.serial then return
   var i = 0
   var x = u32 0
   while i < n {
-    let c = if n - i < ops.TC then n - i else ops.TC
+    let c = ops.chunksize i (n - i)
     x = engine.prefill g i c
     i = i + c
     if !mine j.place j.serial then return release j.place j.serial
-    if monotime () > deadline then return finish (ref j) llm.Failed "the ask took past 15 minutes" n 0 ((monotime () - t0) / 1us) 0
   }
   let t1 = monotime ()
-  let most = if int outs[k].maxtokens < ops.MAX_CTX - n then int outs[k].maxtokens else ops.MAX_CTX - n
+  let deadline = t1 + DEADLINE
   var made = 1
   var pos = n
   if !piece (ref j) id x then return
@@ -332,7 +406,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
     made = made + 1
     if !mine j.place j.serial then return release j.place j.serial
     if !piece (ref j) id x then return
-    if monotime () > deadline then return finish (ref j) llm.Failed "the ask took past 15 minutes" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
+    if monotime () > deadline then return finish (ref j) llm.Failed "the reply took past 15 minutes" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
   }
   let _ = engine.quiet g
   finish (ref j) (if tok.eog (i32 x) then llm.Stop else llm.Length) "" n made ((t1 - t0) / 1us) ((monotime () - t1) / 1us)
@@ -343,19 +417,50 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
 fn piece j ref Job, id u32, x u32 -> bool = {
   let text = tok.piece (i32 x)
   if text.len == 0 then return true
-  var r = buffer 512 byte
-  let head = encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Piece, id = id, size = u32 text.len }
-  for b in head { push r b }
-  for b in text { if r.len < 512 then push r b }
-  if send j.out (copy r[0..r.len]) then return true
-  release j.place j.serial
-  false
+  var off = 0
+  while off < text.len {
+    use std.llm
+    let n = if text.len - off < llm.RECORD_MAX - 16 then text.len - off else llm.RECORD_MAX - 16
+    var r = buffer llm.RECORD_MAX byte
+    let head = encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Piece, id = id, size = u32 n }
+    for b in head { push r b }
+    for b in text[off..off + n] { push r b }
+    if !deliver j r[0..r.len] then {
+      release j.place j.serial
+      return false
+    }
+    off = off + n
+  }
+  true
 }
 
 -- The Done of a job's ask, and its place freed.
 fn finish j ref Job, status std.llm.Status, why str, prompttokens int, tokens int, promptus int, answerus int = {
   if !mine j.place j.serial then return release j.place j.serial
   let fields = std.llm.Outcome { status = status, prompttokens = u32 prompttokens, tokens = u32 tokens, promptus = u64 promptus, answerus = u64 answerus }
-  let _ = send j.out (done outs[j.place].client fields why)
-  outs[j.place] = Out { }
+  let _ = deliver j (done outs[j.place].client fields why)
+  release j.place j.serial
+}
+
+-- When the reply channel fills, the slot owns the parked sender. Clearing
+-- the slot cancels the send and wakes the engine even if the client no
+-- longer reads. The ordinary buffered send needs no worker.
+fn deliver j ref Job, record str -> bool = {
+  if !mine j.place j.serial then return false
+  if select {
+    send j.out (copy record) => true
+    default => false
+  } then return true
+  let ack, sent = channel bool 1
+  outs[j.place].delivery = Some (spawn coro waitdelivery (clone j.out) (copy record) ack)
+  let ok = if let r = recv sent then r else false
+  if !mine j.place j.serial then return false
+  outs[j.place].delivery = None
+  ok
+}
+
+fn waitdelivery out wchan std.scene.Msg, record std.scene.Msg, ack wchan bool -> int = {
+  let ok = send out record
+  let _ = send ack ok
+  0
 }

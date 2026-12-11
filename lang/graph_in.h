@@ -207,6 +207,8 @@ struct session {
 int graph_session_free(struct graph* g, const char* ref, const char* session);
 /* The session of the name: 1, 0 for none, -1 said. */
 int graph_session_get(struct graph* g, const char* name, struct session* s);
+/* graph_session_get in its own read transaction, preserving the kept tree. */
+int graph_session_snapshot(struct graph* g, const char* name, struct session* s);
 /* graph_session_get, with "no session is named" said for none: 1, or 0. */
 int graph_session_named(struct graph* g, const char* name, struct session* s);
 /* The session's entry written, in a transaction of its own on root 1. 1,

@@ -539,17 +539,16 @@ fn op_idx_key(lid: u32) {
 // QSA selection: with more than 512 visible pools, score each, sum over the 4 indexer heads of
 // relu(q_h . pooled key) / sqrt(128), and pick the top 512 into I[I_SEL..]; q (4 x 128) at x,
 // its norm weight at w, eps f0, rope base f1; pooled keys in S at b
-fn op_idx_sel(lid: u32) {
-  let pos = upos(lid);
+fn idx_select(lid: u32, pos: u32, query: u32, count: u32, picks: u32) {
   let nv = (pos + 1u) / 4u;
   if (nv <= QSA_TOP) {
-    if (lid == 0u) { I[I_SELN] = 0u; }
+    if (lid == 0u) { I[count] = 0u; }
     return;
   }
   // the 4 query heads: RMSNorm per head, rope at pos
   for (var h = 0u; h < 4u; h++) {
     var v = 0.0;
-    if (lid < 128u) { v = aget(p.x + h * 128u + lid); }
+    if (lid < 128u) { v = aget(query + h * 128u + lid); }
     red[lid] = v * v;
     let sum = reduce_sum(lid);
     if (lid < 128u) { sh[h * 128u + lid] = v / sqrt(sum / 128.0 + p.f0) * wf32(p.w + lid); }
@@ -557,41 +556,54 @@ fn op_idx_sel(lid: u32) {
     rope_at(h * 128u, lid, pos);
     workgroupBarrier();
   }
-  for (var g = lid; g < 2048u; g += WG) {
-    var sc = -3.4e38;
-    if (g < nv) {
-      sc = 0.0;
-      for (var h = 0u; h < 4u; h++) {
-        var d = 0.0;
-        for (var i = 0u; i < 128u; i++) { d += sh[h * 128u + i] * sget(p.b + g * 128u + i); }
-        sc += max(d, 0.0);
-      }
-      sc *= 0.08838834764831845;
-    }
-    skey[g] = sc;
-    sidx[g] = g;
-  }
-  workgroupBarrier();
-  // bitonic sort, descending by score, lowest index first on a tie
-  for (var k = 2u; k <= 2048u; k <<= 1u) {
-    for (var j = k >> 1u; j > 0u; j >>= 1u) {
-      for (var t = lid; t < 1024u; t += WG) {
-        let i = 2u * j * (t / j) + t % j;
-        let l = i + j;
-        let desc = (i & k) == 0u;
-        let ki = skey[i]; let kl = skey[l];
-        let ii = sidx[i]; let il = sidx[l];
-        let l_first = kl > ki || (kl == ki && il < ii);
-        if (l_first == desc) {
-          skey[i] = kl; skey[l] = ki;
-          sidx[i] = il; sidx[l] = ii;
+  // A tile and the best 512 from preceding tiles fit in workgroup memory.
+  var first = 0u;
+  var kept = 0u;
+  loop {
+    for (var slot = kept + lid; slot < 2048u; slot += WG) {
+      let g = first + slot - kept;
+      var sc = -3.4e38;
+      if (g < nv) {
+        sc = 0.0;
+        for (var h = 0u; h < 4u; h++) {
+          var d = 0.0;
+          for (var i = 0u; i < 128u; i++) { d += sh[h * 128u + i] * sget(p.b + g * 128u + i); }
+          sc += max(d, 0.0);
         }
+        sc *= 0.08838834764831845;
       }
-      workgroupBarrier();
+      skey[slot] = sc;
+      sidx[slot] = g;
     }
+    workgroupBarrier();
+    // bitonic sort, descending by score, lowest index first on a tie
+    for (var k = 2u; k <= 2048u; k <<= 1u) {
+      for (var j = k >> 1u; j > 0u; j >>= 1u) {
+        for (var t = lid; t < 1024u; t += WG) {
+          let i = 2u * j * (t / j) + t % j;
+          let l = i + j;
+          let desc = (i & k) == 0u;
+          let ki = skey[i]; let kl = skey[l];
+          let ii = sidx[i]; let il = sidx[l];
+          let l_first = kl > ki || (kl == ki && il < ii);
+          if (l_first == desc) {
+            skey[i] = kl; skey[l] = ki;
+            sidx[i] = il; sidx[l] = ii;
+          }
+        }
+        workgroupBarrier();
+      }
+    }
+    first += 2048u - kept;
+    if (first >= nv) { break; }
+    kept = QSA_TOP;
   }
-  for (var t = lid; t < QSA_TOP; t += WG) { I[I_SEL + t] = sidx[t]; }
-  if (lid == 0u) { I[I_SELN] = QSA_TOP; }
+  for (var t = lid; t < QSA_TOP; t += WG) { I[picks + t] = sidx[t]; }
+  if (lid == 0u) { I[count] = QSA_TOP; }
+}
+
+fn op_idx_sel(lid: u32) {
+  idx_select(lid, upos(lid), p.x, I_SELN, I_SEL);
 }
 
 // the router: softmax over the n logits at x, the top k (8) experts by probability into I at c,
@@ -1726,56 +1738,7 @@ fn idx_key_t(@builtin(local_invocation_index) lid: u32) {
 @compute @workgroup_size(256)
 fn idx_sel_t(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
   let t = wid.x;
-  let pos = upos(lid) + t;
-  let nv = (pos + 1u) / 4u;
-  if (nv <= QSA_TOP) {
-    if (lid == 0u) { I[I_SELN_T + t] = 0u; }
-    return;
-  }
-  for (var h = 0u; h < 4u; h++) {
-    var v = 0.0;
-    if (lid < 128u) { v = aget(p.x + t * 512u + h * 128u + lid); }
-    red[lid] = v * v;
-    let sum = reduce_sum(lid);
-    if (lid < 128u) { sh[h * 128u + lid] = v / sqrt(sum / 128.0 + p.f0) * wf32(p.w + lid); }
-    workgroupBarrier();
-    rope_at(h * 128u, lid, pos);
-    workgroupBarrier();
-  }
-  for (var g = lid; g < 2048u; g += WG) {
-    var sc = -3.4e38;
-    if (g < nv) {
-      sc = 0.0;
-      for (var h = 0u; h < 4u; h++) {
-        var d = 0.0;
-        for (var i = 0u; i < 128u; i++) { d += sh[h * 128u + i] * sget(p.b + g * 128u + i); }
-        sc += max(d, 0.0);
-      }
-      sc *= 0.08838834764831845;
-    }
-    skey[g] = sc;
-    sidx[g] = g;
-  }
-  workgroupBarrier();
-  for (var k = 2u; k <= 2048u; k <<= 1u) {
-    for (var j = k >> 1u; j > 0u; j >>= 1u) {
-      for (var u = lid; u < 1024u; u += WG) {
-        let i = 2u * j * (u / j) + u % j;
-        let l = i + j;
-        let desc = (i & k) == 0u;
-        let ki = skey[i]; let kl = skey[l];
-        let ii = sidx[i]; let il = sidx[l];
-        let l_first = kl > ki || (kl == ki && il < ii);
-        if (l_first == desc) {
-          skey[i] = kl; skey[l] = ki;
-          sidx[i] = il; sidx[l] = ii;
-        }
-      }
-      workgroupBarrier();
-    }
-  }
-  for (var u = lid; u < QSA_TOP; u += WG) { I[I_SEL_T + t * 512u + u] = sidx[u]; }
-  if (lid == 0u) { I[I_SELN_T + t] = QSA_TOP; }
+  idx_select(lid, upos(lid) + t, p.x + t * 512u, I_SELN_T + t, I_SEL_T + t * 512u);
 }
 
 // attention of q head wid.x for token wid.y over its cells (as att_cell, with the token's own

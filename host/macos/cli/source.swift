@@ -17,7 +17,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("delete", "<session> <name>"), ("move", "<session> <name> <name>"), ("place", "<session> <name> [after <name>]"),
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
-    ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
+    ("hash", "<where> [<name>]"), ("log", "<where>"), ("diff", "<where> <where>"),
     ("build", "<program> [<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
     ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("drop", "<source-hash>"), ("collect", ""),
@@ -115,7 +115,7 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "list" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_LIST, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "find" where w.count == 2: return .request(SourceRequest(kind: SOURCE_FIND, at: w[0], name: w[1]))
     case "check" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CHECK, at: w[0]))
-    case "hash" where w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w[1]))
+    case "hash" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
     case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
     case "import" where w.count == 1:
