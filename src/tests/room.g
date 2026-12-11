@@ -13,9 +13,11 @@
 -- it: the cell that takes is told to, this one spins without a turn of
 -- the runtime's while the event comes, cancels the sender and yields. The
 -- sender has yet to leave the record when the event is read, and is
--- passed over. Last, a buffered channel into a cell that takes nothing:
--- 16 sends fill it, two more wait for room, and the cell's end closes the
--- direction, which is their false. Exit 0.
+-- passed over. Where the event takes longer than the spin, as on a host
+-- with one CPU, the sender leaves first and the case passes without
+-- reaching that order. Last, a buffered channel into a cell that takes
+-- nothing: 16 sends fill it, two more wait for room, and the cell's end
+-- closes the direction, which is their false. Exit 0.
 --
 --   tools/build-app.sh tests.room.main
 --   ./run.sh _build/tests/room.g.bin
@@ -71,8 +73,7 @@ fn main = {
   yield ()
   try send sip 1
   let event = monotime () + 50ms
-  var spins = 0
-  while monotime () < event { spins = spins + 1 }
+  while monotime () < event { }
   drop waiter
   yield ()
   drop slow
