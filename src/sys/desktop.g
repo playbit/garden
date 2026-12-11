@@ -976,27 +976,29 @@ fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, butto
   tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
--- The modifiers from the keys held: the kernel's codes for the shifts,
--- controls, alts and metas.
-fn modifier code u32, down bool = {
+-- Each physical key holds its logical modifier until that key goes up.
+-- Recount only when a modifier changes; ordinary typing takes the fast return.
+fn modifier code u32, logical u32, down bool = {
   use std.scene
-  let key = match code {
+  let key = if !down || logical < scene.KEY_NAMED then u32 0 else match logical - scene.KEY_NAMED {
     42 => scene.MOD_SHIFT
-    54 => scene.MOD_SHIFT << 4
+    54 => scene.MOD_SHIFT
     29 => scene.MOD_CTRL
-    97 => scene.MOD_CTRL << 4
+    97 => scene.MOD_CTRL
     56 => scene.MOD_ALT
-    100 => scene.MOD_ALT << 4
+    100 => scene.MOD_ALT
     125 => scene.MOD_META
-    126 => scene.MOD_META << 4
-    _ => return
+    126 => scene.MOD_META
+    _ => u32 0
   }
-  if down then heldmods = heldmods | key else heldmods = heldmods & (0xFFFFFFFF ^ key)
-  modifiers = (heldmods | heldmods >> 4) & 15
+  if u32 heldmods[int code] == key then return
+  heldmods[int code] = byte key
+  var all = u32 0
+  for held in heldmods { all = all | u32 held }
+  modifiers = all
 }
 
--- Each physical side stays held through its own release.
-global heldmods u32
+global heldmods arr 768 byte
 
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key
@@ -1079,7 +1081,7 @@ fn input c ref Caps, r InputRecord = {
   }
   if r.kind == Key then {
     let before = modifiers
-    modifier r.code (r.value != 0)
+    modifier r.code r.logical (r.value != 0)
     if treeheld && modifiers != before then host.dirty = true
     if scalekey c r then return
     if chainkey r then {

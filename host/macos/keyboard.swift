@@ -34,7 +34,7 @@ struct GuestKeys {
     }
 
     static func printable(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.generalCategory != .control && !(0xf700...0xf8ff).contains(scalar.value)
+        scalar.properties.generalCategory != .control && !(0xf700...0xf747).contains(scalar.value)
     }
 
     // Named Cocoa key characters are independent of their hardware position.
@@ -42,7 +42,14 @@ struct GuestKeys {
     static func logicalKey(_ event: NSEvent, physical: UInt16) -> UInt32 {
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased().unicodeScalars
         guard chars.count == 1, let scalar = chars.first else { return 0x110000 }
-        if printable(scalar) { return scalar.value }
+        if printable(scalar) {
+            // A dead key can name its base letter without producing characters.
+            // Command and Control shortcuts still name that letter.
+            if event.characters?.isEmpty == true && event.modifierFlags.intersection([.command, .control]).isEmpty {
+                return 0x110000
+            }
+            return scalar.value
+        }
         let named: UInt32
         switch scalar.value {
         case 3: named = 96

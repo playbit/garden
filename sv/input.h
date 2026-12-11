@@ -47,8 +47,14 @@ void input_record(struct sys_input* r);
 void input_inject(struct sys_input* r);
 /* Validate key metadata before accepting a batch. Resolve layout-less keys
  * under the input lock, in delivery order, after the whole batch is valid. */
-int  input_key_valid(const struct sys_input* r);
-void input_key_resolve(struct sys_input* r, uint32_t* held);
+int input_key_valid(const struct sys_input* r);
+/* The last logical key at each evdev position, and how many positions still
+ * hold each logical modifier. A release retires only its own position. */
+struct input_keys {
+    uint32_t logical[0x300]; /* KEY_MAX + 1 */
+    uint16_t modifiers[4];   /* Shift, Control, Alt, Meta */
+};
+void input_key_resolve(struct sys_input* r, struct input_keys* held);
 
 /* input=<file> (docs/m5.md 2): the file read from the share and parsed at
  * boot, its records delivered at their times from a timerfd in the main

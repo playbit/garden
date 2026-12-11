@@ -48,20 +48,20 @@ struct port_key {
 _Static_assert(sizeof(struct port_key) == sizeof(((struct device*)0)->partial), "port key size");
 #define PORT_KEY 0x8001u
 
-static struct device devices[INPUT_DEVICES_MAX];
-static uint32_t      count;
-static uint8_t       opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
-static int64_t       scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
-static uint32_t      scans;        /* looks so far */
-static int           keyboard;     /* found */
-static int           pointer;
-static uint32_t      width; /* the display's, for the scaling */
-static uint32_t      height;
-static int32_t       pointer_x; /* the pointer, in pixels */
-static int32_t       pointer_y;
-static int           moved; /* an axis changed since the last report */
-static int           said_no_holder;
-static uint32_t      held_modifiers; /* updated under the input lock */
+static struct device     devices[INPUT_DEVICES_MAX];
+static uint32_t          count;
+static uint8_t           opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
+static int64_t           scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
+static uint32_t          scans;        /* looks so far */
+static int               keyboard;     /* found */
+static int               pointer;
+static uint32_t          width; /* the display's, for the scaling */
+static uint32_t          height;
+static int32_t           pointer_x; /* the pointer, in pixels */
+static int32_t           pointer_y;
+static int               moved; /* an axis changed since the last report */
+static int               said_no_holder;
+static struct input_keys held_keys; /* updated under the input lock */
 
 /* Which event types the device has, a bit per EV_*. */
 static uint32_t event_types(int64_t fd) {
@@ -276,7 +276,7 @@ void input_inject(struct sys_input* r) {
     if (!sv_locked()) {
         sv_die("bug: an injected record without the lock");
     }
-    input_key_resolve(r, &held_modifiers);
+    input_key_resolve(r, &held_keys);
     if (sv_input_holder == NULL) {
         say_record(r);
         return;

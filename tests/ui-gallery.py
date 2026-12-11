@@ -116,6 +116,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+NAMED = 0x110000
 A, C, END, ENTER = 30, 46, 107, 28
 # The key of each letter the Fields page is typed.
 LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 24}
@@ -298,8 +299,11 @@ PAGES = [
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
     ("click", "Fields", "fields"), ("into", "Type here", None),
-    ("input", ("key 16 down 233 c3a9", "key 16 up 233"), "fields accent"),
-    ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), "fields undo"),
+    # The layout makes physical Control a Caps Lock; the guest still inserts the accent.
+    ("input", (f"key 29 down {NAMED + 58}", "key 16 down 233 c3a9", "key 16 up 233", f"key 29 up {NAMED + 58}"), "fields accent"),
+    # Both Caps Lock and physical A act as left Meta. Releasing just one leaves Cmd-Z.
+    ("input", (f"key 58 down {NAMED + META}", f"key 30 down {NAMED + META}", f"key 58 up {NAMED + META}",
+               "key 21 down 122", "key 21 up 122", f"key 30 up {NAMED + META}"), "fields undo"),
     ("input", ("key 42 down", "key 54 down", "key 42 up", f"key {META} down", "key 21 down 122", "key 21 up 122",
                f"key {META} up", "key 54 up"), "fields redo"),
     ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), None),

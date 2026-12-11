@@ -14,37 +14,52 @@ static const char shifted[52] = {
     'L', ':', '"', '~', 0,   '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?',
 };
 
-/* Each side of each modifier has a bit so releasing one leaves its mate down.
- * The holder consumes records in this same order, including injected keys. */
-void input_key_resolve(struct sys_input* r, uint32_t* held) {
-    if (r->kind != SYS_INPUT_KEY)
-        return;
-    uint32_t bit = 0;
-    switch (r->code) {
-        case 42:  bit = 1; break;
-        case 54:  bit = 2; break;
-        case 29:  bit = 4; break;
-        case 97:  bit = 8; break;
-        case 56:  bit = 16; break;
-        case 100: bit = 32; break;
-        case 125: bit = 64; break;
-        case 126: bit = 128; break;
+/* Logical actions belong to physical presses, including two positions both
+ * remapped to the same left modifier. Only their own releases remove them. */
+static int modifier(uint32_t logical) {
+    switch (logical) {
+        case SYS_KEY_NAMED + 42:
+        case SYS_KEY_NAMED + 54:  return 0;
+        case SYS_KEY_NAMED + 29:
+        case SYS_KEY_NAMED + 97:  return 1;
+        case SYS_KEY_NAMED + 56:
+        case SYS_KEY_NAMED + 100: return 2;
+        case SYS_KEY_NAMED + 125:
+        case SYS_KEY_NAMED + 126: return 3;
+        default:                  return -1;
     }
-    if (r->value == 0)
-        *held &= ~bit;
-    else
-        *held |= bit;
-    if (r->logical != 0)
+}
+
+void input_key_resolve(struct sys_input* r, struct input_keys* held) {
+    if (r->kind != SYS_INPUT_KEY || r->code >= sizeof held->logical / sizeof held->logical[0])
         return;
+    uint32_t last = held->logical[r->code];
+    if (!r->value && !r->logical)
+        r->logical = last;
+    uint32_t key = r->logical ? r->logical : SYS_KEY_NAMED + r->code;
+    int      old = modifier(last), next = r->value ? modifier(key) : -1;
+    if (old != next) {
+        if (old >= 0)
+            held->modifiers[old]--;
+        if (next >= 0)
+            held->modifiers[next]++;
+    }
+    if (r->logical != 0) {
+        held->logical[r->code] = r->value ? r->logical : 0;
+        return;
+    }
     uint8_t base = 0, typed = 0;
     if (r->code == 57) {
         base = typed = ' ';
     } else if (r->code >= 2 && r->code <= 53) {
         base = (uint8_t)plain[r->code - 2];
-        typed = (*held & 3) ? (uint8_t)shifted[r->code - 2] : base;
+        typed = held->modifiers[0] ? (uint8_t)shifted[r->code - 2] : base;
     }
     r->logical = base == 0 ? SYS_KEY_NAMED + r->code : base >= 'a' && base <= 'z' ? base : typed;
-    if (r->value != 0 && typed != 0 && (*held & ~3u) == 0) {
+    held->logical[r->code] = r->value ? r->logical : 0;
+    if (r->value != 0 && typed != 0 && !held->modifiers[1] && !held->modifiers[2]
+        && !held->modifiers[3])
+    {
         r->text[0] = typed;
         r->text_size = 1;
     }
