@@ -374,8 +374,9 @@ index marks a pager bound to the slot's v2 range ID. The low bits select
 the endpoint and the record word holds the authenticated byte length.
 The runtime reserves the range at startup and submits `ASSET_PAGE` through
 the fault slot on a read. When bit 62 is also set, the endpoint serves an
-installed range and the runtime reserves addresses at the first use of the
-constant. Without filesystem service, and for its bootstrap dependencies,
+installed range. At the first use of the constant, the runtime requests
+offset zero and binds the range and its first verified Space together.
+An unavailable first chunk leaves that cell’s slice empty. Without filesystem service, and for its bootstrap dependencies,
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and the supervisor holds the objects while the table lives.

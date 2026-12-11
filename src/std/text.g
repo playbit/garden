@@ -248,7 +248,7 @@ fn shape s str, coord int -> Run = {
   for i in 0..count {
     if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance inter.FONT face variation.interaxis glyphs[i].id coord
   }
-  position.apply inter.FONT[definitions.off..definitions.off + definitions.len] inter.FONT[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord
+  position.apply inter.FONT[definitions.off..definitions.off + definitions.len] inter.FONT[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord 1
   var pen = 0
   for i in 0..count {
     glyphs[i].pen = pen
@@ -261,29 +261,31 @@ fn shape s str, coord int -> Run = {
 -- and an emoji ligature request the color glyph when that face has it.
 type Fonts = rec order buffer 3 FontKind, color noto.Face
 
-fn covers bytes str, f truetype.Face, s str -> bool = {
-  if f.units == 0 then return false
-  var b = 0
-  while b < s.len {
-    let cp, n = codepoint s b
-    if unicode.properties cp & unicode.IGNORABLE == 0 && try truetype.glyph bytes f (latin.alias cp) == 0 then return false
-    b = b + n
-  }
+fn intercovers s str -> bool = {
+  let cp, n = codepoint s 0
+  if n == s.len && try truetype.glyph inter.FONT face (latin.alias cp) != 0 then return true
+  var glyphs = buffer Positioned
+  latin.nominal s (ref glyphs)
+  for g in glyphs { if g.invisible == 0 && g.id == 0 then return false }
   true
 }
 
 fn choose fonts ref Fonts, s str -> FontKind, int = {
-  if s.len == 1 && s[0] < 128 then return Inter, 0
+  if fonts.order[0] == Inter && s.len == 1 && s[0] < 128 then return Inter, 0
   var color = 0
   if noto.candidate s then {
-    let bytes = noto.FONT
-    if bytes.len > 0 then {
-      if fonts.color.cmap.len == 0 then fonts.color = noto.open bytes
-      color = noto.glyph fonts.color bytes s
+    for kind in fonts.order {
+      if kind != ColorEmoji then continue
+      let bytes = noto.FONT
+      if bytes.len > 0 then {
+        if fonts.color.cmap.len == 0 then fonts.color = noto.open bytes
+        color = noto.glyph fonts.color bytes s
+      }
+      break
     }
   }
   for kind in fonts.order {
-    if kind == Inter && color == 0 && covers inter.FONT face s then return Inter, 0
+    if kind == Inter && color == 0 && intercovers s then return Inter, 0
     if kind == ColorEmoji && color != 0 then return ColorEmoji, color
     if kind == Cjk && cjk.ready () && cjk.covers (cjk.bytes ()) cjk.family.tt s then return Cjk, 0
   }
@@ -304,7 +306,7 @@ fn fallback s str, coord int, fonts ref Fonts -> Run = {
       break
     }
   }
-  if ascii then return shape s coord
+  if ascii && fonts.order[0] == Inter then return shape s coord
   var glyphs = buffer Positioned
   var pen = 0
   var start = 0

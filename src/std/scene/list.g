@@ -45,7 +45,18 @@ fn glyphrun g ref wgpu.Gpu, fonts opt ref paint.emoji.Fonts, index int, name arr
   var face = text.ColorEmoji
   if index < 0 then {
     face = try stockface name
-    if face == text.Cjk && !text.cjk.ready () then return
+    let absent = face == text.Cjk && !text.cjk.ready () || face == text.ColorEmoji && text.noto.FONT.len == 0
+    if absent then {
+      text.fontinit ()
+      let positions = placements ()
+      var missing = arr 12 byte
+      for i in 0..positions.len / PLACEMENT {
+        store missing 4 (load i32 positions (i * PLACEMENT + 4))
+        store missing 8 (load i32 positions (i * PLACEMENT + 8))
+        paint.glyphs.run g text.Inter k x y em (u32 text.variation.ONE) color missing dim onto
+      }
+      return
+    }
   }
   if face == text.ColorEmoji then {
     paint.emoji.run g (if index >= 0 then fonts else None) index name k x y em (store.faded color paint.batch.fade) dim onto {

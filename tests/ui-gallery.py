@@ -776,11 +776,21 @@ def font_frames(name, text, out):
         frames.append((label, digest))
         if out is not None:
             shutil.copy(BUILD / "frames" / f"{number}.png", out / f"font-{label}.png")
+        return tree
 
     for label in ("Sizes", "Line breaks"):
         point(name, label, True)
         text = rest(name, len(FRAME.findall(text)))
-    capture("mixed", (162, 20220, 20758, 37860))
+    tree = capture("mixed", (162, 20220, 20758, 37860))
+    # The first packet says the row. Read all four packets as presented.
+    glyph_rows = [line for line in tree.splitlines() if " glyph-run at " in line]
+    first = next(i for i, line in enumerate(glyph_rows) if line.endswith('"Garden 🍃 日本語"'))
+    placed = []
+    for line in glyph_rows[first:first + 4]:
+        origin = re.search(r"glyph-run at (-?[\d.]+),(-?[\d.]+)", line)
+        x, y = (round(float(n) * 64) for n in origin.groups())
+        for gid, dx, dy in re.findall(r"(\d+)@(-?\d+),(-?\d+)", line):
+            placed.append(f"gallery glyph {gid} {x + int(dx)} {y + int(dy)}")
     point(name, "Fields", True)
     text = rest(name, len(FRAME.findall(text)))
     point(name, "Type here", True)
@@ -797,7 +807,7 @@ def font_frames(name, text, out):
     if "fallback 2 37860" not in transcript:
         sys.exit("ui-gallery: the font reference program did not complete its mixed line")
     if out is not None:
-        (out / "font-shape.log").write_text(transcript)
+        (out / "font-shape.log").write_text(transcript + "\n" + "\n".join(placed) + "\n")
     return frames
 
 

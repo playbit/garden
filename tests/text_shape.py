@@ -75,7 +75,16 @@ def fallback(transcript, emoji, cjk):
         offset += len(raw)
     actual = [tuple(map(int, row.split()[1:])) for row in transcript if row.startswith("fallback ")]
     assert actual == expected, (actual, expected)
-    print(f"Gallery font sample: {len(actual)} placements across four runs matched HarfBuzz")
+    shown = [tuple(map(int, row.split()[2:])) for row in transcript if row.startswith("gallery glyph ")]
+    assert len(shown) == len(expected), shown
+    # The kit emits 26.6 coordinates at a 13.75-unit em.
+    def fixed(value):
+        return (1 if value >= 0 else -1) * ((abs(value) * 880 + 1024) // 2048)
+    pen = 0
+    for (gid, x, y), (_, expected_gid, _, advance, dx, dy) in zip(shown, expected):
+        assert (gid, x - shown[0][1], y - shown[0][2]) == (expected_gid, fixed(pen + dx), -fixed(dy)), (gid, x, y)
+        pen += advance
+    print(f"Gallery font sample: {len(actual)} placements across four runs matched HarfBuzz in the shaper and on screen")
 
 
 if __name__ == "__main__":

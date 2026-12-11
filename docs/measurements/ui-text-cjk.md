@@ -23,10 +23,10 @@ EL0 cells without nesting. The display was in memory and every boot was
 incognito. One VM ran at a time. The M5 Max built the binaries. Each boot
 waited for a two-sample CPU reading with at least 85% idle.
 
-The nine pre-boot samples recorded 93.90–95.70% idle, one-minute load
-1.59–1.87 and 2,577–2,612 seconds since the last input. The line probe
-used the T10 working tree on `01023163`. The production image hashes for
-the hello comparison appear below.
+The three line probes recorded 95.58–95.99% idle, one-minute load
+1.67–1.70 and 3,994–3,998 seconds since the last input. They used the
+T10 working tree on `63fc52a8` with first-chunk checking. The production
+image hashes for the separate hello comparison appear below.
 
 ## What the drawing cell held
 
@@ -73,31 +73,42 @@ with ink for the six Inter glyphs and 752 for the three CJK glyphs.
 
 | Frame | Shape, ms | Paint and GPU completion, ms | Total, ms |
 |---|---:|---:|---:|
-| First Inter | 0.522 (0.521–0.564) | 18.389 (10.793–401.926) | 18.912 (11.314–402.490) |
-| Repeated Inter | 0.0128 (0.0125–0.0135) | 2.516 (2.371–2.523) | 2.529 (2.384–2.536) |
-| First Japanese | 74.875 (70.892–81.271) | 108.844 (106.723–109.657) | **181.599 (179.735–190.929)** |
-| Repeated Japanese | 0.0366 (0.0353–0.0369) | 2.136 (1.957–2.138) | **2.171 (1.994–2.175)** |
+| First Inter | 0.537 (0.534–0.558) | 17.785 (10.108–17.924) | 18.318 (10.645–18.481) |
+| Repeated Inter | 0.0124 (0.0120–0.0134) | 2.451 (2.388–2.505) | 2.464 (2.400–2.517) |
+| First Japanese | 82.308 (76.865–83.695) | 111.607 (111.572–112.677) | **194.985 (188.471–195.267)** |
+| Repeated Japanese | 0.0376 (0.0370–0.0388) | 2.092 (1.935–2.132) | **2.129 (1.974–2.169)** |
 
 The first Inter draw is also the first outline submission in each boot.
-The first boot's 402 ms is included in its range. The Japanese timing
-starts after two Inter draws. It measures first access with an existing
+The Japanese timing includes acquiring and mapping the first verified
+chunk before binding the font slice in the shaper. It starts after two Inter draws. It measures first access with an existing
 renderer. Origin service is local to the guest. A read over the public
 network will also depend on its transfer and round-trip time.
 
 A separate [two-reader check](../running.md#installed-ranges-with-an-offline-origin)
 read only the sfnt headers of both faces. Two concurrent cold readers
-finished in 97.246 and 99.368 ms. The third reader finished in 5.649 ms
+finished in 104.255 and 108.893 ms. The third reader finished in 4.665 ms
 with verified data already cached. Six unique origin requests served
 the three cells, one descriptor, manifest and first chunk per font.
 
+With a fresh filesystem and no origin, the same two fallback faces
+returned empty slices. Japanese and emoji shaped to Inter glyph zero.
+A renderer receiving two positions for each stock face drew exactly the
+same pixels as the corresponding two Inter missing glyphs. With an
+origin missing the second chunk, a separate reader bound the first one
+and faulted at offset 2,097,152. An origin serving a corrupt first chunk
+was refused before binding with `SYS_ASSET_PAGE_DAMAGED`.
+
 ## tests/hello
 
-Three alternating boot pairs used production images, in the order T9/T10,
-T10/T9 and T9/T10, with the same C hello binary (`a26eda83`). Each boot
-timed one million synchronous NOPs and one million batched NOPs and
-exited zero. Neither image included the line probe’s measurement hook.
+Three alternating boot pairs used integrated production images, in the
+order T9/T10, T10/T9 and T9/T10, with each build’s stock C hello binary
+(T9 `a26eda83`, T10 `55f02b42`). Each boot timed one million synchronous NOPs
+and one million batched NOPs and exited zero. Neither image included
+the line probe’s measurement hook. The six quiet samples recorded
+93.94–95.66% idle, one-minute load 1.80–1.94 and 4,415–4,432 seconds
+since the last input.
 
 | Image (initramfs SHA-256 prefix) | Sync, ns/op, median (range) | Batched, ns/op |
 |---|---:|---:|
-| T9 (`86bba129`) | 1,476 (1,473–1,477) | 9 in all three boots |
-| T10 (`6b69613e`) | 1,479 (1,473–1,480) | 9 in all three boots |
+| T9 (`93ebd2a6`) | 1,477 (1,474–1,483) | 9 in all three boots |
+| T10 (`01f45c60`) | 1,473 (1,472–1,487) | 9 in all three boots |

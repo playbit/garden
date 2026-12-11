@@ -43,6 +43,8 @@ static struct {
 static int64_t  open_error, map_error; /* what the next open or record map answers, if not 0 */
 static uint32_t opens, pagers;
 static const uint8_t* pager_id;
+static bool           pager_first;
+static int64_t        pager_error;
 static jmp_buf        exited;
 static int64_t        exit_code;
 static uint8_t        record_bytes[8];
@@ -55,8 +57,12 @@ int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint6
     opens++;
     return open_error ? open_error : OBJECT + (int64_t)b;
 }
-int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+int64_t cell_space_pager(
+    uint64_t object, const uint8_t id[32], uint64_t length, bool first, uint64_t* va) {
     pagers++;
+    CHECK(first == pager_first);
+    if (pager_error)
+        return pager_error;
     CHECK(object == 2 && id == pager_id && length == 4097);
     *va = SYS_EXTENT_VA;
     return 0;
@@ -327,10 +333,17 @@ static void placed(void) {
     remote[2].object |= CELL_ASSET_INSTALLED;
     table = table_make(least, ENTRIES, remote);
     memory[TABLE].bytes = table;
+    pager_first = true;
     pagers = 0;
     CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && !pagers && !bytes[2] && !length[2]);
     CHECK(blob_map(2, &bytes[2], &length[2]) == 0 && pagers == 1);
     CHECK((uintptr_t)bytes[2] == SYS_EXTENT_VA && length[2] == 4097);
+    pager_error = SYS_ASSET_PAGE_UNAVAILABLE;
+    CHECK(blob_map(2, &bytes[2], &length[2]) == 0 && bytes[2] && !length[2]);
+    pager_error = SYS_ASSET_PAGE_DAMAGED;
+    CHECK(blob_map(2, &bytes[2], &length[2]) == SYS_ASSET_PAGE_DAMAGED);
+    pager_error = SYS_ASSET_PAGE_FULL;
+    CHECK(blob_map(2, &bytes[2], &length[2]) == SYS_ASSET_PAGE_FULL);
     free(table);
     free(catalog);
 }

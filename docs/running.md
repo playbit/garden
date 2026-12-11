@@ -477,14 +477,19 @@ python3 tests/installed-blobs/build.py --reader _build/installed-blobs \
 ./run.sh incognito=1 fs=0 fsclient=1 \
     _build/installed-blobs/fs.g.bin _build/installed-blobs/reader.bin > _build/installed-blobs/cold.log 2>&1
 python3 tests/installed-blobs/check.py _build/installed-blobs/offline.log _build/installed-blobs/cold.log
+./run.sh incognito=1 gpu=0 fs=2 fsclient=3 _build/apps/gpu.bin \
+    _build/installed-blobs/fallback.bin _build/apps/fs.g.bin _build/installed-blobs/done.bin
 ```
 
-The first boot prints `installed no filesystem fallback`. The second prints
-both lengths before the first origin request. Two children read the first
+The first boot prints `installed no filesystem fallback`. In the second,
+two children read the first
 chunk of each face concurrently, then a third reads from the verified
 cache. The `installed origin` lines identify the requested descriptors,
 manifests and chunks. `installed shared cold ns` gives the two competing
-read times followed by the warm read. For a Gallery boot, give this
+read times followed by the warm read. The last boot gives the cell a
+filesystem with an empty cache and no origin. Japanese and emoji shape to
+Inter’s missing glyph, and independently received stock runs draw that
+glyph at both supplied positions. For a Gallery boot, give this
 filesystem the `fs=` role and keep the Gallery's ordinary scene channel.
 To compare the Gallery's mixed line with HarfBuzz and hash its Japanese
 composition before and after commit, run:
@@ -781,7 +786,8 @@ The canvas test draws three weights at two sizes from one bind group. It
 checks that pending quads keep their pixels across both the per-glyph weight
 limit and atlas wraparound, and that a change of the whole alphabet's weight
 fits in one submission. The panel test opens the
-sign-in dialog over a history with thousands of lines. The Home check above
+sign-in dialog over a history with thousands of lines. Its emoji cases use
+the [offline font origin](#installed-ranges-with-an-offline-origin). The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
 [two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
@@ -791,7 +797,8 @@ GPU pixels and checks glyph reuse across sizes.
 ./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log
 python3 tests/text_weight.py /tmp/garden-weight.log
 ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin
-./run.sh incognito=1 _build/tests/homepanel.g.bin
+./run.sh incognito=1 fs=1 fsclient=2 _build/tests/homepanel.g.bin \
+    _build/installed-blobs/fs.g.bin _build/installed-blobs/done.bin
 ```
 
 The QUIC harness needs Go 1.26 on the host and downloads the versions in

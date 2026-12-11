@@ -841,8 +841,10 @@ em. The Gallery's Line breaks page shows `Garden 🍃 日本語` in all three
 faces.
 
 Inter is present at boot. The two Noto faces are ordinary blob constants in
-the shaper and painter. Each cell resolves a face on its first use and reads
-verified chunks through its asset table. Home and its clients send positioned
+the shaper and painter. Each cell checks the first verified chunk before using a face. If the font
+is unavailable, the shaper and painter use the missing-character outline
+from Inter. A successful mapping reads further chunks on demand under the
+filesystem's normal fault rules. Home and its clients send positioned
 glyphs with the face's content hash. [Mapped font faces](scene.md#33-shape-coverage-paint)
 
 The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the

@@ -55,8 +55,9 @@ fn plans f ref Font, data str, script int = {
   f.scripts[script] = true
 }
 
--- Scale signed font-unit coordinates to the line's common em.
-fn units value int, em int -> int = (value * face.units + (if value < 0 then -em / 2 else em / 2)) / em
+-- Horizontal metrics use a 16.16 em multiplier, truncated before
+-- multiplication. At 1000 units per em this can affect a half-unit tie.
+fn units value int, em int -> int = (value * (face.units * 65536 / em) + 32768) / 65536
 
 fn shape f ref Font, data str, s str, weight int, script int -> Run = {
   plans f data script
@@ -71,15 +72,12 @@ fn shape f ref Font, data str, s str, weight int, script int -> Run = {
   let uncached = buffer int
   let count = substitute.apply data[f.sub.off..f.sub.off + f.sub.len] f.subs[script] uncached glyphs
   for i in 0..count {
-    if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance data f.tt f.axis glyphs[i].id coord
+    if glyphs[i].invisible == 0 then glyphs[i].advance = units (variation.advance data f.tt f.axis glyphs[i].id coord) f.tt.units
   }
-  position.apply data[f.defs.off..f.defs.off + f.defs.len] data[f.pos.off..f.pos.off + f.pos.len] f.positions[script] glyphs[0..count] coord
+  position.apply data[f.defs.off..f.defs.off + f.defs.len] data[f.pos.off..f.pos.off + f.pos.len] f.positions[script] glyphs[0..count] coord (f32 face.units / f32 f.tt.units)
   var pen = 0
   for i in 0..count {
     glyphs[i].pen = pen
-    glyphs[i].advance = units glyphs[i].advance f.tt.units
-    glyphs[i].dx = units glyphs[i].dx f.tt.units
-    glyphs[i].dy = units glyphs[i].dy f.tt.units
     pen = pen + glyphs[i].advance
   }
   Run { s, glyphs[0..count], pen, coord }

@@ -430,7 +430,10 @@ int64_t cell_space_extents(
     return 0;
 }
 
-int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length, uint64_t* va) {
+static int64_t extent_open(uint64_t run, uint64_t index);
+
+int64_t cell_space_pager(
+    uint64_t object, const uint8_t id[32], uint64_t length, bool first, uint64_t* va) {
     if (!length || object >= SYS_ASSET_OBJECTS_MAX)
         return SYS_E_INVALID;
     uint64_t blocks = 1 + (length - 1) / SYS_BLOCK_SIZE;
@@ -444,6 +447,13 @@ int64_t cell_space_pager(uint64_t object, const uint8_t id[32], uint64_t length,
         .blocks = blocks,
         .each = 1
     };
+    /* An installed range is optional before it has an address. Acquire and
+     * map its first verified chunk before publishing the run to faults. */
+    if (first) {
+        int64_t r = extent_open(extent_run_count, 0);
+        if (r < 0)
+            return r;
+    }
     *va = SYS_EXTENT_VA + extent_next * SYS_BLOCK_SIZE;
     extent_next += blocks;
     extent_run_count++;
@@ -480,7 +490,8 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     int64_t h;
     for (;;) { /* Bound: CELL_EXTENTS_OPEN_MAX. Keep two neighbors for a split load. */
         h = r->range_id
-              ? hcall(SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
+              ? hcall_fault(
+                    SYS_OP_ASSET_PAGE, (uint64_t)r->owner, index * SYS_BLOCK_SIZE, 0, 0, 0, 0)
               : cell_space_open(r->owner, r->ids + 2 * index);
         if (h != SYS_E_FULL || extent_count <= 1)
             break;

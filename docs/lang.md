@@ -422,7 +422,7 @@ its name is used: index it, slice it, take its `len`, loop over it, pass
 it, or store it in a global or a record. Writing an element is `E014`, as
 for any slice. The slice has a stable address and length for the cell's
 lifetime. For a remote range, reading a byte faults in its verified chunk.
-Asking for the length or taking a slice fetches no payload.
+After binding, asking for the length or taking a slice fetches no further payload.
 Every cell of a program runs the global initializers, each spawned one
 too, so a blob that an initializer uses is mapped in each. The compiler does not hold the bytes, so a blob constant fills no `buffer n byte` field
 of a record constant.
@@ -440,9 +440,12 @@ and charged to none, and the program can read all of it: every blob in it
 is public. Otherwise the Memory is a one-page blob table. Each slot
 names a catalog entry, a local record or a pager for its declared ID.
 An image-installed v2 descriptor binds its pages at first use of the
-constant in each cell. Its length comes from the image, and a byte access
-requests the corresponding verified chunk. A boot without filesystem service
-or a filesystem bootstrap role sees an empty slice for these descriptors.
+constant in each cell, including a first use that only asks its length.
+The runtime acquires its first verified chunk before exposing the slice.
+An unavailable first chunk, missing filesystem or filesystem bootstrap
+role yields an empty slice for that cell’s lifetime. Corruption or a
+resource error ends the cell. After binding, an unavailable later chunk
+ends the cell on its read.
 Other declarations follow the ordinary launch checks. A writable mapping ends the cell with
 `SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A store blob that cannot be mapped ends the cell at that

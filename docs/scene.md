@@ -238,7 +238,9 @@ Only the new outline's rows are uploaded.
 Stock glyph runs name the SHA-256 of the exact sfnt bytes. The shaper
 and the compositor each declare the two Noto faces by their verified range
 IDs. The scene checks the stock glyph ID and weight, then the painter reads
-the face it needs. A client may also register a COLRv1 face through its
+the face it needs. If its own first chunk is unavailable, the painter draws
+Inter’s regular missing glyph in the run’s color at each supplied placement.
+A client may also register a COLRv1 face through its
 existing scene resource channel. [Scene protocol](../cell/scene.h)
 
 | Stock face | Verified public range | Bytes | Licence |

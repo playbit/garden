@@ -68,7 +68,7 @@ void cell_blobs(
         {
             uint64_t va;
             int64_t  r = cell_space_pager(
-                place.object ^ CELL_ASSET_PAGER, slots[i].blob, (uint64_t)place.record, &va);
+                place.object ^ CELL_ASSET_PAGER, slots[i].blob, (uint64_t)place.record, false, &va);
             if (r < 0)
                 cell_exit(r);
             bytes[i] = (const uint8_t*)(uintptr_t)va;
@@ -107,7 +107,15 @@ void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length) {
             place.object ^ (CELL_ASSET_PAGER | CELL_ASSET_INSTALLED),
             table_kept.slots[slot].blob,
             (uint64_t)place.record,
+            true,
             &va);
+        if (r == SYS_E_CLOSED || r == SYS_ASSET_PAGE_MISSING || r == SYS_ASSET_PAGE_OFFLINE
+            || r == SYS_ASSET_PAGE_UNAVAILABLE)
+        {
+            *bytes = table_kept.places;
+            *length = 0;
+            return;
+        }
         if (r < 0)
             cell_exit(r);
         *bytes = (const uint8_t*)(uintptr_t)va;

@@ -783,15 +783,21 @@ sequenceDiagram
     participant C as G cell
     I->>F: Attach scoped inbox, installed ID and length
     I->>C: Start with frozen table
-    C->>C: First use reserves its own address range
-    C->>F: Supervisor forwards first byte fault to scoped inbox
-    F->>F: Verify descriptor, manifest and requested chunk
-    F-->>C: Supervisor returns a read-only chunk grant
+    C->>F: First use requests offset zero through the supervisor
+    F->>F: Verify descriptor, manifest and first chunk
+    F-->>C: Verified Space or error
+    C->>C: Map first chunk and bind range, or keep empty slice if unavailable
 ```
 
 Cells that use none of those constants reserve no addresses for them.
-The first byte load uses the same verified chunk cache, transfer queue
-and concurrent-read sharing as other public ranges. Installed inboxes
+First use, including a length query, requests offset zero through the same
+verified chunk cache and transfer queue as a later fault. A verified cached
+first chunk can bind without an origin. A missing first chunk, unavailable
+origin or closed/timed-out response leaves an empty slice for the lifetime
+of that cell, with no address or page grant reserved. Damage, malformed
+replies and resource failures retain their errors. After binding, the slice
+has a stable address and length. An unavailable or damaged later chunk
+ends the cell at the fault. Installed inboxes
 remain available independently of the eight ordinary session leases.
 
 The session serves verified cache hits directly, including while a transfer

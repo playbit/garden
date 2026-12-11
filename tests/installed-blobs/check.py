@@ -6,7 +6,7 @@ import sys
 offline, cold = (Path(path).read_text() for path in sys.argv[1:])
 assert "installed no filesystem fallback" in offline and "sv: cell 0: exit 0:" in offline
 assert "installed origin " not in offline
-prefix, found, after = cold.partition("installed lengths before first byte 36174296 5038236")
+prefix, found, after = cold.partition("installed idle, no constant read")
 assert found and "installed origin " not in prefix
 reads = re.findall(r"^installed origin ([0-9a-f]{64}) (\d+)$", after, re.M)
 assert len({digest for digest, _ in reads}) == len(reads) == 6, reads

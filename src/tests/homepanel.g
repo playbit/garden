@@ -8,7 +8,7 @@
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.signin std.ui.latin
   use std.scene
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name

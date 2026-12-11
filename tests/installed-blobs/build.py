@@ -16,7 +16,7 @@ def main():
     cli.add_argument("out", type=Path)
     cli.add_argument("files", nargs="+", type=Path)
     cli.add_argument("--record", type=Path, default=ROOT / "_build/app.env")
-    cli.add_argument("--reader", action="store_true", help="also build the two-font cold/warm reader")
+    cli.add_argument("--reader", action="store_true", help="also build the cold/warm reader and missing-font GPU check")
     args = cli.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -64,6 +64,8 @@ def main():
     if args.reader:
         (source / "reader.g").write_bytes((HERE / "reader.g").read_bytes())
         entries.append(("reader", "reader.main"))
+        (source / "fallback.g").write_bytes((HERE / "fallback.g").read_bytes())
+        entries.append(("fallback", "fallback.main"))
     for name, entry in entries:
         with (out / f"{name}.c").open("wb") as compiled:
             run([ROOT / "_build/lang", "build", source, entry], stdout=compiled)

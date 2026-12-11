@@ -1098,15 +1098,19 @@
  * The reply never enters the interrupted program's completion queue. */
 #define SYS_OP_ASSET_PAGE     44
 #define SYS_ASSET_PAGE_STATUS 256
-/* Encoded std.fs.Status values that distinguish terminal read faults. */
-#define SYS_ASSET_PAGE_FULL      (-SYS_ASSET_PAGE_STATUS - 4)
-#define SYS_ASSET_PAGE_DAMAGED   (-SYS_ASSET_PAGE_STATUS - 7)
-#define SYS_ASSET_PAGE_WAIT_NS   SYS_U64(30000000000)
-#define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
-#define SYS_BOOT_PROGRAM_REQUEST 25        /* path: sys_program_key; one SEND-only reply */
-#define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
-#define SYS_BOOT_PROGRAMS_MAX    8
-#define SYS_BOOT_PROGRAM_SHIFT   8 /* WORDS flags, one bit per catalog image needing slots */
+/* Encoded std.fs.Status. A missing or offline first chunk leaves an optional
+ * installed range empty. A failure on an already-bound range ends the cell. */
+#define SYS_ASSET_PAGE_MISSING     (-SYS_ASSET_PAGE_STATUS - 1)
+#define SYS_ASSET_PAGE_OFFLINE     (-SYS_ASSET_PAGE_STATUS - 8)
+#define SYS_ASSET_PAGE_UNAVAILABLE (-SYS_ASSET_PAGE_STATUS - 10)
+#define SYS_ASSET_PAGE_FULL        (-SYS_ASSET_PAGE_STATUS - 4)
+#define SYS_ASSET_PAGE_DAMAGED     (-SYS_ASSET_PAGE_STATUS - 7)
+#define SYS_ASSET_PAGE_WAIT_NS     SYS_U64(30000000000)
+#define SYS_PROGRAM_SIZE_MAX       0x100000u /* runtime publications fit one init cache entry */
+#define SYS_BOOT_PROGRAM_REQUEST   25        /* path: sys_program_key; one SEND-only reply */
+#define SYS_PROGRAMS_MAX           32        /* resource admission uses a 32-bit catalog mask */
+#define SYS_BOOT_PROGRAMS_MAX      8
+#define SYS_BOOT_PROGRAM_SHIFT     8 /* WORDS flags, one bit per catalog image needing slots */
 /* INPUT_CARET(a = Input READ, b = IPA of sys_input_caret, c..f = 0):
  * the current holder reports its focused field and normalized caret only.
  * A machine without a native input method accepts the report locally. */
