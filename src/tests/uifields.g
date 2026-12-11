@@ -712,7 +712,7 @@ fn rowsof f ref std.ui.Field, t view byte -> int, int = {
 -- and gave another version, is laid out anew though it is as long as
 -- the one before.
 fn grows = {
-  use std.ui
+  use std.ui std.scene
   frame ()
   assert (boxof 14).h == 40 && (boxof 14).w == 200
   let _ = ui.set (ref n) ntext "1\n2\n3"
@@ -731,6 +731,22 @@ fn grows = {
   let one, bar = boxes end.id 1 16
   let report = ui.composition.caret ()
   assert one == 1 && report.x == end.x + bar.x && report.y == end.y + end.scrolly + bar.y
+  let tx, rx = channel scene.Msg 4
+  var window = ui.Window { out = tx, inbox = rx }
+  ui.present (ref window)
+  let _ = try recv window.inbox
+  let initial = try decode scene.Up (try recv window.inbox)
+  assert initial.kind == scene.MsgCaret && initial.caret.y == report.y
+  ui.changed = false
+  ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = end.id, scrollx = 0, scrolly = end.scrolly + 1 })
+  let moved = select {
+    recv window.inbox msg => (try decode scene.Up msg).caret
+    default => scene.Caret { }
+  }
+  assert !ui.changed && moved.node == report.node && moved.generation == report.generation && moved.x == report.x && moved.y == report.y + 1
+  ui.inflight = false
+  trim ui.caretout
+  ui.toldcaret = None
   key ui.KEY_UP META
   frame ()
   assert (scrollof (clipof (boxof 14)).id).scrolly == 0
@@ -1175,7 +1191,7 @@ fn compose action std.scene.MarkAction, text str, start u32, end u32, before u32
 }
 
 fn compositions = {
-  use std.ui.composition std.ui std.scene
+  use std.ui std.ui.composition std.scene
   fresh ()
   assert ui.set (ref a) atext "a👩‍🚀"
   grabs = 1
@@ -1205,11 +1221,16 @@ fn compositions = {
   assert ui.set (ref a) atext "abcd"
   a.caret = 1
   a.anchor = 1
+  centered = true
   frame ()
   compose scene.Mark "XX" 2 2 0
-  click (boxof 11).id (4 + xof "aXXbcd" 5) (8000 * MS)
+  let _, shownhead = boxes clip 1 16
+  let startx = int shownhead.x - xof "aXXbcd" 3
+  assert startx > 4
+  click (boxof 11).id (startx + xof "aXXbcd" 5) (3000 * MS)
   settle ()
   assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3 && composition.owner == 0
+  centered = false
   compose scene.Decide "Q\r\nW" 0 0 2
   assert same atext a.len "aQWd"
   key KEY_Z META
@@ -1249,6 +1270,20 @@ fn compositions = {
   assert bars == 2 && composition.source 6 == 4
   compose scene.CancelMark "" 0 0 0
   assert same ntext n.len "one\nTAIL" && composition.owner == 0
+  assert ui.set (ref n) ntext "abc"
+  n.caret = 0
+  n.anchor = 0
+  frame ()
+  compose scene.Mark "\n\n\n\n\n\n\n\n\n\n" 10 10 0
+  let lastrow = composition.caret ()
+  let fieldbox = boxof 14
+  assert (scrollof (clipof fieldbox).id).scrolly < 0
+  var press = scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = fieldbox.id, button = scene.BUTTON_LEFT, x = lastrow.x + f32 (xof "abc" 3) + 1, y = lastrow.y + 4, time = 4000 * MS }
+  ui.handle (encode press)
+  press.what = scene.PointerUp
+  ui.handle (encode press)
+  settle ()
+  assert same ntext n.len "abc" && n.caret == 3 && n.anchor == 3 && composition.owner == 0
   grabs = 3
   frame ()
   assert (composition.caret ()).field == scene.SecretInput

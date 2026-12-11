@@ -656,6 +656,17 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
   }
 }
 
+-- point() takes a box-local x in 64ths and applies padding and scroll.
+-- A single line's actual origin also includes its parent's alignment.
+fn fieldpointx owner u64, multi bool, x i32 -> int = {
+  if multi then return int x * 64
+  let id = int (find (mix owner 1))
+  if id == 0 then return int x * 64
+  let group = int (find (mix owner 2))
+  let offset = if group > 0 then sent[group].n.scrollx else f32 0
+  return (int x - sent[id].fieldx + edit.ed.padx) * 64 - edit.ed.scrollx - int (offset * 64)
+}
+
 -- A field with key k, as std.ui.field is: f and its text t in a box as
 -- boxstyle says, in color at the weight coord, hint in hintcolor while
 -- it is empty. clip is what the program does at the clipboard's
@@ -748,8 +759,8 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     grabbing = false
   }
   if pressin.owner == owner && composition.owner == f.id then {
-    composition.bind f coord oldoff
-    edit.press composition.bytes (int pressin.x * 64) (int pressin.y) pressin.clicks
+    composition.bind f coord oldoff viewheight
+    edit.press composition.bytes (fieldpointx owner multi pressin.x) (int pressin.y) pressin.clicks
     f.anchor = composition.source edit.ed.anchor
     f.caret = composition.source edit.ed.head
     f.upstream = edit.ed.upstream
@@ -766,11 +777,11 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     pressin.owner = 0
   }
   if pressin.owner == owner then {
-    edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks
+    edit.press t (fieldpointx owner multi pressin.x) (int pressin.y) pressin.clicks
     pressin.owner = 0
   }
   if dragin.owner == owner then {
-    edit.drag t (int dragin.x * 64) (int dragin.y)
+    edit.drag t (fieldpointx owner multi dragin.x) (int dragin.y)
     dragin.owner = 0
   }
   if edit.dragging != 0 && edit.dragof == f.id && held != owner then edit.release ()
@@ -835,8 +846,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   if !shown && composition.owner == f.id then composition.cancel ()
   let marked = shown && composition.owner == f.id
   if marked then {
-    composition.bind f coord oldoff
-    if multi then edit.ed.scrolly = edit.viewport composition.bytes oldoff viewheight
+    composition.bind f coord oldoff viewheight
     edit.reveal composition.bytes
     fieldrows composition.bytes me owner f coord bb color hint hintcolor multi shown oldoff viewheight
     edit.unbind (ref composition.preview)

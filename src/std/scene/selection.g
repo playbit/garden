@@ -29,6 +29,7 @@ global sourcelen int
 global owner int = -1
 global node u32
 global lifetime u64
+global surfacepacket int
 global cached int = -1
 global top f32
 global bottom f32
@@ -39,6 +40,7 @@ global dragging bool
 fn clear = {
   owner = -1
   cached = -1
+  sourcelen = -1
   dragging = false
   anchor = 0
   head = 0
@@ -57,16 +59,18 @@ fn index f ref store.Frame -> bool = {
       break
     }
   }
-  if group < 0 then {
-    clear ()
-    return false
-  }
   trim lines
   trim stops
-  let old = if cached >= 0 then sourcelen else -1
-  var changed = false
-  sourcelen = 0
   cached = f.id
+  if group < 0 then return false
+  surfacepacket = -1
+  if group >= f.above then {
+    var s = group
+    while s >= f.above && f.rows[s].tree.node.kind != Surface { s = s - 1 }
+    if s >= f.above then surfacepacket = s
+  }
+  var size = 0
+  var changed = false
   top = f.rows[group].tree.visy
   bottom = top + f.rows[group].tree.vish
   let depth = f.rows[group].tree.depth
@@ -83,13 +87,12 @@ fn index f ref store.Frame -> bool = {
       continue
     }
     if n.kind != GlyphRun || n.flags & NODE_SELECTABLE == 0 then continue
-    let base = sourcelen
+    let base = size
     let count = glyphcount n
     for b in int (n.textsize - n.saidsize)..int n.textsize {
       let v = r.tree.text[b]
-      if old >= 0 && (sourcelen >= old || source[sourcelen] != v) then changed = true
-      source[sourcelen] = v
-      sourcelen = sourcelen + 1
+      if sourcelen < 0 then source[size] = v else if size >= sourcelen || source[size] != v then changed = true
+      size = size + 1
     }
     let row = if n.rowfirst == 0 then n.id else n.rowfirst
     let empty = count == 0 && n.rowfirst == n.id
@@ -114,13 +117,23 @@ fn index f ref store.Frame -> bool = {
       if r.tree.y < l.top then l.top = r.tree.y
       if r.tree.y + n.h > l.bottom then l.bottom = r.tree.y + n.h
     }
-    if !empty && lines.len > 0 && (count > 0 || n.rowfirst != 0 && lines[lines.len - 1].row == row && lines[lines.len - 1].parent == n.parent) then lines[lines.len - 1].after = sourcelen
+    if !empty && lines.len > 0 && (count > 0 || n.rowfirst != 0 && lines[lines.len - 1].row == row && lines[lines.len - 1].parent == n.parent) then lines[lines.len - 1].after = size
   }
-  if lines.len == 0 || old >= 0 && (changed || old != sourcelen) then {
-    clear ()
-    return false
-  }
+  if changed || sourcelen >= 0 && size != sourcelen then trim lines
+  if lines.len == 0 then return false
+  if sourcelen < 0 then sourcelen = size
   true
+}
+
+-- A frame still in flight can prepare its geometry but cannot retire the shown range.
+fn displayed f ref store.Frame = { if owner >= 0 && !index f then clear () }
+
+-- The selected group's containing surface must still be open, even when another
+-- surface is keeping the chain alive. Tiles may take the chord when there is no chain.
+fn permitted f ref store.Frame, chain bool -> bool = {
+  if anchor == head || !index f then return false
+  if surfacepacket >= 0 then return store.openrow f.rows[surfacepacket]
+  !chain
 }
 
 fn offset x f32, y f32 -> int = {
@@ -159,7 +172,10 @@ fn start f ref store.Frame, j int, x f32, y f32 -> bool = {
   owner = r.slot
   node = r.tree.node.id
   lifetime = r.lifetime
-  if !index f then return false
+  if !index f then {
+    clear ()
+    return false
+  }
   anchor = offset x y
   head = anchor
   dragging = true
@@ -178,21 +194,34 @@ fn paintline i int, cursor ref int, k paint.Clip, dim u32, scale f32 = {
   cursor = line + 1
   let lo = if anchor < head then anchor else head
   let hi = if anchor > head then anchor else head
-  if hi <= stops[l.first].offset || lo >= l.after then return
-  var left = stops[l.first].drawn
+  let left, right = span line lo hi
+  if right > left then {
+    let edges = paint.Edges { f32 (store.pixel left scale), f32 (store.pixel l.drawtop scale), f32 (store.pixel right scale), f32 (store.pixel l.drawbottom scale) }
+    paint.box k { x = edges.left / scale, y = edges.top / scale, w = (edges.right - edges.left) / scale, h = (edges.bottom - edges.top) / scale, pixels = Some edges } 0x3C003B0039003500 dim
+  }
+}
+
+-- A selected hard break occupies the same four-unit stub as a field's newline.
+fn span line int, lo int, hi int -> float, float = {
+  let l = lines[line]
+  let end = if line + 1 < lines.len then stops[lines[line + 1].first].offset else sourcelen
+  if hi <= stops[l.first].offset || lo >= end then return 0, 0
+  var newline = false
+  if end > l.after && hi > l.after then {
+    let begin, after = text.linebreak.paragraph source[l.after..end] 0
+    newline = after > begin && l.after + begin < hi && l.after + after > lo
+  }
+  var left = if lo >= l.after then l.drawright else stops[l.first].drawn
   var right = l.drawright
   for s in l.first..l.end {
     let q = stops[s]
-    if q.offset <= lo then left = q.drawn
+    if lo < l.after && q.offset <= lo then left = q.drawn
     if q.offset >= hi then {
       right = q.drawn
       break
     }
   }
-  if right > left then {
-    let edges = paint.Edges { f32 (store.pixel left scale), f32 (store.pixel l.drawtop scale), f32 (store.pixel right scale), f32 (store.pixel l.drawbottom scale) }
-    paint.box k { x = edges.left / scale, y = edges.top / scale, w = (edges.right - edges.left) / scale, h = (edges.bottom - edges.top) / scale, pixels = Some edges } 0x3C003B0039003500 dim
-  }
+  left, if newline then l.drawright + 4 else right
 }
 
 fn bytes -> str = {

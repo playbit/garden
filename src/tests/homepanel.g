@@ -1,4 +1,4 @@
--- Multiline history must leave room for the chip, weight controls and
+-- Multiline history must leave room for the chip and
 -- the two actions in Home's signed-out dialog.
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
 -- Line-heavy and face-switch-heavy bubbles draw on different budgets.
@@ -67,7 +67,7 @@ fn main = {
   assert ui.lost == 0
   print "homepanel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
-  assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245 (latin.medium ())).nodes == 1
+  assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
   var mixed = buffer byte
@@ -218,6 +218,15 @@ fn waits = {
   assert shimmers () == 0
   assert data.post t data.Person 0 "Anne" "Fix it"
   assert shimmers () == 1 && samestr waited "Waiting for agent..."
+  assert data.post t data.Note 0 "G model" "8096 tokens of G written"
+  assert data.waiting t == 1
+  let failure = "The G model did not answer: the conversation has more tokens than the context's 8192"
+  assert data.post t data.Note 0 "Home" failure
+  assert data.waiting t == 1
+  assert data.post t data.Note 0 "G model" failure
+  assert data.waiting t == 0 && shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Try again"
+  assert data.waiting t == 1 && shimmers () == 1
   data.agent = buffer 64 byte
   assert shimmers () == 0
   data.live = false
@@ -281,18 +290,18 @@ fn samestr a buffer 512 byte, b str -> bool = {
 -- alike, including the empty one after a final separator. In the full
 -- history, dropping an older message preserves room for the composer.
 fn separators = {
-  use sys.home std.ui sys.home.data sys.home.answers std.ui.latin
+  use sys.home sys.home.data std.ui sys.home.answers
   assert answers.oneline "日本語"
   assert !answers.oneline "ab"
   assert !answers.oneline "a b"
   assert !answers.oneline "a b"
   var note = buffer byte
   for _ in 0..1200 { for b in " " { push note b } }
-  let predicted = home.panel.textcost note 240 (latin.medium ())
+  let predicted = home.panel.textcost note 240
   assert predicted.elements == 1201 && predicted.nodes == 0
   ui.describe {
     let start = ui.count
-    latin.paragraph note 0 240 (latin.medium ())
+    ui.latin.paragraph note 0 240 (ui.latin.medium ())
     assert ui.count - start == predicted.elements
   }
   let thread = data.threads.len
@@ -306,7 +315,7 @@ fn separators = {
   var found = false
   for i in 0..ui.count {
     let e = ref ui.els[i]
-    if e.kind == ui.TextElement && latin.identical latin.lines[e.off].run.source "composer" then found = true
+    if e.kind == ui.TextElement && ui.latin.identical ui.latin.lines[e.off].run.source "composer" then found = true
   }
   assert found && ui.lost == 0
 }

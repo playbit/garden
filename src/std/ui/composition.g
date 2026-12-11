@@ -26,6 +26,8 @@ global fieldid u64
 global fieldkind scene.InputKind = scene.NoInput
 global fieldel int
 global rowel int
+global scrolls arr scene.DEPTH_MAX u32
+global nscrolls int
 global x int
 global y int
 global pending opt scene.Composition = None
@@ -115,16 +117,15 @@ fn apply f ref Field, t view byte, m scene.Composition = {
 
 -- Work on the displayed byte offsets with the ordinary wrapper, hit tester
 -- and caret. Its row table is keyed by the version of the marked replacement.
-fn bind f ref Field, coord int, off int = {
+fn bind f ref Field, coord int, off int, high int = {
   let room = edit.ed.room / 64
   let padx = edit.ed.padx
   let pady = edit.ed.pady
-  let scrolly = edit.ed.scrolly
   edit.unbind f
   edit.bindroom (ref preview) bytes coord off room bytes.len
   edit.ed.padx = padx
   edit.ed.pady = pady
-  edit.ed.scrolly = scrolly
+  if f.flags & FIELD_MULTI != 0 then edit.ed.scrolly = edit.viewport bytes off high
 }
 
 fn begin = {
@@ -149,6 +150,7 @@ fn caret -> scene.Caret = {
   reported = fieldowner
   reportedfield = fieldid
   reportedkind = field
+  nscrolls = 0
   var cx = f32 x
   var cy = f32 y
   if node != 0 && rowel >= 0 then {
@@ -157,6 +159,8 @@ fn caret -> scene.Caret = {
     var p = els[rowel].parent
     while p >= fieldel {
       if els[p].b.scroll then {
+        scrolls[nscrolls] = els[p].node
+        nscrolls = nscrolls + 1
         let group = ref sent[int els[p].node].n
         cx = cx + group.scrollx
         cy = cy + group.scrolly
@@ -165,4 +169,29 @@ fn caret -> scene.Caret = {
     }
   }
   scene.Caret { node = node, generation = generation, field = field, x = cx, y = cy, w = (if node == 0 then 0 else 1), h = (if node == 0 then 0 else 16) }
+}
+
+-- A retained scroll can move the shown row without asking the program to
+-- describe new rows. Move the last report by just that group's delta.
+fn scrolled node u32, dx f32, dy f32 = {
+  if caretout.len == 0 || dx == 0 && dy == 0 then return
+  for i in 0..nscrolls {
+    if scrolls[i] == node then {
+      if let old = toldcaret then {
+        var a = old
+        a.x = a.x + dx
+        a.y = a.y + dy
+        let went = select {
+          send caretout[0] (encode scene.Up { kind = scene.MsgCaret, caret = a }) => true
+          default => false
+        }
+        if !went then {
+          changed = true
+          return
+        }
+        toldcaret = Some a
+      }
+      return
+    }
+  }
 }

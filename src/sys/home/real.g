@@ -94,6 +94,19 @@ fn queue kind RequestKind, cell int, name str, where str, other str -> bool = {
   true
 }
 
+-- Withdraw an agent operation that is still waiting in Home. An operation
+-- already on the wire keeps its slot until its reply arrives.
+fn withdrawop s int -> bool = {
+  for i in nsent..nasks {
+    if asks[i].kind == AskOp && asks[i].cell == s then {
+      for j in i + 1..nasks { asks[j - 1] = asks[j] }
+      nasks = nasks - 1
+      return true
+    }
+  }
+  false
+}
+
 -- A stop, a pause or a resume of cell queued, for the incarnation inc its
 -- row had when it was asked (data.act): the gateway carries it to sv,
 -- which refuses the request when another cell has started in the slot

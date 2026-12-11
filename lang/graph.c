@@ -1757,6 +1757,11 @@ int graph_end(struct graph* g, int status) {
     return status;
 }
 
+int graph_session_snapshot(struct graph* g, const char* name, struct session* s) {
+    int named = readers_begin(g) ? graph_session_get(g, name, s) : -1;
+    return graph_end(g, named);
+}
+
 /* ---- open, sessions, abort --------------------------------------------------- */
 
 static uint32_t    session_count;
@@ -2758,6 +2763,14 @@ int graph_check(struct graph* g, const char* where) {
 }
 
 int graph_hash(struct graph* g, const char* where, const char* name) {
+    if (name[0] == 0) {
+        struct where w;
+        if (!graph_begin(g) || !graph_where_get(g, where, &w)) {
+            return graph_end(g, 2);
+        }
+        graph_print_hash(g, w.root);
+        return graph_end(g, 0);
+    }
     int status = read_begin(g, where, 0);
     if (status == 0) {
         uint32_t leaf = ns_at(g->m, name);

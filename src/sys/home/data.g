@@ -469,11 +469,21 @@ fn count t int -> int = {
   n
 }
 
+-- Older Home stores kept a failed model turn as a note. Its terminal
+-- message still settles the turn when Home restores the conversation.
+fn answers m int -> bool = {
+  let who = messages[m].who
+  if who != Note then return who == Agent || who == Card
+  if !same messages[m].author "G model" then return false
+  let s = text m
+  real.starts s "The G model did not answer: " || same s "The G model was not asked: the llm cell's Channel refused the request, full or closed."
+}
+
 fn waiting t int -> int = {
   var n = 0
   for m in 0..messages.len {
     if messages[m].thread == t then {
-      if messages[m].who == Person then n = n + 1 else if messages[m].who == Agent || messages[m].who == Card then n = 0
+      if messages[m].who == Person then n = n + 1 else if answers m then n = 0
     }
   }
   n
@@ -774,6 +784,7 @@ fn landing t int = {
   push landed t
   activity[t] = buffer 128 byte
   threads[t].state = Landed
+  llm.closed t
   shown[t].time = look.words "Just now"
   shown[MAIN].behind = shown[MAIN].behind + 1
   follow threads[t].name "main"
@@ -785,6 +796,7 @@ fn landing t int = {
 fn discard t int = {
   activity[t] = buffer 128 byte
   threads[t].state = Discarded
+  llm.closed t
   follow threads[t].name "main"
   save ()
 }

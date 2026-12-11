@@ -1843,13 +1843,24 @@ fn snap v f32, scale f32 -> f32 = f32 (pixel (float v) scale) / scale
 
 fn pixel v float, scale f32 -> int = under (v * float scale + 0.5)
 
+-- A clip specified by its two endpoints, including a root tile or the
+-- viewport supplied to a local display-list painter.
+fn snapclip k paint.Clip, scale f32 -> paint.Clip = paint.Clip { snap k.x0 scale, snap k.y0 scale, snap k.x1 scale, snap k.y1 scale, k.round }
+
 -- Round all four edges independently. Subtracting a far-off origin from
 -- a visible endpoint and adding it back in binary32 can lose a pixel.
 fn snapedges x float, y float, w f32, h f32, scale f32 -> paint.Edges = paint.Edges { f32 (pixel x scale), f32 (pixel y scale), f32 (pixel (x + float w) scale), f32 (pixel (y + float h) scale) }
 
-fn snapbox n scene.Node, x float, y float, scale f32 -> paint.Box = {
+-- Snap to the frozen frame's display scale. An inspector picture can
+-- paint that frame at a different number of pixels per unit.
+fn snapbox n scene.Node, x float, y float, scale f32, target f32 -> paint.Box = {
   let p = snapedges x y n.w n.h scale
-  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, n.radii, clampalpha n.bordercolor, n.border, n.blur, Some p }
+  var raster = p
+  if target != scale then {
+    let ratio = float target / float scale
+    raster = paint.Edges { f32 (float p.left * ratio), f32 (float p.top * ratio), f32 (float p.right * ratio), f32 (float p.bottom * ratio) }
+  }
+  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, n.radii, clampalpha n.bordercolor, n.border, n.blur, Some raster }
 }
 
 -- The shift to the nearest device pixel, in pixels. A distant first
@@ -2165,7 +2176,7 @@ global walks arr 144 Walk = arr 144 Walk
 fn place f ref Frame, k int, clip paint.Clip, region u32 = {
   f.ticks = now
   f.period = period
-  walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, drawclip = clip, slot = k }
+  walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, drawclip = snapclip clip f.scale, slot = k }
   walk f region
 }
 
@@ -2198,6 +2209,7 @@ fn kept v float, size f32, lo f32, hi f32 -> float = {
 -- that asks for input does, behind its children that ask. One that a
 -- surface holds is placed after it, over it.
 fn above f ref Frame, display paint.Clip = {
+  let drawclip = snapclip display f.scale
   var d = 0
   while d < ndeferred {
     let e = deferred[d].met
@@ -2219,8 +2231,8 @@ fn above f ref Frame, display paint.Clip = {
       tr.visw = vis.x1 - vis.x0
       tr.vish = vis.y1 - vis.y0
     }
-    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = display, resource = -1, input = true, dim = e.dim }
-    walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, drawclip = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = drawclip, resource = -1, input = true, dim = e.dim }
+    walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, drawclip = drawclip, depth = e.depth + 1, slot = e.slot, dim = e.dim }
     walk f region
   }
   ndeferred = 0
@@ -2408,7 +2420,8 @@ fn shownof r ref Placed -> int = {
 
 -- What row r of a frame draws, as a rectangle in units inside its clip:
 -- one with nothing in it for a row that draws nothing. A shadow reaches
--- past its box, and a canvas draws inside its own. A box of a backdrop
+-- past its box, and a canvas draws inside its own. A fractional outline
+-- may cover part of either edge pixel. A box of a backdrop
 -- paint with a blur draws whatever its color is.
 fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   let scale = f.scale
@@ -2422,7 +2435,15 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   }
   if n.kind == GlyphRun then return clipwide r.clip r.x r.y n.w n.h
   if n.kind == Canvas then return paint.cut r.clip (snapedges r.x r.y n.w n.h scale) scale 0
-  if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
+  if n.kind == Outline then {
+    if clampalpha n.color >> 48 == 0 || n.w * scale < paint.SPECK || n.h * scale < paint.SPECK then return paint.Clip { }
+    let x = float (f32 r.x)
+    let y = float (f32 r.y)
+    let s = float scale
+    let p = paint.Edges { f32 (under (x * s)), f32 (under (y * s)), f32 (-under (-(x + float n.w) * s)), f32 (-under (-(y + float n.h) * s)) }
+    return paint.cut r.clip p scale 0
+  }
+  if n.kind != Box then return paint.Clip { }
   let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
   if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
@@ -2963,18 +2984,15 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       let glassy = pass < 0 && glass && read < BACKDROPS && reads r f
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
-        if !pictured && r.tree.vish != 0 && shownof r != 0 then {
-          pictured = true
-          picture = shownof r
-          k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
-        } else {
-          if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
-            next = 0
-            pictured = false
-            i = i + 1
-            continue
-          }
-          k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
+        k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
+        picture = if pictured then 0 else shownof r
+        if k.x0 >= k.x1 || k.y0 >= k.y1 || picture == 0 && (drawsof r == 0 || next >= c.listlen) then {
+          next = 0
+          pictured = false
+          i = i + 1
+          continue
+        }
+        if picture != 0 then pictured = true else {
           if next == 0 then listrow.first = 0
           listed = c.listat + next + NODE_BYTES
           n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
@@ -2991,7 +3009,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if glassy then {
         let tint = if r.dim then dimmed (clampalpha n.color) else clampalpha n.color
         let edge = if r.dim then dimmed (clampalpha n.bordercolor) else clampalpha n.bordercolor
-        var b = snapbox n worldx worldy f.scale
+        var b = snapbox n worldx worldy f.scale screen.scale
         b.border = edge
         b.blur = 0
         wet = paint.backdrop g ground.t k b n.source[0] tint turn
@@ -3009,14 +3027,14 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
       }
       if picture != 0 then {
-        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
+        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale screen.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
       } else if n.kind == Box then {
-        let b = snapbox n worldx worldy f.scale
+        let b = snapbox n worldx worldy f.scale screen.scale
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
           if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
           paint.box k b (clampalpha n.color) dim
         }
-      } else if n.kind == Outline && r.tree.vish != 0 then {
+      } else if n.kind == Outline then {
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim 0
       } else if n.kind == GlyphRun then {
         let size = glyphcount n * PLACEMENT

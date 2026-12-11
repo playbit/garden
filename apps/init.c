@@ -848,6 +848,7 @@ static int64_t cell_start(
     uint64_t              size,
     const char*           name,
     int64_t               boot,
+    bool                  private_display_boot,
     int64_t               sync,
     uint64_t              ram_share,
     struct started*       made,
@@ -862,7 +863,10 @@ static int64_t cell_start(
     a.binary = (uint64_t)mem;
     a.size = size;
     if (boot)
-        a.boot = (struct sys_attachment){ .handle = (uint64_t)boot, .rights = SYS_RIGHT_SAME };
+        a.boot = (struct sys_attachment){
+            .handle = (uint64_t)boot,
+            .rights = private_display_boot ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME
+        };
     if (sync)
         a.sync = (struct sys_attachment){ .handle = (uint64_t)sync, .rights = SYS_RIGHT_SAME };
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT);
@@ -1049,6 +1053,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         binaries[k].size,
         binaries[k].path,
         boot,
+        k == display_owner && k != home_cell && clipboard_admin != 0,
         o0,
         0,
         &made,
@@ -1935,6 +1940,30 @@ static int64_t offer_clipboard(int64_t boot, int home) {
     if (result < 0)
         drop(client);
     return result;
+}
+
+/* Deliver the ordinary grant through a one-shot inbox created by init. Its only
+ * receiver moves onto the current display boot channel without TRANSFER or DUPLICATE. */
+static void grant_display_clipboard(void) {
+    if (!clipboard_admin)
+        return;
+    int64_t reader;
+    int64_t writer = cell_channel_create(
+        1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
+    if (writer < 0)
+        return;
+    if (uncounted(reader) >= 0 && offer_clipboard(writer, 0) >= 0) {
+        struct sys_boot_message m = { .kind = SYS_BOOT_CLIENT, .flags = SYS_BOOT_CLIENT_CLIPBOARD };
+        struct sys_attachment   a = {
+            .handle = (uint64_t)reader, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
+        };
+        if (sys_boot_slots(&m, 1) != 1)
+            fail("clipboard grant inbox slot");
+        if (cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0) >= 0)
+            reader = 0;
+    }
+    drop(reader);
+    drop(writer);
 }
 
 static void start_clipboard(void) {
@@ -5387,6 +5416,7 @@ static int64_t restart_slot(
                 b->size,
                 b->name,
                 boot,
+                r == &desktop[0] && !r->home && clipboard_admin != 0,
                 owner,
                 b->ram_share,
                 made,
@@ -5961,6 +5991,7 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
             objects[o].size,
             q->name,
             e1,
+            false,
             o0,
             q->size,
             &made,
@@ -6260,14 +6291,12 @@ static void lifecycle(const struct sys_event* e) {
         /* Only the current standalone display owner can claim this incarnation's
          * session. Readers that only consume DISPLAY and INPUT keep the usual boot. */
         const uint32_t clipboard_request = SYS_BOOT_CLIENT_CLIPBOARD;
-        if (compositor_clipboard && e->endpoint == (uint64_t)to_display && e->ncaps == 1
+        if (compositor_clipboard && e->endpoint == (uint64_t)to_display && !e->ncaps
             && e->size == sizeof clipboard_request
-            && !memcmp(e->payload, &clipboard_request, sizeof clipboard_request))
+            && memcmp(e->payload, &clipboard_request, sizeof clipboard_request) == 0)
         {
             compositor_clipboard = false;
-            int64_t reply = (int64_t)e->caps[0];
-            if (!clipboard_admin || offer_clipboard(reply, 0) < 0)
-                (void)tell(reply, SYS_BOOT_CLIENT, clipboard, clipboard_request, NULL, 0, 0);
+            grant_display_clipboard();
         }
         /* Only the current compositor's exact, empty boot record acknowledges a frame.
          * It is an ordinary cell: even a malformed reply may carry live handles. */
@@ -6326,6 +6355,7 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         objects[root].size,
         "#system", /* START and RETIRE reserve #, including on packaged boots. */
         child,
+        false,
         0,
         0,
         &made,

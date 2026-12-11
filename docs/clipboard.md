@@ -49,8 +49,14 @@ A program launched by `garden start HASH LABEL clipboard` or
 `std.clipboard.open`. Add `client` to receive the scene channel too. A
 headless provider keeps its channel, memory and outstanding promises across
 compositor recovery. Init gives a replacement desktop client a new channel.
-Init reserves one port for Home and admits up to 14 other clients. When Home owns the display, its compositor publishes through Home’s port. A standalone compositor claims one ordinary port by sending a reply channel with its clipboard request on its private display boot endpoint. Init offers it once per display incarnation when the session clipboard is available. A start
-request with every client port occupied returns `SYS_E_FULL`. The private
+Init reserves one port for Home and admits up to 14 other clients. When Home owns
+the display, its compositor publishes through Home’s port. A standalone compositor
+claims one ordinary port with a four-byte request on its private display boot
+endpoint. Init creates a one-shot inbox for the grant and moves its receive handle
+onto that display endpoint. The display boot handle, the grant inbox and the
+clipboard port cannot be transferred out of that incarnation. Init offers it once
+per display incarnation when the session clipboard is available. A start request
+with every client port occupied returns `SYS_E_FULL`. The private
 client endpoints stay in the receiving cell. When it closes its port or
 exits, the service retires the reader and returns the slot to init.
 Each port is bound to one client's offer and request numbers. The session
