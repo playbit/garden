@@ -4,7 +4,7 @@ Home's text is Inter at 13.75 units, shaped in the program and sent as glyph
 runs (docs/home.md 5). Each case reads `garden tree glyphs`, which prints a
 run's placements in 26.6 from its origin and the text its row's first run
 says, and compares the placements with an independent HarfBuzz shape of the
-same text at the weight shown.
+same text in Medium.
 """
 from itertools import groupby
 from pathlib import Path
@@ -23,7 +23,7 @@ from home_clipboard import Clipboard
 
 SAMPLE = "AV office -> x́"
 PARAGRAPH = "A narrow paragraph: office -> x́ with several words and visible ink."
-RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ \S+ color (\w+) (.*)$")
+RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ ([\d.]+)x([\d.]+) color (\w+) (.*)$")
 PLACED = re.compile(r"(\d+)@(-?\d+),(-?\d+)")
 BLACK = "3c00000000000000"
 WHITE = "3c003c003c003c00"
@@ -75,8 +75,9 @@ def pixel(v):
 class Run:
     def __init__(self, m):
         self.x, self.y, self.w, self.h = (round(float(v)) for v in m.groups()[:4])
-        self.ink = m[5]
-        tail = m[6]
+        self.visible = float(m[5]) > 0 and float(m[6]) > 0
+        self.ink = m[7]
+        tail = m[8]
         self.glyphs = []
         at = 0
         while True:
@@ -116,11 +117,11 @@ def composer(tree):
     return [n for n in runs(tree) if n.base == FIELDY + BASE and n.x >= FIELDX - 16]
 
 
-def reference(font, text, weight=MEDIUM):
+def reference(font, text):
     """HarfBuzz's glyphs of text, each its id, cluster, pen, dx, dy and advance in font units."""
     pen = 0
     out = []
-    for g in shape(font, text.encode(), weight=weight):
+    for g in shape(font, text.encode(), weight=MEDIUM):
         out.append((g["g"], g["cl"], pen, g["dx"], g["dy"], g["ax"]))
         pen += g["ax"]
     return out, pen
@@ -146,8 +147,8 @@ def verify(glyphs, nodes, x0=None, top=None):
     return left // 64, base // 64 - BASE
 
 
-def verify_row(font, text, nodes, weight=MEDIUM, x0=None, top=None):
-    glyphs, _ = reference(font, text, weight)
+def verify_row(font, text, nodes, x0=None, top=None):
+    glyphs, _ = reference(font, text)
     return verify(glyphs, nodes, x0, top)
 
 
@@ -248,7 +249,7 @@ def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
            re.finditer(r"mixed glyph (\d+) (\d+) (\d+) (\d+) (\d+)", transcript)]
     assert got == [e[:5] for e in console], (got, console)
 
-    # Home's field draws it at the panel's weight, Medium.
+    # Home's field draws it in Medium.
     expected, pen = mixed(MIXED, MEDIUM)
     marks = [FIELDX]
     offset = 0
@@ -390,54 +391,6 @@ def exercise(home, name, out):
     print(f"Home: caret {end} → {mark} → {space} → {half}; selection [{half},{space}) in the -> ligature; "
           "one backspace removed 78 cc 81")
 
-    # Vary a focused field and a wrapped message together. Compare each
-    # presented step with the independent host shape at the displayed weight.
-    # An agent's bubble here is 196 wide: the panel's 280 less 32, 8/9 of
-    # that less its 24 of padding (sys.home.panel, sys.home.look.bubble).
-    focus()
-    home.paste(name, SAMPLE)
-    cli("thread", "say", "2", "W" * 30)
-    coverage = {}
-    breaks = {}
-    previous = None
-    for weight in [MEDIUM, *range(600, 901, 100), *range(800, 99, -100), *range(200, MEDIUM + 1, 100)]:
-        if previous is not None:
-            x, y = label("+" if weight > previous else "-")
-            cli("input", f"move {x + 3} {y + 6}", "down left", "up left", "move 800 600")
-        previous = weight
-        glyphs, advance = reference(font, SAMPLE, weight)
-        cx = FIELDX + pixel(advance)
-        ws, wadvance = reference(font, "W" * 30, weight)
-        expected = wrap(ws, wadvance, "W" * 30, 196)
-        def bubbled(t):
-            return [row for row in rows(t, WHITE).values() if all(set(n.ids) == {ws[0][0]} for n in row)]
-        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"box at {cx},{FIELDY} 1x{LINE}" in t
-                     and [row[0].said for row in bubbled(t)] == ["W" * (b - a) for a, b in expected])
-        verify_row(font, SAMPLE, composer(shown), weight, x0=FIELDX, top=FIELDY)
-        bubble = bubbled(shown)
-        assert [sum(len(n.glyphs) for n in row) for row in bubble] == [b - a for a, b in expected], weight
-        lefts = set()
-        for (a, b), row in zip(expected, bubble):
-            lefts.add(verify(ws[a:b], row)[0])
-            assert row[0].said == "W" * (b - a)
-        assert len(lefts) == 1
-        breaks[weight] = [b - a for a, b in expected]
-        shot(f"weight-{weight}")
-        px = png(out / f"weight-{weight}.png")
-        assert px(cx, FIELDY) == (0, 0, 0)
-        ground = px(1250, FIELDY + 8)[0]
-        coverage[weight] = sum(ground - px(x, y)[0] for x in range(FIELDX, cx) for y in range(FIELDY, FIELDY + LINE))
-    assert coverage[100] < coverage[500] < coverage[900]
-    assert breaks[100] != breaks[900]
-    print("Home weight 100/500/900 ink and row lengths:",
-          [(w, coverage[w], breaks[w]) for w in (100, 500, 900)])
-    key(102)
-    cli("input", "key 42 down")
-    key(107)
-    cli("input", "key 42 up")
-    key(14)
-    caret(FIELDX)
-
     # A run's payload is 256 bytes: the row's text, which its first run says,
     # and 12 bytes a placement. The rest of the row's glyphs go in a second run.
     focus()
@@ -543,7 +496,7 @@ def exercise(home, name, out):
         cli("thread", "say", "3", "A⌚" * 900 + ending)
     tail = [g[0] for g in reference(font, "END")[0]]
     def latest_visible(t):
-        visible = [gid for n in runs(t) if 40 <= n.y < 700 for gid in n.ids]
+        visible = [gid for n in runs(t) if n.visible and n.ink == WHITE for gid in n.ids]
         return (earlier.search(t) and hint(t) and
                 any(visible[i:i + len(tail)] == tail for i in range(len(visible))))
     wait(tree, latest_visible)

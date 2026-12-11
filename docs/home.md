@@ -807,9 +807,6 @@ shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
 glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
 line will be, and `widetitle` a title, for a box sized by what it will
 say.
-The thread panel's conversation and composer have a weight of their
-own, which the controls above the composer change from 100 to 900 in
-steps of 100. It starts at the design's 500.
 The bundled Inter face is its optical size 14 and covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
 The kit shapes each supported emoji grapheme with the pinned Noto Color Emoji
