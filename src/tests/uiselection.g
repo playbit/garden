@@ -12,6 +12,63 @@ fn same a str, b str -> bool = {
   true
 }
 
+-- A point inside the glyph that starts at this byte in the frozen frame.
+fn glyphpoint bytepos int -> f32, f32 = {
+  use std.scene.selection
+  for i in 0..selection.lines.len {
+    let l = selection.lines[i]
+    for k in l.first..l.end {
+      let q = selection.stops[k]
+      if q.offset == bytepos then return q.x + 1, l.top + 1
+    }
+  }
+  assert false
+  0, 0
+}
+
+fn firstspan line int, lo int, hi int -> float, float = {
+  var cursor = std.scene.selection.lines[line].first
+  let a, b = std.scene.selection.span line lo hi (ref cursor)
+  a, b
+}
+
+fn granular group int = {
+  use std.scene.selection
+  let x, y = glyphpoint 10
+  let left, top = glyphpoint 0
+  let right, bottom = glyphpoint 17
+  assert selection.start (ref shown) group x y 1000000000
+  assert selection.start (ref shown) group x y 1100000000
+  assert same (selection.bytes ()) "grass"
+  selection.move (ref shown) right bottom
+  assert same (selection.bytes ()) "grass\r\n\nblue"
+  selection.move (ref shown) left top
+  assert same (selection.bytes ()) "green   grass"
+  selection.move (ref shown) x y
+  assert same (selection.bytes ()) "grass"
+  assert selection.start (ref shown) group x y 1200000000
+  assert same (selection.bytes ()) "green   grass\r\n"
+  selection.move (ref shown) right bottom
+  assert same (selection.bytes ()) "green   grass\r\n\nblue "
+  selection.move (ref shown) left top
+  assert same (selection.bytes ()) "green   grass\r\n"
+  assert selection.start (ref shown) group x y 2200000000
+  assert selection.anchor == selection.head
+}
+
+-- The source word bc occupies two disjoint intervals of the row.
+fn reordered -> arr 56 byte = {
+  var letter = arr 56 byte
+  store letter 4 (i32 1920)
+  store letter 16 (i32 640)
+  store letter 40 (i32 1280)
+  for i in 0..4 {
+    letter[48 + i] = byte i
+    letter[52 + i] = "a bc"[i]
+  }
+  letter
+}
+
 fn main = {
   use std.scene std.scene.selection std.scene.store std.ui
   ui.start { kind = scene.MsgInfo, w = 600, h = 600 } (arr 32 byte)
@@ -43,7 +100,7 @@ fn main = {
       let x = r.tree.x + 1
       let y = r.tree.y + 1
       assert store.pick (ref shown) x y store.PICK_SELECT == i
-      assert selection.start (ref shown) i x y
+      assert selection.start (ref shown) i x y 1
       selection.move (ref shown) 10000 10000
       assert same (selection.bytes ()) (if groups == 1 then EXPECTED else if groups == 2 then longtext[0..490] else "\n\r\n")
       if groups == 1 then {
@@ -54,12 +111,15 @@ fn main = {
           let l = selection.lines[line]
           let next = selection.stops[selection.lines[line + 1].first].offset
           if next > l.after && selection.source[l.after] == 32 then {
-            let left, right = selection.span line l.after next
+            let left, right = firstspan line l.after next
             assert left == right
             soft = true
           }
         }
         assert soft
+        granular i
+        assert selection.start (ref shown) i x y 3300000000
+        selection.move (ref shown) 10000 10000
         let packet = selection.lines[0].packet
         let record = ref shown.rows[packet].tree
         let bytepos = int (record.node.textsize - record.node.saidsize)
@@ -79,11 +139,11 @@ fn main = {
         record.text[bytepos] = old
       }
       if groups == 3 then {
-        let left, right = selection.span 0 0 1
+        let left, right = firstspan 0 0 1
         assert right - left == 4
-        let cr, lf = selection.span 1 1 3
+        let cr, lf = firstspan 1 1 3
         assert lf - cr == 4
-        let a, b = selection.span 0 1 3
+        let a, b = firstspan 0 1 3
         assert a == b
       }
       if groups == 2 then {
@@ -91,7 +151,7 @@ fn main = {
         assert selection.stops[1].offset == 489
       }
     } else if n.kind == scene.GlyphRun && n.flags & scene.NODE_SELECTABLE == 0 then {
-      assert !selection.start (ref shown) (store.pick (ref shown) (r.tree.x + 1) (r.tree.y + 1) store.PICK_SELECT) (r.tree.x + 1) (r.tree.y + 1)
+      assert !selection.start (ref shown) (store.pick (ref shown) (r.tree.x + 1) (r.tree.y + 1) store.PICK_SELECT) (r.tree.x + 1) (r.tree.y + 1) 1
     }
   }
   assert groups == 3
@@ -121,9 +181,8 @@ fn main = {
   let ok = scene.NoReason
   assert store.put 0 { id = 503, kind = scene.Surface, w = 64, h = 20 } "" 0 ok == ok
   assert store.put 0 { id = 504, parent = 503, kind = scene.Group, flags = scene.NODE_SELECTABLE, w = 64, h = 20 } "" 0 ok == ok
-  var letter = arr 14 byte
-  letter[13] = 97
-  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 8, h = 16, textsize = 14, saidsize = 1 } letter 0 ok == ok
+  let letter = reordered ()
+  assert store.put 0 { id = 505, parent = 504, kind = scene.GlyphRun, flags = scene.NODE_SELECTABLE, resource = std.text.fontname, em = 13, weight = 16384, w = 40, h = 16, textsize = 56, saidsize = 4 } letter 0 ok == ok
   store.open (ref shown) 3 1 1 1
   store.place (ref shown) 0 { x1 = 600, y1 = 600 } 0
   shown.above = shown.rows.len
@@ -132,7 +191,17 @@ fn main = {
   let edge = scene.SURFACE_EDGE + 1
   let hit = store.pick (ref shown) edge edge store.PICK_SELECT
   assert hit >= shown.above && shown.rows[hit].tree.node.id == 504
-  assert selection.start (ref shown) hit edge edge
+  assert selection.start (ref shown) hit edge edge 1
+  assert selection.start (ref shown) hit edge edge 2
+  assert same (selection.bytes ()) "bc"
+  var stop = selection.lines[0].first
+  let first, middle = selection.span 0 2 4 (ref stop)
+  let third, end = selection.span 0 2 4 (ref stop)
+  assert third - first == 20 && end - first == 30
+  let second, last = firstspan 0 0 1
+  assert middle - first == 10 && last - second == 10 && second - first == 30
+  let caret, _ = selection.hit (f32 last) edge
+  assert caret == 1
   selection.move (ref shown) 60 15
   assert selection.permitted (ref shown) true
   store.endsurface (store.node 0 503)

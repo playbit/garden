@@ -979,8 +979,9 @@ and deletion step by Unicode extended grapheme boundaries, including
 flags, joiner sequences and combining marks the font cannot draw, and
 the two characters of an arrow ligature have separate caret stops. A
 press puts the caret at the nearest stop, the second in a row takes
-the word and the third all, and the pointer moved with the button held
-selects from there. A selection is drawn as its box, with no caret,
+the word and the third the source paragraph, including its hard break.
+A held drag extends by that same unit in either direction from the
+original selection. Soft wraps stay in the same paragraph. A selection is drawn as its box, with no caret,
 and a field without the keys shows neither. To hear that drag a field
 hears every move of the pointer over it, held or not, each a turn of
 its program's in which nothing is described: the scene tells a node

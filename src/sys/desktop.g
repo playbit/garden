@@ -1220,15 +1220,15 @@ fn input c ref Caps, r InputRecord = {
     if r.value != 0 then {
       let frame = ref host.snapshots[host.visible]
       if selection.owner >= 0 then host.dirty = true
-      selection.clear ()
       if buttonsheld == 0 && grab.slot < 0 && r.code == scene.BUTTON_LEFT then {
         let j = scene.store.pick frame.frame pointerx pointery scene.store.PICK_SELECT
-        if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery then {
+        if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery r.time then {
           host.dirty = true
           buttonsheld = buttonsheld | u32 1 << r.code
           return
         }
       }
+      selection.clear ()
       buttonsheld = buttonsheld | u32 1 << r.code
       let free = grab.slot < 0
       if free then {

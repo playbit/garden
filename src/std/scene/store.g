@@ -2972,8 +2972,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         continue
       }
       if selected && r.tree.node.kind == GlyphRun && r.tree.node.flags & NODE_SELECTABLE != 0 then {
-        if !paint.room 1 then paint.part g onto
-        selection.paintline i (ref selectedline) k dim f.scale
+        selection.paintline g onto i (ref selectedline) k dim f.scale screen.scale
       }
       var n = r.tree.node
       var worldx = r.x

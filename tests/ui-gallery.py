@@ -761,6 +761,22 @@ def selection_frames(name, text, out):
     text = rest(name, len(FRAME.findall(text)))
     if capture("field") != before or '"é"' not in garden("tree", "-n", name).stdout:
         sys.exit("ui-gallery: typing into the field did not restore the paragraph")
+
+    # Both gestures begin and end inside the first word. Only the last
+    # down stays held during the move. Park the cursor at the same pixel
+    # as the single-drag reference before comparing the paragraph.
+    for count, label in ((2, "word"), (3, "paragraph")):
+        point(name, "é", True)
+        events = ["down left", "up left"] * (count - 1)
+        garden("input", "-n", name, first, *events, "down left", f"move {x + 7} {y + 5}", "up left", last)
+        text = rest(name, len(FRAME.findall(text)))
+        current = capture(label)
+        if label == "paragraph" and current != selected:
+            sys.exit("ui-gallery: triple-click drag did not keep the whole wrapped paragraph")
+        if label == "word":
+            changed = [i % width for i, (a, b) in enumerate(zip(before, current)) if a != b]
+            if not changed or max(changed) < 20 or max(changed) > 55:
+                sys.exit("ui-gallery: double-click drag did not keep the first word")
     return frames
 
 

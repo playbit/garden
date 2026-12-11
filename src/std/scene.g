@@ -622,3 +622,9 @@ fn glyph px view byte, g int, s str = {
     }
   }
 }
+
+-- Successive primary presses can form one gesture within half a second
+-- and five scene units of the preceding press on each axis.
+const CLICKTIME u64 = 500000000
+
+const CLICKNEAR f32 = 5
