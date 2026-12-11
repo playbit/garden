@@ -1141,7 +1141,12 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
     install_deadline = 0;
     if (result == SHARE_MISSING)
         return INIT_E_NOSOURCE;
-    return result == SHARE_OK && store_settle(&before) == 0 ? 0 : INIT_E_SOURCEPIN;
+    if (result != SHARE_OK || store_settle(&before) != 0)
+        return INIT_E_SOURCEPIN;
+    if (!memcmp(peer.root, source, sizeof peer.root))
+        fetch_failed = 0;
+    status_changed();
+    return 0;
 }
 
 /* IMPORT's loader: the files of the text (struct source_file each, then

@@ -28,9 +28,14 @@ def shared_hash(digest):
 
 
 def relay_until_close(listener, publisher, mode, connected=None):
-    """Relay source frames, optionally cutting the link or pacing a single object."""
     listener.settimeout(60)
-    with listener.accept()[0] as dest, socket.socket(socket.AF_UNIX) as src, selectors.DefaultSelector() as poll:
+    with listener.accept()[0] as dest:
+        relay_frames(dest, publisher, mode, connected)
+
+
+def relay_frames(dest, publisher, mode, connected=None):
+    """Relay source frames, optionally cutting the link or pacing a single object."""
+    with socket.socket(socket.AF_UNIX) as src, selectors.DefaultSelector() as poll:
         src.connect(str(publisher))
         if connected:
             connected()
@@ -85,10 +90,10 @@ def exercise(tmp, package):
     child = tree / "child.g"
     root = tree / "system.g"
 
-    def garden(n, op, *args, ok=True, peer=None):
+    def garden(n, op, *args, ok=True, peer=None, text=None):
         r = subprocess.run([BUILD / "garden", op, "-n", n, *map(str, args)], cwd=ROOT,
                            env=env if peer is None else dict(env, GARDEN_SOURCE_PEER=str(peer)),
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=240)
+                           input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=240)
         assert (r.returncode == 0) == ok, (op, n, args, r.stdout)
         return r.stdout
 
@@ -335,6 +340,43 @@ def exercise(tmp, package):
         garden(b, "src", "collect")
         assert garden(b, "src", "status", lasting).startswith("installed ")
         print("Recovered installed pin offline; ready root ran beyond the test timeout and powered off", flush=True)
+
+        # Race another pin against END, then recover without restarting Source.
+        for h in (remote, incompatible, bad, lasting):
+            garden(b, "src", "drop", h)
+        garden(b, "src", "collect")
+        garden(b, "src", "open", "main", "slots")
+        for i in range(16):
+            garden(b, "src", "put", "slots", "", text=f"fn sample = exit ({i})")
+            slot = garden(b, "src", "hash", "slots", "sample").split()[0]
+            if i < 15:
+                garden(b, "src", "publish", slot)
+        manage(a)
+        with socket.socket(socket.AF_UNIX) as recipient:
+            recipient.connect(str(BUILD / (b + ".peer.sock")))
+            assert "fetching" in garden(b, "src", "add", remote)
+            garden(b, "src", "publish", slot)
+            relay_frames(recipient, publisher, "complete")
+        until = time.monotonic() + 10
+        while True:
+            failed = garden(b, "src", "status", remote)
+            if failed.startswith("failed "):
+                break
+            assert time.monotonic() < until, failed
+            time.sleep(.05)
+        assert re.match(r"failed [1-9]\d* objects [1-9]\d* bytes", failed), failed
+        previous = garden(b, "roots")
+        assert "could not retain" in garden(b, "stage", remote, ok=False)
+        assert garden(b, "roots") == previous
+        assert garden(b, "src", "status", remote) == failed
+        garden(b, "src", "drop", slot)
+        garden(b, "stage", remote)
+        assert f"trial: root {remote}, attempts 0" in garden(b, "roots")
+        installed = garden(b, "src", "status", remote)
+        assert installed == failed.replace("failed", "installed", 1), installed
+        assert garden(b, "src", "status", remote) == installed
+        assert garden(b, "src", "log", "main") == authored
+        print("Recovered on the same instance:", installed.strip(), flush=True)
     finally:
         for n in (b, a):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env, capture_output=True)
