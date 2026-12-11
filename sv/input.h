@@ -26,7 +26,7 @@ void input_open(const struct display_mode* mode);
 /* A descriptor of the main thread's wait is readable: a device's events,
  * turned into records and given to the holder, or the scan's tick, or
  * the script's. 1 when fd was the layer's, else 0. */
-int input_readable(int64_t fd);
+int input_readable(int64_t fd, uint32_t signals);
 /* At the end of a run: how many records slow holders lost, if any. */
 void input_report(void);
 /* c is no longer the Input's holder: what it lost counts for the report.
@@ -47,7 +47,9 @@ void input_record(struct sys_input* r);
 void input_inject(struct sys_input* r);
 /* Validate key metadata before accepting a batch. Resolve layout-less keys
  * under the input lock, in delivery order, after the whole batch is valid. */
-int input_key_valid(const struct sys_input* r);
+void input_caret(const struct sys_input_caret* report); /* sv lock held */
+int  input_mark_valid(const struct sys_input* r);
+int  input_key_valid(const struct sys_input* r);
 /* The last logical key at each evdev position, and how many positions still
  * hold each logical modifier. A release retires only its own position. */
 struct input_keys {

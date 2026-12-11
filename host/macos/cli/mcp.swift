@@ -204,7 +204,8 @@ let tools: [Tool] = [
              + "\"key CODE down|up|repeat\" a key by its Linux code "
              + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
              + (graphOnly ? "" : "file instead replays a script, \"<ms> <event>\" per line, at its times. ")
-             + "sv refuses a batch with a pointer outside the display or a bad event, and takes none of it.",
+             + "sv refuses a batch with a pointer outside the display or a bad event, and takes none of it."
+             + " For a field, mark START END BEFORE [UTF8_HEX] changes its composition, decide with the same arguments commits it, and cancel discards it.",
          properties: graphOnly ? ["events": strings("the events, in order")]
              : ["events": strings("the events, in order"), "file": prop("string", "a script to replay, " + pathsAre)],
          required: [], readOnly: false),

@@ -83,6 +83,19 @@ or for USB.
   `struct sys_input`, with the pointer's axes scaled from that range as
   a USB pointer's are; the port is found by its node at boot, so the
   look for devices ends at once.
+- **The input method.** The window implements `NSTextInputClient`. It
+  keeps only text the Mac supplied. A native mark, decision or cancellation
+  uses port type `0x8002`, with the action in the code and a host generation
+  in the value. Four little-endian 32-bit words give the selection’s start
+  and end in UTF-8 bytes, the number of preceding graphemes to replace and
+  the text length. The record has 192 bytes of text storage. In the reverse
+  direction, a 24-byte caret report carries the generation, field kind and
+  four display fractions measured from the top left. The view converts the
+  rectangle to screen coordinates for the candidate window. A change of
+  target discards the native mark. A secret field accepts no composition.
+  Substring queries return nil. A suffix replacement can use complete
+  graphemes of text supplied by the Mac or one preceding grapheme of
+  unknown content. The host refuses other unknown replacement ranges.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
   the axis. `isMouseCoalescingEnabled` is off, so that AppKit does not

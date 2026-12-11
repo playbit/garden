@@ -189,8 +189,8 @@ void emit_runtime_enter(struct emitter* em) {
      * reach the record together, not one at a time as a C cell takes them
      * from sv's queue: with another record's SYS_CQ_ENTRIES, a move and 25
      * wheel steps in one write left the compositor the move and the last
-     * 16. 10 KiB of the arena, before main makes a buffer, in a program
-     * with std.input.events T. */
+     * 16. Only programs with std.input.events T reserve this storage, separate
+     * from the buffers available to application channels. */
     if (em->inputs_tag != 0) {
         ebuf_printf(b, "    g_inputs_chan = g_events_open(%u, SYS_INPUT_QUEUE);\n", em->inputs_tag);
     }

@@ -554,10 +554,10 @@ has to reach.
 | Undo | In the kit: one list of steps for the window's fields, each step its field's. An undo in a field takes out that field's last step, whichever field had the keys or was edited since. Typing is grouped by pauses of 350 ms. A step is an edit, the bytes it took out and put in, not a copy of the text. A program with its own undo reads those chords before the field does | A step holds runs too |
 | Focus | One field of a window has the keys. It moves by a press, by Tab in the order the fields are described, and by the program's request | The same |
 | Clipboard | The program's: the field hands it the text of a copy or a cut and the ticket of a paste, and the program puts in what the clipboard answers | A second flavor with runs |
-| Composition | Composed text is an event of its own, apart from the keys. Garden's own input method and text replacement send it on hardware, and a host sends it where Garden runs under one. The kit holds the marked range and draws it underlined until the text is decided. A key already carries its physical code, logical key and up to 32 counted UTF-8 bytes. The host layout or the system key map supplies them. Chords match the logical key. Marked text and candidate placement remain open. | The same |
+| Composition | The Mac input method sends a mark, a decision or a cancellation independently of keys. The kit draws the mark underlined and commits a decision as one paste. The sender receives the focused field kind and the caret rectangle on its aligned, scrolled row. On the Mac, the field handles editing shortcuts while the input method is active. | The same |
 | Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
 | Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
-| Caret anchor | The kit knows the caret's box and a range's, where a menu is hung for a completion list or floating tools. Not built until one is wanted | A range anchor serves a link's popover |
+| Caret anchor | A focused field sends its local caret box. When a scroll group inside that field moves within the rows already described, the kit sends the moved caret box without describing the field again. The compositor clips it to the field in the shown frame and sends the box to the input method for its candidate window. | A range anchor serves a link’s popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.
@@ -683,14 +683,11 @@ gallery is the one caller of each.
 
 ## 5) Left out, by name
 
-[The text plan](ui_text_plan.md) covers a key's own text, composed
-text and selecting shown text.
+[The text plan](ui_text_plan.md) covers selecting shown text and the remaining font work.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
-- **Composed text** (3.10, "Composition"): the
-  event, Garden's input method and text replacement, and each host's
-  port.
+- **Other input methods.** Garden’s hardware input method, text replacement and a web composition sender remain open. The Mac sender is described in [the runner](vzrun.md).
 - **Selecting shown text** (3.9).
 - **Undo among several people, and changes of focus as undo steps.** A
   person's undo should take out that person's own edit and leave what

@@ -137,6 +137,7 @@ static void say_input(const struct sys_input* in) {
                 SAY("wheel sideways ");
             }
             break;
+        case SYS_INPUT_COMPOSITION: SAY("composition"); break;
         case SYS_INPUT_KEY:
             if (in->value == 1) {
                 SAY("key down ");

@@ -101,6 +101,41 @@ static uint8_t nibble(uint8_t c, uint32_t line) {
     return 0;
 }
 
+/* mark|decide START END BEFORE [UTF8_HEX], or cancel. The native generation
+ * is reserved to window input; scripts always address the current focus. */
+static void composition(
+    struct sys_input* r,
+    const uint8_t*    s,
+    uint64_t          end,
+    uint64_t*         i,
+    uint32_t          line,
+    uint32_t          action) {
+    r->kind = SYS_INPUT_COMPOSITION;
+    r->code = action;
+    if (action == SYS_INPUT_CANCEL)
+        return;
+    const uint8_t* w;
+    uint32_t       values[3];
+    for (uint32_t k = 0; k < 3; k++) {
+        uint64_t n = word(s, end, i, &w);
+        int64_t  v = number(w, n, line);
+        if (v < 0 || (uint64_t)v > UINT32_MAX)
+            bad(line, "negative or large composition offset");
+        values[k] = (uint32_t)v;
+    }
+    r->start = values[0];
+    r->end = values[1];
+    r->before = values[2];
+    uint64_t n = word(s, end, i, &w);
+    if (n > 2 * SYS_MARK_TEXT_MAX || (n & 1))
+        bad(line, "composition text is at most 192 hex byte pairs");
+    r->text_size = (uint32_t)(n / 2);
+    for (uint32_t k = 0; k < r->text_size; k++)
+        r->mark[k] = (uint8_t)((nibble(w[2 * k], line) << 4) | nibble(w[2 * k + 1], line));
+    if (!input_mark_valid(r))
+        bad(line, "invalid UTF-8 text or selection in composition");
+}
+
 /* One line into events[count]. */
 static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
     uint64_t       i = 0;
@@ -157,6 +192,17 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
         }
         e->r.code = dx != 0 ? 1 : 0;
         e->r.value = (int32_t)(dx != 0 ? dx : dy);
+    } else if (word_is(w, n, "mark") || word_is(w, n, "decide") || word_is(w, n, "cancel")) {
+        composition(
+            &e->r,
+            s,
+            end,
+            &i,
+            line,
+            word_is(w, n, "mark") ? SYS_INPUT_MARK
+            : word_is(w, n, "decide")
+                ? SYS_INPUT_DECIDE
+                : SYS_INPUT_CANCEL);
     } else if (word_is(w, n, "key")) {
         e->r.kind = SYS_INPUT_KEY;
         const uint8_t* a;

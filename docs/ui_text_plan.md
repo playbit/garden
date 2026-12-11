@@ -20,7 +20,7 @@ against `dfd3a6e8` on 2026-12-11.
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
-section 5 lists as left out what is planned here: composed text and selecting shown text. The steps
+section 5 lists as left out what is planned here: selecting shown text. The steps
 are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
 which its measurement entries and pull requests cite.
 
@@ -118,57 +118,10 @@ unless marked as a guess.
 | [T4, built](measurements/ui-text-cache.md) | Share shaped lines by their bytes and weight. Keep each line’s breaks at its last width | Element-key lookup and two wrap walks per description | See [the kit](home.md#5-the-kit-stdui) | None |
 | [T5, built](scene.md#32-one-draw-vocabulary-in-floats) | Snap box edges and row origins to display pixels | Fractional box edges and baselines | The compositor rounds each box edge and the row's first baseline origin | `scene_node.row_first` names a sibling glyph run or the first draw of a canvas line |
 | [T6, built](m5.md#52-cellsceneh) | Keys carry physical code, logical key and counted UTF-8 | The two client US tables | See [input](m5.md#3-the-input-object-and-its-event) | `sys_input` and `scene_msg_key` |
-| T7 | Composed text as an event, and the caret's box back | Nothing: none is built | About 150 lines of G in the kit, more for the splice into layout, and the Mac runner's port | `cell/scene.h`: a message each way |
+| [T7, built](home.md#5-the-kit-stdui) | Marked text, grapheme replacement and the focused caret rectangle | Direct text entry during composition | [Mac input method](vzrun.md) | A scene message each way and the Input caret report |
 | T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T7. Composed text
-
-Text being composed reaches a field as an event of its own, apart from
-keys, and the field says back where its caret is.
-
-- **Adds, to the focus.** The marked text, the selected part of it,
-  whether it is decided, and how many graphemes before the caret it
-  takes the place of.
-- **Adds, from the client.** While a field has the keys: the caret's box
-  and what the field is, so that a host places its candidates there and
-  composes nothing into a secret.
-- **The sender reads nothing** of the field in version 1. It has the
-  caret's box and what it sent itself.
-- **In the kit.** The kit holds the marked text in a buffer of its own,
-  for the one field that has the keys, and draws it underlined in its
-  row. The program's bytes hold only decided text, so a program that
-  reads its text at each description needs to know nothing of composing.
-  Decided text goes in as a paste does, as one undo step. About 150
-  lines of G before the splice.
-- **The splice.** Layout reads the field's text with the marked text in
-  place of what it replaces: the selection, or the graphemes before the
-  caret that the event names. `std.ui.edit.wraps` lays out a field of
-  many lines from a scratch copy already, and the splice goes there.
-  Rows after it then count bytes the program's array does not have, and
-  each place that maps a row to bytes takes that offset. Not sized.
-- **Its first sender** is the Mac runner, with marked text and the
-  decided text only. Without a sender the message has no caller
-  (AGENTS.md 2.2). Scripted input sends it for the test.
-- **Done when.** On the Mac a Japanese or a pinyin input method composes
-  in a gallery field with its candidates at the caret. A scripted test
-  composes, changes the marked text twice and decides: the program's
-  bytes are as they were until it decides, then hold the decided text,
-  and one undo takes it out. A decided text that takes the place of one
-  grapheme takes out a whole emoji sequence. Escape in the middle leaves
-  the text as it was. A secret gets none. Until T10's face is in, the
-  marked text of a Japanese or a pinyin input method draws as missing
-  glyphs, and a dead key, ´ then e, checks the drawing with Inter alone.
-- **Protocol.** Two messages in `cell/scene.h`. The marked text has to
-  fit one: a channel's value across cells is 240 bytes at most
-  (`docs/cells_plan.md`), so the bound is near 200 bytes unless a Memory
-  object carries more.
-- **Unsure.** What a program's write to the text does while a
-  composition is in flight. The simplest is that the marked text is
-  dropped, and the sender then has to be told.
-- **After T6.** Decided text and a key's text enter a field the same
-  way.
 
 ### T8. Selecting shown text
 

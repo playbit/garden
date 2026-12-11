@@ -65,19 +65,9 @@ void input_key_resolve(struct sys_input* r, struct input_keys* held) {
     }
 }
 
-/* Every producer agrees on scalar values, shortest-form UTF-8 and the named
- * key range. Empty text on a resolved key is meaningful; an unresolved key
- * has no text until the system map sees the preceding modifiers. */
-int input_key_valid(const struct sys_input* r) {
-    uint32_t size = r->text_size;
-    uint32_t key = r->logical;
-    if (r->kind != SYS_INPUT_KEY)
-        return size == 0 && key == 0;
-    if (size > SYS_KEY_TEXT_MAX || (size != 0 && (r->value == 0 || key == 0))
-        || (key >= 0xd800 && key <= 0xdfff) || key > SYS_KEY_NAMED + 0x2ff)
-        return 0;
-    for (uint32_t i = 0; i < size;) { /* Bound: SYS_KEY_TEXT_MAX. */
-        uint32_t c = r->text[i++];
+static int utf8_valid(const uint8_t* text, uint32_t size) {
+    for (uint32_t i = 0; i < size;) { /* Bound: SYS_MARK_TEXT_MAX. */
+        uint32_t c = text[i++];
         if (c < 128)
             continue;
         if (c < 0xc2 || c > 0xf4)
@@ -87,7 +77,7 @@ int input_key_valid(const struct sys_input* r) {
             return 0;
         uint32_t cp = c & (0x7fu >> (n + 1));
         for (uint32_t j = 0; j < n; j++) {
-            uint32_t b = r->text[i++];
+            uint32_t b = text[i++];
             if ((b & 0xc0) != 0x80)
                 return 0;
             cp = (cp << 6) | (b & 63);
@@ -97,4 +87,33 @@ int input_key_valid(const struct sys_input* r) {
             return 0;
     }
     return 1;
+}
+
+/* Every producer agrees on scalar values, shortest-form UTF-8 and the named
+ * key range. Empty text on a resolved key is meaningful; an unresolved key
+ * has no text until the system map sees the preceding modifiers. */
+int input_key_valid(const struct sys_input* r) {
+    uint32_t size = r->text_size;
+    uint32_t key = r->logical;
+    if (r->start != 0 || r->end != 0)
+        return 0;
+    if (r->kind != SYS_INPUT_KEY)
+        return size == 0 && key == 0;
+    if (size > SYS_KEY_TEXT_MAX || (size != 0 && (r->value == 0 || key == 0))
+        || (key >= 0xd800 && key <= 0xdfff) || key > SYS_KEY_NAMED + 0x2ff)
+        return 0;
+    return utf8_valid(r->text, size);
+}
+
+/* A native mark and a scripted mark have the same checked UTF-8 boundaries.
+ * A zero native generation is refused separately by the input port. */
+int input_mark_valid(const struct sys_input* r) {
+    uint32_t n = r->text_size;
+    if (r->code > SYS_INPUT_CANCEL || r->value != 0 || n > SYS_MARK_TEXT_MAX || r->start > r->end
+        || r->end > n)
+        return 0;
+    if (r->code == SYS_INPUT_CANCEL)
+        return n == 0 && r->before == 0;
+    return (r->start == n || (r->mark[r->start] & 0xc0) != 0x80)
+        && (r->end == n || (r->mark[r->end] & 0xc0) != 0x80) && utf8_valid(r->mark, n);
 }

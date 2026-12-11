@@ -178,7 +178,8 @@ type Up = rec
   cell u32,
   resource store.Resource,
   object opt cap Memory,
-  reply opt wchan wgpu.Grant
+  reply opt wchan wgpu.Grant,
+  caret Caret
 
 -- A client's message as its forwarder hands it on: the client's slot, the
 -- slot's generation then, so that a gone client's last messages are not
@@ -262,7 +263,8 @@ type Client = rec
   held u64,
   letgo int,
   gpuasked bool,
-  gpuname u32
+  gpuname u32,
+  caret Caret
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
@@ -458,6 +460,16 @@ fn unsent c ref PeerCaps, i int, k int = {
 global revoked arr 7 bool
 global keyrequest opt u32
 
+-- A report belongs to its channel's client. Invalid reports withdraw the
+-- caret so a host cannot continue a composition with obsolete geometry.
+fn reportcaret k int, a Caret = {
+  clients[k].caret = Caret { }
+  if a.field != TextInput && a.field != MultiInput && a.field != SecretInput then return
+  if a.node == 0 || a.generation == 0 || !store.position a.x || !store.position a.y then return
+  if a.w <= 0 || a.h <= 0 || !store.extent a.w || !store.extent a.h then return
+  clients[k].caret = a
+}
+
 fn receive c ref PeerCaps, w ref Fwd = {
   let k = w.slot
   if w.end then {
@@ -525,6 +537,10 @@ fn receive c ref PeerCaps, w ref Fwd = {
   }
   if kind == u32 MsgRelease then {
     release c k w.m.resource.hash
+    return
+  }
+  if kind == u32 MsgCaret then {
+    reportcaret k w.m.caret
     return
   }
   if kind == u32 MsgKeys then {

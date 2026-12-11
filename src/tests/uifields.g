@@ -50,7 +50,8 @@ global heard buffer 1024 byte = buffer 1024 byte
 global grabs int = 0
 
 global hide bool = false
-global hinting bool = false
+global hinting bool
+global centered bool = false
 global redescribe bool = false
 global nwide int = 200
 global many bool = false
@@ -96,6 +97,7 @@ fn main = {
   std.scene.store.make 0
   coord = std.ui.latin.medium ()
   keys ()
+  compositions ()
   submitting ()
   clipboard ()
   nodes ()
@@ -126,7 +128,13 @@ fn view = {
   if p.clicked then clicks = clicks + 1
   if !hide then {
     take 1
-    let sent = ui.latin.field 1 (ref a) atext { w = 150, h = 24, padx = 4, color = 11 } INK "hint" GREY coord { what gesture text =>
+    var style = ui.Box { w = 150, h = 24, padx = 4, color = 11 }
+    if centered then {
+      style.h = 64
+      style.across = ui.Center
+      style.along = ui.Center
+    }
+    let sent = ui.latin.field 1 (ref a) atext style INK "hint" GREY coord { what gesture text =>
       if what == ui.edit.PASTE then { let _ = ui.paste (ref a) atext board[0..board.len] }
       clipped what gesture text
     }
@@ -704,7 +712,7 @@ fn rowsof f ref std.ui.Field, t view byte -> int, int = {
 -- and gave another version, is laid out anew though it is as long as
 -- the one before.
 fn grows = {
-  use std.ui
+  use std.ui std.scene
   frame ()
   assert (boxof 14).h == 40 && (boxof 14).w == 200
   let _ = ui.set (ref n) ntext "1\n2\n3"
@@ -720,6 +728,25 @@ fn grows = {
   frame ()
   let end = scrollof (clipof (boxof 14)).id
   assert end.scrolly == -24 && hears end.id 5 "6x" INK
+  let one, bar = boxes end.id 1 16
+  let report = ui.composition.caret ()
+  assert one == 1 && report.x == end.x + bar.x && report.y == end.y + end.scrolly + bar.y
+  let tx, rx = channel scene.Msg 4
+  var window = ui.Window { out = tx, inbox = rx }
+  ui.present (ref window)
+  let _ = try recv window.inbox
+  let initial = try decode scene.Up (try recv window.inbox)
+  assert initial.kind == scene.MsgCaret && initial.caret.y == report.y
+  ui.changed = false
+  ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = end.id, scrollx = 0, scrolly = end.scrolly + 1 })
+  let moved = select {
+    recv window.inbox msg => (try decode scene.Up msg).caret
+    default => scene.Caret { }
+  }
+  assert !ui.changed && moved.node == report.node && moved.generation == report.generation && moved.x == report.x && moved.y == report.y + 1
+  ui.inflight = false
+  trim ui.caretout
+  ui.toldcaret = None
   key ui.KEY_UP META
   frame ()
   assert (scrollof (clipof (boxof 14)).id).scrolly == 0
@@ -1152,4 +1179,136 @@ fn mounted = {
   let one = edit.rows[0]
   assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
   print "uifields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
+}
+
+-- Exercise the same message and frame paths as a remote input method.
+fn compose action std.scene.MarkAction, text str, start u32, end u32, before u32 = {
+  let report = std.ui.composition.caret ()
+  var m = std.scene.Composition { kind = std.scene.MsgComposition, node = report.node, generation = report.generation, action = action, start = start, end = end, before = before, textsize = u32 text.len }
+  for i in 0..text.len { m.text[i] = text[i] }
+  std.ui.handle (encode m)
+  frame ()
+}
+
+fn compositions = {
+  use std.ui std.ui.composition std.scene
+  fresh ()
+  assert ui.set (ref a) atext "a👩‍🚀"
+  grabs = 1
+  frame ()
+  let report = composition.caret ()
+  assert report.node == (boxof 11).id && report.field == scene.TextInput
+  let clip = (clipof (boxof 11)).id
+  compose scene.Mark "e" 1 1 1
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "ae" INK
+  let under, bar = boxes clip (f32 (xof "ae" 2 - xof "ae" 1)) 1
+  assert under == 1 && int bar.x == 4 + xof "ae" 1
+  compose scene.Mark "ee" 0 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aee" INK && (selected clip).id != 0
+  compose scene.Mark "é" 2 2 0
+  assert same atext a.len "a👩‍🚀" && hears clip 0 "aé" INK
+  compose scene.Decide "é" 0 0 0
+  assert same atext a.len "aé"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "a👩‍🚀"
+  a.anchor = a.len
+  a.caret = a.len
+  compose scene.Mark "x" 1 1 1
+  key ui.KEY_ESC 0
+  frame ()
+  assert has 11 && same atext a.len "a👩‍🚀" && hears clip 0 "a👩‍🚀" INK
+  assert ui.set (ref a) atext "abcd"
+  a.caret = 1
+  a.anchor = 1
+  centered = true
+  frame ()
+  compose scene.Mark "XX" 2 2 0
+  let _, shownhead = boxes clip 1 16
+  let startx = int shownhead.x - xof "aXXbcd" 3
+  assert startx > 4
+  click (boxof 11).id (startx + xof "aXXbcd" 5) (3000 * MS)
+  settle ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3 && composition.owner == 0
+  centered = false
+  compose scene.Decide "Q\r\nW" 0 0 2
+  assert same atext a.len "aQWd"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "abcd" && a.caret == 3 && a.anchor == 3
+  compose scene.Mark "o" 1 1 1
+  compose scene.Mark "ö" 2 2 0
+  let beforewrite = composition.caret ()
+  assert ui.set (ref a) atext "new👩‍🚀"
+  frame ()
+  let afterwrite = composition.caret ()
+  assert same atext a.len "new👩‍🚀" && hears clip 0 "newö" INK && afterwrite.generation == beforewrite.generation
+  compose scene.Decide "ö" 0 0 0
+  assert same atext a.len "newö"
+  key KEY_Z META
+  frame ()
+  assert same atext a.len "new👩‍🚀"
+  compose scene.Mark "z" 1 1 0
+  assert ui.set (ref a) atext "second"
+  a.anchor = 1
+  a.caret = 4
+  frame ()
+  assert hears clip 0 "sznd" INK && same atext a.len "second"
+  compose scene.CancelMark "" 0 0 0
+  assert hears clip 0 "second" INK && same atext a.len "second"
+  assert ui.set (ref n) ntext "one\nTAIL"
+  n.caret = 3
+  n.anchor = 3
+  grabs = 4
+  frame ()
+  compose scene.Mark "X\nY" 3 3 1
+  assert same ntext n.len "one\nTAIL" && same composition.bytes composition.preview.len "onX\nY\nTAIL"
+  let multi = composition.caret ()
+  assert multi.field == scene.MultiInput && multi.y == 20
+  var bars = 0
+  for i in 0..ui.count { if ui.els[i].markw > 0 then bars = bars + 1 }
+  assert bars == 2 && composition.source 6 == 4
+  compose scene.CancelMark "" 0 0 0
+  assert same ntext n.len "one\nTAIL" && composition.owner == 0
+  assert ui.set (ref n) ntext "abc"
+  n.caret = 0
+  n.anchor = 0
+  frame ()
+  compose scene.Mark "\n\n\n\n\n\n\n\n\n\n" 10 10 0
+  let lastrow = composition.caret ()
+  let fieldbox = boxof 14
+  assert (scrollof (clipof fieldbox).id).scrolly < 0
+  var press = scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = fieldbox.id, button = scene.BUTTON_LEFT, x = lastrow.x + f32 (xof "abc" 3) + 1, y = lastrow.y + 4, time = 4000 * MS }
+  ui.handle (encode press)
+  press.what = scene.PointerUp
+  ui.handle (encode press)
+  settle ()
+  assert same ntext n.len "abc" && n.caret == 3 && n.anchor == 3 && composition.owner == 0
+  grabs = 3
+  frame ()
+  assert (composition.caret ()).field == scene.SecretInput
+  compose scene.Mark "never" 0 0 0
+  compose scene.Decide "never" 0 0 0
+  assert c.len == 0 && composition.owner == 0
+  centered = true
+  grabs = 1
+  assert ui.set (ref a) atext "abc"
+  frame ()
+  let one, centeredbar = boxes clip 1 16
+  let aligned = composition.caret ()
+  assert one == 1 && centeredbar.x > 4 + f32 (xof "abc" 3) && centeredbar.y == 24
+  assert aligned.x == centeredbar.x && aligned.y == centeredbar.y
+  compose scene.Mark "xy" 0 2 0
+  let selection = selected clip
+  let head = composition.caret ()
+  assert selection.id != 0 && head.x == selection.x + selection.w && head.y == selection.y
+  compose scene.CancelMark "" 0 0 0
+  assert ui.set (ref a) atext "WWWWWWWWWWWWWWWWWWWWWWWW"
+  frame ()
+  let visible, right = boxes clip 1 16
+  let scrolled = composition.caret ()
+  assert a.scrollx > 0 && visible == 1 && scrolled.x == right.x && scrolled.y == right.y
+  centered = false
+  fresh ()
+  print "uifields: marked updates left the source untouched, decided one grapheme in one undo step, underlined two rows, cancelled on Escape and stayed out of a secret\n"
 }

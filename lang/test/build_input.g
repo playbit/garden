@@ -16,7 +16,10 @@ type Record = rec
   time u64,
   logical u32,
   textsize u32,
-  text arr 32 byte
+  text arr 32 byte,
+  more arr 160 byte,
+  start u32,
+  end u32
 type Boot = rec kind u32, input opt cap Input
 fn main = {
   let _, boot = endpoint Boot

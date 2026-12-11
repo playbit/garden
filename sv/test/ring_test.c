@@ -863,6 +863,11 @@ uint64_t display_frame(uint64_t* when_ns) {
 
 static int32_t pointer[2];
 
+static struct sys_input_caret last_caret;
+void                          input_caret(const struct sys_input_caret* r) {
+    last_caret = *r;
+}
+
 void input_holder_gone(const struct cell* c) {
     (void)c;
 }
@@ -3290,7 +3295,39 @@ static void blob_table_bound(void) {
     CHECK(m.objects[space].kind == 0);
 }
 
+/* Only the current reader speaks for the focus. The writer can send a
+ * scripted mark but cannot pretend it came from a native session. */
+static void caret_rights(void) {
+    uint32_t               object = made(object_create_input());
+    struct cell*           a = sv_cell(0);
+    struct cell*           b = sv_cell(1);
+    int64_t                writer = give(a, object, SYS_RIGHT_WRITE);
+    int64_t                reader = give(b, object, SYS_RIGHT_READ);
+    struct sys_input_caret caret = { .generation = 7, .field = 2, .x = 0.5f };
+    m.scratch = 0;
+    struct sys_slot q = {
+        .op = SYS_OP_INPUT_CARET, .a = (uint64_t)writer, .b = put(a, &caret, sizeof caret)
+    };
+    CHECK(mail_op(0, q) == SYS_E_RIGHTS);
+    q.a = (uint64_t)reader;
+    q.b = put(b, &caret, sizeof caret);
+    CHECK(mail_op(1, q) == 0 && last_caret.generation == 7 && last_caret.x == 0.5f);
+    caret.h = -0.5f;
+    q.b = put(b, &caret, sizeof caret);
+    CHECK(mail_op(1, q) == SYS_E_INVALID);
+    q.b = SYS_WINDOW_IPA;
+    CHECK(mail_op(1, q) == SYS_E_BOUNDS);
+    struct sys_input r = { .kind = SYS_INPUT_COMPOSITION, .mark_generation = 7 };
+    q = (struct sys_slot){
+        .op = SYS_OP_INPUT_WRITE, .a = (uint64_t)writer, .b = put(a, &r, sizeof r), .c = 1
+    };
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)reader }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)writer }) == 0);
+}
+
 static void mailbox_trace(void) {
+    caret_rights();
     memset(&mail, 0, sizeof mail);
     for (uint32_t i = SENDERS; i < CELLS; i++)
         cell_wake(boot_cell(i));
@@ -3778,6 +3815,29 @@ int main(int argc, char** argv) {
         return 0;
     }
     key_records();
+    struct sys_input mark = {
+        .kind = SYS_INPUT_COMPOSITION,
+        .code = SYS_INPUT_MARK,
+        .before = 1,
+        .text_size = 4,
+        .end = 4,
+        .mark = { 0xf0, 0x9f, 0x98, 0x80 }
+    };
+    CHECK(input_mark_valid(&mark));
+    mark.start = 1;
+    CHECK(!input_mark_valid(&mark));
+    mark.start = 0;
+    mark.end = 3;
+    CHECK(!input_mark_valid(&mark));
+    memset(mark.mark, 'a', sizeof mark.mark);
+    mark.end = mark.text_size = SYS_MARK_TEXT_MAX;
+    CHECK(input_mark_valid(&mark));
+    mark.text_size++;
+    CHECK(!input_mark_valid(&mark));
+    mark = (struct sys_input){ .kind = SYS_INPUT_COMPOSITION, .code = SYS_INPUT_CANCEL };
+    CHECK(input_mark_valid(&mark));
+    mark.before = 1;
+    CHECK(!input_mark_valid(&mark));
     host_quiet = true;
     uint64_t all = UINT64_C(14695981039346656037);
     for (uint32_t seed = 1; seed <= SEEDS; seed++) {
