@@ -86,6 +86,13 @@ func testMirrorRoot() throws {
     let attributeValue = Array("kept metadata".utf8)
     try setAttribute(main, attributeName, attributeValue)
     let mainACL = try acl(main)
+    do {
+        let file = try FileHandle(forReadingFrom: main)
+        defer { file.closeFile() }
+        guard try mirrorACLEntryCount(file.fileDescriptor) == mainACL.split(separator: "\n").count else {
+            throw Failure("source ACL entry count disagrees with ls -lde")
+        }
+    }
     var sameBefore = stat()
     guard stat(same.path, &sameBefore) == 0 else { throw Failure("cannot inspect unchanged source") }
     try Data("stale".utf8).write(to: named.appendingPathComponent("obsolete.g"))
