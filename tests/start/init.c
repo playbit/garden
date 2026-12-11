@@ -284,6 +284,7 @@ static void no_room(void) {
                 0,
                 0,
                 0,
+                0,
                 &none,
                 NULL,
                 NULL,
