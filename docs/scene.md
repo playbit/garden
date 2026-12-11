@@ -171,9 +171,12 @@ increasing display coordinates.
 
 Root client tiles, groups, embedded cells and canvases round their
 four draw-clip edges by the same rule. A program painting a display
-list rounds its supplied clip the same way. Rounded clips use those edges with the original corner
-radii, limited to half the shorter snapped side. The inspector and
-pointer use the fractional clip and its original corners.
+list rounds its supplied clip the same way. Rounded clips use those
+edges with the original corner radii, limited to half the shorter
+snapped side. The inspector and pointer use the fractional clip and
+its original corners. A canvas or outline can therefore paint a pixel
+where the inspector reports an empty intersection. An opacity group
+includes partially covered outline pixels in its draw bounds.
 
 The inspector picture draws a frozen frame at one pixel per scene
 unit. The frame's display scale determines where its edges snapped.

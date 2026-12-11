@@ -2395,7 +2395,8 @@ fn shownof r ref Placed -> int = {
 
 -- What row r of a frame draws, as a rectangle in units inside its clip:
 -- one with nothing in it for a row that draws nothing. A shadow reaches
--- past its box, and a canvas draws inside its own. A box of a backdrop
+-- past its box, and a canvas draws inside its own. A fractional outline
+-- may cover part of either edge pixel. A box of a backdrop
 -- paint with a blur draws whatever its color is.
 fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   let scale = f.scale
@@ -2409,7 +2410,15 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   }
   if n.kind == GlyphRun then return clipwide r.clip r.x r.y n.w n.h
   if n.kind == Canvas then return paint.cut r.clip (snapedges r.x r.y n.w n.h scale) scale 0
-  if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
+  if n.kind == Outline then {
+    if clampalpha n.color >> 48 == 0 || n.w * scale < paint.SPECK || n.h * scale < paint.SPECK then return paint.Clip { }
+    let x = float (f32 r.x)
+    let y = float (f32 r.y)
+    let s = float scale
+    let p = paint.Edges { f32 (under (x * s)), f32 (under (y * s)), f32 (-under (-(x + float n.w) * s)), f32 (-under (-(y + float n.h) * s)) }
+    return paint.cut r.clip p scale 0
+  }
+  if n.kind != Box then return paint.Clip { }
   let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
   if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
@@ -2937,18 +2946,15 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       let glassy = pass < 0 && glass && read < BACKDROPS && reads r f
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
-        if !pictured && r.tree.vish != 0 && shownof r != 0 then {
-          pictured = true
-          picture = shownof r
-          k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
-        } else {
-          if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
-            next = 0
-            pictured = false
-            i = i + 1
-            continue
-          }
-          k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
+        k = paint.cut k (snapedges worldx worldy n.w n.h f.scale) f.scale 0
+        picture = if pictured then 0 else shownof r
+        if k.x0 >= k.x1 || k.y0 >= k.y1 || picture == 0 && (drawsof r == 0 || next >= c.listlen) then {
+          next = 0
+          pictured = false
+          i = i + 1
+          continue
+        }
+        if picture != 0 then pictured = true else {
           if next == 0 then listrow.first = 0
           listed = c.listat + next + NODE_BYTES
           n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
@@ -2990,7 +2996,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
           paint.box k b (clampalpha n.color) dim
         }
-      } else if n.kind == Outline && r.tree.vish != 0 then {
+      } else if n.kind == Outline then {
         paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
       } else if n.kind == GlyphRun then {
         let size = int (n.textsize - n.saidsize)
