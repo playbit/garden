@@ -130,9 +130,7 @@ static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until)
                 for (uint32_t j = 0; j < e->ncaps; j++)
                     cell_cap_drop((int64_t)e->caps[j]);
             cell_event_remove(i);
-            if (valid)
-                cell_msg_recv(asset_session, 1); /* observe CLOSED even while Source is idle */
-            else
+            if (!valid)
                 retire_asset_session();
             return valid;
         }
@@ -157,9 +155,37 @@ static int fs_exchange(
     }
     if (gift)
         *gift = 0;
-    if ((q->op == FSHARE_EXPORT || q->op == FSHARE_FETCH) && install_deadline)
+    if ((q->op == FSHARE_EXPORT || q->op == FSHARE_EXPORT_RANGE || q->op == FSHARE_INSTALL_RANGE
+         || q->op == FSHARE_FETCH || q->op == FSHARE_RANGE)
+        && install_deadline)
         until = install_deadline;
-    return fs_receive(result, memory, until);
+    int64_t retained = 0;
+    while (fs_receive(result, memory, until)) {
+        if (q->op != FSHARE_EXPORT_RANGE || q->mode != FS_EXPORT_PROGRESS
+            || result->status != FS_BUSY || !result->id)
+        {
+            cell_msg_recv(asset_session, 1); /* observe CLOSED even while Source is idle */
+            return 1;
+        }
+        if (result->id <= retained) {
+            retire_asset_session();
+            return 0;
+        }
+        retained = result->id;
+        /* A retained PUT advances both inactivity budgets. Empty OUT keeps
+         * the CLI response stream alive without changing the printed ID. */
+        record_open(AGENT_SOURCE_OUT, 0);
+        answer_send(SOURCE_PART, 0);
+        int64_t session = asset_session;
+        wait_taken();
+        if (asset_session != session)
+            return 0;
+        /* Pull the next reply only after TAKEN, so it stays on the channel
+         * while the gateway reads the shared answer object. */
+        cell_msg_recv(asset_session, 1);
+        until = install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    }
+    return 0;
 }
 
 /* A snapshot supersedes provisional install holds only after the source
@@ -214,37 +240,58 @@ static int refresh_asset_holds(void) {
         graph_end(&graph, 2);
         return 0;
     }
-    struct kv_cursor c;
-    uint8_t          prefix = 'p';
-    int64_t          r = kv_seek(graph.s, graph.r1, &c, &prefix, 1);
-    while (!r && c.key_len && c.key[0] == prefix) {
+    struct share_roots roots;
+    int                ok = share_roots(&graph, &roots);
+    for (uint32_t i = 0; ok && i < roots.count; i++) {
         char name[DEF_STR_MAX];
-        if (c.key_len != 33 || c.value_len != 1 || !c.value[0]
-            || (c.value[0] & ~(SHARE_INSTALLED | SHARE_PUBLISHED))
-            || share_walk(&graph, c.key + 1, &closure, name) != SHARE_OK
-            || closure.assets.count > SHARE_PINS_MAX * BLOBS_MAX - count)
-        {
-            graph_end(&graph, 2);
-            return 0;
+        ok = share_walk(&graph, roots.id[i], &closure, name) == SHARE_OK
+          && closure.assets.count <= SHARE_PINS_MAX * BLOBS_MAX - count;
+        if (ok) {
+            memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
+            count += closure.assets.count;
         }
-        memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
-        count += closure.assets.count;
-        r = kv_next(graph.s, &c);
     }
     graph_end(&graph, 0);
-    return (!r || r == KV_E_NOTFOUND) && send_asset_holds(ids, count, 0);
+    return ok && send_asset_holds(ids, count, 0);
 }
 
-/* Read the filesystem's verified receipt without copying its blob body. */
-static int fs_describe(const uint8_t id[32], uint64_t* length) {
-    struct fs_message q = { .op = FSHARE_MAP };
-    struct fs_result  r;
+static int asset_request(int op, const uint8_t id[32], int mode, struct fs_result* r) {
+    struct fs_message q = { .op = op, .mode = mode };
     memcpy(q.data, id, 32);
-    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL))
-        return -1;
-    if (!r.status)
-        *length = get64(r.descriptor + 8);
-    return (int)r.status;
+    return ensure_asset_session() && fs_exchange(&q, r, NULL, NULL) ? (int)r->status : -1;
+}
+
+static int export_range(const char* where) {
+    uint8_t id[32];
+    if (!base58_decode32(where, (uint32_t)strlen(where), id)) {
+        out_put(graph.err, "source: expected the base58 ID of a complete public blob\n");
+        return 2;
+    }
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    struct fs_result r;
+    int              status = asset_request(FSHARE_EXPORT_RANGE, id, FS_EXPORT_PROGRESS, &r);
+    install_deadline = 0;
+    if (status != FS_OK) {
+        out_printf(graph.err, "source: filesystem range export failed (%d)\n", status);
+        return 2;
+    }
+    /* A later source publication needs the complete local blob to obtain
+     * fresh retention from its selected provider. A cached GET cannot do that. */
+    uint8_t key[33] = { 'E' };
+    memcpy(key + 1, r.blob, 32);
+    if (kv_begin_write(graph.s, 1) < 0)
+        return 2;
+    if (kv_put(graph.s, KV_WRITER, key, sizeof key, id, 32) < 0) {
+        kv_abort(graph.s, KV_WRITER);
+        return 2;
+    }
+    if (kv_commit(graph.s, KV_WRITER) < 0)
+        return 2;
+    graph.changed = 1;
+    char word[45];
+    base58_encode32(r.blob, word);
+    out_printf(graph.out, "%s\n", word);
+    return 0;
 }
 
 /* A put reaches the file system a piece at a time through this one Memory,
@@ -320,10 +367,10 @@ static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
 /* A remote install needs a filesystem receipt even when the image can
  * supply the payload offline. Check the Blob ID returned by the seal. */
 static int retain_catalog_asset(const uint8_t id[32], const uint8_t* bytes, uint64_t length) {
-    uint64_t retained;
-    int      status = fs_describe(id, &retained);
+    struct fs_result r;
+    int              status = asset_request(FSHARE_MAP, id, 0, &r);
     if (status != FS_MISSING)
-        return status == FS_OK && retained == length;
+        return status == FS_OK && get64(r.descriptor + 8) == length;
     uint8_t sealed[32];
     return fs_put(bytes, length, sealed) && !memcmp(id, sealed, 32);
 }
@@ -334,7 +381,7 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        if (cell_asset_find(&catalog, id, &length, 1))
+        if (graph.ck->defs[graph.ck->root].supervisor && cell_asset_find(&catalog, id, &length, 1))
             continue; /* the image already admits this installed range by its descriptor */
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !retain)
@@ -343,7 +390,13 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             if (!retain_catalog_asset(id, bytes, length))
                 return SHARE_ERROR;
         } else {
-            int status = fs_describe(id, &length);
+            struct fs_result r;
+            int              status = asset_request(FSHARE_MAP, id, 0, &r);
+            if (status == FS_MISSING) {
+                status = asset_request(FSHARE_INSTALL_RANGE, id, FS_CACHED_ONLY, &r);
+                if (status == FS_INVALID || status == FS_UNAVAILABLE)
+                    status = FS_MISSING;
+            }
             if (status != FS_OK)
                 return status == FS_MISSING ? SHARE_MISSING : SHARE_ERROR;
         }
@@ -354,51 +407,70 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
 /* The operator names the public audience explicitly. A source hash alone
  * uploads only the catalog's bytes. */
 static int export_public;
-static int export_asset(struct fs_message* q) {
+static int export_asset(const uint8_t id[32]) {
     uint64_t       length;
-    uint8_t        id[32];
-    const uint8_t* bytes = cell_asset(&catalog, q->data, &length);
-    if (!bytes && !export_public) {
-        out_put(graph.err, "source: publishing these bytes requires --export-public\n");
-        return 0;
+    uint8_t        sealed[32];
+    const uint8_t* bytes = cell_asset(&catalog, id, &length);
+    if (!bytes) {
+        int stock = cell_asset_find(&catalog, id, &length, 1) != NULL;
+        if (!export_public) {
+            if (!stock)
+                out_put(graph.err, "source: publishing these bytes requires --export-public\n");
+            return stock;
+        }
+        uint8_t key[33] = { 'E' };
+        memcpy(key + 1, id, 32);
+        const uint8_t* whole;
+        int64_t        n = kv_get(graph.s, graph.r1, key, sizeof key, &whole);
+        if (n != KV_E_NOTFOUND) {
+            struct fs_result r;
+            return n == 32
+                && asset_request(FSHARE_EXPORT_RANGE, whole, FS_EXPORT_PROGRESS, &r) == FS_OK
+                && !memcmp(r.blob, id, 32);
+        }
+        if (stock)
+            return 1; /* the image supplies the descriptor for its stock origin */
     }
     /* The file system uploads what it keeps: the catalog's bytes are put
      * first, and a public blob is there already. */
     struct fs_result r;
-    int              ok = (!bytes || (fs_put(bytes, length, id) && memcmp(id, q->data, 32) == 0))
-                       && fs_exchange(q, &r, NULL, NULL) && !r.status;
+    int              ok = (!bytes || (fs_put(bytes, length, sealed) && memcmp(sealed, id, 32) == 0))
+                       && asset_request(FSHARE_EXPORT, id, 0, &r) == FS_OK;
     if (!ok)
         out_put(graph.err, "source: filesystem public export failed\n");
     return ok;
 }
 
-static int transfer_assets(const struct share_assets* assets, int publish) {
-    if (!ensure_asset_session())
+static int fetch_asset(const uint8_t id[32], enum share_pin purpose) {
+    uint64_t       length;
+    const uint8_t* bytes = cell_asset(&catalog, id, &length);
+    if (bytes && !ap_link)
+        return retain_catalog_asset(id, bytes, length);
+
+    struct fs_result r;
+    int              status = asset_request(FSHARE_RANGE, id, 0, &r);
+    if (status == FS_INVALID) /* Authenticated v1 descriptor, still needs its whole body. */
+        status = asset_request(FSHARE_FETCH, id, 0, &r);
+    else if (status == FS_OK && purpose == SHARE_INSTALLED && !memcmp(r.descriptor, "GRDNBLB2", 8))
+        status = asset_request(FSHARE_INSTALL_RANGE, id, 0, &r);
+    return status == FS_OK;
+}
+
+static int transfer_assets(const struct share_assets* assets, enum share_pin purpose) {
+    if (purpose != SHARE_ON_DEMAND && !ensure_asset_session())
         return 0;
     install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     int ok = 1;
     for (uint32_t i = 0; ok && i < assets->count; i++) {
-        struct fs_message q = { .op = publish ? FSHARE_EXPORT : FSHARE_FETCH };
-        struct fs_result  r;
-        memcpy(q.data, assets->entries[i].id, 32);
-        uint64_t installed_length;
-        if (cell_asset_find(&catalog, q.data, &installed_length, 1))
+        const uint8_t* id = assets->entries[i].id;
+        uint64_t       installed_length;
+        if (purpose == SHARE_ON_DEMAND && cell_asset(&catalog, id, &installed_length))
+            continue; /* init binds the image's bytes even on a source-only boot */
+        if ((purpose == SHARE_ON_DEMAND || graph.ck->defs[graph.ck->root].supervisor)
+            && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;
-        if (build_now() >= install_deadline) {
-            ok = 0;
-        } else if (publish) {
-            ok = export_asset(&q);
-        } else {
-            /* The verified local catalog can supply the retained payload
-             * on a direct link without a route to a blob provider. */
-            uint64_t       length;
-            const uint8_t* bytes = cell_asset(&catalog, q.data, &length);
-            if (bytes && !ap_link) {
-                ok = retain_catalog_asset(q.data, bytes, length);
-            } else {
-                ok = fs_exchange(&q, &r, NULL, NULL) && !r.status;
-            }
-        }
+        ok = build_now() < install_deadline
+          && (purpose == SHARE_PUBLISHED ? export_asset(id) : fetch_asset(id, purpose));
     }
     install_deadline = 0;
     return ok;

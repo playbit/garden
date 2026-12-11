@@ -16,10 +16,14 @@ sequenceDiagram
     Provider->>Recipient: PACK selected records in inventory order
     Provider->>Recipient: END
     Recipient->>Recipient: Reconstruct closure and match both inventories
+    alt Offline Add
     Recipient->>sys.fs: Retain each public blob by its Blob ID
     sys.fs->>Blob provider: Fetch missing payloads
     sys.fs-->>Recipient: All payloads verified and durable
-    Recipient->>Recipient: Commit program pin
+    else On-demand run
+    Recipient->>sys.fs: Resolve descriptors and retain whole v1 assets
+    end
+    Recipient->>Recipient: Commit the requested pin
 ```
 
 All integers are unsigned little-endian. A frame is at most 4096 bytes,
@@ -48,7 +52,7 @@ the filesystem to fetch anything. An empty REFUSED ends the attempt.
 
 A Blob ID is the public blob locator, SHA-256 of the 64-byte filesystem descriptor:
 `GRDNBLB1`, the little-endian u64 length, sixteen zero bytes for the two
-timestamps and the raw SHA-256. The separate retained blob protocol carries
+timestamps and the raw SHA-256. A v2 descriptor uses `GRDNBLB2` and the SHA-256 of the ordered chunk manifest in the same fields. The separate retained blob protocol carries
 the payloads. Source packs carry neither payload bytes
 nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 [Blob descriptor](store.md#private-records-and-local-blobs) · [Sharing and retention](file_system.md#sharing-and-retention)

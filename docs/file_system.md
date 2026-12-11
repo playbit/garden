@@ -683,7 +683,11 @@ by the ordered manifest and its v2 descriptor. The first PUT binds the export
 to the AP's account epoch. A change of account retires that epoch and the
 next PUT returns `Unavailable`. A successful reply carries
 the new **range ID** in `info.blob`. The publisher gives that ID to readers
-through the same trusted channel it uses to distribute other content IDs.
+through the same trusted channel it uses to distribute other content IDs. The operator command is `garden blob export-range V1_ID`. The filesystem keeps the verified descriptor after the final upload succeeds.
+Mode zero returns one final reply. Source uses mode one to receive a `Busy`
+progress reply with the latest retained object ordinal in `info.file` as PUTs finish.
+A full progress channel may coalesce updates.
+Each receipt renews the CLI inactivity budget and the final reply carries the ID.
 
 `SHARE_RANGE` (42) takes that 32-byte ID in `data`, a nonnegative byte
 offset and a count from zero through 2 MiB. The reply carries the descriptor,
@@ -697,7 +701,12 @@ Memory, including when verification of its second chunk fails.
 A locally complete, marked v1 blob also supports this operation. On a v1
 cache miss the reader can recognize a v1 descriptor and return `Invalid`
 after fetching metadata alone. `SHARE_FETCH` remains the explicit whole
-fetch. Installation pins and `SHARE_GRANT` require complete v1 blobs.
+fetch. `SHARE_GRANT` requires a complete v1 blob.
+
+For a known v2 descriptor, `SHARE_INSTALL_RANGE` (44) verifies the manifest
+and every chunk with the same durable object cache used for first-touch
+reads. Source sends a mode of zero to fill cache misses or one to check
+local availability without a read origin.
 [Format and cache records](store.md#public-range-descriptor-v2)
 
 ```mermaid
@@ -837,7 +846,7 @@ Decoding and preparing GPU resources belong to consumers.
 | What is being named? | What to keep and who uses it |
 | --- | --- |
 | The bytes | The constant holds the ID of a public descriptor with zero timestamps. A v1 descriptor commits to length and raw payload digest. A v2 descriptor commits to length and the digest of the ordered chunk manifest. The two formats give different IDs for the same bytes. |
-| The author's file | For a complete local blob, use the v1 ID printed by `lang blob <file>` or `garden blob put <file>`. For a public remote range, publish it with `SHARE_EXPORT_RANGE` and put the base58 spelling of the returned `info.blob` in the constant. The source holds no path or private grant. |
+| The author's file | For a complete local blob, use the v1 ID printed by `lang blob <file>` or `garden blob put <file>`. For a public remote range, run `garden blob export-range V1_ID` and put the printed v2 ID in the constant. The source holds no path or private grant. |
 | A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 
 **Storing and reading.** `garden blob put <file>` sends a file's bytes to
@@ -982,21 +991,21 @@ copy of the same bytes. Fail before promising a share or install that
 cannot be completed.
 
 For the public retained provider, the operator authorizes the audience with
-`garden src publish HASH --export-public`. Source exports each blob of the
-program with `SHARE_EXPORT` (35), which uploads a public blob the instance
-keeps to the provider. Source first puts a blob the system image's catalog
+`garden src publish HASH --export-public`. Source uploads each complete public blob with
+`SHARE_EXPORT` (35). For a range the author explicitly exported, Source looks up
+the original whole-blob ID and issues `SHARE_EXPORT_RANGE` to the selected
+provider again. Source first puts a blob the system image's catalog
 holds, as `garden blob put` does. Anyone who knows the Blob ID can fetch
 that export. The provider authenticates uploads.
 
 Source pack v2 carries each reachable Blob ID. The recipient reconstructs
-the closure, checks the inventory, and asks `sys.fs` with `SHARE_FETCH` (36)
-to retain each blob, fetching what it lacks from the provider. The
+the closure and checks the inventory. For a v2 constant it retains the verified descriptor for a run and completes the range for an offline Add. For a missing v1 constant it uses `SHARE_FETCH` (36) to retain the whole body. The
 filesystem verifies the descriptor, extent and raw SHA-256 of a fetched
 blob before sealing the cache record. A local hit opens that sealed record.
-Source then commits the installed flag. Interruption may leave verified bytes
+Source commits the installed flag after verifying all assets for an offline Add. Interruption may leave verified bytes
 in the filesystem cache. Existing installations keep their roots, and a
 retry reuses verified records. Dropping a program releases its Source roots.
-Source sends the filesystem the union of installed and published assets
+Source sends the filesystem the union of all pinned programs’ assets
 on attachment and after pin changes. It adds an install's provisional
 holds before verifying or fetching. Only the next complete inventory can
 release them, after the source store has settled. A fresh filesystem
