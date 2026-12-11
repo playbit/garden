@@ -518,7 +518,11 @@ button keeps the press in the button. A press outside the group, a key
 sent to a field or replacement of the group’s source clears the selection.
 While the shown-text range is nonempty the compositor omits the boxes the kit
 marked as field-selection backgrounds. The field retains its range and a typed
-character replaces it. Selection and copy take no program turn.
+character replaces it. A selected hard line break draws a four-unit mark at the end of its row,
+including an empty row. A pending frame can prepare new geometry. The display’s
+acknowledgment retires a range whose source changed. While a surface chain
+is open, only selection within an open surface can copy. Selection and copy
+take no program turn.
 
 ```mermaid
 flowchart LR

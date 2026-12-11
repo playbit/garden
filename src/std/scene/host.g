@@ -144,7 +144,8 @@ type Boot = rec
   send opt wchan Msg,
   recv opt rchan Up,
   gpusend opt wchan wgpu.Note,
-  gpurecv opt rchan wgpu.Note
+  gpurecv opt rchan wgpu.Note,
+  clipboardgrant opt rchan clipboard.Grant
 
 const BOOT_CLIENT_HOME u32 = 1
 
