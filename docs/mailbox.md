@@ -60,7 +60,11 @@ flowchart LR
   sends complete at once or refuse.
 - **A message is taken when it is on a receiving cell's completion
   queue.** Not when a coroutine in that cell reads it: a rendezvous across
-  cells completes when the cell has the bytes (decision 4).
+  cells completes when the cell has the bytes (decision 4). A completed
+  send says no more than that the message was accepted: the buffer has it
+  or a holder of RECV does, and that holder may be passing it on. Only an
+  answer says the program a message was meant for has it.
+  [Channels between machines](concurrency.md#61-channels-between-machines)
 
 ## 2) Holders and the close rule
 
@@ -276,8 +280,11 @@ sequenceDiagram
 ## 4) Receiving: standing by default, a pull by opt-in
 
 - **Standing.** Every cell holding RECV on an endpoint starts standing on
-  it: messages flow to its CQ as the CQ has room, oldest first, in send
-  order across every endpoint the cell holds.
+  it: messages flow to its CQ as the CQ has room, oldest first. The
+  order of one endpoint's messages is promised. Across the endpoints a
+  cell holds they come in the order `sv` served their sends, which a
+  program must not rely on: two Channels may take two paths.
+  [Channels between machines](concurrency.md#61-channels-between-machines)
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
