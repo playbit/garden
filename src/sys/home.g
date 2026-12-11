@@ -144,10 +144,9 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- A request never waits for its service, which would stop the window:
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
--- Channel closed. Where this Garden has no vault or no AP the request
--- goes to a stand-in channel of this cell (main), which nothing answers:
--- there it is lost unless the coroutine that forwards is waiting for it,
--- and lost says what is so, that there is no service.
+-- Channel closed. Sign-in asks nothing of a service this Garden lacks
+-- (signin.submit, on available and keeps), so the stand-in channels
+-- that desktop makes see no send.
 -- The G model's coroutines are started in the pass and poke it when they
 -- changed what is shown or queued a request (sys.home.llm).
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, llmin rchan std.scene.Msg, poked rchan int = {
