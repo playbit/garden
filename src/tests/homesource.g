@@ -113,12 +113,28 @@ fn explanationfences = {
   let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
   let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
   assert diagnosticbytes == 0 && !diagnostic.code
-  assert !llm.declaration "global variable not initialized" false
-  assert llm.declaration "global count int -- Requests handled" false
-  assert llm.declaration "global place @Point" false
-  assert llm.declaration "global count int;" false && llm.declaration "global place Point;" false
-  assert llm.declaration "global count int--note" false && llm.declaration "global count int align\t16" false
-  assert llm.declaration "global count(int)" false && llm.declaration "global place@Point" false
+  assert llm.declaration "global variable not initialized" false == llm.Prose
+  assert llm.declaration "global count int -- Requests handled" false == llm.Defined
+  assert llm.declaration "global place @Point" false == llm.Defined
+  assert llm.declaration "global count int;" false == llm.Defined && llm.declaration "global place Point;" false == llm.Defined
+  assert llm.declaration "global count int--note" false == llm.Defined && llm.declaration "global count int align\t16" false == llm.Defined
+  assert llm.declaration "global count(int)" false == llm.Defined && llm.declaration "global place@Point" false == llm.Defined
+  var wrapped = llm.Stream { start = -1, comments = -1 }
+  let first = "fn answer -> -- result type\n\n    -- next line\n    int = 42\n"
+  let second = "fn main = print (answer ())\n"
+  let block = "```\nfn answer -> -- result type\n\n    -- next line\n    int = 42\nfn main = print (answer ())\n```\n"
+  var seen = 0
+  for n in 1..block.len + 1 {
+    let pos, count = llm.nextdefinition (ref wrapped) block[0..n] false false
+    if count > 0 then {
+      assert data.same block[pos..pos + count] (if seen == 0 then first else second)
+      seen = seen + 1
+    }
+  }
+  assert wrapped.code && seen == 2
+  var unfinished = llm.Stream { start = -1, comments = -1 }
+  let _, pending = llm.nextdefinition (ref unfinished) "```\nfn example ->\n```" true true
+  assert pending == 0 && !unfinished.code
   var inferred = llm.Stream { start = -1, comments = -1 }
   let untagged = "```\nfn main = {}\n```"
   let pos, count = llm.nextdefinition (ref inferred) untagged true true

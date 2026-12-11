@@ -787,46 +787,59 @@ type Stream = rec
   width int,
   list bool,
   foreign bool,
+  continuing bool,
   definition bool,
   code bool
+
+type Head = enum#u32 Prose#0 | Continued#1 | Defined#2
 
 -- A tagged block explicitly requests G checking. For inferred G, require
 -- a named definition with a body or a typed storage declaration.
 -- Only the declaration's identifier belongs to its name. A following
 -- punctuation token can start the type or signature without a space.
-fn declaration line str, tagged bool -> bool = {
+fn declaration line str, tagged bool -> Head = {
   var i = 0
   var start = 0
   loop {
     while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
     let word = line[start..i]
     while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
-    if i == line.len then return false
+    if i == line.len then return Prose
     if start == 0 && (data.same word "raw" || data.same word "scrub") then {
       start = i
       continue
     }
     let storage = data.same word "persist" || data.same word "global"
-    if !data.same word "fn" && (start != 0 || !storage && !data.same word "type" && !data.same word "const") then return false
-    if tagged then return true
-    if !source.letter line[i] && line[i] != 96 then return false
-    if data.same word "type" && (line[i] < 65 || line[i] > 90) then return false
+    if !data.same word "fn" && (start != 0 || !storage && !data.same word "type" && !data.same word "const") then return Prose
+    if tagged then return Defined
+    if !source.letter line[i] && line[i] != 96 then return Prose
+    if data.same word "type" && (line[i] < 65 || line[i] > 90) then return Prose
     if line[i] == 96 then {
-      if !real.starts line[i..line.len] "`use`" then return false
+      if !real.starts line[i..line.len] "`use`" then return Prose
       i = i + 5
     } else {
       while i < line.len && (source.letter line[i] || source.digitish line[i]) { i = i + 1 }
     }
-    if i == line.len then return false
+    if i == line.len then return Prose
     while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
-    if storage then return storagetype line[i..line.len]
-    while i < line.len {
-      if line[i] == 61 then return i + 1 == line.len || line[i + 1] != 61 && line[i + 1] != 62
-      if line[i] == 58 || line[i] == 34 || line[i] == 45 && i + 1 < line.len && line[i + 1] == 45 then return false
-      i = i + 1
-    }
-    return line[line.len - 1] == 44 || line[line.len - 1] == 40
+    if storage then return if storagetype line[i..line.len] then Defined else Prose
+    return signature line[i..line.len]
   }
+}
+
+-- Inspect one physical line of a signature. G continues after an arrow,
+-- comma or opening parenthesis, even across comments and empty lines.
+fn signature line str -> Head = {
+  var end = 0
+  var i = 0
+  while i < line.len {
+    if real.starts line[i..line.len] "--" then break
+    if line[i] == 61 then return if i + 1 == line.len || line[i + 1] != 61 && line[i + 1] != 62 then Defined else Prose
+    if line[i] == 58 || line[i] == 34 then return Prose
+    if line[i] != 32 && line[i] != 9 then end = i + 1
+    i = i + 1
+  }
+  if end > 0 && (line[end - 1] == 44 || line[end - 1] == 40 || real.ends line[0..end] "->") then Continued else Prose
 }
 
 -- The start of the storage type disambiguates an unlabelled G declaration
@@ -901,7 +914,11 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
     if p.width == 0 then {
       if line.len > 0 && indent == 0 then p.list = false
       if listitem line then p.list = true
-      if p.list && !p.definition then continue
+      if p.list && !p.definition then {
+        p.continuing = false
+        p.comments = -1
+        continue
+      }
     }
     let fence = line
     if fence.len >= 3 && (fence[0] == 96 || fence[0] == 126) then {
@@ -920,6 +937,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       p.code = p.code || g
       p.start = if g then p.line else -1
       p.comments = -1
+      p.continuing = false
       p.definition = false
       if old >= 0 && first > old then return old, first - old
     } else if p.width > 0 && width >= p.width && width == fence.len && fence[0] == p.fence && indent <= 3 then {
@@ -927,23 +945,31 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       p.foreign = false
       p.start = -1
       p.comments = -1
+      p.continuing = false
       p.definition = false
       if old >= 0 && first > old then return old, first - old
-    } else if p.foreign then {
+    } else if p.foreign || line.len == 0 then {
       continue
-    } else if (left == first || p.width > 0 && !p.definition) && declaration line (p.width > 0 && p.start >= 0) then {
-      let start = if p.comments >= 0 then p.comments else first
-      let split = p.definition
-      if split || old < 0 then p.start = start
-      p.definition = true
-      p.code = true
-      p.comments = -1
-      if split then return old, start - old
     } else if real.starts line "--" then {
       if p.comments < 0 then p.comments = first
-    } else if line.len > 0 then {
-      if p.width > 0 && p.start < 0 then p.foreign = true
-      p.comments = -1
+    } else {
+      var head = Prose
+      if p.continuing then head = signature line else if left == first || p.width > 0 && !p.definition then head = declaration line (p.width > 0 && p.start >= 0)
+      p.continuing = head == Continued && !p.definition
+      if p.continuing then {
+        if p.comments < 0 then p.comments = first
+      } else if head != Prose then {
+        let start = if p.comments >= 0 then p.comments else first
+        let split = p.definition
+        if split || old < 0 then p.start = start
+        p.definition = true
+        p.code = true
+        p.comments = -1
+        if split then return old, start - old
+      } else {
+        if p.width > 0 && p.start < 0 then p.foreign = true
+        p.comments = -1
+      }
     }
   }
   let old = p.start
