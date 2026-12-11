@@ -113,11 +113,14 @@ or for USB.
   macOS makes of them, each times the screen's pixels to a point, what
   is less than a pixel kept for the next event; `keyDown`, `keyUp` and
   `flagsChanged` give the Mac's virtual key codes, mapped by a table of
-  physical positions to `KEY_*`, including the ISO and JIS keys. A press
+  physical positions to `KEY_*`, including the keypad, F13–F20, ISO and JIS keys. A press
   reports the characters and shortcut key that AppKit resolved. A physical
   key keeps its last logical value at release. Command-V follows the
   active layout and keeps the physical key's code, including with Caps
-  Lock on. A named instance connects
+  Lock on. A native paste from a position without an evdev mapping sends
+  Linux `KEY_UNKNOWN` (240). Its physical Mac key still determines repeats
+  and release. Two such keys each send a press and share their final release.
+  A named instance connects
   the vault socket (`<name>.vault`) to port 9 and the raw peer socket
   (`<name>.peer.sock`) to port 2. Garden.app by itself writes its
   [device secret](vault.md#unlocking) to port 9. Garden owns the public

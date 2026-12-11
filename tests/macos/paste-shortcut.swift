@@ -41,8 +41,47 @@ import AppKit
         precondition(keys.update(.capsLock).isEmpty)
     }
 
+    static func extraPositions() {
+        var keys = GuestKeys()
+        for (mac, code): (UInt16, UInt16) in [
+            (105, 183), (107, 184), (113, 185), (106, 186),
+            (64, 187), (79, 188), (80, 189), (90, 190)
+        ] {
+            let down = event(mac, "v")
+            precondition(GuestKeys.isPaste(down))
+            let key = keys.update(down, paste: true)!
+            precondition(key.code == code && key.logical == 118 && key.value == 1)
+            precondition(keys.update(event(mac, "", [], up: true))!.code == code)
+        }
+        let f13 = keys.update(event(105, "\u{f710}", [.function]))!
+        precondition(f13.code == 183 && f13.logical == 0x110000 + 183 && f13.text.isEmpty)
+        let keypad = event(83, "v", [.command, .numericPad])
+        precondition(GuestKeys.isPaste(keypad) && keys.update(keypad, paste: true)!.code == 79)
+        let decimal = keys.update(event(65, ".", .numericPad))!
+        precondition(decimal.code == 83 && decimal.logical == 46 && decimal.text == [46])
+        _ = keys.releaseAll()
+
+        // Unknown native pastes have their own evdev identity. Two unknown
+        // positions can paste while V is held and each press gets its own turn.
+        precondition(keys.update(event(9, "v", []))!.code == 47)
+        for mac: UInt16 in [0xfffd, 0xfffe] {
+            let key = keys.update(event(mac, "v"), paste: true)!
+            precondition(key.code == 240 && key.logical == 118 && key.value == 1 && key.text.isEmpty)
+        }
+        precondition(keys.update(event(0xfffd, "v", repeated: true), paste: true)!.value == 2)
+        precondition(keys.update(event(0xfffd, "x", [], repeated: true)) == nil)
+        precondition(keys.update(event(0xfffe, "?", [], up: true)) == nil)
+        let up = keys.update(event(0xfffd, "?", [], up: true))!
+        precondition(up.code == 240 && up.logical == 118 && up.value == 0)
+        precondition(keys.update(event(0xfffd, "v", repeated: true), paste: true) == nil)
+        _ = keys.update(event(0xfffd, "v"), paste: true)
+        _ = keys.update(event(0xfffe, "v"), paste: true)
+        precondition(keys.releaseAll().map { $0.code } == [47, 240])
+    }
+
     static func main() {
         modifiers()
+        extraPositions()
         var keys = GuestKeys()
         // USB keyboard types 40, 41 and 42 are ANSI, ISO and JIS.
         for (keyboard, mac, evdev): (Int64, UInt16, UInt16) in [
@@ -94,6 +133,6 @@ import AppKit
         precondition(keys.update(event(9, "v", []))!.code == 47)
         precondition(keys.update(event(47, ".", [], up: true))!.logical == 118)
         precondition(keys.releaseAll().map { $0.code }.contains(47))
-        print("AppKit paste shortcut: ANSI/ISO/JIS positions, Dvorak, dead keys, paired modifiers, repeat, release and focus loss passed")
+        print("AppKit paste shortcut: ANSI/ISO/JIS positions, Dvorak, dead keys, keypad and function keys, unknown native paste, paired modifiers, repeat, release and focus loss passed")
     }
 }

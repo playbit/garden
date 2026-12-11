@@ -169,10 +169,19 @@ coverage, so a visible corner or border stays in place even when the
 other edge is millions of units offscreen. A tie rounds toward
 increasing display coordinates.
 
-Group, embedded-cell and canvas draw clips round their four edges by
-the same rule. Rounded clips use those edges with the original corner
-radii, limited to half the shorter snapped side. The inspector and
-pointer use the fractional clip and its original corners.
+Root client tiles, groups, embedded cells and canvases round their
+four draw-clip edges by the same rule. A program painting a display
+list rounds its supplied clip the same way. Rounded clips use those
+edges with the original corner radii, limited to half the shorter
+snapped side. The inspector and pointer use the fractional clip and
+its original corners. A canvas or outline can therefore paint a pixel
+where the inspector reports an empty intersection. An opacity group
+includes partially covered outline pixels in its draw bounds.
+
+The inspector picture draws a frozen frame at one pixel per scene
+unit. The frame's display scale determines where its edges snapped.
+Each edge maps separately into the picture's pixels, so a half-unit
+edge on a 2× display remains halfway through a pixel in the picture.
 
 A glyph run's `row_first` names a glyph run with the same parent in
 the same scene. That run's display position plus its first placement
