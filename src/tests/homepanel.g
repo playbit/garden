@@ -185,6 +185,7 @@ fn main = {
   assert faces == 1 && waves == 2
   print "homepanel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
   waits ()
+  separators ()
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and
@@ -275,4 +276,34 @@ fn samestr a buffer 512 byte, b str -> bool = {
   if a.len != b.len then return false
   for i in 0..b.len { if a[i] != b[i] then return false }
   true
+}
+
+-- The predictor and the actual text call count physical paragraphs
+-- alike, including the empty one after a final separator. In the full
+-- history, dropping an older message preserves room for the composer.
+fn separators = {
+  use std.ui sys.home.data sys.home std.ui.latin
+  var note = buffer byte
+  for _ in 0..1200 { for b in " " { push note b } }
+  let predicted = home.panel.textcost note 240 (latin.medium ())
+  assert predicted.elements == 1201 && predicted.nodes == 0
+  ui.describe {
+    let start = ui.count
+    latin.paragraph note 0 240 (latin.medium ())
+    assert ui.count - start == predicted.elements
+  }
+  let thread = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  for _ in 0..4 { assert data.post thread data.Note 0 "" note }
+  home.current = thread
+  assert ui.set (ref home.draft) home.drafttext "A\nB\r\ńC ́Dcomposer"
+  let cost = home.panel.draftcost 240
+  assert cost.elements == 12
+  ui.describe { home.panel.view 280 }
+  var found = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.TextElement && latin.identical latin.lines[e.off].run.source "composer" then found = true
+  }
+  assert found && ui.lost == 0
 }

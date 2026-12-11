@@ -66,6 +66,8 @@ fn main = {
   scrolls ()
   lines ()
   linebreak ()
+  separators ()
+  largeseparators ()
   manyrows ()
   costs ()
   slices ()
@@ -1205,5 +1207,83 @@ fn linebreak = {
   roomy (ref f) bytes width
   edit.bind (ref f) bytes coord
   assert edit.ed.rows >= 2 && edit.rows[0].end == 5 && edit.rows[1].start == 5
+  edit.unbind (ref f)
+}
+
+-- Program-written hard separators occupy bytes between rows. CR LF is one
+-- caret step, including when editing creates or splits that pair.
+fn separators = {
+  use std.ui.edit std.ui
+  let sample = "A\nB\r\ńC ́DE\n"
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 80 byte
+  assert ui.set (ref f) bytes sample
+  roomy (ref f) bytes 400
+  f.caret = 4
+  edit.bind (ref f) bytes coord
+  assert edit.ed.rows == 6 && edit.ed.head == 5
+  assert edit.rows[0].start == 0 && edit.rows[0].end == 1
+  assert edit.rows[1].start == 2 && edit.rows[1].end == 3
+  assert edit.rows[2].start == 5 && edit.rows[2].end == 8
+  assert edit.rows[3].start == 11 && edit.rows[3].end == 14
+  assert edit.rows[4].start == 16 && edit.rows[4].end == 17
+  assert edit.rows[5].start == 18 && edit.rows[5].end == 18
+  for i in 0..5 {
+    let stop = int edit.rows[i].end
+    let next = int edit.rows[i + 1].start
+    assert edit.nextat bytes stop == next && edit.prevat bytes next == stop
+    edit.ed.anchor = stop
+    edit.ed.head = next
+    let lo, hi, past = edit.rowsel bytes i
+    assert lo == stop && hi == stop && past
+  }
+  assert edit.snap bytes 9 == 11 && edit.snap bytes 12 == 13
+  assert edit.edit bytes 3 5 "" false 0
+  assert edit.ed.rows == 5 && edit.undoes bytes false && edit.ed.rows == 6
+  assert ui.latin.identical bytes[0..edit.ed.len] sample
+  assert !edit.paste bytes " " 0 && !edit.paste bytes "" 0
+  edit.unbind (ref f)
+  assert ui.set (ref f) bytes "A\rX\nB"
+  edit.bind (ref f) bytes coord
+  assert edit.edit bytes 2 3 "" false 0
+  assert edit.ed.rows == 2 && edit.rows[0].end == 1 && edit.rows[1].start == 3
+  assert edit.undoes bytes false && edit.ed.rows == 3 && edit.rows[1].start == 2 && edit.rows[1].end == 3
+  assert edit.undoes bytes true && edit.ed.rows == 2
+  edit.unbind (ref f)
+}
+
+-- A direct write with mixed separators follows exactly the same row
+-- boundaries as synchronous wrapping once the slices settle.
+fn largeseparators = {
+  use std.ui.edit std.ui
+  var f = ui.Field { flags = ui.FIELD_MULTI }
+  var bytes = arr 8192 byte
+  let line = "garden path between two rows of trees\nA\r\ńB ́C"
+  for _ in 0..120 {
+    for b in line {
+      bytes[f.len] = b
+      f.len = f.len + 1
+    }
+  }
+  assert f.len > edit.SLICE
+  ui.describing = ui.describing + 1
+  roomy (ref f) bytes 70
+  edit.bind (ref f) bytes coord
+  let cache = ref edit.laid[edit.ed.slot]
+  assert cache.pending == 480 && edit.ed.rows == 481
+  for _ in 0..8 {
+    edit.frameid = edit.frameid + 1
+    edit.framebudget = edit.SLICE
+    let _ = edit.viewport bytes 0 80
+    if cache.pending == 0 then break
+  }
+  assert cache.pending == 0 && edit.ed.rows > 481
+  var sliced = buffer edit.Row
+  for i in 0..edit.ed.rows { push sliced edit.rows[i] }
+  edit.wraps bytes
+  assert sliced.len == edit.ed.rows
+  for i in 0..edit.ed.rows {
+    assert sliced[i].start == edit.rows[i].start && sliced[i].end == edit.rows[i].end
+  }
   edit.unbind (ref f)
 }

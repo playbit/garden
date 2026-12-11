@@ -172,18 +172,21 @@ fn most a int, b int -> int = if a > b then a else b
 
 -- ---- Positions ----
 
--- Where the paragraph that holds position i of the field starts and ends:
--- after the line feed before i, and at the one at or after it.
-fn parastart t view byte, i int -> int = {
-  var p = i
-  while p > 0 && t[p - 1] != 10 { p = p - 1 }
-  p
-}
+-- A multiline field can contain program-written Unicode separators.
+-- A single line retains its LF boundary for word navigation.
+fn separator t str, i int -> int = if ed.flags & MULTI != 0 then std.text.linebreak.separator t i else if t[i] == 10 then 1 else 0
 
-fn paraend t view byte, i int -> int = {
+-- Start of the paragraph containing i. An offset inside a separator
+-- still belongs to its preceding paragraph.
+fn parastart t view byte, i int -> int = {
+  let text = t[0..ed.len]
   var p = i
-  while p < ed.len && t[p] != 10 { p = p + 1 }
-  p
+  while p > 0 {
+    p = p - 1
+    let n = separator text p
+    if n > 0 && p + n <= i then return p + n
+  }
+  0
 }
 
 -- The position a grapheme after i, and the one a grapheme before it.
@@ -200,7 +203,10 @@ fn nextat t view byte, i int -> int = {
 
 fn prevat t view byte, i int -> int = {
   if i <= 0 then return 0
-  if t[i - 1] == 10 then return i - 1
+  if t[i - 1] == 10 then {
+    if ed.flags & MULTI != 0 && i >= 2 && t[i - 2] == 13 then return i - 2
+    return i - 1
+  }
   let p, _ = std.text.prevstop t[0..i] i
   p
 }
@@ -265,7 +271,7 @@ fn lastword t view byte, p0 int, stop int, on bool -> int, int = {
   var before = -1
   var was = false
   var start = -1
-  while q < f.len && t[q] != 10 && (q < stop || on && was) {
+  while q < f.len && (q < stop || on && was) && separator t[0..f.len] q == 0 {
     let w = inword t q before
     if w && !was && q < stop then start = q
     was = w
@@ -285,7 +291,7 @@ fn wordstart t view byte, i int -> int = {
     let a, _ = lastword t p0 stop false
     if a >= 0 then return a
     if p0 == 0 then return 0
-    stop = p0 - 1
+    stop = prevat t p0
   }
   0
 }
@@ -310,8 +316,7 @@ fn wrapped n int -> int = {
   var count = 0
   var a = 0
   while true {
-    var b = a
-    while b < n && scratch[b] != 10 { b = b + 1 }
+    let b, after = std.text.linebreak.paragraph scratch[0..n] a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == fresh.len then return -1
       fresh[count] = Row { u32 a, u32 b, false }
@@ -331,7 +336,7 @@ fn wrapped n int -> int = {
       }
     }
     if b >= n then break
-    a = b + 1
+    a = after
   }
   count
 }
@@ -390,17 +395,16 @@ fn holds s str -> bool = {
   true
 }
 
--- Whether the field takes s for its bytes lo..hi: s is text the field
--- holds and the text stays within the field's limit, the length of
--- the program's array.
+-- Whether replacing lo..hi with s fits the program's array. New input
+-- also passes holds. Undo can restore bytes the program supplied.
 fn takes lo int, hi int, s str -> bool = {
   let f = ref ed
   let length = f.len - (hi - lo) + s.len
-  (length <= f.limit || s.len == 0) && length <= TEXT && holds s
+  (length <= f.limit || s.len == 0) && length <= TEXT
 }
 
 -- Start with one estimate per paragraph. For a short field the ordinary
--- layout already fits one slice. Without a width it only finds line feeds.
+-- layout already fits one slice. Without a width it only finds paragraph boundaries.
 fn startrows t view byte = {
   let cache = ref laid[ed.slot]
   cache.pending = 0
@@ -419,13 +423,13 @@ fn startrows t view byte = {
       wraps t
       return
     }
-    let end = paraend t start
+    let end, next = std.text.linebreak.paragraph t[0..ed.len] start
     let pending = end > start
     rows[ed.rows] = Row { u32 start, u32 end, pending }
     if pending then cache.pending = cache.pending + 1
     ed.rows = ed.rows + 1
     if end == ed.len then break
-    start = end + 1
+    start = next
   }
 }
 
@@ -443,7 +447,8 @@ fn placed t view byte, p RowPlace -> int = {
   let pos = least ed.len p.pos
   let first = rowof pos false
   if p.within == 0 then return first
-  least (rowof (paraend t pos) true) (first + p.within)
+  let end, _ = std.text.linebreak.paragraph t[0..ed.len] pos
+  least (rowof end true) (first + p.within)
 }
 
 -- Replace the estimates for one paragraph with its exact rows. Return
@@ -626,6 +631,8 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- line has one row, all of its text, a line feed its program wrote
 -- into it too. What a shorter text leaves after its end is erased, and
 -- the paragraphs where they were laid out.
+-- An edit can join an existing CR to an LF brought beside it. Include
+-- both sides of that join when replacing the affected paragraph rows.
 fn splice t view byte, lo int, hi int, s str -> bool = {
   let f = ref ed
   assert lo >= 0 && lo <= hi && hi <= f.len
@@ -633,8 +640,11 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   if !takes lo hi s then return false
   edits = edits + 1
   if dragof == ed.key then dragging = 0
-  let p0 = parastart t lo
-  let oldend = paraend t hi
+  let cr = f.flags & MULTI != 0 && lo > 0 && t[lo - 1] == 13
+  let lf = hi < f.len && t[hi] == 10
+  let p0 = parastart t (if cr then lo - 1 else lo)
+  let joins = lf && (if s.len > 0 then s[s.len - 1] == 13 else cr)
+  let oldend, _ = std.text.linebreak.paragraph t[0..f.len] (if joins then hi + 1 else hi)
   let delta = s.len - (hi - lo)
   let n = oldend + delta - p0
   for i in p0..lo { scratch[i - p0] = t[i] }
@@ -702,7 +712,10 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
 fn snap t view byte, p int -> int = {
   let f = ref ed
   if p <= 0 || p >= f.len then return p
-  if t[p] < 128 && t[p - 1] < 128 then return p
+  if t[p] < 128 && t[p - 1] < 128 then {
+    if f.flags & MULTI != 0 && t[p - 1] == 13 && t[p] == 10 then return p + 1
+    return p
+  }
   var q = p
   while q > 0 && p - q < 3 && t[q] & 192 == 128 { q = q - 1 }
   let e = nextat t (prevat t q)
@@ -811,7 +824,7 @@ fn typingin key u64 -> bool = typing && steps > 0 && undo[steps - 1].key == key
 -- what was put in, at a grapheme's edge (snap).
 fn edit t view byte, lo int, hi int, s str, typed bool, time u64 -> bool = {
   let f = ref ed
-  if !takes lo hi s then return false
+  if !takes lo hi s || !holds s then return false
   let anchor0 = f.anchor
   let head0 = f.head
   let out = hi - lo
@@ -1393,14 +1406,14 @@ fn selectall t view byte = {
 
 -- What the selection covers of row r: positions a to b of the text,
 -- b no more than a for nothing, and whether it goes on past the row's
--- line feed, which is drawn as a STUB after the row's end.
+-- mandatory separator, which is drawn as a STUB after the row's end.
 fn rowsel t view byte, r int -> int, int, bool = {
   let f = ref ed
   let row = rows[r]
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
   if lo == hi || hi <= int row.start || lo > int row.end then return 0, 0, false
-  let past = hi > int row.end && int row.end < f.len && t[int row.end] == 10
+  let past = hi > int row.end && int row.end < f.len && separator t[0..f.len] (int row.end) != 0
   most lo (int row.start), least hi (int row.end), past
 }
 
