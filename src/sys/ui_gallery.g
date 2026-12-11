@@ -1399,13 +1399,16 @@ fn fields = {
   if sent.len > 0 then bubble sent
 }
 
+global selectionfield std.ui.Field
+global selectiontext arr 128 byte
+
 -- Sizes opens this page of the same text wrapping as its available
 -- width changes. Addresses, punctuation and glued text exercise the
 -- default opportunities and prohibitions of Unicode line breaking.
 fn wrapping = {
+  use std.ui
   heading "Line breaks"
   for i in 0..3 {
-    use std.ui
     let width = match i {
       0 => 180
       1 => 288
@@ -1414,10 +1417,11 @@ fn wrapping = {
     ui.box { row = true, gap = 12 } {
       ui.box { w = 44 } { ui.text (number width) GREY }
       ui.box { w = width, pad = 8, gap = 8, color = BUBBLE, radius = 6 } {
-        ui.para "Follow the well-marked path—east of the gate." INK
+        ui.selectable "Follow the well-marked path—east of the gate." INK
         ui.para "garden/projects/text/layout/rows" INK
         ui.para "Total ($12,345.67) for 24 seats. Family 👨‍👩‍👧." INK
       }
     }
   }
+  let _ = ui.hinted 705 (ref selectionfield) selectiontext { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "Type after selecting" GREY
 }

@@ -502,12 +502,23 @@ docs/m5.md 4). The content is nodes.
 
 Archipelago's menus on macOS are child windows of this kind.
 
-**A selection of shown text** is the scene's as well, decided and not
-built: a label or a message that a flag says is selectable is selected
-by a drag and copied with no turn of the program, and a system action,
-reading aloud or a dictionary's lookup, takes the text from the scene.
-It needs a node flag and, for each glyph of a run, the byte it stands
-for: a change to the protocol.
+**A selection of shown text** belongs to one `SCENE_NODE_SELECTABLE` group.
+The compositor resolves a left drag against the shown frame, draws a box
+behind each selected row and publishes its bytes on Command-C. Picking a
+button keeps the press in the button. A press outside the group, a key
+sent to a field or replacement of the group’s source clears the selection.
+While the shown-text range is nonempty the compositor omits the boxes the kit
+marked as field-selection backgrounds. The field retains its range and a typed
+character replaces it. Selection and copy take no program turn.
+
+```mermaid
+flowchart LR
+  G["Selectable group"] --> P["Indexed glyph runs in drawing order"]
+  P --> R["Row carets and original UTF-8"]
+  D["Pointer drag in the shown frame"] --> R
+  R --> B["Draw boxes behind the selected rows"]
+  R --> C["Publish the byte range on Command-C"]
+```
 
 **Text fields are the program's**, in the kit. A browser's rule holds
 for what a document declares and the engine then owns. A field's text
@@ -674,12 +685,12 @@ gallery is the one caller of each.
 
 ## 5) Left out, by name
 
-[The text plan](ui_text_plan.md) covers selecting shown text and the remaining font work.
+[The text plan](ui_text_plan.md) covers the remaining font work.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
 - **Other input methods.** Garden’s hardware input method, text replacement and a web composition sender remain open. The Mac sender is described in [the runner](vzrun.md).
-- **Selecting shown text** (3.9).
+- **Reading aloud and dictionary lookup** for a selection of shown text (3.9).
 - **Undo among several people, and changes of focus as undo steps.** A
   person's undo should take out that person's own edit and leave what
   another typed since. The steps are edits and say whose field they
@@ -724,7 +735,7 @@ Decided by Rasmus on 2026-12-07:
 - A glyph run says text in its payload, after its placements, a word
   of the node record saying how many bytes (`said_size`, docs/m4.md
   5): the inspector's tree reads what is on screen as text. The kit's
-  first run of a row says the row.
+  first run of an ordinary row says the row. The indexed runs of a selectable group say their text in drawing order.
 
 Decided by Rasmus on 2026-12-08:
 

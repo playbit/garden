@@ -6,7 +6,11 @@ fn run = {
   drive boot out None unused
 }
 
-type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, color std.ui.Asset
+type Local = rec
+  replies wchan std.scene.Msg,
+  icons std.ui.Asset,
+  color std.ui.Asset,
+  copies wchan bool
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
   use std.scene.host std.scene
@@ -19,6 +23,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
     if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
     if let grants = local then {
       var ui = grants
+      caps.copies = Some (clone ui.copies)
       host.home = 0
       host.seen = 1
       host.clients[0] = host.Client { used = true, cell = first.cell, gen = 1 }
@@ -27,6 +32,15 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.icons
       install caps.peers ui.color
+    }
+    if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
+      let reply, grant = channel std.gateway.Boot 1
+      let control = clone caps.ready
+      if sendraw control (encode (u32 0x80000000)) reply then {
+        let copies, requests = channel bool 1
+        caps.copies = Some copies
+        caps.clipworker = Some (spawn coro publishcopies grant requests)
+      }
     }
     var second = try recv caps.boot
     while second.kind != u32 BootGpuCell {
@@ -390,6 +404,7 @@ fn turn c ref Caps = {
 
 const BOOT_DISPLAY_STAY u32 = 1
 const BOOT_DISPLAY_GPU u32 = 2
+const BOOT_DISPLAY_CLIPBOARD u32 = 4
 const BUTTON_RIGHT u32 = 3
 
 type Caps = rec
@@ -404,6 +419,8 @@ type Caps = rec
   shown rchan std.scene.host.Shown,
   records rchan InputRecord,
   commands rchan std.scene.Msg,
+  copies opt wchan bool,
+  clipworker opt task int,
   fwd rchan std.scene.host.Fwd
 
 type Stat = rec
@@ -534,6 +551,42 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
   } else inputlost = inputlost + 1
 }
 
+-- A one-slot signal wakes the cell's clipboard owner. The selected bytes
+-- live here until the owner has taken its own copy; another chord replaces
+-- a pending publication with the latest selection.
+global copycode u32
+
+global copyheld bool
+global copymeta arr 768 bool
+global copybytes arr std.scene.selection.SOURCE byte
+global copysize int
+
+fn copied -> arr byte = copy copybytes[0..copysize]
+
+fn publishcopies grant rchan std.gateway.Boot, requests rchan bool -> int = {
+  var m = try recv grant
+  if m.kind != u32 BootClient || m.flags != 0x80000000 then std.scene.host.fail "a clipboard reply of the wrong kind"
+  if let tx = m.gpusend then if let rx = m.gpurecv then {
+    var port = std.clipboard.Link { tx, rx }
+    var id = u32 0
+    loop {
+      select {
+        recv requests _ => {
+          let s = copied ()
+          id = id + 1
+          if id == 0 then id = 1
+          if !std.clipboard.publishtext (ref port) id s then {
+            print "compositor: clipboard session closed\n"
+            return 1
+          }
+        }
+        recv port.inbox _ => { }
+      }
+    }
+  }
+  0
+}
+
 -- A message init sent on the boot endpoint: the Input, the tree object, a
 -- client, a client gone. A client's slot is a gone client's first, so its
 -- place among the tiles too (docs/m6.md 5), else the next; every other
@@ -603,6 +656,7 @@ const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 -- grants that preceded that frame.
 fn forget k int, hiddenframe int = {
   use std.scene.host
+  if std.scene.selection.owner == k then std.scene.selection.clear ()
   if target.slot == k then {
     target = host.Hit { slot = -1 }
     told = false
@@ -1089,14 +1143,19 @@ fn updatecaret c ref Caps = {
 -- Native marks carry the generation the host saw. The client receives
 -- only its own field identifier and generation.
 fn sendcomposition c ref Caps, generation u32, m std.scene.Composition = {
+  use std.scene
   if inputtarget.slot < 0 || generation != 0 && generation != inputcaret.generation then return
-  if inputcaret.field != std.scene.TextInput && inputcaret.field != std.scene.MultiInput then return
+  if inputcaret.field != scene.TextInput && inputcaret.field != scene.MultiInput then return
   var event = m
-  event.kind = std.scene.MsgComposition
+  event.kind = scene.MsgComposition
   event.node = inputtarget.node
   event.generation = inputtarget.generation
+  if event.action != scene.CancelMark && scene.selection.owner >= 0 then {
+    scene.selection.clear ()
+    scene.host.dirty = true
+  }
   tellinput c inputtarget.slot (encode event)
-  composing = event.action == std.scene.Mark
+  composing = event.action == scene.Mark
 }
 
 -- A record from the Input: the pointer moved, so the cursor and the
@@ -1109,8 +1168,10 @@ fn oninput c ref Caps, r InputRecord = {
 }
 
 -- oninput's record, but for telling a client of a scroll.
+-- An unmodified selection owns the copy chord from its Meta down through
+-- release. Other chords still carry the physical modifier state on the key.
 fn input c ref Caps, r InputRecord = {
-  use std.scene.host std.scene
+  use std.scene.host std.scene std.scene.selection
   lastinput = r.time
   inputrecords = inputrecords + 1
   if r.kind == Composition then {
@@ -1126,6 +1187,10 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Move then {
     host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
+    if selection.dragging then {
+      selection.move host.snapshots[host.visible].frame pointerx pointery
+      return
+    }
     if barheld then bardrag ()
     repoint c (pointerhit ()) r.time true
     return
@@ -1134,6 +1199,17 @@ fn input c ref Caps, r InputRecord = {
     if treeheld then host.dirty = true
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
+      let frame = ref host.snapshots[host.visible]
+      if selection.owner >= 0 then host.dirty = true
+      selection.clear ()
+      if buttonsheld == 0 && grab.slot < 0 && r.code == scene.BUTTON_LEFT then {
+        let j = scene.store.pick frame.frame pointerx pointery scene.store.PICK_SELECT
+        if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery then {
+          host.dirty = true
+          buttonsheld = buttonsheld | u32 1 << r.code
+          return
+        }
+      }
       buttonsheld = buttonsheld | u32 1 << r.code
       let free = grab.slot < 0
       if free then {
@@ -1160,6 +1236,12 @@ fn input c ref Caps, r InputRecord = {
       rebar ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
+      if r.code == scene.BUTTON_LEFT && selection.dragging then {
+        selection.move host.snapshots[host.visible].frame pointerx pointery
+        selection.dragging = false
+        host.dirty = true
+        return
+      }
       if r.code == scene.BUTTON_LEFT then barheld = false
       if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time
       buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
@@ -1188,12 +1270,43 @@ fn input c ref Caps, r InputRecord = {
     let before = modifiers
     modifier r.code r.logical (r.value != 0)
     if treeheld && modifiers != before then host.dirty = true
+    if copymeta[int r.code] then {
+      if r.value == 0 then copymeta[int r.code] = false
+      return
+    }
+    if r.value == 1 && u32 heldmods[int r.code] == scene.MOD_META && selection.anchor != selection.head then {
+      copymeta[int r.code] = true
+      return
+    }
+    if copycode == r.code && copyheld then {
+      if r.value == 0 then copyheld = false
+      return
+    }
+    if r.value == 1 && r.logical == 99 && modifiers == scene.MOD_META && selection.anchor != selection.head && host.onscreen host.snapshots[host.visible] selection.owner && selection.index host.snapshots[host.visible].frame then {
+      copycode = r.code
+      copyheld = true
+      if let tx = c.copies then {
+        c.copies = Some (clone tx)
+        let bytes = selection.bytes ()
+        copysize = bytes.len
+        for i in 0..copysize { copybytes[i] = bytes[i] }
+        select {
+          send tx true => { }
+          default => { }
+        }
+      }
+      return
+    }
     if scalekey c r then return
     if chainkey r then {
       if r.value == 1 && r.logical == KEY_ESC then endchain ()
       return
     }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
+    if selection.owner >= 0 && host.clients[focus.slot].caret.field != scene.NoInput then {
+      selection.clear ()
+      host.dirty = true
+    }
     let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
     tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time, logical = r.logical, textsize = r.textsize, text = r.text })
     return
@@ -1281,7 +1394,7 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   hiddenroutes previous displayed
   updatecaret c
   mapinput ()
-  if cursorshown then {
+  if cursorshown && !std.scene.selection.dragging then {
     let before = target
     if grab.slot >= 0 then grab = host.relocate displayed grab
     let h = pointerhit ()

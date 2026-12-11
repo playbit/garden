@@ -2,7 +2,7 @@
 
 A clipboard offer lists items in order. Each item lists its representations in order. A representation has an exact UTF-8 type identifier and either eager bytes or a provider that can produce those bytes. Reading the offer's types never runs a provider. An offer with zero items clears the clipboard. Each item must declare at least one format. An empty representation completes successfully with zero bytes. A provider that has exited returns a failure.
 
-The desktop's clipboard cell owns eager bytes in session RAM. The compositor routes copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
+The desktop's clipboard cell owns eager bytes in session RAM. The compositor publishes the selected bytes of a selectable scene group on Command-C. It routes the other copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
 
 The optional `virt clipboard` grant accepts `READ`, `WRITE`, or both.
 `READ` authorizes native import and reading a representation from that
@@ -49,7 +49,7 @@ A program launched by `garden start HASH LABEL clipboard` or
 `std.clipboard.open`. Add `client` to receive the scene channel too. A
 headless provider keeps its channel, memory and outstanding promises across
 compositor recovery. Init gives a replacement desktop client a new channel.
-Init reserves one port for Home and admits up to 14 other clients. A start
+Init reserves one port for Home and admits up to 14 other clients. When Home owns the display, its compositor publishes through Home’s port. A standalone compositor claims one ordinary port by sending a reply channel with its clipboard request on its private display boot endpoint. Init offers it once per display incarnation when the session clipboard is available. A start
 request with every client port occupied returns `SYS_E_FULL`. The private
 client endpoints stay in the receiving cell. When it closes its port or
 exits, the service retires the reader and returns the slot to init.

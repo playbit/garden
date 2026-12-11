@@ -1315,6 +1315,10 @@
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
+/* A standalone display owner may request its clipboard session once. Send
+ * SYS_BOOT_CLIENT_CLIPBOARD as one u32 on its boot channel with a SEND
+ * reply channel. Init answers with the usual clipboard CLIENT grant. */
+#define SYS_BOOT_DISPLAY_CLIPBOARD 4
 #define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang  */

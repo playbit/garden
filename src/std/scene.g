@@ -204,12 +204,14 @@ const SURFACE_EDGE f32 = 4
 -- and weight the normalized Inter weight plus 16384, or zero for a color
 -- font. x/y place the baseline in signed 26.6 units from the node's top
 -- left. The node's rectangle encloses logical advance and ink. After
--- the placements the payload may say what the glyphs show: the node's
--- saidsize bytes of UTF-8, which the scene does not draw and the
--- inspector's tree gives (cell/scene.h, said_size).
+-- the placements an indexed run has one cluster offset per glyph. The
+-- payload's last saidsize bytes give the run’s source (cell/scene.h).
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
+
+-- Indexed glyph runs append one cluster byte per placement before their source.
+fn glyphcount n Node -> int = int (n.textsize - n.saidsize) / (if n.flags & NODE_SELECTABLE != 0 then PLACEMENT + 1 else PLACEMENT)
 
 -- What fills a box: its color, or the part of an image resource that
 -- source names, x, y, w, h in the image's pixels, or what the effect
@@ -248,6 +250,7 @@ const NODE_EXIT u32 = 8
 const NODE_QUIET u32 = 16
 const NODE_STATES u32 = 32
 const NODE_OPACITY u32 = 64
+const NODE_SELECTABLE u32 = 128
 
 -- How a node looks in a state (cell/scene.h, "States"): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a

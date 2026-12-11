@@ -15,14 +15,14 @@ Ten steps take the text decisions of 2026-12-08 from decided to built.
 T1 measured the kit on `main` at `2f391cba` on 2026-12-10.
 The [three tables](measurements/ui-text.md) gave T2 its baseline and
 identified the two costs addressed by T4. This plan was last checked
-against `3020c3e0` on 2026-12-11.
+against `d1b1e201` on 2026-12-11.
 
 The plan starts where `docs/scene.md` stops. Its section 3.10 has text
 fields in the kit, built in
 [playbit/garden#117](https://github.com/playbit/garden/pull/117). Its
-section 5 lists as left out what is planned here: selecting shown text. The steps
-are named T1 to T10 so that they do not collide with the step numbers of the plan that built the scene,
-which its measurement entries and pull requests cite.
+section 3.9 describes selecting shown text in the compositor. The remaining
+steps cover outline textures and a chain of font faces. The steps are named
+T1 to T10 to distinguish them from the steps that built the scene.
 
 Three things the egui study asked for came with kit fields and are not
 steps here:
@@ -69,8 +69,8 @@ blob storage.
 | 15 | Whether Inter and the emoji face move to blob storage too | Inter stays in the image, since it is needed before the file system is ready. The emoji face moves to blob storage | T10 |
 | 16 | The 21 glyphs of Noto CJK that are over the outline bounds | Left out for now. The bounds stay, and those glyphs draw as the glyph the face lacks | T10 |
 
-T5 built choice 1 into the scene. T8 can use each packet's
-`row_first` to identify the runs of a row.
+T5 built choice 1 into the scene. Shown-text selection uses each
+packet's `row_first` to identify the runs of a row.
 [Display coordinates](scene.md#32-one-draw-vocabulary-in-floats)
 
 ## The order
@@ -102,7 +102,7 @@ change to blob mapping, which T10's map of the face builds on, is on
 `main` since
 [playbit/garden#108](https://github.com/playbit/garden/pull/108) of
 2026-12-09. The scene's last parts, a canvas that shows a texture and
-the backdrop, are on `main` too. The node flag T8 names is free. T5
+the backdrop, are on `main` too. T5
 used one reserved word of a node for the row's first run.
 
 ## The steps
@@ -119,51 +119,9 @@ unless marked as a guess.
 | [T5, built](scene.md#32-one-draw-vocabulary-in-floats) | Snap box edges and row origins to display pixels | Fractional box edges and baselines | The compositor rounds each box edge and the row's first baseline origin | `scene_node.row_first` names a sibling glyph run or the first draw of a canvas line |
 | [T6, built](m5.md#52-cellsceneh) | Keys carry physical code, logical key and counted UTF-8 | The two client US tables | See [input](m5.md#3-the-input-object-and-its-event) | `sys_input` and `scene_msg_key` |
 | [T7, built](home.md#5-the-kit-stdui) | Marked text, grapheme replacement and the focused caret rectangle | Direct text entry during composition | [Mac input method](vzrun.md) | A scene message each way and the Input caret report |
-| T8 | Selecting shown text | Nothing: none is built | About 40 lines in the kit and 300 in the compositor | `cell/scene.h`: a node flag and a byte a glyph |
+| [T8, built](scene.md#39-what-the-scene-does-without-the-program) | Select and copy shown text in one paragraph group | Plain display-only paragraphs at opt-in sites | See [the kit](home.md#5-the-kit-stdui) and [clipboard sessions](clipboard.md#garden-clients) | A selectable group and indexed glyph runs |
 | T9 | Glyph outlines in one texture | A texture and a bind group for each glyph and weight | An experiment, then about 150 lines of G and a few of WGSL | None |
 | T10 | A chain of faces | `std.text.mixed`'s pair, Inter and the emoji face | About 30 lines for the chain. The map at first need, format 12 and the map's search, a plan by script, the face's own axis, the new scene resource and the emoji face's move are not sized | A face of outlines as a scene resource |
-
-### T8. Selecting shown text
-
-Text that is only shown is selected by a drag and copied where the
-program set a flag on it. The scene holds the selection, and the program
-has no turn.
-
-- **Adds, to the protocol.** A flag on a group: `0x80` is the next free
-  bit after `SCENE_NODE_OPACITY`. For each glyph of a run in a flagged
-  group, the byte it stands for in what the run says.
-- **Its reach.** A selection stays within one flagged group, so a
-  paragraph's rows select as one and two labels do not. Each
-  run names its row's first run (`row_first`, T5).
-- **Adds, to the compositor.** The selection by press and drag, its
-  boxes drawn behind the glyphs, and the copy chord answered with the
-  selected text. About 300 lines of G.
-- **Inside something pressable** a press is the pressable's, and flagged
-  text there is not selected.
-- **Its end.** A press outside it, or any key that goes to a field but
-  the copy chord. A field's selection and the scene's then never both
-  show.
-- **Adds, to the kit.** `selectable` on a text, and `packet` writing
-  each glyph's byte. About 40 lines. Its first caller is a gallery page.
-- **Done when.** A scripted drag across two rows of a flagged paragraph
-  and the copy chord put those rows' text on the clipboard, joined as
-  the text has it. The program's count of descriptions did not move.
-  Text with no flag is not selected, nor is flagged text in a button. A
-  key typed into a field ends the selection. Screenshots before and
-  after.
-- **Left out.** System actions on the selection: reading aloud and a
-  dictionary's lookup.
-- **Unsure.** How the compositor writes the clipboard. By
-  `docs/clipboard.md` a clipboard channel is a client's: init gives Home
-  one and a started program its own, and the compositor only routes the
-  copy chord to the client that has the keys. In a boot with Home, Home
-  is the compositor and holds a channel (`src/sys/home/clip.g`). The
-  standalone compositor holds none, so it is given one or copies
-  nothing. `cell/clipboard.h` is not read. What sits between two rows, a
-  space, a line feed or nothing, is not in what the rows say today. A
-  run holds fewer glyphs when each has a byte more: 256 bytes hold 19
-  placements of 13 bytes where they hold 21 of 12, before what the run
-  says.
 
 ### T9. Glyph outlines in one texture
 

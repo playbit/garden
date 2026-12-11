@@ -849,11 +849,21 @@ by LF is one separator, and a final separator leaves an empty line. The galleryâ
 [Unicode tables and conformance test](../tools/ui-assets/README.md#unicode-text-properties)
 
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
-of payload at most. The first of a row says the row's text after its
+of payload at most. On ordinary text the first of a row says the row's text after its
 placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
+`std.ui.selectable text color` describes a wrapping paragraph for a left
+drag and Command-C. Each indexed run carries its source and each glyphâ€™s
+cluster offset. Across a wrap the copied text retains the original spaces,
+and across a paragraph boundary it retains the original separator, including
+CR LF. Text inside a pressable belongs to the button. A paragraph containing
+invalid UTF-8 uses ordinary text. The Line breaks gallery page shows the
+same selectable paragraph at three widths. Field selection backgrounds are
+color boxes with the same flag. The compositor hides them while the paragraph
+has a selection, and the field keeps its anchor and caret.
+
 **Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
 edits text that is the program's: bytes in an array of its own, at
 most 65,536 (`std.ui.edit.TEXT`), and beside them a record
