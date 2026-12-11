@@ -109,6 +109,14 @@ fn explanationfences = {
   let s = "See this example:\n````text\n42\n    ````\n- ````\n> ````\n```\nfn bogus = 0\n````\n```\n42\n```\n"
   let _, size = llm.nextdefinition (ref p) s true true
   assert size == 0 && !p.code
+  var diagnostic = llm.Stream { start = -1, comments = -1 }
+  let report = "The compiler reported:\n```\ntype mismatch: expected int, found bool\nfn main = false\n```"
+  let _, diagnosticbytes = llm.nextdefinition (ref diagnostic) report true true
+  assert diagnosticbytes == 0 && !diagnostic.code
+  var inferred = llm.Stream { start = -1, comments = -1 }
+  let untagged = "```\nfn main = {}\n```"
+  let pos, count = llm.nextdefinition (ref inferred) untagged true true
+  assert data.same untagged[pos..pos + count] "fn main = {}\n"
   var list = llm.Stream { start = -1, comments = -1 }
   let example = "- Example:\n\n  ```g\n  fn main = {}\n  ```\n- Example:\n\n  ```\n  fn main = {}\n  ```\n- ```text\n  fn main = {}\n  ```\n> 1. ~~~text\n>    fn bogus = 1\n>    ~~~\n"
   let _, listed = llm.nextdefinition (ref list) example true true

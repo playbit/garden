@@ -784,12 +784,37 @@ type Stream = rec
   definition bool,
   code bool
 
-fn declaration line str -> bool = {
+-- A tagged block explicitly requests G checking. For inferred G, require
+-- a named definition with a body or a typed storage declaration.
+fn declaration line str, tagged bool -> bool = {
   var i = 0
-  while i < line.len && line[i] != 32 && line[i] != 9 { i = i + 1 }
-  if i == line.len then return false
-  let word = line[0..i]
-  data.same word "fn" || data.same word "const" || data.same word "type" || data.same word "persist" || data.same word "global" || data.same word "raw" || data.same word "scrub"
+  var start = 0
+  loop {
+    while i < line.len && line[i] != 32 && line[i] != 9 { i = i + 1 }
+    let word = line[start..i]
+    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+    if i == line.len then return false
+    if start == 0 && (data.same word "raw" || data.same word "scrub") then {
+      start = i
+      continue
+    }
+    let storage = data.same word "persist" || data.same word "global"
+    if !data.same word "fn" && (start != 0 || !storage && !data.same word "type" && !data.same word "const") then return false
+    if tagged then return true
+    if !source.letter line[i] && line[i] != 96 then return false
+    if data.same word "type" && (line[i] < 65 || line[i] > 90) then return false
+    while i < line.len && source.inword line i { i = i + 1 }
+    if i == line.len then return false
+    if line[i] != 32 && line[i] != 9 && line[i] != 61 then return false
+    while i < line.len && (line[i] == 32 || line[i] == 9) { i = i + 1 }
+    let typed = storage && i < line.len && source.letter line[i]
+    while i < line.len {
+      if line[i] == 61 then return i + 1 == line.len || line[i + 1] != 61 && line[i + 1] != 62
+      if line[i] == 58 || line[i] == 34 || line[i] == 45 && i + 1 < line.len && line[i + 1] == 45 then return false
+      i = i + 1
+    }
+    return typed || line[line.len - 1] == 44 || line[line.len - 1] == 40
+  }
 }
 
 -- Indented examples under a Markdown list item belong to the conversation.
@@ -858,7 +883,7 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       if old >= 0 && first > old then return old, first - old
     } else if p.foreign then {
       continue
-    } else if (left == first || p.width > 0 && !p.definition) && declaration line then {
+    } else if (left == first || p.width > 0 && !p.definition) && declaration line (p.width > 0 && p.start >= 0) then {
       let start = if p.comments >= 0 then p.comments else first
       let split = p.definition
       if split || old < 0 then p.start = start
@@ -868,7 +893,10 @@ fn nextdefinition p ref Stream, a str, done bool, whole bool -> int, int = {
       if split then return old, start - old
     } else if real.starts line "--" then {
       if p.comments < 0 then p.comments = first
-    } else if line.len > 0 then p.comments = -1
+    } else if line.len > 0 then {
+      if p.width > 0 && p.start < 0 then p.foreign = true
+      p.comments = -1
+    }
   }
   let old = p.start
   if whole && old >= 0 && old < a.len then {
