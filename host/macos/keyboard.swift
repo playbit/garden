@@ -1,4 +1,6 @@
 import AppKit
+import Carbon
+import IOKit.hidsystem
 
 // The Mac's hardware key codes to evdev, including the extra ISO and JIS keys.
 private let KEY_V: UInt16 = 47
@@ -39,7 +41,7 @@ struct GuestKeys {
     // Keep the numeric keypad Enter distinct when the event names it.
     static func logicalKey(_ event: NSEvent, physical: UInt16) -> UInt32 {
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased().unicodeScalars
-        guard chars.count == 1, let scalar = chars.first else { return 0x110000 + UInt32(physical) }
+        guard chars.count == 1, let scalar = chars.first else { return 0x110000 }
         if printable(scalar) { return scalar.value }
         let named: UInt32
         switch scalar.value {
@@ -60,13 +62,22 @@ struct GuestKeys {
         case 0xf72b: named = 107
         case 0xf72c: named = 104
         case 0xf72d: named = 109
-        default: named = UInt32(physical)
+        default: named = 0
         }
         return 0x110000 + named
     }
 
     mutating func update(_ event: NSEvent) -> GuestKey? {
-        guard let code = keyCodes[event.keyCode] else {
+        var mac = event.keyCode
+        if mac == kVK_ISO_Section || mac == kVK_ANSI_Grave {
+            // AppKit exchanges these two positions on ISO hardware (WebKit bug 244202).
+            let source = event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType) ?? 0
+            let keyboard = source > 0 ? Int16(exactly: source) : Int16(LMGetKbdType())
+            if let keyboard, KBGetLayoutType(keyboard) == kKeyboardISO {
+                mac = UInt16(mac == kVK_ISO_Section ? kVK_ANSI_Grave : kVK_ISO_Section)
+            }
+        }
+        guard let code = keyCodes[mac] else {
             unmapped += 1
             return nil
         }
@@ -90,5 +101,56 @@ struct GuestKeys {
         }
         held.removeAll()
         return releases
+    }
+}
+
+// AppKit supplies a shared flag for each pair and, on a physical keyboard,
+// device flags for the individual keys. A flagsChanged event also identifies
+// the key that changed when a synthetic event supplies only the shared flag.
+struct GuestModifiers {
+    private static let pairs: [(NSEvent.ModifierFlags, UInt16, UInt16, Int32, Int32)] = [
+        (.shift, 56, 60, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK),
+        (.control, 59, 62, NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK),
+        (.option, 58, 61, NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK),
+        (.command, 55, 54, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK),
+    ]
+    private var held = Set<UInt16>() // Mac hardware codes
+    private var capsLock = false
+
+    mutating func update(_ flags: NSEvent.ModifierFlags, changed: UInt16? = nil) -> [(UInt16, Bool)] {
+        var changes: [(UInt16, Bool)] = []
+        for (mask, left, right, leftMask, rightMask) in Self.pairs {
+            var sides = Set<UInt16>()
+            if flags.contains(mask) {
+                if flags.rawValue & UInt(leftMask | rightMask) != 0 {
+                    if flags.rawValue & UInt(leftMask) != 0 { sides.insert(left) }
+                    if flags.rawValue & UInt(rightMask) != 0 { sides.insert(right) }
+                } else {
+                    sides = held.intersection([left, right])
+                    if let changed, changed == left || changed == right {
+                        if sides.remove(changed) == nil { sides.insert(changed) }
+                        if sides.isEmpty { sides.insert(changed == left ? right : left) }
+                    } else if sides.isEmpty {
+                        sides.insert(left) // reacquired focus with only an aggregate flag
+                    }
+                }
+            }
+            for key in [left, right] where sides.contains(key) != held.contains(key) {
+                let down = sides.contains(key)
+                if down { held.insert(key) } else { held.remove(key) }
+                changes.append((keyCodes[key]!, down))
+            }
+        }
+        if flags.contains(.capsLock) != capsLock {
+            capsLock = flags.contains(.capsLock)
+            changes.append((keyCodes[57]!, capsLock))
+        }
+        return changes
+    }
+
+    mutating func releaseAll() -> [UInt16] {
+        let codes = held.map { keyCodes[$0]! }.sorted()
+        held.removeAll()
+        return codes // Caps Lock remains as it was.
     }
 }

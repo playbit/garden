@@ -300,6 +300,9 @@ PAGES = [
     ("click", "Fields", "fields"), ("into", "Type here", None),
     ("input", ("key 16 down 233 c3a9", "key 16 up 233"), "fields accent"),
     ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), "fields undo"),
+    ("input", ("key 42 down", "key 54 down", "key 42 up", f"key {META} down", "key 21 down 122", "key 21 up 122",
+               f"key {META} up", "key 54 up"), "fields redo"),
+    ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), None),
     ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
     ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
@@ -317,6 +320,7 @@ PAGES = [
 FIELDS = {
     "fields": ([], ["0", "0"]),
     "fields accent": (["é"], ["2", "0"]),
+    "fields redo": (["é"], ["2", "0"]),
     "fields undo": ([], ["0", "0"]),
     "fields typed": (["hello"], ["5", "0"]),
     "fields capitals": (["HELLO"], ["5", "0"]),
@@ -877,7 +881,9 @@ def main():
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] in (frame["backdrop faded"], frame["backdrop scrolled"]):
         sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade or the wheel under it drew nothing")
-    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+    if frame["fields redo"] != frame["fields accent"]:
+        sys.exit("ui-gallery: FAILED: logical Cmd-Shift-Z after one Shift was released did not restore the accented text")
+    if len({frame[said] for said in FIELDS if said != "fields redo"}) != len(FIELDS) - 1:
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
         sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")

@@ -10,7 +10,6 @@ const PORT_INPUT = 0;
 const PORT_KEY = 0x8001;
 const KEY_NAMED = 0x110000;
 const encoder = new TextEncoder();
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const [EV_SYN, EV_KEY, EV_REL, EV_ABS] = [0, 1, 2, 3];
 const [ABS_X, ABS_Y] = [0, 1];
 const [REL_HWHEEL, REL_WHEEL] = [6, 8];
@@ -36,6 +35,71 @@ const KEYS = {
 	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110,
 	Delete: 111, NumpadEnter: 96, MetaLeft: 125, MetaRight: 126,
 };
+
+// DOM key values name actions independently of the physical KeyboardEvent.code.
+// Each of the remaining values is layout text, which on WebKit and Firefox can
+// include both an uncombined dead-key accent and the following character.
+const NAMED = {
+	Escape: 1, Backspace: 14, Tab: 15, Enter: 28, CapsLock: 58,
+	F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66,
+	F9: 67, F10: 68, F11: 87, F12: 88, Home: 102, ArrowUp: 103, PageUp: 104,
+	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109,
+	Insert: 110, Delete: 111,
+};
+const MODIFIER = { Shift: [42, 54], Control: [29, 97], Alt: [56, 100], Meta: [125, 126], AltGraph: [100, 100] };
+// Action names with no Garden key binding. Some keyboards put these on a
+// position whose usual action edits text (for example Backspace as Dead).
+const OTHER_NAMES = new Set(`
+	Unidentified Dead Process Compose Fn FnLock Hyper NumLock ScrollLock Super Symbol SymbolLock
+	Clear Copy CrSel Cut EraseEof ExSel Paste Redo Undo Accept Again Attn Cancel ContextMenu
+	Execute Find Help Pause Play Props Select ZoomIn ZoomOut BrightnessDown BrightnessUp Eject
+	LogOff Power PowerOff PrintScreen Hibernate Standby WakeUp AllCandidates Alphanumeric CodeInput
+	FinalMode GroupFirst GroupLast GroupNext GroupPrevious ModeChange NextCandidate NonConvert
+	PreviousCandidate SingleCandidate HangulMode HanjaMode JunjaMode Eisu Hankaku Hiragana
+	HiraganaKatakana KanaMode KanjiMode Katakana Romaji Zenkaku ZenkakuHankaku Convert
+	ChannelDown ChannelUp Close MailForward MailReply MailSend New Open Print Save SpellCheck
+	Key11 Key12 MediaFastForward MediaPause MediaPlay MediaPlayPause MediaRecord MediaRewind
+	MediaStop MediaTrackNext MediaTrackPrevious AudioBalanceLeft AudioBalanceRight AudioBassBoostDown
+	AudioBassBoostToggle AudioBassBoostUp AudioFaderFront AudioFaderRear AudioSurroundModeNext
+	AudioTrebleDown AudioTrebleUp AudioVolumeDown AudioVolumeUp AudioVolumeMute MicrophoneToggle
+	MicrophoneVolumeDown MicrophoneVolumeUp MicrophoneVolumeMute SpeechCorrectionList SpeechInputToggle
+	LaunchApplication1 LaunchApplication2 LaunchCalendar LaunchContacts LaunchMail LaunchMediaPlayer
+	LaunchMusicPlayer LaunchPhone LaunchScreenSaver LaunchSpreadsheet LaunchWebBrowser LaunchWebCam
+	LaunchWordProcessor BrowserBack BrowserFavorites BrowserForward BrowserHome BrowserRefresh
+	BrowserSearch BrowserStop AppSwitch Call Camera CameraFocus EndCall GoBack GoHome HeadsetHook
+	LastNumberRedial Notification MannerMode VoiceDial
+	TV TV3DMode TVAntennaCable TVAudioDescription TVAudioDescriptionMixDown TVAudioDescriptionMixUp
+	TVContentsMenu TVDataService TVInput TVInputComponent1 TVInputComponent2 TVInputComposite1
+	TVInputComposite2 TVInputHDMI1 TVInputHDMI2 TVInputHDMI3 TVInputHDMI4 TVInputVGA1
+	TVMediaContext TVNetwork TVNumberEntry TVPower TVRadioService TVSatellite TVSatelliteBS
+	TVSatelliteCS TVSatelliteToggle TVTerrestrialAnalog TVTerrestrialDigital TVTimer
+	AVRInput AVRPower ColorF0Red ColorF1Green ColorF2Yellow ColorF3Blue ColorF4Grey ColorF5Brown
+	ClosedCaptionToggle Dimmer DisplaySwap DVR Exit FavoriteClear0 FavoriteClear1 FavoriteClear2
+	FavoriteClear3 FavoriteRecall0 FavoriteRecall1 FavoriteRecall2 FavoriteRecall3 FavoriteStore0
+	FavoriteStore1 FavoriteStore2 FavoriteStore3 Guide GuideNextDay GuidePreviousDay Info InstantReplay
+	Link ListProgram LiveContent Lock MediaApps MediaAudioTrack MediaLast MediaSkipBackward
+	MediaSkipForward MediaStepBackward MediaStepForward MediaTopMenu NavigateIn NavigateNext NavigateOut
+	NavigatePrevious NextFavoriteChannel NextUserProfile OnDemand Pairing PinPDown PinPMove PinPToggle
+	PinPUp PlaySpeedDown PlaySpeedReset PlaySpeedUp RandomToggle RcLowBattery RecordSpeedNext RfBypass
+	ScanChannelsToggle ScreenModeNext Settings SplitScreenToggle STBInput STBPower Subtitle Teletext
+	VideoModeNext Wink ZoomToggle Soft1 Soft2 Soft3 Soft4
+`.trim().split(/\s+/));
+
+function layoutKey(event, code) {
+	const key = event.key;
+	if (Object.hasOwn(MODIFIER, key)) {
+		const [left, right] = MODIFIER[key];
+		return [KEY_NAMED + (event.location === 2 ? right : left), false];
+	}
+	if (Object.hasOwn(NAMED, key)) {
+		return [KEY_NAMED + (key === "Enter" && code === 96 ? 96 : NAMED[key]), false];
+	}
+	if (!key || OTHER_NAMES.has(key) || /^F(?:1[3-9]|2[0-9]|3[0-5])$/.test(key) || /\p{Cc}|\p{Cs}/u.test(key)) {
+		return [KEY_NAMED, false];
+	}
+	const lower = [...key.toLowerCase()];
+	return [lower.length === 1 ? lower[0].codePointAt(0) : KEY_NAMED, true];
+}
 
 export class InputHost {
 	#canvas;
@@ -168,17 +232,8 @@ export class InputHost {
 		if (value === 2 && !this.#down.has(code)) {
 			value = 1; // a repeat of a key the guest has up, as after its chord's release: a press
 		}
-		// A character key can be a base and combining marks. Named DOM keys
-		// such as "Dead" and "ArrowLeft" have no character value.
-		const printable = !!e.key && !/\p{Cc}|\p{Cs}/u.test(e.key)
-			&& graphemes.segment(e.key).containing(0).segment === e.key;
-		const lower = printable ? [...e.key.toLowerCase()] : [];
-		// DOM named keys carry the layout's meaning as well. Preserve handed
-		// modifiers and keypad Enter when DOM provides one name for both places.
-		const named = e.key === "Enter" && e.code === "NumpadEnter" ? code
-			: Object.hasOwn(KEYS, e.key) ? KEYS[e.key] : code;
-		const logical = value === 0 ? this.#down.get(code)
-			: lower.length === 1 ? lower[0].codePointAt(0) : KEY_NAMED + named;
+		const [resolved, printable] = layoutKey(e, code);
+		const logical = value === 0 ? this.#down.get(code) : resolved;
 		const shortcut = e.metaKey || (e.ctrlKey && !e.getModifierState("AltGraph"));
 		const bytes = value && printable && !shortcut && !e.isComposing ? encoder.encode(e.key) : [];
 		const records = [[PORT_KEY, code, value, logical, bytes.length <= 32 ? bytes : []]];

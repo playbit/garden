@@ -3713,6 +3713,10 @@ static void key_records(void) {
     k.logical = 0;
     input_key_resolve(&k, &mods);
     CHECK(k.logical == 'e' && k.text_size == 1 && k.text[0] == 'e');
+    mods = 1;
+    k = (struct sys_input){ .kind = SYS_INPUT_KEY, .code = 12, .value = 1 };
+    input_key_resolve(&k, &mods);
+    CHECK(k.logical == '_' && k.text_size == 1 && k.text[0] == '_');
     k.value = 0;
     CHECK(!input_key_valid(&k));
 }

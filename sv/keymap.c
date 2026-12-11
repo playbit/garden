@@ -43,7 +43,7 @@ void input_key_resolve(struct sys_input* r, uint32_t* held) {
         base = (uint8_t)plain[r->code - 2];
         typed = (*held & 3) ? (uint8_t)shifted[r->code - 2] : base;
     }
-    r->logical = base ? base : SYS_KEY_NAMED + r->code;
+    r->logical = base == 0 ? SYS_KEY_NAMED + r->code : base >= 'a' && base <= 'z' ? base : typed;
     if (r->value != 0 && typed != 0 && (*held & ~3u) == 0) {
         r->text[0] = typed;
         r->text_size = 1;
@@ -59,8 +59,7 @@ int input_key_valid(const struct sys_input* r) {
     if (r->kind != SYS_INPUT_KEY)
         return size == 0 && key == 0;
     if (size > SYS_KEY_TEXT_MAX || (size != 0 && (r->value == 0 || key == 0))
-        || (key >= 0xd800 && key <= 0xdfff)
-        || (key >= SYS_KEY_NAMED && (key == SYS_KEY_NAMED || key > SYS_KEY_NAMED + 0x2ff)))
+        || (key >= 0xd800 && key <= 0xdfff) || key > SYS_KEY_NAMED + 0x2ff)
         return 0;
     for (uint32_t i = 0; i < size;) { /* Bound: SYS_KEY_TEXT_MAX. */
         uint32_t c = r->text[i++];

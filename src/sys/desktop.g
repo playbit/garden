@@ -979,15 +979,24 @@ fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, butto
 -- The modifiers from the keys held: the kernel's codes for the shifts,
 -- controls, alts and metas.
 fn modifier code u32, down bool = {
-  let bit = match code {
-    42 | 54 => std.scene.MOD_SHIFT
-    29 | 97 => std.scene.MOD_CTRL
-    56 | 100 => std.scene.MOD_ALT
-    125 | 126 => std.scene.MOD_META
-    _ => 0
+  use std.scene
+  let key = match code {
+    42 => scene.MOD_SHIFT
+    54 => scene.MOD_SHIFT << 4
+    29 => scene.MOD_CTRL
+    97 => scene.MOD_CTRL << 4
+    56 => scene.MOD_ALT
+    100 => scene.MOD_ALT << 4
+    125 => scene.MOD_META
+    126 => scene.MOD_META << 4
+    _ => return
   }
-  if down then modifiers = modifiers | bit else modifiers = modifiers & (0xFFFFFFFF ^ bit)
+  if down then heldmods = heldmods | key else heldmods = heldmods & (0xFFFFFFFF ^ key)
+  modifiers = (heldmods | heldmods >> 4) & 15
 }
+
+-- Each physical side stays held through its own release.
+global heldmods u32
 
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key

@@ -998,7 +998,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         }
         if w.count >= 4 {
             guard let v = UInt32(w[3]), v != 0,
-                  Unicode.Scalar(v) != nil || (0x110001...0x1102ff).contains(v) else {
+                  Unicode.Scalar(v) != nil || (0x110000...0x1102ff).contains(v) else {
                 throw Failure("invalid logical key")
             }
             logical = v

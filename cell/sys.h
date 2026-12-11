@@ -1868,7 +1868,7 @@ struct sys_cell_spawn {                /* 448 bytes */
 
     /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
     #define SYS_KEY_TEXT_MAX 32u       /* one host key's UTF-8 bytes, counted and never split */
-    #define SYS_KEY_NAMED    0x110000u /* plus a KEY_* code for a key with no Unicode character */
+    #define SYS_KEY_NAMED    0x110000u /* unidentified, or plus a KEY_* code for a named key */
 struct sys_input {                     /* 72 bytes */
     uint32_t kind;
     uint32_t code;
