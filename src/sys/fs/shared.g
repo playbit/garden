@@ -4,7 +4,7 @@ type Provider = rec out opt wchan transfer.Open
 
 -- A private read binds the signed assignment to its open handle and admission head.
 type Assignment = rec
-  domain privateblob.Domain,
+  domain private_blob.Domain,
   id std.fs.Digest,
   expected std.fs.BlobInfo,
   owner int,
@@ -13,7 +13,7 @@ type Assignment = rec
 
 fn live a ref Assignment -> bool = {
   let i = slot a.owner a.file
-  i >= 0 && files[i].hashstate == Hashing && authorized a.owner && !membership.journal.pending && !membership.journal.current.forked && epocharchive.fence == std.fs.Ok && blobs.same a.head epocharchive.selected.head
+  i >= 0 && files[i].hashstate == Hashing && authorized a.owner && !membership.journal.pending && !membership.journal.current.forked && epoch_archive.fence == std.fs.Ok && blobs.same a.head epoch_archive.selected.head
 }
 
 type Operation = rec
@@ -78,7 +78,7 @@ fn worker requests rchan Operation, dest Provider -> int = {
     if let assigned = op.assigned then {
       var a = assigned
       if live a then {
-        let opened = privateblob.openchecked (ref a.domain) a.id a.expected provider { live a }
+        let opened = private_blob.openchecked (ref a.domain) a.id a.expected provider { live a }
         if live a then result.status = status opened.status
       }
     } else result = request op provider

@@ -35,14 +35,14 @@ fn roster keeper ref std.vault.Link, self membership.journal.Subject, entry ref 
 -- A membership change never decides between conflicting writes or omits an
 -- unresolved publication. Preserve every group in the open epoch.
 fn closebytes head std.fs.Digest, out ref buffer byte -> bool = {
-  if epocharchive.fence != std.fs.Ok || !blobs.same epocharchive.selected.head head then return false
-  var sorted = buffer epochwire.STATEMENTS epochs.Key
-  for saved in epocharchive.saves {
+  if epoch_archive.fence != std.fs.Ok || !blobs.same epoch_archive.selected.head head then return false
+  var sorted = buffer epoch_wire.STATEMENTS epochs.Key
+  for saved in epoch_archive.saves {
     if !blobs.same saved.epoch head then {
       if membership.slot membership.journal.current saved.epoch < 0 then return false
       continue
     }
-    if !epochs.contains epocharchive.selected.admitted saved.key then return false
+    if !epochs.contains epoch_archive.selected.admitted saved.key then return false
     push sorted saved.key
     var i = sorted.len - 1
     let id = encode saved.key.publication
@@ -72,7 +72,7 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
 fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain str, directory slice std.vault.FsAccount, committed ref arr 32 byte -> std.fs.Status = {
   use membership.journal std.fs
   let number = journal.current.count + 1
-  if number < 2 || number > epochwire.CLOSES + 1 then return fs.Full
+  if number < 2 || number > epoch_wire.CLOSES + 1 then return fs.Full
   let previous = journal.current.history[number - 2].head
   var transaction = buffer byte
   let prepared = candidate keeper self plain directory transaction
@@ -121,7 +121,7 @@ fn candidate keeper ref std.vault.Link, self membership.journal.Subject, plain s
   let head = sha256 (encode record)
   let checked = checkpolicy signed close head plain directory
   if checked != fs.Ok then return checked
-  var ctx = std.fswrap.Context { fsid, head, self.id, std.fswrap.EPOCH_SECRET }
+  var ctx = std.fs_wrap.Context { fsid, head, self.id, std.fs_wrap.EPOCH_SECRET }
   let wrapped, bytes = vault.fsenvelope keeper candidate founder.recipient ctx
   if wrapped != vault.Ok then return create.status wrapped
   var cipher = buffer byte

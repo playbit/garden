@@ -6,12 +6,12 @@ type Boot = rec
   rx opt rchan arr byte,
   tx opt wchan arr byte
 
-type Port = rec wire webread.Port, tag arr 16 byte
+type Port = rec wire web_read.Port, tag arr 16 byte
 
 fn read p ref Port, out view byte -> bool = {
   var pos = 0
   while pos < out.len {
-    if !webread.fill (ref p.wire) then return false
+    if !web_read.fill (ref p.wire) then return false
     let n = if out.len - pos < p.wire.end - p.wire.pos then out.len - pos else p.wire.end - p.wire.pos
     for i in 0..n { out[pos + i] = p.wire.bytes[p.wire.pos + i] }
     p.wire.pos = p.wire.pos + n
@@ -27,7 +27,7 @@ fn start p ref Port -> bool = {
   let magic = "GRDNCMD1"
   var matched = 0
   for _ in 0..history.LIMIT + 65536 {
-    let b = webread.one (ref p.wire)
+    let b = web_read.one (ref p.wire)
     if b < 0 then return false
     if b == int magic[matched] then matched = matched + 1 else matched = if b == int magic[0] then 1 else 0
     if matched == magic.len then {
@@ -187,7 +187,7 @@ fn bootservice -> opt Service = {
     if c == 0 then break
     push command c
   }
-  Some Service { boot = b, command = command, port = Port { wire = webread.Port { out = out, inbox = inbox } }, sessions = sessions }
+  Some Service { boot = b, command = command, port = Port { wire = web_read.Port { out = out, inbox = inbox } }, sessions = sessions }
 }
 
 fn finish s ref Service, ok bool = {

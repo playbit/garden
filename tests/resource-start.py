@@ -245,9 +245,9 @@ def main():
 
     def render(binary, label):
         boot(renderer=binary)
-        wait_log("gpugradient: ok")
+        wait_log("gpu_gradient: ok")
         log = wait_log("sv: cell 4: exit 0:")
-        assert "the surface configured" in log and "gpugradient: FAILED" not in log, log[-6000:]
+        assert "the surface configured" in log and "gpu_gradient: FAILED" not in log, log[-6000:]
         assert "then 1200 frames in" in log, log[-4000:]
         garden("halt")
         print(f"{label}: 1,200 measured frames, gradient exited 0", flush=True)

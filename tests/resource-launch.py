@@ -189,8 +189,8 @@ def main():
             ran("load", stockparent)
             garden("halt")
             catalog_run(stockkid.relative_to(ROOT), stockparent.relative_to(ROOT))
-            catalog_run("_build/tests/progreader.g.bin", stock.relative_to(ROOT))
-            catalog_run("_build/tests/progreader.g.bin", "_build/tests/progspawn.g.bin", needs_init=False)
+            catalog_run("_build/tests/prog_reader.g.bin", stock.relative_to(ROOT))
+            catalog_run("_build/tests/prog_reader.g.bin", "_build/tests/prog_spawn.g.bin", needs_init=False)
             print("Blob constants: full Noto from the catalog, empty and 3-byte blobs put, initializer, two revisions, "
                   "direct cache, explicit source build, same-binary and separate-program spawn, service recovery, "
                   "no filesystem and bare public catalog passed.")

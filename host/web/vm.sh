@@ -22,7 +22,7 @@
 #
 # Then, in a browser with WebGPU (index.html has the query's words):
 #   http://localhost:8099/?run=hello
-#   http://localhost:8099/?run=apps/gpu.g,gpugradient.g&words=gpu=0&display=640x400
+#   http://localhost:8099/?run=apps/gpu.g,gpu_gradient.g&words=gpu=0&display=640x400
 #   http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu.g,apps/clipboard.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4&display=1280x800
 set -eu
 cd "$(dirname "$0")/../.."

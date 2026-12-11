@@ -135,7 +135,7 @@ func writeFixture(dir, test, alpn string, addr *net.UDPAddr, ca, wrongCA []byte)
 		}
 		array("ip", addr.IP.To4())
 		array("ca", ca)
-		fmt.Fprintf(&g, "  tests.quicecho.run ip %d %q %q ca\n}\n", addr.Port, name, alpn)
+		fmt.Fprintf(&g, "  tests.quic_echo.run ip %d %q %q ca\n}\n", addr.Port, name, alpn)
 		return os.WriteFile(filepath.Join(dir, "fixture.g"), g.Bytes(), 0600)
 	}
 	var header bytes.Buffer

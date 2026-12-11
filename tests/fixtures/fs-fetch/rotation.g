@@ -45,7 +45,7 @@ fn keep keeper ref std.vault.Link, who sys.fs.membership.journal.Subject, a sys.
   var signed = buffer byte
   assert membership.signedpolicy p keeper signer signed == vault.Ok
   assert journal.acceptpolicy signed close false == std.fs.Ok
-  var ctx = std.fswrap.Context { fs.filesystem, head, who.id, std.fswrap.EPOCH_SECRET }
+  var ctx = std.fs_wrap.Context { fs.filesystem, head, who.id, std.fs_wrap.EPOCH_SECRET }
   let sealed, wrap = vault.fsenvelope keeper "successor" device.recipient ctx
   assert sealed == vault.Ok
   var encrypted = buffer byte

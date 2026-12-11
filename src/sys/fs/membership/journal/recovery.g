@@ -21,7 +21,7 @@ fn retained keeper ref std.vault.Link, head std.fs.Digest, member epochs.Key, pl
   let body = plain[STATEMENT + SIG..plain.len]
   let start = editoffset body (h.magic == statementmagic 1)
   if start < 0 then return fs.Damaged
-  let e = try decode epochwire.Edit body[start..start + 56]
+  let e = try decode epoch_wire.Edit body[start..start + 56]
   if !fs.same member.publication (publication.token e.stamp) then return fs.Damaged
   clock = e.stamp.clock
   fs.Ok
@@ -44,7 +44,7 @@ fn bodyordinal saved epochs.Save, file int, expected std.fs.BlobInfo -> int = {
 -- later close can withdraw it from new opens while this handle lives.
 fn assignment keeper ref std.vault.Link, subject Subject, group std.fs.Digest, file int, expected std.fs.BlobInfo, out ref shared.Assignment -> std.fs.Status = {
   use std.fs
-  for saved in epocharchive.saves {
+  for saved in epoch_archive.saves {
     if !blobs.same saved.key.digest group then continue
     let i = slot current saved.epoch
     if i < 0 then return fs.Denied
@@ -66,7 +66,7 @@ fn assignment keeper ref std.vault.Link, subject Subject, group std.fs.Digest, f
     let pos = first + 8 + ordinal * 32
     out.id = try decode fs.Digest body[pos..pos + 32]
     out.expected = expected
-    let got, domain = privateblob.keys keeper saved.epoch current.fs saved.epoch
+    let got, domain = private_blob.keys keeper saved.epoch current.fs saved.epoch
     if got != std.vault.Ok then return fs.Denied
     out.domain = domain
     return fs.Ok
@@ -78,11 +78,11 @@ fn assignment keeper ref std.vault.Link, subject Subject, group std.fs.Digest, f
 fn close keeper ref std.vault.Link, subject Subject, i int -> std.fs.Status = {
   use std.fs
   let head = current.history[i].head
-  var ready = buffer epochwire.STATEMENTS Group
+  var ready = buffer epoch_wire.STATEMENTS Group
   for index in 0..current.history[i + 1].closed.len {
     let member = current.history[i + 1].closed[index]
     var present = false
-    for saved in epocharchive.saves {
+    for saved in epoch_archive.saves {
       if epochs.same saved.key member && blobs.same saved.epoch head then present = true
     }
     if present then continue
@@ -116,7 +116,7 @@ fn close keeper ref std.vault.Link, subject Subject, i int -> std.fs.Status = {
     if valid == fs.Unavailable then continue
     if valid != fs.Ok then return valid
     var remote = Saved { }
-    let stored = epocharchive.receive event remote true
+    let stored = epoch_archive.receive event remote true
     if stored != fs.Ok then return stored
   }
   fs.Ok
@@ -126,7 +126,7 @@ fn close keeper ref std.vault.Link, subject Subject, i int -> std.fs.Status = {
 -- addressed historical wrap authorizes verification of that epoch's close.
 fn recover keeper ref std.vault.Link, subject ref Subject -> std.fs.Status = {
   use std.fs
-  if epocharchive.fence != fs.Unavailable then return epocharchive.fence
+  if epoch_archive.fence != fs.Unavailable then return epoch_archive.fence
   if !current.pinned || current.forked || pending || current.count < 2 then return fs.Denied
   if !identify keeper subject then return fs.Denied
   let device = copy subject
@@ -136,11 +136,11 @@ fn recover keeper ref std.vault.Link, subject ref Subject -> std.fs.Status = {
       let opened = cachedroster keeper device.recipient device.id head
       if opened != fs.Ok then return opened
     }
-    if blobs.same head epocharchive.selected.head then {
+    if blobs.same head epoch_archive.selected.head then {
       let applied = close keeper device i
       if applied != fs.Ok then return applied
-      if epocharchive.fence != fs.Unavailable then break
+      if epoch_archive.fence != fs.Unavailable then break
     }
   }
-  epocharchive.fence
+  epoch_archive.fence
 }

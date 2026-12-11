@@ -1,5 +1,5 @@
 // Regenerates the Go crypto/tls transcripts pinned in
-// tests/quic/vectors/quichandshake.g and quicresumption.g after a change
+// tests/quic/vectors/quic_handshake.g and quic_resumption.g after a change
 // to Garden's ClientHello.
 //
 // The client side is computed here from Garden's ClientHello layout
@@ -423,15 +423,15 @@ func serverParams(encrypted []byte) []byte {
 
 func main() {
 	dir := os.Args[1]
-	hpath, rpath := filepath.Join(dir, "quichandshake.g"), filepath.Join(dir, "quicresumption.g")
+	hpath, rpath := filepath.Join(dir, "quic_handshake.g"), filepath.Join(dir, "quic_resumption.g")
 	hs, rs := consts(hpath), consts(rpath)
 	htext := string(must(os.ReadFile(hpath)))
 	var hybridServer []byte
 	for _, m := range regexp.MustCompile(`tls\.append server p \(decode "([0-9a-f]+)"\)`).FindAllStringSubmatch(htext, -1) {
 		hybridServer = append(hybridServer, unhex(m[1])...)
 	}
-	hm := regexp.MustCompile(`assert client\.len == (\d+) && quiccrypto\.same \(sha256 client\) \(decode "([0-9a-f]+)"\)`).FindStringSubmatch(htext)
-	sm := regexp.MustCompile(`quiccrypto\.same s\.secrets\.server \(decode "([0-9a-f]+)"\)`).FindStringSubmatch(htext)
+	hm := regexp.MustCompile(`assert client\.len == (\d+) && quic_crypto\.same \(sha256 client\) \(decode "([0-9a-f]+)"\)`).FindStringSubmatch(htext)
+	sm := regexp.MustCompile(`quic_crypto\.same s\.secrets\.server \(decode "([0-9a-f]+)"\)`).FindStringSubmatch(htext)
 	var hybridLen int
 	fmt.Sscan(hm[1], &hybridLen)
 	validate(hs, rs, hybridServer, hm[2], sm[1], hybridLen)
@@ -482,8 +482,8 @@ func main() {
 		}
 	}
 	hch := clientHello("localhost", "garden-ap/3", helloAlgs, nil, 0, nil, false)
-	hybrid := fmt.Sprintf("assert client.len == %d && quiccrypto.same (sha256 client) (decode \"%x\")", len(hch), hash(hch))
-	secret := fmt.Sprintf("quiccrypto.same s.secrets.server (decode \"%x\")", hybridSecret(hch, hybridServer))
+	hybrid := fmt.Sprintf("assert client.len == %d && quic_crypto.same (sha256 client) (decode \"%x\")", len(hch), hash(hch))
+	secret := fmt.Sprintf("quic_crypto.same s.secrets.server (decode \"%x\")", hybridSecret(hch, hybridServer))
 
 	for path, names := range map[string]map[string]string{hpath: hs, rpath: rs} {
 		text := string(must(os.ReadFile(path)))

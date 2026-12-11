@@ -268,7 +268,7 @@ fn draftcost room int -> Cost = {
   var nodes = 0
   var start = 0
   loop {
-    let end, next = std.text.linebreak.paragraph s start
+    let end, next = std.text.line_break.paragraph s start
     var run = latin.shaperun s[start..end] (latin.medium ())
     let marks = latin.breakmap run.source
     if run.glyphs.len == 0 then rows = rows + 1
@@ -294,7 +294,7 @@ fn textcost text str, width int -> Cost = {
   var nodes = 0
   var start = 0
   loop {
-    let end, next = std.text.linebreak.paragraph text start
+    let end, next = std.text.line_break.paragraph text start
     elements = elements + 1
     if end > start then {
       use std.ui.latin
@@ -414,7 +414,7 @@ fn refused = if data.refusal.len > 0 then {
 fn composer = {
   use std.ui
   if data.concluded current then {
-    if ui.focus != 0 && !signin.dialog && sharing.phase == sharing.Closed then ui.letgo ()
+    if ui.focus != 0 && !sign_in.dialog && sharing.phase == sharing.Closed then ui.letgo ()
     ui.box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }

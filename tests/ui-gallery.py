@@ -756,8 +756,8 @@ def selection_frames(name, text, out):
     selected = capture("selected")
     if selected == before or exits(name) != turns:
         sys.exit("ui-gallery: the selection did not draw or its gallery took a turn")
-    garden("load", "-n", name, "_build/tests/selectionclip.g.bin", "clipboard")
-    settle(name, "selectionclip: copied both rows with their original bytes")
+    garden("load", "-n", name, "_build/tests/selection_clip.g.bin", "clipboard")
+    settle(name, "selection_clip: copied both rows with their original bytes")
     garden("input", "-n", name, "key 16 down 233 c3a9", "key 16 up 233")
     text = rest(name, len(FRAME.findall(text)))
     if capture("field") != before or '"é"' not in garden("tree", "-n", name).stdout:

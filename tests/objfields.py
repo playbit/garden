@@ -11,7 +11,7 @@ import time
 
 root = Path(__file__).resolve().parents[1]
 build = root / "_build"
-programs = ["objfields"] * 4 + ["objfieldsplit"] * 2 + ["objfieldswide"] * 2
+programs = ["obj_fields"] * 4 + ["obj_field_split"] * 2 + ["obj_fields_wide"] * 2
 messages = [
     "created two children",
     "staged replacement, waiting before document commit",
@@ -25,7 +25,7 @@ messages = [
 
 
 def boot(args, expected, power_cut, refusal):
-    marker = f"{'obj' if refusal else 'objfields'}: {expected}".encode()
+    marker = f"{'obj' if refusal else 'obj_fields'}: {expected}".encode()
     if not power_cut:
         run = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
         cell_exit = f"cell 0: exit {int(refusal)}:".encode()
@@ -66,10 +66,10 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                    f" -- /garden/{guest.relative_to(root)}")
         boot([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
               cmdline, "2048", "4", f"share={root}", f"disk={disk}"], expected, index in (1, 2),
-             program == "objfieldsplit")
+             program == "obj_field_split")
         report = subprocess.check_output([build / "storeverify", disk, "--cell-ids"], text=True)
         ids = {line.split()[-1] for line in report.splitlines() if line.startswith("cell object ")}
-        assert len(ids) == (3 if program == "objfieldswide" else 2), report
+        assert len(ids) == (3 if program == "obj_fields_wide" else 2), report
         snapshots.append(ids)
         print(expected, sorted(ids), flush=True)
     original, staged, replaced, reopened, busy, refused, upgraded, edited = snapshots
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     run_disk = Path(tmp) / "runs.img"
     with run_disk.open("wb") as f:
         f.truncate(2 << 30)
-    shutil.copyfile(build / "tests/objfieldruns.g.bin", guest)
+    shutil.copyfile(build / "tests/obj_field_runs.g.bin", guest)
     for expected in ("committed 34 growing children", "replaced growing child while its old handle was open"):
         boot([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
               cmdline, "2048", "4", f"share={root}", f"disk={run_disk}"], expected, False, False)

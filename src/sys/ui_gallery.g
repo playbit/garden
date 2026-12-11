@@ -984,7 +984,7 @@ fn images_painter grant std.wgpu.Grant, ch wchan std.scene.Msg, todo rchan Ask, 
         let h = if a.small then PH / 2 else PH
         if !canvas.made || int canvas.shared.width != w then {
           if canvas.made then {
-            wgpu.textureview.release gpu canvas.view
+            wgpu.texture_view.release gpu canvas.view
             wgpu.texture.release gpu canvas.shared.texture
           }
           let made = wgpu.shared.make gpu p.target.device (u32 w) (u32 h)
@@ -1040,13 +1040,13 @@ fn painteron g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue -> Pa
   for f in 0..2 {
     targets[0] = wgpu.ColorTargetState { format = (if f == 0 then wgpu.FORMAT_RGBA8UNORM else wgpu.FORMAT_RGBA16FLOAT), writemask = wgpu.COLOR_WRITE_ALL }
     pipelines[f] = device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
-    groups[f] = device.createbindgroup g dev (wgpu.renderpipeline.getbindgrouplayout g pipelines[f] 0) entries[0..1]
+    groups[f] = device.createbindgroup g dev (wgpu.render_pipeline.getbindgrouplayout g pipelines[f] 0) entries[0..1]
   }
   Painter { true, queue, pipelines[0], groups[0], pipelines[1], groups[1], uniform, std.ui.image.drawn g dev queue PW PH }
 }
 
 -- The page's image number n drawn by the shader into p's texture and
--- read back into px: the bytes fill makes (tests.gpuask compares
+-- read back into px: the bytes fill makes (tests.gpu_ask compares
 -- them). False when the pixels did not come back.
 fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
   render g p false p.target.view n PW PH
@@ -1056,21 +1056,21 @@ fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
 -- Image number n of w by h pixels drawn by the shader into view: a
 -- view of p's own texture, or, with live, of a shared one.
 fn render g ref std.wgpu.Gpu, p ref Painter, live bool, view std.wgpu.TextureView, n int, w int, h int = {
-  use std.wgpu std.wgpu.renderpass
+  use std.wgpu std.wgpu.render_pass
   wgpu.queue.writebuffer g p.queue p.uniform 0 (encode Step { u32 n, u32 w, u32 h, 0 })
   let encoder = wgpu.device.createcommandencoder g p.target.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  renderpass.setpipeline g pass (if live then p.livepipeline else p.pipeline)
-  renderpass.setbindgroup g pass 0 (if live then p.livegroup else p.group)
-  renderpass.draw g pass 3 1 0 0
-  renderpass.end g pass
-  let commands = wgpu.commandencoder.finish g encoder
+  let pass = wgpu.command_encoder.beginrenderpass g encoder attachments[0..1]
+  render_pass.setpipeline g pass (if live then p.livepipeline else p.pipeline)
+  render_pass.setbindgroup g pass 0 (if live then p.livegroup else p.group)
+  render_pass.draw g pass 3 1 0 0
+  render_pass.end g pass
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g p.queue commands
-  wgpu.commandbuffer.release g commands
-  renderpass.release g pass
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  render_pass.release g pass
+  wgpu.command_encoder.release g encoder
 }
 
 -- The image the painter made and sent is the page's from here, after

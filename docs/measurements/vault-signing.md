@@ -4,7 +4,7 @@ The Garden AP client signed its login proofs in its own cell. The vault
 now signs them, one request and one reply away. This entry puts the two
 side by side, with the other vault operations, `tests/hello` before and
 after, and what the change costs in static data.
-[The vault](../vault.md) · [Benchmark](../../src/tests/vaultbench.g)
+[The vault](../vault.md) · [Benchmark](../../src/tests/vault_bench.g)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB. The Mac was shared with other

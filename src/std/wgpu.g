@@ -4,7 +4,7 @@
 -- since a name of the language is one: an interface's methods are the
 -- namespace under this one that is the interface's name, so that
 -- device.createBuffer is std.wgpu.device.createbuffer and
--- passEncoder.dispatchWorkgroups is std.wgpu.computepass.dispatchworkgroups;
+-- passEncoder.dispatchWorkgroups is std.wgpu.compute_pass.dispatchworkgroups;
 -- navigator.gpu.requestAdapter is requestadapter here.
 --
 -- A program runs inside run, which connects to the gpu cell over the boot

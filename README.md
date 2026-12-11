@@ -88,7 +88,7 @@ Space to switch between one and sixteen specimens, or Escape to quit.
 
 ```sh
 ./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
-    _build/tests/textwave.g.bin _build/apps/gpu.g.bin
+    _build/tests/text_wave.g.bin _build/apps/gpu.g.bin
 ```
 
 **The EXIT room.** Walk with W/S, strafe with A/D and turn with Q/E. Press Space to
@@ -96,7 +96,7 @@ slide the door open, then walk through it.
 
 ```sh
 ./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
-    _build/tests/worldtext.g.bin _build/apps/gpu.g.bin
+    _build/tests/world_text.g.bin _build/apps/gpu.g.bin
 ```
 
 **The compositor.** Run the rectangles, clipping and image test below, or substitute

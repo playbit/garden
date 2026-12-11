@@ -4,24 +4,24 @@ type Sample = rec descriptor arr 152 byte, inner std.fs.BlobInfo, payload arr 61
 
 fn plain -> str = "Only the remaining member has this epoch key."
 
-fn payloadopens domain ref sys.fs.privateblob.Domain, sample ref Sample -> bool = {
-  use sys.fs.privateblob
-  var cipher = privateblob.cipher domain sample.descriptor[8..40] true
+fn payloadopens domain ref sys.fs.private_blob.Domain, sample ref Sample -> bool = {
+  use sys.fs.private_blob
+  var cipher = private_blob.cipher domain sample.descriptor[8..40] true
   store cipher.aad 89 (sha256 sample.inner)
   var body = sample.payload
   let n = (plain ()).len
-  if !privateblob.chunk cipher 0 n n body false then return false
+  if !private_blob.chunk cipher 0 n n body false then return false
   assert sys.fs.blobs.same body[0..n] (plain ())
   true
 }
 
 fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample -> bool = {
-  use sys.fs sys.fs.membership.journal sys.fs.privateblob
-  let ready, selected = privateblob.keys keeper head journal.current.fs head
+  use sys.fs sys.fs.membership.journal sys.fs.private_blob
+  let ready, selected = private_blob.keys keeper head journal.current.fs head
   assert ready == std.vault.Ok
   var domain = selected
   var groups = buffer fs.epochs.Key
-  for saved in fs.epocharchive.saves { if fs.blobs.same saved.epoch head then push groups saved.key }
+  for saved in fs.epoch_archive.saves { if fs.blobs.same saved.epoch head then push groups saved.key }
   for member in groups {
     var signed = buffer byte
     var clock = u64 0
@@ -29,10 +29,10 @@ fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample 
     let body = signed[fs.membership.STATEMENT + fs.membership.SIG..signed.len]
     if load u64 signed 0 != fs.membership.statementmagic 0 || load int body 0 != 1 then continue
     let id = try decode std.fs.Digest body[8..40]
-    var desc = sys.fs.transfer.carrier id privateblob.DESCRIPTOR
+    var desc = sys.fs.transfer.carrier id private_blob.DESCRIPTOR
     assert fs.blobs.read desc 0 sample.descriptor == fs.blobs.Ok
     assert fs.blobs.same (sha256 sample.descriptor) id
-    let checked, revision = privateblob.parse domain sample.descriptor
+    let checked, revision = private_blob.parse domain sample.descriptor
     assert checked == fs.blobs.Ok
     if !fs.blobs.same revision.inner[32..64] (sha256 (plain ())) then continue
     sample.inner = revision.inner
@@ -45,7 +45,7 @@ fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample 
 }
 
 fn main = {
-  use sys.fs sys.fs.invite sys.fs.membership.journal sys.fs.privateblob
+  use sys.fs sys.fs.invite sys.fs.membership.journal sys.fs.private_blob
   var operator = try invite.bootservice ()
   var keeper = try invite.custody operator
   assert journal.current.count >= 2
@@ -65,14 +65,14 @@ fn main = {
     var bytes = encode sample
     assert invite.read (ref operator.port) bytes
     sample = try decode Sample bytes
-    let missing, _ = privateblob.keys keeper head journal.current.fs head
+    let missing, _ = private_blob.keys keeper head journal.current.fs head
     assert missing != std.vault.Ok
     for i in 0..last {
       let previous = journal.current.history[i].head
-      let held, old = privateblob.keys keeper previous journal.current.fs head
+      let held, old = private_blob.keys keeper previous journal.current.fs head
       assert held == std.vault.Ok
       var domain = old
-      let desc, _ = privateblob.parse domain sample.descriptor
+      let desc, _ = private_blob.parse domain sample.descriptor
       assert desc == fs.blobs.Integrity && !payloadopens domain sample
     }
     assert invite.reply (ref operator.port) 0 "EXCLUDED"

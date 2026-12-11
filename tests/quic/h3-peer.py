@@ -110,14 +110,14 @@ def client(work, host, port, ca):
     tree.mkdir()
     for name in ("prelude.g", "std.g", "std"):
         (tree / name).symlink_to((Path("src") / name).resolve())
-    (tree / "h3client.g").symlink_to(Path("tests/quic/h3client.g").resolve())
+    (tree / "h3_client.g").symlink_to(Path("tests/quic/h3_client.g").resolve())
     def array(name, data):
         return f"  var {name} = arr {len(data)} byte\n" + "".join(
             f"  {name}[{i}] = {b}\n" for i, b in enumerate(data))
     (tree / "fixture.g").write_text(
         "fn main = {\n" + array("ip", host.packed) + array("ca", ca.public_bytes(serialization.Encoding.DER)) +
         array("id", hashlib.sha256(DESCRIPTOR).digest()) +
-        f'  h3client.run ip "https://garden.test:{port}" ca id\n}}\n')
+        f'  h3_client.run ip "https://garden.test:{port}" ca id\n}}\n')
     subprocess.run(["gmake", "--no-print-directory", "quic-h3-client", f"QUIC_TEST_DIR={work}"], check=True)
 
 
@@ -148,12 +148,12 @@ async def check(host, mac):
                         await guest.wait()
             console = (work / "guest.log").read_text()
             init = re.search(r"^sv: cell (\d+) is init:", console, re.M)
-            markers = ["sv: all cells exited", "h3client: verified response after STOP during HEADERS write",
-                       "h3client: verified queued response after CLOSE before request FIN", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
+            markers = ["sv: all cells exited", "h3_client: verified response after STOP during HEADERS write",
+                       "h3_client: verified queued response after CLOSE before request FIN", "quicprovider.g.bin,", "h3_client: descriptor and payload verified through FIN",
                        *(f"sv: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
             if status or any(marker not in console for marker in markers):
                 raise RuntimeError(f"HTTP/3 guest failed\n{console}")
-            timings = re.findall(r"h3client: completion (\d+) us", console)
+            timings = re.findall(r"h3_client: completion (\d+) us", console)
             if len(timings) != 3:
                 raise RuntimeError(f"missing HTTP/3 completion measurements\n{console}")
             print("aioquic: verified response after STOP during HEADERS write, descriptor after CLOSE before request FIN, and 32768-byte payload across peer key update")

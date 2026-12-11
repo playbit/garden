@@ -14,7 +14,7 @@ type Boot = rec
   tx opt wchan Frame
 
 const PART int = 1024
-const MAX int = groupwire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copywire.ROW_MAX) + 255
+const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wire.ROW_MAX) + 255
 
 -- Start(direction), List(index), Read(index, offset), Begin(serial, digest, size),
 -- Append(offset, bytes), Finish. One response per local request.
@@ -33,7 +33,7 @@ fn description slot int, g Grant -> Frame = {
   let k = key (slot + 1)
   var header = arr 8 byte
   let size = recordread k 0 header
-  if size < groupwire.HEADER || size > MAX || !blobs.same header "GRDNFIL7" then return Frame { op = -1 }
+  if size < group_wire.HEADER || size > MAX || !blobs.same header "GRDNFIL7" then return Frame { op = -1 }
   var item = Frame { index = int history[slot].stamp.serial, offset = slot, size = size }
   let n, hash = recordhash k 0 size
   if n != size then return Frame { op = -1 }
@@ -44,8 +44,8 @@ fn description slot int, g Grant -> Frame = {
 -- Admission can intern external alias domains while interpreting a record.
 fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
   use std.fs
-  if membership.journal.current.pinned || epocharchive.active () then return fs.Denied
-  if bytes.len < groupwire.HEADER || bytes.len > MAX || bytes.len != start.size || !blobs.same bytes[0..8] "GRDNFIL7" || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
+  if membership.journal.current.pinned || epoch_archive.active () then return fs.Denied
+  if bytes.len < group_wire.HEADER || bytes.len > MAX || bytes.len != start.size || !blobs.same bytes[0..8] "GRDNFIL7" || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
   if g.pulling != 1 || !blobs.same bytes[24..40] filesystem || load u64 bytes 40 != g.author[0] || load u64 bytes 48 != g.author[1] || load int bytes 56 != start.index || load int bytes 64 != g.scope then return fs.Denied
   for i in 0..history.len {
     if fs.same history[i].stamp fs.Token { g.author, u64 start.index } then {
@@ -62,7 +62,7 @@ fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
     return status (blobs.failure wrote)
   }
   let before = publication.domains
-  let result = groupwire.admit "" bytes.len g
+  let result = group_wire.admit "" bytes.len g
   if result != fs.Ok then publication.domains = before
   result
 }
@@ -96,7 +96,7 @@ fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
       if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
     }
     3 => {
-      if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < groupwire.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
+      if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < group_wire.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
       stage.start = q
       stage.bytes = buffer byte
     }
@@ -140,7 +140,7 @@ fn serve grants arr 2 Grant, rx rchan Frame, tx wchan Frame -> int = {
 fn start b ref Boot, mounted std.fs.Status -> opt task int = {
   let rx = b.rx
   let tx = b.tx
-  if mounted == std.fs.Ok && !membership.journal.current.pinned && !epocharchive.active () then Some (spawn coro serve b.grants (try rx) (try tx)) else None
+  if mounted == std.fs.Ok && !membership.journal.current.pinned && !epoch_archive.active () then Some (spawn coro serve b.grants (try rx) (try tx)) else None
 }
 
 fn main = {

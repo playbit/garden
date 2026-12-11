@@ -201,8 +201,8 @@ fn build g ref std.wgpu.Gpu = {
   for k in 0..ops.PLE_GROUPS {
     groups[ops.WSEL_PLE + k] = group g table[k] (u64 ops.plebytes[k]) states (u64 (ops.S_SIZE * 4)) unusedkv 4
   }
-  wgpu.pipelinelayout.release g pl
-  wgpu.shadermodule.release g module
+  wgpu.pipeline_layout.release g pl
+  wgpu.shader_module.release g module
 }
 
 -- A bind group of the layout with w bound as W and W4.
@@ -243,12 +243,12 @@ fn reset g ref std.wgpu.Gpu, positions int -> bool = {
     capacity = n
   }
   let encoder = wgpu.device.createcommandencoder g dev
-  wgpu.commandencoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
-  wgpu.commandencoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
-  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.command_encoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
+  wgpu.command_encoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g queue commands
-  wgpu.commandbuffer.release g commands
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  wgpu.command_encoder.release g encoder
   let ok = wgpu.queue.onsubmittedworkdone g queue
   if quiet g && ok then return true
   releasehistory g
@@ -261,7 +261,7 @@ fn releasehistory g ref std.wgpu.Gpu = {
   var k = 0
   for l in 0..ops.N_LAYER {
     if ops.recurrent[l] then continue
-    wgpu.bindgroup.release g groups[l]
+    wgpu.bind_group.release g groups[l]
     wgpu.buffer.release g kv[k]
     wgpu.buffer.release g pools[k]
     k = k + 1
@@ -291,11 +291,11 @@ fn prefill g ref std.wgpu.Gpu, i0 int, nt int -> u32 = {
   cp.x = u32 (ops.T_RES + (nt - 1) * ops.HC_DIM)
   queue.writebuffer g queue params (u64 (ops.copylast * 256)) (encode cp)
   let encoder = wgpu.device.createcommandencoder g dev
-  let pass = wgpu.commandencoder.begincomputepass g encoder
+  let pass = wgpu.command_encoder.begincomputepass g encoder
   run g pass ops.ndec ops.count nt (-1)
-  wgpu.computepass.end g pass
+  wgpu.compute_pass.end g pass
   submit g encoder 0
-  wgpu.computepass.release g pass
+  wgpu.compute_pass.release g pass
   finish g 0
 }
 
@@ -316,12 +316,12 @@ fn start g ref std.wgpu.Gpu, pos int = {
     wgpu.queue.writebuffer g queue ints (u64 (ops.I_SELN * 4)) w[0..4]
   }
   let encoder = wgpu.device.createcommandencoder g dev
-  let pass = wgpu.commandencoder.begincomputepass g encoder
+  let pass = wgpu.command_encoder.begincomputepass g encoder
   run g pass ops.embargmax (ops.embargmax + 1) 1 pos
   run g pass 1 ops.ndec 1 pos
-  wgpu.computepass.end g pass
+  wgpu.compute_pass.end g pass
   submit g encoder (pos % 2)
-  wgpu.computepass.release g pass
+  wgpu.compute_pass.release g pass
 }
 
 -- The token the step at pos chose, once it is done.
@@ -335,11 +335,11 @@ fn finish g ref std.wgpu.Gpu, slot int -> u32 = {
 -- submitted.
 fn submit g ref std.wgpu.Gpu, encoder std.wgpu.CommandEncoder, slot int = {
   use std.wgpu
-  wgpu.commandencoder.copybuffertobuffer g encoder ints 0 reads[slot] 0 (u64 READ_I)
-  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.command_encoder.copybuffertobuffer g encoder ints 0 reads[slot] 0 (u64 READ_I)
+  let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g queue commands
-  wgpu.commandbuffer.release g commands
-  wgpu.commandencoder.release g encoder
+  wgpu.command_buffer.release g commands
+  wgpu.command_encoder.release g encoder
 }
 
 -- Whether attention is dense at a position: fewer than 513 pools of 4,
@@ -360,12 +360,12 @@ fn run g ref std.wgpu.Gpu, pass std.wgpu.ComputePassEncoder, first int, last int
     let pl = if gemv then ops.PL_GEMV_T else o.pl
     if pl != cur then {
       cur = pl
-      std.wgpu.computepass.setpipeline g pass pipelines[pl]
+      std.wgpu.compute_pass.setpipeline g pass pipelines[pl]
     }
     if o.big && nt <= int o.p.t then continue
     offset[0] = u32 (k * 256)
-    std.wgpu.computepass.setbindgroupwith g pass 0 groups[o.wsel] offset[0..1]
-    std.wgpu.computepass.dispatchworkgroups g pass (grid o.gxm o.gx nt) (if gemv then 1 else grid o.gym o.gy nt) (if o.gz == 0 then 1 else o.gz)
+    std.wgpu.compute_pass.setbindgroupwith g pass 0 groups[o.wsel] offset[0..1]
+    std.wgpu.compute_pass.dispatchworkgroups g pass (grid o.gxm o.gx nt) (if gemv then 1 else grid o.gym o.gy nt) (if o.gz == 0 then 1 else o.gz)
   }
 }
 

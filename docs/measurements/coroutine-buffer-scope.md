@@ -87,6 +87,6 @@ produced a result. No pair failed a temperature, load or idle gate.
 The stock executable and supervisor were identical on both sides of
 the comparison, so the spread measures run-to-run variation.
 
-Run `./run.sh incognito=1 _build/tests/coshare.g.bin` for the sibling
-protocol and `./run.sh incognito=1 _build/tests/cocache.g.bin` for
+Run `./run.sh incognito=1 _build/tests/co_share.g.bin` for the sibling
+protocol and `./run.sh incognito=1 _build/tests/co_cache.g.bin` for
 the warm workers.

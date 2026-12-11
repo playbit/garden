@@ -5,7 +5,7 @@
 -- writes one into bytes of its own and gives it to a canvas of a scene
 -- (std.scene.trylist), which paints each draw as it paints a node of
 -- that kind (std.scene.store.draw), or paints it itself, for the same
--- pixels (tests.scenelist).
+-- pixels (tests.scene_list).
 --
 --     std.scene.list.add bytes end draw placements     a draw onto the list's end: the new end
 --     std.scene.list.draw g clip x y draws dim onto    the draws through std.paint, from x, y

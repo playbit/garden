@@ -1,4 +1,4 @@
-"""Write the immutable object fixtures for tests.webblob to a new directory."""
+"""Write the immutable object fixtures for tests.web_blob to a new directory."""
 import hashlib
 from pathlib import Path
 import struct

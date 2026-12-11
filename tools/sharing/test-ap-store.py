@@ -48,7 +48,7 @@ def run(host):
                         "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
                         "_build/apps/gateway.bin", "_build/apps/source.bin",
                         "_build/apps/quicprovider.g.bin",
-                        "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
+                        "_build/tests/ap_store_outsider.g.bin" if instance == c else "_build/tests/ap_store_guest.g.bin",
                         "_build/apps/vault.g.bin")
             live.append(instance)
             adapter.wait_log(instance, b"DHCP: eth0 address and route ready", seconds=60)

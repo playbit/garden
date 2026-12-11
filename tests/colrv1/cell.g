@@ -54,16 +54,16 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
   entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = view }
   entries[1] = wgpu.BindGroupEntry { binding = 1, buffer = paints, size = u64 fixture.PAINTS }
   entries[2] = wgpu.BindGroupEntry { binding = 2, buffer = pixels, size = u64 SIZE }
-  let layout = wgpu.computepipeline.getbindgrouplayout g pipe 0
+  let layout = wgpu.compute_pipeline.getbindgrouplayout g pipe 0
   let group = device.createbindgroup g dev layout entries
   let enc = device.createcommandencoder g dev
-  let pass = wgpu.commandencoder.begincomputepass g enc
-  wgpu.computepass.setpipeline g pass pipe
-  wgpu.computepass.setbindgroup g pass 0 group
-  wgpu.computepass.dispatchworkgroups g pass 60 23 1
-  wgpu.computepass.end g pass
-  wgpu.commandencoder.copybuffertobuffer g enc pixels 0 read 0 (u64 SIZE)
-  let cmd = wgpu.commandencoder.finish g enc
+  let pass = wgpu.command_encoder.begincomputepass g enc
+  wgpu.compute_pass.setpipeline g pass pipe
+  wgpu.compute_pass.setbindgroup g pass 0 group
+  wgpu.compute_pass.dispatchworkgroups g pass 60 23 1
+  wgpu.compute_pass.end g pass
+  wgpu.command_encoder.copybuffertobuffer g enc pixels 0 read 0 (u64 SIZE)
+  let cmd = wgpu.command_encoder.finish g enc
   wgpu.queue.submit g q cmd
   let rm = try memcreate ((SIZE + 4095) / 4096 * 4096)
   let bytes = try map rm

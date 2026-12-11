@@ -3,7 +3,7 @@ fn deliver p ref Port, keeper ref std.vault.Link, target arr 16 byte, provider r
   var package = buffer byte
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id then return false
-  var groups = buffer epochwire.STATEMENTS history.Item
+  var groups = buffer epoch_wire.STATEMENTS history.Item
   let size = history.plan groups
   if size < 0 || !keys.emit keeper target self groups package then return false
   if let port = provider.out then {
@@ -47,12 +47,12 @@ fn retain keeper ref std.vault.Link, self membership.journal.Subject, provider r
   for epoch in 0..journal.current.count {
     use std.fs
     let floor = journal.current.history[epoch].head
-    let got, keys = privateblob.keys keeper floor journal.current.fs floor
+    let got, keys = private_blob.keys keeper floor journal.current.fs floor
     if got != std.vault.Ok then return false
     var domain = keys
-    var included = buffer epochwire.STATEMENTS epochs.Key
+    var included = buffer epoch_wire.STATEMENTS epochs.Key
     history.members epoch included
-    var retained = buffer epochwire.FACTS fs.Digest
+    var retained = buffer epoch_wire.FACTS fs.Digest
     for member in included {
       var signed = buffer byte
       var clock = u64 0
@@ -68,8 +68,8 @@ fn retain keeper ref std.vault.Link, self membership.journal.Subject, provider r
         var known = false
         for item in retained { if blobs.same item id then known = true }
         if known then continue
-        if retained.len == epochwire.FACTS then return false
-        let saved = privateblob.uploadchecked domain id provider self.account.id {
+        if retained.len == epoch_wire.FACTS then return false
+        let saved = private_blob.uploadchecked domain id provider self.account.id {
           journal.writerstamp self head 1 keeper == fs.Ok
         }
         if saved != blobs.Ok then return false

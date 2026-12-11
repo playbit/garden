@@ -2,7 +2,7 @@
 
 [EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
-Run `./run.sh _build/tests/fsresolver.g.bin` after `gmake`. A grouped birth
+Run `./run.sh _build/tests/fs_resolver.g.bin` after `gmake`. A grouped birth
 creates the item and twelve possible parents under the root. Twelve
 successive moves either alternate between two parents or visit each parent
 once. Each group observes all its predecessors. The test counts retained
