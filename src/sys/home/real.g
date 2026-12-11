@@ -9,7 +9,7 @@
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23
 
 type Ask = rec
   kind RequestKind,
@@ -155,6 +155,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
   if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
   if kind == AskShare then return gateway.source g gateway.SourcePublish 0 "" where "" "" ""
+  if kind == AskOnDemand then return gateway.source g gateway.SourceOnDemand 0 "" where "" "" ""
   if kind == AskAdd then return gateway.source g gateway.SourceAdd 0 "" where "" "" ""
   if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
   if kind == AskPreview then return gateway.source g gateway.SourcePreview 0 "" where "" "" ""

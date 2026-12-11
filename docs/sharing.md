@@ -35,6 +35,9 @@ Apps can also reference stock range descriptors supplied by the Garden image.
 Sharing one of those declarations uses the image’s configured origin. Offline
 Add still verifies its payload.
 
+In Home’s Source browser, paste the full base58 source hash into **Run by hash...**
+to open the revision on demand, or **Add by hash...** to install it for offline use.
+
 Give the friend just `$source_hash`. On a Garden with source sharing and a
 public read origin configured, run the viewer as a compositor client.
 

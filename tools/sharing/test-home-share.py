@@ -181,29 +181,29 @@ def run(host, native):
             value = base58(data)
             click(friend, "Add by hash...")
             paste(friend, value)
-            label(friend, "Fetch and play this version from its author?")
+            label(friend, "Add installs this revision for offline use, then opens it.")
             label(friend, value)
             click(friend, "Cancel")
-        for button in ("Cancel", "Add"):
+        for button in ("Cancel", "Run"):
             assert pong.src(friend, "status", root).startswith("absent ")
-            click(friend, "Add by hash...")
+            click(friend, "Run by hash...")
             if button == "Cancel":
                 for invalid in ("", root, short_hash, "0" + raw[1:], "1" * 33, "2" * 32, "z" * 44):
                     paste(friend, invalid)
                     label(friend, "Enter the full base58 source hash.")
                 assert pong.src(friend, "status", root).startswith("absent ")
             paste(friend, raw)
-            label(friend, "Fetch and play this version from its author?")
+            label(friend, "Run this revision and fetch data as needed.")
             label(friend, raw)
             cli(friend, "shot", "-f", str(private / "confirm.png"))
             click(friend, button)
         signin(friend, "bob")
         play("friend.png")
         status = pong.src(friend, "status", root)
-        assert re.match(r'installed [1-9]\d* objects [1-9]\d* bytes', status)
+        assert re.match(r'on-demand [1-9]\d* objects [1-9]\d* bytes', status)
         print(f"{root}: {status}, cold binary {binary.stat().st_size} bytes", flush=True)
         assert pong.src(friend, "log", "main") == original
-        # A repeated Add previews the verified name and reuses one pin.
+        # Upgrade the same on-demand pin to a complete offline installation.
         deadline = time.monotonic() + 15
         while '"clicked: 10 at ' in cli(friend, "tree"):
             if time.monotonic() >= deadline:
@@ -211,18 +211,23 @@ def run(host, native):
             time.sleep(.1)
         click(friend, "Source")
         click(friend, "Add by hash...")
+        label(friend, "Review")
+        assert raw not in cli(friend, "tree")
         paste(friend, raw)
-        label(friend, "Add and play this local version?")
+        label(friend, "tests.clicker.main")
+        label(friend, "Add installs this revision for offline use, then opens it.")
+        cli(friend, "shot", "-f", str(private / "add-offline.png"))
         # Keep the build pending while the person dismisses it and uses Home again.
         with (binary.parent / "src.lock").open("r") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             click(friend, "Add")
-            label(friend, "Building and opening the installed program...")
+            label(friend, "Building and opening the program...")
             cli(friend, "shot", "-f", str(private / "building.png"))
             click(friend, "Close")
             click(friend, "Add by hash...")
             click(friend, "Cancel")
-        play("repeat.png")
+        play("added.png")
+        assert pong.src(friend, "status", root).startswith("installed ")
         # Retired ordinary-account fixtures make the publisher exhaust admission.
         # Restore it and retry from Home without touching the recipient's pin.
         retired = private / ((private / "alice.id").read_text() + ".retired")
@@ -249,7 +254,7 @@ def run(host, native):
         with (binary.parent / "src.lock").open("r") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             click(friend, "tests.clicker.main")
-            label(friend, "Building and opening the installed program...")
+            label(friend, "Building and opening the program...")
             cli(friend, "input", "key 1 down", "key 1 up")
             click(friend, "Add by hash...")
             click(friend, "Cancel")

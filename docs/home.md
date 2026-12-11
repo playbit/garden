@@ -179,8 +179,8 @@ the compositor draws no other face.
   panel stays whatever is selected.
 
 Every hash and id a person sees is base58 (alphabet
-`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`). Share and
-Add by hash show the complete source hash. Compact labels elsewhere show
+`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`). Share,
+Run by hash and Add by hash show the complete source hash. Compact labels elsewhere show
 six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
@@ -1214,16 +1214,15 @@ The source owner notifies Home when admission or transfer status changes.
 Share offers Retry if the connection fails while the dialog is open.
 Keep the author's Garden online while a friend fetches it.
 
-In the friend's Source browser, choose **Add by hash...** and press
-Command-V. Home decodes the full base58 hash. It offers a local launch
-when Source verifies the closure and every required blob on this instance.
-A missing blob prompts a fetch. Cancel abandons the preview. Add confirms
-that exact version.
-A cache miss can bring up Playbit sign-in. Home keeps the
-confirmed hash through sign-in and shows the source owner's transfer
-status. Once installed, the Mac service exports and builds the pin and
-starts it as a compositor client. **Play installed programs** in the same
-dialog reads the source owner's pins, including after an offline restart.
+In the friend's Source browser, choose **Run by hash...** or **Add by hash...**
+and paste the full base58 source hash. Home shows the exact revision for
+confirmation. **Run** verifies the source and asset inventory, builds the
+program and opens it. Public range data loads as the program reads it.
+**Add** installs that revision for offline use and then opens it. The
+installed list in the Add dialog reopens those revisions after a reboot.
+
+A fetch can bring up Playbit sign-in. Home keeps the hash and the selected
+action through sign-in or a retry. Cancel dismisses the confirmation.
 Close or Escape dismisses the sharing dialog while an operation is pending.
 A build already requested from the Mac can finish in the background.
 
@@ -1238,16 +1237,23 @@ sequenceDiagram
     H->>C: Copy full base58 hash
     C-->>H: Copy status
     H->>S: Check publisher admission
-    H->>S: Preview pasted hash
-    S-->>H: Verified local name or cache miss
-    opt Confirmed cache miss while signed out
-        H->>H: Keep hash through Playbit sign-in
+    alt Run
+        H->>S: Check confirmed hash and prepare on demand
+        opt Publisher needed while signed out
+            H->>H: Sign in and retry the same Run
+        end
+    else Add
+        H->>S: Preview pasted hash
+        S-->>H: Verified local name or cache miss
+        opt Confirmed cache miss while signed out
+            H->>H: Sign in for the same Add
+        end
+        H->>S: Install confirmed hash for offline use
     end
-    H->>S: Add confirmed hash
     S-->>H: Sharing status changed
     H->>S: Read transfer status
-    S-->>H: Installed
-    H->>M: Run installed hash
+    S-->>H: On demand or installed
+    H->>M: Run pinned hash
     M-->>H: Started compositor client
 ```
 
@@ -1335,8 +1341,8 @@ whose G model answers the threads instead when the store holds it
    composer where the conversation is not shown.
 5. A cell's label is what it follows, never its state. A dot means
    changes that have not landed.
-6. Share shows and copies the complete base58 source hash. Add by hash
-   shows that same value before confirmation and beside each installed pin.
+6. Share shows and copies the complete base58 source hash. Run and Add show
+   that hash before confirmation. Add lists revisions installed for offline use.
 7. Home reaches the system through the gateway, by a Channel from init.
 8. All text is Inter outlines, shaped in the program at the design's one size.
 9. The conversation is Garden's data. An existing harness answers it,
