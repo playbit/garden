@@ -447,8 +447,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* 0 for a box with an edge */
     uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
     uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
-    uint32_t row_first;    /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
-    uint32_t reserved;     /* zero */
+    uint32_t row_first; /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
+    uint32_t reserved;  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -835,7 +835,7 @@ struct scene_msg_pointer { /* 40 bytes */
 #define SCENE_MOD_ALT   4
 #define SCENE_MOD_META  8
 
-struct scene_msg_key {     /* 32 bytes */
+struct scene_msg_key {     /* 72 bytes */
     uint32_t kind;         /* SCENE_MSG_KEY */
     uint32_t node;         /* the focus */
     uint32_t code;         /* the kernel's KEY_* */
@@ -843,6 +843,9 @@ struct scene_msg_key {     /* 32 bytes */
     uint32_t modifiers;    /* SCENE_MOD_* */
     uint32_t paste_ticket; /* native clipboard ticket, delivered to the focus with its key */
     uint64_t time_ns;
+    uint32_t logical; /* same layout character or named key as in sys_input */
+    uint32_t text_size;
+    uint8_t  text[SYS_KEY_TEXT_MAX];
 };
 
 struct scene_msg_scrolled {      /* 16 bytes */
@@ -939,11 +942,6 @@ void     cell_scene_follow_size(void);
 /* The runtime's font (cell/font.c), sent as a resource the first time: the
  * hash text nodes name, 32 bytes. After cell_scene_open. */
 const uint8_t* cell_font(void);
-/* The character of a key for a US layout (cell/keymap.c): letters, digits,
- * the punctuation of the main block and the space, shifted when SHIFT is
- * among the modifiers; 0 for any other key or modifier. */
-char cell_key_char(uint32_t code, uint32_t modifiers);
-
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
 _Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
@@ -959,7 +957,7 @@ _Static_assert(
     "a client's message is a kind, a resource and the two slots after them");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
-_Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
+_Static_assert(sizeof(struct scene_msg_key) == 72, "a key message is 72 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_msg_ended) == 8, "an ended message is 8 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");

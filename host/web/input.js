@@ -1,12 +1,16 @@
 // host/web/input.js: the window's keyboard and pointer, for sv
 // (docs/vzrun.md 1; sv/input.c). What vzrun's view sends on the input
 // port the page sends on the same port, a vsock stream here (sv/port.c):
-// records of evdev's shape without its time, 8 bytes each, type, code and
-// value as <linux/input.h> numbers them, a report ended by EV_SYN. sv
+// an 8-byte evdev header, plus the layout and text on a key record.
+// EV_SYN ends a report. sv
 // looks for the port when its line has window=1.
 import { PORT_VSOCK } from "./gpu.js";
 
 const PORT_INPUT = 0;
+const PORT_KEY = 0x8001;
+const KEY_NAMED = 0x110000;
+const encoder = new TextEncoder();
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const [EV_SYN, EV_KEY, EV_REL, EV_ABS] = [0, 1, 2, 3];
 const [ABS_X, ABS_Y] = [0, 1];
 const [REL_HWHEEL, REL_WHEEL] = [6, 8];
@@ -26,17 +30,17 @@ const KEYS = {
 	KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38,
 	Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
 	KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
-	Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, AltLeft: 56, Space: 57, CapsLock: 58,
+	Comma: 51, Period: 52, Slash: 53, IntlBackslash: 86, IntlRo: 89, IntlYen: 124, ShiftRight: 54, AltLeft: 56, Space: 57, CapsLock: 58,
 	F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68,
 	F11: 87, F12: 88, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104,
 	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110,
-	Delete: 111, MetaLeft: 125, MetaRight: 126,
+	Delete: 111, NumpadEnter: 96, MetaLeft: 125, MetaRight: 126,
 };
 
 export class InputHost {
 	#canvas;
 	#writer = null;
-	#down = new Set(); // the keys the guest has down
+	#down = new Map(); // physical key to its last logical value
 	#chord = new Set(); // those of them pressed while a Meta key was held
 	#buttons = 0; // the buttons the guest has down, as a pointer event's `buttons`
 	#pressed = false; // a press began on the canvas and a button, any one, is still down
@@ -66,7 +70,7 @@ export class InputHost {
 		// What is held goes up for the guest when the canvas loses the
 		// keyboard: the releases go elsewhere.
 		canvas.addEventListener("blur", () => {
-			const up = [...this.#down].map((code) => [EV_KEY, code, 0]);
+			const up = [...this.#down].map(([code, logical]) => [PORT_KEY, code, 0, logical]);
 			this.#down.clear();
 			this.#chord.clear();
 			for (let bit = 0; bit < BTN.length; bit++) {
@@ -164,12 +168,25 @@ export class InputHost {
 		if (value === 2 && !this.#down.has(code)) {
 			value = 1; // a repeat of a key the guest has up, as after its chord's release: a press
 		}
-		const records = [[EV_KEY, code, value]];
+		// A character key can be a base and combining marks. Named DOM keys
+		// such as "Dead" and "ArrowLeft" have no character value.
+		const printable = !!e.key && !/\p{Cc}|\p{Cs}/u.test(e.key)
+			&& graphemes.segment(e.key).containing(0).segment === e.key;
+		const lower = printable ? [...e.key.toLowerCase()] : [];
+		// DOM named keys carry the layout's meaning as well. Preserve handed
+		// modifiers and keypad Enter when DOM provides one name for both places.
+		const named = e.key === "Enter" && e.code === "NumpadEnter" ? code
+			: Object.hasOwn(KEYS, e.key) ? KEYS[e.key] : code;
+		const logical = value === 0 ? this.#down.get(code)
+			: lower.length === 1 ? lower[0].codePointAt(0) : KEY_NAMED + named;
+		const shortcut = e.metaKey || (e.ctrlKey && !e.getModifierState("AltGraph"));
+		const bytes = value && printable && !shortcut && !e.isComposing ? encoder.encode(e.key) : [];
+		const records = [[PORT_KEY, code, value, logical, bytes.length <= 32 ? bytes : []]];
 		if (value === 0) {
 			this.#down.delete(code);
 			this.#chord.delete(code);
 		} else {
-			this.#down.add(code);
+			this.#down.set(code, logical);
 			// A modifier's own release does come while Command is held.
 			if (e.metaKey && !KEY_MODIFIERS.includes(code)) {
 				this.#chord.add(code);
@@ -180,8 +197,8 @@ export class InputHost {
 		// last Command goes up, the keys of its chords go up for the guest.
 		if (value === 0 && KEY_META.includes(code) && !KEY_META.some((k) => this.#down.has(k))) {
 			for (const held of this.#chord) {
+				records.push([PORT_KEY, held, 0, this.#down.get(held)]);
 				this.#down.delete(held);
-				records.push([EV_KEY, held, 0]);
 			}
 			this.#chord.clear();
 		}
@@ -192,13 +209,23 @@ export class InputHost {
 		if (this.#writer === null) {
 			return;
 		}
-		const bytes = new DataView(new ArrayBuffer(8 * (records.length + 1)));
-		records.forEach(([type, code, value], i) => {
-			bytes.setUint16(8 * i, type, true);
-			bytes.setUint16(8 * i + 2, code, true);
-			bytes.setInt32(8 * i + 4, value, true);
-		});
-		bytes.setUint16(8 * records.length, EV_SYN, true); // SYN_REPORT, 0
+		const length = records.reduce((n, [type]) => n + (type === PORT_KEY ? 52 : 8), 8);
+		const bytes = new DataView(new ArrayBuffer(length));
+		let offset = 0;
+		for (const [type, code, value, logical, text = []] of records) {
+			bytes.setUint16(offset, type, true);
+			bytes.setUint16(offset + 2, code, true);
+			bytes.setInt32(offset + 4, value, true);
+			offset += 8;
+			if (type === PORT_KEY) {
+				// A browser supplies no native clipboard ticket.
+				bytes.setUint32(offset + 4, logical, true);
+				bytes.setUint32(offset + 8, text.length, true);
+				new Uint8Array(bytes.buffer, offset + 12, text.length).set(text);
+				offset += 44;
+			}
+		}
+		bytes.setUint16(offset, EV_SYN, true);
 		this.#writer.write(new Uint8Array(bytes.buffer)).catch(() => {});
 	}
 }

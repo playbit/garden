@@ -877,7 +877,10 @@ void input_pointer(int32_t* x, int32_t* y) {
     *y = pointer[1];
 }
 
-void input_inject(const struct sys_input* r) {
+static uint32_t input_modifiers;
+
+void input_inject(struct sys_input* r) {
+    input_key_resolve(r, &input_modifiers);
     if (sv_input_holder != NULL)
         cell_input(sv_input_holder, r);
 }
@@ -2012,6 +2015,7 @@ static void world_make(void) {
     m.hash = UINT64_C(14695981039346656037);
     frames = 0;
     pointer[0] = pointer[1] = 0;
+    input_modifiers = 0;
     for (uint32_t i = 0; i < CELLS; i++) {
         struct cell* c = &slots[i].cell;
         memset(c, 0, sizeof *c);
@@ -3676,6 +3680,43 @@ static void stream(uint32_t seed, uint8_t* bytes, size_t size) {
     }
 }
 
+static void key_records(void) {
+    struct sys_input k = {
+        .kind = SYS_INPUT_KEY,
+        .code = 18,
+        .value = 1,
+        .logical = 0xe9,
+        .text_size = 2,
+        .text = { 0xc3, 0xa9 }
+    };
+    uint32_t mods = 0;
+    CHECK(input_key_valid(&k));
+    input_key_resolve(&k, &mods);
+    CHECK(k.text_size == 2 && k.text[1] == 0xa9);
+    k.text_size = 1;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 2;
+    k.text[0] = 0xc0;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 3;
+    memcpy(k.text, "\xed\xa0\x80", 3);
+    CHECK(!input_key_valid(&k));
+    k.text_size = 4;
+    memcpy(k.text, "\xf4\x90\x80\x80", 4);
+    CHECK(!input_key_valid(&k));
+    memset(k.text, 'a', sizeof k.text);
+    k.text_size = SYS_KEY_TEXT_MAX;
+    CHECK(input_key_valid(&k));
+    k.text_size++;
+    CHECK(!input_key_valid(&k));
+    k.text_size = 0;
+    k.logical = 0;
+    input_key_resolve(&k, &mods);
+    CHECK(k.logical == 'e' && k.text_size == 1 && k.text[0] == 'e');
+    k.value = 0;
+    CHECK(!input_key_valid(&k));
+}
+
 int main(int argc, char** argv) {
     static uint8_t seeded[STREAM];
     if (argc == 3 && strcmp(argv[1], "seeds") == 0) { /* the streams as a fuzzer's first corpus */
@@ -3704,6 +3745,7 @@ int main(int argc, char** argv) {
         printf("ringtest: %s: %016" PRIx64 "\n", argv[1], run(bytes, size, 0));
         return 0;
     }
+    key_records();
     host_quiet = true;
     uint64_t all = UINT64_C(14695981039346656037);
     for (uint32_t seed = 1; seed <= SEEDS; seed++) {

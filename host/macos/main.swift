@@ -449,7 +449,7 @@ do {
 // The input port's records: evdev's shape without its time, 8 bytes each
 // (docs/vzrun.md 1); a report is some of them and an EV_SYN.
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
-let EV_MSC: UInt16 = 4, MSC_SERIAL: UInt16 = 0 // sv/input_abi.h
+let PORT_KEY: UInt16 = 0x8001 // sv/input.c, struct port_key
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
 let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
@@ -1082,19 +1082,27 @@ final class EventView: NSView {
         if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
-    func key(_ event: NSEvent, paste: Bool = false, ticket: UInt32 = 0) {
-        guard let (code, value) = keys.update(event, paste: paste) else { return }
+    func recordKey(_ key: GuestKey, ticket: UInt32 = 0) {
+        record(PORT_KEY, key.code, key.value)
+        for word in [ticket, key.logical, UInt32(key.text.count)] {
+            withUnsafeBytes(of: word.littleEndian) { report.append(contentsOf: $0) }
+        }
+        report.append(contentsOf: key.text)
+        report.append(contentsOf: repeatElement(UInt8(0), count: 32 - key.text.count))
+    }
+
+    func key(_ event: NSEvent, ticket: UInt32 = 0) {
+        guard let key = keys.update(event) else { return }
         if event.type == .keyDown && !event.isARepeat {
             modifiers(event.modifierFlags, key: event.keyCode)
         }
-        if ticket != 0 { record(EV_MSC, MSC_SERIAL, Int32(bitPattern: ticket)) }
-        record(EV_KEY, code, value)
+        recordKey(key, ticket: ticket)
         syn()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let clipboard, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
             let ticket = event.isARepeat ? 0 : clipboard.arm(in: window)
-            key(event, paste: true, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
+            key(event, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -1150,10 +1158,11 @@ final class EventView: NSView {
     @objc func released(_ notification: Notification) {
         hide(false) // the Mac's pointer is the person's again
         clipboard?.disarm()
-        for code in keys.releaseAll().union(modifierKey.values).sorted() { // Bound: the keys of a keyboard
+        for key in keys.releaseAll() { recordKey(key) }
+        for code in modifierKey.values.sorted() { // Bound: the keys of a keyboard
             record(EV_KEY, code, 0)
-            syn()
         }
+        if !report.isEmpty { syn() }
         modifierKey.removeAll()
         flags.formIntersection(.capsLock)
     }

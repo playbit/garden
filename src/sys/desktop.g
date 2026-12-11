@@ -434,9 +434,8 @@ global rawx int = 0
 
 global rawy int = 0
 
--- The keys of the scale's that are down: a bit for = and one for -, so
--- that their release goes to no client either.
-global scaledown u32 = 0
+-- The scale step owned by each held physical key, through repeats and release.
+global scaledown arr 768 i32 = arr 768 i32
 
 global buttonsheld u32 = 0
 
@@ -842,7 +841,7 @@ fn endchain = std.scene.store.endall ()
 -- compositor's until they are up.
 global chainkeys arr 12 u64 = arr 12 u64
 
-const KEY_ESC u32 = 1
+const KEY_ESC u32 = std.scene.KEY_NAMED + 1
 
 -- True when key record r is the compositor's for a chain: a key
 -- pressed while one is open, and its repeats and its release, whether
@@ -920,25 +919,24 @@ fn pointat k int = {
 -- its release too, and steps nothing when Command comes down after it.
 -- True when r was the compositor's.
 fn scalekey c ref Caps, r InputRecord -> bool = {
-  let bit = if r.code == KEY_EQUAL then u32 1 else if r.code == KEY_MINUS then u32 2 else 0
-  if bit == 0 then return false
+  if r.code >= u32 scaledown.len then return false
+  let physical = int r.code
+  if r.value == 1 then {
+    scaledown[physical] = 0
+    if modifiers & std.scene.MOD_META == 0 then return false
+    if r.logical == 61 || r.logical == 43 then scaledown[physical] = 1 else if r.logical == 45 then scaledown[physical] = -1
+  }
+  let step = scaledown[physical]
+  if step == 0 then return false
   if r.value == 0 then {
-    if scaledown & bit == 0 then return false
-    scaledown = scaledown & (0xFFFFFFFF ^ bit)
+    scaledown[physical] = 0
     return true
   }
-  if r.value == 1 then {
-    if modifiers & std.scene.MOD_META == 0 then return false
-    scaledown = scaledown | bit
-  } else if scaledown & bit == 0 then return false
   if modifiers & std.scene.MOD_META == 0 then return true
-  let to = if bit == 1 then std.scene.host.min (halves + 1) HALVES_MAX else std.scene.host.max (halves - 1) HALVES_MIN
+  let to = if step > 0 then std.scene.host.min (halves + 1) HALVES_MAX else std.scene.host.max (halves - 1) HALVES_MIN
   if to != halves then rescale c to
   true
 }
-
-const KEY_MINUS u32 = 12
-const KEY_EQUAL u32 = 13
 
 -- When the last record of the Input came: the time of a pointer message
 -- the compositor sends for a reason of its own, the tiles having moved
@@ -1076,12 +1074,12 @@ fn input c ref Caps, r InputRecord = {
     if treeheld && modifiers != before then host.dirty = true
     if scalekey c r then return
     if chainkey r then {
-      if r.value == 1 && r.code == KEY_ESC then endchain ()
+      if r.value == 1 && r.logical == KEY_ESC then endchain ()
       return
     }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
     let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
-    tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
+    tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time, logical = r.logical, textsize = r.textsize, text = r.text })
     return
   }
   host.fail "an input record of no kind"

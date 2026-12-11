@@ -1044,36 +1044,33 @@ fn rowedge t view byte, end bool, extend bool = {
 
 -- ---- Keys ----
 
--- The kernel's key codes a field reads.
-const KEY_ESC u32 = 1
+-- The logical keys a field reads.
+const KEY_ESC u32 = scene.KEY_NAMED + 1
 
-const KEY_BACKSPACE u32 = 14
-const KEY_TAB u32 = 15
-const KEY_ENTER u32 = 28
-const KEY_KPENTER u32 = 96
-const KEY_HOME u32 = 102
-const KEY_UP u32 = 103
-const KEY_LEFT u32 = 105
-const KEY_RIGHT u32 = 106
-const KEY_END u32 = 107
-const KEY_DOWN u32 = 108
-const KEY_DELETE u32 = 111
-const KEY_A u32 = 30
-const KEY_B u32 = 48
-const KEY_C u32 = 46
-const KEY_D u32 = 32
-const KEY_E u32 = 18
-const KEY_F u32 = 33
-const KEY_H u32 = 35
-const KEY_K u32 = 37
-const KEY_N u32 = 49
-const KEY_P u32 = 25
-const KEY_V u32 = 47
-const KEY_X u32 = 45
-const KEY_Z u32 = 44
-
--- One byte as text.
-global one arr 1 byte = arr 1 byte
+const KEY_BACKSPACE u32 = scene.KEY_NAMED + 14
+const KEY_TAB u32 = scene.KEY_NAMED + 15
+const KEY_ENTER u32 = scene.KEY_NAMED + 28
+const KEY_KPENTER u32 = scene.KEY_NAMED + 96
+const KEY_HOME u32 = scene.KEY_NAMED + 102
+const KEY_UP u32 = scene.KEY_NAMED + 103
+const KEY_LEFT u32 = scene.KEY_NAMED + 105
+const KEY_RIGHT u32 = scene.KEY_NAMED + 106
+const KEY_END u32 = scene.KEY_NAMED + 107
+const KEY_DOWN u32 = scene.KEY_NAMED + 108
+const KEY_DELETE u32 = scene.KEY_NAMED + 111
+const KEY_A u32 = 97
+const KEY_B u32 = 98
+const KEY_C u32 = 99
+const KEY_D u32 = 100
+const KEY_E u32 = 101
+const KEY_F u32 = 102
+const KEY_H u32 = 104
+const KEY_K u32 = 107
+const KEY_N u32 = 110
+const KEY_P u32 = 112
+const KEY_V u32 = 118
+const KEY_X u32 = 120
+const KEY_Z u32 = 122
 
 -- The field's selection deleted, or with none what a deletion's key
 -- reaches from the head to position p: a step of its own.
@@ -1111,9 +1108,9 @@ fn delete t view byte, p int, time u64 -> int = {
 --     Shift-Enter             a line feed in a multi-line field
 --     Cmd-Enter               a submit
 --     Ctrl-B, F, P, N         Left, Right, Up, Down
-fn key t view byte, code u32, mods u32, time u64 -> int = {
+fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
   let f = ref ed
-  var c = code
+  var c = logical
   var m = mods
   if m == CTRL then {
     match c {
@@ -1232,14 +1229,10 @@ fn key t view byte, code u32, mods u32, time u64 -> int = {
     reveal t
     return CHANGED
   }
-  let ch = character c m
-  if ch == 0 then return PASS
-  one[0] = ch
+  if text.len == 0 then return PASS
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
-  let went = edit t lo hi one[0..1] true time
-  one[0] = 0
-  if !went then return QUIET
+  if !edit t lo hi text true time then return QUIET
   reveal t
   CHANGED
 }

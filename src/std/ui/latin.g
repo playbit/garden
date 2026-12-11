@@ -665,8 +665,9 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     var q = 0
     var read = true
     while q < keyn {
-      let code = keycodes[q]
-      let mods = keymods[q]
+      let event = keyevents[q]
+      let code = event.logical
+      let mods = event.modifiers
       q = q + 1
       if code == KEY_ESC && mods == 0 then {
         used q
@@ -683,7 +684,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         read = false
         break
       }
-      let what = edit.key t code mods keytimes[q - 1]
+      let what = edit.key t code mods event.text[0..int event.textsize] event.time
       if what == edit.SUBMIT then {
         used q
         waiting = keyn > 0
@@ -692,13 +693,13 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
         break
       }
       if what == edit.COPY || what == edit.CUT then {
-        let took = clip what keygestures[q - 1] t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
-        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head keytimes[q - 1] }
+        let took = clip what event.gesture t[min edit.ed.anchor edit.ed.head..max edit.ed.anchor edit.ed.head]
+        if took && what == edit.CUT then { let _ = edit.delete t edit.ed.head event.time }
       } else if what == edit.PASTE then {
-        let _ = clip what keygestures[q - 1] ""
+        let _ = clip what event.gesture ""
       }
     }
-    if read then keyn = 0
+    if read then used keyn
   } else {
     edit.ed.anchor = edit.ed.head
     if edit.typingin f.id then edit.settle ()

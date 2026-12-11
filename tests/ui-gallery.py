@@ -297,7 +297,10 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
-    ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("click", "Fields", "fields"), ("into", "Type here", None),
+    ("input", ("key 16 down 233 c3a9", "key 16 up 233"), "fields accent"),
+    ("input", (f"key {META} down", "key 21 down 122", "key 21 up 122", f"key {META} up"), "fields undo"),
+    ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
     ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
@@ -313,6 +316,8 @@ PAGES = [
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
 FIELDS = {
     "fields": ([], ["0", "0"]),
+    "fields accent": (["é"], ["2", "0"]),
+    "fields undo": ([], ["0", "0"]),
     "fields typed": (["hello"], ["5", "0"]),
     "fields capitals": (["HELLO"], ["5", "0"]),
     "fields copied": (["HELLO", "HELLO"], ["5", "0"]),
@@ -321,7 +326,7 @@ FIELDS = {
     "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
     "large field": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
 }
-GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi|é)\"$", re.M)
 HINT = '"Write a note. Enter sends it."'
 
 
@@ -733,6 +738,8 @@ def boot(out, program, pixels=False):
                 low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
                 if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
+            elif what == "input":
+                garden("input", "-n", name, *label)
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
             elif what == "type":

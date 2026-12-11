@@ -1866,14 +1866,19 @@ struct sys_cell_spawn {                /* 448 bytes */
                                        /* empty for the program's own word, or none           */
 };
 
-/* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
-struct sys_input { /* 32 bytes */
+    /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
+    #define SYS_KEY_TEXT_MAX 32u       /* one host key's UTF-8 bytes, counted and never split */
+    #define SYS_KEY_NAMED    0x110000u /* plus a KEY_* code for a key with no Unicode character */
+struct sys_input {                     /* 72 bytes */
     uint32_t kind;
     uint32_t code;
     int32_t  value;
     int32_t  x, y;         /* the pointer, in the display's pixels, with every record */
     uint32_t paste_ticket; /* one physical Paste, from the input port only; 0 otherwise */
     uint64_t time_ns;      /* when sv read it, CLOCK_MONOTONIC */
+    uint32_t logical;   /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
+    uint32_t text_size; /* valid UTF-8 bytes made by a key down or repeat */
+    uint8_t  text[SYS_KEY_TEXT_MAX];
 };
 
     /* What INSTANCE_INSPECT writes (docs/m6.md 6). */
@@ -2095,7 +2100,7 @@ _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection 
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
 _Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection is 32 bytes");
 _Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pages");
-_Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
+_Static_assert(sizeof(struct sys_input) == 72, "an input record is 72 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(
     __builtin_offsetof(struct sys_ring, slots) == SYS_RING_HEADER_SIZE,

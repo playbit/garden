@@ -79,16 +79,16 @@ const GREY u64 = 0x3C00380038003800
 const SHIFT u32 = std.scene.MOD_SHIFT
 const META u32 = std.scene.MOD_META
 const MS u64 = 1000000
-const KEY_A u32 = 30
-const KEY_B u32 = 48
-const KEY_C u32 = 46
-const KEY_D u32 = 32
-const KEY_E u32 = 18
-const KEY_F u32 = 33
-const KEY_V u32 = 47
-const KEY_X u32 = 45
-const KEY_Z u32 = 44
-const KEY_TAB u32 = 15
+const KEY_A u32 = 97
+const KEY_B u32 = 98
+const KEY_C u32 = 99
+const KEY_D u32 = 100
+const KEY_E u32 = 101
+const KEY_F u32 = 102
+const KEY_V u32 = 118
+const KEY_X u32 = 120
+const KEY_Z u32 = 122
+const KEY_TAB u32 = std.scene.KEY_NAMED + 15
 
 fn main = {
   var name = arr 32 byte
@@ -119,7 +119,7 @@ fn view = {
   let k = ui.keys ()
   if k > 0 then {
     read = read + k
-    lastread = ui.keycodes[k - 1]
+    lastread = ui.keyevents[k - 1].logical
     if !leaves then ui.used k
   }
   let p = ui.press 9 { w = 50, h = 20, color = 9 } { _ => }
@@ -243,17 +243,22 @@ fn fresh = {
 -- A key as the compositor sends it, with its modifiers and gesture.
 fn key code u32, mods u32 = chord code mods 0
 
-fn chord code u32, mods u32, gesture u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown, modifiers = mods, gesture = gesture })
+fn chord logical u32, mods u32, gesture u32 = {
+  var letter = arr 1 byte
+  if mods == 0 && logical >= 32 && logical < 127 then {
+    letter[0] = byte logical
+    event 0 logical mods gesture letter[0..1]
+  } else event 0 logical mods gesture ""
+}
+
+fn event physical u32, logical u32, mods u32, gesture u32, text str = {
+  var k = std.scene.Key { kind = std.scene.MsgKey, code = physical, value = std.scene.KeyDown, modifiers = mods, gesture = gesture, logical = logical, textsize = u32 text.len }
+  for i in 0..text.len { k.text[i] = text[i] }
+  std.ui.handle (encode k)
+}
 
 -- The keys of s: its letters, digits and spaces.
-fn typed s str = {
-  for i in 0..s.len {
-    var code = u32 0
-    for q in 2..58 { if std.ui.character (u32 q) 0 == s[i] then code = u32 q }
-    assert code != 0
-    key code 0
-  }
-}
+fn typed s str = { for i in 0..s.len { event 0 (u32 s[i]) 0 0 s[i..i + 1] } }
 
 -- The left button down, moved while held, or up on a node, x units
 -- into it, at a time by the pointer's clock.
@@ -370,7 +375,7 @@ fn xof s str, i int -> int = {
 -- chord that is no field's is the program's only while no field has
 -- the keys.
 fn keys = {
-  use std.ui
+  use std.ui std.scene
   frame ()
   assert ui.focus == 0 && (boxof 11).id != 0 && (boxof 12).id != 0 && (boxof 13).id != 0 && (boxof 14).id != 0
   key KEY_X 0
@@ -457,6 +462,15 @@ fn keys = {
   key KEY_F META
   settle ()
   assert has 12 && read == 4 && b.len == 2
+  event 16 233 scene.MOD_ALT 0 "é"
+  settle ()
+  assert same btext b.len "xxé"
+  event 21 KEY_Z META 0 ""
+  settle ()
+  assert same btext b.len "xx"
+  event 13 61 (scene.MOD_CTRL | scene.MOD_ALT) 0 "123456789012345678901234567890é"
+  settle ()
+  assert same btext b.len "xx123456789012345678901234567890é"
   fresh ()
   print "uifields: no field had the keys until a press on one, a press on a button left them where they were, grab gave them and letgo took them, Escape let them go with the keys after it the program's, Tab and Shift-Tab went round the fields described, a field described no more let the keys go to the program, and a chord that is no field's went to no one while a field had them\n"
 }

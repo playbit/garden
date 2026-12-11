@@ -83,6 +83,9 @@ type Pointer = rec
 
 type KeyAction = enum#u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
 
+-- A named logical key is KEY_NAMED plus its Linux input code; printable keys use a Unicode scalar.
+const KEY_NAMED u32 = 0x110000
+
 -- The modifiers held, a bit each, as the compositor counts them from the
 -- keys.
 const MOD_SHIFT u32 = 1
@@ -102,7 +105,10 @@ type Key = rec
   value KeyAction,
   modifiers u32,
   gesture u32,
-  time u64
+  time u64,
+  logical u32,
+  textsize u32,
+  text arr 32 byte
 
 -- The wheel moved a scroll group of the client's: where the compositor
 -- put it, clamped to the content, struct scene_msg_scrolled.
