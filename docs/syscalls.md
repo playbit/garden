@@ -55,12 +55,19 @@ what they do.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 0 | `NOP` | — | nothing; the round-trip benchmark | |
-| 1 | `WRITE` | — | writes bytes to the cell's log, a line whole | |
+| 1 | `WRITE` | — | writes up to 4 KiB to the cell's log, a line whole | |
 | 2 | `EXIT` | — | ends the cell with a code | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 3 | `CLOCK` | — | the monotonic clock in ns | [The clock](time.md#1-the-clock) |
 | 4 | `PANIC` | — | hands `sv` a `sys_fault` record, ends the cell | |
 | 24 | `TIME` | — | the wall clock in ns, and the time zone if asked | [The clock](time.md#1-the-clock) |
 | 33 | `RANDOM` | — | up to 256 bytes of kernel entropy | [Boot and authority](quic.md#boot-and-authority) |
+
+`WRITE`'s 4 KiB limit applies to each submission-ring slot. An oversized
+raw `WRITE` returns `SYS_E_INVALID`, including one submitted by a binary
+built against the earlier unbounded ABI. Callers that use the C or G runtime
+must be rebuilt to pick up its ordered chunking. A direct ring caller adapts
+by submitting consecutive slots of at most `SYS_WRITE_MAX` bytes and keeping
+the bytes valid until the batch's ordinary flush and completion.
 
 ### Memory and stacks
 

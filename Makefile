@@ -231,7 +231,7 @@ G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g
 $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
-	@CELL_CC="$(APP_CC)" lang/test.sh
+	@HOST_CC="$(HOST_CC)" CELL_CC="$(APP_CC)" lang/test.sh
 	@touch $@
 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
@@ -631,18 +631,18 @@ $(B)/sv: $(B)/sv-core.ok
 
 # The core, linked to the sequential test host under ASan and UBSan: the
 # capability table alone, and the ring's ops over a model of the shell.
-SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
+SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h sv/test/stdout.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
 $(B)/captest: sv/cap.c sv/test/host.c sv/test/cap_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-$(B)/ringtest: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+$(B)/ringtest: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
 $(B)/captest.ok $(B)/ringtest.ok: $(B)/%.ok: $(B)/%
 	@echo "test $<"
@@ -658,11 +658,11 @@ $(B)/sv: $(B)/captest.ok $(B)/ringtest.ok
 # $(B)/fuzz/ring from run to run. A failing input is written as
 # $(B)/fuzz/crash-<hash>: replay it with $(B)/ringtest <file>.
 FUZZ_SECONDS ?= 300
-$(B)/ringfuzz: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+$(B)/ringfuzz: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@mkdir -p $(@D)
 	@$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined \
-	    -fno-sanitize-recover=all -DRING_FUZZ -I. $(filter %.c,$^) -o $@ || { \
+	    -fno-sanitize-recover=all -DRING_FUZZ -DSV_STDOUT_TEST -I. $(filter %.c,$^) -o $@ || { \
 	  echo "Makefile: $(CC) built no fuzzer: libFuzzer comes with LLVM (brew install llvm)" >&2; \
 	  exit 1; \
 	}

@@ -49,32 +49,72 @@ static void log_reason(struct cell* c, const char* reason) {
     log_chunk(c, (const uint8_t*)reason, n, true);
 }
 
+/* Queue one complete stdout chunk. A WRITE can complete its preceding
+ * partial line and then contribute SYS_WRITE_MAX bytes of its own. */
+static void cell_out_queue(struct cell* c, const uint8_t* bytes, uint32_t n) {
+    if (!sv_locked()) {
+        sv_die("bug: cell output queued without the lock");
+    }
+    if (c->output_len > sizeof c->output || n > sizeof c->output - c->output_len) {
+        sv_die("bug: a bounded WRITE overflowed its output queue");
+    }
+    log_chunk(c, bytes, n, false);
+    memcpy(c->output + c->output_len, bytes, n);
+    c->output_len += n;
+}
+
+/* Copy the bounded queue before letting other threads reach c, then perform
+ * all potentially blocking stdout work without the supervisor lock. The
+ * stdout helper keeps complete chunks from different cells from interleaving. */
+static int64_t cell_out_drain(struct cell* c) {
+    if (!sv_locked() || c->output_len > sizeof c->output) {
+        sv_die("bug: invalid cell output drain");
+    }
+    if (c->output_len == 0) {
+        return 0;
+    }
+    uint8_t  output[SYS_WRITE_MAX + 256];
+    uint32_t n = c->output_len;
+    memcpy(output, c->output, n);
+    c->output_len = 0;
+    cell_handoff_off(); /* this doorbell is no longer served in one lock hold */
+    sv_unlock();
+    int64_t r = write_stdout(output, n);
+    sv_lock();
+    return r < 0 ? SYS_E_IO : 0;
+}
+
 /* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
  * cell's buffer until a newline, or until the buffer is full, so that the
  * lines of cells on other threads do not interleave with a line a cell
- * prints in several WRITEs. Bound: n is at most the cell's RAM. */
+ * prints in several WRITEs. Bound: n is at most SYS_WRITE_MAX. */
 static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
+    if (n > SYS_WRITE_MAX) {
+        sv_die("bug: an unbounded WRITE reached cell_out");
+    }
     for (uint64_t i = 0; i < n; i++) {
         c->line[c->line_len++] = bytes[i];
         if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
-            log_chunk(c, c->line, c->line_len, false);
-            int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
+            cell_out_queue(c, c->line, c->line_len);
             c->line_len = 0;
-            if (r < 0) {
-                return SYS_E_IO;
-            }
         }
     }
-    return (int64_t)n;
+    int64_t r = cell_out_drain(c);
+    return r < 0 ? r : (int64_t)n;
 }
 
 /* What the cell printed of a line so far, before sv prints about it. */
 static void cell_out_flush(struct cell* c) {
     if (c->line_len != 0) {
-        log_chunk(c, c->line, c->line_len, false);
-        (void)write_all(SV_STDOUT, c->line, c->line_len);
+        cell_out_queue(c, c->line, c->line_len);
         c->line_len = 0;
     }
+}
+
+/* Flush from a cell's own turn, where no delivery is half-finished. */
+static void cell_out_flush_now(struct cell* c) {
+    cell_out_flush(c);
+    (void)cell_out_drain(c);
 }
 
 /* A bad CQ can be discovered by the thread delivering to a running cell.
@@ -443,6 +483,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->tx_unflushed = 0;
     c->committed_pending = 0;
     c->line_len = 0;
+    c->output_len = 0;
     c->frame_pending = 0;
     c->frame_pending_ns = 0;
     c->revision_first = 0;
@@ -798,7 +839,7 @@ static void lend_finish(struct cell* c);
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     int64_t  code = (int64_t)s->a;
     uint64_t wall_ns = sv_now_ns() - sv_start_ns;
-    cell_out_flush(c);
+    cell_out_flush_now(c);
     say(c, "exit ");
     print_i64(SV_STDERR, code);
     print_str(SV_STDERR, ": exits=");
@@ -885,7 +926,7 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     }
     struct sys_fault f;
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
-    cell_out_flush(c);
+    cell_out_flush_now(c);
     log_reason(c, esr_class_name(f.esr));
     print_fault(c, &f);
     cell_finish(c, SYS_EXIT_FAULTED, 1);
@@ -2251,7 +2292,7 @@ static int64_t op_instance_halt(struct cell* c, const struct sys_slot* s) {
     if ((k->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    cell_out_flush(c);
+    cell_out_flush_now(c);
     say(c, s->b != 0 ? "halt, restart\n" : "halt\n");
     sv_halt(s->b != 0);
 }
@@ -2442,7 +2483,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             }
             return 0;
         case SYS_OP_WRITE:
-            if ((s->c | s->d | s->e | s->f) != 0) {
+            if ((s->c | s->d | s->e | s->f) != 0 || s->b > SYS_WRITE_MAX) {
                 return SYS_E_INVALID;
             }
             if (!cell_in_ram(c, s->a, s->b)) {
@@ -3051,7 +3092,7 @@ int cell_ram_writable(const struct cell* c, uint64_t ipa, uint64_t len) {
 /* The end of c at an access to its RAM, with the reason and the
  * reported address. The other cells continue. */
 static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
-    cell_out_flush(c);
+    cell_out_flush_now(c);
     log_reason(c, why);
     say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
     print_hex(SV_STDERR, e->addr);
@@ -3066,7 +3107,7 @@ static const char ram_past_share[] = "past its slot's share of ";
 /* Tell the runtime a reported fault cannot be resolved, so it can print
  * its saved context. A second uncommitted RAM fault ends the task here. */
 static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why) {
-    cell_out_flush(c);
+    cell_out_flush_now(c);
     log_reason(c, why == ram_past_share ? "Cell memory limit reached" : why);
     say(c, e->is_write ? "refused a store to " : "refused a load from ");
     print_hex(SV_STDERR, e->addr);
@@ -3269,7 +3310,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:
-            cell_out_flush(c);
+            cell_out_flush_now(c);
             say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
             print_hex(SV_STDERR, e->addr);
             print_str(SV_STDERR, ": ");
@@ -3349,7 +3390,7 @@ static void cell_run(struct cell* c) {
              * advanced head. Only a doorbell authorizes a new drain. */
             break;
         case VM_EXIT_FAILED:
-            cell_out_flush(c);
+            cell_out_flush_now(c);
             log_reason(c, "Cell task ended unexpectedly");
             cell_finish(c, SYS_EXIT_FAULTED, 1);
             break;
@@ -3409,6 +3450,9 @@ static void cell_turn(struct cell* c) {
     } else {
         cell_run(c);
     }
+    /* A callback on another cell's delivery may only queue c's final
+     * partial line. Its own turn reaches this safe drain before reuse. */
+    (void)cell_out_drain(c);
     if (c->state == CELL_FREE) {
         /* sv_queue_left frees the slot of an exit owed, and nothing takes
          * from init's queue between a cell's end and its turn's (cell_finish) */
@@ -3514,11 +3558,11 @@ static void lend_turn(struct cell* c) {
 }
 
 /* One step of the slot's thread (docs/m3.md 1, 2), under the lock, which
- * it gives up around vm_run alone: true when the thread is to sleep until
- * c's wake moves (cell_wake). The thread runs its own cell, sleeps while
- * that cell waits or the slot is free, and in between may run the cell its
- * own cell's last doorbell woke (the hand-off, lend_turn), while the
- * thread of a cell so run sleeps: the first thing it looks at, since
+ * it gives up around vm_run and bounded cell-output drains: true when the
+ * thread is to sleep until c's wake moves (cell_wake). The thread runs its
+ * own cell, sleeps while that cell waits or the slot is free, and in between
+ * may run the cell its own cell's last doorbell woke (the hand-off,
+ * lend_turn), while the thread of a cell so run sleeps: the first thing it looks at, since
  * every other state of its cell is the borrower's to act on. Called for
  * good by the slot's thread (sv/host.c, host_thread_start), and by the
  * host test in place of one (sv/test/ring_test.c). */
@@ -3530,8 +3574,10 @@ bool cell_step(struct cell* c) {
         uint32_t fault = c->stopping == 2;
         c->stopping = 0;
         if (!fault) {
-            cell_out_flush(c);
+            cell_out_flush_now(c);
             say(c, "stopped\n");
+        } else {
+            (void)cell_out_drain(c);
         }
         cell_finish(c, fault ? SYS_EXIT_FAULTED : SYS_EXIT_STOPPED, fault);
         cell_ended(c);

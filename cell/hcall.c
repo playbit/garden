@@ -118,8 +118,14 @@ void cell_write(const void* p, uint64_t n) {
     if ((uintptr_t)p >= SYS_CELL_RAM_IPA && (uintptr_t)p < SYS_CELL_RAM_END
         && n <= SYS_CELL_RAM_END - (uintptr_t)p)
     {
-        int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
-        cell_assert(r == (int64_t)n);
+        const uint8_t* src = p;
+        do {
+            uint64_t k = n < SYS_WRITE_MAX ? n : SYS_WRITE_MAX;
+            int64_t  r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)src, k, 0, 0, 0, 0);
+            cell_assert(r == (int64_t)k);
+            src += k;
+            n -= k;
+        } while (n > 0);
         return;
     }
     /* The heap, a data stack or the launcher's signal stack passes through
@@ -127,7 +133,7 @@ void cell_write(const void* p, uint64_t n) {
     static uint8_t bounce[SYS_PAGE_SIZE];
     const uint8_t* src = p;
     while (n > 0) {
-        uint64_t k = n < sizeof bounce ? n : sizeof bounce;
+        uint64_t k = n < SYS_WRITE_MAX ? n : SYS_WRITE_MAX;
         memcpy(bounce, src, k);
         int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)bounce, k, 0, 0, 0, 0);
         cell_assert(r == (int64_t)k);

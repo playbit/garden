@@ -33,7 +33,7 @@ extern uint64_t sv_start_ns;
  * lists through struct cell point into it and a slot's thread runs on its
  * stack for the run. The table is read and written through sv_cell and
  * sv_cell_slot alone, under the lock, so that what it is made of is theirs
- * and slot_make's to know. 64 slots a chunk: 8.7 MiB of address space, of
+ * and slot_make's to know. 64 slots a chunk: about 9 MiB of address space, of
  * which the host backs what the slots in use touch, a page at a time, so
  * a run of a few cells pays for their slots and not for a table; and a
  * directory of 2,048 pointers for every index there is. */

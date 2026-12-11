@@ -197,6 +197,11 @@ struct cell {
                                 /* read; its thread sleeps on it in WAIT (docs/m3.md 2) */
     uint8_t  line[256];         /* its stdout up to the next newline: a line goes out whole */
     uint32_t line_len;
+    /* Complete stdout chunks made by one bounded WRITE, copied while the
+     * lock is held and drained after it is released. The extra line is a
+     * partial line completed by this WRITE. */
+    uint8_t  output[SYS_WRITE_MAX + 256];
+    uint32_t output_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
     /* Chronological console chunks through log_past, retained until fresh_state. */

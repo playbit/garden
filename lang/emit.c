@@ -1617,7 +1617,10 @@ static void emit_globals(struct emitter* em) {
 static void emit_prologue(struct emitter* em) {
     ebuf_printf(
         &em->types,
-        "/* %s, emitted by lang build (docs/lang_plan.md A4 to A7). Do not edit. */\n"
+        "/* %s, emitted by lang build (docs/lang_plan.md A4 to A7). Do not edit. */\n",
+        em->path);
+    ebuf_put(
+        &em->types,
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "#include \"cell/obj.h\"\n"
@@ -1631,11 +1634,35 @@ static void emit_prologue(struct emitter* em) {
         "    } while (0)\n"
         "\n"
         "static void g_write_ram(const void* p, int64_t n) {\n"
-        "    int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, (uint64_t)n, 0, 0, 0, 0);\n"
-        "    if (r != n) {\n"
+        "    if (n < 0) {\n"
         "        __asm__ volatile(\"brk #0\");\n"
         "        __builtin_unreachable();\n"
         "    }\n"
+        "    const uint8_t* b = (const uint8_t*)p;\n"
+        "    do {\n"
+        "        int64_t k = n < (int64_t)SYS_WRITE_MAX ? n : (int64_t)SYS_WRITE_MAX;\n"
+        "        int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)b, (uint64_t)k, 0, 0, 0, 0);\n"
+        "        if (r != k) {\n"
+        "            __asm__ volatile(\"brk #0\");\n"
+        "            __builtin_unreachable();\n"
+        "        }\n"
+        "        b += k;\n"
+        "        n -= k;\n"
+        "    } while (n > 0);\n"
+        "}\n"
+        "\n"
+        "static inline __attribute__((unused)) void g_write_push(const void* p, int64_t n) {\n"
+        "    if (n < 0) {\n"
+        "        __asm__ volatile(\"brk #0\");\n"
+        "        __builtin_unreachable();\n"
+        "    }\n"
+        "    const uint8_t* b = (const uint8_t*)p;\n"
+        "    do {\n"
+        "        int64_t k = n < (int64_t)SYS_WRITE_MAX ? n : (int64_t)SYS_WRITE_MAX;\n"
+        "        hcall_push(SYS_OP_WRITE, (uint64_t)(uintptr_t)b, (uint64_t)k, 0, 0, 0, 0);\n"
+        "        b += k;\n"
+        "        n -= k;\n"
+        "    } while (n > 0);\n"
         "}\n"
         "\n"
         "/* Bytes on a data stack or in a persistent root's object are at an address\n"
@@ -1660,8 +1687,7 @@ static void emit_prologue(struct emitter* em) {
         "        n -= k;\n"
         "    }\n"
         "}\n"
-        "\n",
-        em->path);
+        "\n");
     ebuf_put(
         &em->types,
         "/* The boot info, for endpoint and the entry (lang.md 2, 4); the messages\n"

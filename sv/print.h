@@ -9,6 +9,8 @@
 
 /* Writes all n bytes, retrying short writes and EINTR. 0 or -errno. */
 int64_t write_all(int64_t fd, const void* buf, uint64_t n);
+/* The same for cell stdout, serialized without using the supervisor lock. */
+int64_t write_stdout(const void* buf, uint64_t n);
 
 /* These terminate sv (exit 2) if the write fails: a diagnostic that cannot
  * be delivered leaves nothing else to do. */

@@ -81,8 +81,8 @@ int64_t host_random(void* buf, uint64_t n) {
 }
 
 /* A slot's thread (docs/m3.md 1, 2): the lock is held except around
- * vm_run, which a step gives it up for (sv/cell.c, cell_run), and the
- * sleep here. The thread sleeps until c's wake counter moves from what it
+ * vm_run, a bounded cell-output drain (sv/cell.c), and the sleep here.
+ * The thread sleeps until c's wake counter moves from what it
  * is now, read in the hold of the lock the step ran in, so that a wake
  * between the read and the sleep is not lost (docs/m3.md 2), and no later
  * than the deadline of the WAIT its cell is parked at, read in that hold

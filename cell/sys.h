@@ -648,9 +648,11 @@
 /* ---- Operations ------------------------------------------------------- */
 
 #define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length. result = bytes       */
-                            /* written to sv's stdout, or a negative error. A     */
-                            /* line goes out whole, at its newline.               */
+#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length, at most              */
+                            /* SYS_WRITE_MAX. result = bytes written to sv's      */
+                            /* stdout, or a negative error. A line goes out whole,*/
+                            /* at its newline.                                    */
+#define SYS_WRITE_MAX SYS_PAGE_SIZE /* bounds one lock-held copy to 4 KiB */
 #define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
 #define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
 #define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */

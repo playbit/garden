@@ -116,6 +116,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#ifndef RING_FUZZ
+#include <pthread.h>
+#endif
 
 enum {
     CELLS = 4,        /* the slots, all of the table's first chunk that exist */
@@ -178,6 +181,20 @@ static struct {
     uint32_t       ngrants[CELLS];
     struct grant   grants[CELLS][GRANTS];
 } m;
+
+#ifndef RING_FUZZ
+/* The deterministic stdout case blocks the production serializer at its
+ * write seam, after cell_out_drain has released sv_lock. */
+static struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t  changed;
+    bool            block, entered, resume;
+    uint64_t        bytes;
+} stdout_case = {
+    .mutex = PTHREAD_MUTEX_INITIALIZER,
+    .changed = PTHREAD_COND_INITIALIZER,
+};
+#endif
 
 static _Noreturn void fail(const char* what, int line) {
     fprintf(stderr, "ringtest: seed %u, byte %zu, line %d: %s\n", m.seed, m.at, line, what);
@@ -304,7 +321,7 @@ void sv_queue_left(uint32_t endpoint) {
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     CHECK(c->state == CELL_DONE && !c->exit_owed && c->exit_code == code);
     CHECK((fault != 0) == (code == SYS_EXIT_FAULTED));
-    CHECK(c->line_len == 0);
+    CHECK(c->line_len == 0 && c->output_len == 0);
 }
 
 int64_t sv_cell_stop(uint64_t index) {
@@ -784,9 +801,35 @@ void host_wake(volatile uint32_t* word) {
     (void)word; /* the word moved: a step of its thread sees it */
 }
 
+int64_t linux_futex_wait(volatile uint32_t* word, uint32_t value) {
+    (void)word;
+    (void)value;
+    CHECK(false); /* The deterministic case has one stdout writer. */
+    return 0;
+}
+
+int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
+    (void)word;
+    (void)count;
+    return 0;
+}
+
 /* Every byte is read, so that one sv may not reach is a fault here. */
 int64_t write_all(int64_t fd, const void* buf, uint64_t n) {
     CHECK(fd == SV_STDOUT);
+#ifndef RING_FUZZ
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    if (stdout_case.block) {
+        CHECK(!sv_locked());
+        stdout_case.entered = true;
+        stdout_case.bytes = n;
+        CHECK(pthread_cond_broadcast(&stdout_case.changed) == 0);
+        while (!stdout_case.resume)
+            CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
+        stdout_case.block = false;
+    }
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+#endif
     volatile uint8_t sum = 0;
     for (uint64_t i = 0; i < n; i++)
         sum = (uint8_t)(sum + ((const uint8_t*)buf)[i]);
@@ -3614,15 +3657,113 @@ static void space_charge_follows(void) {
     /* left in the queue: the cells' ends discard it, and a's share with it */
 }
 
+#ifndef RING_FUZZ
+struct stdout_writer {
+    struct cell* c;
+    uint32_t     pos;
+    int64_t      result;
+};
+
+/* The service thread owns the WRITE and, after the blocked sink resumes,
+ * observes and completes the stop requested while it held no supervisor lock. */
+static void* stdout_writer_run(void* arg) {
+    struct stdout_writer* writer = arg;
+    struct cell*          c = writer->c;
+    m.thread = c->index;
+    m.mailbox = true;
+    CHECK(!cell_step(c));
+    CHECK(c->ring_tail == c->ring->head);
+    m.mailbox = false;
+    writer->result = c->ring->slots[writer->pos].result;
+    CHECK(c->state == CELL_RUNNABLE && c->stopping == 1);
+    CHECK(!cell_step(c));
+    CHECK(c->state == CELL_FREE);
+    m.thread = NO_THREAD;
+    return NULL;
+}
+
+/* Hold stdout in the production serializer while management stops take
+ * sv_lock. An unrelated cell's request must progress during backpressure,
+ * then both cells' own threads must finish them cleanly once output resumes. */
+static void stdout_backpressure_stop(void) {
+    struct cell* c = sv_cell(1);
+    struct cell* other = sv_cell(0);
+    uint8_t      output[SYS_WRITE_MAX];
+    memset(output, 'x', sizeof output);
+    output[sizeof output - 1] = '\n';
+    uint32_t pos = c->ring_tail;
+    c->ring->slots[pos] = (struct sys_slot){
+        .op = SYS_OP_WRITE, .a = put(c, output, sizeof output), .b = sizeof output
+    };
+    c->ring->head = (pos + 1) % SYS_RING_SLOT_COUNT;
+
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    stdout_case.block = true;
+    stdout_case.entered = false;
+    stdout_case.resume = false;
+    stdout_case.bytes = 0;
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+
+    struct stdout_writer writer = { c, pos, 0 };
+    pthread_t            thread;
+    CHECK(pthread_create(&thread, NULL, stdout_writer_run, &writer) == 0);
+
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    while (!stdout_case.entered)
+        CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
+    CHECK(stdout_case.bytes == SYS_WRITE_MAX && !sv_locked());
+    sv_lock();
+    CHECK(sv_cell_stop(other->index) == 0); /* unrelated management work progresses */
+    CHECK(sv_cell_stop(c->index) == 0);
+    CHECK(other->stopping == 1 && c->state == CELL_RUNNABLE && c->stopping == 1);
+    m.thread = other->index;
+    CHECK(!cell_step(other));
+    CHECK(other->state == CELL_FREE && other->exit_code == SYS_EXIT_STOPPED && !other->stopping);
+    m.thread = c->index;
+    sv_unlock();
+    stdout_case.resume = true;
+    CHECK(pthread_cond_broadcast(&stdout_case.changed) == 0);
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(sv_locked());
+    CHECK(writer.result == (int64_t)SYS_WRITE_MAX);
+    CHECK(c->state == CELL_FREE && c->exit_code == SYS_EXIT_STOPPED && !c->stopping);
+    CHECK(c->line_len == 0 && c->output_len == 0);
+    m.thread = NO_THREAD;
+    CHECK(other->state == CELL_FREE && other->exit_code == SYS_EXIT_STOPPED && !other->stopping);
+}
+#endif
+
 static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
+#ifndef RING_FUZZ
+    stdout_backpressure_stop();
+    world_end();
+    run_start(bytes, size, seed);
+#endif
     mailbox_trace();
     reply_after_completion();
     blob_table_bound();
     pull_if_sent();
     space_charge_follows();
-    /* A task can disappear between doorbells with an unterminated line. */
+    /* A raw cell is refused past the fixed WRITE budget. The largest legal
+     * request still completes through production write_stdout, whose seam
+     * above asserts it drains with the supervisor lock released. */
     struct cell* c = sv_cell(1);
+    uint8_t      output[SYS_WRITE_MAX + 1];
+    memset(output, 'x', sizeof output);
+    uint64_t out = put(c, output, sizeof output);
+    CHECK(
+        mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = out, .b = SYS_WRITE_MAX })
+        == (int64_t)SYS_WRITE_MAX);
+    uint64_t written = c->log_past;
+    CHECK(
+        mail_op(
+            1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = out, .b = SYS_WRITE_MAX + 1 })
+        == SYS_E_INVALID);
+    CHECK(c->line_len == 0 && c->output_len == 0 && c->log_past == written);
+    /* A task can disappear between doorbells with an unterminated line. */
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(c, "tail", 4), .b = 4 }) == 4);
     uint64_t past = c->log_past;
     vm_reap(&c->vm);
