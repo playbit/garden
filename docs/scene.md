@@ -157,13 +157,22 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Records, instances and pointer messages carry fractional scene units.
+Scene records and pointer messages carry fractional scene units.
 The tree and hit testing keep those coordinates. To draw a box the
 compositor rounds its four display edges independently to the nearest
 device pixel. It uses the display origin after adding all parent
 positions and scrolls. Two boxes that meet therefore share a pixel
-edge during motion, even under different parents. A tie rounds toward
+edge during motion, even under different parents. It carries the
+display origin and adds each box's extent in binary64 before rounding
+either edge. The painter keeps both endpoints through clipping and
+coverage, so a visible corner or border stays in place even when the
+other edge is millions of units offscreen. A tie rounds toward
 increasing display coordinates.
+
+Group, embedded-cell and canvas draw clips round their four edges by
+the same rule. Rounded clips use those edges with the original corner
+radii, limited to half the shorter snapped side. The inspector and
+pointer use the fractional clip and its original corners.
 
 A glyph run's `row_first` names a glyph run with the same parent in
 the same scene. That run's display position plus its first placement
@@ -172,7 +181,11 @@ a device pixel and shifts all the row's glyphs by the same amount,
 including glyphs in later packets. A missing id, another kind of node
 or another parent makes the run use its own first placement. Fixed-cell
 text also starts on a device pixel. A frame keeps its placement when a
-group moves again or its first glyph run changes.
+group moves again or its first glyph run changes. Packet origins, the
+row's shift and signed 26.6 glyph offsets are added in binary64 before
+conversion to the painter's binary32 coordinates. A far-off packet
+can therefore draw a glyph on screen at the same position as a packet
+that starts there.
 
 ```mermaid
 flowchart LR
