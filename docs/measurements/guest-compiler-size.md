@@ -47,7 +47,8 @@ Clang 23.1.5 on the [M5 Max host](README.md#the-usual-machine).
 Ninja timed the ThinLTO link at 52 seconds and the final full-LTO link at
 214 seconds (one observation each on a shared Mac). These are host build
 times. Programs built inside Garden still use the same pinned flags.
-Build with `gmake linux-worker` and `gmake _build/loader.cpio`.
+To measure a new worker, build and pin its local package as described in
+[the build guide](../running.md#build-dependencies), then run `gmake _build/loader.cpio`.
 Use `wc -c` on the stripped worker and loader, and `llvm-size -A` on
 the worker for section sizes. `gmake test-compiler-parity` compares the
 guest's output for Hello and Home with the pinned Mac reference.

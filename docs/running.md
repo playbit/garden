@@ -14,13 +14,13 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtsv/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's `build-target/aarch64-linux` directory, or supply an equivalent CMake toolchain with `TOOLCHAIN`. The first image build compiles the pinned LLVM sources. |
+| Native guest compiler | Image builds fetch the [pinned AArch64 Linux package](../deps/llvm/guest-package) with the static LLVM worker, compiler service and runtime notices. Building a new package requires CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
 On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
 Builds using that directory share the Linux, Dawn and release LLVM archives
-from `blob.playbit.app` across checkouts on the same machine. Each archive
+from `blob.playbit.app` and `blob.garden` across checkouts on the same machine. Each archive
 is locked and verified by SHA-256. On APFS, each workspace gets a
 copy-on-write clone. Set `GARDEN_BLOB_CACHE` to choose a directory on a
 runner or opt in locally. The normal host-test targets do not fetch these packages.
@@ -32,6 +32,16 @@ the builder’s reference tools, builtin headers, cell flags and licenses.
 Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
+
+To update the guest compiler or its service, run `gmake linux-worker-package`
+on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
+`build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
+The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
+Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
+`gmake test-compiler-parity` and `python3 tests/source-build.py`.
+Publish the archive on blob.garden under the Base58 spelling of its raw
+SHA-256 and commit the HTTPS pin. Normal image builds use the pinned
+executables, including after edits to the worker or service sources.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.

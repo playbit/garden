@@ -27,9 +27,9 @@ cp source "$2"
     curl.chmod(0o755)
     a, b = root / "a/blob", root / "b/blob"
     command = [sys.executable, helper, url, digest]
-    jobs = [subprocess.Popen([sys.executable, helper, url, pin, target], cwd=root, env=env,
+    jobs = [subprocess.Popen([sys.executable, helper, origin, pin, target], cwd=root, env=env,
                              stdout=subprocess.DEVNULL)
-            for pin, target in ((digest, a), (digest.upper(), b))]
+            for origin, pin, target in ((url, digest, a), ("https://blob.garden/example", digest.upper(), b))]
     for job in jobs:
         assert job.wait(timeout=15) == 0
     assert (root / "requests").read_text().splitlines() == ["fetch"]
