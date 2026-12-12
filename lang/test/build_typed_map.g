@@ -19,6 +19,12 @@ fn tile m cap Memory -> Tile = {
 fn put n ref u16 = { n = 17 }
 fn index ids slice int, p view Pixel -> u32 = p[ids[0]].len
 
+-- One element fills the native stack. Copy it directly to the data stack.
+fn firstbyte pixels view arr 1048576 byte -> byte = {
+  let b = copy pixels
+  b[0][0]
+}
+
 fn main = {
   let m = try memcreate 4096
   let ids = try map int m
@@ -95,5 +101,9 @@ fn main = {
   assert private[0] == 0 && (row held.data)[1] == 0
   if let _ = map arr 3 byte t.memory then panic "partial element"
   assert (map slice arr 3 byte c).len == 0
+  let big = try memcreate 1048576
+  let pixels = try map arr 1048576 byte big
+  pixels[0][0] = 17
+  assert firstbyte pixels == 17
   print "typed map ok\n"
 }

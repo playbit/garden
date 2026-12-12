@@ -387,6 +387,7 @@ void need_drop_protos(struct emitter* em);
 void xemit(struct emitter* em, uint32_t n, char* out);
 void xas(struct emitter* em, uint32_t n, uint32_t want, char* out);
 void mapped_read(struct emitter* em, uint32_t t, char* place);
+void read_into(struct emitter* em, uint32_t t, const char* dst, const char* place);
 /* Whether evaluating n, or any of the list n.., may run code that writes
  * what an operand evaluated before it names (lang.md 2, "The order of
  * evaluation"). */

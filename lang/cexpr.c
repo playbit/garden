@@ -1325,20 +1325,26 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
  * (the check and access of xs[indices[i]], for example). Volatile keeps
  * separate reads separate. Relaxed does not publish surrounding writes.
  * A composite is a private copy, with no promise of coherence. */
+void read_into(struct emitter* em, uint32_t t, const char* dst, const char* place) {
+    if (!tinfo_get(em->st, t, 0)->mapped)
+        eline(em, "%s = %s;", dst, place);
+    else if (type_is_numeric(t))
+        eline(
+            em,
+            "__atomic_load((volatile __typeof__(%s)*)&%s, &%s, __ATOMIC_RELAXED);",
+            dst,
+            place,
+            dst);
+    else
+        eline(em, "%s = *(volatile __typeof__(%s)*)&%s;", dst, dst, place);
+}
+
 void mapped_read(struct emitter* em, uint32_t t, char* place) {
     if (!tinfo_get(em->st, t, 0)->mapped)
         return;
     char tmp[CX_MAX];
     temp_new(em, t, tmp);
-    if (type_is_numeric(t))
-        eline(
-            em,
-            "__atomic_load((volatile __typeof__(%s)*)&%s, &%s, __ATOMIC_RELAXED);",
-            tmp,
-            place,
-            tmp);
-    else
-        eline(em, "%s = *(volatile __typeof__(%s)*)&%s;", tmp, tmp, place);
+    read_into(em, t, tmp, place);
     strcpy(place, tmp);
 }
 

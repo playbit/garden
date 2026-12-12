@@ -475,10 +475,14 @@ static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t 
     snprintf(name, sizeof name, "t%u", ++em->temps);
     for_head(em, name, "0", len, i);
     em->indent++;
-    char elem[CX_MAX];
+    /* The data-stack slot is the private copy. A whole row need not
+     * fit on the native stack as well. */
+    uint32_t t = ty(em, want)->a;
+    char     elem[CX_MAX * 2 + 4];
+    char     slot[CX_MAX * 3 + 24];
     snprintf(elem, sizeof elem, "%s[%s]", data, i);
-    mapped_read(em, ty(em, want)->a, elem);
-    eline(em, "((%s*)(%s + 1))[%s] = %s;", ctype(em, ty(em, want)->a, cb), dst, i, elem);
+    snprintf(slot, sizeof slot, "((%s*)(%s + 1))[%s]", ctype(em, t, cb), dst, i);
+    read_into(em, t, slot, elem);
     eclose(em);
 }
 
