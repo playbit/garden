@@ -114,11 +114,6 @@ fn listing state ref State, out ref Output, kind u32, which u64 = {
   done out kind total
 }
 
-fn blit dst view byte, src str = {
-  assert dst.len == src.len
-  for i in 0..src.len { dst[i] = src[i] }
-}
-
 -- Read the header before the nodes and verify both the trailer and the
 -- live frame after the copy. A zero frame while writing is retriable.
 fn snap tree str -> int = {

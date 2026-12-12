@@ -34,7 +34,15 @@ type Output = rec channel wchan arr byte, homeGeneration int
 
 fn min a int, b int -> int = if a < b then a else b
 
--- Port replies are a byte stream. Each mailbox write fits SYS_MSG_MAX.
+fn blit dst view byte, src str = {
+  assert dst.len == src.len
+  for i in 0..src.len { dst[i] = src[i] }
+}
+
+-- Port replies are a byte stream. Each write fits SYS_MSG_MAX and the
+-- device returns zero once its output ring has accepted the bytes.
+-- Equal-size writes preserve the port stream on a refusal. A full
+-- device ring has no room for any later full piece in this doorbell.
 fn emit out ref Output, kind u32, payload str = {
   if out.homeGeneration != 0 then {
     if out.homeGeneration == home.generation then home.put kind payload
@@ -44,12 +52,20 @@ fn emit out ref Output, kind u32, payload str = {
   store chunk 0 kind
   store chunk 4 (u32 payload.len)
   let n = min 3992 payload.len
-  for i in 0..n { chunk[8 + i] = payload[i] }
-  if !send out.channel (copy chunk[0..8 + n]) then panic "gateway: agent port refused a record"
+  blit chunk[8..8 + n] payload[0..n]
+  if std.mailbox.submit out.channel chunk[0..8 + n] != 0 then panic "gateway: agent port refused a record"
   var pos = n
+  var results = arr 16 int
+  while payload.len - pos >= 8000 {
+    let count = min 16 ((payload.len - pos) / 4000)
+    let end = pos + count * 4000
+    assert std.mailbox.submit_many out.channel payload[pos..end] 4000 results[0..count]
+    for i in 0..count { if results[i] != 0 then panic "gateway: agent port refused a record" }
+    pos = end
+  }
   while pos < payload.len {
     let end = min (pos + 4000) payload.len
-    if !send out.channel (copy payload[pos..end]) then panic "gateway: agent port refused a record"
+    if std.mailbox.submit out.channel payload[pos..end] != 0 then panic "gateway: agent port refused a record"
     pos = end
   }
 }
@@ -95,7 +111,7 @@ fn feed state ref State, tx ref Output, chunk str = {
     } else {
       let want = if have < 8 then 8 else 8 + int (load u32 packet 4)
       let n = min (want - have) (chunk.len - pos)
-      for i in 0..n { packet[have + i] = chunk[pos + i] }
+      blit packet[have..have + n] chunk[pos..pos + n]
       have = have + n
       pos = pos + n
       if have >= 8 then {
@@ -188,11 +204,16 @@ fn readhome rx rchan arr byte, tx wchan opt arr byte -> int = {
   0
 }
 
-fn run state ref State, port ref Output, input rchan arr byte = {
+-- Each port message holds at most 4,000 bytes. Earlier messages in
+-- this batch cannot finish the record, even if Home takes a turn.
+fn run state ref State, port ref Output, reader rchan arr byte = {
+  var input = reader
   let ack, written = channel Sent 1
   let _, quiet = channel opt arr byte
   let _, unused = channel std.mailbox.Packet
   loop {
+    let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
+    if left >= 8000 then { let _ = std.mailbox.prefetch input (min 16 (left / 4000)) }
     var next = clone quiet
     if let tx = state.homeTx then {
       var busy = false

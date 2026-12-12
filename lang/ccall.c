@@ -965,6 +965,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
             eline(em, "g_chan_at(%s.r0)->sv_w = %s;", out, values[0]);
             eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
+        } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
+            eline(em, "%s = g_sv_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
         } else if (strcmp(bi->name, "std.mailbox.submit") == 0) {
             eline(
                 em,
@@ -974,6 +976,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 values[0],
                 values[1],
                 values[1]);
+        } else if (strcmp(bi->name, "std.mailbox.submit_many") == 0) {
+            eline(
+                em,
+                "%s = g_mail_submit_many(g_chan_at(*%s), g_slice_data(&%s), g_slice_len(&%s), "
+                "%s, %s.data, %s.len);",
+                out,
+                values[0],
+                values[1],
+                values[1],
+                values[2],
+                values[3],
+                values[3]);
         } else if (strcmp(bi->name, "std.mailbox.padded") == 0) {
             uint32_t reader = type_through(em->ck, ntype(em, args));
             if (ty(em, ty(em, reader)->a)->kind == TY_REC) {

@@ -40,3 +40,11 @@ fn post output wchan T, message T -> bool
 -- Post bytes on a cross-cell writer. Returns the send sequence (0 if
 -- buffered or delivered) or the supervisor error.
 fn submit writer ref wchan arr byte, bytes str -> int
+
+-- Post 1–16 equal-size messages from consecutive bytes in one doorbell.
+-- Each result is the send sequence or error for its message.
+fn submit_many writer ref wchan arr byte, bytes str, width int, results view int -> bool
+
+-- Start a batch of up to 16 reads on a drained cross-cell byte channel.
+-- False if the receiver cannot reserve the batch; recv still works.
+fn prefetch input ref rchan arr byte, count int -> bool

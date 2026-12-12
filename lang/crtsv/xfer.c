@@ -82,6 +82,31 @@ G_COLD void g_sv_pull(struct g_chan* ch) {
     }
 }
 
+/* Request a batch from a counted byte channel. Start with a drained stash
+ * and enough space for every requested message, so even a caller that
+ * stops receiving cannot strand an unrelated event behind this batch. */
+G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
+    if (!ch->sv || !ch->sv_r || ch->events || g_recv_dead(ch) || count < 1
+        || count > SYS_CQ_ENTRIES)
+        return 0;
+    if (ch->settling || ch->credits || ch->count || ch->then_seq)
+        return 1;
+    uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
+    if (ch->room < room) {
+        uint32_t off = g_arena_find(room);
+        if (off == UINT32_MAX)
+            return 0;
+        ch->off = off;
+        ch->room = room;
+        ch->cap = SYS_CQ_ENTRIES;
+        ch->head = ch->tail = 0;
+    }
+    g_pull_push(ch->sv_r, (uint32_t)count);
+    ch->credits = (uint32_t)count;
+    ch->asked = g_rings;
+    return 1;
+}
+
 /* Room in the record's stash for a value of size bytes: where its bytes
  * go, or 0. The stash is SYS_CQ_ENTRIES values, what a queue could hold
  * unasked, in at most a page of bytes, which is one message of the largest

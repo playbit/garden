@@ -464,12 +464,53 @@ g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift, uint32
     int64_t result = SYS_E_BOUNDS;
     if (size >= 0 && size <= SYS_MSG_MAX) {
         struct sys_attachment mem = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
-        memcpy(g_bounce, bytes, (size_t)size);
-        result = cell_msg_send_attached(port, size ? g_bounce : NULL, size, &mem, gift != 0, flags);
+        /* As for typed sends, only cell RAM is directly readable by sv. */
+        uintptr_t a = (uintptr_t)bytes;
+        if (size && (a < SYS_CELL_RAM_IPA || a > SYS_BOOT_END - (uint64_t)size)) {
+            memcpy(g_bounce, bytes, (size_t)size);
+            bytes = g_bounce;
+        }
+        result = cell_msg_send_attached(port, size ? bytes : NULL, size, &mem, gift != 0, flags);
     }
     if (result < 0 && gift)
         g_sv_drop(gift);
     return result;
+}
+
+/* Submit one channel depth at most, and publish every result in order.
+ * sv can read a cell-RAM span directly. A slice in a Memory mapping or
+ * on a G data stack must stay in RAM until the last slot completes. */
+G_RT int g_mail_submit_many(
+    struct g_chan* ch,
+    const uint8_t* bytes,
+    int64_t        size,
+    int64_t        width,
+    int64_t*       results,
+    int64_t        count) {
+    if (!ch->sv_w || ch->closed_w || count < 1 || count > SYS_CHANNEL_DEPTH || width < 1
+        || width > SYS_MSG_MAX || size != count * width)
+        return 0;
+    uintptr_t a = (uintptr_t)bytes;
+    if (a < SYS_CELL_RAM_IPA || a > SYS_BOOT_END - (uint64_t)size) {
+        static uint8_t stage[SYS_CHANNEL_DEPTH * SYS_MSG_MAX];
+        memcpy(stage, bytes, (size_t)size);
+        bytes = stage;
+    }
+    _Static_assert(SYS_CHANNEL_DEPTH < SYS_RING_SLOT_COUNT, "a send batch fits an empty ring");
+    volatile struct sys_ring* ring = (volatile struct sys_ring*)SYS_RING_IPA;
+    hcall_flush();
+    uint32_t first = ring->head;
+    for (int64_t i = 0; i < count; i++) {
+        hcall_push(SYS_OP_MSG_SEND, ch->sv_w, (uintptr_t)(bytes + i * width), width, 0, 0, 0);
+    }
+    hcall_flush();
+    g_pulls = 0; /* any earlier MSG_RECVs were rung before this batch */
+    g_rings++;
+    for (int64_t i = 0; i < count; i++) {
+        results[i] = ring->slots[first].result;
+        first = first + 1 == SYS_RING_SLOT_COUNT ? 0 : first + 1;
+    }
+    return 1;
 }
 
 G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
