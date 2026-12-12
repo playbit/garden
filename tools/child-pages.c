@@ -10,6 +10,11 @@
 
 static int64_t console;
 
+struct print_line* sv_print_line(void) {
+    static struct print_line line;
+    return &line;
+}
+
 void sv_die(const char* why) {
     print_str(console, "child pages test failed: ");
     print_str(console, why);

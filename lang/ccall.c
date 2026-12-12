@@ -441,7 +441,11 @@ void push_emit(struct emitter* em, uint32_t n) {
     char        a[CX_MAX];
     char        b[CX_MAX];
     sys_slot_args(em, name, at(em, n)->b, a, b);
-    eline(em, "hcall_push(%s, %s, %s, 0, 0, 0, 0);", sys_op_name(name), a, b);
+    if (strcmp(sys_op_name(name), "SYS_OP_WRITE") == 0) {
+        eline(em, "g_write_push((const void*)(uintptr_t)(%s), (int64_t)(%s));", a, b);
+    } else {
+        eline(em, "hcall_push(%s, %s, %s, 0, 0, 0, 0);", sys_op_name(name), a, b);
+    }
     if (strcmp(name, "drop") == 0) {
         consume(em, at(em, n)->b); /* the binding is dead: its exit drops nothing */
     }

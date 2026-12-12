@@ -55,12 +55,18 @@ what they do.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 0 | `NOP` | — | nothing; the round-trip benchmark | |
-| 1 | `WRITE` | — | writes bytes to the cell's log, a line whole | |
+| 1 | `WRITE` | — | writes up to 4 KiB to the cell's log, a line whole | |
 | 2 | `EXIT` | — | ends the cell with a code | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 3 | `CLOCK` | — | the monotonic clock in ns | [The clock](time.md#1-the-clock) |
 | 4 | `PANIC` | — | hands `sv` a `sys_fault` record, ends the cell | |
 | 24 | `TIME` | — | the wall clock in ns, and the time zone if asked | [The clock](time.md#1-the-clock) |
 | 33 | `RANDOM` | — | up to 256 bytes of kernel entropy | [Boot and authority](quic.md#boot-and-authority) |
+
+The 4 KiB limit applies per submission-ring slot. The C and G runtimes split
+larger writes into consecutive chunks. A direct caller keeps each chunk's
+bytes valid until its slot completes. An oversized slot returns
+`SYS_E_INVALID` and writes no bytes. A caller that batches writes must
+inspect the slot result to detect that error.
 
 ### Memory and stacks
 

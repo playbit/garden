@@ -410,6 +410,53 @@ set -- lang/test/*.g
 say "$# programs, lang/test/*.g"
 spread program "$@"
 
+# Execute the emitted C for the WRITE batch marked in build_sys.g against
+# an in-memory ring. This observes slots and doorbells directly; the -- run:
+# lines document image output but cannot establish batching behavior.
+write_batch_ring() {
+  say "the generated WRITE batch at SYS_WRITE_MAX"
+  if [ -z "${HOST_CC:-}" ]; then
+    fail write-batch-ring "HOST_CC is required for the executable ring test"
+    return 0
+  fi
+  {
+    printf '%s\n' 'fn main = {'
+    sed -n '/write-batch-test-begin/,/write-batch-test-end/{
+      /write-batch-test-/d
+      p
+    }' lang/test/build_sys.g
+    printf '%s\n' '}'
+  } > "$OUT/write-batch-ring.g"
+  batch_status=0
+  "$lang" build "$OUT/write-batch-ring.g" > "$OUT/write-batch-ring.c" \
+    2> "$OUT/write-batch-ring.build" || batch_status=$?
+  if [ "$batch_status" != 0 ] || [ -s "$OUT/write-batch-ring.build" ]; then
+    cat "$OUT/write-batch-ring.build" >&2
+    fail write-batch-ring "its G fragment did not emit C"
+  # The emitted fault instruction is AArch64-specific; the batching path is
+  # host-independent, so normalize only that unreachable instruction here.
+  elif ! sed 's/__asm__ volatile("brk #0");/__builtin_trap();/g' \
+      "$OUT/write-batch-ring.c" > "$OUT/write-batch-ring.host.c"
+  then
+    fail write-batch-ring "its emitted C could not be prepared for the host"
+  # shellcheck disable=SC2086
+  elif ! $HOST_CC -std=c11 -O1 -g -Wall -Wextra -Werror -I. \
+      "$OUT/write-batch-ring.host.c" lang/test/write_batch_test.c \
+      -o "$OUT/write-batch-ring" 2> "$OUT/write-batch-ring.cc"
+  then
+    cat "$OUT/write-batch-ring.cc" >&2
+    fail write-batch-ring "its emitted C and ring model did not compile"
+  elif ! "$OUT/write-batch-ring" > "$OUT/write-batch-ring.out" \
+      2> "$OUT/write-batch-ring.err"
+  then
+    cat "$OUT/write-batch-ring.err" "$OUT/write-batch-ring.out" >&2
+    fail write-batch-ring "the emitted batch violated the ring assertions"
+  else
+    passed=$((passed + 1))
+  fi
+}
+write_batch_ring
+
 # Named layouts computed leaf first can be deeper than one recursive type walk.
 # Their cached ownership still distinguishes a move-only leaf from a scalar.
 awk 'BEGIN {

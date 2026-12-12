@@ -156,9 +156,7 @@ static void dump(uint32_t i, uint64_t n) {
     print_str(SV_STDERR, "x");
     print_u64(SV_STDERR, mode.h);
     print_str(SV_STDERR, " sha256 ");
-    if (write_all(SV_STDERR, hex, sizeof hex) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
-    }
+    print_bytes(SV_STDERR, hex, sizeof hex);
     print_str(SV_STDERR, "\n");
     char path[64];
     frame_path(n, path, sizeof path);

@@ -81,20 +81,22 @@ struct cell {
     uint32_t binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t binary_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping;   /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
-    uint32_t        client;     /* 1: started a client of the compositor (inspector) */
-    uint32_t        vm_made;    /* its sealed Linux task exists */
-    uint32_t        has_thread; /* 1: the slot's thread exists */
-    bool            ready;      /* it rang CELL_READY: its start is done (cell/sys.h) */
-    bool            unnamed;    /* its spawn gave it no name: its store is its      */
-                                /* binary's, and it names no child                  */
-                                /* (docs/mailbox.md 6)                              */
-    bool named;                 /* its spawn gave it a word: its store is its       */
-                                /* table, which no other live named cell holds      */
-    bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
-    bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
-                                /* start, its spawner's for a spawned cell: a spawn  */
-                                /* without a word gets the store READ alone          */
+    uint32_t        stopping;      /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
+    bool            receiver_full; /* terminal delivery diagnostic owed by this slot's thread */
+    const char*     fault_reason;  /* first protocol fault, a static string, until reported */
+    uint32_t        client;        /* 1: started a client of the compositor (inspector) */
+    uint32_t        vm_made;       /* its sealed Linux task exists */
+    uint32_t        has_thread;    /* 1: the slot's thread exists */
+    bool            ready;         /* it rang CELL_READY: its start is done (cell/sys.h) */
+    bool            unnamed;       /* its spawn gave it no name: its store is its      */
+                                   /* binary's, and it names no child                  */
+                                   /* (docs/mailbox.md 6)                              */
+    bool named;                    /* its spawn gave it a word: its store is its       */
+                                   /* table, which no other live named cell holds      */
+    bool discard;                  /* its start is a development start: SYS_CELL_DISCARD */
+    bool one_writer;               /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
+                                   /* start, its spawner's for a spawned cell: a spawn  */
+                                   /* without a word gets the store READ alone          */
     /* The cell is in a mapping call to the host that the thread serving the
      * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
      * no other thread changes its mappings, and a window of the cell's that
@@ -191,12 +193,17 @@ struct cell {
     uint32_t snapshot;     /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed; /* CELL_TX_* bits: its transactions without SYNC that no */
                            /* flush has ended for yet (sv/main.c, flush_ended) */
-    uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
-    volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable, */
-                                /* or is given a deadline its sleeping thread has not */
-                                /* read; its thread sleeps on it in WAIT (docs/m3.md 2) */
-    uint8_t  line[256];         /* its stdout up to the next newline: a line goes out whole */
+    uint64_t committed_pending;      /* the generation a COMMITTED event must carry; 0 for none */
+    volatile uint32_t wake;          /* bumped under the lock when the cell becomes runnable, */
+                                     /* or is given a deadline its sleeping thread has not */
+                                     /* read; its thread sleeps on it in WAIT (docs/m3.md 2) */
+    uint8_t  line[SYS_LOG_TEXT_MAX]; /* its stdout up to the next newline: a line goes out whole */
     uint32_t line_len;
+    /* Complete stdout chunks made by one bounded WRITE, copied while the
+     * lock is held and drained after it is released. The extra line is a
+     * partial line completed by this WRITE. */
+    uint8_t  output[SYS_WRITE_MAX + SYS_LOG_TEXT_MAX];
+    uint32_t output_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
     /* Chronological console chunks through log_past, retained until fresh_state. */
@@ -254,6 +261,12 @@ struct cell {
      * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
     struct cell* lent;
     struct cell* borrower;
+    /* An output-producing exit handed back to this cell's own thread.
+     * owner_slots counts unserved slots of an already authorized doorbell;
+     * owner_exit holds a fault or terminal exit already returned by vm_run. */
+    uint32_t       owner_slots;
+    bool           has_owner_exit;
+    struct vm_exit owner_exit;
     /* The queue of a delivery (sv/mailbox.c, mailbox_deliver), under the lock: whether
      * the cell is in it, and the cell asked for after it. Clear in every
      * cell whenever no delivery runs. */
@@ -293,7 +306,7 @@ struct cell {
  * at path, loaded by the caller, which read its blocks (cell_binary_blocks)
  * and asked the machine's memory for a cell of that size first (sv/main.c,
  * boot_memory). Terminates sv with a message when it cannot. */
-void cell_dead(struct cell* c, const char* why);
+void cell_dead(struct cell* c, const char* why); /* why lives through the stop */
 void cell_create(
     struct cell* c,
     uint32_t     index,
