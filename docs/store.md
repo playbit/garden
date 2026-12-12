@@ -2110,8 +2110,8 @@ Root 1, a plain map:
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
-| `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects and 4 MiB |
-| `r` and a 32-byte program root | on-demand run pin over either limit, version byte 2 |
+| `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
+| `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
 | `f` | the single pending inventory, version 1 or 2 below |
 

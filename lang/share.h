@@ -30,7 +30,7 @@ struct share_assets {
 struct share_inventory {
     struct share_assets assets;
     struct share_entry* entries;
-    uint32_t            count, bytes;
+    uint32_t            count, bytes, max_group;
 };
 
 /* Lookup and walk require the caller's graph readers. Lookup returns the

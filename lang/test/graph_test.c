@@ -2871,7 +2871,8 @@ static void recursive_source_case(void) {
     uint8_t root[32];
     source_hash("cycle", "main", root);
     need(
-        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.count == 6,
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.count == 6
+            && closure.max_group == 2,
         "main and text, P selector, group and two texts, including Q reached only by name");
     expect(graph_place(&ga, "cycle", "P", "Q"), 0, "reorder recursive types");
     for (uint32_t i = 0; i < 2; i++) {

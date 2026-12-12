@@ -108,6 +108,8 @@ static int group(
     if (!count || (root_group && index >= count)
         || !graph_group_read(b + 5, len - 5, count, w->members))
         return 0;
+    if (count > inv->max_group)
+        inv->max_group = count;
     if (root_group)
         strcpy(name, w->members[index].name);
     for (uint32_t j = 0; j < count; j++) {
@@ -142,7 +144,7 @@ static int read_closure(
     w->missing = 0;
     memset(w->slots, 0, sizeof w->slots);
     inv->entries = w->entries;
-    inv->count = inv->bytes = 0;
+    inv->count = inv->bytes = inv->max_group = 0;
     graph_model_clear(g->m);
     if (visit(g, inv, root) < 0)
         return 0;
@@ -476,7 +478,9 @@ static enum share_result pin(
     if (kv_begin_write(g->s, 1) < 0)
         return SHARE_ERROR;
     uint8_t flags = (uint8_t)((f | flag) & (SHARE_INSTALLED | SHARE_PUBLISHED));
-    int     large = inv->count > V1_OBJECTS || inv->bytes > V1_BYTES;
+    /* Group members can share text and need no internal selectors. Older
+     * walkers bounded members separately from distinct objects. */
+    int large = inv->count > V1_OBJECTS || inv->bytes > V1_BYTES || inv->max_group > V1_OBJECTS;
     if (flag == SHARE_ON_DEMAND && !(f & SHARE_INSTALLED)) {
         key[0] = large ? LARGE_RUN_PIN : RUN_PIN;
         flags = large ? 2 : 1; /* run pin format version */
