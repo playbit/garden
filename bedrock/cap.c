@@ -64,7 +64,7 @@ static uint32_t side_table_count;
 
 /* What the table grows by: 256 entries, 42 KiB, with their rows of the
  * tables other files keep by object index (objects_side_table), 110 KiB
- * in all, most of it the spaces' discards (bedrock/space.c). */
+ * in all, most of it the spaces' pending blocks (bedrock/space.c). */
 #define OBJECT_STEP 256
 _Static_assert(SYS_OBJECT_INDEX_LIMIT % OBJECT_STEP == 0, "the steps reach every index there is");
 _Static_assert(OBJECT_STEP % 64 == 0, "a step is whole words of the map of free entries");

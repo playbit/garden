@@ -42,7 +42,7 @@ int64_t store_space_lookup(const uint64_t id[2]);
 struct store_space_state {
     uint64_t incarnation;
     uint32_t units, dirty, discarded;
-    uint32_t object; /* discard bitmap row while discarded is nonzero */
+    uint32_t object; /* pending bitmap row while dirty or discarded is nonzero */
 };
 struct store_space_state* store_space_state(uint32_t space);
 uint64_t                  store_space_incarnation(uint32_t space);

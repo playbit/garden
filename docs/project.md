@@ -489,6 +489,7 @@ and global graph beyond today's linked instances.
     level-1 node per sparse unit, eviction order without access bits,
     and tracking only writable windows at commit. Persistent roots share the source namespace under the
     started label. [Persistent roots](lang.md#persistent-roots) ·
+    [Proposed working set and publication](persistent-memory.md) ·
     [Storage limits](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store) ·
     [On-disk contract](store.md)
 

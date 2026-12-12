@@ -86,6 +86,14 @@ delta extents are in this file's history.
   cost does not grow with the pool (bedrock/space.c). A free small unit holds
   no data. Bedrock punches holes in its backing after revocation. A huge
   unit keeps its pages for the next block.
+- **Pending blocks.** One 256-byte bitmap per Space object names both
+  dirty blocks and staged discards. A set bit with a dirty live unit
+  means data. Any other set bit means zeros, even if an old reader
+  still holds a frame. Overwriting a discard replaces it in place.
+  Unmap leaves the set intact. Commit visits the named Spaces once
+  each in handle order, enumerating blocks in increasing order within
+  each Space. Last live close uses the same set to abandon its work.
+  [Storage-bounded design](persistent-memory.md)
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before Bedrock opens the window it
   copies the block's unit to a free unit of its kind, the shadow: a huge
