@@ -414,7 +414,7 @@ fn refused = if data.refusal.len > 0 then {
 fn composer = {
   use std.ui
   if data.concluded current then {
-    if ui.focus != 0 && !sign_in.dialog && sharing.phase == sharing.Closed then ui.letgo ()
+    if ui.focus != 0 && !sign_in.dialog && sharing.phase == sharing.Closed && editor.phase == editor.Closed then ui.letgo ()
     ui.box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }

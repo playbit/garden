@@ -187,7 +187,10 @@ struct init_push {
 struct init_request {
     uint32_t kind;  /* INIT_* */
     uint32_t flags; /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD and/or init's service grants */
-    uint64_t cell;  /* STOP, PAUSE, RESUME: the cell's index */
+    /* STOP, PAUSE, RESUME and targeted START. A nonzero incarnation
+     * on START selects that live app's label, client flag and RAM share.
+     * The caller supplies only the target and new binary hash. */
+    uint64_t cell;
     uint64_t incarnation;            /* STOP, PAUSE, RESUME: the one the cell must be, as */
                                      /* the inspector said it, or 0 for any (cell/sys.h, */
                                      /* CELL_STOP) */

@@ -97,7 +97,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125 | MsgStarted#126
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -220,6 +220,25 @@ fn start g ref Gateway, hash arr 32 byte, label str, client bool -> bool = {
   send g.out (encode a)
 }
 
+-- Home's targeted START. Init supplies the original label and launch
+-- options only while this exact incarnation is still running.
+type AskRestart = rec
+  kind MessageKind,
+  size u32,
+  hash arr 32 byte,
+  cell u64,
+  incarnation u64,
+  link arr 1376 byte
+
+fn restart g ref Gateway, program str, where str, runtime str, cell u64, incarnation u64 -> bool = {
+  var a = AskSource { kind = MsgSource, op = SourceBuild, flags = SOURCE_LINK }
+  if !address (ref a) "" where program runtime then return false
+  let b = encode a
+  var q = AskRestart { kind = MsgStart, size = 48 + 1376, cell = cell, incarnation = incarnation }
+  for i in 0..1376 { q.link[i] = b[8 + i] }
+  send g.out (encode q)
+}
+
 -- struct source_request (cell/source.h), with its header and room for a
 -- text after it: what one message holds.
 type AskSource = rec
@@ -238,17 +257,24 @@ type AskSource = rec
 
 const TEXT_MAX int = 2616
 
--- A request's text at most in all: what fits its first message, TEXT_MAX,
--- and the messages after it, which the gateway assembles (src/sys/gateway/home.g,
--- LONG_MAX).
+-- Ordinary requests may continue after the first TEXT_MAX bytes
+-- in additional messages up to this total (src/sys/gateway/home.g).
 const LONG_TEXT_MAX int = 65536
+
+-- An edited namespace may fill the Source transfer (SOURCE_TEXT_MAX).
+const NAMESPACE_MAX int = 1047200
 
 -- The source graph's operations, a request's kind, and its flags
 -- (cell/source.h), which say which fields each uses.
-type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplaceAll#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29 | SourceOnDemand#33
+type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplaceAll#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29 | SourceBuild#30 | SourceOnDemand#33
 
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
+const SOURCE_NAMESPACE u32 = 128
+const SOURCE_RESUME u32 = 4096
+const SOURCE_IF_ROOT u32 = 16
+const SOURCE_RUNTIME u32 = 1024
+const SOURCE_LINK u32 = 2048
 const SOURCE_IF_SESSION u32 = 64
 const SOURCE_CHANGED int = 5
 
@@ -263,14 +289,19 @@ fn source g ref Gateway, kind SourceOp, flags u32, session str, where str, name 
 -- TEXT_MAX goes on in the messages after the first, 4000 bytes each.
 fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32 -> bool = sourceat g kind flags session where name other text columns (arr 32 byte)
 
--- With SOURCE_IF_SESSION, base is the draft digest from cell/source.h and where its ref.
-fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32, base arr 32 byte -> bool = {
-  var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
-  if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 || text.len > LONG_TEXT_MAX then return false
+fn address a ref AskSource, session str, where str, name str, other str -> bool = {
+  if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 then return false
   for i in 0..session.len { a.session[i] = session[i] }
   for i in 0..where.len { a.where[i] = where[i] }
   for i in 0..name.len { a.name[i] = name[i] }
   for i in 0..other.len { a.other[i] = other[i] }
+  true
+}
+
+-- With SOURCE_IF_SESSION, base is the draft digest from cell/source.h and where its ref.
+fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32, base arr 32 byte -> bool = {
+  var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
+  if text.len > (if kind == SourceReplaceAll then NAMESPACE_MAX else LONG_TEXT_MAX) || !address (ref a) session where name other then return false
   let first = if text.len < TEXT_MAX then text.len else TEXT_MAX
   for i in 0..first { a.bytes[i] = text[i] }
   a.size = u32 (1376 + text.len)
