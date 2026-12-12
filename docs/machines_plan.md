@@ -203,7 +203,8 @@ building and `tests/hello` running.
 2. **A link on one instance.** Built in [sys.link](../src/sys/link.g).
    [tests.link](../src/tests/link.g) runs two link cells, delays, drops,
    reorders and cuts frames and drives both clocks. The same seed replays
-   the same two-Channel trace. A short pause loses nothing. A lasting cut
+   the same two-Channel trace. A pause loses nothing if the next renewal
+   completes before the current term expires. A lasting cut
    in either or both directions closes the far end first. The 1,000
    round trips use the unchanged `tests.ping_pong.pong` loop. Both
    `tests.ping` and the C pair also share Memory with a live writer,
@@ -216,8 +217,9 @@ building and `tests/hello` running.
    one unacknowledged frame per direction. A last writer's close follows
    its data. A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
    tells the link when the last reader goes, even while idle. The test
-   uses a term of 24 ticks and a margin of four. Production times and how
-   to handle sleep remain open.
+   uses a term of 24 ticks and a margin of four. The term includes time
+   since the last answered ask was sent and time to renew after the path
+   returns. Production times and how to handle sleep remain open.
 3. **A link through the AP.** Two instances of one account relay a
    link's sealed frames over a topic. Acceptance: ping on one Mac and
    pong on another, with the round trip as a

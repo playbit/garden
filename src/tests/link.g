@@ -30,9 +30,14 @@ fn connect input rchan sys.link.Offer int -> Path, sys.link.Reader (sys.link.Del
 -- first. Drop the first copy of selected frames. A retry gets through.
 type Flight = rec due int, near bool, bytes buffer 64 byte
 
+-- The tests issue at most 15 offers (wire ids through 31). Keep a
+-- separate sequence for each destination, wire id and frame kind.
+-- One credit per direction means a later sequence supersedes an older one.
+type Loss = rec near arr 7 int, far arr 7 int
+
 type Network = rec
   flights arr 64 Flight,
-  lost arr 64 int,
+  lost arr 32 Loss,
   seed int,
   now int,
   drops int,
@@ -62,11 +67,14 @@ fn schedule near bool, bytes str = {
     net.trace = (net.trace * 257 + net.now) % 1000000007
     for b in bytes { net.trace = (net.trace * 257 + int b) % 1000000007 }
   }
-  let slot = (f.id * 7 + int (u32 f.kind)) % 64
-  if key % 5 == 0 && net.lost[slot] != key then {
-    net.lost[slot] = key
-    net.drops = net.drops + 1
-    return
+  if key % 5 == 0 then {
+    let kind = int (u32 f.kind)
+    let last = if near then net.lost[f.id].near[kind] else net.lost[f.id].far[kind]
+    if f.seq > last then {
+      if near then net.lost[f.id].near[kind] = f.seq else net.lost[f.id].far[kind] = f.seq
+      net.drops = net.drops + 1
+      return
+    }
   }
   for i in 0..64 {
     if net.flights[i].due == 0 then {
@@ -301,13 +309,15 @@ fn pause = {
 
 -- Exceed the number of slots, losing some Stop replies on the way.
 -- Keep each sender idle until the drop has crossed the link.
+-- On offer 14, seed 17 drops Data(28,1). A dropped Ask used to erase
+-- the record of that drop between every two attempts.
 -- Refusal of the whole offer releases both in-transit ends.
 fn reuse = {
   use sys.link
-  net = Network { seed = 31 }
+  net = Network { seed = 17 }
   let sendq, input = channel (link.Offer int) 1
   var path, inbox = connect input
-  for i in 0..12 {
+  for i in 0..13 {
     let tx, rx = channel int 1
     try send sendq link.Offer { value = i, rx = Some rx }
     for _ in 0..30 { advance path }
@@ -317,6 +327,30 @@ fn reuse = {
     for _ in 0..30 { advance path }
     assert !send tx 2
   }
+  let jobs, queries = channel int
+  let request, back = link.request 14 queries
+  try send sendq request
+  for _ in 0..30 { advance path }
+  var delivered = try recv inbox.data
+  let offered = delivered.tx
+  let reply = try offered
+  let before = net.data
+  try send reply 42
+  var received = false
+  for _ in 0..100 {
+    advance path
+    if select {
+      recv back.data v => v == 42
+      default => false
+    } then {
+      received = true
+      break
+    }
+  }
+  assert path.near.expired == 0 && path.far.expired == 0
+  assert received && net.data - before == 2
+  print "link: reply on direction 28 after " (net.data - before) " attempts\n"
+  drop jobs
   drop inbox
   let writer, work = channel int 1
   let grantmsg, reader = link.request 41 work
