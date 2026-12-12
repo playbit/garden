@@ -699,7 +699,7 @@ operand can retain a place that a later operand changes. These forms have specif
 | `xs[i]` | Evaluate `i`, then `xs`. Check against the length at access. |
 | `place = e` | For an ordinary fixed-size assignment, evaluate `e`, then locate, check and write `place`. Rules for in-place construction appear below. |
 | `push xs v` | Evaluate `v`, then locate the buffer, check room and take the slot. A pushed slice-holding element is built in its slot. |
-| `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. A view and `arr n T` have fixed lengths. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
+| `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. For a view or `arr n T`, keep the initial address and fixed length. Changing `i` during `for x in rows[i]` over a fixed row leaves the loop on the original row. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
 | `load T bytes off`, `store bytes off v`, the [atomics](#atomics) | Evaluate offset, then values if present, then bytes. Check bounds just before access. |
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 

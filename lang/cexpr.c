@@ -578,16 +578,15 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
     uint32_t           bt;
     uint32_t           decl;
     char               tmp[CX_MAX];
-    if (tok_is(em->ck, e->tok, "len")) {
+    if (tok_is(em->ck, e->tok, "len")
+        && type_is_sized(em->ck, type_through(em->ck, ntype(em, e->a))))
+    {
+        char data[CX_MAX];
+        char len[CX_MAX];
         through(em, e->a, out, &bt);
-        if (type_is_sized(em->ck, bt)) {
-            char data[CX_MAX];
-            char len[CX_MAX];
-            if (view_parts(em, out, bt, data, len)) {
-                strcpy(out, len);
-            }
-            return;
-        }
+        if (view_parts(em, out, bt, data, len))
+            strcpy(out, len);
+        return;
     }
     xplace(em, n, out, &decl);
     if (decl == TY_ERR) {
@@ -627,7 +626,10 @@ static uint32_t indirect(struct emitter* em, uint32_t n) {
         if (type_is_reference(em->ck, ntype(em, n)))
             return ntype(em, n);
     }
-    if (at(em, n)->kind == N_PREFIX && tok_kind(em, at(em, n)->tok) == T_COPY)
+    /* copy of a ref dereferences it. A copied slice or view already
+     * has its own array, independent of the original header. */
+    if (at(em, n)->kind == N_PREFIX && tok_kind(em, at(em, n)->tok) == T_COPY
+        && ty(em, ntype(em, at(em, n)->a))->kind == TY_REF)
         return ntype(em, at(em, n)->a);
     return 0;
 }
@@ -2140,6 +2142,17 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         through(em, e->a, a, &it);
         if (!view_parts(em, a, it, data, len)) {
             return;
+        }
+        /* Keep the data address with the fixed length, even if the body
+         * retargets a view or changes i in rows[i]. Read each element
+         * only when its turn comes. */
+        if (ty(em, it)->kind == TY_FIX || ty(em, it)->kind == TY_VIEW) {
+            char cb[CX_MAX];
+            char ptr[CX_MAX];
+            ctype(em, ty(em, it)->a, cb);
+            strcat(cb, "*");
+            temp_c(em, cb, data, ptr);
+            strcpy(data, ptr);
         }
         temp_init(em, TY_INT, len, b);
         snprintf(name, sizeof name, "t%u", ++em->temps);

@@ -50,7 +50,7 @@ or ref of a type reachable in a mapping in the program conservatively
 uses the shared rules. Only the direct array here is known private.
 
 In [the compiler fixture](../../lang/test/build_typed_map.g),
-`p[ids[0]].id` becomes one `ldr x9, [x9]` of the index, `tbnz` for
+`p[ids[0]].len` becomes one `ldr x9, [x9]` of the index, `tbnz` for
 the sign, `cmp` and `b.ge` for the upper bound, then address formation
 with that same x9 shifted left four bits. The second load reads the
 selected field at offset 12. No reload of the index follows the check.
