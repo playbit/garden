@@ -22,6 +22,7 @@
 bool     host_quiet;
 uint32_t host_refuse;
 void (*host_between)(void);
+void (*host_unlocked)(void);
 void (*host_failed)(void);
 void (*host_printed)(const char*);
 
@@ -153,6 +154,8 @@ void sv_lock(void) {
 void sv_unlock(void) {
     assert(locked);
     locked = 0;
+    if (host_unlocked)
+        host_unlocked();
 }
 
 int sv_locked(void) {

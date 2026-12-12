@@ -4,7 +4,6 @@
 #include "sv/boot.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
-#include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/room.h"
@@ -198,6 +197,23 @@ static uint8_t* unit_pages(uint32_t u) {
              : pool_huge + (uint64_t)u * SYS_BLOCK_SIZE;
 }
 
+#ifdef SV_RING_TEST
+const uint8_t* space_window_pages(const struct window* win) {
+    if (win->unit >= units_all)
+        return NULL;
+    const struct unit* u = &units[win->unit];
+    if (!u->maps || u->space != win->space || u->index != win->index)
+        return NULL;
+    if (win->flags & WINDOW_SNAPSHOT) {
+        if (!u->snaps || u->dirt || u->writers || u->shadow != NONE)
+            return NULL;
+    } else if (u->snapshot || u->shadow_of != NONE || ((win->flags & WINDOW_OPEN) && !u->dirt)) {
+        return NULL;
+    }
+    return unit_pages(win->unit);
+}
+#endif
+
 /* The units of a kind: the first, and one past the last. */
 static uint32_t kind_first(int small) {
     return small ? units_huge : 0;
@@ -228,14 +244,6 @@ static uint64_t align_up(uint64_t n, uint64_t to) {
     return (n + to - 1) & ~(to - 1);
 }
 
-/* A mapping of size bytes, whole host pages, of private memory that reads
- * as zero; NULL when the host refuses. */
-static uint8_t* map_zero(uint64_t size) {
-    int64_t p = linux_mmap(
-        size, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS, -1);
-    return p < 0 ? NULL : (uint8_t*)(uintptr_t)p;
-}
-
 /* The pool's tables mapped, for units_all units, every unit free and on
  * no list: the records, the table, the free map and the dirty units in one
  * mapping, promised whole (sv/room.h); the nodes in another, promised by
@@ -254,8 +262,8 @@ static void tables_init(void) {
     uint64_t at_dirty = align_up(at_free + (uint64_t)units_all / 64 * sizeof(uint64_t), 64);
     uint64_t size = align_up(at_dirty + (uint64_t)units_all * sizeof(uint32_t), room_page());
     uint64_t nodes_size = align_up((uint64_t)units_all * sizeof(struct ostore_block), room_page());
-    uint8_t* base = map_zero(size);
-    nodes = (struct ostore_block*)(void*)map_zero(nodes_size);
+    uint8_t* base = host_map_zero(size);
+    nodes = (struct ostore_block*)(void*)host_map_zero(nodes_size);
     if (base == NULL || nodes == NULL) {
         sv_die("cannot map the block pool's tables");
     }
@@ -1153,6 +1161,8 @@ static void window_update(struct cell* c, uint32_t w) {
     if (!c->vm_made) {
         sv_die("bug: a space window mapped in a cell whose VM has ended");
     }
+    /* linux/task-map.h, GARDEN_TASK_MAP: Linux UAPI asm-generic/mman-common.h,
+     * PROT_READ = 1, PROT_WRITE = 2. */
     int writable = (win->flags & WINDOW_OPEN) != 0;
     if (task_map(c->vm.pidfd, win->va, SYS_BLOCK_SIZE, unit_pages(win->unit), writable ? 3 : 1) < 0)
     {

@@ -182,6 +182,10 @@ void    sv_init_dead(void);
  * caller in the middle of something the others may not see. */
 uint64_t sv_flush(void);
 uint64_t sv_flush_wait(void);
+/* Request a flush under the lock and return the count of completed
+ * flushes. Outside the lock sleep only if that count has not changed. */
+uint32_t sv_flush_request(void);
+void     sv_flush_sleep(uint32_t seen);
 bool     sv_reclaim_batch(uint64_t* idle);
 void     sv_flush_later(struct cell* c);
 /* A record of the store changed outside a cell's transaction, by a step

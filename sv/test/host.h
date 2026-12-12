@@ -21,4 +21,7 @@ bool            host_refused(void);
  * tasks write the memory they share with sv. NULL for none. */
 extern void (*host_between)(void);
 
+/* A scheduling point after the core gives up the supervisor lock. */
+extern void (*host_unlocked)(void);
+
 #endif /* SV_TEST_HOST_H */

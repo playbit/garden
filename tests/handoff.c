@@ -28,10 +28,9 @@
  *   ./run.sh incognito=1 compositor=0 _build/tests/handoff.bin
  * As the Display's holder, whose thread is on SCHED_FIFO and is neither
  * lent nor lent to: 100 round trips with both in one doorbell a side, 200
- * hand-offs refused; then a lender and a borrowed cell that is given the
- * Display while it computes on the lender's thread, which ends the lend,
- * and gives it back. sv's line: 1 taken, 1 ended by the Display's holder,
- * 200 refused. */
+ * hand-offs refused. The holder cannot transfer init's loan to a cell
+ * running on a borrowed thread. The pair finishes on that thread.
+ * sv's line: 1 taken, 0 ended by the Display's holder, 200 refused. */
 #include "cell/cell.h"
 
 #define SAY(s)      cell_write(s, sizeof s - 1)
@@ -228,8 +227,7 @@ static void lender(const struct sys_boot_info* boot) {
  * on the lender's thread, says 'G' and does what its mode says: 's'
  * computes SPIN_MS between a slot's push and its doorbell, 'p' waits for the parent's 'a', in the
  * 'G''s doorbell, 'f' loads from address 0. Then the answer to the lender, and 'D' with whether the
- * Channel was closed. After that a 'd' with a capability sends the capability back as 'H', 'q' ends
- * it. */
+ * Channel was closed. Then the parent's 'q' ends it. */
 static void borrowed(void) {
     int64_t caps[3];
     char    mode = first_message(caps, 3);
@@ -288,25 +286,12 @@ static void borrowed(void) {
         fail("borrowed: the answer");
     }
     tell(out, 'D', r == SYS_E_CLOSED);
-    for (;;) { /* Bound: the parent's 'q' */
-        e = cell_event_wait();
-        if (e->kind != SYS_EVENT_MESSAGE || e->size == 0) {
-            fail("borrowed: an event it does not know");
-        }
-        uint8_t code = e->payload[0];
-        int64_t cap = e->ncaps == 1 ? (int64_t)e->caps[0] : 0;
-        cell_event_done();
-        if (code == 'q') {
-            cell_exit(0);
-        }
-        if (code != 'd' || cap == 0) {
-            fail("borrowed: a note it does not know");
-        }
-        struct note n = { .code = 'H', .value = 0 };
-        if (cell_msg_send(out, &n, sizeof n, &cap, 1, 0) < 0) {
-            fail("borrowed: giving the capability back");
-        }
+    e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->size == 0 || e->payload[0] != 'q') {
+        fail("borrowed: expected the parent's quit");
     }
+    cell_event_done();
+    cell_exit(0);
 }
 
 /* ---- Entry 0: the parent ----------------------------------------------- */
@@ -314,7 +299,6 @@ static void borrowed(void) {
 static int64_t  in;       /* where every spawned cell's notes arrive */
 static int64_t  out;      /* its SEND end, cloned for each */
 static uint64_t got[128]; /* the value of the last note of each letter */
-static int64_t  got_cap;  /* and the capability of the last note that had one */
 
 /* The next note on in: its letter. Waiting for it, or, polled, looking
  * until it is there: this cell stays runnable, so a cell that says its
@@ -334,9 +318,6 @@ static char next(int polled) {
             fail("a note's size");
         }
         memcpy(&n, e->payload, sizeof n);
-        if (e->ncaps == 1) {
-            got_cap = (int64_t)e->caps[0];
-        }
         cell_event_done();
         got[n.code & 127] = n.value;
         return (char)n.code;
@@ -689,17 +670,17 @@ static void as_holder(int64_t boot_ep) {
     SAY("handoff: 100 round trips, one doorbell a side, as the Display's holder\n");
     struct pair p = start('-', 's');
     struct note n = { .code = 'd', .value = 0 };
-    if (cell_msg_send(p.to_borrowed, &n, sizeof n, &display, 1, 0) < 0) {
-        fail("giving the Display to the borrowed cell");
+    if (cell_msg_send(p.to_borrowed, &n, sizeof n, &display, 1, 0) != SYS_E_RIGHTS) {
+        fail("expected refusal to transfer init's Display loan");
     }
-    expect("ADH");
+    expect("AD");
     struct sys_display_info info;
-    if (got_cap == 0 || cell_display_info(got_cap, &info) != 0) {
-        fail("the Display did not come back");
+    if (cell_display_info(display, &info) != 0) {
+        fail("lost the Display after the refused transfer");
     }
     quit(p.to_lender);
     quit(p.to_borrowed);
-    SAY("handoff: the borrowed cell held the Display for a while, and gave it back\n");
+    SAY("handoff: the holder kept the Display after the refused transfer\n");
 }
 
 static void parent(const struct sys_boot_info* boot) {
