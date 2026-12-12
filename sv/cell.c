@@ -197,9 +197,7 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
     uint32_t object = binary_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
-        binary_dead(
-            path,
-            "invalid binary size, ISA word, shared word or direct-start namespace requirements");
+        binary_dead(path, "invalid binary size, ISA, runtime digest, shared word or namespaces");
     return object;
 }
 
@@ -452,6 +450,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->stopping = 0;
     c->paused = false; /* the last cell's, ended paused */
     c->pending = 0;
+    c->needs_send_slot = false;
     c->pull_refused = 0;
     c->send_refused = 0;
     c->send_done = 0;
@@ -601,7 +600,9 @@ static uint32_t binary_blocks(
     {
         return 0;
     }
-    if (!binary_isa_fits(binary->host)) {
+    if (!binary_isa_fits(binary->host)
+        || memcmp(binary->host + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id))
+    {
         return 0;
     }
     /* Read the backing object's RAM word once to size the start. */
@@ -683,7 +684,9 @@ void cell_program_load(const char* path) {
  * as well as the selected row before the slot acquires any authority. */
 static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry entry) {
     struct sys_namespace_access main;
-    if (!cell_namespace_access(image, size, 0, &main, NULL)
+    if (size < SYS_BINARY_SHARED + sizeof(uint64_t)
+        || memcmp(image + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id)
+        || !cell_namespace_access(image, size, 0, &main, NULL)
         || (main.writes & 1u) != (uint32_t)entry.one_writer)
         return false;
     struct sys_namespace_access access = main;
@@ -1551,6 +1554,10 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
     if (s->b > (uint64_t)UINT32_MAX + 1 || (s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
+    /* A handle retired earlier in this doorbell can have freed a wait
+     * without a completion to trigger delivery (waiter_forget). */
+    if (c->needs_send_slot && c->pending < SYS_SENDS_PENDING_MAX)
+        mailbox_deliver(c);
     uint32_t tail = c->ring->cq_tail;
     uint32_t unread = c->cq_head - tail;
     uint32_t before = s->b ? (uint32_t)(s->b - 1) : tail;
@@ -2449,7 +2456,7 @@ static void mappings_ahead(struct cell* c, const struct sys_slot* s, struct ahea
             ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
             const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
             if (ep == NULL || (ep->rights & SYS_RIGHT_SEND) == 0 || s->f != 0
-                || (s->flags & ~flags) != 0 || s->flags == flags)
+                || (s->flags & ~flags) != 0)
             {
                 return;
             }

@@ -28,6 +28,10 @@ _start:
 #error "CELL_ISA: the AT_HWCAP bits of the target's -march (Makefile)"
 #endif
   .word CELL_ISA
+  .if (. - _start) != SYS_BINARY_RUNTIME
+  .error "binary runtime digest offset"
+  .endif
+#include "cell-runtime.h"
   .if (. - _start) != SYS_BINARY_SHARED
   .error "binary shared word offset"
   .endif

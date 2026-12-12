@@ -4,6 +4,8 @@
 #include "lang/graph_in.h"
 #include "lang/share.h"
 
+_Static_assert((SHARE_OBJECTS + 7) / 8 <= SHARE_FRAME - SHARE_HEADER, "one v2 WANT");
+
 static int send_frame(
     struct share_peer* p, enum share_type type, uint64_t id, const uint8_t* body, uint32_t len) {
     uint8_t frame[SHARE_FRAME] = { 2, (uint8_t)type };
@@ -35,6 +37,14 @@ static int offer(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
     int ok = graph_begin(g) && share_pinned(g, root, SHARE_PUBLISHED)
           && share_walk(g, root, &p->offer, name) == SHARE_OK;
     graph_end(g, 0);
+    if (ok) {
+        uint32_t            bytes = p->offer.count * sizeof(struct share_entry);
+        struct share_entry* entries = p->reserve(p->arg, SHARE_OUTGOING, bytes);
+        if (entries)
+            memcpy(entries, p->offer.entries, bytes);
+        p->offer.entries = entries;
+        ok = entries != NULL;
+    }
     if (!ok)
         return send_frame(p, SHARE_REFUSED, id, NULL, 0);
     p->offering = id;
@@ -68,19 +78,28 @@ static int offer(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
 static int selection(struct share_peer* p) {
     struct graph* g = p->g;
     int           ok = graph_begin(g);
-    memset(p->missing, 0, sizeof p->missing);
+    uint32_t      largest = 0;
+    memset(p->missing, 0, (p->total + 7) / 8);
     for (uint32_t i = 0; ok && i < p->total; i++) {
         const uint8_t*            bytes;
         const struct share_entry* e = &p->receive.entries[i];
         int                       n = share_lookup(g, e->hash, &bytes);
-        if (!n)
+        if (!n) {
             p->missing[i / 8] |= (uint8_t)(1u << (i % 8));
-        else
+            if (e->size > largest)
+                largest = e->size;
+        } else
             ok = n > 0 && (uint32_t)n == e->size;
     }
     graph_end(g, 0);
-    return ok && share_pending(g, &p->receive)
-        && send_frame(p, SHARE_WANT, p->fetching, p->missing, (p->total + 7) / 8);
+    if (!ok || !share_pending(g, &p->receive))
+        return 0;
+    if (largest) {
+        p->object = p->reserve(p->arg, SHARE_RECORD, 4 + largest);
+        if (!p->object)
+            return 0;
+    }
+    return send_frame(p, SHARE_WANT, p->fetching, p->missing, (p->total + 7) / 8);
 }
 
 static int assets(struct share_peer* p, const uint8_t* b, uint32_t len) {
@@ -101,20 +120,40 @@ static int inventory(struct share_peer* p, const uint8_t* b, uint32_t len) {
     uint32_t                total = get32(b), at = get32(b + 4);
     uint32_t                count = (len - 8) / 36;
     struct share_inventory* inv = &p->receive;
-    if (!total || total > SHARE_OBJECTS || at != inv->count || at >= total || count > total - at
+    if (total > SHARE_OBJECTS) {
+        out_printf(p->g->err, "source: peer offers %u objects, limit %u\n", total, SHARE_OBJECTS);
+        return 0;
+    }
+    if (!total || at != inv->count || at >= total || count > total - at
         || (at && total != p->total))
         return 0;
+    if (!at) {
+        inv->entries = p->reserve(p->arg, SHARE_INCOMING, total * sizeof(struct share_entry));
+        if (!inv->entries)
+            return 0;
+    }
     p->total = total;
     b += 8;
     for (uint32_t i = 0; i < count; i++, b += 36) {
         uint32_t size = get32(b + 32);
-        if (size < 2 || size > KVT_VALUE_MAX || size > SHARE_BYTES - inv->bytes)
+        if (size < 2 || size > KVT_VALUE_MAX) {
+            out_printf(
+                p->g->err,
+                "source: peer object size %u outside 2..%u bytes\n",
+                size,
+                KVT_VALUE_MAX);
             return 0;
+        }
+        if (size > SHARE_BYTES - inv->bytes) {
+            out_printf(
+                p->g->err,
+                "source: offer exceeds %u encoded bytes at object %u\n",
+                SHARE_BYTES,
+                inv->count + 1);
+            return 0;
+        }
         if (!inv->count && memcmp(p->root, b, 32))
             return 0;
-        for (uint32_t j = 0; j < inv->count; j++)
-            if (!memcmp(inv->entries[j].hash, b, 32))
-                return 0;
         struct share_entry* e = &inv->entries[inv->count++];
         memcpy(e->hash, b, 32);
         e->size = size;
@@ -160,11 +199,11 @@ static int pack(struct share_peer* p, const uint8_t* bits, uint32_t len) {
             memcpy(body + fill, src, n);
             off += n;
             fill += n;
-            /* Yield small packs too, so an interrupted fetch makes progress
-             * before the final frame even for a tiny program. */
+            /* A tiny program should make progress even before its final
+             * frame. Fill frames on larger transfers: each can cost a SYNC. */
             if (off == 4 + e->size)
                 records++;
-            if (fill == sizeof body || records == 4) {
+            if (fill == sizeof body || (count <= SHARE_BATCH && records == 4)) {
                 ok = send_frame(p, SHARE_PACK, p->offering, body, fill);
                 fill = records = 0;
             }
