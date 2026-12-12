@@ -1729,6 +1729,28 @@ static int64_t block_whole(
     return 0;
 }
 
+/* Verify a leaf from its pointer alone, including a whole extent's
+ * hash and the distinction between zero and missing content. */
+static int64_t leaf_read(
+    struct ostore* s, const struct ostore_ptr* x, uint8_t* dst, struct ostore_block* out) {
+    if (zero_at(s, x, 1)) {
+        memset(dst, 0, (uint64_t)BLOCK * PAGE);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            memcpy(out->hash[i], s->zero_hash[0], HASH);
+            out->place[i] = 0;
+        }
+        return 0;
+    }
+    if (x->place[0] == 0) {
+        report(s, OSTORE_R_NODE, 0, "a block known and not on this machine");
+        return OSTORE_E_IO;
+    }
+    if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
+        return block_whole(s, x, dst, out);
+    }
+    return block_nodes(s, x, dst, out);
+}
+
 int64_t ostore_block_read(
     struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* out) {
     const struct ostore_record* r = object_at(s, rec);
@@ -1740,22 +1762,7 @@ int64_t ostore_block_read(
     if (e < 0) {
         return e;
     }
-    if (zero_at(s, &x, 1)) {
-        memset(dst, 0, (uint64_t)BLOCK * PAGE);
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            memcpy(out->hash[i], s->zero_hash[0], HASH);
-            out->place[i] = 0;
-        }
-        return 0;
-    }
-    if (x.place[0] == 0) {
-        report(s, OSTORE_R_NODE, 0, "a block known and not on this machine");
-        return OSTORE_E_IO;
-    }
-    if (form_of(x.place[0]) == OSTORE_FORM_WHOLE) {
-        return block_whole(s, &x, dst, out);
-    }
-    return block_nodes(s, &x, dst, out);
+    return leaf_read(s, &x, dst, out);
 }
 
 int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
@@ -2365,15 +2372,21 @@ static int src_hash(
     return 1;
 }
 
-/* A changed block stored: nothing for a block of zeros, whole when more
- * than OSTORE_WHOLE_PAGES of its pages are its own and a wholly free
- * extent exists, else its own pages and a node. Its pointer into nw. */
-static void block_store(
+/* Build a replacement from the page hashes in s->page_hash. Leave
+ * the old node, its places and the transaction path alone. On success
+ * nw and s->page_new describe the new leaf. Return 0 for no change. */
+static int leaf_build(
     struct ostore*             s,
     const uint8_t*             src,
     const struct ostore_block* node,
-    uint32_t                   own,
+    const struct ostore_ptr*   old,
     struct ostore_ptr*         nw) {
+    uint8_t h[HASH];
+    sha256(node->hash, sizeof node->hash, h);
+    need(s, hash_eq(h, old->hash), "store: a block written against a node it does not have");
+    uint32_t own = 0;
+    if (classify(s, node, &own) == 0)
+        return 0;
     uint32_t zeros = 0;
     for (uint32_t i = 0; i < BLOCK; i++) {
         zeros += s->page_state[i] == PAGE_ZERO;
@@ -2381,7 +2394,7 @@ static void block_store(
     if (zeros == BLOCK) {
         memset(s->page_new, 0, sizeof s->page_new);
         set_zero(s, nw, 1);
-        return;
+        return 1;
     }
     need(s, s->tx_data_left > 0, "store: more nonzero block writes than the begin admitted");
     s->tx_data_left--;
@@ -2391,6 +2404,7 @@ static void block_store(
     } else {
         write_nodes(s, src, node, own, nw);
     }
+    return 1;
 }
 
 /* Block b of a tree being let go of, old[1] its pointer: its pages' places
@@ -2413,32 +2427,30 @@ static void release_leaf(struct ostore* s, uint64_t rec, uint64_t b, const struc
     release_block(s, rec, b, old);
 }
 
-/* Replace the leaf after path_move. An unchanged leaf keeps its ancestry. */
-static int tx_data(
-    struct ostore*           s,
-    uint64_t                 rec,
-    uint64_t                 block,
-    const uint8_t*           src,
-    struct ostore_block*     node,
-    const struct ostore_ptr* old) {
-    uint8_t h[HASH];
-    sha256(node->hash, sizeof node->hash, h);
-    need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
-    uint32_t own = 0;
-    if (classify(s, node, &own) == 0) {
-        return 0;
+/* Install tx_last on the current path. For data, consume leaf_build's
+ * scratch before the next write. A discard has no cached node and a
+ * hash-only leaf has no local places to release. */
+static void tx_install(struct ostore* s, const struct ostore_ptr* old, struct ostore_block* node) {
+    uint64_t rec = s->tx_rec;
+    uint64_t block = s->tx_block;
+    if (node) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            uint64_t was = node->place[i];
+            s->cand[i] = was != s->page_new[i] ? was : 0;
+            memcpy(node->hash[i], s->page_hash[i], HASH);
+            node->place[i] = s->page_new[i];
+        }
+        release_block(s, rec, block, old);
+    } else if (old[1].place[0]) {
+        release_leaf(s, rec, block, old);
     }
-    struct ostore_ptr nw;
-    block_store(s, src, node, own, &nw);
-    s->tx_last = nw;
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        uint64_t was = node->place[i];
-        s->cand[i] = was != 0 && was != s->page_new[i] ? was : 0;
-        memcpy(node->hash[i], s->page_hash[i], HASH);
-        node->place[i] = s->page_new[i];
+    if (s->table.rec[rec].height == 1) {
+        s->tx_top = s->tx_last;
+    } else {
+        s->path[2].node.child[block & (BLOCK - 1)] = s->tx_last;
+        s->path[2].dirty = 1;
     }
-    release_block(s, rec, block, old);
-    return 1;
+    s->tx_obj = 1;
 }
 
 int64_t ostore_tx_write(
@@ -2472,22 +2484,12 @@ int64_t ostore_tx_write(
     struct ostore_ptr old[OSTORE_LEVELS + 1];
     path_old(s, block, old);
     if (src) {
-        if (!tx_data(s, rec, block, src, node, old))
+        if (!leaf_build(s, src, node, &old[1], &s->tx_last))
             return 0;
-    } else {
-        if (zero_at(s, &old[1], 1))
-            return 0;
-        /* A nonresident leaf has a hash to replace and no local pages to release. */
-        if (old[1].place[0])
-            release_leaf(s, rec, block, old);
+    } else if (zero_at(s, &old[1], 1)) {
+        return 0;
     }
-    if (r->height == 1) {
-        s->tx_top = s->tx_last;
-    } else {
-        s->path[2].node.child[block & (BLOCK - 1)] = s->tx_last;
-        s->path[2].dirty = 1;
-    }
-    s->tx_obj = 1;
+    tx_install(s, old, src ? node : NULL);
     return 0;
 }
 

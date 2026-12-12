@@ -6,7 +6,7 @@ const PIECE int = 3992
 const OUT_SIZE int = 2097152
 
 -- Header plus source_request and the largest text Home sends.
-const LONG_MAX int = 8 + 1376 + std.gateway.LONG_TEXT_MAX
+const LONG_MAX int = 8 + 1376 + std.gateway.NAMESPACE_MAX
 
 const STASH int = 16
 const ANSWER_MAX u32 = 4096
@@ -23,10 +23,16 @@ global assembly arr LONG_MAX byte
 global want int
 global have int
 
--- Non-answer messages received while awaiting a thread answer.
-type Message = rec size int, bytes arr 4000 byte
+-- Count whole requests against the relay limit. Home sends one
+-- namespace at a time, in full messages up to the last. Bound the
+-- number of fragments too, even for an invalid stream of tiny pieces.
+const SLOTS int = STASH + LONG_MAX / 4000
 
-global saved arr STASH Message
+type Message = rec size int, last bool, bytes arr 4000 byte
+
+global saved arr SLOTS Message
+global requests int
+global remaining int
 global first int
 global count int
 global relaykind u32
@@ -140,6 +146,8 @@ fn close port ref Output = {
   want = 0
   first = 0
   count = 0
+  requests = 0
+  remaining = 0
   owed = 0
   changed = false
   shared = false
@@ -149,6 +157,7 @@ fn close port ref Output = {
 
 -- Source operations that transfer files, blobs, executable bytes or
 -- export a published closure belong to the operator port.
+-- Home may build a runtime by hash. Linking is part of a targeted START.
 fn allowed kind u32, p str -> bool = {
   use std.gateway
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
@@ -157,7 +166,8 @@ fn allowed kind u32, p str -> bool = {
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {
-        20 | 30 | 31 | 32 | 34 => false
+        20 | 31 | 32 | 34 => false
+        30 => p.len >= 8 && load u32 p 4 == gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT
         22 => p.len < 8 || load u32 p 4 & 0x100 == 0
         _ => true
       }
@@ -220,7 +230,7 @@ fn port out ref Output, kind u32, payload str -> bool = {
     25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
     _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
   }
-  if !valid then bad out kind n gateway.ErrorSize else if !active || count == STASH then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
+  if !valid then bad out kind n gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
     append kind payload
     relaykind = kind
     relaysize = n
@@ -272,7 +282,8 @@ fn answer out ref Output, msg str -> bool = {
 fn stashed -> opt arr byte = {
   if relaying () || count == 0 then return None
   let idx = first
-  first = (first + 1) % STASH
+  first = (first + 1) % SLOTS
+  if saved[idx].last then requests = requests - 1
   count = count - 1
   Some (copy saved[idx].bytes[0..saved[idx].size])
 }
@@ -293,36 +304,47 @@ fn record port ref Output, homeout ref Output, msg str -> opt arr byte = {
 }
 
 fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
+  use std.gateway
   assert msg.len <= 4000
-  if (want == 0 || relaying () || owed > 0) && answer port msg then return None
   if relaying () then {
-    let slot = (first + count) % STASH
+    if count == 0 then remaining = if want == 0 then 0 else want - have
+    if remaining == 0 then {
+      if answer port msg then return None
+      if msg.len >= 8 then remaining = 8 + int (load u32 msg 4)
+    }
+    remaining = if remaining > msg.len then remaining - msg.len else 0
+    let slot = (first + count) % SLOTS
+    saved[slot].last = remaining == 0
+    if remaining == 0 then requests = requests + 1
     for i in 0..msg.len { saved[slot].bytes[i] = msg[i] }
     saved[slot].size = msg.len
     count = count + 1
-    if count == STASH then {
-      bad port relaykind relaysize std.gateway.ErrorNoHome
+    if requests == STASH || count == SLOTS then {
+      bad port relaykind relaysize gateway.ErrorNoHome
       cancel ()
     }
     return None
   }
+  if want == 0 && answer port msg then return None
   overflow = false
   if want == 0 then {
     if msg.len < 8 then {
-      bad homeout 0 0 std.gateway.ErrorSize
+      bad homeout 0 0 gateway.ErrorSize
       return None
     }
     let n = int (load u32 msg 4) + 8
     if n == msg.len then return record port homeout msg
-    if n < msg.len || n > LONG_MAX then {
-      bad homeout (load u32 msg 0) (load u32 msg 4) std.gateway.ErrorSize
+    let namespace = msg.len >= 12 && load u32 msg 0 == u32 gateway.MsgSource && load u32 msg 8 == u32 gateway.SourceReplaceAll
+    let limit = if namespace then LONG_MAX else 8 + 1376 + gateway.LONG_TEXT_MAX
+    if n < msg.len || n > limit then {
+      bad homeout (load u32 msg 0) (load u32 msg 4) gateway.ErrorSize
       return None
     }
     want = n
     have = 0
   }
   if msg.len > want - have then {
-    bad homeout (load u32 assembly 0) (load u32 assembly 4) std.gateway.ErrorSize
+    bad homeout (load u32 assembly 0) (load u32 assembly 4) gateway.ErrorSize
     want = 0
     return None
   }

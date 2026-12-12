@@ -763,7 +763,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
  * at the slice's own address, aligned as a field of 8 bytes is; the type
  * may alias anything, since a short form's bytes are read as its
  * elements' type. g_slice_lend makes a borrow of n elements at p, and
- * g_slice_range the slice of elements lo to hi of s, each esize bytes: a
+ * g_slice_range a borrow of n elements inside s, each esize bytes: a
  * short one's are copied, so that a borrow never points into the 16
  * bytes of a local, which die with it.
  *
@@ -826,16 +826,15 @@ static void slice_decl(struct emitter* em) {
         "    return s;\n"
         "}\n"
         "static inline __attribute__((unused)) struct g_slice g_slice_range(\n"
-        "    const struct g_slice* s, int64_t lo, int64_t hi, int64_t esize) {\n"
-        "    const uint8_t* p = (const uint8_t*)g_slice_data(s) + lo * esize;\n"
+        "    const struct g_slice* s, const void* p, int64_t n, int64_t esize) {\n"
         "    if (g_slice_head(s) >= 16) {\n"
-        "        return g_slice_lend(p, hi - lo);\n"
+        "        return g_slice_lend(p, n);\n"
         "    }\n"
         "    struct g_slice r;\n"
         "    r.lo = 0;\n"
         "    r.hi = 0;\n"
-        "    memcpy(&r, p, (size_t)((hi - lo) * esize));\n"
-        "    r.hi |= (uint64_t)(hi - lo) << 56;\n"
+        "    memcpy(&r, p, (size_t)(n * esize));\n"
+        "    r.hi |= (uint64_t)n << 56;\n"
         "    return r;\n"
         "}\n"
         "#define G_HELD(k, header) ((void*)((uint8_t*)g_stack(k, header) + 8))\n"

@@ -3465,6 +3465,47 @@ static void m_write(uint32_t k, uint64_t block, uint32_t every) {
     check(stat_full == before, "a directed commit has room");
 }
 
+/* A one-page edit turns a whole extent into a dense leaf. The clone
+ * still owns the old page and shares every other page with the writer. */
+static void shared_whole(void) {
+    fresh(262);
+    phase = "replace a shared whole block";
+    check(m_create(BLOCK, 0) == 2, "a one-block object");
+    m_write(0, 0, 1);
+    struct ostore_ptr whole = st.table.rec[2].top;
+    check(forge_form(whole.place[0]) == OSTORE_FORM_WHOLE, "a whole extent");
+    check(m_clone(0) == 3, "clone the extent");
+    op_flush(0);
+
+    uint64_t free_before = st.free_pages;
+    m_write(0, 0, BLOCK);
+    struct ostore_ptr leaf;
+    ostore_tx_last(&st, &leaf);
+    check(forge_form(leaf.place[0]) == OSTORE_FORM_DENSE1, "a dense replacement");
+    check(!memcmp(&leaf, &st.table.rec[2].top, sizeof leaf), "the installed leaf");
+    check(free_before - st.free_pages == 11 && !st.next_pages, "one page and two five-page nodes");
+    uint64_t first = forge_pg(whole.place[0]);
+    for (uint32_t i = 0; i < BLOCK; i++)
+        check((nodes[0].place[i] == first + i) == (i != 0), "only page zero moved");
+
+    free_before = st.free_pages;
+    uint64_t generation = st.generation;
+    m_commit(1); /* the same bytes again */
+    struct ostore_ptr last;
+    ostore_tx_last(&st, &last);
+    check(!last.place[0] && st.generation == generation + 1, "unchanged write advances generation");
+    check(!memcmp(&leaf, &st.table.rec[2].top, sizeof leaf), "unchanged leaf kept");
+    check(st.free_pages == free_before && !st.next_pages, "no allocation or release");
+    op_flush(0);
+
+    picks[0].obj = 1;
+    memset(picks[0].seed, 0, sizeof picks[0].seed);
+    m_commit(1);
+    check(st.next_pages == 1, "clearing the clone releases only its page zero");
+    op_flush(0);
+    op_reopen();
+}
+
 /* The model's object k deleted, and let go of by whoever held it. */
 static void m_delete(uint32_t k) {
     check(ostore_delete(&st, live.o[k].rec) == 0, "a delete");
@@ -4405,6 +4446,7 @@ int main(int argc, char** argv) {
     reservation_test(1);
     reservation_test(0);
     discard_nonresident();
+    shared_whole();
     limits();
     deleting();
     for (uint32_t order = 0; order < 4; order++) {

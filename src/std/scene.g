@@ -500,10 +500,9 @@ type Resource = rec
 -- hash of the atlas is the name text nodes use.
 fn sendfont ch wchan Msg -> arr 32 byte = {
   let obj = try memcreate 49152
-  let px = try map obj
-  for i in 0..48640 { px[i] = 0 }
-  atlas px
-  let hash = sha256 px[0..48640]
+  atlas (try map u32 obj)
+  let bytes = try map obj
+  let hash = sha256 bytes[0..48640]
   let r = Resource { kind = FontResource, format = FORMAT_RGBA8, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
   try sendraw ch (encode Up { kind = MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
@@ -511,7 +510,7 @@ fn sendfont ch wchan Msg -> arr 32 byte = {
 
 -- The glyphs of cell/font.c, nine rows of five per code point from the
 -- space, "#" a pixel and "/" between rows.
-fn atlas px view byte = {
+fn atlas px view u32 = {
   glyph px 0 "...../...../...../...../...../...../...../...../....."
   glyph px 1 "..#../..#../..#../..#../..#../...../..#../...../....."
   glyph px 2 ".#.#./.#.#./.#.#./...../...../...../...../...../....."
@@ -609,17 +608,9 @@ fn atlas px view byte = {
   glyph px 94 "...../...../.#..#/#.#.#/#..#./...../...../...../....."
 }
 
-fn glyph px view byte, g int, s str = {
+fn glyph px view u32, g int, s str = {
   for r in 0..9 {
-    for c in 0..5 {
-      if s[r * 6 + c] == 35 then {
-        let o = ((3 + r) * 760 + g * 8 + 1 + c) * 4
-        px[o] = 255
-        px[o + 1] = 255
-        px[o + 2] = 255
-        px[o + 3] = 255
-      }
-    }
+    for c in 0..5 { if s[r * 6 + c] == 35 then { px[(3 + r) * 760 + g * 8 + 1 + c] = 0xFFFFFFFF } }
   }
 }
 

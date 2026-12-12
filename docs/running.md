@@ -155,6 +155,13 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ### Edit and build in Garden
 
+From [Home’s editor](home.md#editing-the-shared-runtime), select a
+running app, open **Edit runtime...**, edit the G source and press
+**Build runtime**. Confirm the target and press **Restart cell**.
+Run `python3 tests/home-editor.py` to check this path with the Mac
+agent service disabled, editing across pages, committing a namespace
+and refusing a stale edit.
+
 Use a running instance with Source, its trusted build port and the current
 `src` tree imported at `main`. The example edits just one definition in a
 draft. The original [three G functions](../src/sys/runtime.g) remain at
@@ -327,7 +334,8 @@ harness charges the person's account.
 
 To check Home’s Show Source action with an older source graph, run
 `./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
-cell list that arrives first, fragmented program names and an in-flight ref change.
+cell list that arrives first, fragmented program names, an in-flight ref change
+and a thread query during a 35-message namespace save.
 
 ## Source graph and boot roots
 
@@ -369,9 +377,13 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming `sys.home.main`, collects the binary cache, checks the surviving
-image over 1 MiB and boots again without the network or compiler.
-Only the test child starts. Home is in the catalog for the root to spawn.
+root naming Home and the GPU relay, collects the binary cache, checks
+the surviving Home image over 1 MiB and boots again without the network
+or compiler. In a copy of Home it changes a sidebar label and checks
+that a pointer click opens Source and typing reaches the composer. A
+relay fault before presentation and a root fault before readiness each
+test fallback to good. The test also halts the activated desktop from
+the CLI after the management gateway has exited.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
@@ -425,6 +437,45 @@ These console boots have no network device, compiler or gateway. Expect
 automated test also faults a candidate before readiness. An explicit
 `try` on a clone ends after that fault. Activating it on the original
 disk boots current twice, then boots good and prints the first edition.
+
+### Boot Home from a local G root
+
+After `gmake`, put the Bedrock digest and a root function beside a
+copy of the libraries. A management boot imports them. The hash names
+the whole desktop, including Home and the GPU relay.
+
+```sh
+name=g4-home-$(date +%s)
+export GARDEN_PROFILE=$(mktemp -d)
+tree=$(mktemp -d)
+cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
+bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
+printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
+cat > "$tree/system.g" <<'G'
+fn main = {
+  bedrock platform.BEDROCK
+  sys.desktop.root.run ()
+}
+G
+garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
+garden src import "$tree"
+desktop=$(garden src hash main system.main | cut -d' ' -f1)
+garden halt
+garden boot background=1 network=0 "$desktop"
+```
+
+The CLI stages a missing selection on this disk and streams the console
+until interrupted. Click the disclosure beside Source, click the
+composer at bottom right and type. Closing the window interrupts this
+gateway-free run like Ctrl-C. Home uses sample data without a
+gateway. Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
+to require the stored build. Use `display=1` to take focus or `offscreen=1`
+for a memory display. A bare hash runs headless.
+
+When `garden activate "$desktop"` restarts a managed instance into the
+desktop, use `garden halt` on that instance to stop it. The trusted
+bootstrap answers ping and halt even while the display sleeps.
 
 ### Boot a shared G system
 
@@ -825,6 +876,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.prog_reader.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| G typed Memory | Run `./run.sh incognito=1 _build/tests/typed_memory.g.bin` for a live read-only clone and publication between cells. Run `./run.sh incognito=1 _build/tests/map_tile.g.bin` for the [pixel loop comparison](measurements/typed-memory.md). |
 | G timings and UI | `map_bench`, `link_bench`, `slice_bench`, `spawn_bench`, `wgpu_bench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `ui_assets` or `ui_demo` as a compositor client. [Kit recipe and expected output](../src/tests/ui_demo.g) |
 | The UI library, drawn | `python3 tests/ui-gallery.py` boots `sys.ui_gallery` twice, opens its Motion page, moves it and moves it back, goes through the library's pages (sizes, a drawer that comes in and goes out, a chip that leaves, a list scrolled a hundred rows and back with its scrollbar shown, widened under the pointer and dragged, kept blocks, a button and a row hovered and pressed while the page's count of descriptions stands, a menu opened, ended with Escape, its row's menu opened beside it and a row of that chosen, a menu ended by another page's press, one at the window's edge kept on the display, the Scopes page with a card faded and shown again, its groups' opacities read from the tree, and the Fields page typed into, a line capitalized by its program, copied and pasted back, a secret that says nothing of itself, and a field given the keys and submitted, and the Canvas page, whose chart is one canvas in the tree that shows what its list draws, drawn again for new data and not when it moves, and the Effects page, whose shimmer has the display show a frame a tick, the 90 of a wavelength and no other, the same 90 in both boots, while the gallery's cell takes no turn, until a click ends it and the display rests, and the Images page, whose image the tree has as three boxes of an image and the display as its pixels, and the next image after a click, and the Backdrop page, whose eight boxes the tree has as boxes of a backdrop with their blurs, the pixels under each pane blurred by more nearer one colour and under the one blurred most a grey, its bar of glass faded and shown again, and the wheel turned over the list under the bar, which shows the row that came under it, and the Live page, whose canvas the tree has as one canvas and the display as the picture the gallery's own device drew on a texture the compositor shows, the next picture after a click, and after another the picture of a texture half the size over the same rectangle), steps the display's scale from a half to four, and compares each frame's hash between the boots; `--out DIR` keeps the frames. `./run.sh incognito=1 _build/tests/ui_library.g.bin` reads the kit's own records with no compositor: shares within a minimum and a maximum, the rows a list describes, how often a kept block is described, the puts of a box that comes in, moves and goes out, menus at the scene's four surfaces, and the groups of boxes that fade. `./run.sh incognito=1 _build/tests/ui_fields.g.bin` does the same for the kit's text fields, with keys and the pointer as the messages a compositor sends: which field has the keys, a submit for each Enter, what a program hears of the clipboard's chords, and the fewest puts a caret, a selection and a secret's dots take. `./run.sh incognito=1 _build/tests/ui_edit.g.bin` holds the editing itself with no description: each key of `std.ui.edit`'s table, graphemes and words, a text at its array's end, what a paste sheds, the rows of a field of many lines, and the steps that undo. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_scopes.g.bin` draws groups with an opacity and with rounded clips in its own cell and reads the pixels back: an image only where two draws overlap or a rounded clip is inside two others, what each of a frame's limits leaves, and that a tile's corners hold whatever a frame is short of. `python3 tests/ui-gallery.py --text-selection --out DIR` compares selection frames from two offscreen boots, reads the copied rows through a separate clipboard client, checks the gallery took no turn and types into the focused field to dismiss the highlight. `./run.sh incognito=1 _build/tests/ui_selection.g.bin` exercises exact packet source, long clusters, interactive ancestors and malformed offsets. `python3 tests/ui-gallery.py --text-pixels --out DIR` saves the Device pixels page at 1×, 1.5× and 2×, at rest and scrolled half a unit. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_pixels.g.bin` compares all pixels of a 60-glyph row in three retained packets and three canvas commands, painted by the compositor and in the program, with one draw at each scale, then checks missing row references and boxes that meet under moving groups. `tests/scene_pixels/precision.g.bin` in the same command checks both axes of a shared edge at a fractional scroll, distant packet origins cancelled by 26.6 placements, and zero-area shadows under an opacity. `tests/scene_pixels/edges.g.bin` checks a distant box edge against a nearby reference, including borders and rounded corners, and checks the shared edge of adjacent groups, embedded cells and canvases at 1.5× on both axes. `tests/scene_pixels/targets.g.bin` compares a 2× frame drawn on a 1× picture with its scene-unit reference, then checks the join of root tiles and local display-list clips on each axis. `tests/scene_pixels/visibility.g.bin` checks that a canvas or outline still paints a partly visible pixel on either axis when its fractional inspector rectangle is empty, including an outline in an opacity group. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_fx.g.bin` draws the effect paint's shimmer in its own cell and reads the pixels back: what is refused, a box and a run of glyphs as their colour's times the wave at four ticks, under an opacity, at two pixels a unit and between draws of the painter's own pipeline, and that a shimmer keeps a display ticking only while it shows and changes. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_backdrop.g.bin` draws boxes of the backdrop paint in its own cell and reads the pixels back: what is refused, an edge under glass against the Gaussian's integral at four blurs and at two pixels a unit, a tint, round corners and a border, a pane that reads another, a pane whose picture makes the painter's textures grow while the one before it waits to be drawn, a pane away from the target's corner against the integral each way, a group at an opacity that has no texture for the glass in it, the ninth pane of a frame, and that a frame with no glass keeps no texture for it. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_list.g.bin` gives canvases display lists in its own cell: what is refused, the room a scene's lists have, the pixels a list draws, the same as `std.paint` draws from it in the program, and a canvas under an opacity; `./run.sh incognito=1 _build/tests/ui_canvas.g.bin` holds the kit's canvas: one node and a list, a block run once a version and not when the canvas moves, and what a description has no room for; `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/list_record.g.bin _build/apps/gpu.g.bin` has a client write list records that are wrong, one of them in the ring's last bytes, and checks that the compositor refuses each and takes the whole ones around them. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_release.g.bin` lets images go in its own cell: one let go is no name for a record and stays for the box that shows it, its place goes to another once no node names it, 400 shown and let go in turn take two places, and one that two scenes sent is the other's when one lets it go. `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/image_churn.g.bin _build/apps/gpu.g.bin` has a client show 400 of the kit's images and let each go as the next is shown, none refused, and keep images until the compositor refuses one for no room: the same bytes sent again are the one held, one let go while a box shows it keeps its room until the box shows it no more, and each refusal is for the reason it should be. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/readback.g.bin` reads back a texture of a program's own GPU device as the bytes an image is sent with, a pattern in which no two rows are the same and then a color a render pass cleared it to, and prints what the read back and the hash cost at two sizes. `./run.sh incognito=1 _build/tests/scene_states.g.bin` puts a hovered and a pressed node through the scene's store: the look by the node's curve, pressed before hovered, a group's nodes together, what a tree's change does to them, and the records it refuses. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/quiet_pair.input _build/apps/compositor.g.bin _build/tests/quiet_pair.g.bin _build/apps/gpu.g.bin` has a box turn quiet and loud under a scripted pointer and checks that it hears the pointer go exactly when it heard it come. `./run.sh incognito=1 _build/tests/scene_surface.g.bin` puts surfaces through the scene's store and host: where a frame places one and what a pick and a wheel find there, which surfaces a new one ends, one put under an ended one, the fifth refused, an end kept until its program's queue takes it, and the keys that are the compositor's while one shows. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/surface_pointer.input _build/apps/compositor.g.bin _build/tests/surface_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer and keys around its surfaces: the wheel scrolling a surface's list over a deeper list of its tile, nothing beside the surface, a press there ending it with nothing of that button heard whatever is pressed next, a key held through a surface, and Escape. `./run.sh incognito=1 _build/tests/scene_bars.g.bin` holds a scroll group's bar: its rail and thumb by the group's sizes and scroll, its rows in a frame and what a pick finds on them, its going, and a frame of seven full scenes with eight groups' bars. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/bar_pointer.input _build/apps/compositor.g.bin _build/tests/bar_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer around its lists' bars: nothing on a bar, a scroll by a press beside the thumb and by its drag while the left button holds it, a bar pressed as it goes, and a list's bar that stays while the pointer is on a list inside it. `./run.sh incognito=1 _build/tests/scene_motion.g.bin` holds a spring and the cubic curves to their equations at every tick, with a retarget, a late frame, rest, an exit and a colour; `./run.sh incognito=1 _build/tests/math.g.bin` checks the functions under them. `python3 tests/scene-motion.py` checks that a motion costs its client no turn and that the Display rests when it does. `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin` checks a box's coverage against the pixel's area at each scale. `python3 tests/scene-modes.py`, after `tools/build-app.sh` of `tests.scene_modes.central.main`, `.worker.main` and `.in_program.main`, runs one scene through the compositor, a worker cell and the program's own cell and compares the frame's hash. [Gallery](../src/sys/ui_gallery.g) · [The kit's rules](../src/tests/ui_library.g) · [Fields](../src/tests/ui_fields.g) · [Editing](../src/tests/ui_edit.g) · [Scopes](../src/tests/scene_scopes.g) · [Display lists](../src/tests/scene_list.g) · [The kit's canvas](../src/tests/ui_canvas.g) · [List records](../src/tests/list_record.g) · [Painter checks](../src/tests/canvas.g) · [The scene three ways](../src/tests/scene_modes.g) |
 
@@ -1408,8 +1460,9 @@ The harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
-filesystem owner (`fs=0 /apps/fspeer.g.bin`) and the transport
-(`peer=1 /apps/fspeer.bin`). It connects their private Unix sockets and
+filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
+transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
+It connects their private Unix sockets and
 forwards bytes. Init supplies the local grant from
 `fspeer=send,scope,first-last,epoch` or `fspeer=pull,scope,first-last,epoch`.
 Here `scope` is the subtree File ID and `epoch` is the author's two

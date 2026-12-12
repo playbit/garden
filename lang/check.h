@@ -32,7 +32,7 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
-#define SYS_MAX        100u                  /* builtins, lang/sys.c */
+#define SYS_MAX        106u                  /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* How deep one instance of a generic type may make another as its fields
  * are typed, "type Grow T = rec next opt link Grow (Box T)": a type whose
@@ -460,7 +460,8 @@ struct place {
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
-uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
+uint32_t check_stmts(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* result);
 uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b);
 uint32_t read_type(struct checker* ck, uint32_t t);
 void     type_error(struct checker* ck, uint32_t expected, uint32_t got);

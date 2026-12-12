@@ -284,12 +284,12 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     {
         uint32_t pt = type_subst(ck, ty(em, l)->a, ck->gnodes[g].bindings);
         pts[k] = pt;
-        xemit(em, a, v);
         if (varsize(em, pt)) {
+            xemit(em, a, v);
             snprintf(vals[k], CX_MAX, "%s", v); /* the pointer to the caller's value */
             continue;
         }
-        coerce(em, v, ntype(em, a), pt, v);
+        xas(em, a, pt, v);
         temp_init(em, pt, v, vals[k]);
         if (tuple_arg_snapshot(em->st, pt, at(em, a)->next)) {
             local_tuple_parts(em, frame_top(em), a, 0, pt, vals[k]);

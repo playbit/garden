@@ -157,8 +157,9 @@ struct emitter {
     uint32_t        bind_count;
     struct eframe   frames[EFRAMES_MAX];
     uint32_t        frame_count;
-    uint32_t        frame_ids; /* the last frame id given */
-    uint32_t        temps;     /* per C function */
+    uint32_t        frame_ids;          /* the last frame id given */
+    char            slice_base[CX_MAX]; /* header of the last slice indexed, for a nested range */
+    uint32_t        temps;              /* per C function */
     uint32_t        labels;
     uint32_t        strings;
     uint32_t        loops;                /* loops open in the current C function */
@@ -334,7 +335,8 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
  * root whose stacks are its own (lang.md 3). 0 when there is none. */
 int  stack_expr(struct emitter* em, uint32_t node, char* out);
 void finish_tuple(struct emitter* em, uint32_t type, const char* value);
-void assign_value(struct emitter* em, uint32_t type, const char* dst, const char* src);
+void assign_value(
+    struct emitter* em, uint32_t type, const char* dst, const char* src, int indirect);
 void copy_tuple_parts(
     struct emitter* em,
     uint32_t        g,
@@ -385,6 +387,9 @@ void need_drop_protos(struct emitter* em);
  * value into out, which has no side effects and may be read more than
  * once; for a place it is the place. */
 void xemit(struct emitter* em, uint32_t n, char* out);
+void xas(struct emitter* em, uint32_t n, uint32_t want, char* out);
+void mapped_read(struct emitter* em, uint32_t t, char* place);
+void read_into(struct emitter* em, uint32_t t, const char* dst, const char* place);
 /* Whether evaluating n, or any of the list n.., may run code that writes
  * what an operand evaluated before it names (lang.md 2, "The order of
  * evaluation"). */

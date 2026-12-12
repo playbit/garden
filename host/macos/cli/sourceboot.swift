@@ -163,8 +163,8 @@ private func prepareSource(_ instance: Instance, _ hash: String, network: Bool) 
 }
 
 func bootSource(_ instance: Instance, _ hash: String, _ spec: BootSpec) throws {
-    guard spec.options.isEmpty, !spec.background, spec.size == nil else {
-        throw Failure("boot by source hash runs the selected G root on the console")
+    guard spec.options.isEmpty else {
+        throw Failure("boot by source hash takes no guest options")
     }
     var selected = spec
     selected.binaries = []
@@ -182,7 +182,7 @@ func bootSource(_ instance: Instance, _ hash: String, _ spec: BootSpec) throws {
         do { reservation = try reserveProfileBoot(home, .selection) }
         catch { throw Failure("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
         defer { close(reservation) }
-        try bootConsole(["--boot-source", hash], root: hash, binaries: false, buildPort: false, prepareMissing: prepare)
+        try bootConsole(["--boot-source", hash] + spec.graphics(), root: hash, binaries: false, buildPort: false, prepareMissing: prepare)
     } else {
         _ = try boot(instance, selected, prepareMissing: prepare)
     }

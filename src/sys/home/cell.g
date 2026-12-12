@@ -112,6 +112,10 @@ fn card c int = {
     look.kv "CID" (look.num "" cell.id) KEYW look.GREY
     look.kv "Source" cell.label KEYW look.GREY
     memory c
+    if editor.eligible c then {
+      ui.rect { h = 12 }
+      if look.button 753 "Edit runtime..." false then editor.open c "sys.runtime" data.MAIN
+    }
   }
   divider ()
   capabilities ()

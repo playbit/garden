@@ -95,7 +95,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 reverse = "send" if i else "pull"
                 pairing += f"+{reverse},{scope},{back[1]},{back[0]}"
             line = (f"console=hvc0 share=garden fs=0 peer=1 fspeer={pairing} {allocation} first=2 "
-                    f"-- {owner} /apps/fspeer.bin /apps/init.bin")
+                    f"-- {owner} /apps/fstransport.g.bin /apps/init.bin")
             return start_peer(stack, Path(sockets) / (f"reboot-{i}" if restarting else str(i)), disks[i], line)
 
         peers = [start(0), start(1)]
@@ -167,7 +167,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
                                   check=True).stdout
 
-    log = boot("peer=0 first=1", "/apps/fspeer.bin")
+    log = boot("peer=0 first=1", "/apps/fstransport.g.bin")
     assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
     assert "holds the peer Channel" not in log and "bedrock: cell 11: exit 1:" in log, log[-4000:]
     # The cross-mount fixture used request (17, 1) in both filesystems.
@@ -179,7 +179,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
         while offset >= 0:
             pages[offset] ^= 1
             offset = pages.find(record, offset + len(record))
-    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fspeer.bin /tests/fs_client.g.bin")
+    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fstransport.g.bin /tests/fs_client.g.bin")
     assert "fs: damaged archive refused admission" in log and "bedrock: cell 2: exit 0:" in log, log[-4000:]
     assert "fspeer: refused" in log and "bedrock: cell 1: exit 1:" in log, log[-4000:]
     assert not re.search(r"assert failed|bedrock: cell \d+: fault:|panic:", log), log[-4000:]

@@ -69,7 +69,7 @@ enum source_ap_op {
 #define SOURCE_CHECK       16 /* where */
 #define SOURCE_HASH        17 /* where; name, empty for the tree root */
 #define SOURCE_LOG         18 /* where */
-#define SOURCE_DIFF        19 /* where; other: the second where */
+#define SOURCE_DIFF        19 /* where; other: the second where; IF_SESSION: session vs its base */
 #define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
 #define SOURCE_APPS        21 /* where: the ref, whose head's app index is listed */
 #define SOURCE_PUBLISH     22 /* where: source hash, enable serving its verified closure */
@@ -107,9 +107,13 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
-/* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
- * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
- * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
+/* SHOW: return the namespace's own editable G text, including comments.
+ * Empty name selects the root. Child namespaces have their own text. */
+#define SOURCE_NAMESPACE 0x80
+#define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
+/* SHOW, LIST, PUT, REPLACE_ALL, CHECK, DIFF, COMMIT: session must still be an ordinary draft on ref
+ * where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an unborn base.
+ * Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
 /* PUBLISH: export reachable bytes to the public blob provider. */
 #define SOURCE_EXPORT_PUBLIC 0x100
