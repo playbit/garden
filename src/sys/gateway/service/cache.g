@@ -1,0 +1,150 @@
+-- Binary and boot-space operations on the agent port (cell/agent.h).
+const PUSH u32 = 10
+
+const PIN u32 = 12
+const UNPIN u32 = 13
+const COLLECT u32 = 15
+const STAGE u32 = 16
+const ACTIVATE u32 = 17
+const GOOD u32 = 18
+const ROOTS u32 = 19
+const RETIRE u32 = 32
+const STAGE_SOURCE u32 = 35
+const ROOT u32 = 112
+const STARTED u32 = 126
+
+-- Rows in init's shared listing. Binary and pin records use the same
+-- layout on both sides of the gateway.
+fn binaryRows b str, out ref Output, result int -> int = {
+  let count = int (load u32 b 0)
+  let pins = int (load u32 b 4)
+  let pinStart = 8 + 48 * count
+  if count != result || pinStart + 280 * pins > TRANSFER_SIZE then return INVALID
+  for i in 0..count {
+    let pos = 8 + i * 48
+    emit out (u32 std.gateway.MsgBinary) b[pos..pos + 48]
+  }
+  for i in 0..pins {
+    let pos = pinStart + i * 280
+    var pin = try decode std.gateway.Pin b[pos..pos + 280]
+    pin.name[247] = 0
+    emit out (u32 std.gateway.MsgPinned) (encode pin)
+  }
+  result
+}
+
+fn rootRows b str, out ref Output, result int, trial bool -> int = {
+  let booted = load u32 b 0
+  if booted > 3 || !trial && result != 3 then return INVALID
+  let first = if trial then 2 else 0
+  for i in first..3 {
+    var root = arr 1288 byte
+    store root 0 (u32 i)
+    store root 4 (if u32 i == booted then u32 1 else u32 0)
+    let start = 8 + i * 1280
+    for j in 0..1280 { root[8 + j] = b[start + j] }
+    emit out ROOT root
+  }
+  result
+}
+
+fn rows state ref State, out ref Output, kind u32, result int -> int = {
+  if result < 0 then return result
+  if let obj = takeReply (ref state.listing) then {
+    let answer = if kind == u32 std.gateway.MsgBinaries then binaryRows obj.bytes out result else rootRows obj.bytes out result (kind != ROOTS)
+    state.listing.ready = Some obj
+    return answer
+  }
+  INVALID
+}
+
+fn length b str -> int = {
+  for i in 0..b.len { if b[i] == 0 then return i }
+  b.len
+}
+
+fn request kind u32, b str -> Request = {
+  var q = Request { }
+  if kind == PUSH then {
+    q.kind = INIT_PUSH
+    q.size = u64 b.len
+  } else if kind == u32 std.gateway.MsgStart then {
+    q.kind = INIT_START
+    q.flags = load u32 b 32
+    q.size = u64 (load u32 b 36) << 20
+    for i in 0..32 { q.hash[i] = b[i] }
+    let n = length b[40..272]
+    if n < 232 then for i in 0..n { q.name[i] = b[40 + i] }
+  } else if kind == PIN then {
+    q.kind = INIT_PIN
+    for i in 0..32 { q.hash[i] = b[i] }
+    let n = length b[32..280]
+    if n <= 240 then for i in 0..n { q.name[i] = b[32 + i] }
+  } else if kind == UNPIN || kind == RETIRE then {
+    q.kind = if kind == UNPIN then INIT_UNPIN else INIT_RETIRE
+    if length b == b.len then for i in 0..b.len { q.name[i] = b[i] }
+  } else if kind == STAGE then {
+    q.kind = INIT_STAGE
+    for i in 0..32 { q.hash[i] = b[i] }
+    for i in 0..32 { q.initHash[i] = b[32 + i] }
+    let n = length b[64..1088]
+    if n == 1024 then return Request { }
+    for i in 0..n { q.name[i] = b[64 + i] }
+  } else if kind == ACTIVATE then {
+    if b.len == 0 then return Request { kind = INIT_HALT, flags = 1 }
+    q.kind = INIT_ACTIVATE
+    for i in 0..32 { q.hash[i] = b[i] }
+    if b.len == 36 then {
+      q.flags = load u32 b 32
+      if q.flags != 1 then return Request { }
+    }
+  } else if kind == STAGE_SOURCE then {
+    q.kind = INIT_STAGE_SOURCE
+    for i in 0..32 { q.hash[i] = b[i] }
+  } else {
+    q.kind = if kind == u32 std.gateway.MsgBinaries then INIT_BINARIES else match kind {
+      COLLECT => INIT_COLLECT
+      GOOD => INIT_GOOD
+      ROOTS => INIT_ROOTS
+      _ => 0
+    }
+  }
+  q
+}
+
+fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
+  use std.gateway
+  let size = b.len
+  let ok = if kind == u32 gateway.MsgStart then size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
+    PUSH => size > 16
+    PIN => size == 280
+    UNPIN => size > 0 && size <= 240
+    COLLECT => size == 0
+    STAGE => size == 1088
+    ACTIVATE => size == 0 || size == 32 || size == 36
+    GOOD => size == 0
+    ROOTS => size == 0
+    RETIRE => size > 0 && size < 232
+    STAGE_SOURCE => size == 32
+    _ => return false
+  }
+  if !ok then {
+    bad out kind (u32 size) gateway.ErrorSize
+    return true
+  }
+  let q = request kind b
+  if q.kind == 0 then {
+    done out kind INVALID
+    return true
+  }
+  let r = ask state out q (if kind == PUSH then b else "")
+  var result = r.result
+  if kind == PUSH && (result == 0 || result == 1) then {
+    emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
+  } else if kind == u32 gateway.MsgStart && result >= 0 then {
+    emit out STARTED (encode Target { cell = u32 result, incarnation = r.incarnation })
+    home.cells ()
+  } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
+  done out kind result
+  true
+}

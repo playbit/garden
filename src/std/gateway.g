@@ -239,8 +239,8 @@ type AskSource = rec
 const TEXT_MAX int = 2616
 
 -- A request's text at most in all: what fits its first message, TEXT_MAX,
--- and the messages after it, which the gateway assembles (apps/gateway.c,
--- HOME_TEXT_MAX).
+-- and the messages after it, which the gateway assembles (src/sys/gateway/home.g,
+-- LONG_MAX).
 const LONG_TEXT_MAX int = 65536
 
 -- The source graph's operations, a request's kind, and its flags

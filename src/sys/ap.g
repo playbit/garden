@@ -74,55 +74,70 @@ fn publicprofile -> Profile = {
 -- under, the account it expects and the sign-in email.
 type Enrollment = rec slot byte, account arr 16 byte, email buffer 254 byte
 
--- The AP endpoint and anonymous read origin come from the same boot profile.
-fn profile record str, enrolling ref Enrollment -> opt Profile = {
+-- Byte offsets in a provision record. The optional enrollment lies between
+-- prefix and suffix. The gateway pins the bytes on either side, including
+-- both trust roots, without needing the AP client's built-in public CA.
+type ProfileParts = rec
+  prefix int,
+  suffix int,
+  readcaend int,
+  baseend int
+
+fn wireport record str, offset int -> u16 = u16 record[offset] << 8 | u16 record[offset + 1]
+
+fn profileparts record str -> opt ProfileParts = {
   if record.len == 0 then return None
-  var p = Profile { }
-  var end = 1
-  var tail = record.len - 1
-  if record[0] == 0 then p = publicprofile () else {
-    if record.len < 10 || record.len > 3978 || record[0] != 6 then return None
-    for i in 0..4 { p.ip[i] = record[1 + i] }
-    p.port = u16 record[5] << 8 | u16 record[6]
+  var parts = ProfileParts { prefix = 1, suffix = record.len }
+  if record[0] != 0 then {
+    if record[0] != 6 || record.len < 16 || record.len > 3978 then return None
     let n = int record[7]
-    end = 10 + n + int record[8] * 256 + int record[9]
-    if end <= 10 + n || end > record.len || p.port == 0 || !std.quic.x509.dnsname record[10..10 + n] then return None
-    p.namesize = n
-    p.casize = end - 10 - n
-    for i in 0..n { p.name[i] = record[10 + i] }
-    for i in 0..p.casize { p.ca[i] = record[10 + n + i] }
-    if record.len - end < 6 then return None
-    p.uploadidport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
-    if p.uploadidport == 0 then return None
+    let ca = int (wireport record 8)
+    let end = 10 + n + ca
+    if ca == 0 || end > record.len - 6 || wireport record 5 == 0 || wireport record (record.len - 2) == 0 then return None
+    if !std.quic.x509.dnsname record[10..10 + n] then return None
     let baseend = record.len - 4
-    let baselen = int record[baseend] * 256 + int record[baseend + 1]
+    let baselen = int (wireport record baseend)
     if baselen > 1024 || baselen > baseend - end - 2 then return None
     let basepos = baseend - baselen
-    if baselen != 0 then {
-      if let _ = std.http3.base record[basepos..baseend] then {
-        for b in record[basepos..baseend] { push p.readbase b }
-      } else return None
+    if baselen > 0 then {
+      if let _ = std.http3.base record[basepos..baseend] then { } else return None
     }
-    let caend = basepos - 2
-    let calen = int record[caend] * 256 + int record[caend + 1]
-    if calen > caend - end || calen > p.ca.len - p.casize || calen > 0 && baselen == 0 then return None
-    p.readcasize = calen
-    let capos = caend - calen
-    for i in 0..calen { p.ca[p.casize + i] = record[capos + i] }
-    tail = capos - end
+    let readcaend = basepos - 2
+    let readca = int (wireport record readcaend)
+    if readca > readcaend - end || readca != 0 && baselen == 0 then return None
+    parts = ProfileParts { prefix = end, suffix = readcaend - readca, readcaend = readcaend, baseend = baseend }
   }
-  enrolling = Enrollment { }
-  if tail == 0 then return Some p
-  if tail < 18 || tail > 271 || record[end] != 1 && record[end] != 2 then return None
-  enrolling.slot = record[end]
-  for i in 0..16 { enrolling.account[i] = record[end + 1 + i] }
+  let tail = parts.suffix - parts.prefix
+  if tail == 0 then return Some parts
+  if tail < 18 || tail > 271 || record[parts.prefix] != 1 && record[parts.prefix] != 2 then return None
   var addressed = false
-  for b in record[end + 17..end + tail] {
+  for b in record[parts.prefix + 17..parts.suffix] {
     if b <= 32 || b == 127 then return None
     if b == 64 then addressed = true
-    push enrolling.email b
   }
-  if !addressed then return None
+  if addressed then Some parts else None
+}
+
+-- Resolve the verified wire profile into the AP endpoint and the optional
+-- account enrollment. Only this client resolves the built-in public CA.
+fn profile record str, enrolling ref Enrollment -> opt Profile = {
+  var parts = ProfileParts { }
+  if let parsed = profileparts record then parts = parsed else return None
+  enrolling = Enrollment { }
+  if parts.prefix != parts.suffix then {
+    enrolling.slot = record[parts.prefix]
+    for i in 0..16 { enrolling.account[i] = record[parts.prefix + 1 + i] }
+    for b in record[parts.prefix + 17..parts.suffix] { push enrolling.email b }
+  }
+  if record[0] == 0 then return Some (publicprofile ())
+  var p = Profile { port = wireport record 5, uploadidport = wireport record (record.len - 2), namesize = int record[7] }
+  for i in 0..4 { p.ip[i] = record[1 + i] }
+  for i in 0..p.namesize { p.name[i] = record[10 + i] }
+  p.casize = parts.prefix - 10 - p.namesize
+  for i in 0..p.casize { p.ca[i] = record[10 + p.namesize + i] }
+  p.readcasize = parts.readcaend - parts.suffix
+  for i in 0..p.readcasize { p.ca[p.casize + i] = record[parts.suffix + i] }
+  for b in record[parts.readcaend + 2..parts.baseend] { push p.readbase b }
   Some p
 }
 

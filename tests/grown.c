@@ -16,7 +16,7 @@
  *
  * Give the cell a share that holds 5 GiB of backing, its directories and
  * 20 GiB of stack alias charges. In separate terminals, run:
- *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.bin
+ *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.g.bin
  *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
  * sv's last lines then say how far a cell's RAM went: 1,664 units at
  * first touches, where blocks of 2 MiB would be 2,566, in 3 extents. On

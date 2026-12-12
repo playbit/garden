@@ -176,8 +176,8 @@ static int standalone_entry(const char* sub, const char* entry) {
         return strcmp(entry, "prelude.g") == 0 || strcmp(entry, "std") == 0;
     if (strcmp(sub, "std") == 0)
         return strcmp(entry, "atomic.g") == 0 || strcmp(entry, "display.g") == 0
-            || strcmp(entry, "input.g") == 0 || strcmp(entry, "clipboard") == 0
-            || strcmp(entry, "mailbox.g") == 0;
+            || strcmp(entry, "input.g") == 0 || strcmp(entry, "instance.g") == 0
+            || strcmp(entry, "clipboard") == 0 || strcmp(entry, "mailbox.g") == 0;
     return strcmp(sub, "std/clipboard") == 0 && strcmp(entry, "device.g") == 0;
 }
 

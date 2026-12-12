@@ -84,7 +84,7 @@ inspect the slot result to detect that error.
 |---|---|---|---|---|
 | 7 | `CHANNEL_CREATE` | — | two endpoints, a depth and each one's rights | [The ABI](mailbox.md#7-the-abi) |
 | 8 | `MSG_SEND` | Channel, SEND | up to 4,000 bytes and 8 attachments | [Sending](mailbox.md#3-sending-depth-pending-sends-taken) |
-| 25 | `MSG_RECV` | Channel, RECV | adds or cancels pull credits | [Receiving](mailbox.md#4-receiving-standing-by-default-a-pull-by-opt-in) |
+| 25 | `MSG_RECV` | Channel, RECV | starts counted delivery, adds or cancels credits, or polls for queued messages | [Receiving](mailbox.md#4-receiving-standing-by-default-a-pull-by-opt-in) |
 | 9 | `WAIT` | — | blocks for an unread event or a change to an observed CQ head, with an optional deadline | [Waiting and waking](m3.md#2-waiting-and-waking) |
 | 26 | `CAP_CLONE` | DUPLICATE | a second handle with a subset of the rights | [Rights, moves and loans](mailbox.md#5-handle-rights-moves-and-loans) |
 | 10 | `CAP_DROP` | any handle | releases it and removes its mappings | [Holders and the close rule](mailbox.md#2-holders-and-the-close-rule) |

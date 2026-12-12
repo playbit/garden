@@ -90,7 +90,7 @@ def run(host):
         nonlocal live
         # fs= with Home and the AP client: the line whose grants to the AP client take two messages.
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3", "quic=4",
-            "gardenap=5", "apsetup=1", "vault=6", "fs=7", home, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "gardenap=5", "apsetup=1", "vault=6", "fs=7", home, "_build/apps/gateway.g.bin", "_build/apps/source.bin",
             "_build/apps/gpu.g.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
             "_build/apps/vault.g.bin", "_build/apps/fs.g.bin")
         live = True

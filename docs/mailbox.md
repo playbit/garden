@@ -332,8 +332,25 @@ sequenceDiagram
   program must not rely on: two Channels may take two paths.
   [Channels between machines](concurrency.md#61-channels-between-machines)
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
-  to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
+  to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the flags are mutually exclusive.
+  `SYS_RECV_COUNTED` with b = 0 makes the cell counted. It preserves
+  outstanding credits and the handle their events name. The result shifted
+  right one bit identifies the cell's receiver for as long as it holds a
+  RECV slot for that endpoint. The number can be reused after the last
+  slot leaves. Bit zero certifies the sole, nondelegable reader of a bound
+  device port and no credit exists. The receive count includes grants in
+  transit and dormant lenders. The supervisor creates the port’s cell-side
+  grant once, and this handle cannot be cloned or passed on, so its holder
+  can reserve future arrivals on the port. When a handle that issued
+  `SYS_RECV_COUNTED` leaves the table, unused credits naming that handle
+  expire. Another slot can then read the next message at its own pace.
+  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
+  `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
+  Outstanding credits receive first on their existing handle. The result
+  counts the further MESSAGE events delivered on the polling handle. With
+  none, it returns `SYS_E_CLOSED` if drained and closed, `SYS_E_BUSY`
+  if another handle still owns credit, and 0 otherwise. CQ space bounds
+  each poll. It leaves no credit and posts no CLOSED of its own.
   `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
   before it in the same doorbell that no such `MSG_RECV` followed yet:
   the pull is made now when that send completed at once (or has
@@ -353,18 +370,18 @@ sequenceDiagram
   whose result is 0, and by the time a pending send's TAKEN or CLOSED
   is on the CQ), and
   standing or counted the cell stays as it was until the pull is made
-  (the two flags together are `SYS_E_INVALID`).
+  (combining flags is `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
-  again. A counted cell takes a message only while it has a credit, and
-  each message delivered to it consumes one. The result is the credits
+  again. Each ordinary counted delivery consumes one credit. A pull that
+  adds credits returns the credits
   outstanding once the op has delivered what they let in, or `SYS_E_CLOSED` when the direction is
   closed for receivers and the queue is empty (the credits asked for
   become one CLOSED event instead, section 2), or
   `SYS_E_INVALID` when the outstanding credits would exceed
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
-  credit is a byte and the bound is the CQ's. CANCEL's result is 0.
+  credit is a byte and the bound is the CQ's. CANCEL returns 0.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
   serves the pull, delivers what it can take, and the `WAIT` after it
@@ -752,6 +769,8 @@ and CLOSED.
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit; not with `SYS_MSG_NOW` |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
+| `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
+| `SYS_RECV_NOW` | 8 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
 | `SYS_MSG_MAX` | 4000 | a page less the 96-byte header |
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
@@ -881,8 +900,14 @@ flowchart TB
   is the side's last there; a send that is pending parks on its seq
   until TAKEN or CLOSED; `select`'s send case is NOW; a cell is counted
   on every endpoint it receives from, from a `MSG_RECV` with
-  `SYS_RECV_CANCEL` when its runtime first sees the capability, and
-  pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
+  `SYS_RECV_COUNTED` on typed channel import and on a raw Mailbox grant.
+  Either can alias an active reader. Normally G pushes one credit per
+  parked coroutine with the WAIT. When two records identify the same
+  receiver, they share a single pull once earlier credits drain. A
+  blocking pull left by a canceled wait can serve a parked alias.
+  Messages taken explicitly by NOW stay with their polling record.
+  G retries deferred readers when it has drained the CQ. On a channel
+  without aliases,
   a send whose next step is a `recv` (lang.md 4) goes out with that
   receive's credit, made by sv when the send completes, now or as its
   TAKEN or CLOSED is owed (the record counts a pending one's only once

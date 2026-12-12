@@ -132,7 +132,8 @@ static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
         case TY_TASK: *bad = t; return 3;
         case TY_CAP:
             if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY || x->a == CAP_INPUT
-                || x->a == CAP_CLIPBOARD || x->a == CAP_SPACE || x->a == CAP_MAILBOX)
+                || x->a == CAP_CLIPBOARD || x->a == CAP_SPACE || x->a == CAP_MAILBOX
+                || x->a == CAP_INSTANCE)
             {
                 return 0;
             }
@@ -913,6 +914,10 @@ static uint32_t caps_walk(
                 : x->kind == TY_RCHAN
                     ? "G_K_R"
                     : "G_K_CAP";
+            if (x->kind == TY_CAP && x->a == CAP_MAILBOX) {
+                em->mailbox_grants = true;
+                kind = "G_K_MAILBOX";
+            }
             uint32_t elem = x->kind == TY_WCHAN || x->kind == TY_RCHAN ? msg_tag(em, x->a) : 0;
             ebuf_put(b, "    { ");
             if (path[0] == 0) {
@@ -999,7 +1004,8 @@ void emit_msg_table(struct emitter* em) {
         " * bytes from the value's start to the handle, to the tag of the opt it is\n"
         " * in plus one (0: not in one), the message type of a channel's values, and\n"
         " * what the handle is. */\n"
-        "enum { G_K_W = 1, G_K_R, G_K_CAP }; /* a wchan, an rchan, a Memory or Cell capability */\n"
+        "enum { G_K_W = 1, G_K_R, G_K_CAP, G_K_MAILBOX }; /* channels, ordinary caps, raw "
+        "Mailboxes */\n"
         "\n"
         "struct g_capd {\n"
         "    uint32_t off;\n"

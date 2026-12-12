@@ -98,7 +98,7 @@ def run(host):
             vault = compile_client("recipient") if name == c else "_build/apps/vault.g.bin"
             pong.garden("boot", name, *desktop, "offscreen=1", "service=0", "gateway=0", "source=1",
                         "quic=2", "gardenap=3", "apsetup=1", "vault=4", "replicator=5",
-                        "mac=" + mac.hex(":"), "_build/apps/gateway.bin", "_build/apps/source.bin",
+                        "mac=" + mac.hex(":"), "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                         "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin", vault,
                         "_build/apps/replicator.bin", *gui)
             live.append(name)
@@ -168,7 +168,7 @@ def run(host):
             client(a, "edit", b"tier fixture committed offline edit")
             client(b, "edit", b"tier fixture committed offline edit")
             result = pong.garden("stage", a, "sv=_build/sv", "init=_build/apps/init.bin",
-                                 "gateway=_build/apps/gateway.bin", "source=_build/apps/source.bin",
+                                 "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin",
                                  "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
                                  "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin",
                                  "clipboard=_build/apps/clipboard.g.bin", "vault=_build/apps/vault.g.bin",
@@ -179,7 +179,7 @@ def run(host):
             relay, port = adapter.start_relay(private, host, port)
             # Reuse A's disk with Vault and no AP role or account grant.
             pong.garden("boot", a, "offscreen=1", "service=0", "gateway=0", "source=1", "vault=2",
-                        "_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/vault.g.bin")
+                        "_build/apps/gateway.g.bin", "_build/apps/source.bin", "_build/apps/vault.g.bin")
             live.append(a)
             cells = pong.garden("cells", a).stdout
             assert "vault" in cells and "gardenap" not in cells, cells

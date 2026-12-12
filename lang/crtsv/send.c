@@ -17,6 +17,8 @@
  * wakes come before the cell sleeps. */
 static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        if (x->kind[i] == G_K_MAILBOX)
+            return 0; /* retiring its standing traffic may drop attachments */
         if (x->kind[i] == G_K_CAP) {
             continue;
         }
@@ -69,9 +71,9 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || g_recv_dead(rc) || rc->count != 0 || rc->recvq != 0
-        || rc->then_seq != 0 || !g_moves_quietly(x, rc)
-        || cell_event_next() != (const struct sys_event*)0)
+    if (!rc->sv || rc->sv_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
+        || rc->recvq != 0 || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->sv_r))
+        || !g_moves_quietly(x, rc) || cell_event_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
     }
@@ -155,7 +157,12 @@ static int64_t g_sv_ride(
  * would ring, one doorbell (g_sv_then, g_sv_ride). */
 G_COLD int g_sv_msg(
     struct g_chan* ch, void* src, int64_t size, uint32_t flags, int64_t* seq, int64_t next) {
-    const struct g_msgt* m = &g_msgs[ch->tag];
+    uint32_t tag = ch->tag;
+#if G_PACKET_TAG
+    if (ch->duplex && tag == G_PACKET_TAG)
+        tag = G_PACKET_SEND_TAG;
+#endif
+    const struct g_msgt* m = &g_msgs[tag];
     const uint8_t*       p = (const uint8_t*)src;
     int64_t              n = size;
     struct g_xfer        x;
@@ -174,7 +181,7 @@ G_COLD int g_sv_msg(
         G_FAIL("send: a message larger than SYS_MSG_MAX\n");
     }
     x.n = 0;
-    if (!g_msg_out(ch->tag, src, &x)) {
+    if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
         return 0;
     }
@@ -314,13 +321,13 @@ static int g_promote(struct g_chan* ch) {
     if (w <= 0)
         G_FAIL("channel: sv refused to make a Channel\n");
     int64_t r = (int64_t)other;
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {
+    ch->sv_r = r;
+    if (!g_count_reader(ch)) {
         G_FAIL("channel: sv refused the pull on a new Channel\n");
     }
     int receivers = ch->readers != 0;
     ch->sv = 1;
     ch->sv_w = w;
-    ch->sv_r = r;
     ch->writers++;
     ch->readers++;
     int64_t size = 0;
@@ -427,8 +434,8 @@ G_RT uint8_t g_randombytes(void* dst, int64_t n) {
     return 1;
 }
 
-/* A duplex mailbox has no G channel record. Its only reader pulls exactly
- * once and cancels the credit before returning to the scheduler. */
+/* A raw duplex mailbox has no G channel record. Opt in to counted
+ * delivery before passing the peer end. */
 G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     struct g_chan* ch = g_chan_at(control);
     if (size < 0 || size > SYS_MSG_MAX || !ch->sv)
@@ -454,38 +461,81 @@ G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     return result;
 }
 
-G_RT int g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift) {
+G_RT int64_t
+g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift, uint32_t flags) {
     int64_t result = SYS_E_BOUNDS;
     if (size >= 0 && size <= SYS_MSG_MAX) {
         struct sys_attachment mem = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
-        memcpy(g_bounce, bytes, (size_t)size);
-        result = cell_msg_send_attached(
-            port, size ? g_bounce : NULL, size, &mem, gift != 0, SYS_MSG_NOW);
+        /* As for typed sends, only cell RAM is directly readable by sv. */
+        uintptr_t a = (uintptr_t)bytes;
+        if (size && (a < SYS_CELL_RAM_IPA || a > SYS_BOOT_END - (uint64_t)size)) {
+            memcpy(g_bounce, bytes, (size_t)size);
+            bytes = g_bounce;
+        }
+        result = cell_msg_send_attached(port, size ? bytes : NULL, size, &mem, gift != 0, flags);
     }
     if (result < 0 && gift)
         g_sv_drop(gift);
-    return result >= 0;
+    return result;
 }
 
-G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
-    int64_t result = hcall(SYS_OP_MSG_RECV, port, 1, 0, 0, 0, 0);
-    if (result > 0 || result == SYS_E_CLOSED) {
-        int64_t cancel = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
-        if (cancel < 0)
-            return cancel;
+/* Submit one channel depth at most, and publish every result in order.
+ * sv can read a cell-RAM span directly. A slice in a Memory mapping or
+ * on a G data stack must stay in RAM until the last slot completes. */
+G_RT int g_mail_submit_many(
+    struct g_chan* ch,
+    const uint8_t* bytes,
+    int64_t        size,
+    int64_t        width,
+    int64_t*       results,
+    int64_t        count) {
+    if (!ch->sv_w || ch->closed_w || count < 1 || count > SYS_CHANNEL_DEPTH || width < 1
+        || width > SYS_MSG_MAX || size != count * width)
+        return 0;
+    uintptr_t a = (uintptr_t)bytes;
+    if (a < SYS_CELL_RAM_IPA || a > SYS_BOOT_END - (uint64_t)size) {
+        static uint8_t stage[SYS_CHANNEL_DEPTH * SYS_MSG_MAX];
+        memcpy(stage, bytes, (size_t)size);
+        bytes = stage;
     }
+    _Static_assert(SYS_CHANNEL_DEPTH < SYS_RING_SLOT_COUNT, "a send batch fits an empty ring");
+    volatile struct sys_ring* ring = (volatile struct sys_ring*)SYS_RING_IPA;
+    hcall_flush();
+    uint32_t first = ring->head;
+    for (int64_t i = 0; i < count; i++) {
+        hcall_push(SYS_OP_MSG_SEND, ch->sv_w, (uintptr_t)(bytes + i * width), width, 0, 0, 0);
+    }
+    hcall_flush();
+    g_pulls = 0; /* any earlier MSG_RECVs were rung before this batch */
+    g_rings++;
+    for (int64_t i = 0; i < count; i++) {
+        results[i] = ring->slots[first].result;
+        first = first + 1 == SYS_RING_SLOT_COUNT ? 0 : first + 1;
+    }
+    return 1;
+}
+
+/* Messages already captured with the grant precede its CQ events. A
+ * nonzero-sequence CLOSED completes a send and belongs to its sender. */
+static int64_t mail_read_queued(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+    const struct sys_event* saved = g_mail_take(port);
     for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
-        const struct sys_event* e = cell_event_peek(k);
+        const struct sys_event* e = saved ? saved : cell_event_peek(k);
         if (!e)
             break;
         if (e->endpoint != (uint64_t)port)
             continue;
-        if (e->kind == SYS_EVENT_CLOSED) {
+        if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
+            uint64_t seq;
+            memcpy(&seq, e->payload, sizeof seq);
+            if (seq != 0)
+                continue;
             cell_event_remove(k);
             return SYS_E_CLOSED;
         }
         if (e->kind != SYS_EVENT_MESSAGE)
             continue;
+        int64_t result;
         if (e->size > capacity || e->ncaps > 1
             || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
         {
@@ -497,11 +547,26 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
             *gift = e->ncaps ? (int64_t)e->caps[0] : 0;
             result = e->size;
         }
-        cell_event_remove(k);
+        if (!saved)
+            cell_event_remove(k);
         return result;
     }
-    return result < 0 ? result : SYS_E_BUSY;
+    return SYS_E_BUSY;
 }
+
+G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+    *gift = 0;
+    int64_t result = mail_read_queued(port, out, capacity, gift);
+    if (result != SYS_E_BUSY)
+        return result;
+    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 1, 0, 0, 0, 0);
+    if (poll < 0 && poll != SYS_E_CLOSED && poll != SYS_E_BUSY)
+        return poll;
+    /* An older pull can also have delivered to this handle. */
+    result = mail_read_queued(port, out, capacity, gift);
+    return result == SYS_E_BUSY && poll == SYS_E_CLOSED ? SYS_E_CLOSED : result;
+}
+
 /* sendraw (lang.md 2): n bytes at p as one message on the channel h, with
  * the gift when it is not 0. how says what the gift is (lang/cmsg.c
  * xsendraw): a Memory capability, of which a READ clone goes, the giver's

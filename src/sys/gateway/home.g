@@ -1,0 +1,334 @@
+-- Home's side of the agent protocol (cell/agent.h). The event loop admits
+-- one Home request at a time and sends its reply in order. A full Home
+-- Channel leaves this queue with its writer while the port keeps running.
+const PIECE int = 3992
+
+const OUT_SIZE int = 2097152
+
+-- Header plus source_request and the largest text Home sends.
+const LONG_MAX int = 8 + 1376 + std.gateway.LONG_TEXT_MAX
+
+const STASH int = 16
+const ANSWER_MAX u32 = 4096
+const RAN u32 = 28
+const RUN_ASKED u32 = 123
+
+global active bool
+global generation int = 1
+global output arr OUT_SIZE byte
+global head int
+global tail int
+global overflow bool
+global assembly arr LONG_MAX byte
+global want int
+global have int
+
+-- Non-answer messages received while awaiting a thread answer.
+type Message = rec size int, bytes arr 4000 byte
+
+global saved arr STASH Message
+global first int
+global count int
+global relaykind u32
+global relaysize u32
+global left u32
+global owed int
+global nextid u32
+global running u32
+global runGeneration int
+global changed bool
+global shared bool
+global wrote bool
+global where arr 72 byte
+global outcome arr 3992 byte
+global resultsize int
+
+fn attach = {
+  assert !active
+  active = true
+}
+
+fn relaying -> bool = relaykind != 0
+fn ready -> bool = active && head == tail
+
+fn append kind u32, bytes str = {
+  assert 8 + bytes.len <= OUT_SIZE - tail
+  store output tail kind
+  store output (tail + 4) (u32 bytes.len)
+  for i in 0..bytes.len { output[tail + 8 + i] = bytes[i] }
+  tail = tail + 8 + bytes.len
+}
+
+-- A response always has room for its DONE. If a piece was refused, its
+-- result says SYS_E_FULL. Only the record kinds Home can reassemble split.
+fn put kind u32, bytes str = {
+  if !active then return
+  let done = kind == u32 std.gateway.MsgDone
+  let keep = if done then 0 else 24
+  if bytes.len > PIECE && kind != u32 std.gateway.MsgLogData && kind != u32 std.gateway.MsgSourceOut && kind != u32 std.gateway.MsgSourceErr then {
+    overflow = true
+    return
+  }
+  var pos = 0
+  loop {
+    let size = if bytes.len - pos < PIECE then bytes.len - pos else PIECE
+    if 8 + size + keep > OUT_SIZE - tail then {
+      overflow = true
+      return
+    }
+    append kind bytes[pos..pos + size]
+    if done && size == 16 && overflow then store output (tail - 8) (-5)
+    pos = pos + size
+    if pos == bytes.len then break
+  }
+}
+
+fn next -> opt arr byte = {
+  if head == tail then return None
+  let end = head + 8 + int (load u32 output (head + 4))
+  let message = copy output[head..end]
+  head = end
+  if head == tail then {
+    head = 0
+    tail = 0
+  }
+  Some message
+}
+
+fn cells = { changed = active }
+fn share = { shared = active }
+
+-- The empty name means reread the current graph, as do two different
+-- names that changed before Home could receive its notification.
+fn source name str = {
+  if !active then return
+  assert name.len == 72 || name.len == 0
+  var same = true
+  for i in 0..72 {
+    let b = if i < name.len then name[i] else byte 0
+    if wrote then { if where[i] != b then same = false } else where[i] = b
+  }
+  if !same then where = arr 72 byte
+  wrote = true
+}
+
+fn tell = {
+  if !ready () then return
+  if changed then append (u32 std.gateway.MsgCellsChanged) ""
+  if shared then append (u32 std.gateway.MsgShareChanged) ""
+  if wrote then append (u32 std.gateway.MsgSourceChanged) where
+  if resultsize > 0 then append (u32 std.gateway.MsgRunOutcome) outcome[0..resultsize]
+  changed = false
+  shared = false
+  wrote = false
+  resultsize = 0
+}
+
+fn cancel = {
+  if relaying () then owed = owed + 1
+  relaykind = 0
+}
+
+fn close port ref Output = {
+  if relaying () then bad port relaykind relaysize std.gateway.ErrorNoHome
+  relaykind = 0
+  active = false
+  generation = generation + 1
+  head = 0
+  tail = 0
+  have = 0
+  want = 0
+  first = 0
+  count = 0
+  owed = 0
+  changed = false
+  shared = false
+  wrote = false
+  resultsize = 0
+}
+
+-- Source operations that transfer files, blobs, executable bytes or
+-- export a published closure belong to the operator port.
+fn allowed kind u32, p str -> bool = {
+  use std.gateway
+  let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
+  match op {
+    gateway.MsgPing | gateway.MsgStop | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgRun | gateway.MsgPause | gateway.MsgResume | gateway.MsgLog => true
+    gateway.MsgSource => {
+      if p.len < 4 then return true
+      match load u32 p 0 {
+        20 | 30 | 31 | 32 | 34 => false
+        22 => p.len < 8 || load u32 p 4 & 0x100 == 0
+        _ => true
+      }
+    }
+    _ => false
+  }
+}
+
+fn terminated text str -> bool = {
+  for b in text { if b == 0 then return true }
+  false
+}
+
+fn run port ref Output, homeout ref Output, payload str = {
+  let kind = u32 std.gateway.MsgRun
+  if payload.len != 208 then {
+    bad homeout kind (u32 payload.len) std.gateway.ErrorSize
+    return
+  }
+  if load u32 payload 4 != 0 || !terminated payload[8..136] || !terminated payload[136..208] then {
+    done homeout kind (-1)
+    return
+  }
+  if running != 0 then {
+    done homeout kind (-5)
+    return
+  }
+  nextid = nextid + 1
+  if nextid == 0 then nextid = 1
+  running = nextid
+  runGeneration = generation
+  var request = arr 208 byte
+  for i in 0..208 { request[i] = payload[i] }
+  store request 0 running
+  emit port RUN_ASKED request
+  done homeout kind (int running)
+}
+
+fn port out ref Output, kind u32, payload str -> bool = {
+  use std.gateway
+  let n = u32 payload.len
+  if kind == RAN then {
+    if payload.len < 24 || payload.len > 24 + gateway.RAN_TEXT_MAX then {
+      bad out kind n gateway.ErrorSize
+    } else {
+      let matched = running != 0 && load u32 payload 0 == running
+      if matched then running = 0
+      if active && (!matched || runGeneration == generation) then {
+        for i in 0..payload.len { outcome[i] = payload[i] }
+        resultsize = payload.len
+      }
+      done out kind 0
+    }
+    return true
+  }
+  if kind < 23 || kind > 26 then return false
+  let valid = match kind {
+    23 => payload.len == 0
+    24 => payload.len == 16
+    25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
+    _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
+  }
+  if !valid then bad out kind n gateway.ErrorSize else if !active || count == STASH then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
+    append kind payload
+    relaykind = kind
+    relaysize = n
+    left = ANSWER_MAX
+    if kind == 24 && load u32 payload 8 < left then left = load u32 payload 8
+  }
+  true
+}
+
+-- Only these four types can answer a thread request. Rewrite the request
+-- identity on terminal records so a Home cannot choose what it completes.
+fn answer out ref Output, msg str -> bool = {
+  use std.gateway
+  if msg.len < 8 then return false
+  let k = load u32 msg 0
+  if k != u32 gateway.MsgDone && k != u32 gateway.MsgError && k != u32 gateway.MsgThread && k != u32 gateway.MsgThreadMessage then return false
+  let size = load u32 msg 4
+  let whole = int size == msg.len - 8
+  let end = whole && size == 16 && (k == u32 gateway.MsgDone || k == u32 gateway.MsgError)
+  if owed > 0 then {
+    if end then owed = owed - 1
+    return true
+  }
+  if !relaying () then {
+    print "gateway: the home sent an answer when no thread request waited for one, dropped\n"
+    return true
+  }
+  if end then {
+    if k == u32 gateway.MsgDone then done out relaykind (load int msg 16) else {
+      var error = arr 16 byte
+      store error 0 relaykind
+      store error 4 relaysize
+      store error 8 (load u32 msg 16)
+      emit out k error
+    }
+    relaykind = 0
+    return true
+  }
+  if left == 0 then {
+    bad out relaykind relaysize gateway.ErrorNoHome
+    cancel ()
+    return true
+  }
+  left = left - 1
+  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
+  true
+}
+
+fn stashed -> opt arr byte = {
+  if relaying () || count == 0 then return None
+  let idx = first
+  first = (first + 1) % STASH
+  count = count - 1
+  Some (copy saved[idx].bytes[0..saved[idx].size])
+}
+
+fn record port ref Output, homeout ref Output, msg str -> opt arr byte = {
+  let kind = load u32 msg 0
+  let p = msg[8..msg.len]
+  if !allowed kind p then {
+    let reason = if kind == 0 || kind > RAN then std.gateway.ErrorType else std.gateway.ErrorHome
+    bad homeout kind (u32 p.len) reason
+    return None
+  }
+  if kind == u32 std.gateway.MsgRun then {
+    run port homeout p
+    return None
+  }
+  Some (copy msg)
+}
+
+fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
+  assert msg.len <= 4000
+  if (want == 0 || relaying () || owed > 0) && answer port msg then return None
+  if relaying () then {
+    let slot = (first + count) % STASH
+    for i in 0..msg.len { saved[slot].bytes[i] = msg[i] }
+    saved[slot].size = msg.len
+    count = count + 1
+    if count == STASH then {
+      bad port relaykind relaysize std.gateway.ErrorNoHome
+      cancel ()
+    }
+    return None
+  }
+  overflow = false
+  if want == 0 then {
+    if msg.len < 8 then {
+      bad homeout 0 0 std.gateway.ErrorSize
+      return None
+    }
+    let n = int (load u32 msg 4) + 8
+    if n == msg.len then return record port homeout msg
+    if n < msg.len || n > LONG_MAX then {
+      bad homeout (load u32 msg 0) (load u32 msg 4) std.gateway.ErrorSize
+      return None
+    }
+    want = n
+    have = 0
+  }
+  if msg.len > want - have then {
+    bad homeout (load u32 assembly 0) (load u32 assembly 4) std.gateway.ErrorSize
+    want = 0
+    return None
+  }
+  for i in 0..msg.len { assembly[have + i] = msg[i] }
+  have = have + msg.len
+  if have < want then return None
+  want = 0
+  record port homeout assembly[0..have]
+}

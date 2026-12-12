@@ -89,7 +89,7 @@ def journal_sync(disk, owned, private):
             instances.append(instance)
             cleanup.callback(stop_peer, instance)
             garden("boot", "-n", instance, "offscreen=1", "service=0", "gateway=0", "replicator=1",
-                   "_build/apps/gateway.bin", "_build/apps/replicator.bin", "_build/tests/journal.bin")
+                   "_build/apps/gateway.g.bin", "_build/apps/replicator.bin", "_build/tests/journal.bin")
         garden("link", "-w", "3", *instances)
         for index, instance in enumerate(instances):
             log = garden("console", "-n", instance, "-l", "400")

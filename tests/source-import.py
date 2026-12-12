@@ -166,7 +166,7 @@ def main():
         source = Path(temp) / "src"
         shutil.copytree(ROOT / "src", source, ignore=shutil.ignore_patterns(".base"))
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
-               "_build/apps/gateway.bin", "_build/apps/source.bin")
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         try:
             namespace_swap(garden, Path(temp) / "swap")
             garden("src", "import", source)

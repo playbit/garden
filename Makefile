@@ -230,7 +230,7 @@ _build/lang: $(LANG_SOURCES) Makefile
 
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
-G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/clipboard/device.g
+G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
@@ -906,7 +906,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv 
 # The packaged loader can prepare a source root on the profile disk even
 # after all three slots have been replaced. Use the normal init path so
 # preparation and the selected root open the same executable cache.
-LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
+LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
 $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \

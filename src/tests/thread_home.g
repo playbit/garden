@@ -12,7 +12,7 @@
 -- as any other cell it says that it has no Channel and exits. As the home
 -- of a test line:
 -- _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1
--- home=2 gpu=3 _build/apps/compositor.g.bin _build/apps/gateway.bin
+-- home=2 gpu=3 _build/apps/compositor.g.bin _build/apps/gateway.g.bin
 -- _build/tests/thread_home.g.bin _build/apps/gpu.g.bin
 -- then garden thread list, read 2, say 2 <text>, read 2 2, name 2 <text>.
 -- run: thread_home: a home, with three threads

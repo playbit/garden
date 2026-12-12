@@ -625,7 +625,11 @@ final class AgentPort {
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }
-            if type == AGENT_RAN && bytes.count >= 12 && runOut == Array(bytes[8..<12]) { runOut = nil } // the run out is answered
+            // The gateway accepts a 24-byte agent_ran plus up to AGENT_RAN_TEXT_MAX
+            // bytes (cell/agent.h). A refused record leaves disconnect recovery armed.
+            if type == AGENT_RAN && (8 + 24...4000).contains(bytes.count) && runOut == Array(bytes[8..<12]) {
+                runOut = nil
+            }
             lock.broadcast() // a reader that waited for room in its queue
             let current = stream
             lock.unlock()

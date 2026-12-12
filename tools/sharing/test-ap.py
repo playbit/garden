@@ -182,7 +182,7 @@ def run_pair(host, author, recipient, dual, pq_server):
 
     def boot(instance, network=True):
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1"]
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+        binaries = ["_build/apps/gateway.g.bin", "_build/apps/source.bin"]
         if network:
             role = "author" if instance == author else "recipient"
             cells += ["quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + guest_mac(role)]

@@ -14,6 +14,22 @@ static struct g_chan* g_sv_record(uint64_t h, int recv) {
     return (struct g_chan*)0;
 }
 
+#if G_PADDED
+/* The input protocol is chosen once, before processing (including stashing)
+ * any message. Ordinary receivers retain their original exact-size check. */
+G_RT int g_sv_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind) {
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    if (!ch->sv || ch->sv_r == 0 || ch->closed_r || m->take || prefix < 4 || prefix >= m->size
+        || m->size > SYS_MSG_MAX
+        || (ch->prefix != 0 && (ch->prefix != prefix || ch->full_kind != full_kind)))
+        return 0;
+    ch->prefix = (uint16_t)prefix;
+    ch->full_kind = full_kind;
+    return 1;
+}
+
+#endif
+
 /* A message, or a frame event, to the record ch, 0 for none: verified as
  * a value of its record's type and its
  * capabilities counted against the descriptor, then copied to the first
@@ -30,7 +46,7 @@ static struct g_chan* g_sv_record(uint64_t h, int recv) {
  * long as the Display or the Input is held, unasked, and one at the head
  * would stop every message and TAKEN behind it from reaching coroutines
  * that wait for them. */
-static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
+static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* direct) {
     struct g_xfer x;
     g_xfer_event(&x, e);
     if (ch == (struct g_chan*)0) {
@@ -40,14 +56,56 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     const struct g_msgt* m = &g_msgs[ch->tag];
     int64_t              n = (int64_t)e->size;
-    int                  ok = !(ch->strict && ch->malformed) && g_msg_ok(ch->tag, e->payload, n);
-    if (ok) {
-        g_msg_in(ch->tag, (void*)(uintptr_t)e->payload, &x, 0);
+    const uint8_t*       payload = e->payload;
+    int                  ok = !(ch->strict && ch->malformed);
+#if G_PADDED
+    if (ch->prefix == 0) {
+        ch->prefix = UINT16_MAX;
+    } else if (ok && ch->prefix != UINT16_MAX) {
+        uint32_t kind = 0;
+        if (n >= 4)
+            memcpy(&kind, payload, sizeof kind);
+        ok = n == (kind == ch->full_kind ? m->size : ch->prefix);
+        if (ok && n == ch->prefix) {
+            memcpy(g_bounce, payload, (size_t)n);
+            memset(g_bounce + n, 0, (size_t)(m->size - n));
+            payload = g_bounce;
+            n = m->size;
+        }
+    }
+#endif
+#if G_PACKET_TAG
+    /* Construct the G value locally. No peer-provided bytes determine a
+     * handle slot. The size query checks a Memory without mapping it. */
+    if (ch->duplex && ch->tag == G_PACKET_TAG) {
+        static struct {
+            int64_t             size;
+            struct sys_cap_slot gift;
+            uint8_t             bytes[SYS_MSG_MAX];
+        } packet;
+        ok = ok && n <= SYS_MSG_MAX && x.n <= 1
+          && (!x.n || hcall(SYS_OP_MEM_MAP, x.caps[0].handle, 0, 0, 0, 0, 0) >= 0);
+        if (ok) {
+            packet.size = n;
+            packet.gift.tag = x.n;
+            memcpy(packet.bytes, payload, (size_t)n);
+            memset(packet.bytes + n, 0, SYS_MSG_MAX - (size_t)n);
+            payload = (const uint8_t*)&packet;
+            n = sizeof packet;
+        }
+    }
+#endif
+    if (ok && g_msg_ok(ch->tag, payload, n)) {
+        g_msg_in(ch->tag, (void*)(uintptr_t)payload, &x, 0);
         ok = x.i == x.n;
+    } else {
+        ok = 0;
     }
     int32_t  node = ch->recvq;
     uint8_t* dst = (uint8_t*)0;
-    if (ok && node != 0) {
+    if (ok && direct) {
+        dst = direct;
+    } else if (ok && node != 0) {
         dst = (uint8_t*)g_node(node)->data;
     } else if (ok) {
         if (x.recs != 0 && g_chan_free() < x.recs) {
@@ -70,8 +128,10 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
             return 0;
         }
     }
-    if (!ch->settling && ch->credits != 0) {
+    if (!direct && !ch->settling && ch->credits != 0) {
         ch->credits--;
+        if (ch->polled)
+            ch->polled--;
     }
     if (!ok) {
         g_xfer_retire(&x);
@@ -85,15 +145,17 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     if (m->elem != 0) { /* an arr: the length is the message's size */
         *(int64_t*)(void*)dst = n / m->elem;
-        memcpy(dst + 8, e->payload, (size_t)n);
+        memcpy(dst + 8, payload, (size_t)n);
     } else {
-        if (node != 0)
-            g_msg_take(ch->tag, dst, e->payload, n);
+        if (direct || node != 0)
+            g_msg_take(ch->tag, dst, payload, n);
         else
-            memcpy(dst, e->payload, (size_t)n); /* relocatable bytes in the stash */
+            memcpy(dst, payload, (size_t)n); /* relocatable bytes in the stash */
     }
     x.i = 0;
     g_msg_in(ch->tag, dst, &x, 1);
+    if (direct)
+        return 2; /* a standing message read directly into its receiver */
     if (node != 0) {
         (void)g_q_pop(&ch->recvq, &ch->recvq_tail);
         g_fire(node, node % (int32_t)G_WAIT_MAX);
@@ -104,7 +166,19 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
 
 /* A message to the record of its endpoint. */
 static int g_sv_message(const struct sys_event* e) {
-    return g_sv_deliver(g_sv_record(e->endpoint, 1), e);
+    struct g_chan* ch = g_sv_record(e->endpoint, 1);
+    if (ch && ch->aliased && !ch->recvq && ch->credits && !ch->polled) {
+        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+            struct g_chan* other = &g_chans[i];
+            if (other->live && other->sv_r && other->receiver == ch->receiver && other->recvq
+                && !other->credits && !other->settling && !g_recv_dead(other))
+            {
+                ch->credits--;
+                return g_sv_deliver(other, e, NULL);
+            }
+        }
+    }
+    return g_sv_deliver(ch, e, NULL);
 }
 
 /* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
@@ -258,7 +332,7 @@ G_COLD int g_sv_starts(void) {
 /* The queue read out, each event to its record, in order. 0 the queue is
  * empty: every settling record has seen what came unasked and pulls for
  * its receivers from here; 1 a message waits at the head (g_sv_message);
- * 2 the turn's bound was reached with events left, so that a peer feeding
+ * 2 the turn's bound yields to a runnable receiver, so a peer feeding
  * the queue as fast as it is read cannot keep the coroutines it woke
  * from running. Bound: four queues of events a call. */
 G_COLD int g_sv_dispatch(void) {
@@ -270,6 +344,14 @@ G_COLD int g_sv_dispatch(void) {
                 if (ch->live && ch->settling) {
                     g_settled(ch);
                     g_sv_pull(ch);
+                }
+            }
+            if (g_deferred_pulls) {
+                g_deferred_pulls = 0;
+                for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+                    struct g_chan* ch = &g_chans[i];
+                    if (ch->live && ch->aliased && ch->recvq && !ch->credits)
+                        g_sv_pull(ch);
                 }
             }
             return 0;
@@ -297,11 +379,11 @@ G_COLD int g_sv_dispatch(void) {
         } else if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_sv_cell(e);
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
-            if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {
+            if (!g_sv_deliver(&g_chans[g_frames_chan], e, NULL)) {
                 return 1;
             }
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
-            if (!g_sv_deliver(&g_chans[g_inputs_chan], e)) {
+            if (!g_sv_deliver(&g_chans[g_inputs_chan], e, NULL)) {
                 return 1;
             }
         } else {
@@ -312,14 +394,10 @@ G_COLD int g_sv_dispatch(void) {
     return 2;
 }
 
-/* A recv case of a select on a record that crosses: 1 with the first
- * stashed value in dst, else 0. In a select with default, poll, nothing
- * else would ask sv for a message or read the queue, since the coroutine
- * does not park: so the queue is read here, and when the record has no
- * request out one is made, and a request of the record's not yet rung is
- * rung at once, which sv answers in the doorbell with a message it holds.
- * A request a coroutine parked on the record left would otherwise wait
- * for the next WAIT, which a cell that polls makes only when it parks. */
+/* A select with default never parks. Read queued events and ring any
+ * pending pull for this record. With no pull of its own, poll once:
+ * earlier credits, including those on another handle for this endpoint,
+ * receive first. Only a MESSAGE actually posted counts toward the stash. */
 G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
@@ -328,16 +406,32 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
         return 0;
     }
     (void)g_sv_dispatch();
-    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !g_recv_dead(ch) && !ch->settling) {
-        g_pull_push(ch->sv_r, 1);
-        ch->credits = 1;
-        ch->asked = g_rings;
+    if (g_sv_stashed(ch, dst)) {
+        return 1;
     }
-    if (ch->credits != 0 && ch->asked == g_rings) {
+    if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
+        return 0;
+    }
+    int64_t result = 0;
+    if (ch->credits == 0) {
+        result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, 1, 0, 0, 0, 0);
+        if (result == 1) {
+            ch->polled = 1;
+            ch->credits = 1;
+        } else if (result != 0 && result != SYS_E_BUSY && result != SYS_E_CLOSED) {
+            G_FAIL("select: sv refused a receive poll\n");
+        }
+    } else if (ch->asked == g_rings) {
         hcall_flush();
-        g_pulls = 0;
-        g_rings++;
-        (void)g_sv_dispatch();
+    } else {
+        return 0;
+    }
+    g_pulls = 0;
+    g_rings++;
+    if (g_sv_dispatch() == 0 && result == SYS_E_CLOSED) {
+        /* A completion or message owed by an earlier pull is read first. */
+        ch->closed_r = 1;
+        ch->then_seq = 0;
     }
     return g_sv_stashed(ch, dst);
 }

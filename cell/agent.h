@@ -69,7 +69,7 @@ struct agent_header {
  * port holds waiting stays one record for an agent that reads each DONE
  * before it asks again, as garden does. One that asks and does not read
  * fills the port's buffer, which ends the gateway, as with any reply
- * (apps/gateway.c, flush). */
+ * (src/sys/gateway.g, emit). */
 #define AGENT_SHOT 20 /* a struct agent_rect, zeros for the whole display: the rectangle of */
                       /* the picture, or of the frame presented last, taken and kept: a    */
                       /* SHOT_TAKEN, then DONE with its rows, 0 when nothing was presented  */
@@ -93,7 +93,7 @@ struct agent_header {
 /* Home's threads (docs/home.md 3), asked of the home: the gateway sends the
  * record to the root's home on their Channel unchanged and relays the
  * home's answer, THREAD and THREAD_MESSAGE records, then the home's DONE
- * (apps/gateway.c, "The threads"). An ERROR of AGENT_E_NOHOME when there
+ * (src/sys/gateway/home.g). An ERROR of AGENT_E_NOHOME when there
  * is no home, or the home ended before its DONE. A home answers a request
  * it cannot, an index that is no thread's say, with DONE SYS_E_INVALID.
  * The port waits for a thread request's DONE or ERROR before it sends
@@ -206,7 +206,7 @@ struct agent_target {
 #define AGENT_THREAD_MESSAGE 120 /* a struct agent_thread_message, then its text */
 
 /* What the gateway tells the home unasked, between the answers to its
- * requests and never inside one (apps/gateway.c, "The home"): a record
+ * requests and never inside one (src/sys/gateway/home.g): a record
  * the home never asks for and never answers, so that it asks again for
  * what it shows. An event finds no room when what the home was sent
  * before is not all taken: it is owed and sent once it is, and two of a
@@ -366,9 +366,9 @@ struct agent_error {
 #define AGENT_E_TYPE 1 /* a type the gateway does not know */
 #define AGENT_E_SIZE 2 /* a payload longer than AGENT_RECORD_MAX, or not the type's size */
 #define AGENT_E_HOME 3 /* a request the gateway serves the agent port and not a home */
-                       /* (apps/gateway.c, "The home"); the port never gets it */
+                       /* (src/sys/gateway/home.g); the port never gets it */
 
-/* A thread request the gateway cannot relay (apps/gateway.c, "The threads"). */
+/* A thread request the gateway cannot relay (src/sys/gateway/home.g). */
 #define AGENT_E_NOHOME 4 /* no home on a Channel to answer it, or the home ended, or it */
                          /* asked more than the gateway holds, before its DONE */
 /* vzrun's, never the gateway's: the request's answer did not come in the
