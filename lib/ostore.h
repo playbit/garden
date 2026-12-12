@@ -417,6 +417,7 @@ struct ostore {
     uint64_t free_pages; /* live zeros */
     uint64_t next_pages; /* bits set in next, and in prior */
     uint64_t prior_pages;
+    uint64_t promised;        /* credits left free for admitted working blocks */
     uint64_t temporary_pages; /* held in live, never in a flush */
     uint64_t reserve;         /* what a cell's operation leaves free (layout) */
     uint64_t owed;            /* the pages the next flush takes at the most (own_mark) */
@@ -445,6 +446,7 @@ struct ostore {
     uint32_t            tx_obj; /* a block of the object being written changed */
     uint32_t            tx_nranges;
     uint32_t            tx_pair; /* the next pair of tx_range a node takes */
+    uint64_t            tx_keep; /* reserve at admission, floor for already promised writes */
     uint64_t            tx_owed; /* what owed may be at its end: the begin's, and its records */
     uint64_t            tx_gen;
     uint64_t            tx_blocks; /* the begin's */

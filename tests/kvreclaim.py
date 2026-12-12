@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check KV block reuse and physical page reclamation and retry a refused commit on a nearly full disk."""
+"""Check KV block reuse and physical page reclamation and retry a refused write preparation on a nearly full disk."""
 import argparse
 from pathlib import Path
 import re

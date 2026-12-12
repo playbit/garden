@@ -47,7 +47,7 @@ int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64
 }
 
 int64_t cell_space_prepare(const void* block) {
-    return hcall(SYS_OP_SPACE_PREPARE, IPA(block), 0, 0, 0, 0, 0);
+    return hcall_flags(SYS_OP_SPACE_PREPARE, disk_report, IPA(block), 0, 0, 0, 0, 0);
 }
 
 int64_t cell_space_open(int64_t owner, const uint64_t id[2]) {

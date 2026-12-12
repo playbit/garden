@@ -14,15 +14,12 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented here.** The first change gives every open Space one ordered
-set of pending blocks. These are still dirty units in RAM or staged
-zeros. The second separates building a leaf from installing it. Both
-steps still run together in an ordinary write. The store can now hold
-a leaf privately across transactions and flushes. Bedrock does not yet
-spill live writes. The dirty share,
-transaction bound, mapping ABI, v7 bytes and crash behavior are
-unchanged. Mapping checks the existing 2,048-block Space ceiling
-even if a device record describes a larger object.
+**Implemented through step 4.** Each Space has an ordered pending
+set. Bedrock admits writes before granting them, spills live frames
+to private v7 leaves, reloads them on demand and adopts them at commit.
+The dirty share, transaction limit, eager snapshot pins, explicit windows
+and stored-data contract remain. Mapping checks the 2,048-block Space
+ceiling even for a larger device record.
 
 ## What owns a byte?
 
@@ -37,9 +34,7 @@ Once pins can reload their own bytes, every shadow can be disposable.
 
 [First write and discard](../bedrock/space.c) now mark the same bit.
 Commit enumerates just the named Spaces, once each. Last close visits
-the same bits for one Space. Discards already work without a frame.
-To extend this to data, keep a replacement pending across changes of
-residency. Its source on a fault would then be one of the following.
+the same bits for one Space. Pending data and discards both survive eviction. The view selects the source.
 
 | View | Source on a fault | When the frame can go |
 |---|---|---|
@@ -50,9 +45,9 @@ residency. Its source on a fault would then be one of the following.
 | Unmapped diff shadow | Never authoritative | Immediately |
 
 The working set needs one current source per block. When a block is
-opened for writing, any older private leaf is stale. Keep it only for
-comparison or rollback of a failed staging attempt. On failure retain
-the latest resident bytes. A stale pointer must never serve a refault.
+opened for writing, any older private leaf is stale. After admission Bedrock drops that leaf and compares against
+the committed base on the next spill. A failed spill keeps the latest
+resident bytes. A stale pointer must never serve a refault.
 
 ### An image editor and a thumbnail reader
 
@@ -98,10 +93,9 @@ flowchart LR
 4. Reading p faults. Resolve the same window to the private leaf, verify
    it, and grant a frame read-only. A read through q finds the same
    frame. A later store first obtains capacity for another rewrite.
-   Compare against the correct base. For an initial implementation,
-   rebuild against the committed leaf and free the previous private
-   places only when the new leaf is complete. This bounds each block
-   to one working version plus transient rewrite space. No delta chain.
+   Admission recovers a checked write's reserved places or acquires a
+   new reservation for an ordinary write. Only then can the verified
+   frame replace the private pointer. There is no delta chain.
    Finish overwriting block 17 as well. At 1,536 dense whole-block
    replacements the reader and writer together can require 6 GiB of
    data places plus metadata. No admission may assume blue is free.
@@ -146,6 +140,35 @@ Holding a transaction open also excludes the next transaction and
 `ostore_flush_begin`. A regular clone would consume a family slot
 (limit 16), allocate a durable record and enter lookup and recovery.
 None of those results belongs to eviction.
+
+### Live frame lifetime
+
+```mermaid
+flowchart LR
+  W["Two writers and a live reader"] -->|aliases| U["One writable frame"]
+  U -->|revoke all live grants| P["Verified private leaf"]
+  P -->|read fault| R["Shared read-only frame"]
+  R -->|admit rewrite| U
+  P -->|commit| C["New revision"]
+  P -->|last live close| F["Return pages and charge"]
+  S["Snapshot"] -->|pinned| O["Old revision"]
+```
+
+The [store adapter](../bedrock/store.c) keeps a sorted list of edits
+per Space. An edit holds the charged slot and either a reservation for a
+resident writer or its private leaf. A pending bit without an edit means
+a discard. The descriptor arena reserves address space at startup up to
+the smaller of the device page count and all dirty shares together.
+Backing is admitted one host page at a time. Per-Space path reservations
+cover up to four groups of 512 blocks and two levels above them.
+
+A checked write retains the unused ends of its two node ranges and any
+unspent data credits when spilled. After verified reload, the allocator
+can restore exactly those ranges and credits under the lock. Ordinary
+writes return excess capacity at spill. Before any adoption, commit checks
+the entire set of private leaves, then transfers the reserved ranges into
+the usual transaction scratch and streams the ordered replacements through
+the same path writer. [Measurements](measurements/live-writes.md)
 
 ### Reservation
 
@@ -298,8 +321,9 @@ bound the final walk. Keep the limit until this is demonstrated.
 A checked write must be able to fail before it mutates data. Use
 `SYS_E_DISK_FULL` for exhausted device pages or fragmented node ranges,
 `SYS_E_FULL` for RAM, descriptor or transaction limits, and `SYS_E_IO`
-for a failed verified read. Extend [disk_admission](../bedrock/cell.c) and
-[cell_space_prepare](../cell/space.c) together. A successful prepare
+for a failed verified read. Write [prepare](../cell/space.c) accepts the existing disk report flag.
+Both it and a faulting store use the bounded reclamation loop in
+[space_store](../bedrock/space.c). A successful prepare
 must cover the promised write across eviction until commit or discard.
 Do not return its credits early if the caller relies on that guarantee.
 Reserve separate room for retirement so making room never requires
@@ -369,23 +393,19 @@ history and the stored-data contract.
    an older flush and publication. Each reopen checks the generation,
    bytes, reachability and exact free count. It also exercises replacement,
    corruption, abandonment and exhaustion at the reserve.
-4. **Admit and evict live writes.** First exercise with tiny pool
-   pressure in A4. Extend the pending lookup to distinguish a private
-   pointer from a staged zero. Give each Space a sparse index of
-   prepared leaves, bounded by admitted metadata and device size,
-   with storage reserved at startup and backed on demand. Delete the
-   dirty veto from `unit_evictable`, the dependency of `unit_idle`
-   and `commit_write` on a resident dirty unit, and the late data
-   reservation and rehash retry in `commit_begin` once covered by
-   admission. Keep quota accounting until both kinds can spill.
-   Force a busy peer, two WRITE handles, a READ alias, snapshot before
-   and after spill, overwrite after reload, last close in transit and
-   slot reuse. Force a failed prepare, then retry. Check no revision
-   or durable event from spill. Run the guest on a small disk.
+4. **Admit and evict live writes (implemented).** The
+   [A4 traces](../bedrock/test/ring_test.c) limit each kind to one,
+   two or three occupied units. They cover a busy peer, two WRITE handles,
+   a READ alias, snapshots on both sides of spill, rewrite after reload,
+   failed prepare and retry, publication without a frame, a moved handle
+   in transit, last close and slot reuse. [The small-disk guest](../tests/commitroom.c)
+   exercises checked refusal, retry and ordinary writes under disk pressure.
+   Four [spacedirt](../tests/spacedirt.c) cells check the same tags before
+   and after a 1,024-block commit with 512 huge frames.
 5. **Release the dirty share.** Require a single writer to pass 256
    blocks of each kind and 512 huge frames with dirty data intact.
    Delete `SYS_DIRTY_SHARE`, `SHARE_DIRTY_HUGE/SMALL`, `share.dirty`,
-   `unit.charged`, `dirty_count_of`, share checks in `dirt_refused`,
+   `store_edit.charged`, `dirty_count_of`, share checks in `dirt_refused`,
    the dirty condition on slot reuse in `bedrock/main.c`, charge reports
    and the associated A4 teardown checks. Delete `INIT_DIRTY_RESERVE`
    and the share-based `INIT_BINARY_MAX` calculation in `cell/init.h`,

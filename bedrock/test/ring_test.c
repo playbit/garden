@@ -2670,7 +2670,9 @@ static void world_end(void) {
     uint32_t end = store_space_end();
     for (uint32_t i = 0; i < end; i++) {
         const struct store_space_state* state = store_space_state(i);
-        CHECK(!state->units && !state->dirty && !state->discarded);
+        CHECK(
+            !state->units && !state->dirty && !state->discarded && !state->edits && !state->groups
+            && !state->paths);
     }
     /* Finish pending unlinks, including the flush that ends their timing.
      * No holder remains to stall the walk between input streams. */
@@ -5465,6 +5467,129 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     CHECK(!mapped_block(0, va, 1)[off]);
 }
 
+/* Keep just the working block and its pinned shadow. B is stopped
+ * with an outstanding READ grant as A spills both WRITE aliases. */
+static void spill_trace(
+    struct sys_slot map, uint64_t owner, uint64_t alias, uint32_t block, uint64_t off) {
+    struct cell*    a = bedrock_cell(0);
+    struct cell*    b = bedrock_cell(1);
+    uint64_t        va = map.f + block * SYS_BLOCK_SIZE;
+    uint64_t        pin = SYS_EXTENT_VA + block * SYS_BLOCK_SIZE;
+    uint64_t        other = map.f + (1 - block) * SYS_BLOCK_SIZE;
+    struct sys_slot second = map;
+    second.a = alias;
+    second.b = block;
+    second.c = 1;
+    second.f = map.f + 4 * SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, second) == (int64_t)second.f);
+    trace_fault(0, second.f, true, false);
+    CHECK(mapped_block(0, second.f, 3) == mapped_block(1, va, 1));
+    struct sys_slot pressure = second;
+    pressure.a = owner;
+    pressure.f += SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, pressure) == (int64_t)pressure.f);
+    trace_fault(0, other, false, false); /* keep the opposite kind */
+    struct sys_slot load = { .op = SYS_OP_SPACE_PREPARE, .a = pressure.f, .b = SYS_RIGHT_READ };
+    uint64_t        gen = store_flush_target(), free = store_available();
+    uint32_t        head = b->cq_head, events = a->cq_head;
+    space_test_limit = 2;
+    while_reader_busy(load);
+    CHECK(!grant_at(0, va) && !grant_at(0, second.f) && !grant_at(1, va));
+    CHECK(mapped_block(1, pin, 1)[off] == 11);
+    CHECK(store_flush_target() == gen && store_available() == free && a->share.dirty[!block] == 1);
+    struct sys_slot prepare = { .op = SYS_OP_SPACE_PREPARE, .a = second.f };
+    CHECK(mail_op(0, prepare) == SYS_E_FULL); /* pressure's grant is kept */
+    CHECK(!grant_at(0, second.f) && mapped_block(1, pin, 1)[off] == 11);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = owner }) == 0);
+    trace_fault(1, va, false, false);
+    CHECK(mapped_block(1, va, 1)[off] == 22);
+    CHECK(mail_op(0, prepare) == 0);
+    CHECK(mapped_block(0, second.f, 3) == mapped_block(1, va, 1));
+    ((uint8_t*)mapped_block(0, second.f, 3))[off] = 23;
+    CHECK(mapped_block(1, va, 1)[off] == 23);
+
+    /* Snapshot after reload. The earlier pin is still on revision 11. */
+    space_test_limit = 3;
+    struct sys_slot late = second;
+    late.a = (uint64_t)mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = map.a, .b = SYS_RIGHT_SNAPSHOT });
+    late.e = SYS_SPACE_MAP_SNAPSHOT;
+    late.f += 2 * SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, late) == (int64_t)late.f && mapped_block(0, late.f, 1)[off] == 11);
+    CHECK(mail_op(0, pressure) == (int64_t)pressure.f);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    trace_fault(0, other, false, false);
+    CHECK(mail_op(0, load) == 0 && !grant_at(0, second.f) && !grant_at(1, va));
+    CHECK(store_flush_target() == gen && a->cq_head == events && b->cq_head == head);
+    CHECK(mapped_block(1, pin, 1)[off] == 11 && mapped_block(0, late.f, 1)[off] == 11);
+    space_test_limit = 0;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = late.a }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = owner }) == 0);
+}
+
+/* A moved READ in a mailbox keeps the private leaf and its original
+ * charge alive even after the writer exits. */
+static void spill_move(void) {
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    uint32_t     left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    int64_t tx = give(a, left, SYS_RIGHT_SEND), rx = give(b, right, SYS_RIGHT_RECV);
+    CHECK(
+        mail_op(
+            1,
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
+        == 0);
+    int64_t         h = space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)h,
+        .c = 2,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    struct sys_slot pressure = map;
+    pressure.a = (uint64_t)space_paid(a, SYS_RIGHT_READ);
+    pressure.f = SYS_EXTENT_VA;
+    CHECK(mail_op(0, map) == (int64_t)map.f && mail_op(0, pressure) == (int64_t)pressure.f);
+    uint32_t block = next() & 1;
+    uint64_t va = map.f + block * SYS_BLOCK_SIZE;
+    space_test_limit = 1;
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_SPACE_PREPARE,
+                .a = va,
+                .b = SYS_RIGHT_READ,
+                .flags = SYS_REPORT_DISK_FULL })
+        == SYS_E_INVALID);
+    CHECK(!grant_at(0, va));
+    trace_fault(0, va, true, false);
+    ((uint8_t*)mapped_block(0, va, 3))[0] = 57;
+    trace_fault(0, map.f + (1 - block) * SYS_BLOCK_SIZE, false, false);
+    trace_fault(0, pressure.f + block * SYS_BLOCK_SIZE, false, false);
+    CHECK(!grant_at(0, va) && a->share.dirty[!block] == 1);
+    space_test_limit = 0;
+    /* Cross a level boundary with a private leaf. The new ancestor
+     * needs a pair before growth, refunded with the original path. */
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = map.a, .b = 511 }) == 513);
+    CHECK(send_space(tx, h, SYS_CAP_MOVE) == 0 && a->share.dirty[!block] == 1);
+    map.a = (uint64_t)take_space(rx);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
+    CHECK(a->state == CELL_FREE && a->share.dirty[!block] == 1);
+    CHECK(mail_op(1, map) == (int64_t)map.f);
+    trace_fault(1, va, false, false);
+    CHECK(mapped_block(1, va, 1)[0] == 57);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }) == 0);
+    CHECK(!grant_at(1, va) && !a->share.dirty[!block]);
+    uint64_t incarnation = a->incarnation;
+    CHECK(boot_cell(0) == a && a->incarnation != incarnation);
+    cell_wake(a);
+}
+
 static void space_trace(void) {
     struct cell* a = bedrock_cell(0);
     struct cell* b = bedrock_cell(1);
@@ -5546,6 +5671,10 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 3) == before && mapped_block(1, pin, 1) != before);
     ((uint8_t*)mapped_block(0, va, 3))[off] = 22;
     CHECK(mapped_block(1, va, 1)[off] == 22 && mapped_block(1, pin, 1)[off] == 11);
+    again = mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_SPACE_OPEN, .a = owner, .b = id[0], .c = id[1] });
+    CHECK(again > 0);
+    spill_trace(map, owner, (uint64_t)again, block, off);
     uint32_t head = b->cq_head;
     int64_t  second = mail_op(0, commit);
     CHECK(second > first && b->cq_head == head + 1);
@@ -5553,7 +5682,11 @@ static void space_trace(void) {
     uint64_t                revision[2] = { snap.a, (uint64_t)second };
     CHECK(event->kind == SYS_EVENT_REVISION && event->size == sizeof revision);
     CHECK(!memcmp(event->payload, revision, sizeof revision));
-    CHECK(mapped_block(0, va, 1)[off] == 22 && mapped_block(1, pin, 1)[off] == 11);
+    CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
+    trace_fault(0, va, false, false);
+    CHECK(mapped_block(0, va, 1)[off] == 23);
+    trace_fault(1, va, false, false);
+    CHECK(mapped_block(1, va, 1)[off] == 23);
 
     /* A discard revokes both live grants, including B's deferred one.
      * Closing the last live handle abandons both the working zeros
@@ -5572,7 +5705,7 @@ static void space_trace(void) {
     CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
     CHECK(!grant_at(0, other) && !a->share.dirty[0] && !a->share.dirty[1]);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = snap.a }) == 0);
-    CHECK(mail_op(1, snap) == (int64_t)snap.f && mapped_block(1, pin, 1)[off] == 22);
+    CHECK(mail_op(1, snap) == (int64_t)snap.f && mapped_block(1, pin, 1)[off] == 23);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
 
     /* Reload after last close. Refusing a free unit forces eviction of
@@ -5583,7 +5716,7 @@ static void space_trace(void) {
     map.a = (uint64_t)reopened;
     CHECK(mail_op(0, map) == (int64_t)map.f);
     trace_fault(0, va + off, false, false);
-    CHECK(mapped_block(0, va, 1)[off] == 22);
+    CHECK(mapped_block(0, va, 1)[off] == 23);
     CHECK(boot_cell(1) == b);
     cell_set_heap(b, give(b, fixture_space(), SYS_RIGHT_READ | SYS_RIGHT_WRITE));
     cell_wake(b);
@@ -5596,7 +5729,7 @@ static void space_trace(void) {
     trace_fault(1, heap + off, false, false);
     CHECK(!host_refuse && !grant_at(0, va) && mapped_block(1, heap, 1)[off] == 0);
     trace_fault(0, va + off, false, false);
-    CHECK(mapped_block(0, va, 1)[off] == 22);
+    CHECK(mapped_block(0, va, 1)[off] == 23);
     trace_fault(0, other + off, false, false);
     CHECK(!mapped_block(0, other, 1)[off]);
     pending_trace(owner, (uint64_t)reopened, va, off);
@@ -5944,6 +6077,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     handoff_recall();
+    world_end();
+    run_start(bytes, size, seed);
+    spill_move();
     world_end();
     run_start(bytes, size, seed);
     space_trace();

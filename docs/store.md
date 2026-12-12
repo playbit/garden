@@ -799,7 +799,7 @@ that order.
 [Blob constants in G](file_system.md#blob-constants-in-g)
 
 The filesystem requests `SYS_REPORT_DISK_FULL` around one synchronous record
-operation. CREATE, GROW and COMMIT report a disk reservation refusal as
+operation. CREATE, GROW, write PREPARE and COMMIT report a disk reservation refusal as
 `SYS_E_DISK_FULL` after ordinary growth and admission. Other capacity
 failures retain their original codes. A retryable edit retains its dirty
 extent, and a refused seal restores its journal slot and KV index.

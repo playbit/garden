@@ -11,13 +11,12 @@
  * then checks COMMIT: a COMMIT of the store and a space of its own with
  * one dirty block, 1,025, is SYS_E_FULL and leaves both dirty; the space
  * alone commits; the store alone, 1,024 blocks of four slots' writes,
- * commits. Run on a machine whose pool holds 1,024 dirty blocks and their
- * loads, 8,192 MiB, and with incognito=1, since the store's block 0 holds
- * the numbers and the commit is real:
- *   ./run.sh incognito=1 mem=8192 _build/tests/spacedirt.bin
+ * commits. The third checks each tag before and after publication.
+ * Run at 2,048 MiB to spill with 512 huge units, or at 8,192 MiB for
+ * the resident case. Use a fresh store for the ticket counters.
+ *   ./run.sh incognito=1 mem=2048 _build/tests/spacedirt.bin
  *     _build/tests/spacedirt.bin _build/tests/spacedirt.bin
- *     _build/tests/spacedirt.bin
- * On 2,048 MiB the pool's 512 huge units end the cells first. */
+ *     _build/tests/spacedirt.bin */
 #include "cell/cell.h"
 
 #define CELLS  4
@@ -93,8 +92,17 @@ static void check(int64_t store, struct shared* s) {
      * through, and the last cell would say so and exit 1. */
     uint64_t end = cell_ticks() + 2 * cell_ticks_per_second();
     while (cell_ticks() < end) {}
-    if (cell_commit(&store, 1, SYS_COMMIT_SYNC) <= 0) {
-        fail("the store commits alone");
+    cell_space_unmap(store); /* replace the third writer's range with the full view */
+    const volatile uint8_t* tags = cell_space_map(store, 1, BLOCKS - 1);
+    if (!tags)
+        fail("the shared range maps");
+    for (unsigned pass = 0; pass < 2; pass++) {
+        if (pass && cell_commit(&store, 1, SYS_COMMIT_SYNC) <= 0)
+            fail("the store commits alone");
+        for (uint64_t b = 0; b < BLOCKS - 1; b++) {
+            if (tags[b * SYS_BLOCK_SIZE] != (b < BLOCKS - 2))
+                fail(pass ? "committed tag" : "live tag");
+        }
     }
     SAY("spacedirt: the store alone, 1024 dirty blocks of four slots: committed\n");
     SAY("spacedirt: ok\n");
