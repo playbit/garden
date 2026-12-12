@@ -110,9 +110,9 @@ enum source_ap_op {
 /* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
-#define SOURCE_IF_SESSION    0x40
-#define SOURCE_EXPORT_PUBLIC 0x100 /* PUBLISH: export reachable bytes to the public blob provider \
-                                    */
+#define SOURCE_IF_SESSION 0x40
+/* PUBLISH: export reachable bytes to the public blob provider. */
+#define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
 /* BUILD modes returning a byte hash on OUT. RUNTIME builds sys.runtime
