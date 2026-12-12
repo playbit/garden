@@ -127,8 +127,9 @@ flowchart LR
   `cell_in_ram` admits is a fault in the test.
 - **A failure** is `sv_die` or one of the core's own checks, a
   sanitizer's report, or a check of the test's: each object's counts
-  against the capabilities in the tables and the queues, one writer an
-  object, whole receiver lists, a cell ended for a ring out of protocol,
+  against the capabilities in the tables and the queues, at most one
+  active writer except for Spaces, the Instance and Clipboard, whole
+  receiver lists, a cell ended for a ring out of protocol,
   no wake lost and no pause uncounted, a parked WAIT served before its
   cell runs, and at a run's end no object, promise or charge left.
   No bytes of a cell's may reach a core invariant failure.
@@ -262,8 +263,12 @@ sequenceDiagram
     S-->>B: Revoke live grant before resume, snapshot still 11
 ```
 
-The trace also checks rollback of a partial snapshot map, the last live
-close, reload after eviction, and slot reuse. The mixed stream submits
+Two opens through a writable owner can grant WRITE to the same block.
+The trace checks that commit closes both writable grants and that dropping
+one handle keeps the other mapped. Under memory pressure the pool must
+refuse a competing load while the only candidate is pinned. A clean
+unpinned block can be evicted and reloaded. The trace also checks rollback
+of a partial snapshot map, the last live close and slot reuse. The mixed stream submits
 Space operations and faults. [Paired hello measurements](measurements/sv-a4-space.md)
 
 Still open are RAM beyond the first GiB and scheduling peers at arbitrary

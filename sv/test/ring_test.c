@@ -58,9 +58,9 @@
  *
  * After every step: each object's counts of holders, senders, receivers,
  * writers and snapshot holders are those of the capabilities in the
- * tables, in the queues and of sv's own; no object but the Instance and the
- * Clipboard has two capabilities with WRITE that are not a lender's
- * (CAP_CLONE gives none); every endpoint's list of receivers is whole
+ * tables, in the queues and of sv's own. Only the Instance, Clipboard
+ * and Spaces can have more than one active WRITE handle. Every
+ * endpoint's list of receivers is whole
  * (endpoint_check) and no record's credit is past the CQ; no object is
  * live that the count does not reach. A cell that rang with a ring
  * cell/sys.h does not allow (a head out of range or at the tail, a tail or
@@ -1935,6 +1935,10 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             break;
         }
         case SYS_OP_SPACE_OPEN:
+            s->a = handle(c, SYS_OBJ_SPACE);
+            s->b = m.next_id; /* latest ID from store_random_id, through a possible owner */
+            s->c = 2;
+            break;
         case SYS_OP_SPACE_GROW:
             s->a = handle(c, SYS_OBJ_SPACE);
             s->b = b % 4u;
@@ -2285,7 +2289,10 @@ static void audit(void) {
         if (o->kind == SYS_OBJ_CHANNEL)
             CHECK(o->senders == n->senders && o->receivers == n->receivers);
         CHECK(o->holds != 0 || (o->kind == SYS_OBJ_CHANNEL && m.objects[o->peer].holds != 0));
-        CHECK(n->active <= 1 || o->kind == SYS_OBJ_INSTANCE || o->kind == SYS_OBJ_CLIPBOARD);
+        /* SPACE_OPEN inherits WRITE from the owner even when the Space
+         * already has a writer. Its writer count is checked above. */
+        if (o->kind != SYS_OBJ_SPACE && o->kind != SYS_OBJ_INSTANCE && o->kind != SYS_OBJ_CLIPBOARD)
+            CHECK(n->active <= 1);
     }
 }
 
@@ -4845,8 +4852,22 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 0);
     space_fault(0, va + off, true, false);
     ((uint8_t*)mapped_block(0, va, 3))[off] = 11;
+
+    /* A second open inherits WRITE from the owner. Commit closes both
+     * grants. Dropping one handle must leave the other mapped. */
+    int64_t again = mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_SPACE_OPEN, .a = owner, .b = id[0], .c = id[1] });
+    CHECK(again > 0 && again != h);
+    struct sys_slot alias = map;
+    alias.a = (uint64_t)again;
+    alias.f = SYS_EXTENT_VA;
+    CHECK(mail_op(0, alias) == (int64_t)alias.f);
+    space_fault(0, pin + off, true, false);
+    CHECK(mapped_block(0, pin, 3) == mapped_block(0, va, 3));
     int64_t first = mail_op(0, commit);
-    CHECK(first > 0 && mapped_block(0, va, 1)[off] == 11);
+    CHECK(first > 0 && mapped_block(0, pin, 1) == mapped_block(0, va, 1));
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias.a }) == 0);
+    CHECK(!grant_at(0, pin) && mapped_block(0, va, 1)[off] == 11);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
     CHECK(!grant_at(0, va));
 
@@ -4864,6 +4885,16 @@ static void space_trace(void) {
     space_fault(1, va + off, true, true);
     const uint8_t* before = mapped_block(1, pin, 1);
     CHECK(mapped_block(1, va, 1) == before);
+    /* Deny a free unit of the same kind. The only clean block is
+     * pinned, so a snapshot of the owner's own block must fail. */
+    struct sys_slot competing = snap;
+    competing.a = owner;
+    competing.b = block;
+    competing.c = 1;
+    host_refuse = 1;
+    CHECK(mail_op(0, competing) == SYS_E_FULL && !host_refuse);
+    CHECK(
+        mapped_block(1, va, 1) == before && mapped_block(1, pin, 1) == before && before[off] == 11);
     while_reader_busy((struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va });
     CHECK(mapped_block(0, va, 3) == before && mapped_block(1, pin, 1) != before);
     ((uint8_t*)mapped_block(0, va, 3))[off] = 22;
