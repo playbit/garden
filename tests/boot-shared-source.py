@@ -388,5 +388,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, help="also test a new profile of this packaged Garden.app")
     package = parser.parse_args().package
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory() as directory:
         exercise(Path(directory), package.resolve() if package else None)
