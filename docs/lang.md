@@ -1547,11 +1547,17 @@ send still receives its completion after the capability moves.
   [Channels between machines](concurrency.md#61-channels-between-machines)
   A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver
-  requests one message per parked coroutine. A byte-stream reader may also request a bounded batch with `std.mailbox.prefetch`. Messages can also arrive
+  requests one message per parked coroutine. A byte-stream reader may also
+  request a bounded batch with `std.mailbox.prefetch`. Messages can arrive
   before the first request, or on credit left by a canceled receive or
-  `select` that took another case. They wait locally for a reader. If the
-  cell ends, drops or transfers its last read end first, those messages are
-  lost even though the sender saw completion.
+  `select` that took another case. They wait locally for a reader. When a raw
+  `cap Mailbox` arrives, the runtime switches it to counted delivery and
+  saves messages already on the completion queue. Each saved message uses
+  one page of cell RAM. Reading or discarding it makes the page available
+  to later Mailbox grants in that cell. The program can read these messages
+  directly or through `std.mailbox.open` and `std.mailbox.packets`, in
+  arrival order. If the cell ends, drops or transfers its last read end
+  first, those messages are lost even though the sender saw completion.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, the supervisor says when a slot is free,

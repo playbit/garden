@@ -2,12 +2,9 @@
 -- messages. It must fit in the ordinary stash whichever reader reserves first.
 type Reply = rec value int, memory opt cap Memory, bytes arr 3968 byte
 
--- The grant and any standing traffic are still being dispatched. A
--- prefetch that cannot issue credit must report that it did not do so.
 fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack wchan int, first bool = {
   try send ack 1
   var input = try recv grants
-  assert !std.mailbox.prefetch input 16
   assert try recv proceed == 1
   if first then assert std.mailbox.prefetch input 16
   select {

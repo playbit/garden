@@ -46,7 +46,7 @@ G_RT int g_sv_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind) {
  * long as the Display or the Input is held, unasked, and one at the head
  * would stop every message and TAKEN behind it from reaching coroutines
  * that wait for them. */
-static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
+static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* direct) {
     struct g_xfer x;
     g_xfer_event(&x, e);
     if (ch == (struct g_chan*)0) {
@@ -103,7 +103,9 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
     }
     int32_t  node = ch->recvq;
     uint8_t* dst = (uint8_t*)0;
-    if (ok && node != 0) {
+    if (ok && direct) {
+        dst = direct;
+    } else if (ok && node != 0) {
         dst = (uint8_t*)g_node(node)->data;
     } else if (ok) {
         if (x.recs != 0 && g_chan_free() < x.recs) {
@@ -126,7 +128,7 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
             return 0;
         }
     }
-    if (!ch->settling && ch->credits != 0) {
+    if (!direct && !ch->settling && ch->credits != 0) {
         ch->credits--;
     }
     if (!ok) {
@@ -143,13 +145,15 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
         *(int64_t*)(void*)dst = n / m->elem;
         memcpy(dst + 8, payload, (size_t)n);
     } else {
-        if (node != 0)
+        if (direct || node != 0)
             g_msg_take(ch->tag, dst, payload, n);
         else
             memcpy(dst, payload, (size_t)n); /* relocatable bytes in the stash */
     }
     x.i = 0;
     g_msg_in(ch->tag, dst, &x, 1);
+    if (direct)
+        return 2; /* a standing message read directly into its receiver */
     if (node != 0) {
         (void)g_q_pop(&ch->recvq, &ch->recvq_tail);
         g_fire(node, node % (int32_t)G_WAIT_MAX);
@@ -160,7 +164,7 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
 
 /* A message to the record of its endpoint. */
 static int g_sv_message(const struct sys_event* e) {
-    return g_sv_deliver(g_sv_record(e->endpoint, 1), e);
+    return g_sv_deliver(g_sv_record(e->endpoint, 1), e, NULL);
 }
 
 /* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
@@ -314,7 +318,7 @@ G_COLD int g_sv_starts(void) {
 /* The queue read out, each event to its record, in order. 0 the queue is
  * empty: every settling record has seen what came unasked and pulls for
  * its receivers from here; 1 a message waits at the head (g_sv_message);
- * 2 a grant or the turn's bound yields to a runnable receiver, so a peer feeding
+ * 2 the turn's bound yields to a runnable receiver, so a peer feeding
  * the queue as fast as it is read cannot keep the coroutines it woke
  * from running. Bound: four queues of events a call. */
 G_COLD int g_sv_dispatch(void) {
@@ -348,22 +352,16 @@ G_COLD int g_sv_dispatch(void) {
             if (!g_sv_message(e)) {
                 return 1;
             }
-            /* A grant can bring a raw Mailbox. Give its receiver a turn
-             * to open it before inspecting standing traffic on that handle. */
-            if (e->ncaps && g_runq) {
-                cell_event_done();
-                return 2;
-            }
         } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
             g_sv_note(e);
         } else if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_sv_cell(e);
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
-            if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {
+            if (!g_sv_deliver(&g_chans[g_frames_chan], e, NULL)) {
                 return 1;
             }
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
-            if (!g_sv_deliver(&g_chans[g_inputs_chan], e)) {
+            if (!g_sv_deliver(&g_chans[g_inputs_chan], e, NULL)) {
                 return 1;
             }
         } else {

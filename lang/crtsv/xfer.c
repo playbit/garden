@@ -48,6 +48,98 @@ static void g_sv_drop(uint64_t h) {
     }
 }
 
+/* A raw Mailbox can arrive with messages already delivered for its handle.
+ * Make it counted before releasing the grant. Only the messages already in
+ * this CQ can then precede the first explicit read. Keep their bytes and
+ * attachments with that handle until it is opened, read, moved or dropped. */
+#if G_MAILBOX_GRANTS
+struct g_standing {
+    struct g_standing* next;
+    uint64_t           port;
+    uint32_t           size, ncaps;
+    uint64_t           caps[SYS_MSG_CAPS];
+    uint8_t            bytes[SYS_MSG_MAX];
+};
+_Static_assert(sizeof(struct g_standing) <= SYS_PAGE_SIZE, "one standing message per pool page");
+
+static struct g_standing *g_standing, *g_standing_free;
+
+static int g_mail_waiting(int64_t port) {
+    for (const struct g_standing* s = g_standing; s; s = s->next) {
+        if (s->port == (uint64_t)port)
+            return 1;
+    }
+    return 0;
+}
+
+static void g_mail_grant(int64_t port) {
+    if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0) < 0)
+        return; /* A capability without RECV cannot have standing messages. */
+    /* Slot zero holds the grant itself. Remove newest first and prepend, so
+     * the list delivers this endpoint's messages in their original order. */
+    for (uint32_t k = SYS_CQ_ENTRIES - 1; k != 0; k--) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
+            continue;
+        struct g_standing* s = g_standing_free;
+        if (s)
+            g_standing_free = s->next;
+        else if (!(s = cell_pool_run(1)))
+            G_FAIL("mailbox: no RAM for a standing message\n");
+        s->port = e->endpoint;
+        s->size = e->size;
+        s->ncaps = e->ncaps;
+        memcpy(s->caps, e->caps, e->ncaps * sizeof(uint64_t));
+        memcpy(s->bytes, e->payload, e->size);
+        s->next = g_standing;
+        g_standing = s;
+        cell_event_remove(k);
+    }
+}
+
+/* Only a grant with standing traffic takes pages. Each page is reused when
+ * read or discarded. Handles include their generation. */
+static const struct sys_event* g_mail_take(int64_t port) {
+    for (struct g_standing** at = &g_standing; *at; at = &(*at)->next) {
+        struct g_standing* s = *at;
+        if (s->port != (uint64_t)port)
+            continue;
+        static struct sys_event e;
+        e.endpoint = s->port;
+        e.kind = SYS_EVENT_MESSAGE;
+        e.size = s->size;
+        e.ncaps = s->ncaps;
+        memcpy(e.caps, s->caps, s->ncaps * sizeof(uint64_t));
+        memcpy(e.payload, s->bytes, s->size);
+        *at = s->next;
+        s->next = g_standing_free;
+        g_standing_free = s;
+        return &e;
+    }
+    return NULL;
+}
+
+static void g_mail_forget(int64_t port) {
+    const struct sys_event* e;
+    while ((e = g_mail_take(port))) {
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            g_sv_drop(e->caps[i]);
+        g_untaken++;
+    }
+}
+#else
+    #define g_mail_waiting(port) 0
+    #define g_mail_grant(port)   ((void)0)
+    #define g_mail_take(port)    ((const struct sys_event*)0)
+    #define g_mail_forget(port)  ((void)0)
+#endif
+
+static __attribute__((unused)) void g_mailbox_drop(int64_t h) {
+    g_mail_forget(h);
+    if (h > 0)
+        g_sv_drop((uint64_t)h);
+}
+
 /* A MSG_RECV of n credits pushed: the next doorbell serves it, the WAIT's
  * when the cell has nothing else to do. cell/hcall.c keeps the slots of at
  * most SYS_CQ_ENTRIES pushed pulls between two doorbells, so the ring is
@@ -90,7 +182,7 @@ G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
     if (!ch->sv || !ch->sv_r || ch->events || g_recv_dead(ch) || count < 1 || ch->settling
         || count > SYS_CQ_ENTRIES)
         return 0;
-    if (ch->credits || ch->count || ch->then_seq)
+    if (ch->credits || ch->count || ch->then_seq || (ch->duplex && g_mail_waiting(ch->sv_r)))
         return 1;
     uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
     if (ch->room < room) {
@@ -148,8 +240,19 @@ static uint32_t g_chan_free(void) {
     return n;
 }
 
+static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* direct);
+
 /* The first stashed value into dst: 1, or 0 when there is none. */
 static int g_sv_stashed(struct g_chan* ch, void* dst) {
+    if (ch->duplex) {
+        const struct sys_event* e;
+        while ((e = g_mail_take(ch->sv_r))) {
+            if (g_sv_deliver(ch, e, dst) == 2)
+                return 1;
+            if (ch->strict && ch->malformed)
+                return 0;
+        }
+    }
     int64_t  size = 0;
     uint8_t* p = g_buf_first(ch, &size);
     if (p == (uint8_t*)0) {

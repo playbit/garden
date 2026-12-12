@@ -17,6 +17,8 @@
  * wakes come before the cell sleeps. */
 static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        if (x->kind[i] == G_K_MAILBOX)
+            return 0; /* retiring its standing traffic may drop attachments */
         if (x->kind[i] == G_K_CAP) {
             continue;
         }
@@ -70,7 +72,7 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
     }
     struct g_chan* rc = g_chan_at(next);
     if (!rc->sv || rc->sv_r == 0 || g_recv_dead(rc) || rc->count != 0 || rc->recvq != 0
-        || rc->then_seq != 0 || !g_moves_quietly(x, rc)
+        || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->sv_r)) || !g_moves_quietly(x, rc)
         || cell_event_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
@@ -514,14 +516,15 @@ G_RT int g_mail_submit_many(
 }
 
 G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
-    int64_t result = hcall(SYS_OP_MSG_RECV, port, 1, 0, 0, 0, 0);
+    const struct sys_event* saved = g_mail_take(port);
+    int64_t                 result = saved ? 0 : hcall(SYS_OP_MSG_RECV, port, 1, 0, 0, 0, 0);
     if (result > 0 || result == SYS_E_CLOSED) {
         int64_t cancel = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
         if (cancel < 0)
             return cancel;
     }
     for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
-        const struct sys_event* e = cell_event_peek(k);
+        const struct sys_event* e = saved ? saved : cell_event_peek(k);
         if (!e)
             break;
         if (e->endpoint != (uint64_t)port)
@@ -543,7 +546,8 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
             *gift = e->ncaps ? (int64_t)e->caps[0] : 0;
             result = e->size;
         }
-        cell_event_remove(k);
+        if (!saved)
+            cell_event_remove(k);
         return result;
     }
     return result < 0 ? result : SYS_E_BUSY;

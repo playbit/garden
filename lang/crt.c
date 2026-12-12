@@ -89,6 +89,7 @@ static void rt_tables(struct emitter* em) {
         "#define G_CHANNEL_BYTES_MAX %u\n"
         "#define G_INPUT_STASH_BYTES %s\n"
         "#define G_CHANNEL_VBYTES %u\n"
+        "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
         "#define G_PADDED %u\n"
         "#define G_PACKET_TAG %u\n"
@@ -101,6 +102,7 @@ static void rt_tables(struct emitter* em) {
         em->inputs_tag ? "((8 + ((sizeof(struct sys_input) + 7) & ~(size_t)7)) * SYS_INPUT_QUEUE)"
                        : "0",
         CO_CHANNEL_VBYTES,
+        (unsigned)em->mailbox_grants,
         em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
         (unsigned)em->padded,
         em->packet_tag,

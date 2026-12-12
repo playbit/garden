@@ -1,0 +1,66 @@
+/* Peer for tests.mail_grants.main. Each grant has traffic waiting before the
+ * move, including a Memory and three attachments whose retirement is observable. */
+#include "cell/cell.h"
+
+static int64_t mailbox(int64_t* gift) {
+    uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
+    int64_t  port = cell_channel_create(4, rights, rights, gift);
+    cell_assert(port > 0 && *gift > 0);
+    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, *gift, 0, 0, 0, 0, 0) == 0);
+    return port;
+}
+
+static const struct sys_event* message(int64_t h) {
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)h)
+            return e;
+        cell_event_done();
+    }
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    int64_t                 control = (int64_t)boot->boot_cap;
+    const struct sys_event* e = message(control);
+    cell_assert(e->ncaps == 1 && e->size == 1 && e->payload[0] == 'A');
+    int64_t signal = (int64_t)e->caps[0];
+    cell_event_done();
+    int64_t ports[6], gifts[6], probes[3];
+    for (uint32_t i = 0; i < 6; i++)
+        ports[i] = mailbox(&gifts[i]);
+    static const uint8_t bytes[] = { 11, 12, 21, 31, 41, 51, 42, 61 };
+    cell_assert(cell_msg_send(ports[0], bytes, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(ports[0], bytes + 1, 1, NULL, 0, 0) == 0);
+    int64_t mem = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(mem > 0 && cell_msg_send(ports[1], bytes + 2, 1, &mem, 1, 0) == 0);
+    for (uint32_t i = 0; i < 3; i++) {
+        int64_t attached;
+        probes[i] = mailbox(&attached);
+        cell_assert(cell_msg_send(ports[2 + i], bytes + 3 + i, 1, &attached, 1, 0) == 0);
+    }
+    cell_assert(cell_msg_send(ports[5], bytes + 7, 1, NULL, 0, 0) == 0);
+    static const struct sys_cap_slot payload[] = {
+        { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
+    };
+    cell_assert(cell_msg_send(control, payload, sizeof payload, gifts, 6, 0) >= 0);
+    static const int64_t ready = 42;
+    cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
+    e = message(control);
+    cell_assert(e->size == sizeof payload && e->ncaps == 1);
+    int64_t returned = (int64_t)e->caps[0];
+    cell_event_done();
+    e = message(control); /* the move and its local cleanup have both finished */
+    cell_assert(e->size == 1 && e->ncaps == 0 && e->payload[0] == 'Z');
+    cell_event_done();
+    /* The forwarded handle still works. Its standing traffic belonged to
+     * the original recipient and was released with that recipient's copy. */
+    cell_assert(cell_msg_send(ports[4], bytes + 6, 1, NULL, 0, 0) == 0);
+    e = message(returned);
+    cell_assert(e->ncaps == 0 && e->size == 1 && e->payload[0] == 42);
+    cell_event_done();
+    for (uint32_t i = 0; i < 3; i++)
+        cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    static const char ok[] =
+        "mail_grants peer: moved mailbox works, discarded attachments closed\n";
+    cell_write(ok, sizeof ok - 1);
+}

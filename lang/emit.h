@@ -207,6 +207,7 @@ struct emitter {
     uint32_t envelope_tag; /* assigned separately from a spawned program's endpoint T */
     uint32_t frames_tag;   /* the message type of the program's std.display.frames T, 0 for none */
     uint32_t frames_type;
+    bool     mailbox_grants;              /* a message may carry a raw Mailbox */
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
     bool     padded;                      /* the program calls std.mailbox.padded */
     uint32_t packet_tag, packet_send_tag; /* std.mailbox.packets: inbound value and byte writer */

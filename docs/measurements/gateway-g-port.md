@@ -90,6 +90,9 @@ median in the within-VM comparison.
 On separate boots, the existing `tests/hello` measured 1,594 ns per
 synchronous NOP and 11 ns per batched NOP before these changes,
 1,770 ns and 7 ns on the initial update, 1,542 ns and 8 ns on the
-batched writer, and 1,157 ns and 6 ns on the final signed image. Each
-boot ran a million NOPs per case. Hello exercises the supervisor independently of the gateway
-and had one sample per image.
+batched writer, and 1,157 ns and 6 ns on the signed image at `c3203a39`.
+The later mailbox grant and reader-lifetime checks repeated hello on the
+same VM configuration. It measured 1,187 ns synchronous and 6 ns batched
+before the fixes, and 1,144 ns and 5 ns afterward. Each boot ran a
+million NOPs per case. Hello exercises the supervisor independently of
+the gateway and had one sample per image.

@@ -401,6 +401,13 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     strcpy(out, r); /* nop, monotime: the slot's result */
 }
 
+/* A raw Mailbox may own standing deliveries in the cell as well as its
+ * capability in sv, so its drop cannot be pushed as a bare syscall. */
+static int direct_cap_drop(struct emitter* em, uint32_t arg) {
+    const struct type* t = ty(em, ntype(em, arg));
+    return t->kind == TY_CAP && (!em->co->conc || (t->a != CAP_MAILBOX && t->a != CAP_ANY));
+}
+
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
@@ -418,9 +425,7 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     }
     /* drop is CAP_DROP for a capability only; a wchan, rchan, task or a value
      * holding handles drops in the cell's own runtime (lang/cco.c) */
-    if (strcmp(sys_at(s)->name, "drop") == 0
-        && (e->b == 0 || ty(em, ntype(em, e->b))->kind != TY_CAP))
-    {
+    if (strcmp(sys_at(s)->name, "drop") == 0 && (e->b == 0 || !direct_cap_drop(em, e->b))) {
         return 0;
     }
     /* a pushed write's bytes must be in RAM until the flush: a literal is,
@@ -697,7 +702,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_CHANNEL:    xchannel(em, n, out); return;
         case SB_CLONE:      xclone(em, n, out); return;
         case SB_DROP:
-            if (ty(em, ntype(em, args))->kind == TY_CAP) {
+            if (direct_cap_drop(em, args)) {
                 xsys(em, "drop", n, out); /* CAP_DROP in sv */
                 consume(em, args);
             } else {

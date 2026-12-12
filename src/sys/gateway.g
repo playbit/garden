@@ -266,8 +266,7 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
   }
 }
 
--- Startup has one coroutine. Take each grant and open its Mailbox before
--- suspending, while standing messages for the new handle are still on the CQ.
+-- Init grants the services before the operator port starts the event loop.
 fn main = {
   use std.mailbox
   let _, initial = endpoint Boot
