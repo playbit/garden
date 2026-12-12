@@ -8,9 +8,10 @@
  * call to sv (held, call names the notification that sv answers) or
  * stopped by SIGSTOP after a kick. */
 struct vm {
-    int      pid, pidfd, seal, listener, interrupt;
-    uint32_t kicked, stopped, held, reaped, reply;
-    uint64_t call;
+    struct vm_runtime* runtime; /* NULL for the bootstrap page */
+    int                pid, pidfd, seal, listener, interrupt;
+    uint32_t           kicked, stopped, held, reaped, reply;
+    uint64_t           call;
 };
 
 enum vm_exit_kind {
@@ -41,7 +42,15 @@ struct vm_region {
     int      prot;
 };
 
-/* The selected supervisor supplies one immutable cell runtime. */
+/* During admission code points into frozen Memory. Each live version
+ * instead points at its own immutable executable backing until last reap. */
+struct vm_runtime {
+    uint8_t        id[32];
+    const uint8_t* code;
+    uint32_t       size, isa, users;
+};
+bool vm_runtime_room(const uint8_t id[32]);
+/* The selected supervisor supplies the bootstrap version. */
 extern const uint8_t vm_runtime_id[32];
 
 int64_t vm_init(void);
@@ -86,12 +95,13 @@ bool vm_code_shareable(void);
  * base, the binary's shared pages first when there are any, then the boot
  * state at SYS_STACK_BOTTOM. */
 int64_t vm_make(
-    struct vm*              vm,
-    const struct vm_region* regions,
-    uint32_t                count,
-    uint64_t                pc,
-    uint64_t                x0,
-    struct vm_refusal*      why);
+    struct vm*               vm,
+    const struct vm_runtime* runtime,
+    const struct vm_region*  regions,
+    uint32_t                 count,
+    uint64_t                 pc,
+    uint64_t                 x0,
+    struct vm_refusal*       why);
 void vm_reap(struct vm* vm);
 void vm_destroy(struct vm* vm);
 void vm_terminate(const struct vm* vm);

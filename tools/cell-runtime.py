@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-nm, isa, elf, binary = sys.argv[1:]
+nm, isa, elf, binary, *output = sys.argv[1:]
 code = Path(binary).read_bytes()
 symbols = subprocess.check_output([nm, "--defined-only", "--extern-only", elf], text=True)
 exports = {}
@@ -18,13 +18,15 @@ if exports.keys() != {"memcpy", "memset", "memcmp"}:
 
 # Hash the address contract as well as the bytes. The SDK already hashes
 # start.o, including these absolute symbols and the binary header.
-identity = hashlib.sha256(b"garden-runtime-v1\0" + int(isa, 0).to_bytes(4, "little"))
+artifact = b"garden-runtime-v1\0" + int(isa, 0).to_bytes(4, "little")
 print("#ifdef __ASSEMBLER__")
 for name, address in sorted(exports.items()):
-    identity.update(name.encode() + b"\0" + address.to_bytes(8, "little"))
+    artifact += name.encode() + b"\0" + address.to_bytes(8, "little")
     print(f".global {name}\n.set {name}, 0x{address:x}")
-identity.update(code)
-digest = ", ".join(map(str, identity.digest()))
+artifact += code
+if output:
+    Path(output[0]).write_bytes(artifact)
+digest = ", ".join(map(str, hashlib.sha256(artifact).digest()))
 print(f".byte {digest}")
 print("#else")
 print(f"const uint8_t vm_runtime_id[32] = {{ {digest} }};")

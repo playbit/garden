@@ -855,6 +855,8 @@ static void catalog_assets(uint32_t entries) {
 #define START_SHARE_PART 2
 static uint64_t start_share;
 
+static int64_t runtime_for(int64_t binary, uint64_t size, uint64_t* bytes);
+
 /* CELL_SPAWN of a root from a binary in slot (or SYS_CELL_ANY), boot and
  * sync moved on success, its slot's share of RAM ram_share bytes or 0 for
  * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
@@ -921,6 +923,14 @@ static int64_t cell_start(
         SAY("init: required executable resources unavailable\n");
         return assets;
     }
+    /* Hold the exact same frozen artifact across CHECK and retirement.
+     * Slot and catalog boots still use the supervisor's bootstrap page. */
+    uint64_t runtime_bytes = 0;
+    int64_t  runtime = replace_hash || reusable ? runtime_for(mem, size, &runtime_bytes) : 0;
+    if (runtime < 0) {
+        drop(assets);
+        return runtime;
+    }
     bool    check = replace_hash && live_label(name);
     int64_t r = 0;
     if (replace_hash && !check)
@@ -960,7 +970,7 @@ static int64_t cell_start(
         if (r >= 0) {
             a.assets = (uint64_t)assets;
             a.flags = check ? a.flags | SYS_CELL_CHECK : a.flags & ~(uint64_t)SYS_CELL_CHECK;
-            r = hcall(SYS_OP_CELL_SPAWN, (uint64_t)&a, sizeof a, 0, 0, 0, 0);
+            r = hcall(SYS_OP_CELL_SPAWN, (uint64_t)&a, sizeof a, runtime, runtime_bytes, 0, 0);
         }
         if (!check && r >= 0) {
             made->handle = r;
@@ -990,6 +1000,7 @@ static int64_t cell_start(
         check = false;
         r = retire_label(name, replace_hash);
     }
+    drop(runtime);
     drop(assets);
     return r;
 }
@@ -4040,8 +4051,9 @@ static int64_t binary_read(
  * object of its size filled from the entry's Space, its bytes hashed on
  * the way (binary_read), and a READ capability kept while the one that
  * writes is dropped. The capability, or the error. */
-static int64_t frozen_copy(const uint8_t hash[SHA256_SIZE], const struct binary_entry* e) {
-    int64_t writer = binary_memory(e->size, -1);
+static int64_t frozen_copy(
+    const uint8_t hash[SHA256_SIZE], const struct binary_entry* e, int64_t keep) {
+    int64_t writer = binary_memory(e->size, keep);
     if (writer < 0) {
         return writer;
     }
@@ -4114,6 +4126,35 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     return 0;
 }
 
+/* A direct app's runtime is an ordinary byte hash, available through
+ * PUSH. Protect the pending app from eviction while reading this second
+ * object. No lifetime in the binary pool is needed for the temporary copy. */
+static int64_t runtime_for(int64_t binary, uint64_t size, uint64_t* bytes) {
+    const uint8_t* image = cell_mem_map(binary, NULL);
+    if (!image || size < SYS_BINARY_SHARED + sizeof(uint64_t))
+        return SYS_E_INVALID;
+    const uint8_t* id = image + SYS_BINARY_RUNTIME;
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    if (!memcmp(id, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
+        return 0;
+    struct binary_entry e;
+    int64_t             r = entry_get(id, &e);
+    if (r == 0) {
+        if (e.size <= SYS_RUNTIME_HEADER || e.size > SYS_RUNTIME_MAX)
+            return SYS_E_INVALID;
+        int64_t keep = -1;
+        for (uint32_t i = 0; i < OBJECTS_MAX; i++)
+            if (objects[i].mem == binary)
+                keep = i;
+        r = frozen_copy(id, &e, keep);
+        if (r >= 0)
+            *bytes = e.size;
+    }
+    if (r == KV_E_CORRUPT)
+        (void)entry_drop(id);
+    return r == INIT_E_NOBINARY ? SYS_E_INVALID : r;
+}
+
 /* The object holding the cached binary hash: one that holds it already, or
  * a frozen copy of the entry's bytes (frozen_copy) in a slot taken for it.
  * Its index, or INIT_E_NOBINARY when the cache does not hold the hash,
@@ -4131,7 +4172,7 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     int64_t o = object_holding(hash); /* filled from bytes that hashed to it */
     if (o < 0) {
         o = object_take();
-        int64_t frozen = o < 0 ? o : frozen_copy(hash, &e);
+        int64_t frozen = o < 0 ? o : frozen_copy(hash, &e, -1);
         if (frozen == KV_E_CORRUPT) {
             (void)entry_drop(hash);
         }

@@ -293,36 +293,39 @@ and execute only from its Memory object, one copy for all of its cells
 the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
 
-Different binaries also share the same implementations of `memcpy`,
-`memset` and `memcmp`. The build links [one runtime](../cell/runtime/runtime.ld.S)
-for the target and keeps its symbols in `_build/cell-runtime.elf`. The
-[entry object](../cell/start.S) defines the three absolute addresses and
-carries a digest of the target, export names, addresses and linked bytes.
-The [selected supervisor](../sv/task.c) embeds those bytes and the same
-digest. It fills one fresh backing page, makes its own view read-only,
-and maps that page into each sealed task before entry. The launcher
-and runtime occupy the same 2 MiB region so the runtime can reuse the
-launcher's page table on 4 KiB Linux. A guard separates them from app RAM.
+Cells linked to the same implementation of `memcpy`, `memset` and
+`memcmp` share one physical page. The [runtime link](../cell/runtime/runtime.ld.S)
+gives [start.o](../cell/start.S) three absolute addresses and the SHA-256
+of the target ISA, export names, addresses and linked instructions. Calls
+go directly to those addresses. Every task maps its page RX at
+`SYS_RUNTIME_IPA`, in the launcher's 2 MiB region, reusing the launcher's
+page table on 4 KiB Linux. A guard separates them from app RAM.
 All mutable state belongs to the calling cell.
+
+The [supervisor](../sv/task.c) embeds the bootstrap runtime. Boot and
+catalog starts use it, so rolling back a system root restores its runtime
+offline. A [direct app start](running.md#replace-one-cells-runtime) can
+select a different runtime by the digest at `SYS_BINARY_RUNTIME`. Init
+reads the exact artifact from the byte cache and holds it frozen across
+the check, retirement of the old cell and start of the new one.
 
 ```mermaid
 flowchart LR
-    L[Runtime link] -->|Code and digest| S[Stored supervisor]
-    L -->|Addresses and digest| A[start.o]
-    A --> C[C binary]
-    A --> G[G binary]
-    S --> P[One backing page]
-    P -->|RX| X[C cell]
-    P -->|RX| Y[G cell]
-    C -->|Matching digest| X
-    G -->|Matching digest| Y
+    S[Stored supervisor] --> A[Bootstrap page A]
+    I[Init] -->|Frozen runtime B and app linked to B| V[sv checks digest and exports]
+    V --> B[Page B]
+    A -->|RX| W[Witness]
+    A -->|RX| G[Gateway]
+    B -->|RX| E[Restarted editor]
+    B -->|RX| F[Editor fork]
 ```
 
-A start requires the digest at `SYS_BINARY_RUNTIME` to match. When the
-binary has a writable backing object, the supervisor checks the private
-copy as well. This check detects incompatible builds. It grants no
-authority. A staged root carries its runtime in its supervisor, so an
-offline rollback restores the matching code and addresses together.
+The supervisor checks the ISA and digest against the binary, including
+the private copy if the binary has a writer. Each additional runtime gets
+a fresh backing page with a read-only supervisor view. Up to 64 additional
+versions can be live together. A fork keeps its parent's version. The last
+task using an additional version releases its page when reaped. Validation
+establishes identity and layout. The code runs with the cell's authority.
 [Build identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
 
 Linux delivers synchronous faults on a separate signal stack. The launcher
