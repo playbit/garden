@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Staged G desktop, offline boot to readiness | M5 Max, 430 ms with live Home and 391 ms with sample Home, medians of five alternating pairs. | [Dec 12, G desktop gateway](g4-desktop-gateway.md) |
 | Channel through the AP, two Mac minis over Thunderbolt | 14.024 ms round trip (13.683–14.471), 0.121 MiB/s useful (0.111–0.122), medians of three boot pairs. | [Dec 12, AP and native baselines](ap-link-baseline.md) |
 | Channel through the AP, two Macs over Wi-Fi | 33.200 ms round trip (32.865–34.101), 79.9 KiB/s useful (72.1–88.0), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#two-macs-over-wi-fi) |
 | Channel through the AP, two VMs on one Mac | 6.367 ms round trip (6.343–6.442), 145.8 KiB/s useful (136.4–146.8), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#one-mac) |

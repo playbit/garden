@@ -30,7 +30,7 @@ global records int
 global errors int
 
 -- Zero routes to the operator. A Home reply belongs to the generation that asked.
-type Output = rec channel wchan arr byte, homeGeneration int
+type Output = rec channel wchan arr byte, homeGeneration int, offline bool
 
 fn min a int, b int -> int = if a < b then a else b
 
@@ -139,10 +139,10 @@ type State = rec
   homeRx opt rchan opt arr byte,
   reader opt task int,
   writer opt task int,
+  written rchan bool,
+  busy bool,
   homeCell u32,
   sourceCell int
-
-type Sent = rec generation int, ok bool
 
 type Exited = rec
   cell u32,
@@ -156,7 +156,20 @@ fn closehome state ref State, port ref Output = {
   state.homeTx = None
   state.homeRx = None
   state.reader = None
+  state.busy = false
   state.writer = None
+}
+
+fn attach state ref State, writer wchan T, reader rchan T = {
+  let tx, incoming = channel opt arr byte
+  let output, messages = channel arr byte 1
+  state.homeTx = Some output
+  let ack, written = channel bool 1
+  state.written = written
+  state.writer = Some (spawn coro writehome writer messages ack)
+  state.reader = Some (spawn coro readhome reader tx)
+  state.homeRx = Some incoming
+  home.attach ()
 }
 
 -- Init can grant the reader with several full Home messages already
@@ -165,15 +178,13 @@ fn closehome state ref State, port ref Output = {
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
-    if let tx = b.tx then state.homeTx = Some tx else panic "gateway: missing Home writer"
-    if let reader = b.rx then {
-      let _, rx = std.mailbox.open reader
-      let tx, incoming = channel opt arr byte
-      state.reader = Some (spawn coro readhome rx tx)
-      state.homeRx = Some incoming
-    } else panic "gateway: missing Home reader"
-    state.homeCell = b.cell
-    home.attach ()
+    if let tx = b.tx then {
+      if let reader = b.rx then {
+        let _, rx = std.mailbox.open reader
+        state.homeCell = b.cell
+        attach state tx rx
+      } else panic "gateway: missing Home reader"
+    } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
     emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
@@ -194,16 +205,25 @@ fn servehome state ref State, port ref Output, msg str = {
   }
 }
 
-fn writehome tx wchan arr byte, bytes arr byte, generation int, ack wchan Sent -> int = {
-  let ok = send tx bytes
-  let _ = send ack Sent { generation, ok }
+-- One outstanding message per Home link. Replacing the link also
+-- replaces the acknowledgement channel, so a late reply cannot cross it.
+fn writehome tx wchan T, input rchan arr byte, ack wchan bool -> int = {
+  for bytes in input {
+    let ok = send tx bytes
+    if !send ack ok || !ok then return 0
+  }
   0
 }
 
 -- A closed direction does not wake a select arm. Forward the last receive
 -- as None so a live Home can close its writer during a thread request.
-fn readhome rx rchan arr byte, tx wchan opt arr byte -> int = {
-  for bytes in rx { if !send tx (Some bytes) then return 0 }
+fn received bytes arr byte -> opt arr byte = Some bytes
+
+fn readhome rx rchan T, tx wchan opt arr byte -> int = {
+  for bytes in rx {
+    let msg = received bytes
+    if !send tx msg then return 0
+  }
   let _ = send tx None
   0
 }
@@ -212,7 +232,6 @@ fn readhome rx rchan arr byte, tx wchan opt arr byte -> int = {
 -- this batch cannot finish the record, even if Home takes a turn.
 fn run state ref State, port ref Output, reader rchan arr byte = {
   var input = reader
-  let ack, written = channel Sent 1
   let _, quiet = channel opt arr byte
   let _, unused = channel std.mailbox.Packet
   loop {
@@ -220,25 +239,21 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
     if left >= 8000 then { let _ = std.mailbox.prefetch input (min 16 (left / 4000)) }
     var next = clone quiet
     if let tx = state.homeTx then {
-      var busy = false
-      if let w = state.writer then {
-        busy = true
-        state.writer = Some w
-      } else {
+      if !state.busy then {
         home.tell ()
         if let bytes = home.next () then {
-          state.writer = Some (spawn coro writehome (clone tx) bytes home.generation (clone ack))
-          busy = true
+          try send tx bytes
+          state.busy = true
         }
       }
       state.homeTx = Some tx
-      if !busy && home.ready () then {
+      if !state.busy && home.ready () then {
         if let msg = home.stashed () then {
           servehome state port msg
           continue
         }
       }
-      if !busy && home.ready () || home.relaying () then {
+      if !state.busy && home.ready () || home.relaying () then {
         if let rx = state.homeRx then {
           next = clone rx
           state.homeRx = Some rx
@@ -255,11 +270,9 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
         var b = msg
         event state b port
       }
-      recv written sent => {
-        if sent.generation == home.generation then {
-          state.writer = None
-          if !sent.ok then closehome state port
-        }
+      recv state.written ok => {
+        state.busy = false
+        if !ok then closehome state port
       }
       recv source reply => service.idle reply
       recv next msg => {
@@ -270,13 +283,56 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
   }
 }
 
+-- The root supplies the Home link and a read clone of the scene.
+-- Init sends Operator directly to the chosen reader, without delegation.
+type Operator = rec
+  instance opt cap Instance,
+  input opt cap Input,
+  port opt cap Mailbox,
+  halt opt wchan service.Request
+
+type Desktop = rec
+  grants rchan Operator,
+  tx opt wchan std.scene.Msg,
+  rx opt rchan std.scene.Msg,
+  tree opt cap Memory,
+  ready wchan int
+
+fn desktop = {
+  let _, boot = endpoint Desktop
+  var link = try recv boot
+  var grants = try recv link.grants
+  let _, idle = channel Boot
+  let _, written = channel bool
+  var state = State { written = written, sourceCell = -1, boots = idle }
+  state.inspect.instance = grants.instance
+  if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
+  if let writer = link.tx then {
+    if let reader = link.rx then attach state writer reader else panic "gateway: missing Home reader"
+  } else panic "gateway: missing Home writer"
+  if let device = grants.port then {
+    state.inspect.input = grants.input
+    state.service.halt = grants.halt
+    let tx, rx = std.mailbox.open device
+    var port = Output { channel = tx }
+    try send link.ready 1
+    run state port rx
+  } else {
+    let tx, rx = channel arr byte
+    var port = Output { channel = tx, offline = true }
+    try send link.ready 1
+    run state port rx
+  }
+}
+
 -- Init grants the services before the operator port starts the event loop.
 fn main = {
   use std.mailbox
   let _, initial = endpoint Boot
   var boots = initial
   assert mailbox.padded boots 384 (u32 BootExited)
-  var state = State { sourceCell = -1, boots = clone boots }
+  let _, written = channel bool
+  var state = State { written = written, sourceCell = -1, boots = clone boots }
   for msg in boots {
     var b = msg
     match b.kind {

@@ -1,4 +1,4 @@
--- A minimal desktop. Init supplies devices once. The chosen display owner
+-- Init supplies devices once. The chosen display owner
 -- acknowledges presentation and holds the writer for its lifetime.
 type Devices = rec
   display opt cap Display,
@@ -12,6 +12,17 @@ fn run = {
   let reply, inbox = channel Devices 1
   try sendraw ready (encode (int 2)) reply
   var devices = try recv inbox
+  let tree = try memcreate host.TREE_SIZE
+  let requests, incoming = channel std.scene.Msg 8
+  let answers, replies = channel std.scene.Msg 8
+  let operator, grantsin = channel gateway.Operator 1
+  let start, gatewayin = channel gateway.Desktop
+  let started, status = channel int
+  let _ = try spawn prog gateway.desktop gatewayin
+  try send start gateway.Desktop { grants = grantsin, tx = answers, rx = incoming, tree = clone tree, ready = started }
+  try sendraw ready (encode (int 3)) operator
+  assert try recv status == 1
+  let _ = spawn coro watchgateway status
   let relay, gpuin = channel gpu.Boot
   let _ = try spawn prog gpu.main gpuin
   try send relay gpu.Boot { kind = u32 BootGpuRing, ring = devices.ring }
@@ -23,10 +34,11 @@ fn run = {
   let control, commands = channel host.Boot
   let shown, frames = channel host.Boot
   try send home std.gateway.Boot { control = Some commands, ready = Some shown }
-  try send home std.gateway.Boot { kind = u32 BootClient }
+  try send home std.gateway.Boot { kind = u32 BootClient, send = Some requests, recv = Some replies }
   let _ = try spawn prog sys.home.main homein
   try send control host.Boot { kind = u32 BootDisplay, flags = BOOT_DISPLAY_GPU, display = devices.display }
   try send control host.Boot { kind = u32 BootInput, input = devices.input }
+  try send control host.Boot { kind = u32 BootTree, memory = Some tree }
   try send control host.Boot { kind = u32 BootGpuCell, gpusend = stream.tx, gpurecv = stream.rx }
   let _ = try recv frames
   try send ready 1
@@ -39,4 +51,9 @@ fn run = {
 fn watch grants rchan std.wgpu.Grant = {
   let _ = recv grants
   panic "desktop: GPU stream ended"
+}
+
+fn watchgateway status rchan int = {
+  let _ = recv status
+  panic "desktop: gateway ended"
 }

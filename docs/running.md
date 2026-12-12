@@ -377,13 +377,14 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming Home and the GPU relay, collects the binary cache, checks
-the surviving Home image over 1 MiB and boots again without the network
+root naming Home, the gateway and the GPU relay, collects the binary
+cache, checks the surviving Home image over 1 MiB and boots again without the network
 or compiler. In a copy of Home it changes a sidebar label and checks
-that a pointer click opens Source and typing reaches the composer. A
-relay fault before presentation and a root fault before readiness each
-test fallback to good. The test also halts the activated desktop from
-the CLI after the management gateway has exited.
+that a pointer click opens Source and typing reaches the composer. Losing
+the relay or the gateway before Home presents and losing the root before
+confirmation each test fallback to good. After activation the CLI checks
+the cell list, clicks the gateway row and reads its capabilities in Home's
+scene before halting.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
@@ -442,7 +443,7 @@ disk boots current twice, then boots good and prints the first edition.
 
 After `gmake`, put the Bedrock digest and a root function beside a
 copy of the libraries. A management boot imports them. The hash names
-the whole desktop, including Home and the GPU relay.
+the whole desktop, including Home, the gateway and the GPU relay.
 
 ```sh
 name=g4-home-$(date +%s)
@@ -466,16 +467,27 @@ garden boot background=1 network=0 "$desktop"
 ```
 
 The CLI stages a missing selection on this disk and streams the console
-until interrupted. Click the disclosure beside Source, click the
-composer at bottom right and type. Closing the window interrupts this
-gateway-free run like Ctrl-C. Home uses sample data without a
-gateway. Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
-to require the stored build. Use `display=1` to take focus or `offscreen=1`
-for a memory display. A bare hash runs headless.
+until interrupted. Under This instance, open the first `#system#0` to see
+the gateway’s read-only Instance. The second is the GPU relay. The
+number in parentheses is the slot in `garden cells`. Close the window
+or interrupt the foreground command.
+Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
+to require the stored build. A bare hash runs headless.
 
-When `garden activate "$desktop"` restarts a managed instance into the
-desktop, use `garden halt` on that instance to stop it. The trusted
-bootstrap answers ping and halt even while the display sleeps.
+For a managed boot of the staged hash, use the same profile and name.
+The Mac can inspect the same instance while Home runs.
+
+```sh
+garden boot offscreen=1 service=0 network=0 buildport=0 system="$desktop"
+garden cells
+garden tree
+garden shot -f home.png
+garden halt
+```
+
+The gateway also serves a managed VM after `garden activate "$desktop"`.
+A ping can succeed while the display sleeps. Confirmation still waits
+for Home's frame. Use a management boot for builds and staging.
 
 ### Boot a shared G system
 
