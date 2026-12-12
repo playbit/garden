@@ -19,6 +19,8 @@
 #include "sv/sv.h"
 #include "sv/vm.h"
 
+#include "cell-runtime.h"
+
 enum { SIGKILL_ = 9, SIGCONT_ = 18, SIGSTOP_ = 19 };
 enum {
     NR_fcntl = 25,
@@ -52,6 +54,13 @@ struct seccomp_notif_resp {
 _Static_assert(sizeof(struct seccomp_notif) == 80, "struct seccomp_notif is 80 bytes");
 _Static_assert(sizeof(struct seccomp_notif_resp) == 24, "seccomp_notif_resp is 24 bytes");
 
+/* A fresh shmem page, held read-only until sv exits. Unlike recycled
+ * binary pages, its first executable mapping follows its final write.
+ * Linux arm64 __sync_icache_dcache handles aliasing I-caches on that
+ * first mapping (arch/arm64/mm/flush.c). */
+static uint8_t* runtime_page;
+_Static_assert(sizeof runtime_code <= SYS_PAGE_SIZE, "runtime fits the smallest host page");
+
 int64_t vm_init(void) {
     /* A write whose reader is gone fails with EPIPE instead of ending sv,
      * including when sv runs as PID 1. */
@@ -59,7 +68,12 @@ int64_t vm_init(void) {
     if (linux_rt_sigaction(13 /* SIGPIPE */, &act) < 0) {
         sv_die("cannot ignore SIGPIPE");
     }
-    return task_memory_init();
+    if (task_memory_init() < 0 || room_page() > SYS_MAP_ALIGN
+        || vm_alloc_host(SYS_MAP_ALIGN, &runtime_page) < 0)
+        return -1;
+    memcpy(runtime_page, runtime_code, sizeof runtime_code);
+    vm_code_sync(runtime_page, sizeof runtime_code);
+    return vm_view(runtime_page, SYS_MAP_ALIGN, runtime_page);
 }
 
 static void close_fd(int fd) {
@@ -343,6 +357,15 @@ int64_t vm_make(
     int64_t     r = spawn(vm, &call);
     if (r >= 0) {
         r = seal(vm, &call);
+    }
+    /* linux/task-map.h GARDEN_TASK_MAP uses MAP_FIXED_NOREPLACE
+     * (linux/task-map.inc). Linux UAPI asm-generic/mman-common.h:
+     * PROT_READ | PROT_EXEC, never PROT_WRITE. */
+    if (r >= 0) {
+        call = "shared cell runtime mapping";
+        r = vm_refuse()
+              ? -LINUX_ENOMEM
+              : task_map(vm->pidfd, SYS_RUNTIME_IPA, room_page(), runtime_page, 5);
     }
     for (uint32_t i = 0; r >= 0 && i < count; i++) {
         const struct vm_region* p = &regions[i];

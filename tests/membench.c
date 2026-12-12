@@ -1,4 +1,4 @@
-/* tests/membench: the runtime's memset, memcpy and memmove (cell/mem.c),
+/* tests/membench: the runtime's memset, memcpy and memmove (cell/runtime/mem.c and cell/mem.c),
  * checked, and the first two timed. The check: every length 0 to 300 at
  * every alignment 0 to 15 of the destination, and for memcpy of the source
  * too, with guard bytes on both sides that must be left as they were,

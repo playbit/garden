@@ -270,7 +270,9 @@ The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's supervisor, init and gateway. Its supervisor must
-support the disk's store format.
+support the disk's store format. Keep the three binaries from that
+build together. The supervisor supplies the runtime that its init and
+gateway require, even with the build port off.
 
 For a manual run, choose a new instance name. Only the management boot
 needs a gateway, Source and the local compiler.
@@ -663,7 +665,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
-| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
+| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
 | The supervisor's ring and mailbox delivery (A2–A3) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |

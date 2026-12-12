@@ -1,6 +1,6 @@
 /* lang/cell/libc/string.h: what of string.h lang calls in a cell: memcpy,
- * memset, memcmp and memmove are the cell runtime's (cell/mem.c), the
- * rest lang/cell/libc.c's. */
+ * memset, memcmp and memmove are the cell runtime's (cell/runtime/mem.c
+ * and cell/mem.c), the rest lang/cell/libc.c's. */
 #ifndef LANG_CELL_STRING_H
 #define LANG_CELL_STRING_H
 

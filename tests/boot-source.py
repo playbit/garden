@@ -110,13 +110,12 @@ def exercise(tmp, name, packaged):
         garden("try", "offscreen=1", "buildport=0", old)
         other = name + "-try"
         subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
-        # A stored v2 line may pair an older gateway with this build's init.
-        mixed = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", parts[2])
-        mixed_hash = re.search(r"trial: root (" + HEX + ")", mixed)[1]
+        # A stored supervisor carries the runtime its init and gateway
+        # were linked against. Promote that complete root offline.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
-        garden("activate", mixed_hash)
-        assert f"good: root {mixed_hash}, attempts 0" in garden("roots")
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + old)
+        garden("activate", old)
+        assert f"good: root {old}, attempts 0" in garden("roots")
         garden("halt")
         manage()
         first = stage()
@@ -124,7 +123,7 @@ def exercise(tmp, name, packaged):
         # Only the destination is a G slot. The running gateway comes from
         # the stored package, including its hash-only ACTIVATE on pre-G4.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + old)
         assert f"trial: root {first}" in garden("roots")
         activation = garden("activate", first)
         print(activation, end="", flush=True)

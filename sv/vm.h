@@ -41,6 +41,9 @@ struct vm_region {
     int      prot;
 };
 
+/* The selected supervisor supplies one immutable cell runtime. */
+extern const uint8_t vm_runtime_id[32];
+
 int64_t vm_init(void);
 void    vm_refuse_arm(uint64_t n);
 int     vm_refuse(void);
@@ -79,7 +82,7 @@ void vm_code_sync(const uint8_t* at, uint64_t size);
  * address, as CTR_EL0 says. */
 bool vm_code_shareable(void);
 
-/* A sealed task with regions mapped, 2 or 3: the start's RAM from its
+/* A sealed task with the runtime and 2 or 3 more regions: the start's RAM from its
  * base, the binary's shared pages first when there are any, then the boot
  * state at SYS_STACK_BOTTOM. */
 int64_t vm_make(

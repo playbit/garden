@@ -25,6 +25,16 @@
  * name bytes of its RAM; those addresses have the same values in the cell. */
 #define SYS_CELL_RAM_IPA SYS_U64(0x40000000)
 
+/* Put /cell at the start of the same 2 MiB region as the runtime.
+ * This reuses its last-level page table on 4 KiB Linux. The kernel's
+ * MAP_FIXED_NOREPLACE checks for overlap at every cell start. */
+#define SYS_LAUNCHER_IPA SYS_U64(0x3fe00000)
+
+/* One host page of shared runtime code, RX below RAM with a guard of
+ * at least SYS_MAP_ALIGN. Close enough for direct branches from small
+ * binaries. No cell buffer, stack, window or space can name this range. */
+#define SYS_RUNTIME_IPA (SYS_CELL_RAM_IPA - 2 * SYS_MAP_ALIGN)
+
 /* 511 GiB of address space. At start sv maps the initial blocks named
  * by the binary, then the boot state. Everything outside the binary and
  * boot records reads as zero. On a first read or write sv grants only the
@@ -119,7 +129,10 @@
  * the word with the others at every start and refuses a binary that names
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
-/* The binary's shared word, 64 bits at this byte, after its ISA word: the
+/* SHA-256 over the runtime target, exports and bytes (tools/cell-runtime.py).
+ * All starts require the version embedded in the selected supervisor. */
+#define SYS_BINARY_RUNTIME 24
+/* The binary's shared word, 64 bits after the runtime digest: the
  * bytes from its start to the end of its .rodata (cell/cell.ld), which the
  * program never writes. When the binary's Memory object has no writer and
  * so never will again (sv/cap.h, writers), sv maps the whole host pages of
@@ -133,7 +146,7 @@
  * writable. sv
  * refuses a binary whose word is past its end, as one built before the
  * word has. */
-#define SYS_BINARY_SHARED 24
+#define SYS_BINARY_SHARED 56
 /* The least a start commits from RAM's base, and what of it a start is
  * counted as without asking (sv/main.c, start_memory): the block that
  * holds the binary's first byte. Every block past it is charged to the
@@ -2223,6 +2236,10 @@ _Static_assert(
 _Static_assert(
     SYS_RAM_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA,
     "the blocks a start may commit are those of RAM's first GiB but the last");
+_Static_assert(
+    SYS_LAUNCHER_IPA + SYS_BLOCK_SIZE == SYS_CELL_RAM_IPA && SYS_LAUNCHER_IPA < SYS_RUNTIME_IPA
+        && SYS_RUNTIME_IPA % SYS_MAP_ALIGN == 0,
+    "the launcher and runtime precede the cell's RAM");
 _Static_assert(SYS_BINARY_RAM % 8 == 0, "the binary's word is aligned");
 _Static_assert(
     SYS_BINARY_FLAGS % 4 == 0 && SYS_BINARY_FLAGS + 4 == SYS_BINARY_RAM,
@@ -2230,8 +2247,9 @@ _Static_assert(
 _Static_assert(
     SYS_BINARY_ISA == SYS_BINARY_FAULT + 4, "the binary's ISA word follows its fault branch");
 _Static_assert(
-    SYS_BINARY_SHARED == SYS_BINARY_ISA + 4 && SYS_BINARY_SHARED % 8 == 0,
-    "the binary's shared word follows its ISA word, aligned");
+    SYS_BINARY_RUNTIME == SYS_BINARY_ISA + 4 && SYS_BINARY_SHARED == SYS_BINARY_RUNTIME + 32
+        && SYS_BINARY_SHARED % 8 == 0,
+    "the runtime digest lies between the ISA and the aligned shared word");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");

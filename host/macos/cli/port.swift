@@ -1900,7 +1900,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
-    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with incompatible flags, ISA or runtime digest, is -1)")
     default:
         guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         return StartResult(cell: started.cell, incarnation: started.incarnation, label: label, us: us)
