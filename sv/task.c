@@ -68,12 +68,20 @@ int64_t vm_init(void) {
     if (linux_rt_sigaction(13 /* SIGPIPE */, &act) < 0) {
         sv_die("cannot ignore SIGPIPE");
     }
-    if (task_memory_init() < 0 || room_page() > SYS_MAP_ALIGN
-        || vm_alloc_host(SYS_MAP_ALIGN, &runtime_page) < 0)
+    if (room_page() > SYS_MAP_ALIGN)
+        sv_die("host page too large for the shared runtime");
+    if (task_memory_init() < 0 || vm_alloc_host(SYS_MAP_ALIGN, &runtime_page) < 0)
         return -1;
     memcpy(runtime_page, runtime_code, sizeof runtime_code);
     vm_code_sync(runtime_page, sizeof runtime_code);
-    return vm_view(runtime_page, SYS_MAP_ALIGN, runtime_page);
+    int64_t r = vm_view(runtime_page, SYS_MAP_ALIGN, runtime_page);
+    if (r < 0) {
+        const struct vm_refusal why = {
+            .part = VM_PART_RAM, .call = "read-only remap of shared runtime", .err = r
+        };
+        vm_refusal_print(&why);
+    }
+    return r;
 }
 
 static void close_fd(int fd) {
