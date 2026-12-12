@@ -15,6 +15,8 @@
 -- expect: E027 leave:1 Moved m changes loan state in a loop
 -- expect: E027 chosen:1 Moved lend belongs in the value of send
 -- expect: E027 later:2 Moved m is lent
+-- expect: E027 capture:2 Moved m is lent
+-- expect: E027 duringview:1 Moved m, which its form uses as a handle after this
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -78,4 +80,13 @@ type Report = rec size int, note arr byte
 fn later tx wchan cap Memory, m cap Memory = {
   try send tx (lend m)
   let _ = Report { note = { await m; copy "ready" }, size = memsize m }
+}
+
+type Mapped = rec m cap Memory, bytes view byte in m
+fn capture tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  let _ = Mapped { m, { await m; try map m } }
+}
+fn duringview tx wchan cap Memory, m cap Memory = {
+  let _ = Mapped { m, { try send tx (lend m); await m; try map m } }
 }

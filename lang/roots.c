@@ -3116,6 +3116,17 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             uint32_t  ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
             int       handle = p != 0 && is_in_handle(st, fields, p);
             struct xr v;
+            /* An in field delays the move, not the read of its owner.
+             * Borrow that handle from capture until its views are ready. */
+            if (handle && at(st, value)->kind == N_NAME) {
+                uint32_t b = find_bind(st, at(st, value)->tok);
+                if (b && pass == 0) {
+                    walk_name(st, value, &v);
+                    bit_set(st->borrowed, b, 1);
+                } else if (b && pass == 1) {
+                    bit_set(st->borrowed, b, bit_get(hs.borrowed, b));
+                }
+            }
             if (pass != (is_varsize(st, ft) ? 2u : (uint32_t)handle)) {
                 continue;
             }
