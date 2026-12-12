@@ -1403,12 +1403,24 @@ static uint32_t check_await(struct checker* ck, uint32_t n) {
             check_error(ck, 4, "Limit", "await of more than %u tasks", FN_PARAMS_MAX);
             return TY_ERR;
         }
+        if (ck->types[t].kind == TY_CAP && ck->types[t].a == CAP_MEMORY) {
+            if (at(ck, a)->kind != N_NAME || count || at(ck, a)->next) {
+                check_error(ck, 19, "Place", "await a lent Memory binding on its own");
+                return TY_ERR;
+            }
+            return TY_UNIT;
+        }
         if (ck->types[t].kind == TY_TASK) {
             uint32_t r = ck->types[t].a;
             items[count++] = r == TY_UNIT ? TY_BOOL : type_new(ck, TY_OPT, r, 0);
         } else {
             if (t != TY_ERR) {
-                check_error(ck, 8, "Type", "await takes a task, got %s", type_str(ck, t, buf));
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "await takes a task or lent Memory, got %s",
+                    type_str(ck, t, buf));
             }
             items[count++] = TY_ERR;
         }

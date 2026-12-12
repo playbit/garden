@@ -115,6 +115,7 @@ struct wbind {
     uint8_t     pinned;   /* a copy of a value that holds links: its links are stale */
     uint8_t     depth;    /* the scope that ends it: its rank as a root */
     uint8_t     param;    /* WB_PARAM_*: the index in the parameter list */
+    uint8_t     offered;  /* lend evaluated, still building its message */
     uint8_t     dropped;  /* moved (st->moved) by drop rather than by a move */
     uint8_t     mut;      /* a var: an opt part of it gives its handles up (lang.md 4) */
     uint8_t     rtop;     /* a reference to its root's whole value, not to a part */
@@ -234,14 +235,17 @@ struct stacks {
     uint32_t pre_node;           /* a temporary whose stack was taken before its operands
                                     were walked (lang/roots.c written_first), and that
                                     stack */
-    uint32_t pre_stack;
-    uint64_t moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
-    uint64_t lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
-                                       loses it, one bit each (lang/roots.c lent_mark) */
-    uint64_t held[SCOPE_MAX / 64];  /* those a reference rooted in is an argument of a call
-                                       being walked, until it returns (lang/roots.c held_get) */
-    uint64_t gheld;                 /* the globals that can shrink a value evaluated before the rest
-                                       of its form reaches, a bit each (lang/roots.c global_hold) */
+    uint32_t        pre_stack;
+    struct offers*  offers;                   /* the send whose value is being built */
+    uint64_t        reserved[SCOPE_MAX / 64]; /* Memory unavailable until await or drop */
+    const uint64_t* loop_reserved;            /* reservations on entry to the innermost loop */
+    uint64_t        moved[SCOPE_MAX / 64];    /* the bindings whose handles moved, one bit each */
+    uint64_t        lent[SCOPE_MAX / 64]; /* the bindings a reference rooted in went where the walk
+                                             loses it, one bit each (lang/roots.c lent_mark) */
+    uint64_t held[SCOPE_MAX / 64];        /* those a reference rooted in is an argument of a call
+                                             being walked, until it returns (lang/roots.c held_get) */
+    uint64_t gheld; /* the globals that can shrink a value evaluated before the rest
+                       of its form reaches, a bit each (lang/roots.c global_hold) */
     uint64_t borrowed[SCOPE_MAX / 64];  /* those an earlier operand of a form borrows a handle out
                                            of, a channel, while the later ones are walked: a move
                                            out of one is refused (lang/roots.c borrowed_check) */

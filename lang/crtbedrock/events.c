@@ -296,27 +296,31 @@ static int g_bedrock_program_reply(const struct sys_event* e) {
     return 0;
 }
 
-/* The READY and ENDED events where they stand in the queue, each handed
- * to its spawn (g_bedrock_cell) and removed (cell_event_remove), the events
- * around them left in their order. While a spawn waits: from the
- * scheduler between two coroutines' turns, so that a cell whose others
- * run on gets its spawn back once the start is done, and when nothing is
- * ready and a message heads the queue that nothing here can take yet
- * (g_bedrock_dispatch returned 1), whose receiver may be the spawner. What is
+/* Hand out spawn and loan notices between runnable coroutines' turns
+ * and behind a message the cell cannot take yet (g_bedrock_dispatch
+ * returned 1). Either waiter may be the reader that can free room.
+ * Remove each notice, leaving the events around it in order. What is
  * handed so takes no entry of the queue, which Bedrock needs for what it owes
  * this cell next. 1 when the queue has room after it, which Bedrock fills with
  * the cell's own events before any message (bedrock/mailbox.c deliver_one), at
  * the next doorbell, a WAIT that returns at once behind the message; 0
  * when it is full of others, messages that came unasked and have no
- * room, where no start can come. Bound: the queue's entries, and four
+ * room, where no notice can come. Bound: the queue's entries, and four
  * queues' worth of what Bedrock appends meanwhile. */
-G_COLD int g_bedrock_starts(void) {
+G_COLD int g_bedrock_notices(void) {
     uint32_t k = 0;
     for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
         const struct sys_event* e = cell_event_peek(k);
         if (e == (const struct sys_event*)0) {
             return k < SYS_CQ_ENTRIES;
         }
+#if G_LOANS
+        if (e->kind == SYS_EVENT_RETURNED) {
+            g_loan_end(e->endpoint);
+            cell_event_remove(k);
+            continue;
+        }
+#endif
         if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_bedrock_cell(e);
             cell_event_remove(k);
@@ -360,6 +364,13 @@ G_COLD int g_bedrock_dispatch(void) {
             cell_event_done();
             continue;
         }
+#if G_LOANS
+        if (e->kind == SYS_EVENT_RETURNED) {
+            g_loan_end(e->endpoint);
+            cell_event_done();
+            continue;
+        }
+#endif
         if (e->kind == SYS_EVENT_ROOM) {
             /* Released first: the sends below ring, and Bedrock has the entry
              * for what they bring. */
@@ -480,10 +491,10 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
 
 /* Whether a coroutine waits on something only Bedrock can bring: a receive on
  * a record that crosses and is not closed, a send Bedrock holds pending or one
- * that waits for room (G_SEQ_ROOM), or a spawn's cell's start, which comes
+ * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start, which comes
  * whatever this cell does. */
 G_COLD int g_bedrock_waiting(void) {
-    if (g_spawns != 0) {
+    if (g_spawns || g_loan_waiters) {
         return 1;
     }
     for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */

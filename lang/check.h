@@ -704,6 +704,7 @@ enum sys_special {
     SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */
     SB_DECODE,
     SB_EMPTY,
+    SB_LEND,  /* lend m: a Memory attachment of send */
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
     SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
     SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */

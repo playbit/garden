@@ -380,6 +380,21 @@ static int g_promote(struct g_chan* ch) {
     return 1;
 }
 
+/* Even a same-cell borrower needs a distinct, nondelegable grant.
+ * Promote before the first loan just as when an endpoint leaves. */
+#if G_LOANS
+G_RT int g_send_lent(int64_t h, void* src, int64_t size, int64_t next) {
+    struct g_chan* ch = g_chan_at(h);
+    if (!ch->bedrock) {
+        if (!ch->readers || !g_promote(ch)) {
+            g_cos[g_current].refused = ch->readers ? G_NO_ROOM : 0;
+            return 0;
+        }
+    }
+    return g_bedrock_send(ch, h, src, size, next);
+}
+#endif
+
 /* send on a record that crosses: 1 true; 0 false (no receiver is left,
  * Bedrock has no room it tells of, Bedrock will not carry the value's handles
  * there, or canceled where it would wait), the coroutine's refused saying

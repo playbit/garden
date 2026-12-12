@@ -112,6 +112,14 @@ static int holds_links(struct stacks* st, uint32_t t) {
 #define P_ALONG 8u  /* with P_MOVE: the views rooted in the binding go with it, into an in field */
 #define P_STMT  16u /* statement position (X_STMT): the value is unused (scope_end) */
 #define P_TAKEN 32u /* the form around uses or takes the value (inplace_check) */
+#define P_SEND  64u /* a send's value or a field constructed directly in it */
+
+/* A later operand cannot await or abandon an attachment before the send.
+ * A nested send finishes only its own offers. */
+struct offers {
+    uint32_t count;
+    uint32_t binding[CAPS_MAX];
+};
 
 /* What an expression came out as. */
 struct xr {
@@ -657,6 +665,7 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
         }
         st->used &= ~st->binds[b].parts;
         moved_set(st, b, 0);
+        bit_set(st->reserved, b, 0);
         st->lent[b / 64] &= ~(1ull << (b % 64));
         held_set(st, b, 0);
         bit_set(st->borrowed, b, 0);
@@ -673,6 +682,8 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
 struct branches {
     uint64_t moved[SCOPE_MAX / 64];
     uint64_t moved_after[SCOPE_MAX / 64];
+    uint64_t reserved[SCOPE_MAX / 64];
+    uint64_t reserved_after[SCOPE_MAX / 64];
     uint64_t temps;
     uint64_t temps_after;
 };
@@ -680,6 +691,8 @@ struct branches {
 static void branches_begin(const struct stacks* st, struct branches* b) {
     memcpy(b->moved, st->moved, sizeof b->moved);
     memcpy(b->moved_after, st->moved, sizeof b->moved_after);
+    memcpy(b->reserved, st->reserved, sizeof b->reserved);
+    memset(b->reserved_after, 0, sizeof b->reserved_after);
     b->temps = st->temps;
     b->temps_after = 0;
 }
@@ -688,6 +701,8 @@ static void branch_end(struct stacks* st, struct branches* b) {
     for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
         b->moved_after[i] |= st->moved[i];
         st->moved[i] = b->moved[i];
+        b->reserved_after[i] |= st->reserved[i];
+        st->reserved[i] = b->reserved[i];
     }
     b->temps_after |= st->temps;
     st->used &= ~(st->temps & ~b->temps);
@@ -697,6 +712,7 @@ static void branch_end(struct stacks* st, struct branches* b) {
 static void branches_join(struct stacks* st, const struct branches* b) {
     for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
         st->moved[i] |= b->moved_after[i];
+        st->reserved[i] = b->reserved_after[i];
     }
     st->used |= b->temps_after;
     st->temps |= b->temps_after;
@@ -901,6 +917,7 @@ static uint32_t bind_new(
      * the program binds a tuple that carries stack pointers. */
     st->stored_tuple |= tinfo_get(st, type, 0)->tuple_storage != TUPLE_INLINE;
     moved_set(st, b, 0);
+    bit_set(st->reserved, b, 0);
     st->lent[b / 64] &= ~(1ull << (b % 64));
     held_set(st, b, 0);
     bit_set(st->borrowed, b, 0);
@@ -1915,6 +1932,10 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t b = find_bind(st, tok);
     if (b != 0) {
         const struct wbind* wb = &st->binds[b];
+        if (wb->offered || bit_get(st->reserved, b)) {
+            char name[TYPE_STR_MAX];
+            check_error(st->ck, E_MOVED, "Moved", "%s is lent", bind_name(st, b, name));
+        }
         if (moved_get(st, b)) {
             char name[TYPE_STR_MAX];
             char dn[TYPE_STR_MAX];
@@ -2716,6 +2737,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             return;
         case SB_CLONE: xwalk(st, args, P_VALUE, &xa[0]); return;
         case SB_DROP:
+            /* A drop of the reserved owner abandons its claim. */
+            if (at(st, args)->kind == N_NAME)
+                bit_set(st->reserved, find_bind(st, at(st, args)->tok), 0);
             /* drop h: what is rooted in the handle dangles, and the binding
              * is dead after (lang.md 4). */
             xwalk(st, args, P_VALUE, &xa[0]);
@@ -2873,7 +2897,17 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
          * and a move would take: held while the value is walked */
         hold_begin(st, &hs);
         hold_channel(st, args, &xa[0]);
-        xwalk(st, at(st, args)->next, P_VALUE | P_MOVE, &xa[1]);
+        struct offers  attaching = { 0 };
+        struct offers* outer = st->offers;
+        st->offers = &attaching;
+        uint32_t send = !strcmp(bi->name, "send") ? P_SEND : 0;
+        xwalk(st, at(st, args)->next, P_VALUE | P_MOVE | send, &xa[1]);
+        st->offers = outer;
+        for (uint32_t i = 0; i < attaching.count; i++) {
+            uint32_t b = attaching.binding[i];
+            st->binds[b].offered = 0;
+            bit_set(st->reserved, b, 1);
+        }
         hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], 1, "the message");
@@ -2950,7 +2984,7 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     uint32_t           tok = at(st, e->a)->tok;
     if (st->ck->u->toks[tok].kind == T_UPPER) {
         /* Some v: the value's roots are the opt's, and the opt takes it */
-        xwalk(st, e->b, P_SINK | (pos & (P_MOVE | P_KEPT)), out);
+        xwalk(st, e->b, P_SINK | (pos & (P_MOVE | P_KEPT | P_SEND)), out);
         out->type = ntype(st, n);
         out->is_place = 0;
         return;
@@ -2962,6 +2996,30 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     }
     uint32_t s = builtin_of(st->ck, n);
     if (s) {
+        if (sys_at(s)->special == SB_LEND) {
+            xr_none(out, ntype(st, n));
+            if (!(pos & P_SEND)) {
+                check_error(st->ck, E_MOVED, "Moved", "lend belongs in the value of send");
+                return;
+            }
+            struct xr m;
+            xwalk(st, e->b, P_VALUE, &m);
+            uint32_t owner = find_bind(st, at(st, e->b)->tok);
+            if (!owner || st->binds[owner].depth < st->block_floor) {
+                check_error(
+                    st->ck, E_MOVED, "Moved", "lend needs an owner in this function or block");
+                return;
+            }
+            shrunk_check(st, &m, e->b, 0);
+            borrowed_check(st, owner, 0);
+            if (st->offers->count == CAPS_MAX) {
+                check_error(st->ck, 4, "Limit", "too many Memory loans in a message");
+                return;
+            }
+            st->offers->binding[st->offers->count++] = owner;
+            st->binds[owner].offered = 1;
+            return;
+        }
         walk_builtin(st, n, s, out);
         return;
     }
@@ -3073,7 +3131,8 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             if (rb != 0) {
                 bit_set(st->rebuilt, rb, 1);
             }
-            xwalk(st, value, vpos | P_MOVE | (pos & P_KEPT) | (handle ? P_ALONG : 0), &v);
+            xwalk(
+                st, value, vpos | P_MOVE | (pos & (P_KEPT | P_SEND)) | (handle ? P_ALONG : 0), &v);
             if (rb != 0) {
                 bit_set(st->rebuilt, rb, was);
             }
@@ -3481,8 +3540,8 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
         if (place) {
             join_place(st, out, &b, 0);
         }
-        branch_end(st, &paths);
     }
+    branch_end(st, &paths); /* also the implicit empty else */
     branches_join(st, &paths);
     out->type = ntype(st, n);
     choice_place(st, out);
@@ -3741,6 +3800,25 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     choice_place(st, out);
 }
 
+/* A loop may reuse a buffer on every turn. Its outer bindings must
+ * reach every back edge and exit with the same reservations as on entry. */
+static void loop_loans(struct stacks* st) {
+    if (!st->co->loans || !st->loop_reserved)
+        return;
+    for (uint32_t b = 1; b < st->bind_count && st->binds[b].depth < st->repeat_floor; b++) {
+        if (bit_get(st->reserved, b) != bit_get(st->loop_reserved, b)) {
+            char name[TYPE_STR_MAX];
+            check_error(
+                st->ck,
+                E_MOVED,
+                "Moved",
+                "%s changes loan state in a loop",
+                bind_name(st, b, name));
+            return;
+        }
+    }
+}
+
 /* A loop's body may not move a binding of the loop's outside (consume);
  * for over elements holding handles would copy them (Decision: refused;
  * index the elements and use them in place). A for over a view, a slice,
@@ -3763,6 +3841,10 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
     struct hold_save   hs;
     st->repeat_floor = st->depth;
     st->repeat_node = n;
+    uint64_t        entry[SCOPE_MAX / 64];
+    const uint64_t* outer = st->loop_reserved;
+    memcpy(entry, st->reserved, sizeof entry);
+    st->loop_reserved = entry;
     hold_begin(st, &hs);
     if (e->kind == N_WHILE) {
         xwalk(st, e->a, P_VALUE, &v);
@@ -3801,7 +3883,10 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
             st->binds[b].mut = (e->flags & NF_FOR_VAR) != 0;
         }
     }
+    loop_loans(st);
     walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_STMT, &v);
+    loop_loans(st);
+    st->loop_reserved = outer;
     wscope_pop(st, mark);
     hold_end(st, &hs);
     st->repeat_floor = saved_floor;
@@ -4222,15 +4307,40 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             out->root = root_of(R_STATIC, 0);
             out->place = out->root;
             return;
+        case N_BREAK:
+        case N_CONTINUE: loop_loans(st); return;
         case N_RANGE:
         case N_BINARY:
             xwalk(st, e->a, P_VALUE, &v);
+            if (st->co->loans
+                && (st->ck->u->toks[e->tok].kind == T_ANDAND
+                    || st->ck->u->toks[e->tok].kind == T_OROR))
+            {
+                /* The right operand may have been skipped. */
+                uint64_t left[SCOPE_MAX / 64];
+                memcpy(left, st->reserved, sizeof left);
+                xwalk(st, e->b, P_VALUE, &v);
+                for (uint32_t i = 0; i < SCOPE_MAX / 64; i++)
+                    st->reserved[i] |= left[i];
+                return;
+            }
             xwalk(st, e->b, P_VALUE, &v);
             return;
         case N_UNARY:
         case N_ASSERT:
         case N_PANIC:  xwalk(st, e->a, P_VALUE, &v); return;
         case N_AWAIT:
+            if (ntype(st, n) == TY_UNIT) {
+                uint32_t b = find_bind(st, at(st, e->a)->tok);
+                if (!b || !bit_get(st->reserved, b) || st->binds[b].depth < st->block_floor) {
+                    check_error(st->ck, E_MOVED, "Moved", "await needs a lent Memory binding");
+                    return;
+                }
+                bit_set(st->reserved, b, 0);
+                xwalk(st, e->a, P_VALUE, &v);
+                wait_check(st, 0, NULL, 0);
+                return;
+            }
             /* await a, b: each variable-size result lands on a temporary
              * stack of its own before the let copies it (lang/cco.c); a
              * single await's value is the node's own temporary below */
@@ -4280,7 +4390,9 @@ static int written_first(const struct stacks* st, uint32_t n) {
  * say, wants its own type, so that each part is borrowed as it becomes,
  * inside the block it lies in (scope_end). */
 static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
-    uint8_t  k = at(st, n)->kind;
+    uint8_t k = at(st, n)->kind;
+    if (k != N_CONS && k != N_CALL)
+        pos &= ~P_SEND;
     uint32_t want = st->want;
     if (k != N_IF && k != N_IFLET && k != N_MATCH && k != N_SELECT && k != N_BLOCK && k != N_MULTI)
     {
@@ -4428,6 +4540,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     st->repeat_node = 0;
     st->block_floor = 0;
     st->gheld = 0;
+    memset(st->reserved, 0, sizeof st->reserved);
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);
     memset(st->held, 0, sizeof st->held);
@@ -4507,6 +4620,7 @@ void walk_global(struct stacks* st, uint32_t d) {
     st->blk_result = 0;
     st->want = 0;
     st->gheld = 0;
+    memset(st->reserved, 0, sizeof st->reserved);
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);
     memset(st->held, 0, sizeof st->held);

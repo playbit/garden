@@ -1,0 +1,74 @@
+-- expect: E027 loose:1 Moved lend belongs in the value of send
+-- expect: E027 fresh:1 Moved await needs a lent Memory binding
+-- expect: E027 twice:3 Moved await needs a lent Memory binding
+-- expect: E022 mapped:2 Shrunk m under p
+-- expect: E022 held:2 Shrunk m under p
+-- expect: E027 read:2 Moved m is lent
+-- expect: E027 still:2 Moved m is lent
+-- expect: E027 moved:2 Moved m is lent
+-- expect: E027 duplicate:1 Moved m is lent
+-- expect: E027 during:1 Moved await needs a lent Memory binding
+-- expect: E027 offered:1 Moved m is lent
+-- expect: E027 branch:3 Moved m is lent
+-- expect: E027 skipped:3 Moved m is lent
+-- expect: E027 repeat:1 Moved m changes loan state in a loop
+-- expect: E027 leave:1 Moved m changes loan state in a loop
+-- expect: E027 chosen:1 Moved lend belongs in the value of send
+type Job = rec m cap Memory, n int
+type Pair = rec x cap Memory, y cap Memory
+
+fn loose m cap Memory = { let _ = lend m }
+fn fresh m cap Memory = { await m }
+fn twice tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  await m
+  await m
+}
+fn mapped tx wchan cap Memory, m cap Memory = {
+  let p = try map u32 m
+  try send tx (lend m)
+  p[0] = 0
+}
+fn held tx wchan cap Memory, m cap Memory = {
+  let p = map slice u32 m
+  try send tx (lend m)
+  print p[0]
+}
+fn read tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  let _ = map m
+}
+fn still tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  let _ = clone m
+}
+fn moved tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  try send tx m
+}
+fn duplicate tx wchan Pair, m cap Memory = { try send tx Pair { lend m, lend m } }
+fn during tx wchan Job, m cap Memory = { try send tx Job { lend m, { await m; 1 } } }
+fn offered tx wchan Job, m cap Memory = { try send tx Job { lend m, { drop m; 1 } } }
+fn branch tx wchan cap Memory, m cap Memory, c bool = {
+  try send tx (lend m)
+  if c then await m
+  let _ = map m
+}
+fn skipped tx wchan cap Memory, m cap Memory, c bool = {
+  try send tx (lend m)
+  let _ = c && { await m; true }
+  let _ = map m
+}
+fn repeat tx wchan cap Memory, m cap Memory = {
+  for _ in 0..2 { try send tx (lend m) }
+}
+fn leave tx wchan cap Memory, m cap Memory = {
+  loop {
+    try send tx (lend m)
+    break
+    await m
+  }
+}
+fn chosen tx wchan cap Memory, m cap Memory = {
+  select { send tx (lend m) => 1; default => 0 }
+}
