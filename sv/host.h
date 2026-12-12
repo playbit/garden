@@ -22,6 +22,10 @@ _Noreturn void host_exit_group(int64_t code);
  * address or a negative errno. Discard returns whole pages to that state. */
 int64_t host_reserve(uint64_t size);
 int64_t host_discard(void* addr, uint64_t size);
+/* Pool tables use an ordinary private mapping, without MAP_NORESERVE. */
+uint8_t* host_map_zero(uint64_t size);
+/* The device passed to ostore_host_read/write/sync and its size in bytes. */
+void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size);
 /* The file at path, at most max bytes, in a new Memory object of sv's own
  * of whole pages: its index, and its bytes at *size. UINT32_MAX for an
  * optional file that does not exist. Ends sv with a message for a file it
@@ -33,10 +37,12 @@ int64_t host_random(void* buf, uint64_t n);
 /* A thread for c's slot on the slot's stack, numbered 1 + c's index
  * (sv/sv.h, sv_thread): it takes the lock and calls cell_step(c) for good,
  * asleep on c's wake word wherever a step says so. Its id, or a negative
- * errno with nothing made. host_wake wakes the thread asleep on word, and
- * ends sv if the host refuses. */
+ * errno with nothing made. */
 int64_t host_thread_start(struct cell* c);
-void    host_wake(volatile uint32_t* word);
+/* Wait if word still equals value. Recheck after a wake or interruption.
+ * Wake one sleeper on word. Unexpected host errors end sv. */
+void host_wait(volatile uint32_t* word, uint32_t value);
+void host_wake(volatile uint32_t* word);
 
 /* What the room was asked for: the counts of the report. */
 enum room_use {

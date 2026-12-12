@@ -616,8 +616,8 @@ SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads sv/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c sv/keymap.c lib/sha256.c
-SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
+SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c sv/keymap.c sv/space.c sv/store.c lib/ostore.c lib/sha256.c
+SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/boot.h sv/store.h sv/display.h sv/input.h \
     sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
 
