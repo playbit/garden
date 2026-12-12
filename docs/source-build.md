@@ -240,21 +240,26 @@ without resolving P or choosing a toolchain. [Store contract](store.md#the-binar
 ## Selecting a runtime
 
 [Edit and build in Garden](running.md#edit-and-build-in-garden) uses
-two explicit BUILD requests. Both return byte hashes. Only the hashes
-cross the agent port.
+a runtime BUILD followed by a START with a link request. The gateway
+performs the link and the start in the same turn. Only the hashes of
+the resulting artifacts cross the agent port.
 
 ```mermaid
 sequenceDiagram
   participant C as garden
+  participant G as Gateway
   participant S as Source
   participant I as Init
   participant W as Guest compiler
-  C->>S: src runtime trial
+  C->>G: src runtime trial
+  G->>S: Build runtime at trial
   S->>W: Checked sys.runtime functions and ABI wrappers
   W-->>S: Packed descriptor and one page or less of code
   S->>I: Store by byte hash R
-  S-->>C: R
-  C->>S: Link named program with R
+  S-->>G: R
+  G-->>C: R
+  C->>G: START named program at edit with R
+  G->>S: Link named program with R
   S->>I: Checked program P and runtime R
   alt Hit
     I-->>S: Verified app hash B
@@ -264,8 +269,11 @@ sequenceDiagram
     W-->>S: Linked app
     S->>I: Store B and authenticate the binding
   end
-  S-->>C: B
-  C->>I: START B at the existing label
+  S-->>G: B
+  G-->>C: B
+  G->>I: START B at edit
+  I-->>G: Cell and incarnation after wiring and pinning
+  G-->>C: STARTED and DONE
 ```
 
 The runtime build checks the three signatures together. Read-only inputs
@@ -287,8 +295,9 @@ A miss links ordinary direct calls. Only the three verified addresses
 and four digest words enter the fixed symbol definitions. Source verifies
 the resulting header before init authenticates the row under (P, T').
 Default builds continue to use (P, T). P stays independent of R.
-The CLI starts by B, so the label pins that exact pair even if the
-compiled row is later collected. The ordinary start checks still apply.
+The gateway starts by B before serving another request, including
+collection. The label pins that exact pair even if the compiled row is
+later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 

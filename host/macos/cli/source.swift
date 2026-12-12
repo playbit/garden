@@ -155,7 +155,7 @@ func sourceColumns(_ word: String) throws -> UInt32 {
 func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     switch plan {
     case .request(let q) where q.kind == SOURCE_BUILD:
-        if q.flags & (SOURCE_RUNTIME | SOURCE_LINK) != 0 {
+        if q.flags & SOURCE_RUNTIME != 0 {
             let status = try sourceRequest(c, q, out: out, err: err)
             if status == SYS_E_BUSY { throw Failure("a source build is already in progress") }
             return status

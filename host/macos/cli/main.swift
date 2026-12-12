@@ -274,8 +274,8 @@ func loadCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// With an explicit runtime, Source links the named G app and returns its
-// byte hash. Only then does the existing START touch the live label.
+// With an explicit runtime the gateway links the named G app and starts
+// it in the same turn, before another client can collect the new pair.
 func startCommand(_ instance: Instance) throws {
     guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [runtime=<hash> [at=<where>]] [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
     var options = rest.dropFirst(2)
@@ -293,16 +293,9 @@ func startCommand(_ instance: Instance) throws {
     let w = try startWords(options)
     let c = try connect(instance, probe: selection == nil)
     defer { close(c.fd) }
-    var program = rest[0]
-    if let request = selection {
-        var reply: [UInt8] = []
-        let status = try sourceRun(c, .request(request), out: { reply += $0 }, err: { FileHandle.standardError.write(Data($0)) })
-        guard status == 0 else { throw Failure("runtime link failed (\(status))") }
-        let hash = try parseHash(String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .newlines))
-        program = hashHex(hash[...])
-        say("garden: linked \(program)")
-    }
-    let r = try start(c, hash: program, label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
+    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard,
+                      clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection)
+    if let linked = r.linked { say("garden: linked \(linked)") }
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Edit G inside Source, replace one label, then restart offline from its app pin."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
+import time
 import uuid
 
 from desktop.recovery import cell_records, wait
+from portbench import DONE, record, send
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -74,18 +79,37 @@ def exercise(profile):
         garden("src", "import", tree)
         garden("src", "open", "main", "trial")
         code = re.findall(HASH, garden("src", "hash", "main", app))[1]
-        garden("start", code, "witness")
         original = garden("src", "runtime")
         assert re.fullmatch(HASH, original), original
         first = garden("start", app, "edit", "runtime=" + original)
         rollback = re.search("linked (" + HASH + ")", first)[1]
-        before = observe(1, 103)
+        # Only edit can satisfy the first output check.
+        first_edit = observe(1, 103, witness=False)["edit"]
+        garden("start", code, "witness")
+        before = cell_records(name)
+        assert before["edit"] == first_edit and "witness" in before
+        garden("pin", "rollback", rollback)
         garden("src", "put", "trial", "sys.runtime", stdin=EDIT)
         changed = garden("src", "runtime", "trial")
         assert re.fullmatch(HASH, changed) and original != changed, changed
         assert re.findall(HASH, garden("src", "hash", "trial", app))[1] == code
         selected = "runtime=" + changed
-        out = garden("start", app, "edit", selected, "at=trial")
+        # Queue a collection from another client while the cold link runs.
+        # It must see the new label pin, even if the CLI has yet to read it.
+        with socket.socket(socket.AF_UNIX) as sock, ThreadPoolExecutor(1) as pool:
+            sock.settimeout(150)
+            sock.connect(str(BUILD / (name + ".sock")))
+            jobs = console.read_bytes().count(b"cc-service: build ")
+            start = pool.submit(garden, "start", app, "edit", selected, "at=trial")
+            while console.read_bytes().count(b"cc-service: build ") == jobs and not start.done():
+                time.sleep(.005)
+            if start.done():
+                raise AssertionError(("missed the cold link", start.result()))
+            send(sock, 15)  # AGENT_COLLECT
+            kind, reply = record(sock)
+            assert kind == DONE and struct.unpack_from("<II", reply) == (15, 0), (kind, reply)
+            assert struct.unpack_from("<q", reply, 8)[0] >= 0, reply
+            out = start.result()
         binary = re.search("linked (" + HASH + ")", out)[1]
         assert binary != rollback
         after = observe(2, 71)
@@ -108,6 +132,7 @@ def exercise(profile):
         garden("start", app, "edit", "runtime=" + binary, ok=False)
         assert observe(2, 71) == after
         garden("start", rollback, "edit")
+        garden("unpin", "rollback")
         observe(3, 103)
         jobs = console.read_bytes().count(b"cc-service: build ")
         assert binary in garden("start", app, "edit", selected)

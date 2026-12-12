@@ -59,6 +59,7 @@ const TRANSFER_SIZE int = 0x100000
 const INVALID int = -1
 const FULL int = -5
 const CLOSED int = -8
+const INIT_E_BUILD int = -37
 
 fn mapped mem cap Memory -> opt Mapped = {
   if memsize mem < TRANSFER_SIZE then return None

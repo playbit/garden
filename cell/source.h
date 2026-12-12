@@ -115,8 +115,9 @@ enum source_ap_op {
 #define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
-/* BUILD modes returning a byte hash on OUT. RUNTIME builds sys.runtime
- * at where. LINK builds name at where with the runtime digest in other. */
+/* RUNTIME builds sys.runtime at where and returns its hex digest on OUT.
+ * LINK builds name at where with the runtime digest in other and returns
+ * its 32-byte digest on OUT for the gateway to use in START. */
 #define SOURCE_RUNTIME     0x400
 #define SOURCE_LINK        0x800
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */

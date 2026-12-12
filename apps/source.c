@@ -869,7 +869,7 @@ static int export_cached(
         return r == 0 ? 0 : 2;
     }
     if (link && r == 0) {
-        answer_hash(job.meta.binary);
+        answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
         return 0;
     }
     if (r != INIT_E_NOBINARY) {
@@ -977,7 +977,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
                 out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
                 status = 2;
             } else if (link)
-                answer_hash(job.meta.binary);
+                answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
             else
                 answer_bytes(AGENT_SOURCE_OUT, (const char*)job_binary, job.meta.size);
         }
