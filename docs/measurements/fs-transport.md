@@ -21,9 +21,11 @@ once. For each run take fresh APFS clones of those two branches, send
 the left grant first and reverse for the right grant. Each disk ends
 with 27 groups. In the host relay, hold each 33-byte RESTART until both
 arrive. Start the timer when releasing them and stop when the relay reads
-the final acknowledgement. This excludes VM startup, the initial inventory
-build and the later inspection boots. It includes owner publication and
-the second inventory. The relay carried 7,327 bytes left to right and
+the final acknowledgement. Both versions insert the first inventory's
+keys before timing starts. C commits that tree before RESTART. G commits
+it in `kvts.begin` after the handshake, inside the timed interval. Both
+include owner publication and the second inventory and exclude VM startup
+and the later inspection boots. The relay carried 7,327 bytes left to right and
 5,636 in return, including controls. The rates below count bytes in both
 directions over this interval. This small, acknowledgement-heavy workload
 does not measure bulk streaming capacity.
