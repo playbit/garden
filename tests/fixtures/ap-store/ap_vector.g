@@ -46,6 +46,7 @@ fn main = {
   ap.proofframe signature frame
   assert frame.len == 69 && frame[3] == 65 && frame[4] == ap.PROOF && frame[5] == 0 && frame[68] == 63
   large root sender dest
+  abandoned root sender dest
   interruptedwrites root sender dest
   interruptedlogin ()
   negotiation ()
@@ -350,6 +351,51 @@ fn interruptedlogin = {
   var session = ap.Session { }
   assert ap.signedin r s session == ap.Unreachable
   assert ap.equal session.account (arr 16 byte) && ap.equal session.id (arr 16 byte) && ap.equal session.token (arr 32 byte) && session.display.len == 0
+}
+
+-- A peer can reject an oversized OFFER and stay joined without sending WANT.
+fn abandoned root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
+  use sys.ap std.quic
+  let tx, _ = channel arr byte 4
+  let replies, rx = channel arr byte 4
+  for _ in 0..4 { assert send replies (encode quic.Header { op = quic.Write }) }
+  var stream = quic.Stream { tx, rx }
+  var state = std.ap.Session { id = sender, room = std.ap.topic root, root = root }
+  var t = ap.Transfer { mode = ap.PUBLISH, peer = dest, root = root }
+  t.request[0] = 1
+  var pending = ap.PendingRecord { }
+  var offer = arr 55 byte
+  offer[0] = ap.RECORD
+  offer[1] = 2
+  offer[2] = ap.OFFER
+  offer[3] = 1
+  offer[11] = 2
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby == 0
+  offer[15] = 1
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby > monotime ()
+
+  let out, inbox = channel arr byte 2
+  let _, local = channel arr byte 1
+  var source = ap.Source { out = out, inbox = local }
+  var get = arr 42 byte
+  get[0] = 2
+  get[1] = ap.GET
+  get[2] = 2
+  for i in 0..32 { get[i + 10] = root[i] }
+  var event = std.ap.Delivery { sender = dest, direct = true, data = copy get[0..42] }
+  event.sender[0] = 17
+  assert ap.delivered t state stream ap.epoch source event
+  assert std.ap.equal t.peer dest && t.request[0] == 1
+  t.wantby = 1
+  assert ap.delivered t state stream ap.epoch source event
+  assert std.ap.equal t.peer event.sender && t.request[0] == 2 && t.wantby == 0
+  let msg = try recv inbox
+  assert msg[4] == ap.GET && msg[5] == 2
+  offer[3] = 2
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby != 0
+  get[1] = ap.WANT
+  event.data = copy get[0..11]
+  assert ap.delivered t state stream ap.epoch source event && t.wantby == 0
 }
 
 -- Retire the account while a provider processes the last ciphertext chunk.
