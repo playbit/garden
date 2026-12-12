@@ -1,5 +1,5 @@
 -- Disposable profiles only. Ping and Pong see ordinary byte Channels.
-fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool = {
+fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool, count int = {
   let offers = try recv ready
   let tx, requests = channel std.scene.Msg 4
   let grant, rx = sys.link.request 41 requests
@@ -14,22 +14,34 @@ fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool 
     let echo = try recv rx.data
     assert std.ap.equal echo buf[0..size]
   }
+  var latency = arr 100 int
   let start = monotime ()
   for i in 0..100 {
+    let before = monotime ()
     try send tx (encode i)
     let reply = try recv rx.data
     assert try decode int reply == i + 1
+    latency[i] = int ((monotime () - before) / 1us)
   }
   let usper = int ((monotime () - start) / 1us) / 100
   let bulk = monotime ()
-  for i in 0..64 {
+  for i in 0..count {
     store buf 0 i
     try send tx (copy buf[0..4000])
   }
   let verified = try recv rx.data
-  assert try decode int verified == 64
+  assert try decode int verified == count
   let micros = int ((monotime () - bulk) / 1us)
-  print "AP link RTT " usper " us, 256000 bytes in " micros " us\n"
+  for i in 1..latency.len {
+    let sample = latency[i]
+    var j = i
+    while j > 0 && latency[j - 1] > sample {
+      latency[j] = latency[j - 1]
+      j = j - 1
+    }
+    latency[j] = sample
+  }
+  print "AP link RTT " usper " us, " (count * 4000) " bytes in " micros " us, p50/p95/p99 " latency[49] "/" latency[94] "/" latency[98] " us\n"
   var seq = 100
   loop {
     if !send tx (encode seq) then break
@@ -51,7 +63,7 @@ fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool 
   print "AP link still closed\n"
 }
 
-fn pong grants sys.link.Reader (sys.link.Delivery int std.scene.Msg) = {
+fn pong grants sys.link.Reader (sys.link.Delivery int std.scene.Msg), count int = {
   var m = try recv grants.data
   let reply = m.tx
   let tx = try reply
@@ -63,12 +75,12 @@ fn pong grants sys.link.Reader (sys.link.Delivery int std.scene.Msg) = {
     assert try decode int request == i
     try send tx (encode (i + 1))
   }
-  for i in 0..64 {
+  for i in 0..count {
     let data = try recv rx.data
     assert data.len == 4000 && load int data 0 == i
     for j in 8..4000 { assert data[j] == byte (j % 251) }
   }
-  try send tx (encode 64)
+  try send tx (encode count)
   var seq = 100
   for request in rx.data {
     assert try decode int request == seq
@@ -141,7 +153,8 @@ fn main = {
   let held, gone = channel bool
   let near = role[1] == 1
   let resume, restored = channel bool 1
-  let client = if near then try spawn cell ping started restored else try spawn cell pong sys.link.Reader { inbox, held }
+  let count = if role.len == 3 && role[2] == 1 then 512 else 64
+  let client = if near then try spawn cell ping started restored count else try spawn cell pong sys.link.Reader { inbox, held } count
   let port = if near then sys.link.Port { ready = Some ready } else sys.link.Port { output = Some out, gone = Some gone }
   let path = spawn coro ap.channel.serve (vault.share v) name port
   if near then {

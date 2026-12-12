@@ -213,8 +213,9 @@ building and `tests/hello` running.
    G cannot copy a field containing links out of the offer. Export each
    direction once. Move the last local reader and clone a shared writer
    at the destination. The link has eight slots for these directions and
-   one unacknowledged message per direction. A last writer's close follows
-   its data. A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
+   up to four unacknowledged messages per attached direction. The first
+   Channel still has one credit. A last writer's close follows its data.
+   A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
    tells the link when the last reader goes, even while idle. The test
    uses a term of 24 ticks and a margin of four. The term includes time
    since the last answered ask was sent and time to renew after the path

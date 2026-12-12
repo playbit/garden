@@ -63,6 +63,7 @@ type Phase = enum#byte HelloPending#0 | AwaitHello#1 | ConfirmPending#2 | AwaitC
 
 -- Far starts its initial term before confirming to Near. A
 -- delayed confirmation can only delay Near's first deadline.
+-- On rejoin, prompt Far to replace an Ask lost with the old stream.
 fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, n int, peer arr 16 byte, phase ref Phase -> bool = {
   var data = arr 4000 byte
   let result = std.ap.readmessage state r s n peer { pos bytes =>
@@ -85,7 +86,7 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
           if !send p.incoming (copy "") then return false
           if let ack = recv p.outgoing then { assert ack.len == 0 } else return false
           p.started = true
-        }
+        } else if !p.local.near && !send p.incoming (copy "") then return false
         phase = if p.local.near then Connected else ConfirmPending
       }
       Connected => { if bytes.len < 40 || !send p.incoming (copy bytes) then return false }

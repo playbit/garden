@@ -32,7 +32,7 @@ type Flight = rec due int, near bool, bytes buffer 4000 byte
 
 -- The tests issue at most 15 offers (wire ids through 31). Keep a
 -- separate sequence for each destination, wire id and frame kind.
--- One credit per direction means a later sequence supersedes an older one.
+-- Initial sends run in order. A retry below the high water mark gets through.
 type Loss = rec near arr 9 int, far arr 9 int
 
 type Network = rec
@@ -46,6 +46,7 @@ type Network = rec
   data int,
   replies int,
   taken arr 6 int,
+  accepted int,
   trace int,
   replay bool,
   reversed bool,
@@ -231,7 +232,10 @@ fn replay seed int -> int = {
 }
 
 fn flood tx wchan int, done wchan bool -> int = {
-  for i in 0..64 { try send tx i }
+  for i in 0..64 {
+    try send tx i
+    net.accepted = i + 1
+  }
   try send done true
   64
 }
@@ -255,12 +259,15 @@ fn replies tx wchan int = {
 
 -- Leave one receiver idle past multiple retries. The other direction
 -- still drains the last writer's reply and then closes.
+-- No room at the destination. Even after retries the fifth value
+-- must stay with the sender or in its own Channel buffer.
 fn pause = {
+  use sys.link
   net = Network { seed = 53 }
-  let output, input = channel (sys.link.Delivery int int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let data, work = channel int 16
-  let grantmsg, back = sys.link.request 41 work
+  let grantmsg, back = link.request 41 work
   try send sendq grantmsg
   for _ in 0..32 { advance path }
   var m = try recv inbox.data
@@ -292,8 +299,9 @@ fn pause = {
     recv sent v => v
     default => false
   }
+  assert net.accepted == 16 + link.WINDOW && net.taken[3] == 0
   let finishedreading, read = channel bool 1
-  let held = sys.link.reader m
+  let held = link.reader m
   let reader = spawn coro drain held finishedreading
   for _ in 0..2000 {
     advance path
@@ -580,7 +588,7 @@ fn pressure port sys.link.Port int (arr byte), slow bool = {
     assert !s.answerdue && s.deadline == 3
     try send advance 1
     assert try recv responses == 0
-  } else s.lanes[5].next = 1
+  } else s.lanes[5].records[1].next = 1
   var tails = arr 6 int
   for i in 0..40 {
     s.now = if slow then i + 4 else i

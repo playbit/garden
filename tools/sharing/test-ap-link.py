@@ -67,7 +67,7 @@ def exercise(host, private, cut, a, b, c):
                         (private / (actor + ".id")).read_text(), private / (actor + ".seed"),
                         actor + "@example.invalid"], check=True, timeout=30)
         subprocess.run(["node", "host/macos/profile.mjs", "--record", agent],
-                       input=bytes([255, role]), check=True, timeout=15)
+                       input=bytes([255, role, 1] if cut == "benchmark" else [255, role]), check=True, timeout=15)
 
     def console(name):
         return (ap.BUILD / (name + ".console")).read_text(errors="replace")
@@ -87,6 +87,10 @@ def exercise(host, private, cut, a, b, c):
         ap.wait_log(a, b"AP link RTT ", seconds=60)
         print(re.search("AP link RTT .*", console(a))[0], flush=True)
         progress()
+        if cut == "benchmark":
+            for name in live:
+                assert not re.search(r"\bfault:|assert failed|panic:", console(name))
+            return
         wire.cut = {0, 1}
         time.sleep(3)
         wire.cut = set()
@@ -156,9 +160,12 @@ def exercise(host, private, cut, a, b, c):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
+    parser.add_argument("--benchmark", action="store_true",
+                        help="three 512-record transfers without cuts or restart")
     args = parser.parse_args()
     os.umask(0o077)
-    for cut in ("both", "out", "in"):
+    trials = ["benchmark"] * 3 if args.benchmark else ["both", "out", "in"]
+    for cut in trials:
         tag = secrets.token_hex(4)
         names = ["apl" + tag + role for role in "abc"]
         with ap.guest_nics(*names):

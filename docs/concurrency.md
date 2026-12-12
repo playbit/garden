@@ -275,10 +275,19 @@ sequenceDiagram
   N-->>F: Taken 2/1
 ```
 
-Each direction has one credit. A pending local send holds that credit
-without holding up the other directions. A duplicate waits for that send
-or gets its acknowledgement again. A last writer's drop travels as the
-next numbered frame. A failed local delivery returns Stop and releases
+Channel 0 allows one outstanding offer. Each attached direction allows
+four records in flight. A send succeeds when the local end accepts it.
+With a blocked destination and no delivery credit returned, the link
+can take four values in addition to the source Channel's own queue.
+Moving a prefilled reader can also bring already accepted values. Only
+a reply from the program proves that the program has read a value.
+
+The source retains each record until Taken. The sink admits a contiguous
+prefix in order and has one local send in progress. It discards later
+records beyond a gap until retry. A duplicate waits for delivery or gets
+its acknowledgement again. Taken for a later record acknowledges every
+earlier record in the direction, even after a lost reply. Finish waits for
+the final Taken. A failed local delivery returns Stop and releases
 the opposite reader. A refused first message releases its attached ends.
 
 Values already queued on a reader can arrive with the reader itself.
@@ -331,11 +340,16 @@ sequenceDiagram
   F-->>N: Taken 0/1 via AP
   A->>N: 4000 bytes
   N->>F: Prefix 3/1 and Tail 3/1 via AP
+  A->>N: Records 2 through 5
+  N->>F: Records 2 through 4
   F->>B: One 4000-byte message
   F--xN: Taken 3/1 lost
   Note over N,F: Rejoin with new peer IDs, confirm the same link
-  N->>F: Retry both parts
+  N->>F: Retry both parts of record 1
   F-->>N: Taken 3/1 without another delivery
+  N->>F: Record 5
+  F->>B: Record 2
+  F-->>N: Taken 3/2
 ```
 
 The first Channel's opening value and an attached Channel's element
@@ -347,12 +361,14 @@ fixed part. For more than 3,960 encoded bytes, send the first 64 as
 Prefix and the rest as Tail. Both have the same direction and number.
 A receiver saves at most one prefix per direction. A missing prefix
 leaves the tail unanswered. Both pieces use one credit, one ordered
-delivery and one Taken. When the local AP queue fills, the next pass
-starts with the first part that did not fit, even if that is a Tail.
+delivery and one Taken. Give every direction a turn at its oldest
+record before the next round. When the local AP queue fills, resume at
+the blocked direction, remembering which records still need their Tail.
 After queuing both parts the sender retries the whole record every
 500 ms until acknowledged. The link retains the value across retries.
 
-The far side asks every two seconds. If the local AP queue is full,
+The far side asks every two seconds and on reconfirmation, since
+the old stream can lose an Ask. If the local AP queue is full,
 retry the pending Ask or the latest Answer before ordinary traffic on
 the next turn. Far's 30-second term runs from sending the last
 answered ask. The near side waits 35 seconds from
