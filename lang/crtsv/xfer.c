@@ -73,7 +73,7 @@ static int g_mail_waiting(int64_t port) {
 }
 
 static void g_mail_grant(int64_t port) {
-    if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0) < 0)
+    if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, port, 0, 0, 0, 0, 0) < 0)
         return; /* A capability without RECV cannot have standing messages. */
     /* Slot zero holds the grant itself. Remove newest first and prepend, so
      * the list delivers this endpoint's messages in their original order. */

@@ -19,6 +19,27 @@ static const struct sys_event* message(int64_t h) {
     }
 }
 
+/* Send an alias after the first reader has pulled and before its byte is sent. */
+static void duplicate(int64_t control) {
+    const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
+    int64_t        first;
+    int64_t        port = cell_channel_create(1, rights, rights | SYS_RIGHT_DUPLICATE, &first);
+    cell_assert(port > 0 && first > 0);
+    int64_t alias = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
+    cell_assert(alias > 0);
+    static const struct sys_cap_slot stream[6] = { [5] = { .tag = 1 } };
+    cell_assert(cell_msg_send(control, stream, sizeof stream, &first, 1, 0) >= 0);
+    const struct sys_event* e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'P');
+    cell_event_done();
+    cell_assert(cell_msg_send(control, stream, sizeof stream, &alias, 1, 0) >= 0);
+    e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'Q');
+    cell_event_done();
+    static const uint8_t byte = 73;
+    cell_assert(cell_msg_send(port, &byte, 1, NULL, 0, 0) == 0);
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     int64_t                 control = (int64_t)boot->boot_cap;
     const struct sys_event* e = message(control);
@@ -60,6 +81,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     for (uint32_t i = 0; i < 3; i++)
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    duplicate(control);
     static const char ok[] =
         "mail_grants peer: moved mailbox works, discarded attachments closed\n";
     cell_write(ok, sizeof ok - 1);

@@ -3197,6 +3197,52 @@ static void pull_if_sent(void) {
     wait_deadline_handoff();
 }
 
+/* A raw grant opts into counted delivery even if the cell already holds a
+ * reading handle to this endpoint. An outstanding credit belongs to the
+ * existing pull and its MESSAGE must still name the original handle. */
+static void counted_alias(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    int64_t         original = give(a, left, SYS_RIGHT_RECV);
+    int64_t         alias = give(a, left, SYS_RIGHT_RECV);
+    int64_t         sender = give(b, right, SYS_RIGHT_SEND);
+    struct sys_slot count = {
+        .op = SYS_OP_MSG_RECV, .a = (uint64_t)alias, .flags = SYS_RECV_COUNTED
+    };
+    struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)sender };
+    CHECK(
+        mail_op(
+            1,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_RECV, .a = (uint64_t)sender, .flags = SYS_RECV_COUNTED })
+        == SYS_E_RIGHTS);
+    uint32_t before = a->cq_head;
+    CHECK(mail_op(0, count) == 0 && mail_op(1, send) == 0 && a->cq_head == before);
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)original, .b = 2 })
+        == 1);
+    CHECK(a->cq_head == before + 1 && mail_event(a, before)->endpoint == (uint64_t)original);
+    CHECK(mail_op(0, count) == 0);
+    count.b = 1;
+    CHECK(mail_op(0, count) == SYS_E_INVALID);
+    count.b = 0;
+    count.flags = SYS_RECV_COUNTED | SYS_RECV_CANCEL;
+    CHECK(mail_op(0, count) == SYS_E_INVALID);
+    count.flags = SYS_RECV_COUNTED | SYS_RECV_IF_SENT;
+    CHECK(mail_op(0, count) == SYS_E_INVALID);
+    count.flags = 0;
+    CHECK(mail_op(0, count) == SYS_E_INVALID);
+    CHECK(mail_op(1, send) == 0);
+    CHECK(a->cq_head == before + 2 && mail_event(a, before + 1)->endpoint == (uint64_t)original);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)original }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)alias }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
+}
+
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
  * compete for the next free slot on the same CQ (docs/mailbox.md 4).
  * Start with empty CQs and retire one entry per doorbell. */
@@ -3989,6 +4035,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     reply_after_completion();
     blob_table_bound();
     pull_if_sent();
+    counted_alias();
     room_waiters();
     space_charge_follows();
     /* A task can disappear between doorbells with an unterminated line. */

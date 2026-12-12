@@ -78,6 +78,37 @@ fn memory_poll = {
   assert try recv seen == 2 && await receiver
 }
 
+fn read_byte reader rchan arr byte, result wchan int = {
+  let bytes = try recv reader
+  assert bytes.len == 1
+  try send result (int bytes[0])
+}
+
+-- A second grant names the same endpoint. Merely receiving and dropping
+-- it must preserve the credit already issued on the first handle.
+fn duplicate control wchan Grants, grants rchan Grants = {
+  var first = try recv grants
+  if let port = first.stream then {
+    let _, reader = std.mailbox.open port
+    select {
+      recv reader _ => panic "unexpected early data on original handle"
+      default => { }
+    }
+    let report, result = channel int 1
+    let task = spawn coro read_byte reader report
+    yield ()
+    try sendraw control "P" None
+    var second = try recv grants
+    if let alias = second.stream then drop alias else panic "missing duplicate"
+    try sendraw control "Q" None
+    select {
+      recv result value => assert value == 73
+      until (monotime () + 1sec) => panic "duplicate canceled original reader"
+    }
+    assert await task
+  } else panic "missing original"
+}
+
 fn main = {
   let control, grants = endpoint Grants
   memory_poll ()
@@ -89,8 +120,9 @@ fn main = {
   try sendraw control "A" signal
   assert try recv ready == 42
   select {
-    recv grants grant => take grant control
+    recv grants grant => take grant (clone control)
     default => panic "missing queued Mailboxes"
   }
+  duplicate control grants
   print "mail_grants: unrelated select ready, standing packets and attachments retained\n"
 }

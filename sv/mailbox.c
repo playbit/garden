@@ -1710,8 +1710,10 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
  * when the send completes (note_push), and nothing if it was refused or
  * there is none, once the slot is found well formed, b = 1. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
-    const uint32_t flags = SYS_RECV_CANCEL | SYS_RECV_IF_SENT;
-    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~flags) != 0 || s->flags == flags) {
+    if ((s->c | s->d | s->e | s->f) != 0
+        || (s->flags != 0 && s->flags != SYS_RECV_CANCEL && s->flags != SYS_RECV_IF_SENT
+            && s->flags != SYS_RECV_COUNTED))
+    {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1723,13 +1725,15 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(ep->object);
     struct receiver*     r = cap_receiver(&c->caps, ep); /* the handle's slot's own: no search */
-    if ((s->flags & SYS_RECV_CANCEL) != 0) {
+    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL) {
         if (s->b != 0) {
             return SYS_E_INVALID;
         }
         r->counted = 1;
-        r->credit = 0;
-        r->pull_handle = s->a;
+        if (s->flags == SYS_RECV_CANCEL) {
+            r->credit = 0;
+            r->pull_handle = s->a;
+        }
         return 0;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {

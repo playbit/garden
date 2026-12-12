@@ -94,5 +94,7 @@ batched writer, and 1,157 ns and 6 ns on the signed image at `c3203a39`.
 The later mailbox grant and reader-lifetime checks repeated hello on the
 same VM configuration. It measured 1,187 ns synchronous and 6 ns batched
 before the fixes, and 1,144 ns and 5 ns afterward. Each boot ran a
-million NOPs per case. Hello exercises the supervisor independently of
-the gateway and had one sample per image.
+million NOPs per case. A further pair of boots checked the new counted
+receive flag: 1,253 ns synchronous and 7 ns batched before the flag,
+and 1,186 ns and 6 ns with it. Hello exercises the supervisor
+independently of the gateway and had one sample per image.

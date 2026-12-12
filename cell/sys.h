@@ -369,6 +369,10 @@
  * and the credit is out from when the sender would have reached its
  * receive. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
+/* MSG_RECV with b = 0: make the cell counted on this endpoint, preserving
+ * any credit and the handle its delivery will name. A raw Mailbox grant
+ * can alias a reader that already asked for its next message. */
+#define SYS_RECV_COUNTED 0x4
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -920,6 +924,8 @@
 #define SYS_OP_MSG_RECV 25         /* a = endpoint handle (RECV), b = credits to   */
                                    /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                    /* SYS_RECV_CANCEL with b = 0 clears them;     */
+                                   /* SYS_RECV_COUNTED with b = 0 preserves them  */
+                                   /* and their delivery handle, result 0;         */
                                    /* SYS_RECV_IF_SENT pulls when the doorbell's  */
                                    /* send before it completes, if it does. The   */
                                    /* cell is counted on the endpoint from its     */

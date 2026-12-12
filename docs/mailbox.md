@@ -332,8 +332,10 @@ sequenceDiagram
   program must not rely on: two Channels may take two paths.
   [Channels between machines](concurrency.md#61-channels-between-machines)
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
-  to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
+  to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the flags are mutually exclusive.
+  `SYS_RECV_COUNTED` with b = 0 makes the cell counted and returns 0.
+  It preserves the outstanding credits and the handle their events name.
+  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
   `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
   before it in the same doorbell that no such `MSG_RECV` followed yet:
   the pull is made now when that send completed at once (or has
@@ -353,7 +355,7 @@ sequenceDiagram
   whose result is 0, and by the time a pending send's TAKEN or CLOSED
   is on the CQ), and
   standing or counted the cell stays as it was until the pull is made
-  (the two flags together are `SYS_E_INVALID`).
+  (combining flags is `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
@@ -364,7 +366,7 @@ sequenceDiagram
   become one CLOSED event instead, section 2), or
   `SYS_E_INVALID` when the outstanding credits would exceed
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
-  credit is a byte and the bound is the CQ's. CANCEL's result is 0.
+  credit is a byte and the bound is the CQ's. COUNTED and CANCEL return 0.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
   serves the pull, delivers what it can take, and the `WAIT` after it
@@ -752,6 +754,7 @@ and CLOSED.
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit; not with `SYS_MSG_NOW` |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
+| `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
 | `SYS_MSG_MAX` | 4000 | a page less the 96-byte header |
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
@@ -881,8 +884,8 @@ flowchart TB
   is the side's last there; a send that is pending parks on its seq
   until TAKEN or CLOSED; `select`'s send case is NOW; a cell is counted
   on every endpoint it receives from, from a `MSG_RECV` with
-  `SYS_RECV_CANCEL` when its runtime first sees the capability, and
-  pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
+  `SYS_RECV_CANCEL` on typed channel import or `SYS_RECV_COUNTED` on a
+  raw Mailbox grant that may alias an active reader. It pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
   a send whose next step is a `recv` (lang.md 4) goes out with that
   receive's credit, made by sv when the send completes, now or as its
   TAKEN or CLOSED is owed (the record counts a pending one's only once
