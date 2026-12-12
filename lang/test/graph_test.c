@@ -2714,6 +2714,24 @@ static void pong_case(void) {
         "a run can fetch the collected closure again");
     graph_end(&gb, 0);
 
+    /* An intermediate reader knows q but can sweep a larger run. */
+    run_key[0] = 'r';
+    version = 2;
+    need(
+        kv_begin_write(gb.s, 1) >= 0
+            && kv_put(gb.s, KV_WRITER, run_key, sizeof run_key, &version, 1) == 0
+            && kv_commit(gb.s, KV_WRITER) >= 0 && graph_begin(&gb)
+            && share_pinned(&gb, main[0], SHARE_ON_DEMAND),
+        "recognize the version 2 run pin");
+    graph_end(&gb, 0);
+    need(
+        !share_restore_runs(&gb, &closure) && graph_begin(&gb)
+            && !share_pinned(&gb, main[0], SHARE_ON_DEMAND),
+        "reconcile a large run after downgrade");
+    graph_end(&gb, 0);
+    run_key[0] = 'q';
+    version = 1;
+
     /* main[1] is the existing installed pin. Move it to a run-only pin,
      * then populate the 16 slots an older system allowed independently. */
     memcpy(run_key + 1, main[1], 32);

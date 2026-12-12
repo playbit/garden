@@ -4,9 +4,14 @@
 #include "lang/graph_in.h"
 #include "lang/share.h"
 
-#define PIN     'p'
-#define RUN_PIN 'q'
-#define PENDING 'f'
+#define PIN           'p'
+#define RUN_PIN       'q'
+#define LARGE_RUN_PIN 'r'
+/* Older Source walks every run-only q at startup and exits on overflow.
+ * Keep larger closures out of its scan, even on the same version 7 disk. */
+#define V1_OBJECTS 1024u
+#define V1_BYTES   (4u << 20)
+#define PENDING    'f'
 
 static void local_key(uint8_t key[33], uint8_t prefix, const uint8_t hash[32]) {
     key[0] = prefix;
@@ -241,21 +246,26 @@ static int pin_flags(struct graph* g, int64_t txn, const uint8_t root[32]) {
     if (n != KV_E_NOTFOUND && !valid_pin_flags(v, n))
         return -1;
     int flags = n == KV_E_NOTFOUND ? 0 : *v;
-    key[0] = RUN_PIN;
-    n = kv_get(g->s, txn, key, sizeof key, &v);
-    if (n == KV_E_NOTFOUND)
-        return flags;
-    return n == 1 && *v == 1 ? flags | SHARE_ON_DEMAND : -1;
+    for (uint8_t kind = RUN_PIN; kind <= LARGE_RUN_PIN; kind++) {
+        key[0] = kind;
+        n = kv_get(g->s, txn, key, sizeof key, &v);
+        if (n == KV_E_NOTFOUND)
+            continue;
+        if (n != 1 || *v != (kind == RUN_PIN ? 1 : 2) || (flags & SHARE_ON_DEMAND))
+            return -1;
+        flags |= SHARE_ON_DEMAND;
+    }
+    return flags;
 }
 
-/* The two adjacent key families may retain the same root. Count and walk
+/* The adjacent key families may retain the same root. Count and walk
  * it once, leaving installed/published records readable by older systems. */
 int share_roots(struct graph* g, struct share_roots* roots) {
     roots->count = 0;
     struct kv_cursor c;
     uint8_t          prefix = PIN;
     int64_t          r = kv_seek(g->s, g->r1, &c, &prefix, 1);
-    while (!r && c.key_len && (c.key[0] == PIN || c.key[0] == RUN_PIN)) {
+    while (!r && c.key_len && c.key[0] >= PIN && c.key[0] <= LARGE_RUN_PIN) {
         if (c.key_len != 33)
             return 0;
         uint32_t i = 0;
@@ -279,7 +289,7 @@ int share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag) {
     return f > 0 && (f & flag);
 }
 
-/* An older collector knows only p pins. On reopening, forget run pins
+/* An older collector sees p or p and q. On reopening, forget run pins
  * whose cached closure it collected, or whose slot it used for a p pin. */
 int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     if (!graph_begin(g))
@@ -287,7 +297,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     struct kv_cursor c;
     uint8_t          prefix = RUN_PIN;
     int64_t          r = kv_seek(g->s, g->r1, &c, &prefix, 1);
-    if (r || !c.key_len || *c.key != RUN_PIN)
+    if (r || !c.key_len || (*c.key != RUN_PIN && *c.key != LARGE_RUN_PIN))
         return graph_end(g, r == 0 || r == KV_E_NOTFOUND ? 0 : 2);
     prefix = PIN;
     r = kv_seek(g->s, g->r1, &c, &prefix, 1);
@@ -297,9 +307,10 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             return graph_end(g, 2);
         r = kv_next(g->s, &c);
     }
-    uint8_t  stale[SHARE_PINS_MAX][33];
+    /* Successive downgrades can fill all three families independently. */
+    uint8_t  stale[2 * SHARE_PINS_MAX][33];
     uint32_t dropped = 0;
-    while (!r && c.key_len && *c.key == RUN_PIN) {
+    while (!r && c.key_len && (*c.key == RUN_PIN || *c.key == LARGE_RUN_PIN)) {
         if (c.key_len != 33)
             return graph_end(g, 2);
         int flags = pin_flags(g, g->r1, c.key + 1);
@@ -311,7 +322,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
                 count++;
             else {
                 if ((count < SHARE_PINS_MAX && !((struct walk*)g->apps)->missing)
-                    || dropped == SHARE_PINS_MAX)
+                    || dropped == 2 * SHARE_PINS_MAX)
                     return graph_end(g, 2);
                 memcpy(stale[dropped++], c.key, 33);
             }
@@ -369,15 +380,14 @@ int share_pending_root(struct graph* g, const uint8_t root[32]) {
 /* Keep the original f value through 1,024 objects. The larger format
  * appends a version byte so old collectors refuse it before sweeping.
  * Both keep the root first for lookup and cancellation. */
-#define PENDING_V1_MAX 1024u
-#define PENDING_V2     2u
+#define PENDING_V2 2u
 _Static_assert(SHARE_OBJECTS * 32 + 1 <= GRAPH_OBJECT_MAX + 1, "pending fits g->obj");
 
 static uint32_t pending_count(const uint8_t* value, int64_t len) {
     if (len <= 0 || len > SHARE_OBJECTS * 32 + 1)
         return 0;
-    if (len > PENDING_V1_MAX * 32) {
-        if (len == PENDING_V1_MAX * 32 + 1 || value[len - 1] != PENDING_V2)
+    if (len > V1_OBJECTS * 32) {
+        if (len == V1_OBJECTS * 32 + 1 || value[len - 1] != PENDING_V2)
             return 0;
         len--;
     }
@@ -466,14 +476,15 @@ static enum share_result pin(
     if (kv_begin_write(g->s, 1) < 0)
         return SHARE_ERROR;
     uint8_t flags = (uint8_t)((f | flag) & (SHARE_INSTALLED | SHARE_PUBLISHED));
+    int     large = inv->count > V1_OBJECTS || inv->bytes > V1_BYTES;
     if (flag == SHARE_ON_DEMAND && !(f & SHARE_INSTALLED)) {
-        key[0] = RUN_PIN;
-        flags = 1; /* run pin format version */
+        key[0] = large ? LARGE_RUN_PIN : RUN_PIN;
+        flags = large ? 2 : 1; /* run pin format version */
     }
     int ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
           && (flag == SHARE_PUBLISHED || clear_pending(g, root));
     if (ok && flag == SHARE_INSTALLED && (f & SHARE_ON_DEMAND)) {
-        key[0] = RUN_PIN;
+        key[0] = large ? LARGE_RUN_PIN : RUN_PIN;
         ok = kv_del(g->s, KV_WRITER, key, sizeof key) == 0;
     }
     return finish(g, ok) ? SHARE_OK : SHARE_ERROR;
@@ -500,13 +511,13 @@ int share_drop(struct share_peer* p, const uint8_t root[32]) {
     local_key(key, PIN, root);
     if (kv_begin_write(g->s, 1) < 0)
         return 0;
-    int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
-    key[0] = RUN_PIN;
-    int64_t run = kv_del(g->s, KV_WRITER, key, sizeof key);
-    if (!finish(
-            g,
-            (r == 0 || r == KV_E_NOTFOUND) && (run == 0 || run == KV_E_NOTFOUND)
-                && clear_pending(g, root)))
+    int ok = 1;
+    for (uint8_t kind = PIN; ok && kind <= LARGE_RUN_PIN; kind++) {
+        key[0] = kind;
+        int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
+        ok = r == 0 || r == KV_E_NOTFOUND;
+    }
+    if (!finish(g, ok && clear_pending(g, root)))
         return 0;
     if (!memcmp(p->root, root, 32))
         p->fetching = 0;
@@ -524,7 +535,7 @@ int share_pending(struct graph* g, const struct share_inventory* inv) {
             return 0;
     }
     uint32_t len = inv->count * 32;
-    if (inv->count > PENDING_V1_MAX)
+    if (inv->count > V1_OBJECTS)
         g->obj[len++] = PENDING_V2;
     if (kv_begin_write(g->s, 1) < 0)
         return 0;
