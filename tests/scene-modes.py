@@ -7,7 +7,7 @@ From the repository root after gmake:
 Three boots without a window, each of tests.scene_modes' one scene at
 1280 x 800, a pixel a unit:
   central    the compositor in its own cell, the scene's program its
-             client: sv prints the SHA-256 of every frame the memory
+             client: Bedrock prints the SHA-256 of every frame the memory
              Display shows
   worker     the program spawns std.scene.worker.serve as a cell of its
              own, gives it the GPU and is its client; the worker's frame
@@ -15,7 +15,7 @@ Three boots without a window, each of tests.scene_modes' one scene at
   in_program  the program puts the records into std.scene.store and draws
              with std.paint itself, and hashes what it read back
 All three convert the linear picture with std.paint.sdr, and the worker
-and the program hash their bytes as sv hashes a Display's (sv/display.c,
+and the program hash their bytes as Bedrock hashes a Display's (bedrock/display.c,
 dump). The worker's and the program's frame must be the same, and the
 compositor's Display must have shown it.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = "_build/tests/scene_modes"
-FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
+FRAME = re.compile(r"bedrock: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 OWN = re.compile(r"scene_modes: (\w+): frame sha256 ([0-9a-f]{64})")
 MODES = {
     "central": ["compositor=0", "gpu=2", "frames=8", "_build/apps/compositor.g.bin", f"{TESTS}/central.g.bin", "_build/apps/gpu.g.bin"],

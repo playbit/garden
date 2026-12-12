@@ -11,7 +11,7 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
 | A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
-| Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtsv/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
+| Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
 | Native guest compiler | Image builds fetch the [pinned AArch64 Linux package](../deps/llvm/guest-package) with the static LLVM worker, compiler service and runtime notices. Building a new package requires CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. |
@@ -57,9 +57,9 @@ gmake
 ./run.sh _build/tests/hello.bin
 ```
 
-`gmake -j` is supported. The default build formats sources, builds the
-supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
-It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
+`gmake -j` is supported. The default build formats sources, builds
+Bedrock, launcher, apps, test binaries and Mac tools, and runs host tests.
+It fetches the Linux kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
@@ -78,7 +78,7 @@ guest tests.
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build. If the bootstrap
 runtime's code or exports change, run a full `gmake` for the target to
-update the supervisor in an existing image. Rebuilding an identical
+update Bedrock in an existing image. Rebuilding an identical
 runtime keeps one-app builds working. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
@@ -122,7 +122,7 @@ recovery on a disposable profile. Add
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 
-To boot a root with another supervisor in the same profile, halt the
+To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the compiler device in both a checkout and an installed Garden.
 
@@ -147,7 +147,7 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio \
 
 Read the console for the cell's exit and expected output. For hello, look
 for `hello from cell`, both timing lines and `exit 0`. A guest power-off
-alone gives the runner status zero. If the runner exits 3 before `sv` asks
+alone gives the runner status zero. If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
@@ -187,7 +187,7 @@ committed state. Other cells keep their current runtime.
 or commit (default `main`). It prints the runtime's byte hash. A runtime
 alone is collectible. Use `runtime=<hash>` immediately after the label,
 followed by `at=<where>` to select an app revision other than `main`, then
-the usual flags. This path accepts a named G app without a supervisor
+the usual flags. This path accepts a named G app without a `bedrock`
 declaration or direct `prog` dependencies. Catalog and boot starts are
 unchanged. The printed `linked` hash names the app binary. Use it directly
 for offline starts or pin it to keep a rollback build after replacement.
@@ -198,7 +198,7 @@ inputs, and restarts from disk without Source or the compiler.
 
 ### Link on the host
 
-Boot a local instance with the current supervisor, init and gateway once.
+Boot a local instance with the current Bedrock, init and gateway once.
 For a running instance named `dev`, the following restarts the label
 `edit` with a modified `memcmp`. Its positive result changes from 1 to 7.
 Keep the old app hash to switch back. The witness keeps printing 1.
@@ -265,7 +265,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | To exercise | Options or procedure |
 |---|---|
 | A single disposable boot | `incognito=1` runs on a copy-on-write clone of `_build/store.img` and discards it at power-off. Leave this off to verify a commit across boots on a test store. |
-| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell `sv` boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
+| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell Bedrock boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
 | Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
@@ -373,10 +373,10 @@ root naming `sys.home.main`, collects the binary cache, checks the surviving
 image over 1 MiB and boots again without the network or compiler.
 Only the test child starts. Home is in the catalog for the root to spawn.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
-root with that build's supervisor, init and gateway. Its supervisor must
+root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
 public asset catalog. Keep the three binaries from that build together.
-A supervisor with a shared runtime supplies the version its init and
+A Bedrock binary with a shared runtime supplies the version its init and
 gateway require, even with the build port off. The current management
 boot activates the source slot because a version 2 init cannot read it.
 
@@ -388,8 +388,8 @@ name=g4-local-$(date +%s)
 export GARDEN_PROFILE=$(mktemp -d)
 tree=$(mktemp -d)
 cp tests/fixtures/g4/*.g "$tree/"
-sv=$(shasum -a 256 _build/sv | cut -d' ' -f1)
-printf 'const SV str = "%s"\n' "$sv" > "$tree/platform.g"
+bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
+printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
 garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$tree"
@@ -438,7 +438,7 @@ counts report completed, verified objects in the current conversation.
 The checked closure gets the usual installed source pin. Every boot uses
 the named instance's disk. The selected boot has no agent
 port, compiler or network device. The CLI reads init's exit status from
-the supervisor on a separate console. Init exits successfully after the
+Bedrock on a separate console. Init exits successfully after the
 G root signals readiness and exits successfully. Use `garden activate`
 to change current.
 
@@ -709,9 +709,9 @@ build the [offline origin](#installed-ranges-with-an-offline-origin) above,
 then run `python3 tools/sharing/test-desktop.py`. The origin also holds the
 catalog blobs and acknowledges publication of their verified descriptors.
 The test interrupts Gallery, reboots both peers, finishes the transfer,
-then fetches Home, Gallery and a supervisor referencing nine programs.
+then fetches Home, Gallery and a G root referencing nine programs.
 With the ordinary filesystem, no origin and no peer, it installs and builds
-all three by hash and checks collection after each drop. The supervisor
+all three by hash and checks collection after each drop. The G root
 exercises source capacity only. The [G4 test](#boot-a-shared-g-system)
 exercises the boot slots.
 
@@ -783,9 +783,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Concern | Tests and setups |
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
-| Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
-| The supervisor's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
-| Supervisor clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#supervisor-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
+| Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
+| Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
@@ -821,7 +821,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's model | Boot `llm_gguf` beside `fs=` on a store that holds the model's blob. It parses the GGUF's header from the blob constant and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's tokenizer | Boot `llm_tok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
-| G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
+| G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.prog_reader.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `map_bench`, `link_bench`, `slice_bench`, `spawn_bench`, `wgpu_bench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `ui_assets` or `ui_demo` as a compositor client. [Kit recipe and expected output](../src/tests/ui_demo.g) |
 | The UI library, drawn | `python3 tests/ui-gallery.py` boots `sys.ui_gallery` twice, opens its Motion page, moves it and moves it back, goes through the library's pages (sizes, a drawer that comes in and goes out, a chip that leaves, a list scrolled a hundred rows and back with its scrollbar shown, widened under the pointer and dragged, kept blocks, a button and a row hovered and pressed while the page's count of descriptions stands, a menu opened, ended with Escape, its row's menu opened beside it and a row of that chosen, a menu ended by another page's press, one at the window's edge kept on the display, the Scopes page with a card faded and shown again, its groups' opacities read from the tree, and the Fields page typed into, a line capitalized by its program, copied and pasted back, a secret that says nothing of itself, and a field given the keys and submitted, and the Canvas page, whose chart is one canvas in the tree that shows what its list draws, drawn again for new data and not when it moves, and the Effects page, whose shimmer has the display show a frame a tick, the 90 of a wavelength and no other, the same 90 in both boots, while the gallery's cell takes no turn, until a click ends it and the display rests, and the Images page, whose image the tree has as three boxes of an image and the display as its pixels, and the next image after a click, and the Backdrop page, whose eight boxes the tree has as boxes of a backdrop with their blurs, the pixels under each pane blurred by more nearer one colour and under the one blurred most a grey, its bar of glass faded and shown again, and the wheel turned over the list under the bar, which shows the row that came under it, and the Live page, whose canvas the tree has as one canvas and the display as the picture the gallery's own device drew on a texture the compositor shows, the next picture after a click, and after another the picture of a texture half the size over the same rectangle), steps the display's scale from a half to four, and compares each frame's hash between the boots; `--out DIR` keeps the frames. `./run.sh incognito=1 _build/tests/ui_library.g.bin` reads the kit's own records with no compositor: shares within a minimum and a maximum, the rows a list describes, how often a kept block is described, the puts of a box that comes in, moves and goes out, menus at the scene's four surfaces, and the groups of boxes that fade. `./run.sh incognito=1 _build/tests/ui_fields.g.bin` does the same for the kit's text fields, with keys and the pointer as the messages a compositor sends: which field has the keys, a submit for each Enter, what a program hears of the clipboard's chords, and the fewest puts a caret, a selection and a secret's dots take. `./run.sh incognito=1 _build/tests/ui_edit.g.bin` holds the editing itself with no description: each key of `std.ui.edit`'s table, graphemes and words, a text at its array's end, what a paste sheds, the rows of a field of many lines, and the steps that undo. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_scopes.g.bin` draws groups with an opacity and with rounded clips in its own cell and reads the pixels back: an image only where two draws overlap or a rounded clip is inside two others, what each of a frame's limits leaves, and that a tile's corners hold whatever a frame is short of. `python3 tests/ui-gallery.py --text-selection --out DIR` compares selection frames from two offscreen boots, reads the copied rows through a separate clipboard client, checks the gallery took no turn and types into the focused field to dismiss the highlight. `./run.sh incognito=1 _build/tests/ui_selection.g.bin` exercises exact packet source, long clusters, interactive ancestors and malformed offsets. `python3 tests/ui-gallery.py --text-pixels --out DIR` saves the Device pixels page at 1×, 1.5× and 2×, at rest and scrolled half a unit. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_pixels.g.bin` compares all pixels of a 60-glyph row in three retained packets and three canvas commands, painted by the compositor and in the program, with one draw at each scale, then checks missing row references and boxes that meet under moving groups. `tests/scene_pixels/precision.g.bin` in the same command checks both axes of a shared edge at a fractional scroll, distant packet origins cancelled by 26.6 placements, and zero-area shadows under an opacity. `tests/scene_pixels/edges.g.bin` checks a distant box edge against a nearby reference, including borders and rounded corners, and checks the shared edge of adjacent groups, embedded cells and canvases at 1.5× on both axes. `tests/scene_pixels/targets.g.bin` compares a 2× frame drawn on a 1× picture with its scene-unit reference, then checks the join of root tiles and local display-list clips on each axis. `tests/scene_pixels/visibility.g.bin` checks that a canvas or outline still paints a partly visible pixel on either axis when its fractional inspector rectangle is empty, including an outline in an opacity group. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_fx.g.bin` draws the effect paint's shimmer in its own cell and reads the pixels back: what is refused, a box and a run of glyphs as their colour's times the wave at four ticks, under an opacity, at two pixels a unit and between draws of the painter's own pipeline, and that a shimmer keeps a display ticking only while it shows and changes. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_backdrop.g.bin` draws boxes of the backdrop paint in its own cell and reads the pixels back: what is refused, an edge under glass against the Gaussian's integral at four blurs and at two pixels a unit, a tint, round corners and a border, a pane that reads another, a pane whose picture makes the painter's textures grow while the one before it waits to be drawn, a pane away from the target's corner against the integral each way, a group at an opacity that has no texture for the glass in it, the ninth pane of a frame, and that a frame with no glass keeps no texture for it. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_list.g.bin` gives canvases display lists in its own cell: what is refused, the room a scene's lists have, the pixels a list draws, the same as `std.paint` draws from it in the program, and a canvas under an opacity; `./run.sh incognito=1 _build/tests/ui_canvas.g.bin` holds the kit's canvas: one node and a list, a block run once a version and not when the canvas moves, and what a description has no room for; `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/list_record.g.bin _build/apps/gpu.g.bin` has a client write list records that are wrong, one of them in the ring's last bytes, and checks that the compositor refuses each and takes the whole ones around them. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_release.g.bin` lets images go in its own cell: one let go is no name for a record and stays for the box that shows it, its place goes to another once no node names it, 400 shown and let go in turn take two places, and one that two scenes sent is the other's when one lets it go. `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/image_churn.g.bin _build/apps/gpu.g.bin` has a client show 400 of the kit's images and let each go as the next is shown, none refused, and keep images until the compositor refuses one for no room: the same bytes sent again are the one held, one let go while a box shows it keeps its room until the box shows it no more, and each refusal is for the reason it should be. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/readback.g.bin` reads back a texture of a program's own GPU device as the bytes an image is sent with, a pattern in which no two rows are the same and then a color a render pass cleared it to, and prints what the read back and the hash cost at two sizes. `./run.sh incognito=1 _build/tests/scene_states.g.bin` puts a hovered and a pressed node through the scene's store: the look by the node's curve, pressed before hovered, a group's nodes together, what a tree's change does to them, and the records it refuses. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/quiet_pair.input _build/apps/compositor.g.bin _build/tests/quiet_pair.g.bin _build/apps/gpu.g.bin` has a box turn quiet and loud under a scripted pointer and checks that it hears the pointer go exactly when it heard it come. `./run.sh incognito=1 _build/tests/scene_surface.g.bin` puts surfaces through the scene's store and host: where a frame places one and what a pick and a wheel find there, which surfaces a new one ends, one put under an ended one, the fifth refused, an end kept until its program's queue takes it, and the keys that are the compositor's while one shows. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/surface_pointer.input _build/apps/compositor.g.bin _build/tests/surface_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer and keys around its surfaces: the wheel scrolling a surface's list over a deeper list of its tile, nothing beside the surface, a press there ending it with nothing of that button heard whatever is pressed next, a key held through a surface, and Escape. `./run.sh incognito=1 _build/tests/scene_bars.g.bin` holds a scroll group's bar: its rail and thumb by the group's sizes and scroll, its rows in a frame and what a pick finds on them, its going, and a frame of seven full scenes with eight groups' bars. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/bar_pointer.input _build/apps/compositor.g.bin _build/tests/bar_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer around its lists' bars: nothing on a bar, a scroll by a press beside the thumb and by its drag while the left button holds it, a bar pressed as it goes, and a list's bar that stays while the pointer is on a list inside it. `./run.sh incognito=1 _build/tests/scene_motion.g.bin` holds a spring and the cubic curves to their equations at every tick, with a retarget, a late frame, rest, an exit and a colour; `./run.sh incognito=1 _build/tests/math.g.bin` checks the functions under them. `python3 tests/scene-motion.py` checks that a motion costs its client no turn and that the Display rests when it does. `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin` checks a box's coverage against the pixel's area at each scale. `python3 tests/scene-modes.py`, after `tools/build-app.sh` of `tests.scene_modes.central.main`, `.worker.main` and `.in_program.main`, runs one scene through the compositor, a worker cell and the program's own cell and compares the frame's hash. [Gallery](../src/sys/ui_gallery.g) · [The kit's rules](../src/tests/ui_library.g) · [Fields](../src/tests/ui_fields.g) · [Editing](../src/tests/ui_edit.g) · [Scopes](../src/tests/scene_scopes.g) · [Display lists](../src/tests/scene_list.g) · [The kit's canvas](../src/tests/ui_canvas.g) · [List records](../src/tests/list_record.g) · [Painter checks](../src/tests/canvas.g) · [The scene three ways](../src/tests/scene_modes.g) |
@@ -840,12 +840,12 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
 
-### Supervisor conformance and proofs
+### Bedrock conformance and proofs
 
 The ordinary build and fuzzer run without Lean. For the two optional
-targets, use the Lean version in [the pin](../sv/spec/lean-toolchain).
-With Elan, run `elan toolchain install "$(cat sv/spec/lean-toolchain)"`
-from the repository root. The targets run Lean from `sv/spec/`.
+targets, use the Lean version in [the pin](../bedrock/spec/lean-toolchain).
+With Elan, run `elan toolchain install "$(cat bedrock/spec/lean-toolchain)"`
+from the repository root. The targets run Lean from `bedrock/spec/`.
 
 ```sh
 gmake prove
@@ -854,7 +854,7 @@ gmake conform INPUT=_build/fuzz/ring/seed-1  # after gmake fuzz
 ```
 
 `prove` checks attenuation and transitivity of the [clone rights
-rule](../sv/spec/Clone.lean). `conform` replays all 32 seeds once or the
+rule](../bedrock/spec/Clone.lean). `conform` replays all 32 seeds once or the
 single file named by `INPUT` (up to 1 MiB). The harness writes each
 `CAP_CLONE` rights check after lookup and before reservation to
 `_build/clone.trace`. Each line gives the seed (0 for a file), byte
@@ -864,8 +864,8 @@ operations run in the harness without a Lean comparison.
 
 Both targets report a stale specification if the core, its test headers
 or the ring harness changed. Review the reported diff against the rule,
-update the model as needed, then copy `_build/sv-spec.sha256` to
-`sv/spec/sources.sha256` and rerun both targets. Include the updated
+update the model as needed, then copy `_build/bedrock-spec.sha256` to
+`bedrock/spec/sources.sha256` and rerun both targets. Include the updated
 hashes in the reviewed change.
 
 ### Frequently changing GUI text
@@ -1283,7 +1283,7 @@ gmake -C ../garden-blob-base -j12
 python3 tests/blob-read-versions.py ../garden-blob-base/_build
 ```
 
-The older runner writes the blobs and stages its own supervisor, init, gateway,
+The older runner writes the blobs and stages its own Bedrock, init, gateway,
 Source and filesystem on a disposable disk. Both runners boot that root by
 hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 

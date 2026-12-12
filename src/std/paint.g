@@ -165,7 +165,7 @@ type Renderer = rec
 global renderer Renderer
 
 -- A Memory object kept mapped: its handle and its view, which go
--- together (docs/lang.md 2, "Binding and references"). A map asks sv
+-- together (docs/lang.md 2, "Binding and references"). A map asks Bedrock
 -- and installs the object's pages, so what is read again is mapped once
 -- and kept so: a colour font's bytes here, and what a scene's host keeps
 -- of its clients.

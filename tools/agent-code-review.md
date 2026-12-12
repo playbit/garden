@@ -62,7 +62,7 @@ the author.
 
 A large PR is reviewed in areas, by subsystem or by behaviour. Follow
 each change across its boundary. For a change to an op in `cell/sys.h`,
-review `sv`, the cell runtime and every app that uses the op.
+review Bedrock, the cell runtime and every app that uses the op.
 Finish the Find and Refute passes for an area and post its review before
 moving on, so that a long review is not held until its end; when areas go to
 parallel subagents, one agent collects, deduplicates and posts.
@@ -81,11 +81,11 @@ Returning nothing is fine.
 1. **Correctness.** Does the code do what the design note says, in every
    branch of the `switch`, at the limits (0, 1, the maximum, the first and
    last block, an empty ring), and on every error path?
-2. **The cell boundary.** Everything `sv` reads from a cell is untrusted: is
+2. **The cell boundary.** Everything Bedrock reads from a cell is untrusted: is
    every IPA bounds-checked before use, every op and flag validated, every
    length distrusted, every capability's rights checked before the object is
    touched (AGENTS.md 2.4)? Could a cell reach memory, an object or a cell
-   it holds no capability for, force unbounded work or make `sv` fault?
+   it holds no capability for, force unbounded work or make Bedrock fault?
    Identify any new authority and trace who can exercise it. Rank a
    finding by the consequence the evidence supports.
 3. **Removed behaviour.** What did the diff delete, and who depended on it?
@@ -95,7 +95,7 @@ Returning nothing is fine.
    finding, and so is a kept fallback. Stored data is the exception: a
    change to an on-disk format is checked against docs/store.md's contract.
 4. **Callers and cross-file effects.** Both sides of every protocol:
-   `cell/sys.h` (sv and the cell runtime), `cell/scene.h` (the compositor and
+   `cell/sys.h` (Bedrock and the cell runtime), `cell/scene.h` (the compositor and
    its clients), the sync frames of docs/kvts.md, the agent port of
    docs/m6.md. Where G and C programs share a contract, check both (for
    example, the scripted clicker transcript in `src/tests/` and `tests/`).
@@ -103,9 +103,9 @@ Returning nothing is fine.
    `gmake test-lang-docs` for the examples in docs/lang.md.
 5. **Concurrency and resource bounds.** The invariants of
    docs/concurrency.md and the locking and deadlock rules in docs/m3.md.
-   Check what must hold `sv_lock` and what must run outside it.
-   Every table, queue and buffer in `sv` and `cell` has a compile-time
-   maximum, nothing allocates in steady state on the cell-to-`sv` path,
+   Check what must hold `bedrock_lock` and what must run outside it.
+   Every table, queue and buffer in Bedrock and `cell` has a compile-time
+   maximum, nothing allocates in steady state on the cell-to-Bedrock path,
    every loop has an obvious bound, nothing recurses, a full table is a
    visible refusal and never a silent drop (AGENTS.md 2.6). A cell that
    stops responding must still be killable; a cell's end must release what
@@ -126,7 +126,7 @@ Returning nothing is fine.
    The PR includes before/after screenshots for a change to what is drawn
    (AGENTS.md 3.10). Extend a model test when the confidence justifies its
    upkeep. Remove tests for superseded behaviour with that behaviour.
-8. **Conventions.** Apply Tiger Style to Tier A (`abi/`, `sv/`, `cell/`).
+8. **Conventions.** Apply Tiger Style to Tier A (`abi/`, `bedrock/`, `cell/`).
    Apps, tests and examples use plain idiomatic code (AGENTS.md 2.6).
    In Tier A, check for assertions on both sides of a boundary, checked
    syscall and ioctl results, fixed-width integers, explicit narrowing,
@@ -140,7 +140,7 @@ Returning nothing is fine.
    formatting to the repository formatter.
 9. **A few simple composable parts.** Trace the requested behaviour from
    its caller through the parts it uses. Can existing operations express
-   it directly? If a PR adds a supervisor op for a Home feature, could
+   it directly? If a PR adds a Bedrock op for a Home feature, could
    Home implement it with the operations it already has? Show the calls
    and the special case they would remove. If a new part is needed, ask
    whether it has one clear job and how it works with the others. Every
@@ -174,7 +174,7 @@ supports it but leaves a specific question open.
 One review per PR, or one per completed area of a large one, at most 15
 findings in all, deduplicated, most severe first:
 
-1. a cell could escape, touch what it holds no capability for, or break `sv`;
+1. a cell could escape, touch what it holds no capability for, or break Bedrock;
 2. stored data lost or corrupted, or a format changed outside its contract;
 3. a wrong result or behaviour on a path an app or a person relies on;
 4. a limit, bound or invariant violated without a visible failure;
@@ -258,7 +258,7 @@ Inspect the whole diff, deletions and affected callers included. Skip the
 review only when every code change is simple, mechanical and has an obvious
 effect: formatting, a comment, a local rename. A small line count alone is
 not a reason. A change to control flow, state, what a cell may do, the
-store, concurrency, `cell/sys.h` or another contract, or the cell-to-`sv`
+store, concurrency, `cell/sys.h` or another contract, or the cell-to-Bedrock
 path is reviewed. When unsure, review.
 
 For a trivial PR, tell the person: "Skipped independent review: <the

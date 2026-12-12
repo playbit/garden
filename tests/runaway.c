@@ -1,6 +1,6 @@
 /* tests/runaway: a program whose data stack runs away, and the share of
  * RAM that ends it (cell/sys.h, SYS_CELL_RAM_SIZE; struct sys_cell_spawn,
- * ram_share). One stack, a word stored in every page of it for ever. sv
+ * ram_share). One stack, a word stored in every page of it for ever. Bedrock
  * refuses backing RAM or a stack alias when its charge exceeds the share. The
  * cell says the stack and the byte, and ends with its fault record; the
  * run goes on. The share is init's half of the machine, about 880 MiB of

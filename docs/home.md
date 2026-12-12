@@ -1112,7 +1112,7 @@ textures").
 unread, so it comes before the first frame.
 
 **Debt:** each image a program makes in a new Memory object, and
-each the compositor is sent, spends addresses that `sv` does not give
+each the compositor is sent, spends addresses that Bedrock does not give
 back, of 256 GiB a cell (docs/m4.md 3, under "A resource is let go by
 name"). Images of a mebibyte, ten a second, end in seven hours.
 

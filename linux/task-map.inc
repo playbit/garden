@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included by mm/shmem.c. A sealed cell owns no descriptor for its pages.
- * Its supervisor identifies the cell by pidfd and the pages by file offset. */
+ * Bedrock identifies the cell by pidfd and the pages by file offset. */
 #include <linux/kthread.h>
 #include <linux/mman.h>
 #include <linux/pid.h>

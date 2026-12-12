@@ -316,7 +316,7 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         const struct def* d = &ck->defs[ck->prog[i]];
-        if (d->kind == D_GLOBAL || d->kind == D_PERSIST || d->builtin || d->named || d->supervisor
+        if (d->kind == D_GLOBAL || d->kind == D_PERSIST || d->builtin || d->named || d->bedrock
             || (d->kind == D_FN && !ck->u->nodes[d->node].c))
         {
             out_put(ck->u->err, "lang: runtime must be freestanding and stateless\n");
@@ -417,7 +417,7 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    /* The deadline check may cross into the supervisor. Check before each
+    /* The deadline check may cross into Bedrock. Check before each
      * candidate's expensive work and every 64 definitions through the scan. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
         const struct node* f = &ck->u->nodes[ck->defs[d].node];

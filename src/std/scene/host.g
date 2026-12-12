@@ -200,7 +200,7 @@ type Up = rec
 -- A client's message as its forwarder hands it on: the client's slot, the
 -- slot's generation then, so that a gone client's last messages are not
 -- taken for its successor's, and the message; or, end, that the client is
--- gone and what sv held of it was handed on.
+-- gone and what Bedrock held of it was handed on.
 type Fwd = rec
   slot int,
   gen int,
@@ -437,7 +437,7 @@ fn attach c ref PeerCaps, m ref Boot = {
 
 -- A client's messages into the one channel main takes them from, tagged
 -- with its slot and the slot's generation, until main says the client is
--- gone (stop); then what sv still holds of it, taken without a wait, and
+-- gone (stop); then what Bedrock still holds of it, taken without a wait, and
 -- a last Fwd that says it ended. A closed Channel makes no case of a
 -- select ready, so the GONE, not the close, ends the loop.
 fn forward k int, gen int, rx rchan Up, stop rchan bool, out wchan Fwd -> int = {
@@ -463,13 +463,13 @@ fn forward k int, gen int, rx rchan Up, stop rchan bool, out wchan Fwd -> int = 
 }
 
 -- What a forwarder takes once its client is gone, at most: what the
--- client sent before its end is in sv's queue, whose 16 slots
+-- client sent before its end is in Bedrock's queue, whose 16 slots
 -- (SYS_CHANNEL_DEPTH) a send cannot overfill, or already in the runtime's
 -- stash for the channel, which holds no more; a cell the client gave its
 -- end to can send past that, and is not waited for.
 const DRAIN int = 32
 
--- sv said the client's cell is gone: its tile goes, the others widening
+-- Bedrock said the client's cell is gone: its tile goes, the others widening
 -- over it (retile), and what it gave is given back. Its tree goes first, so that no node names a
 -- resource; then its handles: its Channel's end, the task that forwards
 -- its messages, its ring and its own object of every resource it sent.

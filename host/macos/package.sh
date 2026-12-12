@@ -14,7 +14,7 @@
 # without a window on a new store, in which this build's binaries are staged
 # as a root and the root activated, and src/ is imported into the source
 # graph, each as garden does it for a person. What is left on the store is
-# the disk: a root in its boot space that sv boots with no binary on the
+# the disk: a root in its boot space that Bedrock boots with no binary on the
 # line, and nothing a test wrote. Two runs make two disks, since a store's
 # ids are random; what they hold is named by its hashes and is the same,
 # but for the source graph's commit, which has the time of its import.
@@ -27,7 +27,7 @@ rm -rf "$out"
 
 garden=_build/garden
 bundle=_build/Garden.app
-for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
+for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/bedrock \
   _build/apps/init.bin _build/apps/gateway.g.bin \
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
@@ -53,7 +53,7 @@ cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 mkdir -p "$res/bootstrap/apps"
 # Stage the trusted roles from the same sealed loader the bundle will boot.
-tar -xOf "$res/initramfs.cpio" init > "$res/bootstrap/sv"
+tar -xOf "$res/initramfs.cpio" init > "$res/bootstrap/bedrock"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/init.bin > "$res/bootstrap/apps/init.bin"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/source.bin > "$part/source.bin"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
@@ -87,7 +87,7 @@ $garden src -n package import "$part/src" >/dev/null
 # Boot the new init with the old AP roles before asking it to stage the
 # combined root. Its last known good root stays bootable during the upgrade.
 stage_root() {
-  staged=$($garden stage -n package sv="$res/bootstrap/sv" init="$res/bootstrap/apps/init.bin" "$@")
+  staged=$($garden stage -n package bedrock="$res/bootstrap/bedrock" init="$res/bootstrap/apps/init.bin" "$@")
   root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
   [ -n "$root" ] || _err "garden stage named no root: $staged"
 }

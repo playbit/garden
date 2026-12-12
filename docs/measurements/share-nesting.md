@@ -6,7 +6,7 @@ the fit check asks every share on it (`sv/cap.c`, `share_chain_fits`).
 A root's share is a top: no cell's share hangs from another yet. This
 entry measures what the walk costs, alone on the host and in the tests
 the plan names, and why roots don't hang from init's share.
-[sv/cap.h, struct share](../../sv/cap.h) · [The step before it](share-funnel.md)
+[bedrock/cap.h, struct share](../../bedrock/cap.h) · [The step before it](share-funnel.md)
 
 ## The walk alone, on the host
 

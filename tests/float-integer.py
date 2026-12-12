@@ -28,6 +28,6 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         run = subprocess.run([ROOT / "run.sh", "incognito=1", binary], cwd=ROOT, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=True)
         diagnostic = f" {target} out of range\n"
-        if diagnostic not in run.stdout or "sv: cell 0: fault: BRK" not in run.stdout:
+        if diagnostic not in run.stdout or "bedrock: cell 0: fault: BRK" not in run.stdout:
             raise RuntimeError(f"Expected {target} range fault for {value}\n{run.stdout}")
         print(f"{target} conversion produced its expected range fault")

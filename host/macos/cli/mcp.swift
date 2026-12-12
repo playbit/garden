@@ -173,15 +173,15 @@ let tools: [Tool] = [
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another supervisor"),
+                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.g.bin, which a line with a compositor needs"),
                       "home": prop("integer", "the home cell with its gateway Channel; it holds the Display unless compositor is set"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
-                      "input": prop("string", "an input script, replayed from sv's start at its times"),
-                      "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
+                      "input": prop("string", "an input script, replayed from Bedrock's start at its times"),
+                      "offscreen": prop("boolean", "no window: the compositor's frames go to Bedrock's Display, in memory; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
@@ -204,7 +204,7 @@ let tools: [Tool] = [
              + "\"key CODE down|up|repeat\" a key by its Linux code "
              + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
              + (graphOnly ? "" : "file instead replays a script, \"<ms> <event>\" per line, at its times. ")
-             + "sv refuses a batch with a pointer outside the display or a bad event, and takes none of it."
+             + "Bedrock refuses a batch with a pointer outside the display or a bad event, and takes none of it."
              + " For a field, mark START END BEFORE [UTF8_HEX] changes its composition, decide with the same arguments commits it, and cancel discards it.",
          properties: graphOnly ? ["events": strings("the events, in order")]
              : ["events": strings("the events, in order"), "file": prop("string", "a script to replay, " + pathsAre)],
@@ -222,7 +222,7 @@ let tools: [Tool] = [
              + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
              + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
              + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
-             + "to a third of a second, touching no instance, nor sv, the initramfs, vzrun or garden: safe while instances "
+             + "to a third of a second, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
              + "the Mac: no reboot. It builds nothing but the binary: not the compiler, not the cell runtime. When the "
@@ -322,14 +322,14 @@ let tools: [Tool] = [
              + "what became of it.",
          properties: ["cell": prop("integer", "the cell's index"), "incarnation": incarnationProp], required: ["cell"], readOnly: false),
     Tool(name: "garden_stage",
-         description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
+         description: "Stage a root in the instance's boot space, its trial slot: the Bedrock binary it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell, the GPU cell and the home it starts, each a hash in "
              + "the binary cache or a binary path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
              + "GPU cell, _build/apps/gpu.g.bin, so a root with a display owner also names its GPU cell and one without the GPU cell is "
              + "refused; the home, _build/apps/home.g.bin, hosts the desktop directly unless a separate compositor is named. "
              + "The result is the root's hash; the staged root runs only once "
              + "garden_try or garden_activate boots it.",
-         properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
+         properties: ["sv": prop("string", "Bedrock binary: _build/bedrock, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
                       "compositor": prop("string", "the compositor's binary or hash"), "gateway": prop("string", "the gateway's binary or hash"),
                       "replicator": prop("string", "the replicator's binary or hash"),
                       "storeowner": prop("string", "the explicitly selected store owner's binary or hash"),
@@ -420,7 +420,7 @@ let tools: [Tool] = [
                       "text": prop("string", "what you are doing, 1 to \(THREAD_ACTIVITY_MAX) bytes, one line; none when you stopped")],
          required: ["thread"], readOnly: false),
     Tool(name: "garden_roots",
-         description: "The instance's boot space: the roots in current, good and trial, each with its sv, init, line and attempts, and "
+         description: "The instance's boot space: the roots in current, good and trial, each with its Bedrock binary, init, line and attempts, and "
              + "which one the instance was booted from (none: a test run, booted from binaries).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_try",
@@ -428,12 +428,12 @@ let tools: [Tool] = [
              + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
              + "garden_halt of <instance>-try.",
          properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another supervisor"),
+                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
                       "background": prop("boolean", "the window without the keyboard; false by default")],
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
          description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
-             + "flushed, sv executes the root's sv, which starts the root's init. For a G root it reports the commit, or just the send if an older gateway restarts before confirming. For a packaged root it returns once the restarted instance "
+             + "flushed, Bedrock executes the root's Bedrock binary, which starts the root's init. For a G root it reports the commit, or just the send if an older gateway restarts before confirming. For a packaged root it returns once the restarted instance "
              + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
              + "error naming both.",
          properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
@@ -452,11 +452,11 @@ let tools: [Tool] = [
              + "object, size and, for a Channel, peer_object, the object of its other end: a capability whose object is that "
              + "one, in whichever cell's table, is to the other end; for a Cell, the cell it ends when dropped. Two "
              + "capabilities with one object, in any two tables, are to one thing, and holds is how many capabilities "
-             + "name the object in all: every table's, those inside messages, and sv's own, one for every cell that runs "
+             + "name the object in all: every table's, those inside messages, and Bedrock's own, one for every cell that runs "
              + "from a binary's Memory object.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
     Tool(name: "garden_spaces",
-         description: "The store's spaces: index, id, blocks, generation, the owner's id (none for a space sv made: a heap, a "
+         description: "The store's spaces: index, id, blocks, generation, the owner's id (none for a space Bedrock made: a heap, a "
              + "default store, the boot space), whether it is new (made and not yet named by a commit) or being deleted, and, "
              + "while a capability names the space, its object and how many capabilities name it, in every cell's table and "
              + "inside messages. A cell holds the space when a slot of its table has that object (garden_caps).",
@@ -505,7 +505,7 @@ let tools: [Tool] = [
                       "w": prop("integer", "its width"), "h": prop("integer", "its height")],
          required: ["x", "y", "w", "h"], readOnly: true),
     Tool(name: "garden_console",
-         description: "The last lines of the instance's console, a file on the Mac: the kernel's, sv's and the cells' lines.",
+         description: "The last lines of the instance's console, a file on the Mac: the Linux kernel's, Bedrock's and the cells' lines.",
          properties: ["lines": prop("integer", "how many lines; 50 by default")], required: [], readOnly: true),
 ]
 
@@ -885,11 +885,11 @@ func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
 
 func rootJSON(_ r: RootInfo) -> [String: Any] {
     var out: [String: Any] = ["slot": r.name, "booted": r.booted, "root": r.isRoot]
-    if let v = r.otherVersion { out["version"] = Int(v) } // a slot this sv does not boot
+    if let v = r.otherVersion { out["version"] = Int(v) } // a slot this Bedrock does not boot
     if r.isRoot {
         out["hash"] = r.root
         out["attempts"] = Int(r.attempts)
-        out["sv"] = r.sv
+        out["sv"] = r.bedrock
         out["init"] = r.initBinary
         out["line"] = r.words
     }
@@ -1202,12 +1202,12 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: [r.line], structured: ["cell": cell, "paused": r.paused, "changed": r.changed])
     case "garden_stage":
         let gateway = try a.string("gateway")
-        guard let sv = try a.string("sv"), let initBinary = try a.string("init"), gateway != nil else {
+        guard let bedrock = try a.string("sv"), let initBinary = try a.string("init"), gateway != nil else {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, binary: String)] = []
         for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
-        let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
+        let r = try stage(try connection(try a.instance), bedrock: bedrock, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":
         // garden src's words, its output and its diagnostics, which come back
@@ -1525,7 +1525,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "garden_console, and end the instance with garden_halt. " + graphStartInstructions + "A program of the instance's source graph, as it is at a ref or a "
     + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
     + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
-    + "holds as current. Packaged roots contain sv, init and the configured roles. garden_stage puts one in trial and "
+    + "holds as current. Packaged roots contain Bedrock, init and the configured roles. garden_stage puts one in trial and "
     + "garden_try boots it beside the instance. garden_activate confirms a packaged root through its gateway. "
     + "For a staged G root, garden_activate returns the source hash with committed=true when init confirms the commit. "
     + "If a hash-only gateway gives no confirmation, it returns sent=true. Check garden_console for the boot and the G root's readiness. "

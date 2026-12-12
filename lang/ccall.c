@@ -402,7 +402,7 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
 }
 
 /* A raw Mailbox may own standing deliveries in the cell as well as its
- * capability in sv, so its drop cannot be pushed as a bare syscall. */
+ * capability in Bedrock, so its drop cannot be pushed as a bare syscall. */
 static int direct_cap_drop(struct emitter* em, uint32_t arg) {
     const struct type* t = ty(em, ntype(em, arg));
     return t->kind == TY_CAP && (!em->co->conc || (t->a != CAP_MAILBOX && t->a != CAP_ANY));
@@ -707,7 +707,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_CLONE:      xclone(em, n, out); return;
         case SB_DROP:
             if (direct_cap_drop(em, args)) {
-                xsys(em, "drop", n, out); /* CAP_DROP in sv */
+                xsys(em, "drop", n, out); /* CAP_DROP in Bedrock */
                 consume(em, args);
             } else {
                 xdrop(em, n);
@@ -722,7 +722,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_LOAD:        xload(em, n, out); return;
         case SB_CONV:        xconv(em, n, out); return;
         case SB_EMPTY:       xempty(em, n, out); return;
-        case SB_SUPERVISOR:  return; /* consumed when the system is staged */
+        case SB_BEDROCK:     return; /* consumed when the system is staged */
         case SB_PROG:        xprog(em, n, out); return;
         default:             break;
     }
@@ -784,7 +784,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         if (!strcmp(op, "publish"))
             eline(
                 em,
-                "%s = cell_replica_publish(g_chan_at(*%s)->sv_w, %s, "
+                "%s = cell_replica_publish(g_chan_at(*%s)->bedrock_w, %s, "
                 "g_slice_data(&%s), g_slice_len(&%s));",
                 out,
                 a,
@@ -972,15 +972,16 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 tag = em->packet_tag = msg_tag(em, t);
             }
             eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
-            eline(em, "g_chan_at(%s.r0)->sv_w = %s;", out, values[0]);
+            eline(em, "g_chan_at(%s.r0)->bedrock_w = %s;", out, values[0]);
             eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
         } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
             em->prefetch = true;
-            eline(em, "%s = g_sv_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
+            eline(em, "%s = g_bedrock_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
         } else if (strcmp(bi->name, "std.mailbox.submit") == 0) {
             eline(
                 em,
-                "%s = g_mail_write(g_chan_at(*%s)->sv_w, g_slice_data(&%s), g_slice_len(&%s), 0, "
+                "%s = g_mail_write(g_chan_at(*%s)->bedrock_w, g_slice_data(&%s), g_slice_len(&%s), "
+                "0, "
                 "0);",
                 out,
                 values[0],
@@ -1004,7 +1005,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 em->padded = true;
                 eline(
                     em,
-                    "%s = g_sv_padded(g_chan_at(*%s), %s, %s);",
+                    "%s = g_bedrock_padded(g_chan_at(*%s), %s, %s);",
                     out,
                     values[0],
                     values[1],
@@ -1060,7 +1061,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         temp_c(em, "uint64_t", "0", rx);
         /* The receive end comes back through the static bounce page: the
          * temporary may be in a coroutine's frame, which can lie past the
-         * first GiB of RAM, where sv takes no op's buffer (sv/cell.c,
+         * first GiB of RAM, where Bedrock takes no op's buffer (bedrock/cell.c,
          * cell_in_ram; lang/crt.c, g_frame_take). */
         snprintf(
             call,

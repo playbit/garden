@@ -35,7 +35,7 @@ Every run preserved both markers in both cells and ran the 56,068-byte
 Hello binary to exit 0. The patched image without the markers built
 Hello in 5.66 s and ran it to exit 0.
 
-The [host ring test](../../sv/test/ring_test.c) checks that the supervisor
+The [host ring test](../../bedrock/test/ring_test.c) checks that the supervisor
 parks with old entries queued, wakes on a new entry even when the CQ head
 wraps, returns immediately if the entry already arrived, wakes at the
 deadline without an arrival, and returns `SYS_E_FULL` if the unchanged

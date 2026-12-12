@@ -87,7 +87,7 @@ In those entries a cell’s “image” is its binary (`SYS_IMAGE_RAM` became
 - For ring, doorbell, scheduling, fault or mapping changes, run
   `./run.sh _build/tests/hello.bin` before and after. Hello times one
   million synchronous NOPs and one million batched NOPs (1,000 per
-  doorbell) and cross-checks the cell counter against the supervisor's monotonic clock.
+  doorbell) and cross-checks the cell counter against Bedrock's monotonic clock.
 - Alternate the two builds in one sitting. Record machine, kernel, page
   sizes and nesting, or cite the usual machine and list differences.
   Include the workload, sample count, units, spread and incomplete runs.

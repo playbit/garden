@@ -14,10 +14,10 @@
  *     with a child that answers: the answer ends the WAIT. Such a doorbell
  *     hands the thread off as one whose WAIT has no deadline (docs/m3.md
  *     2), which a cell cannot see and the run's end here does not report:
- *     sv/test/ring_test.c and tests/handoff check it.
+ *     bedrock/test/ring_test.c and tests/handoff check it.
  * Then "waituntil: ok", and the last case, which ends the run: the parent
  * pauses a child that sleeps and waits for its report, which cannot come,
- * and sv reports the deadlock with that cell "paused": a paused cell does
+ * and Bedrock reports the deadlock with that cell "paused": a paused cell does
  * not reach its deadline, so its WAIT is nothing the run can wait for.
  * How late a sleep ends is the host's to say: in a VM on a Mac, waking an
  * idle vCPU takes a millisecond on average (docs/measurements).

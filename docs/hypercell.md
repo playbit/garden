@@ -41,9 +41,9 @@ copies after a failure mid-transfer.
 ```mermaid
 sequenceDiagram
   participant D as directory (lease)
-  participant M1 as M1 sv
+  participant M1 as M1 Bedrock
   participant H as hypercell H
-  participant M2 as M2 sv
+  participant M2 as M2 Bedrock
   M1->>D: request transfer of H to M2
   D-->>M1: ok, M2 may acquire
   M1->>M2: prepare: cap tables + revision vector
@@ -86,7 +86,7 @@ sequenceDiagram
    `M1` may not resume `H` even if it never hears from `M2` again.
 6. **Resume** (`M2`). Recreate the mappings at their original addresses.
    Restore volatile pages, pinned persistent revisions and private writes,
-   then registers and supervisor protocol state. Before the first turn,
+   then registers and Bedrock protocol state. Before the first turn,
    deliver the host-change event, including device loss, followed by queued
    revision changes. Portable clock continuity is required. Continuity for
    a native counter read remains open.

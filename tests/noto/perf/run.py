@@ -141,10 +141,10 @@ def boot(share, label, client, version, owner=None, capture=False):
                     if guest.poll() is None:
                         guest.kill()
             console = path.read_text()
-            assert "sv: halt" in console
+            assert "bedrock: halt" in console
             if owner == "mem1":
                 assert "resident lookups 4 0\n" in console, path
-            found = re.search(r"sv: pool: (\d+) KiB of the host's", console)
+            found = re.search(r"bedrock: pool: (\d+) KiB of the host's", console)
             assert found, path
             print(label, "live store pool KiB", found[1], flush=True)
             return
@@ -152,10 +152,10 @@ def boot(share, label, client, version, owner=None, capture=False):
     console = path.read_text()
     frames = [list(map(int, row.split())) for row in re.findall(r"^frame ([\d ]+)$", console, re.M)]
     cache = re.findall(r"^cache ([\d ]+)$", console, re.M)
-    if ("sv: all cells exited" not in console or "sv: cell 1: exit 0:" not in console
+    if ("bedrock: all cells exited" not in console or "bedrock: cell 1: exit 0:" not in console
             or len(frames) != (80 if client in MODES else 1) or len(cache) != 1):
         raise RuntimeError(f"incomplete benchmark, see {path}")
-    assert ("sv: frame 1:" in console) == capture, path
+    assert ("bedrock: frame 1:" in console) == capture, path
     counters = list(map(int, cache[0].split()))
     assert len(counters) == len(FIELDS), path
     assert [row[0] for row in frames] == list(range(len(frames))), path

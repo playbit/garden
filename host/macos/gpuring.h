@@ -10,18 +10,18 @@
 #define GPURING_SETUP       1 // cell/gpu.h's GPU_RING_SETUP
 #define GPURING_RELEASE     2 // and GPU_RING_RELEASE
 
-// Reads one of sv's records on the ring port (cell/gpu.h, struct
+// Reads one of Bedrock's records on the ring port (cell/gpu.h, struct
 // gpu_control): GPURING_SETUP, with the pieces' guest-physical addresses
-// in address, or GPURING_RELEASE; -1 when the bytes are not one of sv's
+// in address, or GPURING_RELEASE; -1 when the bytes are not one of Bedrock's
 // records or the port's pipe failed.
 int gpuring_read_control(int fd, uint64_t address[GPURING_PIECES]);
 // Serves the ring whose pieces are mapped at piece[0..2]: writes the hello,
 // knocks, and answers frames until the port's pipe fails, the ring's use
-// ends, the run does, or sv takes the ring back (gpuring_release); then
+// ends, the run does, or Bedrock takes the ring back (gpuring_release); then
 // ends every stream and returns. in_fd and out_fd are the GPU port's
 // pipes. Once a GPURING_SETUP, one ring at a time.
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd);
-// sv takes the ring back, before it executes itself (docs/m7.md 4): the
+// Bedrock takes the ring back, before it executes itself (docs/m7.md 4): the
 // thread in gpuring_serve ends every stream at its next look and returns,
 // whether the cell has left frames or not, since the cell may still run.
 // The caller waits for gpuring_serve to return, unmaps the pieces and

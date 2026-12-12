@@ -1,7 +1,7 @@
 #!/bin/sh
 # host/web/mkcpio.sh, on the Mac: _build/web/garden.cpio, the initramfs the
 # web host boots, from what `gmake TARGET=web` built in _build/web (the
-# Makefile runs this). sv as /init, the launcher, and every cell at the path
+# Makefile runs this). Bedrock as /init, the launcher, and every cell at the path
 # a run from the share gives it under vzrun, /garden/_build/..., so a cell's
 # name and with it its heap and store are the same on both hosts.
 set -eu
@@ -18,7 +18,7 @@ if [ "$1" = --compiler ]; then
   resources=resource-programs-compiler
   shift
 fi
-for f in "$b/sv" "$b/cell-launcher"; do
+for f in "$b/bedrock" "$b/cell-launcher"; do
   [ -x "$f" ] || { echo "$0: no $f (gmake TARGET=web)" >&2; exit 1; }
 done
 [ -x "$gen" ] || { echo "$0: no $gen, the kernel build's (gmake once, for the macos target)" >&2; exit 1; }
@@ -46,7 +46,7 @@ done | LC_ALL=C sort -u)
   echo "dir /proc 0755 0 0"
   echo "file /cell $b/cell-launcher 0755 0 0"
   echo "file /system-assets $b/system-assets 0444 0 0"
-  echo "file /init $b/sv 0755 0 0"
+  echo "file /init $b/bedrock 0755 0 0"
   if [ "$image" = garden-compiler ]; then
     cat "$b/cc-files"
     echo "file /build-grants $b/build-grants 0400 0 0"

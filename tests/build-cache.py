@@ -48,7 +48,7 @@ def main(measure):
             print(label, out.splitlines()[0], flush=True)
 
         def port_bytes():
-            matches = re.findall(r"sv: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
+            matches = re.findall(r"bedrock: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
             assert matches, console.read_text(errors="replace")[-4000:]
             return tuple(map(int, matches[-1]))
 

@@ -22,7 +22,7 @@ fn same a str, b str -> bool = {
 }
 
 -- Snapshot maps report an unreadable block as SYS_E_IO. Mapping verifies
--- each block in the supervisor before a byte reaches this cell.
+-- each block in Bedrock before a byte reaches this cell.
 fn failure code int -> Status = if code == -5 || code == -67 then Full else if code == -66 then Unavailable else if code == -68 || code == -7 then Busy else Integrity
 
 fn descriptor key str, id std.fs.Digest -> Result = {

@@ -31,7 +31,7 @@ then divide by 2,000,000 for ns per **pair**.
 ## Alternating boots
 
 These commands were run from the original trial checkout at `4e7221f0`.
-The [C0 results](../sv_plan.md#c0-a-trial-of-the-capability-table-in-g) describe the experiment and the checks.
+The [C0 results](../bedrock_plan.md#c0-a-trial-of-the-capability-table-in-g) describe the experiment and the checks.
 
 ```sh
 gmake

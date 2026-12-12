@@ -1,5 +1,5 @@
-/* lib/ostore.h: the object store, format version 7: the core sv keeps its
- * store with (sv/store.c embeds it), and that lib/test/ostore_test.c tests
+/* lib/ostore.h: the object store, format version 7: the core Bedrock keeps its
+ * store with (bedrock/store.c embeds it), and that lib/test/ostore_test.c tests
  * against a model on the Mac in every build. docs/store.md is the format's
  * contract. Freestanding and without I/O: the embedder owns the struct
  * ostore and defines the ostore_host_* functions below, the device among
@@ -138,7 +138,7 @@ struct ostore_tx_size {
  * commit put its pages there, so that it loads in that read
  * (docs/store_plan.md 5). Eight: a sparse node and seven pages, a dense one
  * and three. A thousand objects of one page loaded in a scattered order
- * took 256 us each under sv's lock as two reads, 70 in one read of eight
+ * took 256 us each under Bedrock's lock as two reads, 70 in one read of eight
  * pages and 74 to 77 of 32 (docs/measurements/store-v3.md). */
 #define OSTORE_PREFETCH 8
 

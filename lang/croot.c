@@ -64,10 +64,10 @@
  *    does not check its links. A sliced object also validates its row and
  *    element regions and records abandoned element bytes before commit.
  *  - A spawned cell (A8g): a spawn that names its cell (roots_named) gives
- *    sv a word, and sv gives the cell the table of its name, which it
+ *    Bedrock a word, and Bedrock gives the cell the table of its name, which it
  *    reads as the program's own cell reads its own: every cell
  *    with a table reads every root of the program at its start. A spawn
- *    that names none gives sv none, and its cell reads no table.
+ *    that names none gives Bedrock none, and its cell reads no table.
  *
  * The schema is emitted as bytes and its hash, SHA-256 of them, as 32,
  * into the entry and the object's header alike, and the layout
@@ -120,7 +120,7 @@ static void storage_reach(struct emitter* em, uint32_t g) {
  * "Cells"), when g reaches a root through what it calls, starts with spawn coro
  * and the blocks it runs; when it reaches so a spawn that names its cell,
  * so that a named cell's ancestors are all named and its name holds no
- * entry index (sv refuses a word from a cell spawned without one); and in
+ * entry index (Bedrock refuses a word from a cell spawned without one); and in
  * every program where a global's initializer reaches a root, since every
  * cell runs the initializers. The least fixed point, pass after pass over
  * the calls and the spawns until none marks another node: each pass marks
@@ -582,7 +582,7 @@ static void emit_roots_runtime(struct emitter* em) {
         "        G_FAIL(\"commit: the store has no room for the transaction\\n\");\n"
         "    }\n"
         "    if (r <= 0) {\n"
-        "        G_FAIL(\"commit: sv refused the store's commit\\n\");\n"
+        "        G_FAIL(\"commit: Bedrock refused the store's commit\\n\");\n"
         "    }\n"
         "}\n");
 }
@@ -1185,7 +1185,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_ROOT_FAIL(key, len, \"no run of the space slots is free for its object\");\n"
         "    }\n"
         "    if (r < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"sv refused the map of its object\");\n"
+        "        G_ROOT_FAIL(key, len, \"Bedrock refused the map of its object\");\n"
         "    }\n"
         "    g_objs[i].base = (uint8_t*)(uintptr_t)va;\n"
         "    g_objs[i].room = (G_OBJ_SLOTS - guard) * SYS_BLOCK_SIZE;\n"
@@ -1299,7 +1299,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_ROOT_FAIL(key, len, \"the store has no room for its object\");\n"
         "    }\n"
         "    if (g_objs[i].handle < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"sv refused to make its object\");\n"
+        "        G_ROOT_FAIL(key, len, \"Bedrock refused to make its object\");\n"
         "    }\n"
         "}\n"
         "\n"
@@ -1328,10 +1328,10 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "}\n"
         "\n"
         "/* Blocks [0, blocks) of the space of handle at slots of their own, which\n"
-        " * are not a run. sv keeps a handle's windows until the handle is dropped\n"
+        " * are not a run. Bedrock keeps a handle's windows until the handle is dropped\n"
         " * and maps a block once per handle, so a mapping of these is the handle's\n"
         " * only one and ends with it (cell_space_close). 0 and why when the slots\n"
-        " * or sv refuse. */\n"
+        " * or Bedrock refuse. */\n"
         "static uint8_t* g_obj_window(\n"
         "    int64_t handle, uint64_t blocks, struct sys_space_info* info, const char** why, int "
         "snapshot) {\n"
@@ -1343,7 +1343,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    }\n"
         "    if ((snapshot ? cell_space_snapshot_at : cell_space_map_at)(handle, 0, blocks, va, "
         "info) < 0) {\n"
-        "        *why = \"sv refused the map of its object\";\n"
+        "        *why = \"Bedrock refused the map of its object\";\n"
         "        return (uint8_t*)0;\n"
         "    }\n"
         "    return (uint8_t*)(uintptr_t)va;\n"

@@ -6,7 +6,7 @@
  * root 0, a READ-only mapping, every refusal, kv_verify and kv_compact,
  * then commits store and heap in one transaction with SYNC. Every later
  * boot opens the store by id, reads every entry back, puts one entry, under
- * the same key each time, and commits again; sv's line says how many blocks
+ * the same key each time, and commits again; Bedrock's line says how many blocks
  * that took. */
 #include "cell/cell.h"
 
@@ -269,7 +269,7 @@ void cell_main(const struct sys_boot_info* boot) {
     struct record* rec = cell_root();
     int            first = rec == NULL;
     int64_t        handle;
-    if (first) { /* the id crosses to sv, so it lands in RAM first, then in the heap */
+    if (first) { /* the id crosses to Bedrock, so it lands in RAM first, then in the heap */
         uint64_t id[2];
         rec = cell_palloc(sizeof *rec);
         handle = cell_space_create(cell_store_handle(), 1, 0, id);

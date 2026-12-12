@@ -117,7 +117,7 @@ fn reader slot int, gen u32, rx rchan arr byte, tx wchan Event -> int = {
 }
 
 -- One writer at a time can enter a peer's cross-cell channel. The local
--- token keeps other writers parked without using any supervisor queue slots.
+-- token keeps other writers parked without using any Bedrock queue slots.
 fn sendto ports ref arr PEERS Port, slot int, h std.clipboard.Head, body str -> bool = {
   if let end = ports[slot].tx then {
     let out = clone end

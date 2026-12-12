@@ -2,13 +2,13 @@
  * tests/neighbour, which must still get one (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX: a slot's share of memory, a half of the machine,
  * about 880 MiB of 2,048, the part run.sh's cellshare=2 or init gives it). The
- * hog creates objects of 4 MiB and keeps every handle until sv refuses,
- * then objects of 64 KiB, the least sv makes, until sv refuses those too,
+ * hog creates objects of 4 MiB and keeps every handle until Bedrock refuses,
+ * then objects of 64 KiB, the least Bedrock makes, until Bedrock refuses those too,
  * so that no Memory it may have is left; it says what it got and knocks
  * on the boot Channel. The neighbour answers whether its own MEM_CREATE
  * was served while the hog holds what it took. Then the hog drops every
  * handle and takes the same again: what it gave back is its to have.
- * Last, a cell it spawns has no share of its own (sv/sv.h, cell_share),
+ * Last, a cell it spawns has no share of its own (bedrock/bedrock.h, cell_share),
  * and neither has one that cell spawns, and each is a megabyte of the
  * hog's share itself: a spawn while the hog holds its share is refused,
  * a cell spawned after the hog dropped 8 MiB gets those less its own
@@ -54,7 +54,7 @@ static void put_u64(uint64_t v) {
 static int64_t  held[PIECES + CRUMBS];
 static uint64_t held_count;
 
-/* Objects of size until sv refuses or the handles are spent: how many,
+/* Objects of size until Bedrock refuses or the handles are spent: how many,
  * each handle kept, and the refusal at *refusal. The 64 KiB ones have 64
  * handles: what the 4 MiB ones leave of a share is under 4 MiB, 63 of
  * them at the most, whatever the share's size is at this boot. */
@@ -73,7 +73,7 @@ static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
     return n;
 }
 
-/* Everything sv lets the cell have, said in a line; 1 when it ended in
+/* Everything Bedrock lets the cell have, said in a line; 1 when it ended in
  * SYS_E_FULL. */
 static int take_all(uint64_t* pieces, uint64_t* crumbs) {
     int64_t r;
@@ -89,7 +89,7 @@ static int take_all(uint64_t* pieces, uint64_t* crumbs) {
     return r == SYS_E_FULL;
 }
 
-/* Entry 1, a cell the hog or its entry 2 spawned: it takes all sv lets it
+/* Entry 1, a cell the hog or its entry 2 spawned: it takes all Bedrock lets it
  * have, says how many KiB that was on the SEND end it was given, the
  * hog's, and waits, holding them, for the drop of its Cell handle, or of
  * its spawner's, to end it. */
@@ -174,7 +174,7 @@ static void between(void) {
 }
 
 /* The spawned cell ended by the drop of its Cell handle: 1 once the close
- * of the SEND end is heard, by when sv has freed everything its holder
+ * of the SEND end is heard, by when Bedrock has freed everything its holder
  * held, the megabyte the cell was with it. A cell it spawned is stopped
  * by then and ends a moment later: the one that goes through entry 2
  * gave that cell the SEND end, so the close is that cell's end, the later

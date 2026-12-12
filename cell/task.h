@@ -1,23 +1,23 @@
-/* A sealed cell's one way to its supervisor: a system call that its seccomp
- * filter hands to sv (seccomp user notification, linux/cell/launcher.c).
- * The task waits inside the call, running nothing, until sv answers with
+/* A sealed cell's one way to Bedrock: a system call that its seccomp
+ * filter hands to Bedrock (seccomp user notification, linux/cell/launcher.c).
+ * The task waits inside the call, running nothing, until Bedrock answers with
  * the call's return value. The pipe end is only for the seal itself. */
 #ifndef CELL_TASK_H
 #define CELL_TASK_H
 
 /* The write end of the pipe on which the launcher reports, once, that the
- * filter is in place (TASK_SEALED). sv closes the read end after it. */
+ * filter is in place (TASK_SEALED). Bedrock closes the read end after it. */
 #define TASK_SEAL_FD 101
 /* The filter's listener: the lowest free descriptor once the launcher has
  * closed all others (Linux allocates the lowest, fs/file.c alloc_fd). The
- * launcher closes it once sv has answered TASK_SEALED, by which sv holds
+ * launcher closes it once Bedrock has answered TASK_SEALED, by which Bedrock holds
  * its own copy. */
 #define TASK_LISTENER_FD 0
 /* The call's number, far past the last that asm-generic/unistd.h assigns,
- * so that it names no Linux system call: the filter sends it to sv before
+ * so that it names no Linux system call: the filter sends it to Bedrock before
  * Linux looks it up. Its arguments are x0 the event kind, x1 the write
  * flag (TASK_PAGE_FAULT: 0 for a read, 1 for a write) and x2 the address.
- * Its return value is sv's reply. */
+ * Its return value is Bedrock's reply. */
 #define TASK_CALL       4095
 #define TASK_SEALED     0x73
 #define TASK_RESUME     1

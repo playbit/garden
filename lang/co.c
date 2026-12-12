@@ -70,7 +70,7 @@ static void walk_args(struct co* co, uint32_t a) {
  * spawn cell starts is the first coroutine of another cell of this binary,
  * with stacks from that cell's free list, as a root spawn coro starts has
  * here. spawn cell and spawn prog suspend: the spawner waits for the
- * cell's start (lang/crtsv.c g_spawn). */
+ * cell's start (lang/crtbedrock.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;

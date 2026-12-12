@@ -197,7 +197,7 @@ fn exit code int
 -- Duration to one for a deadline. It does not say the date: walltime does.
 fn monotime -> MonoTime
 
--- The wall clock from the supervisor, in nanoseconds since 1970 UTC. It can
+-- The wall clock from Bedrock, in nanoseconds since 1970 UTC. It can
 -- step when the host's clock is set.
 fn walltime -> int
 
@@ -205,7 +205,7 @@ fn walltime -> int
 -- False leaves dst untouched.
 fn randombytes dst view byte -> bool
 
--- Does nothing in the supervisor and gives 0. Reading the result makes the
+-- Does nothing in Bedrock and gives 0. Reading the result makes the
 -- call synchronous.
 fn nop -> int
 
@@ -222,7 +222,7 @@ fn cpuHz -> int
 fn memcreate size int -> opt cap Memory
 
 -- The size of the Memory object in bytes, without mapping it. A negative
--- supervisor error for a handle that is not valid.
+-- Bedrock error for a handle that is not valid.
 fn memsize m cap Memory -> int
 
 -- Copy up to 65536 bytes at offset without mapping the object. False on a
@@ -240,7 +240,7 @@ fn map m cap Memory -> opt view byte
 -- handle, passed bare, which moves, so that the message brings the place
 -- its answer goes to. False when the direction is closed, the peer's
 -- queue is full, a device write failed, a port was sent an empty message
--- or sv will not carry the handle. Also false when a new pending send
+-- or Bedrock will not carry the handle. Also false when a new pending send
 -- would exceed the cell's limit.
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 
@@ -329,7 +329,7 @@ fn sha256 bytes str -> arr 32 byte
 
 -- Sends v on the channel and waits until a receiver takes it or a buffer
 -- has room, including across cells. False when the direction is closed,
--- the supervisor refuses the message or its handles, or a new pending
+-- Bedrock refuses the message or its handles, or a new pending
 -- send would exceed the cell's limit. A canceled coroutine sends only
 -- if it can complete immediately (docs/lang.md 4, "Channels across cells").
 fn send ch wchan T, v T -> bool

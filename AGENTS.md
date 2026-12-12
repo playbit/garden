@@ -23,15 +23,15 @@ change that serves only one of them in that program.
 
 A **program** is a G function and what it reaches, or an app's C source. A
 **binary** is a compiled program. A **cell** runs an app binary in an isolated,
-single-threaded EL0 process. The Garden **image** is the kernel and initramfs.
-An **instance** is one running Garden with its supervisor, store and cells.
+single-threaded EL0 process. The Garden **image** is the Linux kernel and initramfs.
+An **instance** is one running Garden with Bedrock, its store and cells.
 [Architecture and vocabulary](docs/project.md#2-architecture)
 
 | Working on | Where to look |
 |---|---|
 | G apps, Home, UI kit | `src/sys/` for system programs, `src/std/` for libraries, `src/tests/` for tests. Personal apps conventionally use a username, e.g. `rsms.pong`. [Home and the kit](docs/home.md) · [The scene](docs/scene.md) |
 | G compiler and source graph | `lang/`, `src/prelude.g`, `apps/source.c`. [Language spec](docs/lang.md) · [Source graph](docs/source.md) |
-| Supervisor, launcher, cell runtime | `sv/`, `cell/`, `linux/`. [Shared ABI](cell/sys.h) · [Syscalls](docs/syscalls.md) |
+| Bedrock, launcher, cell runtime | `bedrock/`, `cell/`, `linux/`. [Shared ABI](cell/sys.h) · [Syscalls](docs/syscalls.md) |
 | C apps, shared libraries and tests | `apps/`, `lib/`, `tests/`. [Run recipes](docs/running.md#tests-by-subsystem) |
 | Web host: Garden in a browser tab | `host/web/`, built with `gmake TARGET=web`. [Web host](docs/web.md) |
 | Garden access point | [Wire protocol and interoperability vectors](ap/protocol.md) · [Guest client](ap/guest.md) |
@@ -63,7 +63,7 @@ Duplicate small local logic when clearer. Both sides of the ABI include `cell/sy
 
 Treat every byte from a cell as untrusted. Check IPA ranges, lengths, ops and
 flags before use. Never silently broaden authority. An invariant failure in
-`sv` ends `sv` with a message. An unhandled cell fault ends that cell with a fault record.
+Bedrock ends the process with a message. An unhandled cell fault ends that cell with a fault record.
 
 ### 2.5 Measurement is part of the work
 
@@ -75,9 +75,9 @@ changes must be explicit. [Measurement procedure](docs/measurements/README.md)
 
 ### 2.6 Tiger Style
 
-Tier A (`abi/`, `sv/`, `cell/`) uses bounded loops, no recursion, functions of
+Tier A (`abi/`, `bedrock/`, `cell/`) uses bounded loops, no recursion, functions of
 about 70 lines or less, fixed limits and startup allocation. Keep allocation
-off the steady-state cell-to-`sv` path. Assert preconditions and postconditions
+off the steady-state cell-to-Bedrock path. Assert preconditions and postconditions
 on both sides of a boundary. Check every syscall and ioctl result. Use fixed
 widths, byte sizes unless named otherwise, and explicit narrowing. Build with
 `-Wall -Wextra -Werror` and exercise UBSan and ASan where process mode allows.
@@ -159,8 +159,8 @@ For a particular test, VM option, store, or source graph operation, use the
 
 - The foundation is freestanding C11 and aarch64 assembly.
   `-ffreestanding -nostdlib -fno-builtin -fno-stack-protector`. No libc,
-  compiler-rt or third-party code in `sv`, the runtime or a cell. Implement
-  required builtins in `cell/` or `sv/`.
+  compiler-rt or third-party code in Bedrock, the runtime or a cell. Implement
+  required builtins in `cell/` or `bedrock/`.
 - The cell runtime uses `-mgeneral-regs-only`. Apps may use SIMD.
 - Keep guest memory map and ring constants in `cell/sys.h`, each with the
   reason for its value. Pointers crossing the boundary are `uint64_t` IPAs.

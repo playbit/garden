@@ -2,7 +2,7 @@
 
 Compiled Garden code can grow a value without moving it or checking its
 capacity on each store. Each data stack has a fixed address and a guard.
-A touch outside the current grants asks the supervisor for backing RAM.
+A touch outside the current grants asks Bedrock for backing RAM.
 Within a grant, Linux handles page faults directly. The value layout and the compiler's stack assignment are described
 in [docs/lang.md](lang.md), section 3.
 
@@ -20,7 +20,7 @@ flowchart LR
   RAM["Cell RAM after .bss"] --> Pool["Page pool"]
   Pool --> D["Directory pages"]
   Pool --> P["Data pages"]
-  P -->|sv grants a range| S["Stack 0, 2 GiB"]
+  P -->|Bedrock grants a range| S["Stack 0, 2 GiB"]
   S --- G["Guard, 2 GiB"]
   G --- T["Stack 1, 2 GiB"]
 ```
@@ -48,7 +48,7 @@ pages can contain previous values from this cell. The allocator clears
 each directory page before interpreting any of its entries.
 
 Coroutine frames come from the same frontier. `cell_pool_run` hands
-out a run of fresh, zero pages and asks `sv` for each RAM unit it
+out a run of fresh, zero pages and asks Bedrock for each RAM unit it
 reaches before returning. A run never takes returned pages and is
 never given back. The compiled runtime keeps each root's freed frames
 on a list for that root's next `spawn coro`.
@@ -64,14 +64,14 @@ backing up to the next 1 MiB stack boundary. It uses RAM already
 committed to the cell. A later fault can request the next RAM unit.
 
 `STACK_MAP` uses the fault handler’s own slot, leaving application ring
-requests pending. The supervisor checks the whole requested stack range
+requests pending. Bedrock checks the whole requested stack range
 against the guard and returns the number of pages granted. Linux installs
 translations within that range on demand. The directory records each
 granted alias so even an untouched tail can be trimmed.
 An allocation refusal reports the stack number and byte offset. An
 access in a guard or undeclared stack ends the cell with a fault record.
 
-A trim asks `sv` to revoke a whole range with `STACK_UNMAP` and waits
+A trim asks Bedrock to revoke a whole range with `STACK_UNMAP` and waits
 for the reply before recycling any of the backing pages. The range
 can contain holes. The runtime then releases the mapped pages and
 returns each empty directory page.
@@ -109,42 +109,42 @@ the task is discarded. Explicit `trim` revokes at once.
   page. Passing zero releases the entire stack. A subsequent touch can
   map it again.
 - `cell_pool_free()` counts pages the allocator can hand out, including
-  RAM for which the supervisor will still have to grant room.
+  RAM for which Bedrock will still have to grant room.
 
-## 6) The supervisor boundary
+## 6) The Bedrock boundary
 
-Stack VAs and backing addresses are untrusted arguments. The supervisor
+Stack VAs and backing addresses are untrusted arguments. Bedrock
 validates the destination against the usable stack ranges and the source
 against the cell's own committed RAM. The task cannot install Linux
-mappings directly. Once the supervisor has revoked an alias, the kernel
+mappings directly. Once Bedrock has revoked an alias, the Linux kernel
 enforces its removal even if the cell ignores its runtime directory.
 
-The supervisor grants additional RAM in order, subject to the slot's
+Bedrock grants additional RAM in order, subject to the slot's
 share and the machine's room. A request for an already committed unit
 can arise when the program has touched it directly before the stack
 allocator reached it. A request for a unit past the next one is refused.
 
 Each live 4 KiB alias costs the owning slot 16 KiB for Linux mapping
-metadata. The supervisor checks machine headroom for that amount before
+metadata. Bedrock checks machine headroom for that amount before
 the grant. It allows 4 KiB for mapping records and keeps 12 KiB promised
 for the three page tables a later access can need beneath the task's root.
 The charge is conservative for adjacent pages, which can share records
-and tables. Counting every alias alike lets the supervisor keep one count
+and tables. Counting every alias alike lets Bedrock keep one count
 per cell. For example, a 1 MiB grant reserves 4 MiB
 of the slot’s share for aliases in addition to its backing RAM. An
 untouched tail is charged until trim, eviction or exit. This can reduce the room
 available for other work in the same share. When only part of a grant
-fits, the supervisor grants that prefix. A trim releases the charge for
+fits, Bedrock grants that prefix. A trim releases the charge for
 each page the kernel actually unmapped. Ending the cell releases the
 rest. Spawned cells draw on their spawner's share.
 
-On a share shortfall, `sv` checks stacks of stopped cells in that share.
+On a share shortfall, Bedrock checks stacks of stopped cells in that share.
 Each stack has one 32-bit word at the end of the ring. Zero closes the
 offer. A positive word is one plus the number of prefix pages to keep.
 The first 64-byte slot stays at byte 64. The ring holds 1,019 slots and
 64 offer words.
 
-Under its lock, `sv` validates the word, revokes only the offered suffix,
+Under its lock, Bedrock validates the word, revokes only the offered suffix,
 credits the kernel's count of removed aliases and tags that same word as
 evicted. The owner can be parked throughout. A cell claims a larger
 prefix with compare-and-exchange before writing. If eviction won, the

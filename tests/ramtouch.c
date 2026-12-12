@@ -6,12 +6,12 @@
  * more by forms the host does not decode or that write their address
  * register, a pair stored with a pre-index, a pair loaded and a load into
  * its own base, and a seventh by a word stored across its boundary from
- * the block before, and reads those back. It asks sv to WRITE from a block
+ * the block before, and reads those back. It asks Bedrock to WRITE from a block
  * it never touched and from a range that runs into one, each SYS_E_BOUNDS,
  * then from a block it touched, which is written. Then it spawns six
  * children, each of which does one thing no cell may: entry 1 stores into
  * the guard below its native stack, and entry 2 jumps into a block of RAM
- * it never touched. Entries 3 and 4 grow data stack 0 until sv refuses
+ * it never touched. Entries 3 and 4 grow data stack 0 until Bedrock refuses
  * backing for its page directory or data, or another stack alias. Entry 5
  * stores 64 MiB past the last block its RAM has. Entry 6 passes an alignment
  * fault record at an address that already has backing. Each child reports its
@@ -82,7 +82,7 @@ static void grant_edge(uint64_t first) {
     }
 }
 
-/* Entries 3 and 4: stack 0 grown a page at a time, until sv refuses. A
+/* Entries 3 and 4: stack 0 grown a page at a time, until Bedrock refuses. A
  * page of a 2 MiB region of the stack whose directory exists takes one
  * page of the pool; the region's first takes two, its directory first. Entry
  * 3 opens a region exactly where the pool's next page begins a block, so

@@ -11,7 +11,7 @@
  * into a unit that becomes its shadow, taking a shadow no window maps
  * (docs/snapshots.md 2); the first store to a fresh space's block 1,
  * whose load takes a shadow's unit too, since a shadow is given up before
- * a clean block is evicted (docs/project.md 10; sv's pool line says none
+ * a clean block is evicted (docs/project.md 10; Bedrock's pool line says none
  * was); a commit of all of it, whose line says how many blocks were
  * hashed without a shadow; the blocks read back from the drive: block 1,
  * whose shadow a later store took, the last block stored into, block 0

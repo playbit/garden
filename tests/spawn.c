@@ -5,7 +5,7 @@
  * prints the line each sends back, with the time from the CELL_FORK to the
  * child's first instruction; then it spawns an entry 2 that holds the last
  * SEND clone and only waits, drops its own SEND end and, once the child is
- * in WAIT, the child's Cell handle, and hears CLOSED: sv stopped the
+ * in WAIT, the child's Cell handle, and hears CLOSED: Bedrock stopped the
  * child, whose clone went with it, the last SEND on the Channel once the
  * two of entry 1 had exited. Then it spawns an entry 2 whose Cell handle
  * it sends into a Channel whose last RECV it drops: the discard releases
@@ -17,7 +17,7 @@
  * and one that ends while its handle waits in a message nobody has taken,
  * heard when the parent takes it. Last it spawns one more entry 2 and
  * exits holding its Cell handle: the
- * parent's end releases it, and sv's lines show the child stopped after
+ * parent's end releases it, and Bedrock's lines show the child stopped after
  * the parent's exit, then every cell gone.
  *   ./run.sh _build/tests/spawn.bin */
 #include "cell/cell.h"

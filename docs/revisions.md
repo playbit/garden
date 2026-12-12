@@ -57,7 +57,7 @@ delta extents are in this file's history.
 
 ## 3) The commit
 
-- **The pool.** A loaded block is in a unit of `sv`'s block pool, of
+- **The pool.** A loaded block is in a unit of Bedrock's block pool, of
   one of two kinds. A block is loaded at the first access through a
   window that maps it, not at the map, and stays while a window maps it
   or it holds writes not yet committed, until a commit writes them or
@@ -69,7 +69,7 @@ delta extents are in this file's history.
   bound with discards. A load that finds no unit of its
   kind free takes a disposable shadow's (below), else evicts the clean
   block taken longest ago from every window onto it, which loads it
-  again at its next access (docs/project.md 10; sv/space.c,
+  again at its next access (docs/project.md 10; bedrock/space.c,
   `unit_take`). A load reads the device through the kernel's page cache,
   which is so a second cache behind the pool: a block that left the pool
   is read again in about 70 µs, where the device takes 350 at the least
@@ -83,11 +83,11 @@ delta extents are in this file's history.
   than 512 (cell/sys.h, `SYS_BLOCK_POOL_LEAST`); a block's unit is found
   by a table from its space and index, and a load's free unit, a
   disposable shadow and the block to evict by lists, so that what they
-  cost does not grow with the pool (sv/space.c). A free small unit holds
-  no data. `sv` punches holes in its backing after revocation. A huge
+  cost does not grow with the pool (bedrock/space.c). A free small unit holds
+  no data. Bedrock punches holes in its backing after revocation. A huge
   unit keeps its pages for the next block.
 - **The shadow.** A writable window's first store in a transaction
-  already leaves the cell (docs/m2.md 3). Before `sv` opens the window it
+  already leaves the cell (docs/m2.md 3). Before Bedrock opens the window it
   copies the block's unit to a free unit of its kind, the shadow: a huge
   unit's 2 MiB in about 60 µs on a unit used before and several hundred
   on one the host has not faulted in; a small unit's pages that hold
@@ -105,14 +105,14 @@ delta extents are in this file's history.
   through a commit the store refused; it goes with the dirt when that
   is discarded.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
-  page by page, every byte of a page folded into one, which `sv`'s
+  page by page, every byte of a page folded into one, which Bedrock's
   compiler vectorizes (its `memcmp` is a byte loop), 2 MiB in well under
   100 µs; the pages that differ are hashed and are the revision's own,
   and a page that is its shadow's is what the node says, zeros or the
   page committed. Without a shadow every page is hashed and compared to
   the node, 2 MiB of hashing, 1 ms, the same answer slower. For a small unit only the pages the host has a page
   for, in the unit or its shadow, are looked at: the rest are zero in
-  both, and reading them would be a fault each in `sv` for the host's
+  both, and reading them would be a fault each in Bedrock for the host's
   zero page. What the diff finds goes to the core as a bit a page that
   may have changed (lib/ostore.h, `ostore_tx_write`), which hashes
   those alone and reads no page of zeros without one.
@@ -149,7 +149,7 @@ delta extents are in this file's history.
 ```mermaid
 sequenceDiagram
   participant C as cell
-  participant S as sv
+  participant S as Bedrock
   participant D as store.img
   C->>S: first store to a window
   S->>S: the shadow: the unit copied to a free unit#59; the window opens
@@ -173,21 +173,21 @@ returns `SYS_E_IO` and a live window's cell ends at the access
 (docs/project.md 10). A block written whole is read in one read of
 2 MiB, its pages hashed to give its node and the node's hash checked.
 The node stays with the unit for the next commit. A huge unit is read
-into whole. Before either kind is loaded, the supervisor admits all its
+into whole. Before either kind is loaded, Bedrock admits all its
 missing backing. A small block is verified in a staging buffer and only
 its nonzero pages are copied. Missing pages remain covered by the unit's
 promise through eviction, release or a residency recount. A cell's start
 includes 2 MiB for heap block zero if no existing unit holds it.
 
 
-## 5) In `sv`
+## 5) In Bedrock
 
 - `lib/ostore.c`, the core: the level 1 node, its write and read, the
   run, the fold, the block written whole, the zero hashes.
-- `sv/store.c`, which embeds it: the diff of a block against its shadow
+- `bedrock/store.c`, which embeds it: the diff of a block against its shadow
   and the pages a small unit holds, made the core's bits of what may
   have changed.
-- `sv/space.c`: the shadow unit taken at `window_open`, handed to
+- `bedrock/space.c`: the shadow unit taken at `window_open`, handed to
   `store_tx_write` at commit, freed after; and the node kept per unit,
   filled by every load and handed to every write, since the pool is
   where a loaded block lives. A unit's content is what it was. The two
@@ -207,14 +207,14 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   page and its block's node, the store's level 2 node above it, and no
   fold; then ten pages of block 0, one per commit: once the block's pages
   lie in eight runs, every commit folds the shortest, the commit lines
-  saying two pages, and `sv`'s report at the end the folds; a snapshot
+  saying two pages, and Bedrock's report at the end the folds; a snapshot
   mapping of the store reads back every page. Every later boot checks
   what the boot before left and commits one more value into the page;
   with `fork=0` it does so on forks of heap and store, leaving the
   originals as they were. `tools/corrupt.sh node` on a copy of block 0's
   node between boots: the next boot reports it and reads the other;
   `tools/corrupt.sh page` on page 7's page: the next boot names the page
-  and ends at its first access to block 0. The bytes are `sv`'s: the
+  and ends at its first access to block 0. The bytes are Bedrock's: the
   pages in every commit line, the totals in its report.
 - **`tests/pressure`**: a space of three fifths of the pool's huge
   units, 307 blocks, 306 of them in huge units of 512, a byte stored in
@@ -272,7 +272,7 @@ What else was considered is in parentheses.
    log: decision 14 of docs/m2.md measured it at 512 faults a block.
    Hashing every page always: 1 ms a block, a tenth of the gain. The cell
    runtime tracking pages at stage 1: a cell's word about what it wrote,
-   which `sv` would have to verify against the parent anyway.)
+   which Bedrock would have to verify against the parent anyway.)
 4. **The fold, at `OSTORE_FOLD_RUNS` of 8.** A block's pages lie in at
    most eight runs of consecutive places when the free space allows it:
    past that, the commit writes the shortest run of the pages it keeps
@@ -297,7 +297,7 @@ What else was considered is in parentheses.
 8. **The level 1 node in memory per unit**, 20 KiB, 20 MiB over the
    least pool's 1,024 units and 1% of the units' memory on any pool,
    the host backing each as its unit is first used, when the room is
-   asked for it with the unit (sv/space.c, `unit_room`).
+   asked for it with the unit (bedrock/space.c, `unit_room`).
    The commit needs the block's page hashes and places, and the load has
    them in hand. (Reading the node from the drive at commit: 20 KiB a
    dirty block on the commit path.)

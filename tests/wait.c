@@ -3,7 +3,7 @@
  * so none can come unless another cell has the other end of its boot
  * Channel. Beside tests/hello it shows that a waiting cell is not run (its
  * exit count stays put while hello works); alone, or once hello has exited,
- * that sv reports the deadlock and stops. Beside tests/channel, the knock on
+ * that Bedrock reports the deadlock and stops. Beside tests/channel, the knock on
  * the boot Channel wakes it. */
 #include "cell/cell.h"
 

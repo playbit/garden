@@ -1,4 +1,4 @@
-/* Memory and display mappings are installed in this task by sv. */
+/* Memory and display mappings are installed in this task by Bedrock. */
 #include "cell/cell.h"
 
 static struct sys_mem_info map_info;
@@ -16,7 +16,7 @@ int cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32
     if (right == SYS_RIGHT_WRITE)
         memcpy(buf, data, (size_t)size);
     else
-        *(volatile uint8_t*)buf = 0; /* back the aligned cell RAM before sv checks it */
+        *(volatile uint8_t*)buf = 0; /* back the aligned cell RAM before Bedrock checks it */
     int64_t r = hcall(
         SYS_OP_MEM_COPY, h, (uint64_t)offset, (uintptr_t)buf, (uint64_t)size, right, 0);
     if (r == 0 && right == SYS_RIGHT_READ)
@@ -46,7 +46,7 @@ const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info) {
 
 /* ---- The Display's frame buffers (docs/m4.md 2) ------------------------ */
 
-/* sv writes DISPLAY_INFO's report here: it has to be in the cell's RAM. */
+/* Bedrock writes DISPLAY_INFO's report here: it has to be in the cell's RAM. */
 static struct sys_display_info display_info;
 
 int64_t cell_display_info(int64_t handle, struct sys_display_info* info) {

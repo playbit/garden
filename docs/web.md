@@ -2,7 +2,7 @@
 
 Garden runs in a browser tab. The host is [unkernel](https://github.com/pithings/unkernel):
 Linux compiled to WebAssembly, with a CPU emulator that runs aarch64
-user space. `sv`, the launcher and the cells are the same sources as
+user space. Bedrock, the launcher and the cells are the same sources as
 under vzrun, built for the `web` target. The page is the host's other
 half, as vzrun is on the Mac: it serves the GPU ring with the browser's
 WebGPU, gives the canvas as the surface, and sends the keyboard and the
@@ -12,13 +12,13 @@ pointer.
 flowchart LR
   subgraph tab["a browser tab"]
     subgraph wasm["unkernel: Linux as WebAssembly"]
-      sv["sv (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
+      bedrock["Bedrock (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
       cells -- "Source sends emitted C" --> cc["optional guest Clang and LLD"]
       cc -- "flat cell binary" --> cells
     end
     page["the page: host/web"]
     cells -- "GPU ring, shared pages (kwshm)" --- page
-    sv -- "ports, vsock streams" --- page
+    bedrock -- "ports, vsock streams" --- page
     page --> gpu["WebGPU, the canvas"]
     page -- "anonymous GET" --> origin["public blob origin"]
   end
@@ -32,7 +32,7 @@ what each needs). Garden's side is the Makefile's:
 
 ```sh
 gmake                # once: the kernel build's cpio writer
-gmake TARGET=web     # sv, the launcher, the cells, _build/web/garden.cpio
+gmake TARGET=web     # Bedrock, the launcher, the cells, _build/web/garden.cpio
 node host/web/serve.mjs 8099 host/web _build/web/site _build/web
 ```
 
@@ -45,7 +45,7 @@ http://localhost:8099/?run=apps/gpu.g,gpu_gradient.g&words=gpu=0&display=640x400
 http://localhost:8099/?run=apps/home.g,apps/gateway.g,apps/source,apps/gpu.g,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
 ```
 
-`run` names the binaries of the line, `words` are `sv`'s, and `display`
+`run` names the binaries of the line, `words` are Bedrock's, and `display`
 makes the canvas. [cdp-run.mjs](../host/web/cdp-run.mjs) drives a
 headless Chromium through the same URLs and prints the console.
 
@@ -84,25 +84,25 @@ once and that the cell printed its greeting and exited successfully.
 `TARGET=web` builds in `_build/web`, beside the default target's
 `_build`, so one checkout holds both. Its cells are compiled for
 ARMv8.0 with crypto, CRC32 and LSE, which is what unkernel's CPU runs;
-the Mac's are compiled for more (docs/m1.md 2.6), and `sv` here refuses
+the Mac's are compiled for more (docs/m1.md 2.6), and Bedrock here refuses
 to start one of those: a binary says what it needs of the CPU
 (cell/sys.h, `SYS_BINARY_ISA`). A binary is named by
 the hash of its bytes, so the two targets' binaries of one program are
 two binaries. The [compiler cache identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
 includes the SDK and the compiler's flags as well as the Source cell's identity.
 
-## What sv does on this host
+## What Bedrock does on this host
 
-`sv` is one program for every host and finds what a host offers when it
+Bedrock is one program for every host and finds what a host offers when it
 runs.
 
 - **Ports.** Where no console port of a number exists, the port is a
-  vsock stream to the host's port 7000 plus that number (sv/port.c).
-- **The GPU ring.** Where the kernel has `/dev/kwshm`, `sv` exports the
+  vsock stream to the host's port 7000 plus that number (bedrock/port.c).
+- **The GPU ring.** Where the Linux kernel has `/dev/kwshm`, Bedrock exports the
   ring's pages through it and names the export on the ring port
   (`GPU_RING_EXPORT`, cell/gpu.h); the kernel pins them. Under vzrun the
   ring is three huge pages named by address (docs/m7.md 3).
-- **The store.** `store=<path>` on `sv`'s line names the disk; the page
+- **The store.** `store=<path>` on Bedrock's line names the disk; the page
   gives an empty one in memory.
 
 unkernel's kernel is built with Garden's shmem hook as it is
@@ -160,7 +160,7 @@ the fault's syndrome in the signal frame, which the launcher reads.
   port 7010. The page sets `webblob=1` and serves one HTTPS base, by default
   `https://blob.garden`. Set the page's `blobReadBase` parameter to use a
   self-hosted DNS hostname with an optional path prefix that needs no
-  percent-encoding. The supervisor grants
+  percent-encoding. Bedrock grants
   the port when the source and filesystem cells use the browser for reads.
   The browser negotiates the transport and enforces CORS. Each request is an
   anonymous GET for a Base58 key. The page streams the decoded response under

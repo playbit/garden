@@ -5,7 +5,7 @@ Every change to a `struct share`'s counts now goes through `share_add`,
 before, and is now a call across files and a `switch`, on the paths
 that charge a share: a first touch of RAM, a stack alias, an object made
 or freed. This entry asks whether that shows.
-[sv/cap.h, struct share](../../sv/cap.h) · [tests/captable](../../tests/captable.c)
+[bedrock/cap.h, struct share](../../bedrock/cap.h) · [tests/captable](../../tests/captable.c)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB, 16 KiB host pages, no nesting,

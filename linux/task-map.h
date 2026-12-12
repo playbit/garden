@@ -1,4 +1,4 @@
-/* Private arm64 ABI shared by the Garden kernel and its supervisor. */
+/* Private arm64 ABI shared by the Linux kernel and Bedrock. */
 #ifndef GARDEN_TASK_MAP_H
 #define GARDEN_TASK_MAP_H
 #define GARDEN_TASK_MAP   0x40204701U /* _IOW('G', 1, struct garden_task_range) */

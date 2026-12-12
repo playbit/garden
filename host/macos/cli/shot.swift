@@ -2,7 +2,7 @@
 // picture and as text.
 //
 // A shot is a rectangle of the frame the Display's holder presented last,
-// read through the gateway: sv copies the rows out of the Display's
+// read through the gateway: Bedrock copies the rows out of the Display's
 // buffer in one INSTANCE_INSPECT, so every row is of one frame, and the gateway
 // hands them over a record at a time (cell/agent.h, AGENT_SHOT and
 // AGENT_ROWS). The compositor publishes a premultiplied, linear Display P3
@@ -76,7 +76,7 @@ struct Shot {
 }
 
 // The rectangle, or with nil the whole display. A rectangle is checked by
-// sv against the display; here only that it can be said in the record.
+// Bedrock against the display; here only that it can be said in the record.
 // The gateway keeps one picture, the last SHOT's, whichever connection
 // sent it, and vzrun answers the ROWS of a connection whose picture
 // another's SHOT replaced with SYS_E_BUSY (host/macos/agentport.swift):
@@ -118,7 +118,7 @@ func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ star
     if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
     if result == -5 { throw Failure("the rectangle is more than a shot holds, 4 Mi pixels: take a part of it") }
     if result == -7 { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
-    if result < 0 { throw Failure("sv refused: \(result)") }
+    if result < 0 { throw Failure("Bedrock refused: \(result)") }
     guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 56,
           let format = ShotFormat(rawValue: u32(t[48..<52])) else { throw Failure("no SHOT_TAKEN", lost: true) }
     let frame = u64(t[8..<16]), latest = u64(t[40..<48])

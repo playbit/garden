@@ -55,7 +55,7 @@ struct store {
     uint32_t want; /* pull it in my turn */
     uint32_t none; /* the other side has no such store, until a hint says otherwise */
     /* Who holds it, as a turn's step last looked (store_holder). */
-    uint32_t object; /* sv's object of its space, which the watch names */
+    uint32_t object; /* Bedrock's object of its space, which the watch names */
     uint32_t others; /* the capabilities to it that are not this cell's */
     int64_t  owner;  /* the owner of the lowest index that holds it, or -1 */
 };
@@ -321,7 +321,7 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
 
 /* The watch: a snapshot of the store's block 0 through a handle of its
  * own, the meta page at s->page. A REVISION remaps it for the new
- * revision (docs/kvr.md 2). 0, or sv's error with nothing mapped: a pool
+ * revision (docs/kvr.md 2). 0, or Bedrock's error with nothing mapped: a pool
  * with no unit for the committed content, or a block that fails to
  * verify, which the store reports. */
 static int64_t watch_map(struct store* s) {
@@ -404,7 +404,7 @@ static void store_add(const uint64_t id[2]) {
 
 /* INSTANCE_INSPECT of what into inspect_buf: the records' count. which is the
  * index to start from for SPACES, the cell for CAPS: this cell's or an
- * owner's, which sv knows; from the slot to start from for CAPS, 0 for
+ * owner's, which Bedrock knows; from the slot to start from for CAPS, 0 for
  * SPACES. */
 static int64_t inspect(uint64_t what, uint64_t which, uint64_t from) {
     int64_t n = hcall(
@@ -490,7 +490,7 @@ static void owner_add(uint32_t cell, int64_t channel) {
 
 /* ---- Who holds a store (docs/kvr.md 3) ---------------------------------------
  *
- * sv says of a space how many capabilities name it and of a cell's table
+ * Bedrock says of a space how many capabilities name it and of a cell's table
  * what its capabilities name, each by the object's index, and walks no
  * cell for either (docs/m6.md 6): which cells hold a store is the
  * replicator's to join, from its own table and its owners'. */
@@ -509,7 +509,7 @@ static struct store* store_by_object(uint32_t object) {
  * cell's: the spaces' records, a page at a time, for the object and its
  * holds, then this cell's own table, each of whose capabilities to a
  * store's object is one of those and is taken off. What is left is other
- * cells' tables' and what waits inside a message, which sv's exclusion
+ * cells' tables' and what waits inside a message, which Bedrock's exclusion
  * rule counts as held too (docs/kvr.md 2). */
 static void holders_look(void) {
     for (uint32_t i = 0; i < store_count; i++) {
@@ -551,7 +551,7 @@ static void holders_look(void) {
              * before. Then one too many would be taken off, and the count
              * stays at none. A count that is wrong picks the wrong way for
              * this step and no more: too low, the store is opened directly
-             * and sv's exclusion rule refuses the map (docs/kvr.md 2); too
+             * and Bedrock's exclusion rule refuses the map (docs/kvr.md 2); too
              * high, the pull waits for a holder that is not there. Either
              * way the store is kept for the next change, as after a look a
              * holder came or went behind. */
@@ -564,7 +564,7 @@ static void holders_look(void) {
 
 /* Of every store another holds, the owner of the lowest index that does:
  * each owner's table asked for once. An owner's index is a cell's that
- * init named, so sv knows it; the table of one that has ended since is
+ * init named, so Bedrock knows it; the table of one that has ended since is
  * empty, or the next cell's of its slot, as its bit was. */
 static void owners_look(void) {
     for (uint32_t k = 0; k < KVR_OWNERS_MAX; k++) {
@@ -590,7 +590,7 @@ static void owners_look(void) {
     }
 }
 
-/* How far a turn's step has looked: sv is asked once a step, and for the
+/* How far a turn's step has looked: Bedrock is asked once a step, and for the
  * owners' tables only when a store it considers has another holder. Not
  * kept from step to step: a pull lies between two, cells start and end
  * meanwhile, and a pull through an owner that has ended fails. */

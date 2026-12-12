@@ -8,7 +8,7 @@
  * a round is one exit a side where it is two; standing on the Channel
  * until a message's byte is 'c', from which it pulls instead, a MSG_RECV
  * of one credit pushed before each WAIT and flushed by its doorbell
- * (docs/mailbox.md 4), so that the pull costs no exit. sv's summary shows
+ * (docs/mailbox.md 4), so that the pull costs no exit. Bedrock's summary shows
  * both. While ping fills its object,
  * pong is inside WAIT and is not run: its exit count shows that too.
  * ping's last message, the zero-length one, is read after ping has

@@ -31,7 +31,7 @@ static uint8_t               on[BOX_MAX];
  * that shows the first. A wait is a frame long, unless the display sleeps
  * (a window minimized or covered), when no frame comes until it wakes
  * and input still does: then the oldest held message goes when another
- * comes, as sv drops an old input record, and a line says how many. */
+ * comes, as Bedrock drops an old input record, and a line says how many. */
 static struct {
     union scene_reply r;
     uint64_t          read_ns;

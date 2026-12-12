@@ -4,7 +4,7 @@ On Apple silicon, `vzrun` boots one arm64 Linux guest under
 Virtualization.framework. Cells run as confined EL0 processes with nesting
 disabled. The runner owns the window, keyboard and pointer ports, GPU ring
 and time port. Dawn presents a window's WebGPU surface. An offscreen boot
-uses the supervisor's memory Display. The custom GPU device requires macOS
+uses Bedrock's memory Display. The custom GPU device requires macOS
 27 or later. [Input](#1-the-input-port) · [GPU and display](m7.md) · [Time](time.md)
 
 `gmake` fetches the pinned Linux package. When updating it,
@@ -50,7 +50,7 @@ or for USB.
   `KEY_*` in a table in `vzrun`. Section 1 says why not virtio-input.
 - **The window** is `vzrun`'s: an `NSWindow` with a view whose layer is
   the surface's `CAMetalLayer`, and one over it that takes the events.
-- **Out:** several displays, resizing `sv`'s Display with the window
+- **Out:** several displays, resizing Bedrock's Display with the window
   (the surface follows the window, section 2), a hardware cursor plane
   (the compositor draws its cursor), audio, the Pi
   (whose display and USB are real), the framework's save and restore of
@@ -64,12 +64,12 @@ or for USB.
   a device of its queues and its life cycle and nothing of writes to
   its configuration (`VZCustomVirtioDeviceDelegate`, macOS 27 SDK). So
   the Mac's events travel on what the guest already has: a port of a
-  virtio console device, which `vzrun` writes and `sv` reads as
+  virtio console device, which `vzrun` writes and Bedrock reads as
   `/dev/vport<device>p<port>`, no driver of ours on either side.
 - **The word.** The port is there when the window is. `vzrun` puts
   `window=1` on the kernel's line when it shows a window, as it puts
-  `time=host` (docs/time.md), and `sv` looks for the port with that word
-  and not without it (sv/main.c, `devices_open`): a run without a
+  `time=host` (docs/time.md), and Bedrock looks for the port with that word
+  and not without it (bedrock/main.c, `devices_open`): a run without a
   window has a script's input or none (docs/m5.md 2).
 - **The records** start with an 8-byte little-endian evdev header,
   `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
@@ -78,7 +78,7 @@ or for USB.
   in pixels of the screen. A resolved key uses type `0x8001`, the physical
   code and its up, down or repeat value. Its tail is three little-endian
   32-bit words (paste ticket, logical key and UTF-8 byte count) and 32
-  bytes of text storage. Each report ends with `EV_SYN`. `sv/input.c` reads the port
+  bytes of text storage. Each report ends with `EV_SYN`. `bedrock/input.c` reads the port
   as it reads an event device, through the same conversion to
   `struct sys_input`, with the pointer's axes scaled from that range as
   a USB pointer's are; the port is found by its node at boot, so the
@@ -161,7 +161,7 @@ or for USB.
   of the GPU ring draws on its WebGPU surface and nothing else, so
   `display=` needs `gpu=1` (section 6), and `vzrun` refuses without it:
   `vzrun: display= needs gpu=1: a window shows what is drawn on its
-  WebGPU surface`. Without `display=` nothing of this exists. `sv`'s
+  WebGPU surface`. Without `display=` nothing of this exists. Bedrock's
   Display is in memory either way (docs/m4.md 2), and what a window
   shows is not on it. The VM's configuration keeps everything else.
 - `vzrun` is the application of an app bundle, `_build/Garden.app`,
@@ -304,7 +304,7 @@ or for USB.
   surface, the Mac's pointer stays.
 - **The events' view is over all of the window**, as the surface's
   is, so a pointer's record names the same place of the picture at any
-  size, and a drag that leaves the window stays at its edge. `sv`
+  size, and a drag that leaves the window stays at its edge. Bedrock
   scales the records to the Display's mode, 1280 by 800 (section 1):
   for a stream on a surface of another size, they are that mode's
   pixels and not the surface's, which are the screen's (docs/m7.md 6).
@@ -328,7 +328,7 @@ or for USB.
 
 ## 3) Acceptance
 
-1. `sv`'s boot lines name the input port; moving
+1. Bedrock's boot lines name the input port; moving
    the mouse, clicking, scrolling and typing over the window do in
    `tests/clicker`, `tests/typer` and `tests/list` what their scripts do.
 2. The kernel's image is smaller than M5 step 1's by what USB cost, and
@@ -338,14 +338,14 @@ or for USB.
 
 ## 5) Decisions
 
-1. **`vzrun` is the device model**, not `sv`: the Mac's side of the
-   devices lives on the Mac. `sv` keeps driving the kernel's drivers and
+1. **`vzrun` is the device model**, not Bedrock: the Mac's side of the
+   devices lives on the Mac. Bedrock keeps driving the Linux kernel's drivers and
    does not know whose device it is.
 2. **A port for the input, and no framework view.** The window and its
    events are `vzrun`'s own; virtio-input would have been the natural
    device, but the custom device API cannot answer a
    configuration-space write, so the records ride a console port, which
-   is smaller than USB and the same records to `sv`.
+   is smaller than USB and the same records to Bedrock.
 3. **macOS 27 only.** The custom device API is new and the project is
    unreleased; code for an older macOS would be code for a machine
    nobody has.
@@ -359,18 +359,18 @@ cell/gpu.h.
   `garden-gpu`, the GPU port, which `vzrun` serves itself where the
   agent's and the peer's are bridged to sockets: the ring's knocks,
   the `gpu` cell's and `vzrun`'s. Port 5, `garden-gpu-ring`, the ring
-  port, which only `sv` holds: its records about the ring and `vzrun`'s
+  port, which only Bedrock holds: its records about the ring and `vzrun`'s
   answer (`struct gpu_control`). And a custom virtio device,
   device id 62, which no driver in Linux claims: the guest's virtio
   core lists it and nothing binds. It exists for one call,
   `guestMemoryMapping(atPhysicalAddress:length:)`.
-- **The ring.** `sv` writes `GPU_RING_SETUP` on the ring port: the
+- **The ring.** Bedrock writes `GPU_RING_SETUP` on the ring port: the
   guest-physical addresses of three 2 MiB pieces of its own memory.
   `vzrun` maps each through the device and keeps the mappings, writes
   its hello into the first, and knocks. The GPU port's bytes it never
   parses: the cell writes there too, and a setup record of the cell's
   would have `vzrun` map memory of the cell's choosing.
-- **A release.** Before it executes itself `sv` writes
+- **A release.** Before it executes itself Bedrock writes
   `GPU_RING_RELEASE`: the ring's thread ends every stream at its next
   look and returns, `vzrun` drops the mappings, prints how long that
   took and answers `GPU_RING_RELEASED`. The next life's
@@ -394,7 +394,7 @@ cell/gpu.h.
   `GPU_WIRE` for a stream that is not open is answered `GPU_GONE` with
   `GPU_GONE_NO_STREAM`.
 - **A guest that never asks.** With `gpu=1` and no GPU cell, neither
-  `gpu=<cell>` on `sv`'s line nor `gpu=<hash>` on a root's (docs/m7.md
+  `gpu=<cell>` on Bedrock's line nor `gpu=<hash>` on a root's (docs/m7.md
   4), no setup record comes, and the ring port's thread waits in its
   read until `vzrun` ends. `garden boot` gives `gpu=1` always, for a
   root that may name one; with a window the surface stays hidden until
@@ -524,7 +524,7 @@ The design and the numbers are in docs/m7.md section 2.
 ## 8) The time port
 
 Port 4 of the console device, `garden-time`, which `vzrun` attaches
-always, so the console device is there with or without a window: `sv`
+always, so the console device is there with or without a window: Bedrock
 asks for the Mac's time and zone on it and `vzrun` answers, and says
 unasked when the Mac woke or its clock or zone changed. The design, the
 record and the test are docs/time.md; `vzrun`'s half is
@@ -534,15 +534,15 @@ sleep of the Mac does. Without a window `vzrun` runs the main run loop
 where it ran the main queue alone, since the notifications of a wake
 and of a changed clock or zone are delivered there.
 
-The first ask is also how `vzrun` knows that `sv` is up. `sv` asks
+The first ask is also how `vzrun` knows that Bedrock is up. Bedrock asks
 once it has the store and before any cell runs, and `vzrun` puts
 `time=host` on every line: the ask came 89 to 385 ms after the VM had
 started, over 24 boots on a busy Mac
 (docs/measurements/vzrun-start-check.md). A guest that has not asked
-ten seconds after the VM started has no `sv` and is not going to have
+ten seconds after the VM started has no Bedrock and is not going to have
 one. It never ends by itself, so `vzrun` ends the run, with `agent=`
-as well, where no other clock would: `vzrun: sv has not asked for the
-time 10 s after the VM started: the guest stalled before sv was up,
+as well, where no other clock would: `vzrun: Bedrock has not asked for the
+time 10 s after the VM started: the guest stalled before Bedrock was up,
 and the run is ended (docs/vzrun.md 8)`, status 3. The seconds of a
 `pause=` are not the guest's and are added to the ten, and
 `Garden.app` by itself says it in its alert with, in place of the
@@ -563,15 +563,15 @@ and init is never run. It is rare, three of the 4,242 VMs started on
 the Mac in a morning, and was seen only while the Mac was busy: the
 same entry has the counts. The cause is the framework's, and why it
 has the port closed at that moment is not known. `vzrun` knows that
-`sv` is not up, not why, so the Mac's log decides. A boot with that
+Bedrock is not up, not why, so the Mac's log decides. A boot with that
 line there at its time stalled before init: a change to what runs from
-init on, `sv`, the cell runtime or a cell, did not stall it, and it is
+init on, Bedrock, the cell runtime or a cell, did not stall it, and it is
 run again. A change to what runs before init, the kernel, its
 configuration or its line, or `vzrun`'s devices, may move how often
 the stall happens, which only a count of boots shows; the entry's
 boots were all of one kernel and one line. One with `vzrun`'s line
 alone and no such line in the log stalled another way, as a kernel
-started with `console=ttyS0` does, which has no console to run `sv`
+started with `console=ttyS0` does, which has no console to run Bedrock
 on, and that is the change's to explain. The Mac's log has the line
 for as long as it keeps its entries:
 
@@ -587,13 +587,13 @@ sequenceDiagram
   V->>F: start the VM
   F->>G: the kernel boots
   alt a boot as it goes
-    G->>F: the kernel's two lines and sv's on hvc0
-    G->>V: sv's first ask on the time port, 0.1 to 0.4 s in
-    Note over V: sv is up, and the run ends when the guest powers off
+    G->>F: the Linux kernel's two lines and Bedrock's on hvc0
+    G->>V: Bedrock's first ask on the time port, 0.1 to 0.4 s in
+    Note over V: Bedrock is up, and the run ends when the guest powers off
   else the console's first bytes refused
     G->>F: the kernel's first line on hvc0
     F--xG: port 0 is closed#59; the buffer is never given back
-    Note over G: the console write waits, interrupts off: no init, no sv
+    Note over G: the console write waits, interrupts off: no init, no Bedrock
     Note over V: ten seconds and no ask
     V->>F: the run is ended, status 3
   end
@@ -624,14 +624,14 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
-| `bootstrap/` | the supervisor and init binaries the CLI pushes into the profile disk's G4 cache |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
+| `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
 
 - **The disk** is a store whose boot space holds a root, current and
-  good (docs/store.md, "The boot space"): this build's `sv` and init,
+  good (docs/store.md, "The boot space"): this build's Bedrock and init,
   and a line that names the gateway, source, GPU, QUIC provider, Garden
   access-point client, session clipboard and Home. Home owns the display and hosts scene
   clients. Its source graph holds `src/`. `package.sh` makes it
@@ -649,15 +649,15 @@ none, whatever the Finder shows for it.
   on demand before building it. The Mac provisions a cache key to verified boots.
   Packaging compares the guest’s gateway, Home and counter binaries with independent
   release builds before signing. [Build and cache protocol](source-build.md)
-- **The loader.** With no binary on the line, `sv` boots the selected disk
-  root and executes its supervisor when the digest differs. The loader
+- **The loader.** With no binary on the line, Bedrock boots the selected disk
+  root and executes its Bedrock when the digest differs. The loader
   also carries the signed management programs for preparing a missing
   source root on that disk. For a foreground system boot, the loader sends
-  supervisor diagnostics to virtio console port 11. A slot's supervisor
+  Bedrock diagnostics to virtio console port 11. A slot's Bedrock binary
   inherits that descriptor across exec. Cells write to the ordinary
-  console, so their output can be displayed alongside the supervisor's
+  console, so their output can be displayed alongside Bedrock's
   report while the CLI reads init's exit status from port 11. Before
-  power-off, the supervisor sends a final record and waits up to ten
+  power-off, Bedrock sends a final record and waits up to ten
   seconds for the CLI to acknowledge it on the same port.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
@@ -721,14 +721,14 @@ none, whatever the Finder shows for it.
   parent holds that reservation before it takes the VM lock.
 - **The disk's version** is the hash of the root the app's disk holds,
   which `package.sh` writes beside the disk when it has staged that
-  root. A root is named by its `sv`, its init and the binaries of its
+  root. A root is named by its Bedrock, its init and the binaries of its
   roles (docs/store.md, "The boot space"), so the version is another
   when the system an app brings is, and when the compiler and the
   linker that built it are, whose versions its binaries name: one tree
   packaged twice with one toolchain has one version. What an app brings
   speaks
   to what a disk's root holds: the kernel, the loader and `vzrun` to
-  the root's `sv`; a program the guest builds to that `sv` and to
+  the root's Bedrock; a program the guest builds to that Bedrock and to
   the root's cells and stores; the app's `garden` to the root's gateway
   and Source, which reads the graph on the disk.
   Nothing brings a disk's root to a newer one yet, so an app is known
@@ -779,17 +779,17 @@ none, whatever the Finder shows for it.
   being the first one's; then a bundle that is not whole, a disk that
   cannot be unpacked, whatever `vzrun` fails on after that, on whichever
   of its threads, and a run the guest ended that nobody asked to end,
-  `sv` refusing a disk with no root to boot or init gone. That one
+  Bedrock refusing a disk with no root to boot or init gone. That one
   says that the system ended its run unasked, as it does when
   something in it fails, and quotes the console's last thirteen lines
   without what stands in the way of reading them: `vzrun`'s own lines,
   each from its `vzrun: ` to the end of its line wherever it begins,
   since `vzrun` and the guest both write to the file and a line of
-  `vzrun`'s lands inside one of `sv`'s as a run ends; `sv`'s counts of
+  `vzrun`'s lands inside one of Bedrock's as a run ends; Bedrock's counts of
   the run, which are its lines of no cell that end with its count of
   objects; and the registers of a fault record. What is left ends in
-  `sv`'s last word, with before it what the cells and `sv` said as
-  the run ended, in their order. A run that `sv` ends without counts,
+  Bedrock's last word, with before it what the cells and Bedrock said as
+  the run ended, in their order. A run that Bedrock ends without counts,
   in its own words, as when it refuses a disk, has only `vzrun`'s
   lines and registers left out. The lines are quoted, not judged:
   where more followed from the failure that ended the run than fit,
@@ -866,7 +866,7 @@ flowchart TD
   V -- no --> Q{"dialog"}
   Q -- "Quit" --> X
   Q -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
-  U --> B["boot: kernel, loader, disk#59;<br/>sv boots the root in slot current"]
+  U --> B["boot: Linux kernel, loader, disk#59;<br/>Bedrock boots the root in slot current"]
   B --> H["gateway, source, gpu, quic, gardenap, vault,<br/>clipboard, home as display owner"]
 ```
 

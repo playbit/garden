@@ -167,7 +167,7 @@ def run(host):
             quota(b, 2)
             client(a, "edit", b"tier fixture committed offline edit")
             client(b, "edit", b"tier fixture committed offline edit")
-            result = pong.garden("stage", a, "sv=_build/sv", "init=_build/apps/init.bin",
+            result = pong.garden("stage", a, "bedrock=_build/bedrock", "init=_build/apps/init.bin",
                                  "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin",
                                  "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
                                  "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin",
