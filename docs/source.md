@@ -227,7 +227,9 @@ flowchart LR
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
 - The emitter rejects [raw code](lang.md#raw-code) in every package.
-  The runtime becomes a namespace when lang_plan.md A9 writes it.
+  [sys.runtime](../src/sys/runtime.g) uses ordinary G functions. The
+  [guest runtime build](source-build.md#selecting-a-runtime) gives those
+  three functions the C calling convention at the shared page boundary.
 
 ## 3) Identity: text, code and source hashes
 

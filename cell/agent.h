@@ -43,9 +43,11 @@ struct agent_header {
                       /* that is not the last; for the last a BINARY with the binary's hash */
                       /* and size, then DONE, 0 stored, 1 held already. Or DONE with */
                       /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
-#define AGENT_START \
-    11 /* a struct agent_start: STARTED on success, optional SOURCE_ERR on failure, then DONE */
-       /* with the cell's index or the negative start error */
+/* A struct agent_start, optionally with zero hash and a source_request
+ * (BUILD, LINK) appended. The gateway links and starts in one turn.
+ * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
+ * on failure, then DONE with the cell's index or the negative start error. */
+#define AGENT_START    11
 #define AGENT_PIN      12 /* a struct agent_pin: DONE */
 #define AGENT_UNPIN    13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
 #define AGENT_BINARIES 14 /* no payload: a BINARY per entry, a PINNED per pin, then DONE with */

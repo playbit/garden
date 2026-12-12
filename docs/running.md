@@ -153,6 +153,51 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ## Replace one cell's runtime
 
+### Edit and build in Garden
+
+Use a running instance with Source, its trusted build port and the current
+`src` tree imported at `main`. The example edits just one definition in a
+draft. The original [three G functions](../src/sys/runtime.g) remain at
+`main`. The app and runtime builds stay inside Garden.
+
+```sh
+garden() { op=$1; shift; _build/garden "$op" -n dev "$@"; }
+garden src open main trial
+garden src show trial sys.runtime.memcmp
+garden src put trial sys.runtime <<'G'
+fn memcmp x str, y str -> int = {
+  for i in 0..x.len {
+    if x[i] != y[i] then return if x[i] < y[i] then -1 else 7
+  }
+  0
+}
+G
+runtime=$(garden src runtime trial)
+garden start tests.counter.main edit runtime="$runtime"
+garden start tests.counter.main edit
+```
+
+`tests.counter.main` commits a count and exits. The last command returns
+to the bootstrap runtime and reads the next count. For a running app use
+its existing label and repeat its start options. Init checks the pair
+before retiring the old writer. The replacement reopens the same label's
+committed state. Other cells keep their current runtime.
+
+`garden src runtime [where]` builds all three definitions at a ref, session
+or commit (default `main`). It prints the runtime's byte hash. A runtime
+alone is collectible. Use `runtime=<hash>` immediately after the label,
+followed by `at=<where>` to select an app revision other than `main`, then
+the usual flags. This path accepts a named G app without a supervisor
+declaration or direct `prog` dependencies. Catalog and boot starts are
+unchanged. The printed `linked` hash names the app binary. Use it directly
+for offline starts or pin it to keep a rollback build after replacement.
+
+Run `python3 tests/source-runtime.py` after `gmake` for the live two-cell
+example. It changes a specific array copy, switches back, rejects bad
+inputs, and restarts from disk without Source or the compiler.
+
+### Link on the host
+
 Boot a local instance with the current supervisor, init and gateway once.
 For a running instance named `dev`, the following restarts the label
 `edit` with a modified `memcmp`. Its positive result changes from 1 to 7.
@@ -177,7 +222,7 @@ garden start "$(hash_file "$a/app.bin")" edit
 
 Use a G entry such as `APP=tests.hello.main` or a standalone C source.
 The host links just that caller and writes the pair in a fresh build
-directory. The installed SDK, guest compiler, boot and program catalog
+directory. The installed SDK, ordinary guest builds, boot and program catalog
 keep their original runtime. A fork inherits the selected runtime.
 A missing or malformed dependency fails before init stops a live label.
 

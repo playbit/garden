@@ -19,7 +19,7 @@ SECTIONS {
   . = 0x40000000;
   __binary_start = .;
   .text : {
-    KEEP(*(.text._start))   /* first byte of the binary */
+    *(.text._start)   /* ENTRY keeps the selected start first */
     *(.text .text.*)
   }
   .rodata : {

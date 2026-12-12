@@ -1933,6 +1933,47 @@ void hash_literal(const uint8_t hash[32], char out[161]) {
         snprintf(out + i * 5, 6, "0x%02x,", hash[i]);
 }
 
+/* The wrappers are the only C ABI surface. Lend read-only slices rather
+ * than copying (a copy can itself call memcpy). The target attribute is
+ * Clang's per-function equivalent of -mgeneral-regs-only on AArch64. */
+static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
+    char names[3][CX_MAX];
+    for (uint32_t i = 0; i < 3; i++)
+        inst_need(em, inst_of_def(em, runtime[i]), names[i]);
+    ebuf_put(
+        &em->types,
+        "#include \"cell/cell.h\"\n"
+        "#define G_FAIL(msg) __builtin_trap()\n"
+        "#pragma clang attribute push(__attribute__((target(\"no-neon,no-fp\"))), "
+        "apply_to=function)\n"
+        "#pragma clang section text=\".garden.runtime\"\n");
+    ebuf_printf(
+        &em->code,
+        /* Do not name the entries after the primitives. An implicit
+         * call (e.g. zeroing a local array) would recurse. Give those
+         * symbols a separate section: any live reference keeps it and
+         * fails the standalone link in guest.ld.S. */
+        "__asm__(\".pushsection .text\\n.globl memcmp, memcpy, memset\\n\"\n"
+        "        \"memcmp:\\nmemcpy:\\nmemset:\\nbrk #0\\n.popsection\");\n"
+        "int _start(const void* x, const void* y, size_t n) {\n"
+        "    return (int)%s(g_slice_lend(x,n),g_slice_lend(y,n));\n}\n"
+        "void* rt_copy(void* dst, const void* src, size_t n) {\n"
+        "    %s((g_view_byte){dst,n},g_slice_lend(src,n)); return dst;\n}\n"
+        "void* rt_set(void* dst, int value, size_t n) {\n"
+        "    %s((g_view_byte){dst,n},(uint8_t)value); return dst;\n}\n",
+        names[0],
+        names[1],
+        names[2]);
+    ebuf_put(
+        &em->code,
+        "struct __attribute__((packed)) export { char name[7]; uintptr_t address; };\n"
+        "const struct __attribute__((packed)) { char tag[sizeof SYS_RUNTIME_TAG]; uint32_t isa; "
+        "struct export e[3]; }\n"
+        "    descriptor __attribute__((used,section(\".garden.descriptor\"))) = {\n"
+        "    SYS_RUNTIME_TAG, CELL_ISA, {{\"memcmp\",(uintptr_t)_start},\n"
+        "    {\"memcpy\",(uintptr_t)rt_copy},{\"memset\",(uintptr_t)rt_set}}};\n");
+}
+
 uint32_t emit(
     struct emitter* em,
     struct checker* ck,
@@ -1940,6 +1981,7 @@ uint32_t emit(
     struct co*      co,
     struct hasher*  hs,
     const char*     path,
+    const uint32_t  runtime[3],
     struct out*     out) {
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
@@ -1972,26 +2014,30 @@ uint32_t emit(
     /* The program's root: the function named on the command line, or the
      * main of a text (lang/run.c). */
     uint32_t d = ck->root;
-    if (d == 0) {
-        ck->def = 0;
-        check_unresolved(ck, true, "fn main");
-        return ck->errors - errors;
-    }
-    const struct node* fn = at(em, ck->defs[d].node);
-    if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
-        ck->def = d;
-        ck->stmt = 0;
-        check_error(
-            ck,
-            8,
-            "Type",
-            "a program's root is a function with no parameters, no result and a body");
-        return ck->errors - errors;
-    }
-    emit_prologue(em);
-    roots_named(em);
-    if (emit_main(em, d) == UINT32_MAX) {
-        return UINT32_MAX;
+    if (runtime) {
+        runtime_entries(em, runtime);
+    } else {
+        if (d == 0) {
+            ck->def = 0;
+            check_unresolved(ck, true, "fn main");
+            return ck->errors - errors;
+        }
+        const struct node* fn = at(em, ck->defs[d].node);
+        if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
+            ck->def = d;
+            ck->stmt = 0;
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a program's root is a function with no parameters, no result and a body");
+            return ck->errors - errors;
+        }
+        emit_prologue(em);
+        roots_named(em);
+        if (emit_main(em, d) == UINT32_MAX) {
+            return UINT32_MAX;
+        }
     }
     /* Bound: each instance is queued once as a function, once as a root. */
     while (em->work_head < em->work_tail || em->rwork_head < em->rwork_tail) {
@@ -2001,7 +2047,10 @@ uint32_t emit(
             emit_coroutine(em, em->rwork[em->rwork_head++]);
         }
     }
-    emit_namespaces(em);
+    if (runtime)
+        ebuf_put(&em->code, "#pragma clang attribute pop\n");
+    else
+        emit_namespaces(em);
     if (em->co->conc) {
         emit_runtime(em);
     }
@@ -2018,9 +2067,10 @@ uint32_t emit(
     }
     /* Whole-text builds can run extra initializers. A named root that has
      * no single concrete prog type can still be run as a standalone binary. */
-    int     catalog = !ck->whole_text && ck->defs[d].boot != TY_ERR;
+    int     catalog = !runtime && !ck->whole_text && ck->defs[d].boot != TY_ERR;
     uint8_t boot[32];
-    if (!ck->whole_text && !ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
+    if (!runtime && !ck->whole_text && !ck->executable
+        && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
         return UINT32_MAX;
     if (catalog) {
         uint32_t t = type_plain(ck, ck->defs[d].boot);

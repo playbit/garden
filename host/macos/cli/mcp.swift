@@ -1230,7 +1230,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw Failure(e.message + (repeated.map { "; " + $0 } ?? ""))
         }
         guard let plan else { throw RPCError(-32602, repeated ?? "args: \(op)'s words, " + (form.isEmpty ? "none" : form)) }
-        let c = try connection(try a.instance, probe: op != "build")
+        let c = try connection(try a.instance, probe: !plan.isBuild)
         var out: [UInt8] = []
         var err: [UInt8] = []
         let status = try sourceRun(c, plan, out: { out += $0 }, err: { err += $0 })

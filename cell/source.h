@@ -111,11 +111,15 @@ enum source_ap_op {
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
-#define SOURCE_EXPORT_PUBLIC                                             \
-    0x100 /* PUBLISH: export reachable bytes to the public blob provider \
-           */
+/* PUBLISH: export reachable bytes to the public blob provider. */
+#define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
+/* RUNTIME builds sys.runtime at where and returns its hex digest on OUT.
+ * LINK builds name at where with the runtime digest in other and returns
+ * its 32-byte digest on OUT for the gateway to use in START. */
+#define SOURCE_RUNTIME     0x400
+#define SOURCE_LINK        0x800
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

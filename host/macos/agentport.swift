@@ -96,7 +96,9 @@ fileprivate func word(_ b: [UInt8], _ at: Int) -> UInt32 {
 fileprivate func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
 private func isSourceBuild(_ bytes: [UInt8]) -> Bool {
-    bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30 // SOURCE_BUILD
+    // A selected START appends a SOURCE_BUILD to the usual agent_start.
+    if word(bytes, 0) == AGENT_START { return bytes.count == 8 + 272 + 1376 }
+    return bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30
 }
 
 // The zero Blob ID fills the required where field. Source releases by owner.
@@ -398,7 +400,7 @@ final class AgentPort {
                     cutOff(c)
                 }
             } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
-                finishSource(c, refusal)
+                finishSource(c, refusal, type: type)
             } else {
                 c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
             }
@@ -460,8 +462,8 @@ final class AgentPort {
         lock.unlock()
     }
 
-    private func finishSource(_ c: AgentClient, _ status: Int64) {
-        if !c.give(record(AGENT_DONE, le32(AGENT_SOURCE) + le32(0) + le64(UInt64(bitPattern: status)))) {
+    private func finishSource(_ c: AgentClient, _ status: Int64, type: UInt32 = AGENT_SOURCE) {
+        if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64(bitPattern: status)))) {
             cutOff(c)
         }
     }
@@ -600,7 +602,7 @@ final class AgentPort {
             }
             let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
             if refusal != 0, let c = next!.client {
-                finishSource(c, refusal)
+                finishSource(c, refusal, type: word(bytes, 0))
                 lock.broadcast()
                 lock.unlock()
                 continue

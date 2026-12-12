@@ -159,9 +159,10 @@ a compositor client drew Clicker's first frame and exited 0.
    The static helper includes Clang, LLD, libc++ and the cc1 flags.
    The ordered object list is itself a manifest entry. The service, headers,
    runtime objects and linker script also contribute to H. In particular,
-   `start.o` carries the [shared runtime](project.md#supervisor-and-runtime)
-   digest and addresses. Changing the runtime changes the SDK identity
-   and misses the old cache row without changing the program hash.
+   the guest linker script supplies the [bootstrap runtime](project.md#supervisor-and-runtime)
+   digest and addresses for the relocations in the guest entry object
+   and its callers. Changing the bootstrap runtime changes the SDK identity
+   without changing the program hash.
    Init hashes the actual source-cell binary it launches (S) and
    takes H from the trusted port's private preface. Source computes T
    independently from S and its public INFO. The active ID is
@@ -239,6 +240,68 @@ the app header and therefore B, while P stays the same. Collection
 follows B to R from direct pins, boot slots and the executables reached
 through authenticated build rows. Starting B by byte hash works offline
 without resolving P or choosing a toolchain. [Store contract](store.md#the-binary-cache)
+
+## Selecting a runtime
+
+[Edit and build in Garden](running.md#edit-and-build-in-garden) uses
+a runtime BUILD followed by a START with a link request. The gateway
+performs the link and the start in the same turn. Only the hashes of
+the resulting artifacts cross the agent port.
+
+```mermaid
+sequenceDiagram
+  participant C as garden
+  participant G as Gateway
+  participant S as Source
+  participant I as Init
+  participant W as Guest compiler
+  C->>G: src runtime trial
+  G->>S: Build runtime at trial
+  S->>W: Checked sys.runtime functions and ABI wrappers
+  W-->>S: Packed descriptor and one page or less of code
+  S->>I: Store by byte hash R
+  S-->>G: R
+  G-->>C: R
+  C->>G: START named program at edit with R
+  G->>S: Link named program with R
+  S->>I: Checked program P and runtime R
+  alt Hit
+    I-->>S: Verified app hash B
+  else Miss
+    I-->>S: Three checked addresses
+    S->>W: Checked app and address and digest symbols
+    W-->>S: Linked app
+    S->>I: Store B and authenticate the binding
+  end
+  S-->>G: B
+  G-->>C: B
+  G->>I: START B at edit
+  I-->>G: Cell and incarnation after wiring and pinning
+  G-->>C: STARTED and DONE
+```
+
+The runtime build checks the three signatures together. Read-only inputs
+are borrowed `str` values and destinations are `view byte`. The wrappers
+supply the byte counts and return the destination for memcpy and memset.
+Bounds checks trap locally. The guest [linker script](../linux/compiler/guest.ld.S)
+places the descriptor immediately before the runtime address. Only the
+code is mapped. The runtime supplies its own entry, so section collection
+discards the ordinary cell startup. Extra app sections, writable storage
+and implicit calls to memory primitives fail the link. For example, zeroing
+a local array in `memset` can otherwise make `memset` call itself. The
+worker still accepts only checked emitter output on its existing private
+port.
+
+For a selected app, init reads R through the frozen binary path and
+checks its ISA, export names and instruction addresses. Both sides derive
+`T' = SHA256("garden-link-v1" || T || R)` with no terminating zero.
+A miss links ordinary direct calls. Only the three verified addresses
+and four digest words enter the fixed symbol definitions. Source verifies
+the resulting header before init authenticates the row under (P, T').
+Default builds continue to use (P, T). P stays independent of R.
+The gateway starts by B before serving another request, including
+collection. The label pins that exact pair even if the compiled row is
+later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 

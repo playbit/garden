@@ -1689,7 +1689,8 @@ request being served. Published program targets stay live for their
 catalog's lifetime. Code edges carry their parent's T through the traversal.
 
 Each reachable flat binary names a runtime R at `SYS_BINARY_RUNTIME`.
-An uploaded runtime is another byte-hash entry, shared by all binaries
+A runtime built in [Source](source-build.md#selecting-a-runtime) or uploaded
+by the host is another byte-hash entry, shared by all binaries
 that name it. Init reads the first 64 bytes of each reachable binary from
 frozen Memory or its private Space, including on a cold boot. It marks
 the matching runtime entry by size and tag before deleting anything.

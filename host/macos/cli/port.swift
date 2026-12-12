@@ -426,7 +426,8 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
+        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+             AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected START record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
@@ -1825,6 +1826,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
 
 struct StartResult {
     let cell: UInt32
+    let linked: String?
     let incarnation: UInt64
     let label: String
     let us: UInt64
@@ -1857,15 +1859,17 @@ func startHash(_ c: Connection, _ program: String) throws -> [UInt8] {
 }
 
 // Init replaces the cell at label and pins the requested identity after wiring.
-func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
-    let h = try startHash(c, program)
-    let hash = hashHex(h[...])
+func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil) throws -> StartResult {
+    let h = selection == nil ? try startHash(c, program) : [UInt8](repeating: 0, count: 32)
+    let hash = selection == nil ? hashHex(h[...]) : program
+    var linked: String?
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
     let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0) | (vault ? 16 : 0)
-    let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    var payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    if let selection { payload += try sourcePayload(selection) }
     let start = DispatchTime.now().uptimeNanoseconds
     c.started = nil
     c.startEnd = nil
@@ -1875,8 +1879,11 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var reason = ""
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
-        if type == AGENT_SOURCE_ERR {
-            reason = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if type == AGENT_SOURCE_OUT {
+            guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
+            linked = hashHex(bytes[...])
+        } else if type == AGENT_SOURCE_ERR {
+            reason += String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             guard c.started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
@@ -1898,12 +1905,14 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
+    case SYS_E_BUSY where selection != nil && linked == nil: throw Failure("a source build is already in progress")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with incompatible flags, ISA or runtime digest, is -1)")
     default:
         guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
-        return StartResult(cell: started.cell, incarnation: started.incarnation, label: label, us: us)
+        guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
+        return StartResult(cell: started.cell, linked: linked, incarnation: started.incarnation, label: label, us: us)
     }
 }
 
@@ -2104,6 +2113,7 @@ let SOURCE_ON_DEMAND: UInt32 = 33, SOURCE_EXPORT_RANGE: UInt32 = 34
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20, SOURCE_BUILD_PINNED: UInt32 = 0x200
+let SOURCE_RUNTIME: UInt32 = 0x400, SOURCE_LINK: UInt32 = 0x800
 let SOURCE_CONTINUE: Int64 = 4
 let SOURCE_BLOB_RANGE = 2 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
 let SOURCE_IMPORT_MAX = 16 << 20 // lang/mirror_format.h: the complete framed file stream

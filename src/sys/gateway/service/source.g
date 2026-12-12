@@ -7,6 +7,8 @@ const LAST_OP u32 = 34
 const FILE u32 = 117
 const BASE u32 = 118
 const HEADER int = 1376
+const BUILD u32 = 30
+const LINK u32 = 0x800
 
 -- Check each record from the reply object before using its header. The
 -- payload belongs to Source until the requester takes it and we send TAKEN.
@@ -40,50 +42,64 @@ fn wrote op u32, payload str = {
   if op == u32 gateway.SourceMerge then home.source payload[120..192] else if op == u32 gateway.SourceCommit then home.source "" else if op == u32 gateway.SourceOpen || op >= u32 gateway.SourceAbort && op <= u32 gateway.SourceImport then home.source payload[48..120]
 }
 
-fn closed state ref State, out ref Output = {
+fn closed state ref State -> SourceReply = {
   state.sourceTx = None
   state.sourceRx = None
   home.share ()
-  done out (u32 std.gateway.MsgSource) CLOSED
+  SourceReply { status = CLOSED }
 }
 
 fn serve state ref gateway.State, out ref Output, payload str = {
-  use std.gateway
   if payload.len < HEADER || payload.len > TRANSFER_SIZE || int (load u32 payload 8) != payload.len - HEADER then {
-    bad out (u32 gateway.MsgSource) (u32 payload.len) gateway.ErrorSize
+    bad out (u32 std.gateway.MsgSource) (u32 payload.len) std.gateway.ErrorSize
     return
   }
   let op = load u32 payload 0
-  if op == 0 || op > LAST_OP then {
-    done out (u32 gateway.MsgSource) INVALID
+  if op == 0 || op > LAST_OP || op == BUILD && load u32 payload 4 & LINK != 0 then {
+    done out (u32 std.gateway.MsgSource) INVALID
     return
   }
+  let result = call state out payload
+  done out (u32 std.gateway.MsgSource) result.status
+}
+
+-- A selected START owns the gateway turn through both operations. No
+-- COLLECT can reach init between publishing the pair and starting it.
+fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
+  if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 4 != LINK || load u32 payload 8 != 0 then return INVALID
+  for i in 0..32 { if q.hash[i] != 0 then return INVALID }
+  let r = call state out payload
+  if r.status != 0 then return if r.status < 0 then r.status else INIT_E_BUILD
+  if r.bytes != 40 then return INVALID
+  if let obj = state.service.answers.ready then {
+    let valid = load u32 obj.bytes 0 == u32 std.gateway.MsgSourceOut && load u32 obj.bytes 4 == 32
+    if valid then for i in 0..32 { q.hash[i] = obj.bytes[8 + i] }
+    state.service.answers.ready = Some obj
+    if valid then return 0
+  }
+  INVALID
+}
+
+fn call state ref gateway.State, out ref Output, payload str -> SourceReply = {
   if let tx = state.service.sourceTx then {
     let status = submit (ref state.service) true (clone tx) payload[0..HEADER] payload[HEADER..payload.len]
     state.service.sourceTx = Some tx
-    if status == CLOSED then {
-      closed (ref state.service) out
-      return
-    }
-    if status < 0 then {
-      done out (u32 gateway.MsgSource) status
-      return
-    }
+    if status == CLOSED then return closed (ref state.service)
+    if status < 0 then return SourceReply { status = status }
     if let rx = state.service.sourceRx then {
       let reader = clone rx
       state.service.sourceRx = Some rx
-      if replies state out reader op payload then return
+      if let r = replies state out reader (load u32 payload 0) payload then return r
     }
-    closed (ref state.service) out
-    return
+    return closed (ref state.service)
   }
-  done out (u32 gateway.MsgSource) INVALID
+  SourceReply { status = INVALID }
 }
 
-fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, op u32, payload str -> bool = {
+fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, op u32, payload str -> opt SourceReply = {
   var good = true
   loop {
-    var packet = if let msg = waitreply state out (clone rx) true then msg else return false
+    var packet = if let msg = waitreply state out (clone rx) true then msg else return None
     if packet.size == 4 then idle packet else {
       let r = try decode SourceReply packet.bytes[0..packet.size]
       if r.kind != PART && r.kind != DONE then panic "gateway: unexpected Source reply"
@@ -94,16 +110,15 @@ fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet,
       }
       if r.kind == DONE then {
         if out.homeGeneration == 0 && good && (r.status == 0 || r.status == 3) then wrote op payload
-        done out (u32 std.gateway.MsgSource) (if good then r.status else INVALID)
-        return true
+        return if good then Some r else Some SourceReply { status = INVALID }
       }
       var taken = arr HEADER byte
       store taken 0 TAKEN
       if let tx = state.service.sourceTx then {
         let ok = sendraw tx taken None
         state.service.sourceTx = Some tx
-        if !ok then return false
-      } else return false
+        if !ok then return None
+      } else return None
     }
   }
 }
