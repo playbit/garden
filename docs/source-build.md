@@ -274,9 +274,11 @@ supply the byte counts and return the destination for memcpy and memset.
 Bounds checks trap locally. The guest [linker script](../linux/compiler/guest.ld.S)
 places the descriptor immediately before the runtime address. Only the
 code is mapped. The runtime supplies its own entry, so section collection
-discards the ordinary cell startup. Extra app sections and writable
-storage fail the link. The worker still accepts only checked emitter
-output on its existing private port.
+discards the ordinary cell startup. Extra app sections, writable storage
+and implicit calls to memory primitives fail the link. For example, zeroing
+a local array in `memset` can otherwise make `memset` call itself. The
+worker still accepts only checked emitter output on its existing private
+port.
 
 For a selected app, init reads R through the frozen binary path and
 checks its ISA, export names and instruction addresses. Both sides derive

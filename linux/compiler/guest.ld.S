@@ -7,10 +7,12 @@ SECTIONS {
   .runtime SYS_RUNTIME_IPA : { KEEP(*(.garden.runtime)) }
 }
 #include "cell/cell.ld"
+ASSERT(!SIZEOF(.descriptor) || !SIZEOF(.text),
+  "runtime cannot call memory primitives or cell code")
 ASSERT(SIZEOF(.descriptor) ?
   (SIZEOF(.descriptor) == SYS_RUNTIME_HEADER &&
    SIZEOF(.runtime) <= SYS_PAGE_SIZE && SIZEOF(.runtime) > 0 &&
-   SIZEOF(.text) + SIZEOF(.rodata) + SIZEOF(.data) + SIZEOF(.bss) +
+   SIZEOF(.rodata) + SIZEOF(.data) + SIZEOF(.bss) +
    SIZEOF(.assets) + SIZEOF(.program) == 0) :
   (SIZEOF(.runtime) == 0 && _start == SYS_CELL_ENTRY_IPA),
   "expected a standalone one-page runtime or a cell entry")

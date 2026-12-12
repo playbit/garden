@@ -1949,12 +1949,17 @@ static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
         "#pragma clang section text=\".garden.runtime\"\n");
     ebuf_printf(
         &em->code,
-        "int _start(const void*, const void*, size_t) __attribute__((alias(\"memcmp\")));\n"
-        "int memcmp(const void* x, const void* y, size_t n) {\n"
+        /* Do not name the entries after the primitives. An implicit
+         * call (e.g. zeroing a local array) would recurse. Give those
+         * symbols a separate section: any live reference keeps it and
+         * fails the standalone link in guest.ld.S. */
+        "__asm__(\".pushsection .text\\n.globl memcmp, memcpy, memset\\n\"\n"
+        "        \"memcmp:\\nmemcpy:\\nmemset:\\nbrk #0\\n.popsection\");\n"
+        "int _start(const void* x, const void* y, size_t n) {\n"
         "    return (int)%s(g_slice_lend(x,n),g_slice_lend(y,n));\n}\n"
-        "void* memcpy(void* dst, const void* src, size_t n) {\n"
+        "void* rt_copy(void* dst, const void* src, size_t n) {\n"
         "    %s((g_view_byte){dst,n},g_slice_lend(src,n)); return dst;\n}\n"
-        "void* memset(void* dst, int value, size_t n) {\n"
+        "void* rt_set(void* dst, int value, size_t n) {\n"
         "    %s((g_view_byte){dst,n},(uint8_t)value); return dst;\n}\n",
         names[0],
         names[1],
@@ -1965,8 +1970,8 @@ static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
         "const struct __attribute__((packed)) { char tag[sizeof SYS_RUNTIME_TAG]; uint32_t isa; "
         "struct export e[3]; }\n"
         "    descriptor __attribute__((used,section(\".garden.descriptor\"))) = {\n"
-        "    SYS_RUNTIME_TAG, CELL_ISA, {{\"memcmp\",(uintptr_t)memcmp},\n"
-        "    {\"memcpy\",(uintptr_t)memcpy},{\"memset\",(uintptr_t)memset}}};\n");
+        "    SYS_RUNTIME_TAG, CELL_ISA, {{\"memcmp\",(uintptr_t)_start},\n"
+        "    {\"memcpy\",(uintptr_t)rt_copy},{\"memset\",(uintptr_t)rt_set}}};\n");
 }
 
 uint32_t emit(

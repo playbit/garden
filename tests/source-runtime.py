@@ -92,6 +92,14 @@ def exercise(profile):
         assert before["edit"] != after["edit"]
         for label in before.keys() - {"edit"}:
             assert before[label] == after[label]
+        # Zero-initializing an array emits a call back into memset.
+        garden("src", "put", "trial", "sys.runtime", stdin="""fn memset dst view byte, value byte = {
+  var pattern = arr 8 byte
+  for i in 0..8 { pattern[i] = value }
+  for i in 0..dst.len { dst[i] = pattern[i % 8] }
+}
+""")
+        assert "runtime cannot call" in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin="fn memcpy = { }\n")
         assert "signature" in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin=(
