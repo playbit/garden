@@ -13,7 +13,7 @@ type End = rec
 
 type Path = rec near End, far End
 
-fn connect input rchan sys.link.Message int, output wchan sys.link.Message int -> Path = {
+fn connect input rchan sys.link.Offer int, output wchan sys.link.Delivery int -> Path = {
   let a, ai = channel arr byte
   let ao, ar = channel arr byte
   let b, bi = channel arr byte
@@ -120,31 +120,34 @@ fn advance path ref Path = {
   }
 }
 
-fn ping tx wchan int, rx rchan int, done wchan bool = {
+fn pong input sys.link.Reader int, tx wchan int = ping_pong.pong (clone input.data) tx
+
+fn ping tx wchan int, rx sys.link.Reader int, done wchan bool = {
   for i in 0..1000 {
     try send tx i
-    assert try recv rx == i + 1
+    assert try recv rx.data == i + 1
   }
   drop tx
-  for _ in rx { panic "link: extra reply\n" }
+  for _ in rx.data { panic "link: extra reply\n" }
   try send done true
 }
 
 fn roundtrips seed int = {
+  use sys.link
   net = Network { seed = seed }
-  let sendq, input = channel (sys.link.Message int) 1
-  let output, inbox = channel (sys.link.Message int) 1
+  let sendq, input = channel (link.Offer int) 1
+  let output, inbox = channel (link.Delivery int) 1
   var path = connect input output
   let tx, work = channel int
-  let reply, rx = channel int
-  try send sendq sys.link.Message { value = 41, tx = Some reply, rx = Some work }
+  let grantmsg, rx = link.request 41 work
+  try send sendq grantmsg
   drop sendq
   for _ in 0..20 { advance path }
   var grant = try recv inbox
   assert grant.value == 41
-  let a = grant.rx
+  let a = link.reader grant
   let b = grant.tx
-  let _ = try spawn cell ping_pong.pong (try a) (try b)
+  let _ = try spawn cell pong a (try b)
   let finished, done = channel bool 1
   let p = spawn coro ping tx rx finished
   for _ in 0..50000 {
@@ -184,21 +187,21 @@ fn inject path ref Path, tx wchan int, value int = {
 fn replay seed int -> int = {
   use sys.link
   net = Network { seed = seed }
-  let sendq, input = channel (link.Message int) 2
-  let output, inbox = channel (link.Message int) 2
+  let sendq, input = channel (link.Offer int) 2
+  let output, inbox = channel (link.Delivery int) 2
   var path = connect input output
   let a, x = channel int 1
   let b, y = channel int 1
-  try send sendq link.Message { value = 10, rx = Some x }
-  try send sendq link.Message { value = 20, rx = Some y }
+  try send sendq link.Offer { value = 10, rx = Some x }
+  try send sendq link.Offer { value = 20, rx = Some y }
   for _ in 0..50 { advance path }
   var one = try recv inbox
   var two = try recv inbox
   assert one.value == 10 && two.value == 20 && net.taken[0] == 2
-  let left = one.rx
-  let right = two.rx
-  let l = spawn coro consume (try left) 100
-  let r = spawn coro consume (try right) 200
+  let first = link.reader one
+  let second = link.reader two
+  let l = spawn coro consume (clone first.data) 100
+  let r = spawn coro consume (clone second.data) 200
   net.replay = true
   let cutstart = net.now + 5 + seed % 21
   let resume = cutstart + 3 + seed % 5
@@ -225,9 +228,9 @@ fn flood tx wchan int, done wchan bool -> int = {
   64
 }
 
-fn drain rx rchan int, done wchan bool -> int = {
+fn drain rx sys.link.Reader int, done wchan bool -> int = {
   var n = 0
-  for v in rx {
+  for v in rx.data {
     assert v == n
     n = n + 1
   }
@@ -235,49 +238,57 @@ fn drain rx rchan int, done wchan bool -> int = {
   n
 }
 
+fn replies tx wchan int = {
+  let last = clone tx
+  try send tx 76
+  drop tx
+  try send last 77
+}
+
 -- Leave one receiver idle past multiple retries. The other direction
 -- still drains the last writer's reply and then closes.
 fn pause = {
+  use sys.link
   net = Network { seed = 53 }
-  let sendq, input = channel (sys.link.Message int) 1
-  let output, inbox = channel (sys.link.Message int) 1
+  let sendq, input = channel (link.Offer int) 1
+  let output, inbox = channel (link.Delivery int) 1
   var path = connect input output
   let data, work = channel int 16
-  let reply, back = channel int 1
-  try send sendq sys.link.Message { tx = Some reply, rx = Some work }
+  let grantmsg, back = link.request 41 work
+  try send sendq grantmsg
   for _ in 0..32 { advance path }
   var m = try recv inbox
   let offered = m.tx
   let tx = try offered
-  let last = clone tx
-  drop tx
   net.cutnear = true
   net.cutfar = true
   let finished, sent = channel bool 1
   let sender = spawn coro flood data finished
-  try send last 77
-  drop last
+  let pair = spawn coro replies tx
   for _ in 0..8 { advance path }
   assert !select {
     recv sent v => v
     default => false
   }
   assert !select {
-    recv back _ => true
+    recv back.data _ => true
     default => false
   }
   net.cutnear = false
   net.cutfar = false
   for _ in 0..40 { advance path }
-  assert try recv back == 77
-  for _ in back { panic "link: duplicate reply\n" }
+  assert try recv back.data == 76
+  for _ in 0..40 { advance path }
+  assert try recv back.data == 77
+  try await pair
+  for _ in back.data { panic "link: duplicate reply\n" }
   assert !select {
     recv sent v => v
     default => false
   }
   let finishedreading, read = channel bool 1
-  let held = m.rx
-  let reader = spawn coro drain (try held) finishedreading
+  let held = link.reader m
+  let reader = spawn coro drain held finishedreading
   for _ in 0..2000 {
     advance path
     if select {
@@ -291,51 +302,49 @@ fn pause = {
 }
 
 -- Exceed the number of slots, losing some Stop replies on the way.
--- A sender discovers the last reader's drop on its next delivery.
+-- Keep each sender idle until the drop has crossed the link.
 -- Refusal of the whole offer releases both in-transit ends.
 fn reuse = {
   use sys.link
   net = Network { seed = 31 }
-  let sendq, input = channel (link.Message int) 1
-  let output, inbox = channel (link.Message int) 1
+  let sendq, input = channel (link.Offer int) 1
+  let output, inbox = channel (link.Delivery int) 1
   var path = connect input output
   for i in 0..12 {
     let tx, rx = channel int 1
-    try send sendq link.Message { value = i, rx = Some rx }
+    try send sendq link.Offer { value = i, rx = Some rx }
     for _ in 0..30 { advance path }
     let m = try recv inbox
     assert m.value == i
     drop m
-    try send tx 1
     for _ in 0..30 { advance path }
     assert !send tx 2
   }
   drop inbox
   let writer, work = channel int 1
-  let reply, reader = channel int
-  try send sendq link.Message { rx = Some work, tx = Some reply }
+  let grantmsg, reader = link.request 41 work
+  try send sendq grantmsg
   for _ in 0..30 { advance path }
-  assert !send sendq link.Message { value = 1 }
+  assert !send sendq link.Offer { value = 1 }
   assert !send writer 1
-  if let _ = recv reader then panic "link: refused offer answered\n"
+  if let _ = recv reader.data then panic "link: refused offer answered\n"
   print "link: last reader close, slot reuse and refused offer\n"
 }
 
 fn cut near bool, far bool = {
   use sys.link
   net = Network { seed = 71 }
-  let sendq, input = channel (link.Message int) 1
-  let output, inbox = channel (link.Message int) 1
+  let sendq, input = channel (link.Offer int) 1
+  let output, inbox = channel (link.Delivery int) 1
   var path = connect input output
   let data, work = channel int 1
-  let reply, back = channel int 1
-  try send sendq link.Message { tx = Some reply, rx = Some work }
+  let grantmsg, back = link.request 41 work
+  try send sendq grantmsg
   for _ in 0..40 { advance path }
   var m = try recv inbox
   let a = m.tx
-  let b = m.rx
+  let rx = link.reader m
   let tx = try a
-  let rx = try b
   net.cutnear = near
   net.cutfar = far
   for _ in 0..3 * TERM { advance path }
@@ -347,10 +356,10 @@ fn cut near bool, far bool = {
   assert !send path.near.input (copy "")
   assert !send path.far.input (copy "")
   assert !send data 1 && !send tx 2
-  if let _ = recv back then panic "link: near reader open\n"
-  if let _ = recv rx then panic "link: far reader open\n"
+  if let _ = recv back.data then panic "link: near reader open\n"
+  if let _ = recv rx.data then panic "link: far reader open\n"
   if let _ = recv inbox then panic "link: control open\n"
-  assert !send sendq link.Message { value = 1 }
+  assert !send sendq link.Offer { value = 1 }
 }
 
 fn main = {

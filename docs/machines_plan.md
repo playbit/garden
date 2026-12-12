@@ -210,11 +210,12 @@ building and `tests/hello` running.
    which cannot cross (2.3).
 
    The first Channel carries a fixed, handle-free value and optionally
-   one sending and one receiving end for values of that type. Move the
-   last local reader when passing a receiving end. The link has eight
-   slots for these directions and one unacknowledged frame per direction.
-   A last writer's close follows its data. The link learns of the last
-   reader's drop on its next delivery, as any local sender does. The test
+   one sending and one receiving end for values of that type. Export each
+   direction once. Move the last local reader and clone a shared writer
+   at the destination. The link has eight slots for these directions and
+   one unacknowledged frame per direction. A last writer's close follows
+   its data. A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
+   tells the link when the last reader goes, even while idle. The test
    uses a term of 24 ticks and a margin of four. Production times and how
    to handle sleep remain open.
 3. **A link through the AP.** Two instances of one account relay a

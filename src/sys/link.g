@@ -1,11 +1,43 @@
 -- Two instances of run, one at each end of a fresh byte path. The
 -- spawner gives near a reader and far a writer for the first Channel.
 -- Each message can bring another Channel in either direction. T is a
--- fixed, handle-free value of at most 3960 bytes (4000 less the 40-byte
--- Frame header). The receiving end must move with its last local holder.
-type Message T = rec value T, tx opt wchan T, rx opt rchan T
+-- fixed, handle-free value of at most 3952 bytes (4000 less the three
+-- optional handles in the offer). Export each direction once. Move the
+-- last local reader and clone a shared writer only at its destination.
+--
+-- A local writer hears of a closed reader only when it sends. Pair each
+-- sink with the opposite direction of a second Channel so dropping an
+-- idle reader also wakes the link. Keep a Reader whole for its lifetime.
+type Reader T = rec data rchan T, held wchan bool
 
-type Port T = rec input opt rchan Message T, output opt wchan Message T
+type Writer T = rec data wchan T, gone rchan bool
+
+type Offer T = rec
+  value T,
+  tx opt wchan T,
+  gone opt rchan bool,
+  rx opt rchan T
+
+type Delivery T = rec
+  value T,
+  tx opt wchan T,
+  rx opt rchan T,
+  held opt wchan bool
+
+-- Mint one fresh reply writer per offer. Only its proxy is cloned.
+fn request value T, input rchan T -> Offer T, Reader T = {
+  let tx, rx = channel T 1
+  let held, gone = channel bool
+  Offer { value, Some tx, Some gone, Some input }, Reader { rx, held }
+}
+
+fn reader m ref Delivery T -> Reader T = {
+  let rx = m.rx
+  let held = m.held
+  Reader { try rx, try held }
+}
+
+type Port T = rec input opt rchan Offer T, output opt wchan Delivery T
 type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6
 
 type Frame = rec
@@ -33,16 +65,17 @@ type Lane = rec
 
 type State T = rec
   lanes arr SLOTS Lane,
-  input opt rchan Message T,
-  output opt wchan Message T,
-  opening opt task opt Message T,
-  offeredtx opt wchan T,
+  input opt rchan Offer T,
+  output opt wchan Delivery T,
+  opening opt task opt Offer T,
+  offeredtx opt Writer T,
   offeredrx opt rchan T,
   needed int,
   sources arr SLOTS opt rchan T,
   sinks arr SLOTS opt wchan T,
   reads arr SLOTS opt task opt T,
   writes arr SLOTS opt task bool,
+  watches arr SLOTS opt task opt bool,
   done wchan int,
   out wchan arr byte,
   opened int,
@@ -87,6 +120,9 @@ fn pull s ref State T, i int = {
 
 fn retire s ref State T, i int = {
   s.lanes[i].live = false
+  s.reads[i] = None
+  s.writes[i] = None
+  s.watches[i] = None
   if i == 0 then {
     s.input = None
     s.output = None
@@ -98,7 +134,7 @@ fn retire s ref State T, i int = {
   }
 }
 
-fn attach s ref State T, id int, source opt rchan T, sink opt wchan T = {
+fn attach s ref State T, id int, source opt rchan T, sink opt Writer T = {
   var i = 1
   while i < SLOTS && s.lanes[i].live { i = i + 1 }
   assert i < SLOTS
@@ -107,7 +143,10 @@ fn attach s ref State T, id int, source opt rchan T, sink opt wchan T = {
     s.sources[i] = Some rx
     s.lanes[i].reader = true
     pull s i
-  } else s.sinks[i] = sink
+  } else if let w = sink then {
+    s.sinks[i] = Some (clone w.data)
+    s.watches[i] = Some (spawn coro takeone (-id) (clone w.gone) (clone s.done))
+  }
 }
 
 -- Keep attachments in transit until the offer is accepted. A refused
@@ -120,13 +159,15 @@ fn activate s ref State T, seq int = {
   if let rx = s.offeredrx then attach s (if s.near then base + 1 else base) (Some rx) None
 }
 
-fn offer s ref State T, seq int, m Message T -> Frame = {
+fn offer s ref State T, seq int, m Offer T -> Frame = {
   var msg = m
   var ends = u32 0
   if let tx = msg.tx then {
-    ends = ends + 1
-    s.offeredtx = Some tx
-    s.needed = s.needed + 1
+    if let gone = msg.gone then {
+      ends = ends + 1
+      s.offeredtx = Some Writer { tx, gone }
+      s.needed = s.needed + 1
+    } else return Frame { kind = Finish, seq = seq }
   }
   if let rx = msg.rx then {
     ends = ends + 2
@@ -149,7 +190,7 @@ fn outgoing s ref State T, i int -> Frame = {
 
 fn deliver s ref State T, i int, f Frame, v T = {
   if i == 0 then {
-    var m = Message { value = v }
+    var m = Delivery { value = v }
     if f.ends % 2 == 1 then {
       let tx, rx = channel T
       m.tx = Some tx
@@ -157,8 +198,10 @@ fn deliver s ref State T, i int, f Frame, v T = {
     }
     if f.ends >= 2 then {
       let tx, rx = channel T
+      let held, gone = channel bool
       m.rx = Some rx
-      s.offeredtx = Some tx
+      m.held = Some held
+      s.offeredtx = Some Writer { tx, gone }
     }
     if let tx = s.output then {
       s.writes[i] = Some (spawn coro putone 0 (clone tx) m (clone s.done))
@@ -179,25 +222,43 @@ fn findlane s ref State T, id int -> int = {
   -1
 }
 
-fn completed s ref State T, id int = {
+fn retain s ref State T, i int, f Frame = {
+  let bytes = encode f
+  for b in bytes { push s.lanes[i].pending b }
+  s.lanes[i].next = s.now
+}
+
+-- A negative id reports the last reader's drop. Stop travels reliably
+-- like Finish, but in the reverse direction. Cancellation can leave a
+-- completion for an already retired id. Wire ids are never recycled.
+fn completed s ref State T, event int = {
+  let id = if event < 0 then -event else event
   let i = findlane s id
-  assert i >= 0
+  if i < 0 || s.lanes[i].pending.len != 0 then return
   if s.lanes[i].reader then {
     let f = outgoing s i
-    if f.body.len > 3960 then panic "link: value exceeds frame capacity\n"
-    let bytes = encode f
-    for b in bytes { push s.lanes[i].pending b }
-    s.lanes[i].next = s.now
-  } else if let t = s.writes[i] then {
-    if try await t then {
-      if i == 0 then activate s s.lanes[i].seq
-      reply s Taken id s.lanes[i].seq
-      s.lanes[i].seq = s.lanes[i].seq + 1
-    } else {
-      reply s Stop id s.lanes[i].seq
-      retire s i
+    retain s i f
+    return
+  }
+  if event >= 0 then {
+    if let t = s.writes[i] then {
+      if try await t then {
+        if i == 0 then activate s s.lanes[i].seq
+        reply s Taken id s.lanes[i].seq
+        s.lanes[i].seq = s.lanes[i].seq + 1
+        return
+      }
     }
   }
+  if i == 0 then {
+    reply s Stop id s.lanes[i].seq
+    retire s i
+    return
+  }
+  s.watches[i] = None
+  s.writes[i] = None
+  s.sinks[i] = None
+  retain s i { kind = Stop, id = id, seq = s.lanes[i].seq }
 }
 
 -- The ask number is the far clock at send. Only the far side uses it
@@ -220,19 +281,21 @@ fn receive s ref State T, f Frame = {
   }
   let i = findlane s f.id
   if i < 0 then {
-    if f.id / 2 <= s.opened && (f.kind == Data || f.kind == Finish) then reply s Stop f.id f.seq
+    if f.id / 2 > s.opened then return
+    if f.kind == Stop || f.kind == Finish then reply s Taken f.id f.seq
+    if f.kind == Data then reply s Stop f.id f.seq
     return
   }
   let seq = s.lanes[i].seq
-  if s.lanes[i].reader then {
-    if f.seq != seq || s.lanes[i].pending.len == 0 then return
-    if f.kind == Stop then {
-      retire s i
-      return
-    }
-    if f.kind != Taken then return
+  if s.lanes[i].reader && f.kind == Stop then {
+    reply s Taken f.id f.seq
+    retire s i
+    return
+  }
+  if s.lanes[i].pending.len != 0 then {
+    if f.kind != Taken || f.seq != seq then return
     let sent = try decode Frame s.lanes[i].pending
-    if sent.kind == Finish then {
+    if sent.kind != Data then {
       retire s i
       return
     }
@@ -242,6 +305,7 @@ fn receive s ref State T, f Frame = {
     pull s i
     return
   }
+  if s.lanes[i].reader then return
   if f.kind != Data && f.kind != Finish then return
   if f.seq < seq then {
     reply s Taken f.id f.seq
@@ -296,7 +360,7 @@ fn run port Port T, incoming rchan arr byte, out wchan arr byte, term int, margi
         recv events v => v
         default => -1
       }
-      if id < 0 then break
+      if id == -1 then break
       completed s id
     }
     for i in 0..SLOTS {

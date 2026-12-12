@@ -278,6 +278,17 @@ or gets its acknowledgement again. A last writer's drop travels as the
 next numbered frame. A failed local delivery returns Stop and releases
 the opposite reader. A refused first message releases its attached ends.
 
+Export each direction once. Two separate offers of clones of the same
+writer would get different ids and could reorder sends to one queue.
+`sys.link.request` creates a fresh reply writer for the offer. Clone
+the writer after delivery so all the clones use the same queue.
+
+A local send discovers a last reader's drop only when it tries to send.
+To release an idle direction, `sys.link.Reader` holds the sending end of
+a second, local Channel. Keep the reader whole while using its data end.
+The last holder's drop wakes the link, which retries Stop until the other
+link acknowledges it and drops its reader.
+
 The [test path](../src/tests/link.g) advances the two clocks even when
 it cuts the traffic between them. The far link dates a renewal from
 the tick it sent the answered ask. The near link waits a term plus a
