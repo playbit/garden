@@ -178,8 +178,8 @@ The host links just that caller and writes the pair in a fresh build
 directory. The installed SDK, guest compiler, boot and program catalog
 keep their original runtime. A fork inherits the selected runtime.
 A missing or malformed dependency fails before init stops a live label.
-Keep the pair for future starts. Collection does not follow the runtime
-dependency yet. Use `garden pin seven "$(hash_file "$b/runtime.bin")"`
+Collection keeps the runtime during a live start and desktop recovery.
+To keep it after the last caller exits, use `garden pin seven "$(hash_file "$b/runtime.bin")"`
 before collecting, or push the artifact again. To run the complete test
 in a disposable instance, use `python3 tests/runtime-replace.py` after
 `gmake`.
