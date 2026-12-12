@@ -2110,9 +2110,21 @@ Root 1, a plain map:
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
-| `q` and a 32-byte program root | on-demand run pin, version byte 1 |
+| `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects and 4 MiB |
+| `r` and a 32-byte program root | on-demand run pin over either limit, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
-| `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
+| `f` | the single pending inventory, version 1 or 2 below |
+
+Pending inventory version 1 is the original value of 1–1,024 consecutive
+32-byte hashes, requested root first. Keep writing it through 1,024 objects.
+Version 2 has 1,025–16,384 such hashes, root first and the rest sorted
+bytewise, followed by one version byte `02`. Both use the same key and
+store format 7. Read version 1 in its stored order, including unsorted
+inventories. Collection marks all its hashes. A retry writes a new
+inventory before WANT, so END always compares this attempt's two sorted
+tails. Older readers can still identify, drop or replace the pending root.
+Their collector refuses a version 2 value or a pin beyond their walk
+limits before sweeping.
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
@@ -2120,10 +2132,16 @@ A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
 program check permits the pin transaction to clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
-format. Older systems ignore `q` and `E` and can collect objects retained
-only by a newer system’s on-demand run. On reopening, Source removes run-only
-pins whose closure was collected or whose slot an older system filled with
-an installed or published pin. Run can fetch those revisions again. An on-demand pin requires verified v2 descriptors and complete v1 blobs. An installed pin also requires every v2 chunk. At most 16 distinct roots are pinned. Removing
+format. Source reads both run pin versions. Systems that restore `q`
+at startup cannot walk larger closures, so the separate `r` key keeps
+those runs out of their startup scan. Earlier systems ignore both run
+pin versions and `E`. Such systems can collect objects retained only by an
+unknown run pin. On reopening, Source removes run-only pins whose
+closure was collected or whose slot an older system filled. Installed
+and published pins have priority, then version 1 runs, then version 2.
+Run can fetch those revisions again. An on-demand pin requires verified v2
+descriptors and complete v1 blobs. An installed pin also requires every
+v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory. Collection walks
 all pins, protects every hash of the pending inventory, and deletes other
 cached objects in one local transaction. Its temporary `M` + hash marks

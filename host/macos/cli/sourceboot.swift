@@ -61,6 +61,8 @@ func fetchSource(_ c: Connection, _ hash: String, peer: String?, onDemand: Bool 
         guard status == 0 else {
             throw Failure("source fetch failed (\(status)): " + String(decoding: diagnostic, as: UTF8.self))
         }
+        // Status succeeds even when the transfer it describes has failed.
+        if kind == SOURCE_STATUS { output.append(diagnostic) }
         return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

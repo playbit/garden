@@ -596,6 +596,17 @@ building and starting both programs. It also checks the old authored commit,
 the recipient's existing main, and collection after pin removal. The
 printed store paths can be inspected after both VMs halt.
 
+For the [desktop closure measurement](measurements/desktop-source-sharing.md),
+build the [offline origin](#installed-ranges-with-an-offline-origin) above,
+then run `python3 tools/sharing/test-desktop.py`. The origin also holds the
+catalog blobs and acknowledges publication of their verified descriptors.
+The test interrupts Gallery, reboots both peers, finishes the transfer,
+then fetches Home, Gallery and a supervisor referencing nine programs.
+With the ordinary filesystem, no origin and no peer, it installs and builds
+all three by hash and checks collection after each drop. The supervisor
+exercises source capacity only. The [G4 test](#boot-a-shared-g-system)
+exercises the boot slots.
+
 For an existing program, use different instance names and start both Gardens
 with the following roles. Run the link in another terminal.
 

@@ -365,6 +365,7 @@ def exercise(tmp, package):
             assert time.monotonic() < until, failed
             time.sleep(.05)
         assert re.match(r"failed [1-9]\d* objects [1-9]\d* bytes", failed), failed
+        assert "all 16 source pin slots are in use" in failed, failed
         previous = garden(b, "roots")
         assert "could not retain" in garden(b, "stage", remote, ok=False)
         assert garden(b, "roots") == previous
@@ -373,7 +374,7 @@ def exercise(tmp, package):
         garden(b, "stage", remote)
         assert f"trial: root {remote}, attempts 0" in garden(b, "roots")
         installed = garden(b, "src", "status", remote)
-        assert installed == failed.replace("failed", "installed", 1), installed
+        assert installed == failed.splitlines(keepends=True)[0].replace("failed", "installed", 1), installed
         assert garden(b, "src", "status", remote) == installed
         assert garden(b, "src", "log", "main") == authored
         print("Recovered on the same instance:", installed.strip(), flush=True)
@@ -388,5 +389,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, help="also test a new profile of this packaged Garden.app")
     package = parser.parse_args().package
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory() as directory:
         exercise(Path(directory), package.resolve() if package else None)
