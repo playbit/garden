@@ -644,9 +644,13 @@ static void check_grants(struct cell* c) {
         return;
     }
     CHECK(c->vm_made && c->incarnation == m.incarnation[c->index]);
-    CHECK(c->ram_start && c->ram_start <= c->ram_next && c->ram_next <= SYS_RAM_BLOCKS_MAX);
-    CHECK(c->ram_blocks == c->ram_next - SYS_RAM_START_LEAST);
-    uint64_t ram = (uint64_t)c->ram_next * SYS_BLOCK_SIZE;
+    uint64_t blocks = (uint64_t)c->ram_blocks + SYS_RAM_START_LEAST;
+    CHECK(
+        c->ram_start >= SYS_RAM_START_LEAST && c->ram_start <= blocks
+        && blocks <= SYS_RAM_BLOCKS_MAX);
+    /* The next unit skips the boot block, which is never part of the grant. */
+    CHECK(c->ram_next == blocks + (blocks == SYS_RAM_BLOCKS_MAX));
+    uint64_t ram = blocks * SYS_BLOCK_SIZE;
     uint64_t start = (uint64_t)c->ram_start * SYS_BLOCK_SIZE;
     uint64_t bytes = 0, stack = 0;
     uint32_t windows = 0;
@@ -2207,11 +2211,8 @@ static uint32_t made(int64_t object) {
 }
 
 /* A cell of the fixture's binary in slot i, as a boot makes one. */
-static struct cell* boot_cell(uint32_t i) {
+static struct cell* boot_cell_blocks(uint32_t i, uint32_t blocks, uint32_t limit) {
     struct cell* c = sv_cell(i);
-    uint32_t     flags = 0;
-    uint32_t     blocks = cell_binary_blocks(m.binary, m.binary_size, &flags);
-    CHECK(blocks == SYS_RAM_START_LEAST && flags == 0);
     CHECK(slot_thread(c) == 0);
     CHECK(
         cell_prepare(
@@ -2224,8 +2225,15 @@ static struct cell* boot_cell(uint32_t i) {
             "model",
             "by the model")
         == 0);
-    share_limit_set(&c->share, SHARE_BLOCKS); /* what a boot gives (sv/main.c, boot_share) */
+    share_limit_set(&c->share, limit); /* what a boot gives (sv/main.c, boot_share) */
     return c;
+}
+
+static struct cell* boot_cell(uint32_t i) {
+    uint32_t flags = 0;
+    uint32_t blocks = cell_binary_blocks(m.binary, m.binary_size, &flags);
+    CHECK(blocks == SYS_RAM_START_LEAST && flags == 0);
+    return boot_cell_blocks(i, blocks, SHARE_BLOCKS);
 }
 
 /* Cells 0 and 1, as a boot makes them, with the root capabilities: a
@@ -4558,7 +4566,8 @@ static void grant_trace(void) {
     e = mail_event(a, a->cq_head - 1);
     CHECK(e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)h);
     CHECK(map_memory(0, (uint64_t)h, rw) > reader);
-    cell_wake(boot_cell(1));
+    /* Reuse the slot with a start right up to the boot block. */
+    cell_wake(boot_cell_blocks(1, SYS_RAM_BLOCKS_MAX, SYS_RAM_BLOCKS_MAX + 1));
     CHECK(b->incarnation != incarnation && !b->memory_maps);
     audit();
 
