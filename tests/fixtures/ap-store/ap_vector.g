@@ -46,6 +46,7 @@ fn main = {
   ap.proofframe signature frame
   assert frame.len == 69 && frame[3] == 65 && frame[4] == ap.PROOF && frame[5] == 0 && frame[68] == 63
   large root sender dest
+  abandoned root sender dest
   interruptedwrites root sender dest
   interruptedlogin ()
   negotiation ()
@@ -118,23 +119,19 @@ fn fragments = {
   assert send tx (copy small[0..3])
   let next = ap.incoming source true
   assert next.len == 1 && next[0] == 5
-  let sender, queue = channel arr byte
-  let check = spawn coro emitted queue
+  -- Both fragments and their length prefixes need just over 4 KiB.
+  let sender, queue = channel arr byte 5
   var peer = ap.Source { out = sender, inbox = other }
   var data = arr 4096 byte
   for i in 0..4096 { data[i] = byte (i % 251) }
   assert ap.notify peer 3 data
-  assert try await check
-}
 
-fn emitted queue rchan arr byte -> bool = {
   let prefix = try recv queue
   let suffix = try recv queue
   assert prefix.len == 4000 && prefix[0] == 16 && prefix[1] == 1 && prefix[2] == 3
   assert suffix.len == 100 && suffix[0] == 255
   for i in 0..3997 { assert prefix[3 + i] == byte (i % 251) }
   for i in 0..99 { assert suffix[1 + i] == byte ((3997 + i) % 251) }
-  true
 }
 
 -- The final acknowledgement can be lost both after confirm and after sign-out.
@@ -354,6 +351,51 @@ fn interruptedlogin = {
   var session = ap.Session { }
   assert ap.signedin r s session == ap.Unreachable
   assert ap.equal session.account (arr 16 byte) && ap.equal session.id (arr 16 byte) && ap.equal session.token (arr 32 byte) && session.display.len == 0
+}
+
+-- A peer can reject an oversized OFFER and stay joined without sending WANT.
+fn abandoned root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
+  use sys.ap std.quic
+  let tx, _ = channel arr byte 4
+  let replies, rx = channel arr byte 4
+  for _ in 0..4 { assert send replies (encode quic.Header { op = quic.Write }) }
+  var stream = quic.Stream { tx, rx }
+  var state = std.ap.Session { id = sender, room = std.ap.topic root, root = root }
+  var t = ap.Transfer { mode = ap.PUBLISH, peer = dest, root = root }
+  t.request[0] = 1
+  var pending = ap.PendingRecord { }
+  var offer = arr 55 byte
+  offer[0] = ap.RECORD
+  offer[1] = 2
+  offer[2] = ap.OFFER
+  offer[3] = 1
+  offer[11] = 2
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby == 0
+  offer[15] = 1
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby > monotime ()
+
+  let out, inbox = channel arr byte 2
+  let _, local = channel arr byte 1
+  var source = ap.Source { out = out, inbox = local }
+  var get = arr 42 byte
+  get[0] = 2
+  get[1] = ap.GET
+  get[2] = 2
+  for i in 0..32 { get[i + 10] = root[i] }
+  var event = std.ap.Delivery { sender = dest, direct = true, data = copy get[0..42] }
+  event.sender[0] = 17
+  assert ap.delivered t state stream ap.epoch source event
+  assert std.ap.equal t.peer dest && t.request[0] == 1
+  t.wantby = 1
+  assert ap.delivered t state stream ap.epoch source event
+  assert std.ap.equal t.peer event.sender && t.request[0] == 2 && t.wantby == 0
+  let msg = try recv inbox
+  assert msg[4] == ap.GET && msg[5] == 2
+  offer[3] = 2
+  assert ap.outbound t state stream ap.epoch offer pending && t.wantby != 0
+  get[1] = ap.WANT
+  event.data = copy get[0..11]
+  assert ap.delivered t state stream ap.epoch source event && t.wantby == 0
 }
 
 -- Retire the account while a provider processes the last ciphertext chunk.
