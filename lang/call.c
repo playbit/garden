@@ -301,12 +301,15 @@ static uint32_t check_block_arg(
     uint32_t result = type_results(ck, ck->types[fn].b);
     uint32_t t;
     if (result == TY_UNIT) {
-        t = check_stmts(ck, block, 0, X_STMT);
+        t = check_stmts(ck, block, 0, X_STMT, NULL);
     } else {
-        t = check_stmts(ck, block, ck->types[result].has_var ? 0 : result, 0);
+        struct place pl = { 0 };
+        t = check_stmts(ck, block, ck->types[result].has_var ? 0 : result, 0, &pl);
         ck->conflict = 0;
         if (!type_unify(ck, fr->result, t, bindings, 0)) {
             type_error(ck, type_subst(ck, fr->result, bindings), t);
+        } else if (ck->types[result].has_var) {
+            view_lent(ck, type_subst(ck, fr->result, bindings), t, &pl);
         }
     }
     ck->frame_count--;

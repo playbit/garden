@@ -460,7 +460,8 @@ struct place {
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
-uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
+uint32_t check_stmts(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* result);
 uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b);
 uint32_t read_type(struct checker* ck, uint32_t t);
 void     type_error(struct checker* ck, uint32_t expected, uint32_t got);

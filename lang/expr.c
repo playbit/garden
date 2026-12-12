@@ -551,7 +551,8 @@ static uint32_t check_index(
 
 /* The statements of a block, in a scope of their own; the last one is the
  * block's value and gets what the block's context expects. */
-uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+uint32_t check_stmts(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* result) {
     const struct node* b = at(ck, n);
     uint32_t           mark = ck->scope_len;
     uint32_t           t = TY_UNIT;
@@ -562,7 +563,7 @@ uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t
             ck->stmt = i;
         }
         if (at(ck, s)->next == 0) {
-            t = check_expr(ck, s, expected, flags & (X_STMT | X_READ), NULL);
+            t = check_expr(ck, s, expected, flags & (X_STMT | X_READ), result);
         } else {
             check_expr(ck, s, 0, X_STMT, NULL);
         }
@@ -580,7 +581,7 @@ static uint32_t check_block(struct checker* ck, uint32_t n, uint32_t expected, u
             "a block with parameters is a function value, which is only an argument");
         return TY_ERR;
     }
-    return check_stmts(ck, n, expected, flags);
+    return check_stmts(ck, n, expected, flags, NULL);
 }
 
 /* Whether n is a chain of fields that ends at a name, n.f or n.f.g. */
@@ -1284,7 +1285,8 @@ static uint32_t check_return(struct checker* ck, uint32_t n) {
         }
         return TY_NEVER;
     }
-    uint32_t v = check_expr(ck, e->a, ck->types[result].has_var ? 0 : result, 0, NULL);
+    struct place pl;
+    uint32_t     v = check_expr(ck, e->a, ck->types[result].has_var ? 0 : result, 0, &pl);
     if (result == TY_UNIT) {
         if (v != TY_UNIT && v != TY_NEVER) {
             type_error(ck, TY_UNIT, v);
@@ -1299,6 +1301,8 @@ static uint32_t check_return(struct checker* ck, uint32_t n) {
             : !type_fits(ck, v, result, 0))
     {
         type_error(ck, result, v);
+    } else if (fr->bindings && ck->types[result].has_var) {
+        view_lent(ck, type_subst(ck, fr->result, fr->bindings), v, &pl);
     }
     ck->var_def = saved_var_def;
     return TY_NEVER;
