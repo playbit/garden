@@ -7,7 +7,7 @@ trap 'rm -rf "$d"' EXIT
 cc=${LLVM:-/opt/homebrew/opt/llvm}/bin/clang
 "$cc" --target=aarch64-linux-gnu -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin \
   -fno-stack-protector -fno-pic -ffunction-sections -fdata-sections -O2 -Wall -Wextra -Werror -I. -static -fuse-ld=lld \
-  -Wl,--gc-sections -o "$d/init" sv/start.S sv/mem.c sv/print.c \
+  -Wl,--gc-sections -o "$d/init" sv/start.S sv/mem.c sv/print.c sv/stdout.c \
   sv/room.c sv/task_mem.c tools/child-pages.c
 cat > "$d/list" <<LIST
 dir /proc 0755 0 0

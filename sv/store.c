@@ -1044,7 +1044,7 @@ static void tx_say(uint64_t generation) {
         }
     }
     line_str(&l, "\n");
-    if (write_all(SV_STDERR, l.buf, l.n) < 0) {
+    if (write_record(SV_STDERR, l.buf, l.n) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
 }

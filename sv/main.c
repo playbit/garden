@@ -54,7 +54,6 @@ struct cell*    sv_display_holder;
 struct cell*    sv_input_holder;
 struct cell*    sv_init_cell; /* first=<cell> or a root's; NULL for the bare form */
 static bool     build_granted;
-static bool     boot_report;
 static uint32_t init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int      is_init;                    /* PID 1 of the Garden image */
 uint64_t        sv_start_ns;
@@ -64,7 +63,7 @@ _Noreturn void sv_exit(int64_t code) {
         (void)store_flush();        /* no cell is told: the run is over */
     }
     if (linux_getpid() == 1) { /* The DHCP task can report its own failure. */
-        if (boot_report) {
+        if (sv_boot_report) {
             /* Power-off can discard outstanding virtio output. The CLI acks
              * after reading the last record. Bound shutdown if it has gone. */
             print_str(SV_STDERR, "sv: end of boot report\n");
@@ -3026,7 +3025,7 @@ static void init_start(uint64_t argc, const char** envp) {
             sv_die("bootreport=1 requires a system boot");
         if (!boot_again())
             port_boot_report();
-        boot_report = true;
+        sv_boot_report = true;
     }
     mount_proc();
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));

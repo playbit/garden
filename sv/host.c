@@ -6,6 +6,18 @@
 #include "sv/print.h"
 #include "sv/sv.h"
 
+/* A slot's chunk is published before its thread starts and outlives it.
+ * Diagnostics can also come from boot or from a flush outside sv_lock. */
+struct print_line* sv_print_line(void) {
+    static struct print_line main_line, flush_line;
+    uint64_t                 t = sv_thread();
+    if (t == 0)
+        return &main_line;
+    if (t == SV_THREAD_FLUSH)
+        return &flush_line;
+    return &sv_slot_at(t - 1)->diagnostic;
+}
+
 int64_t host_reserve(uint64_t size) {
     return linux_mmap(
         size,
@@ -81,8 +93,8 @@ int64_t host_random(void* buf, uint64_t n) {
 }
 
 /* A slot's thread (docs/m3.md 1, 2): the lock is held except around
- * vm_run, which a step gives it up for (sv/cell.c, cell_run), and the
- * sleep here. The thread sleeps until c's wake counter moves from what it
+ * vm_run, a bounded cell-output drain (sv/cell.c), and the sleep here.
+ * The thread sleeps until c's wake counter moves from what it
  * is now, read in the hold of the lock the step ran in, so that a wake
  * between the read and the sleep is not lost (docs/m3.md 2), and no later
  * than the deadline of the WAIT its cell is parked at, read in that hold

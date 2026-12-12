@@ -670,14 +670,20 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length. result = bytes       */
-                            /* written to sv's stdout, or a negative error. A     */
-                            /* line goes out whole, at its newline.               */
-#define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */
-                            /* record and terminates the cell. Does not return.   */
+/* Each slot's WRITE scratch space is duplicated in its cell and on its
+ * service thread's 64 KiB stack during a drain. One page accommodates the
+ * runtime's page-sized chunks and leaves room on that stack for the caller. */
+#define SYS_WRITE_MAX SYS_PAGE_SIZE
+
+#define SYS_OP_NOP   0 /* no args. result 0. The round-trip benchmark. */
+#define SYS_OP_WRITE 1 /* a = IPA of bytes, b = length up to SYS_WRITE_MAX. */
+                       /* Result = bytes written to sv's stdout, or a negative */
+                       /* error. A line goes out whole, at its newline. */
+#define SYS_OP_EXIT  2 /* a = exit code. Does not return. */
+#define SYS_OP_CLOCK 3 /* no args. result = host CLOCK_MONOTONIC in ns. */
+#define SYS_OP_PANIC 4 /* a = IPA of a struct sys_fault. sv prints the */
+                       /* record and terminates the cell. Does not return. */
+
 #define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE, at     */
                             /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
                             /* handle with READ, WRITE, DUPLICATE and        */
@@ -2009,6 +2015,9 @@ struct sys_inspect_cell { /* 256 bytes */
     /* SYS_INSPECT_LOG: e = cell index, f = exact nonzero incarnation. A snapshot
      * begins with the header followed by the most recent chunks, oldest first.
      * Result = bytes or SYS_E_FULL when the entire snapshot does not fit. */
+    #define SYS_LOG_TEXT_MAX                                                \
+        256 /* One console line chunk, retained verbatim for the inspector. \
+             */
     #define SYS_LOG_CHUNKS 32
     #define SYS_LOG_LIVE   256 /* exit codes are 0..255 or SYS_EXIT_* */
 struct sys_log_header {
@@ -2018,7 +2027,7 @@ struct sys_log_header {
 struct sys_log_chunk {
     uint64_t time_ns; /* wall clock when flushed */
     uint32_t size;
-    uint8_t  text[256];
+    uint8_t  text[SYS_LOG_TEXT_MAX];
     uint32_t diagnostic; /* 1 for a complete supervisor message, 0 for stdout */
 };
 _Static_assert(

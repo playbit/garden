@@ -1450,9 +1450,7 @@ static void print_id(const uint64_t id[2]) {
         s[2 * i] = digits[b[i] >> 4];
         s[2 * i + 1] = digits[b[i] & 0xf];
     }
-    if (write_all(SV_STDERR, s, sizeof s) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
-    }
+    print_bytes(SV_STDERR, s, sizeof s);
 }
 
 /* ---- The ops ---------------------------------------------------------- */
