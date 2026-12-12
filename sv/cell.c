@@ -1042,6 +1042,15 @@ static int64_t op_mem_copy(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+/* Memory and Display windows, including a Memory grant restored after
+ * a refused move. Linux UAPI asm-generic/mman-common.h: PROT_READ=1,
+ * PROT_WRITE=2. All three paths already hold a readable capability. */
+static int64_t window_grant(
+    const struct cell* c, const struct cap* k, uint64_t ipa, uint64_t span, const uint8_t* host) {
+    int prot = (k->rights & SYS_RIGHT_WRITE) ? 3 : 1;
+    return task_map(c->vm.pidfd, ipa, span, host, prot);
+}
+
 /* MEM_MAP: the object behind a becomes visible at an IPA in the window, as a
  * shared mapping with the capability's rights; size and rights are written at b for
  * the cell runtime. A handle already mapped gets its IPA again. */
@@ -1063,7 +1072,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
         return SYS_E_BOUNDS;
     }
     if (cap->mapped_ipa == 0) {
-        uint64_t span = (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
+        uint64_t span = memory_map_size(o);
         uint64_t ipa = window_place(c, o->host, span);
         if (ipa == 0) {
             return SYS_E_FULL;
@@ -1071,9 +1080,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
         if (c->memory_maps == CELL_MEMORY_MAPS_MAX) {
             return SYS_E_FULL;
         }
-        /* Linux UAPI asm-generic/mman-common.h: PROT_READ=1, PROT_WRITE=2. */
-        int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (task_map(c->vm.pidfd, ipa, span, o->host, writable ? 3 : 1) < 0) {
+        if (window_grant(c, cap, ipa, span, o->host) < 0) {
             return SYS_E_FULL;
         }
         cap->mapped_ipa = ipa;
@@ -1590,7 +1597,7 @@ static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
         if (c->memory_maps == CELL_MEMORY_MAPS_MAX) {
             return SYS_E_FULL;
         }
-        if (task_map(c->vm.pidfd, ipa, span, display_buffer(b), 3) < 0) {
+        if (window_grant(c, cap, ipa, span, display_buffer(b)) < 0) {
             return SYS_E_FULL;
         }
         c->display_ipa[b] = ipa;
@@ -2446,13 +2453,12 @@ static void mappings_back(struct cell* c, const struct ahead* a) {
         if (k->generation != a->generation[i] || !k->unmapped) {
             continue; /* it left with the op, which gave its id back (cap_leave) */
         }
-        k->unmapped = 0;
         const struct object* o = object_at(k->object);
-        uint64_t             span = (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
-        int                  writable = (k->rights & SYS_RIGHT_WRITE) != 0;
-        if (task_map(c->vm.pidfd, k->mapped_ipa, span, o->host, writable ? 3 : 1) < 0) {
+        if (window_grant(c, k, k->mapped_ipa, memory_map_size(o), o->host) < 0) {
             cell_dead(c, "could not restore a Memory object grant");
+            continue; /* still revoked until the stopping cell releases the slot */
         }
+        k->unmapped = 0;
     }
 }
 
@@ -2665,6 +2671,7 @@ static void serve_range(struct cell* c, uint32_t n) {
                 c->send_done = slot->result == 0; /* a MSG_RECV with SYS_RECV_IF_SENT pulls */
             }
         }
+        host_check_grants();
         pos = ring_next(pos);
         if (c->state == CELL_DONE) {
             break;

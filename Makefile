@@ -668,7 +668,7 @@ $(B)/ringtest: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TE
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -DSV_RING_TEST -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
 $(B)/printtest: sv/print.c sv/stdout.c sv/test/print_test.c $(SV_TEST_H) sv/test/print.h Makefile
 	@echo "build $@"
@@ -694,7 +694,7 @@ $(B)/ringfuzz: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TE
 	@echo "build $@"
 	@mkdir -p $(@D)
 	@$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined \
-	    -fno-sanitize-recover=all -DRING_FUZZ -DSV_STDOUT_TEST -I. $(filter %.c,$^) -o $@ || { \
+	    -fno-sanitize-recover=all -DRING_FUZZ -DSV_RING_TEST -DSV_STDOUT_TEST -I. $(filter %.c,$^) -o $@ || { \
 	  echo "Makefile: $(CC) built no fuzzer: libFuzzer comes with LLVM (brew install llvm)" >&2; \
 	  exit 1; \
 	}

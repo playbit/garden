@@ -20,6 +20,7 @@ enum run_kind {
  * written does without. err: where every pass over the unit says what is
  * wrong. */
 size_t run_unit_bytes(void);
+size_t run_unit_start(void); /* bytes needed before lexing when the arena grows */
 void   run_unit(struct unit* u, char* mem, int names, struct out* err);
 /* The bytes a run of the kind uses after its struct checker, as the
  * passes argument of the runs below. */

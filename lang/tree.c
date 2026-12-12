@@ -291,6 +291,15 @@ int tree_lex(struct unit* u, struct file* file, uint32_t len) {
     file->src_off = u->src_len;
     file->src_len = len;
     file->tok_first = u->tok_count;
+    if (u->grow) {
+        /* At most one token per byte, then a final semicolon and EOF.
+         * An implicit semicolon takes a newline or one of a comment's
+         * two leading dashes. Cap the request just as lex caps writes. */
+        uint32_t end = u->tok_count + len + 2;
+        if (end > LEX_TOKENS_MAX)
+            end = LEX_TOKENS_MAX;
+        u->grow((uintptr_t)u->toks + end * sizeof *u->toks);
+    }
     uint32_t count = lex(
         u->src + file->src_off,
         file->src_len,
