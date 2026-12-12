@@ -354,7 +354,11 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    for (uint32_t d = 1; d < ck->def_count && !expired(); d++) {
+    /* The deadline check may cross into the supervisor. Check before the
+     * scan and after each group, even when no definition is a function. */
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if ((d - 1) % 64 == 0 && expired())
+            break;
         const struct node* f = &ck->u->nodes[ck->defs[d].node];
         if (ck->defs[d].kind != D_FN || f->a || f->b || !f->c)
             continue;

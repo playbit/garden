@@ -345,7 +345,7 @@ static uint64_t build_now(void) {
 
 /* Leave unrelated events for the ordinary loop. Wait for arrivals after
  * the scan, even if those events are still unread. */
-static int wait_compiler(int info, uint64_t until) {
+static const char* wait_compiler(int info, uint64_t until) {
     while (compiler && build_now() < until) {
         uint32_t head = cell_event_head();
         bool     handled = false;
@@ -359,14 +359,14 @@ static int wait_compiler(int info, uint64_t until) {
                 break;
             }
         }
-        if (info ? info_ready : complete)
-            return compiler != 0;
-        if (!handled && cell_wait_after(head, until) == SYS_E_FULL) {
-            port_failure = "build completion queue is full";
-            return 0;
-        }
+        if (compiler && (info ? info_ready : complete))
+            return NULL;
+        if (!handled && cell_wait_after(head, until) == SYS_E_FULL)
+            return "build completion queue is full";
     }
-    return 0;
+    if (!compiler)
+        return port_failure ? port_failure : "build port unavailable";
+    return info ? "compiler INFO deadline expired" : "compiler reply deadline expired";
 }
 
 static int send_unit(const void* data, uint32_t size, uint64_t until) {
@@ -734,11 +734,16 @@ static int compile_program(struct graph* g, const char* name) {
     uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
     struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
     complete = 0;
-    awaiting_binary = h.id && wait_compiler(1, until) && send_unit(&h, sizeof h, until)
+    const char* failure = wait_compiler(1, until);
+    awaiting_binary = !failure && h.id && send_unit(&h, sizeof h, until)
                    && send_unit(build_buffer, unit_size, until);
     /* The worker enforces the job deadline. Leave one second for its terminal
      * timeout record to traverse the queues before retiring a silent peer. */
-    if (awaiting_binary && wait_compiler(0, until + UINT64_C(1000000000))) {
+    if (awaiting_binary)
+        failure = wait_compiler(0, until + UINT64_C(1000000000));
+    else if (!failure)
+        failure = "build port send failed or deadline expired";
+    if (!failure) {
         awaiting_binary = 0;
         status = build_result();
         complete = 0;
@@ -746,10 +751,7 @@ static int compile_program(struct graph* g, const char* name) {
         /* An interrupted job can still have reply bytes in the stream.
          * A full queue that cannot admit them aborts the exchange like a timeout. */
         retire_compiler();
-        out_printf(
-            g->err,
-            "source: %s\n",
-            port_failure ? port_failure : "build port send failed or deadline expired");
+        out_printf(g->err, "source: %s\n", failure);
         status = 2;
     }
     return status;
@@ -835,8 +837,13 @@ static int source_build(struct graph* g, const struct source_request* q) {
         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
         return graph_end(g, 2);
-    if (!info_ready && !wait_compiler(1, build_now() + UINT64_C(1000000000)))
-        return graph_end(g, 2);
+    if (!info_ready) {
+        const char* failure = wait_compiler(1, build_now() + UINT64_C(1000000000));
+        if (failure) {
+            out_printf(g->err, "source: %s\n", failure);
+            return graph_end(g, 2);
+        }
+    }
     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
     int64_t  channel = 0;
     uint64_t deadline = build_now() + BUILD_REQUEST_NS;
@@ -2005,8 +2012,13 @@ void cell_main(const struct sys_boot_info* boot) {
             int status = 2;
             if (lookup_expired())
                 out_put(&sink_err, "source: checked build request expired in the queue\n");
-            else if (wait_compiler(1, build_now() + UINT64_C(1000000000)))
-                status = source_build(&graph, NULL);
+            else {
+                const char* failure = wait_compiler(1, build_now() + UINT64_C(1000000000));
+                if (failure)
+                    out_printf(&sink_err, "source: %s\n", failure);
+                else
+                    status = source_build(&graph, NULL);
+            }
             if (!status)
                 status = store_settle(&before);
             private_build = 0;
