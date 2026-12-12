@@ -1,5 +1,5 @@
 -- Disposable profiles only. Ping and Pong see ordinary byte Channels.
-fn ping ready rchan wchan sys.link.Offer int std.scene.Msg = {
+fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool = {
   let offers = try recv ready
   let tx, requests = channel std.scene.Msg 4
   let grant, rx = sys.link.request 41 requests
@@ -44,6 +44,11 @@ fn ping ready rchan wchan sys.link.Offer int std.scene.Msg = {
   assert !send offers sys.link.Offer { }
   for _ in rx.data { panic "unexpected reply" }
   print "AP link near closed " (walltime ()) "\n"
+  let _ = try recv restored
+  assert !send tx (copy "")
+  assert !send offers sys.link.Offer { }
+  if let _ = recv rx.data then panic "reply after expiry"
+  print "AP link still closed\n"
 }
 
 fn pong grants sys.link.Reader (sys.link.Delivery int std.scene.Msg) = {
@@ -135,9 +140,20 @@ fn main = {
   let out, inbox = channel (sys.link.Delivery int std.scene.Msg) 1
   let held, gone = channel bool
   let near = role[1] == 1
-  let client = if near then try spawn cell ping started else try spawn cell pong sys.link.Reader { inbox, held }
+  let resume, restored = channel bool 1
+  let client = if near then try spawn cell ping started restored else try spawn cell pong sys.link.Reader { inbox, held }
   let port = if near then sys.link.Port { ready = Some ready } else sys.link.Port { output = Some out, gone = Some gone }
   let path = spawn coro ap.channel.serve (vault.share v) name port
+  if near then {
+    let _ = try recv profiles
+    try send resume true
+    let notify, waiting = channel wchan (sys.link.Offer int std.scene.Msg) 1
+    let idle = spawn coro ap.channel.serve (vault.share v) (sha256 "garden.fixture.idle") { ready = Some notify }
+    std.time.sleep 250ms
+    drop idle
+    if let _ = recv waiting then panic "unexpected peer"
+    print "AP link canceled\n"
+  }
   let _ = recv profiles
   drop path
   drop client

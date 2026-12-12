@@ -501,16 +501,20 @@ fn run port Port H T, incoming rchan arr byte, out wchan arr byte, term int, mar
 -- wall time for time spent asleep, asynchronously after resume.
 type Clock = rec last MonoTime, wall int, elapsed int
 
--- A later backward wall adjustment must not freeze an already
--- sleep-adjusted lease. Always advance by at least the awake interval.
+-- Advance by at least the awake interval. Rebase after a backward
+-- step so it cannot hide a later sleep. Allow a millisecond between
+-- reading the two clocks without accumulating sampling jitter.
 fn sample c ref Clock, now MonoTime, wall int -> int = {
   c.elapsed = c.elapsed + int (now - c.last)
   c.last = now
   if wall - c.wall > c.elapsed then c.elapsed = wall - c.wall
+  if wall - c.wall < c.elapsed - int 1ms then c.wall = wall - c.elapsed
   c.elapsed
 }
 
--- A live path starts with an empty record, then carries peer frames.
+-- The first empty record pins the peer. Allow one term for the second
+-- (key confirmation), even if the path stalls. Acknowledge only once
+-- our lease clock is running. A reconnect sends neither marker again.
 -- T is arr byte or a named byte array. The path cannot supply ticks, stop
 -- the local clock by withholding input, or keep a blocked send alive.
 -- Exit with the table intact. Returning would drop individual
@@ -521,7 +525,17 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
   var p = port
   var s = State { output = p.output, done = done, out = out, term = int 30sec, margin = int 5sec, retry = int 500ms, realtime = true }
   var clock = Clock { last = monotime (), wall = walltime () }
+  loop {
+    let confirmed = select {
+      until (monotime () + 100ms) => false
+      recv incoming _ => true
+    }
+    if sample clock (monotime ()) (walltime ()) >= s.term then exit 0
+    if confirmed then break
+  }
+  clock = Clock { last = monotime (), wall = walltime () }
   start s p.ready p.gone
+  try send s.out (copy "")
   var renew = 0
   loop {
     var frame = copy ""

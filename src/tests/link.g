@@ -529,10 +529,12 @@ fn parts = {
 -- A paused guest sees only a millisecond pass before the runner
 -- corrects its wall time. A subsequent correction cannot undo sleep.
 fn main = {
+  use sys.link
   let start = monotime ()
-  var clock = sys.link.Clock { last = start }
-  assert sys.link.sample clock (start + 1ms) (int 31sec) == int 31sec
-  assert sys.link.sample clock (start + 1ms + 2sec) 0 == int 33sec
+  var clock = link.Clock { last = start }
+  assert link.sample clock (start + 1ms) (int 31sec) == int 31sec
+  assert link.sample clock (start + 1ms + 2sec) 0 == int 33sec
+  assert link.sample clock (start + 2ms + 2sec) (int 30sec) == int 63sec
   parts ()
   prefilled ()
   let trace = replay 17

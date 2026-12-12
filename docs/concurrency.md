@@ -311,8 +311,10 @@ exits, dropping all its ends together.
 [The AP adapter](../src/sys/ap/channel.g) runs in the AP cell. It owns
 one membership on the account's authenticated connection. A separate
 [link cell](../src/sys/link.g) runs the same credit, sequence and
-close rules as the seeded path. It starts its clock when the two ends
-[confirm a conversation](../ap/guest.md#channels-between-instances).
+close rules as the seeded path. Once it has a peer, it waits up to
+30 seconds to [confirm a conversation](../ap/guest.md#channels-between-instances).
+Far's link cell acknowledges starting its lease before its AP client
+confirms to Near. Rejoining resets neither deadline.
 A different peer appearing on the topic cannot inherit the conversation.
 
 ```mermaid
@@ -360,7 +362,9 @@ ends, including blocked workers. A new membership cannot restart them.
 
 The guest monotonic clock can stop while the Mac sleeps. The link also
 counts elapsed [host-corrected wall time](time.md). A forward clock
-step may close a link early. Host correction arrives asynchronously,
+step may close a link early. After an observed backward step, it
+measures further wall time from the corrected clock without giving
+back any time already counted. Host correction arrives asynchronously,
 so a guest can run before it learns how long it slept. This suffices
 only for a link between independently running cells. Remote spawn
 requires a sleep-inclusive clock and an execution barrier that checks

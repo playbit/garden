@@ -244,7 +244,8 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 ## Channels between instances
 
 [`sys.ap.channel.serve`](../src/sys/ap/channel.g) takes a vault link,
-a shared 32-byte rendezvous name and one local link port. It uses
+a shared 32-byte rendezvous name and one local link port. Use a
+buffered Channel of depth one for the near port's ready writer. It uses
 `sys.ap.link.openstream` on the confirmed account. It consumes one
 of the four local streams alongside stream 0. There is no new relay
 operation. The first caller is the two-instance test. Home does not
@@ -266,12 +267,14 @@ Select the sole other current member with the confirmed account ID.
 Wait on absence or ambiguity. Drain unrelated traffic. Accept only
 verified unicast to self from the selected member. Under the secret
 each sends Hello, one byte (near 1, far 0) and its nonce. Require the
-opposite role and a distinct nonzero nonce. Under the pair key the near side
-sends ASCII `!`. The far side starts its term on receipt and replies
-with `!`, which starts the near side's term. Each then relays one link
-frame per envelope. Rejoin repeats this exchange with fresh AP peer IDs and the
-original two nonces. A different nonce cannot replace a pinned peer.
-An account fence retires the link.
+opposite role and a distinct nonzero nonce. Pinning the first valid
+Hello starts a 30-second limit for confirmation. Under the pair key
+the near side sends ASCII `!`. Far waits for its link cell to start
+its term before replying with `!`, which starts the near side's term.
+Each then relays one link frame per envelope. Rejoin repeats this
+exchange with fresh AP peer IDs and the original two nonces. A different
+nonce cannot replace a pinned peer. An account fence or dropping the
+serving task retires the link.
 
 This has the selected store's trust model. The relay supplies unique
 membership IDs, account attribution and routing. It sees sizes and

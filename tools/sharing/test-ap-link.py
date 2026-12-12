@@ -94,19 +94,24 @@ def exercise(host, private, cut, a, b, c):
         ap.wait_log(c, b"AP link outsider sent Hello", count=2)
         progress()
         print("Recovered after 3 s and a QUIC redial, Bob's two Hellos excluded", flush=True)
-        before = time.monotonic()
+        before = time.time_ns()
         prior = wire.drops.copy()
         wire.cut = {"both": {0, 1}, "out": {0}, "in": {1}}[cut]
         ap.wait_log(b, b"AP link far closed", seconds=40)
-        far = time.monotonic() - before
         ap.wait_log(a, b"AP link near closed", seconds=45)
-        near = time.monotonic() - before
+        # Both guests use this Mac's clock. Polling one console before
+        # the other must not predetermine which close the test sees first.
+        far = (int(re.search(r"AP link far closed (\d+)", console(b))[1]) - before) / 1e9
+        near = (int(re.search(r"AP link near closed (\d+)", console(a))[1]) - before) / 1e9
         assert 26 <= far < near and near >= 32, (far, near)
         for i in wire.cut:
             assert wire.drops[i] > prior[i]
         wire.cut = set()
         time.sleep(2)
-        assert not re.search("AP link ordered", console(a).split("AP link near closed")[1])
+        subprocess.run(["node", "host/macos/profile.mjs", "--record", ap.BUILD / (a + ".sock")],
+                       input=bytes([255, 4]), check=True, timeout=15)
+        ap.wait_log(a, b"AP link still closed")
+        ap.wait_log(a, b"AP link canceled")
         for name in live:
             assert not re.search(r"\bfault:|assert failed|panic:", console(name))
         subprocess.run(["node", Path(__file__).with_name("check-link-capture.mjs"), private],

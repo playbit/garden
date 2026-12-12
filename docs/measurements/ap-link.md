@@ -18,13 +18,17 @@ link credit. Admission and opening the Channels are outside both timers.
 
 | Boot pair | Mean round trip | Time for 256,000 bytes | Useful KiB/s |
 |---|---:|---:|---:|
-| 1 | 5.574 ms | 1.219809 s | 205.0 |
-| 2 | 5.602 ms | 1.256333 s | 199.0 |
-| 3 | 5.616 ms | 1.198568 s | 208.6 |
+| 1 | 8.024 ms | 1.627204 s | 153.6 |
+| 2 | 6.530 ms | 1.530437 s | 163.4 |
+| 3 | 5.699 ms | 1.161493 s | 215.2 |
 
-Median of the three means was 5.602 ms and median throughput was
-205.0 KiB/s. This series used the ordered confirmation handshake
-before rotating retry priority among contending lanes. The measurement
-has a single request lane. All three pairs completed. An earlier
-development run reached both timers but failed the subsequent close
-check and is outside this series.
+Median of the three means was 6.530 ms and median throughput was
+163.4 KiB/s. The host was shared. The variation between boots limits
+what can be inferred about performance changes.
+
+Two earlier development series of three pairs measured 5.602 ms and
+205.0 KiB/s before rotating retry priority among contending lanes,
+and 5.363 ms and 218.4 KiB/s at `4f66f75c`, before bounding the initial
+confirmation wait. The measurement has a single request lane. One
+earlier run reached both timers but failed the subsequent close check
+and is outside these series.

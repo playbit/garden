@@ -46,7 +46,10 @@ fn agree p ref Path, state ref std.ap.Session, bytes str -> bool = {
     let zero = arr 16 byte
     if h.near == p.local.near || ap.equal h.nonce zero || ap.equal h.nonce p.local.nonce then return false
     if !ap.equal p.remote zero && !ap.equal p.remote h.nonce then return false
-    p.remote = h.nonce
+    if ap.equal p.remote zero then {
+      if !send p.incoming (copy "") then return false
+      p.remote = h.nonce
+    }
     var names = arr 32 byte
     store names 0 (if p.local.near then p.local.nonce else p.remote)
     store names 16 (if p.local.near then p.remote else p.local.nonce)
@@ -78,8 +81,11 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
       }
       AwaitConfirm => {
         if !std.ap.equal bytes "!" then return false
-        if !p.started && !send p.incoming (copy "") then return false
-        p.started = true
+        if !p.started then {
+          if !send p.incoming (copy "") then return false
+          if let ack = recv p.outgoing then { assert ack.len == 0 } else return false
+          p.started = true
+        }
         phase = if p.local.near then Connected else ConfirmPending
       }
       Connected => { if bytes.len < 40 || !send p.incoming (copy bytes) then return false }
@@ -185,6 +191,15 @@ fn watch ended rchan bool, notify wchan bool = {
   let _ = send notify true
 }
 
+-- Keep the owner on a cancelable recv. A timed select alone would
+-- leave it and its worker running when the caller drops the task.
+fn pulse notify wchan bool = {
+  loop {
+    std.time.sleep 100ms
+    if !send notify false then return
+  }
+}
+
 fn serve keeper std.vault.Link, name arr 32 byte, port sys.link.Port H T -> int = {
   if !active.enrolled || !serving || store.changing != 0 then return 0
   var v = keeper
@@ -201,19 +216,17 @@ fn serve keeper std.vault.Link, name arr 32 byte, port sys.link.Port H T -> int 
   let incoming, frames = channel arr byte 4
   let output, outgoing = channel arr byte 4
   let held, ended = channel bool
-  let worker = try spawn cell sys.link.records target frames output held
-  let notify, closed = channel bool 1
-  let _ = spawn coro watch ended notify
-  let stop, canceled = channel bool 1
-  let path = spawn coro relay { version = version, secret = secret, local = hello, incoming = incoming, outgoing = outgoing, stop = canceled }
-  while version == epoch {
-    select {
-      recv closed _ => break
-      until (monotime () + 100ms) => { }
-    }
+  if let worker = spawn cell sys.link.records target frames output held then {
+    let notify, closed = channel bool 1
+    let timer = spawn coro pulse (clone notify)
+    let _ = spawn coro watch ended notify
+    let stop, canceled = channel bool 1
+    let path = spawn coro relay { version = version, secret = secret, local = hello, incoming = incoming, outgoing = outgoing, stop = canceled }
+    for done in closed { if done || version != epoch then break }
+    drop worker
+    let _ = send stop true
+    drop path
+    drop timer
   }
-  drop worker
-  let _ = send stop true
-  drop path
   0
 }
