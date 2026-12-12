@@ -6,9 +6,35 @@ The [usual M5 Max VM](README.md#the-usual-machine) and both M4 Pro minis
 used Linux 7.3.3, 4 KiB guest and 16 KiB host pages, EL0, four vCPUs,
 2 GiB and no nesting. The minis ran macOS 27.0.1 and 27.2. The machines
 were shared. Medians with ranges across three boots or boot pairs per
-build, in separate batches. Timers exclude admission.
+build. The initial batches below ran separately. Timers exclude admission.
 
-## Cipher costs
+## Alternating builds
+
+To check for drift, repeat each comparison in the order main, Arm AES,
+three times. Swap the compiled guests (including the provider) on the
+same VM image. Time one boot per cipher trial, one pair per link trial,
+and one fresh connection per echo. Prefer this comparison for attribution.
+
+| Workload | Before | Arm AES |
+|---|---:|---:|
+| Mini 1 AP pair, µs | 5,258 (5,257–5,290) | 46.5 (45.6–50.8) |
+| Mini 1 QUIC pair, µs | 1,152 (1,151–1,168) | 13.8 (13.8–14.4) |
+| Mini 1 counter mode, µs | 2,590 (2,590–2,605) | 2.05 (2.01–2.11) |
+| Mini 1 GHASH, µs | 20.2 (20.0–20.5) | 20.4 (20.2–21.7) |
+| Mini 1 local Channel, MiB/s | 596 (595–598) | 590 (585–601) |
+| Mini 2 AP pair, µs | 6,380 (6,188–6,616) | 51.5 (50.9–51.6) |
+| Mini 2 QUIC pair, µs | 1,381 (1,356–1,499) | 15.5 (15.5–16.5) |
+| Two minis, mean RTT, ms | 14.173 (14.150–14.987) | 8.043 (8.042–8.461) |
+| Two minis, MiB/s | 0.114 (0.102–0.121) | 0.388 (0.380–0.405) |
+| M5 Max, mean RTT, ms | 6.901 (6.639–8.227) | 6.072 (4.446–6.808) |
+| M5 Max, MiB/s | 0.171 (0.163–0.172) | 0.614 (0.506–0.633) |
+| M5 Max, QUIC echo, MiB/s | 0.148 (0.088–0.349) | 1.682 (0.831–4.748) |
+
+The third unaccelerated echo completed at 92,590 bytes/s, failing the
+128 KiB/s budget. It is included. The M5 Max echo varied substantially
+between sessions. Each accelerated echo beat the adjacent baseline.
+
+## Initial cipher costs
 
 After `gmake`, run `./run.sh incognito=1 _build/tests/network_bench.g.bin`.
 The [fixture](../../tests/fixtures/ap-store/network_bench.g) prints total
@@ -31,7 +57,7 @@ On mini 2 the AP pair went from 5,977 (5,881–6,018) to 49.0 (48.7–49.5)
 Two GHASH passes now account for nearly the entire AP pair. Actual AP
 messages also pay for derivation and key expansion.
 
-## End to end
+## Initial end to end
 
 The [link workload](ap-link.md) uses 100 sequential eight-byte round trips
 and 64 × 4,000 useful bytes through the receiver's final confirmation.
