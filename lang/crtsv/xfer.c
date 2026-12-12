@@ -82,18 +82,22 @@ G_COLD void g_sv_pull(struct g_chan* ch) {
     }
 }
 
+#if G_PREFETCH_BYTES
 /* Request a batch from a counted byte channel. Start with a drained stash
  * and enough space for every requested message, so even a caller that
  * stops receiving cannot strand an unrelated event behind this batch. */
 G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
-    if (!ch->sv || !ch->sv_r || ch->events || g_recv_dead(ch) || count < 1
+    if (!ch->sv || !ch->sv_r || ch->events || g_recv_dead(ch) || count < 1 || ch->settling
         || count > SYS_CQ_ENTRIES)
         return 0;
-    if (ch->settling || ch->credits || ch->count || ch->then_seq)
+    if (ch->credits || ch->count || ch->then_seq)
         return 1;
     uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
     if (ch->room < room) {
-        uint32_t off = g_arena_find(room);
+        /* A full byte batch must leave all ordinary channel storage available.
+         * This stash is empty, so it can reuse its own extent when growing. */
+        uint32_t start = G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES;
+        uint32_t off = g_arena_find(start, start + G_PREFETCH_BYTES, room, ch);
         if (off == UINT32_MAX)
             return 0;
         ch->off = off;
@@ -107,6 +111,8 @@ G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
     return 1;
 }
 
+#endif
+
 /* Room in the record's stash for a value of size bytes: where its bytes
  * go, or 0. The stash is SYS_CQ_ENTRIES values, what a queue could hold
  * unasked, in at most a page of bytes, which is one message of the largest
@@ -119,7 +125,7 @@ static uint8_t* g_stash_alloc(struct g_chan* ch, int64_t size) {
         int64_t  all = (int64_t)SYS_CQ_ENTRIES * g_entry(ch->elem);
         uint32_t room =
             ch->elem != 0 && all < (int64_t)SYS_PAGE_SIZE ? (uint32_t)all : (uint32_t)SYS_PAGE_SIZE;
-        uint32_t at = g_arena_find(room);
+        uint32_t at = g_arena_find(0, G_CHANNEL_BYTES_MAX, room, NULL);
         if (at == UINT32_MAX) {
             return (uint8_t*)0;
         }

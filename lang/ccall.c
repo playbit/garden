@@ -966,6 +966,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "g_chan_at(%s.r0)->sv_w = %s;", out, values[0]);
             eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
         } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
+            em->prefetch = true;
             eline(em, "%s = g_sv_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
         } else if (strcmp(bi->name, "std.mailbox.submit") == 0) {
             eline(
