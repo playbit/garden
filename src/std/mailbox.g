@@ -41,6 +41,10 @@ fn post output wchan T, message T -> bool
 -- buffered or delivered) or the Bedrock error.
 fn submit writer ref wchan arr byte, bytes str -> int
 
+-- Submit bytes with a READ-only clone. The writer retains its Memory.
+-- Returns the send sequence (0 for delivery) or the Bedrock error.
+fn share writer ref wchan arr byte, bytes str, memory ref cap Memory -> int
+
 -- Post 1–16 equal-size messages from consecutive bytes in one doorbell.
 -- Each result is the send sequence or error for its message.
 fn submit_many writer ref wchan arr byte, bytes str, width int, results view int -> bool

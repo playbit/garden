@@ -10,3 +10,6 @@ const CAPS u32 = 2
 const SPACES u32 = 3
 const DISPLAY u32 = 4
 const LOG u32 = 5
+
+-- The 16 bytes of this Garden's store identity in peer byte order.
+fn identity -> arr 16 byte

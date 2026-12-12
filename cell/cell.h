@@ -504,7 +504,13 @@ int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t ca
 int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
 int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 
-/* One in-memory key set and KVTS session for std.kvts. */
+/* One bit per committed root watch. A refresh replaces a successful mapping only. */
+int64_t  cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap);
+uint64_t cell_replica_revision(int64_t handle);
+
+/* One KVTS session per cell on a key set, a snapshot or an exclusive writer. */
+int64_t cell_kvts_snapshot(const uint8_t* id, size_t len, bool collect);
+int64_t cell_kvts_pull(const uint8_t* id, size_t len);
 int64_t cell_kvts_reset(const uint8_t* key, size_t len);
 int64_t cell_kvts_insert(const uint8_t* key, size_t len);
 int64_t cell_kvts_begin(bool pull);

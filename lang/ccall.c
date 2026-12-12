@@ -772,6 +772,16 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (!strcmp(bi->name, "std.instance.identity")) {
+        temp_new(em, ntype(em, n), out);
+        eline(em, "memcpy(&%s, g_boot->identity, 16);", out);
+        return;
+    }
+    if (!strcmp(bi->name, "std.replica.revisions")) {
+        em->revisions_tag = msg_tag(em, TY_U64);
+        temp_init(em, ntype(em, n), "g_revisions_chan", out);
+        return;
+    }
     if (strncmp(bi->name, "std.kvts.", 9) == 0) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
@@ -780,6 +790,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* a = values[0];
         if (!strcmp(op, "begin"))
             eline(em, "%s = cell_kvts_begin(%s);", out, a);
+        else if (!strcmp(op, "snapshot"))
+            eline(
+                em,
+                "%s = cell_kvts_snapshot(g_slice_data(&%s), g_slice_len(&%s), %s);",
+                out,
+                a,
+                a,
+                values[1]);
         else if (!strcmp(op, "next"))
             eline(em, "%s.r0 = cell_kvts_next(%s.data, %s.len, &%s.r1);", out, a, a, out);
         else
@@ -793,7 +811,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* op = bi->name + 12;
         const char* a = values[0];
         const char* b = values[1];
-        if (!strcmp(op, "publish"))
+        if (!strcmp(op, "watch"))
+            eline(
+                em,
+                "%s = cell_replica_watch(%s, g_slice_data(&%s), g_slice_len(&%s), %s.data, "
+                "%s.len);",
+                out,
+                a,
+                b,
+                b,
+                values[2],
+                values[2]);
+        else if (!strcmp(op, "publish"))
             eline(
                 em,
                 "%s = cell_replica_publish(g_chan_at(*%s)->bedrock_w, %s, "
@@ -998,6 +1027,22 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 values[0],
                 values[1],
                 values[1]);
+        } else if (strcmp(bi->name, "std.mailbox.share") == 0) {
+            eline(
+                em,
+                "%s = cell_cap_clone(*%s, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);",
+                out,
+                values[2]);
+            eline(
+                em,
+                "if (%s > 0) %s = g_mail_write(g_chan_at(*%s)->bedrock_w, "
+                "g_slice_data(&%s), g_slice_len(&%s), %s, 0);",
+                out,
+                out,
+                values[0],
+                values[1],
+                values[1],
+                out);
         } else if (strcmp(bi->name, "std.mailbox.submit_many") == 0) {
             eline(
                 em,

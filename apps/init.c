@@ -390,8 +390,14 @@ static int64_t tell(
     if (sys_boot_slots(&m, n) < 0) {
         fail("a boot message with capabilities its kind's slots do not hold");
     }
-    /* The gateway reads these grants in typed slots. A duplex port
+    /* The gateway and raw replicator read these grants in typed slots. A duplex port
      * stays one capability, as it is in an existing stored root. */
+    if (endpoint == to_replicator && n == 1) {
+        if (kind == SYS_BOOT_INSTANCE)
+            m.display.tag = 1;
+        if (kind == SYS_BOOT_PEER || kind == SYS_BOOT_OWNER)
+            m.gpu_send.tag = 1;
+    }
     if (endpoint == to_gateway && n == 1) {
         if (kind == SYS_BOOT_INSTANCE)
             m.display.tag = 1;
@@ -1572,6 +1578,7 @@ static void start_replicator(void) {
     int64_t child;
     int64_t mine = boot_channel(&child);
     start_binary(replicator, SYS_CELL_REPLICATOR, child);
+    to_replicator = mine;
     tell_or_fail(mine, SYS_BOOT_PEER, replicator, 0, NULL, peer);
     tell_or_fail(
         mine,
@@ -1581,7 +1588,6 @@ static void start_replicator(void) {
         NULL,
         cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
     peer = 0;
-    to_replicator = mine; /* from here every cell started is an owner */
     say_cell(replicator, "is the replicator: the peer port and the Instance");
 }
 

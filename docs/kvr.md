@@ -316,6 +316,17 @@ frame give `KVTS_E_STATE`.
 
 ## 8) Acceptance
 
+Run `python3 tests/kvr.py` after `gmake` for the G cell on the raw peer
+port. It cuts a reply mid-transfer, reboots both stores, compares the
+reported root prefixes and exercises direct and live pulls on a fresh
+pair. The relay counts bytes in both directions through the last turn.
+The filesystem peer and `sys.replicator` use the same `std.kvts.feed`
+and `next` loop. The filesystem starts with a scratch inventory.
+`std.kvts.snapshot` serves a committed view or collects leaves to hand
+to an owner. Only `std.kvts.pull` requests a writable store. The watches
+of `std.replica` stay pinned independently of those sessions.
+
+
 1. `./run.sh _build/tests/revision.bin _build/tests/revreader.bin`: ten
    committed records read through snapshots, ten `REVISION` events, no
    torn read, a fault record at the end.
