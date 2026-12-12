@@ -1259,7 +1259,7 @@ static void deliver_later(struct cell* c) {
     deliver_last = c;
 }
 
-/* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
+/* k's events onto its CQ, then wake it if the CQ meets its WAIT condition. */
 static void deliver_and_wake(struct cell* k) {
     if (deliver_depth != 0) {
         deliver_later(k); /* woken by the delivery running */

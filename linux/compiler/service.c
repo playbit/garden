@@ -58,14 +58,15 @@ static void send_bytes(const void* buf, size_t size) {
         fail("reply stream");
 }
 
-static void grant(void) {
-    struct build_grant g = { .magic = BUILD_KEY_MAGIC };
-    int                fd = open("/cc-sdk", O_RDONLY | O_CLOEXEC);
-    if (fd < 0 || !read_all(fd, g.sdk, sizeof g.sdk) || close(fd))
-        fail("SDK identity");
+static void cache_key(uint8_t* key, size_t size) {
+#ifdef GARDEN_EPHEMERAL_CC
+    // The browser's disk lives for one boot. Use a fresh guest-generated key.
+    if (getentropy(key, size))
+        fail("ephemeral cache key");
+#else
     // virtio-console numbers vary with probe order. Only the trusted
     // boot has a cache-key device. Close it before accepting any jobs.
-    fd = -1;
+    int fd = -1;
     for (unsigned turn = 0; fd < 0 && turn < 100; turn++) {
         for (unsigned i = 0; i < 10 && fd < 0; i++) {
             char path[] = "/dev/vport0p8";
@@ -80,8 +81,8 @@ static void grant(void) {
     // virtio_console can return zero before the host attaches. Keep the
     // same open descriptor and offset until all 32 bytes arrive.
     size_t have = 0;
-    for (unsigned turn = 0; turn < 200 && have < sizeof g.secret; turn++) {
-        ssize_t n = read(fd, g.secret + have, sizeof g.secret - have);
+    for (unsigned turn = 0; turn < 200 && have < size; turn++) {
+        ssize_t n = read(fd, key + have, size - have);
         if (n > 0)
             have += (size_t)n;
         else if (n == 0 || errno == EAGAIN || errno == EINTR)
@@ -89,8 +90,17 @@ static void grant(void) {
         else
             fail("read cache key");
     }
-    if (have != sizeof g.secret || close(fd))
+    if (have != size || close(fd))
         fail("incomplete profile cache key");
+#endif
+}
+
+static void grant(void) {
+    struct build_grant g = { .magic = BUILD_KEY_MAGIC };
+    int                fd = open("/cc-sdk", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || !read_all(fd, g.sdk, sizeof g.sdk) || close(fd))
+        fail("SDK identity");
+    cache_key(g.secret, sizeof g.secret);
     send_bytes(&g, sizeof g);
     explicit_bzero(g.secret, sizeof g.secret);
     uint8_t ack;

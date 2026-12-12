@@ -220,6 +220,7 @@ struct cell {
     uint64_t wait_until;   /* the deadline of the WAIT the cell is parked at, 0 for */
                            /* none: written at every park (op_wait), so it says */
                            /* something only while the state is CELL_WAITING */
+    uint64_t wait_after;   /* the observed CQ head plus 1, or 0 for any unread event */
     /* The message the latest MSG_SEND of this doorbell left pending, and
      * its seq; NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
      * leaves its pull there, made when the send completes (op_msg_recv). */

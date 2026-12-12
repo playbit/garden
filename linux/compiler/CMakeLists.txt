@@ -11,4 +11,7 @@ target_link_options(garden-llvm-linux PRIVATE -static LINKER:--gc-sections LINKE
 add_executable(garden-cc-service service.c confine.c "${GARDEN_ROOT}/lib/sha256.c")
 target_include_directories(garden-cc-service PRIVATE "${GARDEN_ROOT}")
 target_compile_options(garden-cc-service PRIVATE -Wall -Wextra -Werror -Wno-write-strings -march=armv8-a+crypto)
+if(GARDEN_EPHEMERAL_CC)
+  target_compile_definitions(garden-cc-service PRIVATE GARDEN_EPHEMERAL_CC)
+endif()
 target_link_options(garden-cc-service PRIVATE -static)

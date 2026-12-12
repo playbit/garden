@@ -84,6 +84,9 @@ B := _build
 CELL_MARCH := armv8.2-a+fp16+dotprod+rcpc+crypto
 CELL_ISA := 0x1097fb
 else ifeq ($(TARGET),web)
+ifneq ($(filter test-compiler-parity release-sdk,$(MAKECMDGOALS)),)
+$(error Makefile: test-compiler-parity and release-sdk require TARGET=macos)
+endif
 B := _build/web
 CELL_MARCH := armv8-a+crypto+crc+lse
 CELL_ISA := 0x1fb
@@ -370,7 +373,7 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/resource-programs %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -773,9 +776,14 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	@$(CC) $(SV_FLAGS) -static -fuse-ld=lld -Wl,--no-pie linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
+$(B)/build-grants: $(B)/sv $(B)/apps/init.bin $(B)/apps/source.bin
+	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 96
+	@mv $@.tmp $@
+
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): sv, the launcher and
-# the cells. gen_init_cpio is the kernel build's, which the macos target makes.
+# the cells. The separate compiler image adds the guest SDK.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
 repack-web:
@@ -786,6 +794,13 @@ $(B)/resource-programs: $(B)/garden.cpio
 $(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh $(APPS:%=%.bin) > /dev/null
+.PHONY: web-compiler
+web-compiler: $(B)/garden-compiler.cpio $(B)/resource-programs-compiler
+$(B)/resource-programs-compiler: $(B)/garden-compiler.cpio
+	@test -f $@ || host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
+$(B)/garden-compiler.cpio: $(B)/garden.cpio $(B)/cc-files $(B)/build-grants
+	@echo "build $@"
+	@host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
 else ifeq ($(MACOS),)
 build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
@@ -863,11 +878,6 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 # (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-$(B)/build-grants: $(B)/sv $(B)/apps/init.bin $(B)/apps/source.bin
-	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 96
-	@mv $@.tmp $@
-
 $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
@@ -1064,10 +1074,6 @@ $(B)/vzrun: | $(B)/Garden.app.ok
 $(B)/garden: | $(B)/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/garden $@
 
-include deps/llvm/build.mk
-include host/macos/package.mk
-include linux/compiler/worker.mk
-
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 1 TiB, the largest volume
 # the store grows to, of which the Mac's disk holds what sv has written.
@@ -1076,6 +1082,12 @@ include linux/compiler/worker.mk
 $(B)/store.img:
 	@echo "create $@ (sparse, 1 TiB)"
 	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=524288 2>/dev/null
+endif
+
+ifneq ($(MACOS),)
+include deps/llvm/build.mk
+include host/macos/package.mk
+include linux/compiler/worker.mk
 endif
 
 # ---- clangd --------------------------------------------------------------
