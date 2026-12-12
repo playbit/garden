@@ -228,12 +228,13 @@ earlier bindings miss.
 This permits a warm or persistent hit without trusting a claim of B
 read from the same mutable cache value.
 
-Ordinary PUSH continues to populate the content-hash key, logically
-`(B, zero)`, physically today's
-33-byte `i || B`. Keep v1 records readable for existing pins and boot
-slots. The implementation that adds the compiled key must version and
-document its format, key the in-memory object lookup by verified byte
-identity, and teach collection to follow the new edges. [Store contract](store.md#the-binary-cache)
+Ordinary PUSH populates the 33-byte content key `i || B`. A
+[host-linked pair](running.md#replace-one-cells-runtime) has two such
+entries, the app B and its runtime R. Changing R changes the digest in
+the app header and therefore B, while P stays the same. Collection
+follows B to R from direct pins, boot slots and the executables reached
+through authenticated build rows. Starting B by byte hash works offline
+without resolving P or choosing a toolchain. [Store contract](store.md#the-binary-cache)
 
 ## Where A8g and G2 meet
 

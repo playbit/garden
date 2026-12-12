@@ -1622,7 +1622,9 @@ flowchart LR
   s["a private Space of the store:<br/>the binary's bytes, by the page"]
   e -- names --> s
   r -- "B" --> e
-  p -- "B, or P" --> e
+  p -- "B" --> e
+  p -- "P" --> r
+  s -- "Runtime digest in the binary header" --> rt["i ‖ R → runtime artifact's Space"]
 ```
 
 The bytes are checked where it matters: init hashes what it reads from
@@ -1683,11 +1685,24 @@ a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, running and waiting cells, and the
-request being served. Init keeps a direct app's alternate runtime through
-its start, lifetime and desktop recovery. An app pin alone does not retain
-the runtime after exit. Published runtime targets stay live for their catalog's
-lifetime. Code edges carry their parent's T through the traversal. Init
-refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
+request being served. Published program targets stay live for their
+catalog's lifetime. Code edges carry their parent's T through the traversal.
+
+Each reachable flat binary names a runtime R at `SYS_BINARY_RUNTIME`.
+An uploaded runtime is another byte-hash entry, shared by all binaries
+that name it. Init reads the first 64 bytes of each reachable binary from
+frozen Memory or its private Space, including on a cold boot. It marks
+the matching runtime entry by size and tag before deleting anything.
+The same applies to an incoming binary if its push needs collection.
+Runtime artifacts have no outgoing edges. The embedded version needs no
+cache entry. These header checks determine retention only. Starting a cell
+still verifies the complete bytes against both hashes and checks the ABI.
+
+An app pin therefore keeps its runtime after exit, including across
+desktop recovery and reboot. Moving or removing the last pin lets
+collection reclaim both once no other root reaches them. The existing
+entry layout and hash keys are unchanged. Init refuses a traversal over
+4,096 distinct reachable keys before sweeping. A boot
 without the trusted grant also refuses the sweep when compiled rows exist,
 since it cannot authenticate their edges to other compiled or pushed binaries.
 

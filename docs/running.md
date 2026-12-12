@@ -179,11 +179,27 @@ The host links just that caller and writes the pair in a fresh build
 directory. The installed SDK, guest compiler, boot and program catalog
 keep their original runtime. A fork inherits the selected runtime.
 A missing or malformed dependency fails before init stops a live label.
-Collection keeps the runtime during a live start and desktop recovery.
-To keep it after the last caller exits, use `garden pin seven "$(hash_file "$b/runtime.bin")"`
-before collecting, or push the artifact again. To run the complete test
-in a disposable instance, use `python3 tests/runtime-replace.py` after
-`gmake`.
+
+A successful start pins the app as `app/<label>`. Collection follows the
+binary's runtime digest even after the cell exits. In the example above
+rollback moves `app/edit` back to A. To keep B too, pin its **app** before
+collection. The runtime needs no pin of its own.
+
+```sh
+edited=$(hash_file "$b/app.bin")
+garden pin saved-edit "$edited"
+garden collect
+```
+
+After rebooting the same persistent store with `buildport=0` and
+`network=0`, run `garden start "$edited" edit` using the saved byte hash.
+`garden binaries` lists each pin and its hash. A start by byte hash needs
+neither Source nor the compiler. A cache containing authenticated compiled
+rows still needs the trusted build port for collection. See the
+[cache contract](store.md#the-binary-cache).
+
+Run `python3 tests/runtime-replace.py` after `gmake` to exercise live
+replacement, collection and offline starts on a disposable disk.
 
 ## Choose a run
 
