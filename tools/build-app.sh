@@ -164,9 +164,10 @@ newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 
 # in an existing image. The two must agree before a direct start.
 for image in "$b/initramfs.cpio" "$b/garden.cpio"; do
   [ -f "$image" ] || continue
-  if [ "$b/cell-runtime.h" -nt "$image" ] || [ "$b/cell-runtime.h" -nt "$b/sv" ]; then
-    die "shared runtime rebuilt since $image or its supervisor: run the full make for this target"
-  fi
+  [ -f "$b/sv" ] && [ -f "$b/cell-runtime.h" ] || die "incomplete build in $b: run the full make for this target"
+  # macOS /bin/sh tests -nt at whole seconds. The links can be milliseconds apart.
+  newer=$(find "$b/cell-runtime.h" \( -newer "$image" -o -newer "$b/sv" \))
+  [ -z "$newer" ] || die "shared runtime rebuilt since $image or its supervisor: run the full make for this target"
 done
 # Init starts a program only with the bytes of the blob ids it names, from
 # the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
