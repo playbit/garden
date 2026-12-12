@@ -3,7 +3,7 @@
 The core runs the capability table, ring operations, Space windows and
 store without Linux calls. Seeded tests on a Mac model host gate the
 build and also run under a fuzzer (A0–A4). Init supplies starts with
-data grants (B1). A4 still has work on RAM beyond the first GiB.
+data grants (B1).
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -122,9 +122,9 @@ flowchart LR
   `vm_run`, the next bytes are what the cell's task did: slots with
   arguments an op may accept, some with one hostile field, a write to
   the ring's header, a fault, or the task's end.
-- **A cell's RAM is a buffer** of its first GiB in which only what the
-  task was granted is mapped. A read or a write by `sv` past what
-  `cell_in_ram` admits is a fault in the test.
+- **RAM** uses a sparse mapping for the slot's first GiB and separate
+  extents for later units. Only granted units are accessible. Ordinary
+  ring buffers must still fit in the first GiB.
 - **A failure** is `sv_die` or one of the core's own checks, a
   sanitizer's report, or a check of the test's: each object's counts
   against the capabilities in the tables and the queues, at most one
@@ -156,7 +156,7 @@ failure in the core.
 Named debt, each a part the model stands in for, so no run reaches the
 code behind it: the flush timer and reclamation thread, ports,
 UDP, the clipboard, the inspector's records, the program catalog, init and its
-`EXITED` messages, RAM past the first GiB, and other interleavings within
+`EXITED` messages and other interleavings within
 a step. The model's starts and spawns are a second, smaller
 `sv_cell_spawn`, and can differ from `main.c`'s. A
 thread of the model always steps again. A missing kick can go
@@ -199,7 +199,7 @@ permissions of the capability or RAM region that justifies it.
 The [ring test](../sv/test/ring_test.c) records the initial mappings and
 each successful `task_map`, preserving offsets and permissions through
 partial unmaps. It checks the grants after each served slot and at step
-boundaries. It matches the first GiB's committed RAM, shared binary,
+boundaries. It matches each cell's committed RAM, shared binary,
 native stack and boot records, checks stack aliases against that cell's
 RAM and page count, and matches Memory and Display windows to active
 handles, including their generations. Reaping removes the task's grants.
@@ -307,7 +307,30 @@ or giving the borrowed cell the Display must kick the thread and end
 the lend. Only the commit wakes the lender.
 [Paired hello measurements](measurements/sv-a4-schedule.md)
 
-RAM beyond the first GiB remains open.
+The RAM trace steps past the guarded boot block. The longest seeded
+walk faults in every subsequent unit through the end of RAM at 511 GiB.
+The host reserves sparse address ranges, and the test touches only a few
+pages. The checks compare grants to the ABI's unit boundaries, bind each
+extent to one incarnation and reconcile RAM and stack charges with shares
+and promises. A refused first mapping can leave a reservation until exit
+without granting or charging the unit. Mixed reboots can also place the
+peer one fault from its first extra extent.
+[Paired hello measurements](measurements/sv-a4-ram.md)
+
+```mermaid
+sequenceDiagram
+    participant C as Cell in slot 1
+    participant S as Supervisor core
+    participant H as Model host
+    C->>S: Fault past the first GiB
+    S->>H: Reserve an extent and grant one unit
+    C->>S: Map a page on a data stack
+    S->>H: Alias the same backing
+    Note over C,H: Slot 0 writes its own page at the same address
+    C->>S: Exit
+    S->>H: Reap grants and release the extent
+    Note over C,H: Slot 1 reads zero on reuse, slot 0 keeps its data
+```
 
 **A5. What runs when.** One harness turns a byte string into ops on the
 core over the model host. The fuzz target and the planned verification
@@ -354,7 +377,7 @@ find under the fuzzer until then.
 written, section 6 gets this work as an item, and docs/running.md gets
 the recipes.
 
-A0 through A3 and the C0 trial are complete. Grants (A4) are in progress. The optional
+A0 through A4 and the C0 trial are complete. The optional
 Lean emitter (C1) depends on a decision to port the core.
 
 ## Track B: what leaves `sv`
@@ -428,9 +451,8 @@ cell. The UDP Channel's deadline is one caller of such a thing and the
 script would be the second, so a general one-shot deadline on a Channel
 is justified only when both use it.
 
-**B4. Store placement.** Keep the `sv/store.h` interface while A4
-exercises the supervisor side of mapping and revocation. Three constraints
-govern a later placement trial.
+**B4. Store placement.** Keep the `sv/store.h` interface exercised by A4.
+Three constraints govern a later placement trial.
 
 - `sv` reads the boot space out of the store to find init, before any
   cell runs.
