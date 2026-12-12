@@ -47,3 +47,8 @@ Without a delay, the final image on the M1 Max built Hello in 1.24 s
 and Home in 51.72 s in the [compiler parity test](../../tests/compiler-parity.py).
 Home was 1,308,956 bytes, SHA-256
 `4c4a68de8a5ec6b6476a17e1ecbc3438d8bdf538b5d55c9d2fddc833684c95f1`.
+
+On the shared M5 Max with a one-minute load average of 280 at the
+end of the test, the same cold Home build exhausted the 120 s budget.
+The service reaped Clang and returned the deadline error. The budget
+counts time the host spends scheduling other work.
