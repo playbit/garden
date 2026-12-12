@@ -61,8 +61,7 @@ const CLOSED int = -8
 
 fn mapped mem cap Memory -> opt Mapped = {
   if memsize mem < TRANSFER_SIZE then return None
-  let b = try map mem
-  Some Mapped { mem, b }
+  if let b = map mem then Some Mapped { mem, b } else None
 }
 
 -- The producer keeps its writer and gives each reader a READ clone on
