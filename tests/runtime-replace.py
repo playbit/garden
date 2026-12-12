@@ -89,12 +89,14 @@ def exercise(tmp):
             broken = bytearray(b)
             broken[24:56] = bytes.fromhex(push(bad))
             refuse(push(broken))
-        push(other)
+        runtime_id = push(other)
         garden("start", second, "edit")
         after = observe(7)
         assert after["edit"] != before["edit"]
         for label in before.keys() - {"edit"}:
             assert after[label] == before[label]
+        garden("collect")
+        assert runtime_id in garden("binaries")
         garden("start", second, "peer")
         peer = observe(7)["peer"]
         garden("start", first, "edit")
@@ -102,6 +104,9 @@ def exercise(tmp):
         assert restored["edit"] != after["edit"] and restored["peer"] == peer
         assert observe(7)["peer"] == peer
         garden("stop", "-w", "5", str(peer[0]))
+        garden("collect")
+        assert runtime_id not in garden("binaries")
+        push(other)
         for app in ["tests/runtime.c", "tests.hello.main"]:
             binary, runtime = pair(app, changed)
             assert runtime == other

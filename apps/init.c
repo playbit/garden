@@ -2846,10 +2846,11 @@ _Static_assert(
 #define ENTRIES_MAX ((uint64_t)KV_PAGES_MAX * (KV_PAGE_SIZE / 64))
 
 struct object {
-    uint8_t  hash[SHA256_SIZE]; /* the binary it holds */
-    int64_t  mem;               /* READ only, frozen; 0 for an empty slot */
-    uint64_t size;              /* the binary's bytes; 0 for an empty slot */
-    uint64_t last_use;          /* the start that last took it */
+    uint8_t  hash[SHA256_SIZE];    /* the binary it holds */
+    uint8_t  runtime[SHA256_SIZE]; /* its alternate runtime once loaded */
+    int64_t  mem;                  /* READ only, frozen; 0 for an empty slot */
+    uint64_t size;                 /* the binary's bytes; 0 for an empty slot */
+    uint64_t last_use;             /* the start that last took it */
 };
 static struct object objects[OBJECTS_MAX];
 static uint64_t      starts; /* the clock of last_use */
@@ -3521,8 +3522,22 @@ static int running_binary(const uint8_t hash[SHA256_SIZE]) {
             return 1;
     return cells_running(hash) != 0;
 }
+
+/* A direct start can collect while preparing its app pin. A later
+ * desktop recovery must also find the dependency while the old client
+ * is gone and only the restart record names its binary (object_users). */
+static bool live_runtime(const uint8_t hash[SHA256_SIZE]) {
+    for (uint32_t i = 0; i < OBJECTS_MAX; i++) {
+        const struct object* o = &objects[i];
+        if (o->size && !memcmp(o->runtime, hash, SHA256_SIZE)
+            && (object_held[i] || object_users(i) || (held && !memcmp(held, o->hash, SHA256_SIZE))))
+            return true;
+    }
+    return false;
+}
+
 static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || running_binary(hash) || slot_named(hash)
+    return pins_naming(hash) != 0 || running_binary(hash) || live_runtime(hash) || slot_named(hash)
         || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
 }
 
@@ -4147,8 +4162,11 @@ static int64_t runtime_for(int64_t binary, uint64_t size, uint64_t* bytes) {
             if (objects[i].mem == binary)
                 keep = i;
         r = frozen_copy(id, &e, keep);
-        if (r >= 0)
+        if (r >= 0) {
+            if (keep >= 0)
+                memcpy(objects[keep].runtime, id, SHA256_SIZE);
             *bytes = e.size;
+        }
     }
     if (r == KV_E_CORRUPT)
         (void)entry_drop(id);
