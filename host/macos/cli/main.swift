@@ -291,12 +291,12 @@ func startCommand(_ instance: Instance) throws {
         selection = SourceRequest(kind: SOURCE_BUILD, flags: SOURCE_LINK, at: at, name: rest[0], other: hashHex(hash[...]))
     }
     let w = try startWords(options)
-    let c = try connect(instance)
+    let c = try connect(instance, probe: selection == nil)
     defer { close(c.fd) }
     var program = rest[0]
     if let request = selection {
         var reply: [UInt8] = []
-        let status = try sourceRequest(c, request, out: { reply += $0 }, err: { FileHandle.standardError.write(Data($0)) })
+        let status = try sourceRun(c, .request(request), out: { reply += $0 }, err: { FileHandle.standardError.write(Data($0)) })
         guard status == 0 else { throw Failure("runtime link failed (\(status))") }
         let hash = try parseHash(String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .newlines))
         program = hashHex(hash[...])
@@ -469,10 +469,10 @@ func srcCommand(_ instance: Instance) -> Never {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))
         }
-        if op == "build" || op == "runtime" {
+        if plan.isBuild {
             exitedHandler = { _, x in FileHandle.standardError.write(Data(("garden: " + x.line + "\n").utf8)) }
         }
-        let c = try connect(instance, probe: op != "build" && op != "runtime")
+        let c = try connect(instance, probe: !plan.isBuild)
         let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
         close(c.fd)
         if status < 0 { refuse(sourceRefusal(c, status)) }

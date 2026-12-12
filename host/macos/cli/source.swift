@@ -73,6 +73,12 @@ enum SourcePlan {
     case request(SourceRequest)
     case mirrorImport(dir: String, snapshot: MirrorSnapshot)
     case mirrorExport(at: String, dir: String)
+
+    // Send BUILD first so the port can answer BUSY without queuing a PING.
+    var isBuild: Bool {
+        if case .request(let q) = self { return q.kind == SOURCE_BUILD }
+        return false
+    }
 }
 
 // The operation's words made a plan, before the instance is asked: nil for
@@ -148,7 +154,12 @@ func sourceColumns(_ word: String) throws -> UInt32 {
 // the loop's own lines, each "garden: " and a line feed.
 func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     switch plan {
-    case .request(let q) where q.kind == SOURCE_BUILD && q.flags & SOURCE_RUNTIME == 0:
+    case .request(let q) where q.kind == SOURCE_BUILD:
+        if q.flags & (SOURCE_RUNTIME | SOURCE_LINK) != 0 {
+            let status = try sourceRequest(c, q, out: out, err: err)
+            if status == SYS_E_BUSY { throw Failure("a source build is already in progress") }
+            return status
+        }
         var bytes = Data()
         var overflow = false
         let status = try sourceRequest(c, q, out: { part in
