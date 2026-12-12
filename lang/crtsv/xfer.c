@@ -271,8 +271,8 @@ static void g_settled(struct g_chan* ch) {
 }
 
 /* A record for a capability that arrived: a wchan's with SEND, or an
- * rchan's with RECV, counted from here with no credit. A capability the
- * pull refuses is no endpoint with RECV: its record reads as closed. */
+ * rchan's with RECV. Import adds no credit and preserves any pull on
+ * another handle for the same endpoint. A refused reader is closed. */
 static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     int64_t        i = g_chan_slot();
     struct g_chan* ch = &g_chans[i];
@@ -288,7 +288,7 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     }
     ch->readers = 1;
     ch->sv_r = (int64_t)cap;
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, cap, 0, 0, 0, 0, 0) != 0) {
+    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, cap, 0, 0, 0, 0, 0) != 0) {
         ch->closed_r = 1;
         return i;
     }

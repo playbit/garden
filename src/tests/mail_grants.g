@@ -11,10 +11,11 @@ type Grants = rec
 fn release handle cap Any = { drop handle }
 
 -- No suspension since open. This newly imported reader is still settling.
-fn take grant Grants, control wchan Grants = {
+fn take grant Grants, control wchan Grants, ready rchan int = {
+  use std.mailbox
   var g = grant
   if let port = g.port then {
-    let _, packets = std.mailbox.packets port
+    let _, packets = mailbox.packets port
     let first = try recv packets
     assert first.size == 1 && first.bytes[0] == 11
     let second = try recv packets
@@ -23,17 +24,22 @@ fn take grant Grants, control wchan Grants = {
   if let rawport = g.direct then {
     var direct = rawport
     var buf = arr 8 byte
-    let size, gift = std.mailbox.read direct buf
+    let size, gift = mailbox.read direct buf
     assert size == 1 && buf[0] == 21
     let mem = try gift
     assert memsize mem == 4096
+    try sendraw control "D" None
+    assert try recv ready == 42
+    let n, empty = mailbox.read direct buf
+    assert n == 1 && buf[0] == 22
+    if empty then panic "unexpected raw attachment"
   } else panic "missing raw grant"
   if let abandoned = g.discard then drop abandoned else panic "missing discard grant"
   if let abandoned = g.erased then release abandoned else panic "missing erased grant"
   if let port = g.stream then {
-    let _, stream = std.mailbox.open port
+    let _, stream = mailbox.open port
     var reader = stream
-    assert !std.mailbox.prefetch reader 4
+    assert !mailbox.prefetch reader 4
     let packet = try recv reader
     assert packet.len == 1 && packet[0] == 61
   } else panic "missing byte grant"
@@ -84,8 +90,8 @@ fn read_byte reader rchan arr byte, result wchan int = {
   try send result (int bytes[0])
 }
 
--- A second grant names the same endpoint. Merely receiving and dropping
--- it must preserve the credit already issued on the first handle.
+-- Each duplicate names the endpoint of a parked reader. Drop one unopened,
+-- poll one with no byte available, and keep just the writer of the third.
 fn duplicate control wchan Grants, grants rchan Grants = {
   var first = try recv grants
   if let port = first.stream then {
@@ -99,7 +105,20 @@ fn duplicate control wchan Grants, grants rchan Grants = {
     yield ()
     try sendraw control "P" None
     var second = try recv grants
-    if let alias = second.stream then drop alias else panic "missing duplicate"
+    if let alias = second.discard then drop alias else panic "missing unused duplicate"
+    if let alias = second.direct then {
+      var rawport = alias
+      var buf = arr 1 byte
+      let n, gift = std.mailbox.read rawport buf
+      assert n == -7
+      if gift then panic "attachment on empty raw poll"
+    } else panic "missing raw duplicate"
+    if let alias = second.port then {
+      let output, unused = std.mailbox.packets alias
+      drop unused
+      var writer = output
+      assert std.mailbox.submit writer "W" >= 0
+    } else panic "missing packet duplicate"
     try sendraw control "Q" None
     select {
       recv result value => assert value == 73
@@ -120,7 +139,7 @@ fn main = {
   try sendraw control "A" signal
   assert try recv ready == 42
   select {
-    recv grants grant => take grant (clone control)
+    recv grants grant => take grant (clone control) ready
     default => panic "missing queued Mailboxes"
   }
   duplicate control grants

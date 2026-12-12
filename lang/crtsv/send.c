@@ -434,8 +434,8 @@ G_RT uint8_t g_randombytes(void* dst, int64_t n) {
     return 1;
 }
 
-/* A duplex mailbox has no G channel record. Its only reader pulls exactly
- * once and cancels the credit before returning to the scheduler. */
+/* A raw duplex mailbox has no G channel record. Opt in to counted
+ * delivery before passing the peer end. */
 G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     struct g_chan* ch = g_chan_at(control);
     if (size < 0 || size > SYS_MSG_MAX || !ch->sv)
@@ -515,26 +515,27 @@ G_RT int g_mail_submit_many(
     return 1;
 }
 
-G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+/* Messages already captured with the grant precede its CQ events. A
+ * nonzero-sequence CLOSED completes a send and belongs to its sender. */
+static int64_t mail_read_queued(int64_t port, void* out, int64_t capacity, int64_t* gift) {
     const struct sys_event* saved = g_mail_take(port);
-    int64_t                 result = saved ? 0 : hcall(SYS_OP_MSG_RECV, port, 1, 0, 0, 0, 0);
-    if (result > 0 || result == SYS_E_CLOSED) {
-        int64_t cancel = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
-        if (cancel < 0)
-            return cancel;
-    }
     for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
         const struct sys_event* e = saved ? saved : cell_event_peek(k);
         if (!e)
             break;
         if (e->endpoint != (uint64_t)port)
             continue;
-        if (e->kind == SYS_EVENT_CLOSED) {
+        if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
+            uint64_t seq;
+            memcpy(&seq, e->payload, sizeof seq);
+            if (seq != 0)
+                continue;
             cell_event_remove(k);
             return SYS_E_CLOSED;
         }
         if (e->kind != SYS_EVENT_MESSAGE)
             continue;
+        int64_t result;
         if (e->size > capacity || e->ncaps > 1
             || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
         {
@@ -550,8 +551,22 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
             cell_event_remove(k);
         return result;
     }
-    return result < 0 ? result : SYS_E_BUSY;
+    return SYS_E_BUSY;
 }
+
+G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+    *gift = 0;
+    int64_t result = mail_read_queued(port, out, capacity, gift);
+    if (result != SYS_E_BUSY)
+        return result;
+    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 0, 0, 0, 0, 0);
+    if (poll < 0 && poll != SYS_E_CLOSED)
+        return poll;
+    /* An older pull can also have delivered to this handle. */
+    result = mail_read_queued(port, out, capacity, gift);
+    return result == SYS_E_BUSY && poll == SYS_E_CLOSED ? SYS_E_CLOSED : result;
+}
+
 /* sendraw (lang.md 2): n bytes at p as one message on the channel h, with
  * the gift when it is not 0. how says what the gift is (lang/cmsg.c
  * xsendraw): a Memory capability, of which a READ clone goes, the giver's

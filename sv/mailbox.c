@@ -608,6 +608,7 @@ static int taker(const struct receiver* r, const struct cell* k) {
 
 /* The oldest message queued at any endpoint the cell may take from now,
  * and the cell's record of that endpoint; NULL when there is none. The
+ * optional one-shot receiver is eligible even with zero credit. The
  * same pass finds in *closed a record of an endpoint the cell pulls from
  * with a credit left, closed for receivers and drained, which is owed
  * CLOSED (docs/mailbox.md 2). One walk per delivered event of the cell's
@@ -618,7 +619,10 @@ static int taker(const struct receiver* r, const struct cell* k) {
  * it, which every other cell's doorbell waits for. Bound: the records
  * made. */
 static struct message* oldest_takeable(
-    struct cell* c, struct receiver** taker, struct receiver** closed) {
+    struct cell*           c,
+    const struct receiver* once,
+    struct receiver**      taker,
+    struct receiver**      closed) {
     struct message* best = NULL;
     *taker = NULL;
     *closed = NULL;
@@ -630,7 +634,7 @@ static struct message* oldest_takeable(
         if (n++ == made) {
             sv_die("bug: a cell's records in use are more than its table made");
         }
-        if (r->recv_held == 0 || (r->counted && r->credit == 0)) {
+        if (r->recv_held == 0 || (r->counted && r->credit == 0 && r != once)) {
             continue; /* counted ahead of a capability that has not come, or no credit */
         }
         struct message* m = queue_peek(object_queue(r->object));
@@ -640,7 +644,8 @@ static struct message* oldest_takeable(
                 *taker = r;
             }
         } else if (
-            *closed == NULL && r->counted && object_at(object_at(r->object)->peer)->senders == 0)
+            *closed == NULL && r->counted && r->credit != 0
+            && object_at(object_at(r->object)->peer)->senders == 0)
         {
             *closed = r;
         }
@@ -1134,6 +1139,14 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
     return h;
 }
 
+/* One MSG_RECV with SYS_RECV_NOW. It may take a single message after any
+ * outstanding credits. Only the first delivery pass of the syscall sees
+ * this request. Clearing receiver records that the poll took its message. */
+struct receive_poll {
+    struct receiver* receiver;
+    uint64_t         handle;
+};
+
 /* The oldest message the cell may take: its capabilities into the table
  * (no room for them ends the cell; no room in its share for a Space one
  * refuses that one, take_cap), a credit consumed where the cell
@@ -1141,10 +1154,10 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
  * taken means on the receiving cell's CQ). With none, CLOSED for an
  * endpoint the cell pulls from with a credit left, closed for receivers
  * and drained, its credits cleared (docs/mailbox.md 2). */
-static int deliver_message(struct cell* c, struct sys_event* e) {
+static int deliver_message(struct cell* c, struct sys_event* e, struct receive_poll* poll) {
     struct receiver* r;
     struct receiver* closed;
-    struct message*  m = oldest_takeable(c, &r, &closed);
+    struct message*  m = oldest_takeable(c, poll ? poll->receiver : NULL, &r, &closed);
     if (m == NULL) {
         if (closed == NULL) {
             return 0;
@@ -1163,9 +1176,10 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
      * here takes a slot from c, nor moves a record, a growth included; the
      * capabilities that enter below enter records of their own, and what
      * the take owes (queue_take) is delivered after this delivery, not
-     * inside it (mailbox_deliver). The event names the record's handle, one of its
-     * slots with RECV (struct receiver, pull_handle). */
-    uint64_t    endpoint = r->pull_handle;
+     * inside it (mailbox_deliver). The poll takes its turn after this
+     * record's credits have received on their own handle. */
+    bool        polled = poll && poll->receiver == r && r->credit == 0;
+    uint64_t    endpoint = polled ? poll->handle : r->pull_handle;
     struct cap* named = cap_lookup(&c->caps, endpoint, SYS_OBJ_CHANNEL);
     if (named == NULL || named->object != r->object || (named->rights & SYS_RIGHT_RECV) == 0) {
         sv_die("bug: a record's handle names no slot of the cell's with RECV on its endpoint");
@@ -1178,7 +1192,9 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
     if (m->size != 0) {
         memcpy(e->payload, m->payload, m->size);
     }
-    if (r->counted) {
+    if (polled) {
+        poll->receiver = NULL;
+    } else if (r->counted) {
         if (r->credit == 0) {
             sv_die("bug: a counted cell took a message without a credit");
         }
@@ -1194,7 +1210,7 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
  * running on another core (docs/m3.md 2): its cq_tail only grows, so one
  * read of it is a safe bound, and the barriers here pair with the
  * runtime's (cell/hcall.c). A cell that has ended gets nothing. */
-static void deliver_one(struct cell* c, const struct queue* offered) {
+static void deliver_one(struct cell* c, const struct queue* offered, struct receive_poll* poll) {
     if (c->state == CELL_DONE || c->state == CELL_FREE || c->stopping) {
         return; /* a cell about to end takes nothing more */
     }
@@ -1209,7 +1225,7 @@ static void deliver_one(struct cell* c, const struct queue* offered) {
     /* Bound: room is at most SYS_CQ_ENTRIES. */
     for (uint32_t room = SYS_CQ_ENTRIES - (c->cq_head - tail); room > 0; room--) {
         struct sys_event* e = cq_entry(c);
-        if (!deliver_own(c, e) && !deliver_note(c, e) && !deliver_message(c, e)) {
+        if (!deliver_own(c, e) && !deliver_note(c, e) && !deliver_message(c, e, poll)) {
             break;
         }
         c->cq_head++;
@@ -1290,7 +1306,7 @@ static bool offer_cells(struct object* o, struct queue* q, uint64_t lo, uint32_t
             continue;
         }
         uint32_t first = q->head;
-        deliver_one(k, q);
+        deliver_one(k, q, NULL);
         cell_wake_if_waiting(k);
         if (q->head != first)
             return true;
@@ -1411,12 +1427,12 @@ static void offer(uint32_t e) {
 /* Finish the offer before serving the cells it reached, so a sender's
  * completion cannot make it take the next offered message out of turn.
  * Resuming a port may queue its deferred EOF once (docs/m6.md 2). */
-static void run_delivery(struct cell* c, uint32_t endpoint) {
+static void run_delivery(struct cell* c, uint32_t endpoint, struct receive_poll* poll) {
     if (!sv_locked() || deliver_depth || deliver_first || deliver_last)
         sv_die("bug: delivery outside the lock or another delivery still running");
     deliver_depth = 1;
     if (c != NULL)
-        deliver_one(c, NULL);
+        deliver_one(c, NULL, poll);
     do {
         if (endpoint != UINT32_MAX)
             offer(endpoint);
@@ -1427,7 +1443,7 @@ static void run_delivery(struct cell* c, uint32_t endpoint) {
                 deliver_last = NULL;
             k->deliver_next = NULL;
             k->deliver_queued = 0;
-            deliver_one(k, NULL);
+            deliver_one(k, NULL, NULL);
             cell_wake_if_waiting(k);
         }
         clipboard_resume();
@@ -1441,11 +1457,11 @@ void mailbox_deliver(struct cell* c) {
     if (deliver_depth)
         deliver_later(c);
     else
-        run_delivery(c, UINT32_MAX);
+        run_delivery(c, UINT32_MAX, NULL);
 }
 
 void cell_offer(uint32_t endpoint) {
-    run_delivery(NULL, endpoint);
+    run_delivery(NULL, endpoint, NULL);
 }
 
 /* Validate e distinct attachments, already copied from the cell, before
@@ -1712,7 +1728,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0
         || (s->flags != 0 && s->flags != SYS_RECV_CANCEL && s->flags != SYS_RECV_IF_SENT
-            && s->flags != SYS_RECV_COUNTED))
+            && s->flags != SYS_RECV_COUNTED && s->flags != SYS_RECV_NOW))
     {
         return SYS_E_INVALID;
     }
@@ -1725,7 +1741,7 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(ep->object);
     struct receiver*     r = cap_receiver(&c->caps, ep); /* the handle's slot's own: no search */
-    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL) {
+    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL || s->flags == SYS_RECV_NOW) {
         if (s->b != 0) {
             return SYS_E_INVALID;
         }
@@ -1733,6 +1749,14 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
         if (s->flags == SYS_RECV_CANCEL) {
             r->credit = 0;
             r->pull_handle = s->a;
+        } else if (s->flags == SYS_RECV_NOW) {
+            struct receive_poll poll = { .receiver = r, .handle = s->a };
+            run_delivery(c, UINT32_MAX, &poll);
+            if (!poll.receiver)
+                return 1;
+            if (object_queue(r->object)->count == 0
+                && object_at(object_at(r->object)->peer)->senders == 0)
+                return SYS_E_CLOSED;
         }
         return 0;
     }

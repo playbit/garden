@@ -19,20 +19,30 @@ static const struct sys_event* message(int64_t h) {
     }
 }
 
-/* Send an alias after the first reader has pulled and before its byte is sent. */
+/* Give three aliases to a reader that has already pulled. The peer drops one,
+ * polls one, and uses the third as a writer before this side sends byte 73. */
 static void duplicate(int64_t control) {
     const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
     int64_t        first;
     int64_t        port = cell_channel_create(1, rights, rights | SYS_RIGHT_DUPLICATE, &first);
     cell_assert(port > 0 && first > 0);
-    int64_t alias = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
-    cell_assert(alias > 0);
+    int64_t aliases[3];
+    for (uint32_t i = 0; i < 3; i++) {
+        aliases[i] = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
+        cell_assert(aliases[i] > 0);
+    }
     static const struct sys_cap_slot stream[6] = { [5] = { .tag = 1 } };
     cell_assert(cell_msg_send(control, stream, sizeof stream, &first, 1, 0) >= 0);
     const struct sys_event* e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'P');
     cell_event_done();
-    cell_assert(cell_msg_send(control, stream, sizeof stream, &alias, 1, 0) >= 0);
+    static const struct sys_cap_slot slots[6] = {
+        [0] = { .tag = 1 }, [1] = { .tag = 1 }, [2] = { .tag = 1 }
+    };
+    cell_assert(cell_msg_send(control, slots, sizeof slots, aliases, 3, 0) >= 0);
+    e = message(port);
+    cell_assert(e->size == 1 && e->payload[0] == 'W');
+    cell_event_done();
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'Q');
     cell_event_done();
@@ -65,6 +75,14 @@ void cell_main(const struct sys_boot_info* boot) {
     };
     cell_assert(cell_msg_send(control, payload, sizeof payload, gifts, 6, 0) >= 0);
     static const int64_t ready = 42;
+    cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
+    /* The grant has arrived and its standing Memory message has been read.
+     * Queue fresh data for the raw poll before waking its receiver. */
+    e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'D');
+    cell_event_done();
+    static const uint8_t fresh = 22;
+    cell_assert(cell_msg_send(ports[1], &fresh, 1, NULL, 0, 0) == 0);
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
     e = message(control);
     cell_assert(e->size == sizeof payload && e->ncaps == 1);

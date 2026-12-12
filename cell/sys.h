@@ -373,6 +373,10 @@
  * any credit and the handle its delivery will name. A raw Mailbox grant
  * can alias a reader that already asked for its next message. */
 #define SYS_RECV_COUNTED 0x4
+/* MSG_RECV with b = 0: take one message now if available after outstanding
+ * credits. A raw Mailbox poll cannot leave a credit or redirect delivery on
+ * another handle. The next bit after COUNTED. */
+#define SYS_RECV_NOW 0x8
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -606,8 +610,8 @@
  * endpoint it holds RECV on from the moment it holds it, standing: the
  * messages flow to its CQ as it has room. Its first MSG_RECV on the
  * endpoint makes it counted there, for as long as it holds the endpoint:
- * it takes a message only while it has a credit, and each message takes
- * one. The oldest message at an endpoint goes to a taker with room, the
+ * each delivery takes one credit, or one synchronous SYS_RECV_NOW poll.
+ * The oldest message at an endpoint goes to a taker with room, the
  * one after the last served when several have; a message nobody can take
  * waits in the queue, SYS_CHANNEL_DEPTH slots, and a sender sees
  * SYS_E_FULL only when that is full. Events arrive in send order across
@@ -930,6 +934,9 @@
                                    /* SYS_RECV_CANCEL with b = 0 clears them;     */
                                    /* SYS_RECV_COUNTED with b = 0 preserves them  */
                                    /* and their delivery handle, result 0;         */
+                                   /* SYS_RECV_NOW with b = 0 polls for one now;  */
+                                   /* result 1 if posted, 0 if unavailable, or    */
+                                   /* SYS_E_CLOSED if drained and closed.         */
                                    /* SYS_RECV_IF_SENT pulls when the doorbell's  */
                                    /* send before it completes, if it does. The   */
                                    /* cell is counted on the endpoint from its     */

@@ -3288,6 +3288,57 @@ static void counted_alias(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
 }
 
+/* A one-shot read through an alias leaves all earlier credits and their
+ * delivery handle intact. A full CQ defers even a ready message until a
+ * fresh poll. Draining the closed endpoint yields no unsolicited CLOSED. */
+static void poll_alias(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    object_create_channel(2, 0, &a->share, &left, &right);
+    uint64_t        original = give(a, left, SYS_RIGHT_RECV), alias = give(a, left, SYS_RIGHT_RECV);
+    uint64_t        sender = give(b, right, SYS_RIGHT_SEND);
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = original, .b = SYS_CQ_ENTRIES };
+    struct sys_slot poll = { .op = SYS_OP_MSG_RECV, .a = alias, .flags = SYS_RECV_NOW };
+    struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = sender };
+    struct sys_slot invalid = poll;
+    invalid.b = 1;
+    CHECK(mail_op(0, invalid) == SYS_E_INVALID);
+    invalid.b = 0;
+    invalid.flags |= SYS_RECV_COUNTED;
+    CHECK(mail_op(0, invalid) == SYS_E_INVALID);
+    invalid = poll;
+    invalid.a = sender;
+    CHECK(mail_op(1, invalid) == SYS_E_RIGHTS);
+
+    uint32_t first = a->cq_head;
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES && mail_op(0, poll) == 0);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        CHECK(mail_op(1, send) == 0 && a->cq_head == first + i + 1);
+        const struct sys_event* e = mail_event(a, first + i);
+        CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == original);
+    }
+    uint32_t full = a->cq_head;
+    CHECK(mail_op(1, send) == 0 && mail_op(1, send) == 0);
+    CHECK(mail_op(0, poll) == 0 && a->cq_head == full);
+    a->ring->cq_tail = full;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full);
+    CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 1);
+    const struct sys_event* first_polled = mail_event(a, full);
+    CHECK(first_polled->kind == SYS_EVENT_MESSAGE && first_polled->endpoint == alias);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
+    CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 2);
+    const struct sys_event* last = mail_event(a, full + 1);
+    CHECK(
+        last->kind == SYS_EVENT_MESSAGE && last->endpoint == alias
+        && last->seq > first_polled->seq);
+    CHECK(mail_op(0, poll) == SYS_E_CLOSED && a->cq_head == full + 2);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = original }) == 0);
+}
+
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
  * compete for the next free slot on the same CQ (docs/mailbox.md 4).
  * Start with empty CQs and retire one entry per doorbell. */
@@ -4081,6 +4132,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     blob_table_bound();
     pull_if_sent();
     counted_alias();
+    poll_alias();
     room_waiters();
     space_charge_follows();
     /* A task can disappear between doorbells with an unterminated line. */
