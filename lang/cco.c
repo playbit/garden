@@ -1444,12 +1444,13 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         } else {
             eline(
                 em,
-                "if (%s < 0 && g_sel_send(%s, %s%s, %s)) {",
+                "if (%s < 0 && g_sel_send(%s, %s%s, %s, %d)) {",
                 f,
                 chans[count],
                 varsize(em, elem) ? "" : "&",
                 vals[count],
-                sizes[count]);
+                sizes[count],
+                has_default);
         }
         em->indent++;
         eline(em, "%s = %u;", f, count);

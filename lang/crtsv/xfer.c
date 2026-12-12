@@ -32,11 +32,6 @@ static void g_require_xfer_room(void) {
         G_FAIL("channel: sv has no room to transfer the channel value\n");
 }
 
-/* The seq of a wait whose send found every slot of the queue used and
- * waits for sv's word of room (SYS_EVENT_ROOM): no seq of sv's, which
- * count up from 1. */
-enum { G_SEQ_ROOM = -1 };
-
 /* A negative handle is a capability sv refused the cell in an event, SYS_E_FULL in
  * its place (cell/sys.h, SYS_EVENT_MESSAGE): none to drop. */
 static void g_sv_drop(uint64_t h) {

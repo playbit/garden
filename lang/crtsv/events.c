@@ -363,10 +363,26 @@ G_COLD int g_sv_dispatch(void) {
         if (e->kind == SYS_EVENT_ROOM) {
             /* Released first: the sends below ring, and sv has the entry
              * for what they bring. */
-            struct g_chan* ch = g_sv_record(e->endpoint, 0);
+            uint64_t       endpoint = e->endpoint;
+            struct g_chan* ch = g_sv_record(endpoint, 0);
             cell_event_done();
             if (ch != (struct g_chan*)0) {
                 g_sv_resend(ch);
+            } else if (endpoint == 0) {
+                /* One pending slot became available to the whole cell.
+                 * A retired handle's late ROOM can also name zero.
+                 * Either way only wake selects, never commit a send. */
+                for (uint32_t i = 1; i <= g_co_count; i++) {
+                    struct g_co* co = &g_cos[i];
+                    if (co->status != G_WAIT_SELECT)
+                        continue;
+                    for (uint32_t k = 0; k < co->nwait; k++) {
+                        if (co->w[k].seq == G_SEQ_ROOM) {
+                            g_fire((int32_t)(i * G_WAIT_MAX + k), -2);
+                            break;
+                        }
+                    }
+                }
             }
             continue;
         }

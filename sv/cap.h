@@ -325,11 +325,11 @@ struct queue {
     uint32_t       head;  /* the oldest message, when count > 0 */
     uint32_t       count; /* 0..SYS_CHANNEL_DEPTH */
     /* The slots that wait for room here (docs/mailbox.md 3): capabilities
-     * with SEND on the peer endpoint whose send found every slot used and
+     * with SEND on the peer endpoint whose send could not proceed and
      * asked to be told (SYS_MSG_ROOM), a list through them in the order
      * they came (struct cap, room): the first's cell and its index in that
-     * cell's table, and the last's, a slot 0 for none. Empty unless every
-     * slot above is used. In the queue's last page, which its messages
+     * cell's table, and the last's, a slot 0 for none. Empty while the
+     * buffer has space. In the queue's last page, which its messages
      * leave room in. */
     uint32_t room_cell;
     uint32_t room_slot;

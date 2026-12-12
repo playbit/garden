@@ -35,13 +35,14 @@
  *    the cell in a send. A queue with all its slots used is a wait: the
  *    send asks sv to say when there is room (SYS_MSG_ROOM, docs/mailbox.md
  *    decision 14), the sender parks on the record, and the ROOM event
- *    sends for those parked, in order (lang/crtsv/send.c g_sv_resend); a
- *    channel's depth and fill are whoever made it's. A message whose
+ *    retries ordinary sends in order (lang/crtsv/send.c g_sv_resend).
+ *    A blocking select asks for ROOM with NOW. Only the coroutine may
+ *    retry its cases and commit one. A message whose
  *    handles sv will not carry on that channel is false, and so is a send
  *    sv has no room for and tells nothing more of: one toward a device's
  *    end, or of a cell with SYS_SENDS_PENDING_MAX sends pending. The
  *    coroutine keeps which it was, and a failed try says so. A message is
- *    at most SYS_MSG_MAX bytes; a canceled sender sends with SYS_MSG_NOW
+ *    at most SYS_MSG_MAX bytes; a canceled ordinary send uses SYS_MSG_NOW
  *    and never waits; a send sv holds pending cannot be taken back, so a
  *    sender canceled while it waits for its TAKEN may still be received,
  *    and one canceled while it waits for room has sent nothing. A send
@@ -88,8 +89,7 @@
  *    it is passed on; neither ends the cell.
  *
  * Limits stated rather than built, each for want of something sv does not
- * say (lang.md 8): a select does not wait on a send to another cell; a
- * cell that waits on other cells while a message it has no room for
+ * say (lang.md 8): a cell that waits on other cells while a message it has no room for
  * heads its queue ends with a message, which a
  * peer that sends it large or handle-laden messages unasked can bring
  * about, but for a spawn, whose start is read from behind that message
