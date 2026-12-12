@@ -545,6 +545,10 @@ fn main = {
     assert link.sample delayed now (int (i * 6sec)) now == int (i * 6sec)
   }
   assert link.sample delayed (start + 29sec) (int 29sec) (start + 29sec) == int 29sec
+  var rollback = link.Clock { last = start, wall = int 100sec }
+  let late = start + 9sec
+  assert link.sample rollback (start + 1sec) (int 9sec) late == int 9sec
+  assert link.sample rollback late (int 36sec) late == int 36sec
   parts ()
   prefilled ()
   let trace = replay 17

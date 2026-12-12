@@ -514,14 +514,23 @@ fn sample c ref Clock, before MonoTime, wall int, after MonoTime -> int = {
   if wall > high then {
     c.elapsed = c.elapsed + (wall - high)
     c.wall = wall
-  } else if wall < low then c.wall = wall + int (after - before)
+  } else if wall < low then c.wall = wall
   c.elapsed
 }
 
+-- A backward step makes the old offset unusable. Read again if
+-- preempted, to narrow the uncertainty of the new baseline. Use
+-- the wall value itself so we never assume sleep already counted.
 fn elapsed c ref Clock -> int = {
-  let before = monotime ()
-  let wall = walltime ()
-  sample c before wall (monotime ())
+  var before = monotime ()
+  var wall = walltime ()
+  var after = monotime ()
+  if after - before > 1ms && wall < c.wall + int (before - c.last) then {
+    before = monotime ()
+    wall = walltime ()
+    after = monotime ()
+  }
+  sample c before wall after
 }
 
 -- The first empty record pins the peer. Allow one term for the second

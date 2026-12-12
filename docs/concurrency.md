@@ -364,9 +364,11 @@ The guest monotonic clock can stop while the Mac sleeps. The link also
 counts elapsed [host-corrected wall time](time.md). It brackets each
 wall read with two monotonic reads so a scheduling delay alone cannot
 count as sleep. A forward clock step may close a link early.
-After an observed backward step, it
-measures further wall time from the corrected clock without giving
-back any time already counted. Host correction arrives asynchronously,
+After an observed backward step, it measures from the corrected clock
+without giving back any time already counted. It retries a slow read
+once on rollback. The new baseline can be early by the duration of that
+read. Sleep and an offsetting wall change between samples cannot be
+distinguished. Host correction arrives asynchronously,
 so a guest can run before it learns how long it slept. This suffices
 only for a link between independently running cells. Remote spawn
 requires a sleep-inclusive clock and an execution barrier that checks
