@@ -11,7 +11,7 @@ SDK_TOOL := $(SDK_ENV) $(LLVM_PKG)/bin/llvm
 SDK_CC := $(SDK_TOOL) $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
 SDK_OBJS := $(addprefix $(SDK_REF)/,$(CELL_OBJS))
 ifeq ($(TARGET),macos)
-SDK_PROGRAMS := apps/gpu.g apps/home.g apps/clipboard.g apps/quicprovider.g apps/gardenap.g apps/vault.g tests/counter.g
+SDK_PROGRAMS := apps/gateway.g apps/gpu.g apps/home.g apps/clipboard.g apps/quicprovider.g apps/gardenap.g apps/vault.g tests/counter.g
 SDK_PROGRAM_OBJS := $(SDK_PROGRAMS:%=$(SDK_REF)/%.o)
 endif
 ifeq ($(TARGET),web)

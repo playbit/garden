@@ -18,7 +18,7 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     if (x->n == SYS_MSG_CAPS) {
         G_FAIL("send: more than SYS_MSG_CAPS handles in a message\n");
     }
-    if (kind != G_K_CAP) {
+    if (kind == G_K_W || kind == G_K_R) {
         struct g_chan* ch = g_chan_at(*field);
         if (ch->duplex) {
             g_refused = G_NO_WAY;
@@ -97,7 +97,7 @@ static void g_sv_room_gone(struct g_chan* ch) {
 static void g_out_sent(struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         int64_t* field = x->field[i];
-        if (x->kind[i] != G_K_CAP) {
+        if (x->kind[i] == G_K_W || x->kind[i] == G_K_R) {
             struct g_chan* ch = g_chan_at(*field);
             if (!x->made[i]) {
                 int64_t moved = (int64_t)x->caps[i].handle;
@@ -120,6 +120,8 @@ static void g_out_sent(struct g_xfer* x) {
                 g_wchan_drop(*field);
             else
                 g_rchan_drop(*field);
+        } else if (x->kind[i] == G_K_MAILBOX) {
+            g_mail_forget(*field);
         }
         *field = 0;
     }
@@ -157,12 +159,15 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
         }
         if (!take) {
             x->i++;
-            x->recs += d->kind != G_K_CAP;
+            x->recs += d->kind == G_K_W || d->kind == G_K_R;
             continue;
         }
         int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
         uint64_t cap = x->caps[x->i++].handle;
-        if (d->kind == G_K_CAP) {
+        if (d->kind == G_K_MAILBOX) {
+            g_mail_grant((int64_t)cap);
+            *field = (int64_t)cap;
+        } else if (d->kind == G_K_CAP) {
             *field = (int64_t)cap;
         } else {
             *field = g_chan_import(cap, d->kind == G_K_R, d->tag);
@@ -192,6 +197,8 @@ static void g_msg_drop(uint32_t tag, void* p) {
             g_wchan_drop(*field);
         } else if (d->kind == G_K_R) {
             g_rchan_drop(*field);
+        } else if (d->kind == G_K_MAILBOX) {
+            g_mailbox_drop(*field);
         } else if (*field != 0) {
             g_sv_drop((uint64_t)*field);
         }
@@ -225,7 +232,16 @@ G_COLD void g_sv_last_w(struct g_chan* ch) {
 }
 
 G_COLD void g_sv_last_r(struct g_chan* ch) {
+    if (ch->duplex)
+        g_mail_forget(ch->sv_r);
+    /* With the writer alive the slot stays in sv, so dropping it cannot
+     * retire a pull. Only a reader that asked may cancel the shared credit. */
+    if (ch->sv_r && ch->sv_r == ch->sv_w && ch->credits > ch->polled
+        && hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, ch->sv_r, 0, 0, 0, 0, 0) != 0)
+        G_FAIL("channel: sv refused to retire a reader's credit\n");
     g_stash_drop(ch);
+    ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
+    ch->cap = 0;
     g_settled(ch);
     ch->credits = 0;
     ch->then_seq = 0;

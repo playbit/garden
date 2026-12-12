@@ -303,14 +303,14 @@ sequenceDiagram
 2. Two `tests/kvsync` in one Garden: both print one root hash after the two
    pulls; a reboot of both prints it again.
 3. Two Gardens on the Mac, `garden boot -n a gateway=0 peer=1
-   _build/apps/gateway.bin _build/tests/kvsync.bin`, the same as `b`,
+   _build/apps/gateway.g.bin _build/tests/kvsync.bin`, the same as `b`,
    `garden link a b`: both print one root hash; `garden halt` both;
    booted and linked again, both print one hash over the entries of both
    boots.
 4. docs/measurements/ has: a pull 10 and 1,000 entries apart between two
    cells, in frames, bytes, round trips and time; the snapshot of 10,000
    entries; the same through `garden link` between two Gardens.
-5. `tests/hello`, the K1 and K2 apps, `apps/gateway` and `garden`
+5. `tests/hello`, the K1 and K2 apps, `sys.gateway.main` and `garden`
    unchanged.
 6. `lib/kvts.c` allocates nothing, every buffer is fixed, every loop is
    bounded, no function recurses, and nothing a peer sends can make a

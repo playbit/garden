@@ -267,6 +267,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
                 x->a == CAP_MEMORY      ? "capmem"
                 : x->a == CAP_CHANNEL   ? "capchan"
                 : x->a == CAP_DISPLAY   ? "capdisp"
+                : x->a == CAP_INSTANCE  ? "capinstance"
                 : x->a == CAP_MAILBOX   ? "capmailbox"
                 : x->a == CAP_SPACE     ? "capspace"
                 : x->a == CAP_CLIPBOARD ? "capclip"
@@ -2188,7 +2189,13 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
         case TY_OPEN:  strcpy(buf, "cell_obj_drop"); return buf;
         case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
         case TY_CELL:  /* a Cell capability: its drop ends the cell (docs/mailbox.md 6) */
-        case TY_CAP:   strcpy(buf, "g_cap_drop"); return buf;
+        case TY_CAP:
+            strcpy(
+                buf,
+                x->kind == TY_CAP && (x->a == CAP_MAILBOX || x->a == CAP_ANY) && em->co->conc
+                    ? "g_mailbox_drop"
+                    : "g_cap_drop");
+            return buf;
         case TY_RCHAN:
         case TY_TASK:
             if (!has_handle(em->st, x->a)) {
@@ -2290,6 +2297,7 @@ void need_drop_protos(struct emitter* em) {
     if (em->co->conc) {
         ebuf_put(
             &em->decls,
+            "static __attribute__((unused)) void g_mailbox_drop(int64_t h);\n"
             "static void  g_wchan_drop(int64_t h);\n"
             "static void  g_rchan_drop(int64_t h);\n"
             "static int   g_rchan_last(int64_t h);\n"

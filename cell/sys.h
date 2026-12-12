@@ -369,6 +369,16 @@
  * and the credit is out from when the sender would have reached its
  * receive. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
+/* MSG_RECV with b = 0: make the cell counted, preserving any credit and
+ * its delivery handle. Unused credits addressed to this handle expire
+ * when it leaves. Result >> 1 identifies this cell's receiver while held,
+ * so aliases can coordinate pulls. Bit 0 certifies a bound device port's
+ * sole, nondelegable receive handle with no outstanding credit. */
+#define SYS_RECV_COUNTED 0x4
+/* MSG_RECV with b = 1..SYS_CQ_ENTRIES: take up to b messages now, after
+ * outstanding credits. Polls and byte-stream prefetch leave no credit that
+ * could redirect or crowd out another handle's receive. Next bit after COUNTED. */
+#define SYS_RECV_NOW 0x8
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -602,8 +612,8 @@
  * endpoint it holds RECV on from the moment it holds it, standing: the
  * messages flow to its CQ as it has room. Its first MSG_RECV on the
  * endpoint makes it counted there, for as long as it holds the endpoint:
- * it takes a message only while it has a credit, and each message takes
- * one. The oldest message at an endpoint goes to a taker with room, the
+ * each delivery takes one credit, or a slot in a synchronous SYS_RECV_NOW poll.
+ * The oldest message at an endpoint goes to a taker with room, the
  * one after the last served when several have; a message nobody can take
  * waits in the queue, SYS_CHANNEL_DEPTH slots, and a sender sees
  * SYS_E_FULL only when that is full. Events arrive in send order across
@@ -930,6 +940,12 @@
 #define SYS_OP_MSG_RECV 25         /* a = endpoint handle (RECV), b = credits to   */
                                    /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                    /* SYS_RECV_CANCEL with b = 0 clears them;     */
+                                   /* SYS_RECV_COUNTED with b = 0 preserves them  */
+                                   /* and identifies the receiver as above;       */
+                                   /* SYS_RECV_NOW polls for up to b now, result  */
+                                   /* the number posted. With none: SYS_E_CLOSED */
+                                   /* if drained and closed, SYS_E_BUSY if other */
+                                   /* handle's credit remains, otherwise 0.      */
                                    /* SYS_RECV_IF_SENT pulls when the doorbell's  */
                                    /* send before it completes, if it does. The   */
                                    /* cell is counted on the endpoint from its     */
@@ -1754,7 +1770,9 @@ struct sys_boot_message {
      * slot's handle has one type in the language and the notes of
      * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel sent to init go beside the payload with no tag. Init gives
-     * the GPU relay its duplex port in gpu_send. */
+     * the GPU relay its duplex port in gpu_send. From init to the gateway,
+     * INSTANCE uses display, AGENT, INIT and SOURCE use gpu_send for a
+     * single duplex Channel, and AP_SETUP uses send for its writer. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */

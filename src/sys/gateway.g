@@ -1,0 +1,318 @@
+-- Init's boot message as received by the gateway. The port, init and
+-- Source are each a duplex Channel. Home receives two directional ends.
+type Boot = rec
+  kind u32,
+  cell u32,
+  code int,
+  flags u32,
+  incarnation u32,
+  path arr 232 byte,
+  instance opt cap Instance,
+  input opt cap Input,
+  tree opt cap Memory,
+  tx opt wchan arr byte,
+  rx opt cap Mailbox,
+  port opt cap Mailbox,
+  pad arr 32 byte,
+  fullinc u64
+
+const RECORD_MAX int = 0x100000
+const AP_SETUP u32 = 33
+const AP_SELECT u32 = 34
+const BOOT_AP_SETUP u32 = 28
+const EXITED u32 = 106
+const PACKET_MAX int = 8 + RECORD_MAX
+
+global packet arr PACKET_MAX byte
+global have int
+global skip int
+global records int
+global errors int
+
+-- Zero routes to the operator. A Home reply belongs to the generation that asked.
+type Output = rec channel wchan arr byte, homeGeneration int
+
+fn min a int, b int -> int = if a < b then a else b
+
+fn blit dst view byte, src str = {
+  assert dst.len == src.len
+  for i in 0..src.len { dst[i] = src[i] }
+}
+
+-- Port replies are a byte stream. Each write fits SYS_MSG_MAX and the
+-- device returns zero once its output ring has accepted the bytes.
+-- Equal-size writes preserve the port stream on a refusal. A full
+-- device ring has no room for any later full piece in this doorbell.
+fn emit out ref Output, kind u32, payload str = {
+  if out.homeGeneration != 0 then {
+    if out.homeGeneration == home.generation then home.put kind payload
+    return
+  }
+  var chunk = arr 4000 byte
+  store chunk 0 kind
+  store chunk 4 (u32 payload.len)
+  let n = min 3992 payload.len
+  blit chunk[8..8 + n] payload[0..n]
+  if std.mailbox.submit out.channel chunk[0..8 + n] != 0 then panic "gateway: agent port refused a record"
+  var pos = n
+  var results = arr 16 int
+  while payload.len - pos >= 8000 {
+    let count = min 16 ((payload.len - pos) / 4000)
+    let end = pos + count * 4000
+    assert std.mailbox.submit_many out.channel payload[pos..end] 4000 results[0..count]
+    for i in 0..count { if results[i] != 0 then panic "gateway: agent port refused a record" }
+    pos = end
+  }
+  while pos < payload.len {
+    let end = min (pos + 4000) payload.len
+    if std.mailbox.submit out.channel payload[pos..end] != 0 then panic "gateway: agent port refused a record"
+    pos = end
+  }
+}
+
+fn bad out ref Output, kind u32, size u32, reason std.gateway.ErrorReason = {
+  errors = errors + 1
+  emit out (u32 std.gateway.MsgError) (encode std.gateway.Error { kind, size, reason, 0 })
+}
+
+fn done out ref Output, kind u32, result int = emit out (u32 std.gateway.MsgDone) (encode std.gateway.Done { kind, 0, result })
+
+fn record state ref State, out ref Output, kind u32, payload str = {
+  use std.gateway
+  records = records + 1
+  if out.homeGeneration == 0 && kind == 8 && payload.len == 0 then {
+    print "gateway: halt: " records " records processed, " errors " errors"
+    inspect.report ()
+    print "\n"
+  }
+  if out.homeGeneration == 0 && home.port out kind payload then return
+  if inspect.handle (ref state.inspect) out kind payload then return
+  if service.handle state out kind payload then return
+  if kind == AP_SETUP || kind == AP_SELECT then {
+    if payload.len > 4000 then bad out kind (u32 payload.len) gateway.ErrorSize else done out kind (provision.apply (ref state.ap) (kind == AP_SELECT) payload)
+    return
+  }
+  if kind == u32 gateway.MsgPing then {
+    if payload.len != 8 then bad out kind (u32 payload.len) gateway.ErrorSize else emit out (u32 gateway.MsgPong) payload
+  } else bad out kind (u32 payload.len) gateway.ErrorType
+}
+
+-- Host writes form one stream. A refused oversized record gets its error
+-- as soon as its header arrives, then exactly its payload is discarded.
+fn feed state ref State, tx ref Output, chunk str = {
+  var pos = 0
+  loop {
+    if pos >= chunk.len then break
+    if home.relaying () then home.cancel ()
+    if skip > 0 then {
+      let n = min skip (chunk.len - pos)
+      pos = pos + n
+      skip = skip - n
+    } else {
+      let want = if have < 8 then 8 else 8 + int (load u32 packet 4)
+      let n = min (want - have) (chunk.len - pos)
+      blit packet[have..have + n] chunk[pos..pos + n]
+      have = have + n
+      pos = pos + n
+      if have >= 8 then {
+        let kind = load u32 packet 0
+        let size = load u32 packet 4
+        if int size > RECORD_MAX then {
+          bad tx kind size std.gateway.ErrorSize
+          have = 0
+          skip = int size
+        } else if have == 8 + int size then {
+          record state tx kind packet[8..have]
+          have = 0
+        }
+      }
+    }
+  }
+}
+
+type State = rec
+  inspect inspect.State,
+  service service.State,
+  boots rchan Boot,
+  ap provision.State,
+  homeTx opt wchan arr byte,
+  homeRx opt rchan opt arr byte,
+  reader opt task int,
+  writer opt task int,
+  homeCell u32,
+  sourceCell int
+
+type Sent = rec generation int, ok bool
+
+type Exited = rec
+  cell u32,
+  flags u32,
+  code int,
+  path arr 232 byte,
+  incarnation u64
+
+fn closehome state ref State, port ref Output = {
+  home.close port
+  state.homeTx = None
+  state.homeRx = None
+  state.reader = None
+  state.writer = None
+}
+
+-- Init can grant the reader with several full Home messages already
+-- delivered. Keep them with the Mailbox so a slow handoff from readhome
+-- leaves the completion queue free for init and Source replies.
+fn event state ref State, b ref Boot, port ref Output = {
+  if b.kind == u32 BootClient then {
+    if home.active then panic "gateway: invalid Home grant"
+    if let tx = b.tx then state.homeTx = Some tx else panic "gateway: missing Home writer"
+    if let reader = b.rx then {
+      let _, rx = std.mailbox.open reader
+      let tx, incoming = channel opt arr byte
+      state.reader = Some (spawn coro readhome rx tx)
+      state.homeRx = Some incoming
+    } else panic "gateway: missing Home reader"
+    state.homeCell = b.cell
+    home.attach ()
+  } else if b.kind == u32 BootExited then {
+    emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
+    home.cells ()
+    if home.active && state.homeCell == b.cell then closehome state port
+    if state.sourceCell == int b.cell then {
+      state.service.sourceTx = None
+      state.service.sourceRx = None
+      state.sourceCell = -1
+      home.share ()
+    }
+  } else panic "gateway: unexpected boot message"
+}
+
+fn servehome state ref State, port ref Output, msg str = {
+  if home.active then {
+    var out = Output { channel = clone port.channel, homeGeneration = home.generation }
+    if let bytes = home.request msg port out then record state out (load u32 bytes 0) bytes[8..bytes.len]
+  }
+}
+
+fn writehome tx wchan arr byte, bytes arr byte, generation int, ack wchan Sent -> int = {
+  let ok = send tx bytes
+  let _ = send ack Sent { generation, ok }
+  0
+}
+
+-- A closed direction does not wake a select arm. Forward the last receive
+-- as None so a live Home can close its writer during a thread request.
+fn readhome rx rchan arr byte, tx wchan opt arr byte -> int = {
+  for bytes in rx { if !send tx (Some bytes) then return 0 }
+  let _ = send tx None
+  0
+}
+
+-- Each port message holds at most 4,000 bytes. Earlier messages in
+-- this batch cannot finish the record, even if Home takes a turn.
+fn run state ref State, port ref Output, reader rchan arr byte = {
+  var input = reader
+  let ack, written = channel Sent 1
+  let _, quiet = channel opt arr byte
+  let _, unused = channel std.mailbox.Packet
+  loop {
+    let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
+    if left >= 8000 then { let _ = std.mailbox.prefetch input (min 16 (left / 4000)) }
+    var next = clone quiet
+    if let tx = state.homeTx then {
+      var busy = false
+      if let w = state.writer then {
+        busy = true
+        state.writer = Some w
+      } else {
+        home.tell ()
+        if let bytes = home.next () then {
+          state.writer = Some (spawn coro writehome (clone tx) bytes home.generation (clone ack))
+          busy = true
+        }
+      }
+      state.homeTx = Some tx
+      if !busy && home.ready () then {
+        if let msg = home.stashed () then {
+          servehome state port msg
+          continue
+        }
+      }
+      if !busy && home.ready () || home.relaying () then {
+        if let rx = state.homeRx then {
+          next = clone rx
+          state.homeRx = Some rx
+        }
+      }
+    }
+    var source = clone unused
+    if let rx = state.service.sourceRx then {
+      source = clone rx
+      state.service.sourceRx = Some rx
+    }
+    select {
+      recv state.boots msg => {
+        var b = msg
+        event state b port
+      }
+      recv written sent => {
+        if sent.generation == home.generation then {
+          state.writer = None
+          if !sent.ok then closehome state port
+        }
+      }
+      recv source reply => service.idle reply
+      recv next msg => {
+        if let bytes = msg then servehome state port bytes else closehome state port
+      }
+      recv input bytes => feed state port bytes
+    }
+  }
+}
+
+-- Init grants the services before the operator port starts the event loop.
+fn main = {
+  use std.mailbox
+  let _, initial = endpoint Boot
+  var boots = initial
+  assert mailbox.padded boots 384 (u32 BootExited)
+  var state = State { sourceCell = -1, boots = clone boots }
+  for msg in boots {
+    var b = msg
+    match b.kind {
+      7 => state.inspect.instance = b.instance
+      4 => state.inspect.input = b.input
+      8 => { if let mem = b.tree then inspect.attach (ref state.inspect) mem }
+      BOOT_AP_SETUP => state.ap.writer = b.tx
+      13 => {
+        if let device = b.port then {
+          let tx, rx = mailbox.packets device
+          var checked = rx
+          assert mailbox.valid checked
+          state.service.initTx = Some tx
+          state.service.initRx = Some checked
+        } else panic "gateway: missing init grant"
+      }
+      16 => {
+        if let device = b.port then {
+          let tx, rx = mailbox.packets device
+          var checked = rx
+          assert mailbox.valid checked
+          state.service.sourceTx = Some tx
+          state.service.sourceRx = Some checked
+        } else panic "gateway: missing Source grant"
+        state.sourceCell = int b.cell
+      }
+      6 => {
+        if let device = b.port then {
+          let tx, rx = mailbox.open device
+          var port = Output { channel = tx }
+          run state port rx
+          return
+        }
+        panic "gateway: missing agent port"
+      }
+      _ => panic "gateway: unexpected initial grant"
+    }
+  }
+}

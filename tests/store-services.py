@@ -22,7 +22,7 @@ def garden(op, *args, check=True):
 
 def boot():
     garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
-           "_build/apps/gateway.bin", "_build/apps/source.bin")
+           "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
 
 def run_pressure(digest):

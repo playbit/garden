@@ -190,7 +190,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       draw = (host.dirty || waving) && ready && !inflight && !g.window.asleep && !waits ()
     }
     let visible = ref host.snapshots[host.visible]
-    let held = window && treeheld && rest && int (std.paint.sdr.pitchof visible.w) * int visible.h <= PICTURE_MAX
+    let held = window && treeheld && rest && int (std.paint.sdr.pitchof visible.w) * int visible.h <= host.PICTURE_MAX
     let capturing = held && !draw && captured != visible.frame.id && (g.window.asleep || !inflight && !host.dirty && !waving)
     let wavepicture = held && draw && !host.dirty && captured < changed
     if draw || capturing then {
@@ -630,7 +630,7 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   if m.kind == u32 BootTree then {
     if let t = m.memory then {
       if let v = map t then {
-        if v.len >= TREE_SIZE then {
+        if v.len >= host.TREE_SIZE then {
           c.tree = Some std.paint.Mapped { mem = t, bytes = v }
           treeheld = true
           host.dirty = true
@@ -654,22 +654,6 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
     }
   }
 }
-
-const TREE_SIZE int = 37748736
-
--- The picture in the tree object (cell/scene.h, "The picture"): its
--- header, where its rows start and how many bytes of them it holds.
-type Picture = rec
-  frame u64,
-  w u32,
-  h u32,
-  pitch u32,
-  reserved u32,
-  pad u64
-
-const PICTURE int = 4194304
-const PICTURE_ROWS int = 4198400
-const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 
 -- A disconnect revokes every route immediately. A shown hide revokes only
 -- grants that preceded that frame.
@@ -1425,9 +1409,9 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   if !same then {
     if let t = c.tree then {
       treewrite t.bytes displayed
-      if waved && captured >= changed && captured != 0 && load u64 t.bytes PICTURE == u64 captured then {
+      if waved && captured >= changed && captured != 0 && load u64 t.bytes host.PICTURE == u64 captured then {
         captured = displayed.frame.id
-        store t.bytes PICTURE (u64 captured)
+        store t.bytes host.PICTURE (u64 captured)
       }
       c.tree = Some t
     }
@@ -1459,8 +1443,9 @@ fn composite c ref Caps, t0 int, t1 int = {
 -- tells the gateway to wait for HDR even before the first SDR present.
 fn beginpicture c ref Caps, w u32, h u32 = {
   if let t = c.tree then {
-    store t.bytes PICTURE (u64 0)
-    store t.bytes PICTURE Picture { w = w, h = h, pitch = std.paint.sdr.pitchof w }
+    use std.scene.host
+    store t.bytes host.PICTURE (u64 0)
+    store t.bytes host.PICTURE host.Picture { w = w, h = h, pitch = std.paint.sdr.pitchof w }
     c.tree = Some t
   }
 }
@@ -1468,9 +1453,10 @@ fn beginpicture c ref Caps, w u32, h u32 = {
 -- Publish the frame number after every row of that frame is in the tree.
 fn takepicture c ref Caps, g ref std.wgpu.Gpu, kind gpu.TargetKind, id int = {
   if let t = c.tree then {
+    use std.scene.host
     let target = gpu.targets[int (u32 kind)]
-    if !std.paint.sdr.capture g target t.bytes[PICTURE_ROWS..PICTURE_ROWS + int target.pitch * int target.h] then std.scene.host.fail "the frame was not read back"
-    store t.bytes PICTURE (u64 id)
+    if !std.paint.sdr.capture g target t.bytes[host.PICTURE_ROWS..host.PICTURE_ROWS + int target.pitch * int target.h] then host.fail "the frame was not read back"
+    store t.bytes host.PICTURE (u64 id)
     c.tree = Some t
   }
 }
@@ -1485,12 +1471,12 @@ fn pictured id int, t0 int, t1 int = {
 }
 
 -- Whether the picture of the display fits the tree object.
-fn fits -> bool = int (std.paint.sdr.pitchof std.scene.host.mode.w) * int std.scene.host.mode.h <= PICTURE_MAX
+fn fits -> bool = int (std.paint.sdr.pitchof std.scene.host.mode.w) * int std.scene.host.mode.h <= std.scene.host.PICTURE_MAX
 
 -- No picture: the inspector's shot is the Display's again.
 fn nopicture c ref Caps = {
   if let t = c.tree then {
-    store t.bytes PICTURE Picture { }
+    store t.bytes std.scene.host.PICTURE std.scene.host.Picture { }
     c.tree = Some t
   }
 }

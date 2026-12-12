@@ -13,7 +13,7 @@
 -- CORPUS is records, each a line "@@@@ <label>" and the text after it, up
 -- to the newline before the next record or the end. A label "chatN
 -- <role>" makes its text a message of conversation N too.
--- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llm_tok.g.bin
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/tests/llm_tok.g.bin
 -- python3 tools/qwen4/tokcheck.py <model>.gguf src/tests/llm_tok/corpus.txt
 -- run: vocab: <n> tokens, <n> merges, <n> control tokens, eog <ids>
 -- run: control <id> <text>

@@ -12,9 +12,22 @@ fn read port ref cap Mailbox, bytes view byte -> int, opt cap Memory
 -- is consumed on success or failure. No message is queued on refusal.
 fn write port ref cap Mailbox, bytes str, gift opt cap Memory -> bool
 
--- Consume a received duplex endpoint for local byte-stream I/O. Both
--- directions share its one capability until the last direction is dropped.
+-- Consume a received endpoint for local byte-stream I/O. Both directions
+-- share its capability. For a receive-only grant, discard the writer.
 fn open port cap Mailbox -> wchan arr byte, rchan arr byte
+
+-- The bytes of one cross-cell message and its optional Memory attachment.
+type Packet = rec size int, gift opt cap Memory, bytes arr 4000 byte
+
+-- Consume a duplex endpoint. Its outgoing direction sends byte messages.
+-- Its incoming direction takes one message per receive, checking and
+-- retiring invalid attachments as a typed channel does.
+fn packets port cap Mailbox -> wchan arr byte, rchan mailbox.Packet
+
+-- Configure a counted receiver before it processes its first message.
+-- The first u32 selects full size for fullKind or exactly prefix bytes otherwise.
+-- The shorter form ends in zeros and both undergo ordinary wire checks.
+fn padded input ref rchan T, prefix int, fullKind u32 -> bool
 
 -- Watch a typed input. A malformed message wakes a waiting receiver with
 -- None. Test valid to acknowledge the fault and resume receiving.
@@ -23,3 +36,17 @@ fn valid input ref rchan T -> bool
 -- Submit a typed message without waiting for its receiver. True means
 -- delivered, buffered, or pending across cells. The message moves either way.
 fn post output wchan T, message T -> bool
+
+-- Post bytes on a cross-cell writer. Returns the send sequence (0 if
+-- buffered or delivered) or the supervisor error.
+fn submit writer ref wchan arr byte, bytes str -> int
+
+-- Post 1–16 equal-size messages from consecutive bytes in one doorbell.
+-- Each result is the send sequence or error for its message.
+fn submit_many writer ref wchan arr byte, bytes str, width int, results view int -> bool
+
+-- Prefetch up to 16 messages on a drained cross-cell byte channel. A sole
+-- nondelegable device reader can request future arrivals in this batch.
+-- A newly imported reader can retry after yielding while its traffic settles.
+-- False if the reader cannot issue the batch; recv still works.
+fn prefetch input ref rchan arr byte, count int -> bool

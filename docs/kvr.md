@@ -321,7 +321,7 @@ frame give `KVTS_E_STATE`.
    torn read, a fault record at the end.
 2. `_build/kvtstest` passes with the collect mode's checks.
 3. Two Gardens, `garden boot -n a gateway=0 replicator=1
-   _build/apps/gateway.bin _build/apps/replicator.bin
+   _build/apps/gateway.g.bin _build/apps/replicator.bin
    _build/tests/journal.bin`, the same as `b`, `garden link a b`: both
    journals exit at once, each with its own entry; the replicators sync
    the two stores while no journal runs; `garden load` of the journal on

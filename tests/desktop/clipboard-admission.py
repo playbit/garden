@@ -18,7 +18,7 @@ def exercise(name):
         wait(lambda: console.read_text(errors="replace").count(message) == total, message)
 
     cli("boot", "offscreen=1", "incognito=1", "service=0", "gateway=0", "clipboard=1", "compositor=2",
-        "_build/apps/gateway.bin", "_build/apps/clipboard.g.bin", "_build/tests/displayclip.bin")
+        "_build/apps/gateway.g.bin", "_build/apps/clipboard.g.bin", "_build/tests/displayclip.bin")
     try:
         pushed = cli("push", "_build/tests/clipboard_admission.g.bin").stdout
         binary = re.search(r"garden: (\w+),", pushed).group(1)

@@ -89,6 +89,11 @@ static void rt_tables(struct emitter* em) {
         "#define G_CHANNEL_BYTES_MAX %u\n"
         "#define G_INPUT_STASH_BYTES %s\n"
         "#define G_CHANNEL_VBYTES %u\n"
+        "#define G_MAILBOX_GRANTS %u\n"
+        "#define G_PREFETCH_BYTES %s\n"
+        "#define G_PADDED %u\n"
+        "#define G_PACKET_TAG %u\n"
+        "#define G_PACKET_SEND_TAG %u\n"
         "#define G_WAIT_MAX %u\n"
         "\n",
         CO_FRAMES_MAX,
@@ -97,6 +102,11 @@ static void rt_tables(struct emitter* em) {
         em->inputs_tag ? "((8 + ((sizeof(struct sys_input) + 7) & ~(size_t)7)) * SYS_INPUT_QUEUE)"
                        : "0",
         CO_CHANNEL_VBYTES,
+        (unsigned)em->mailbox_grants,
+        em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
+        (unsigned)em->padded,
+        em->packet_tag,
+        em->packet_send_tag,
         em->co->select_max);
     dput(
         em,
@@ -192,8 +202,16 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t  closed_w; /* sv said no receiver is left */\n"
         "    uint8_t  duplex; /* both directions own one local-only capability */\n"
         "    uint8_t  strict, malformed; /* checked input wakes on malformed messages */\n"
+        "#if G_PADDED\n"
+        "    uint32_t full_kind; /* first little-endian word of the full-length record */\n"
+        "    uint16_t prefix; /* short wire length; UINT16_MAX once ordinary delivery began */\n"
+        "#endif\n"
         "    uint8_t  closed_r; /* sv said no sender is left and the queue is drained */\n"
         "    uint8_t  settling; /* it came counted from now: what is on the queue came unasked */\n"
+        "    uint32_t receiver; /* cell-local identity shared by live aliases */\n"
+        "    uint8_t  polled;   /* queued by NOW for this particular reader */\n"
+        "    uint8_t  aliased;  /* another channel record has shared this receiver */\n"
+        "    uint8_t  sole_port; /* counted import certified this port for future read batches */\n"
         "    uint8_t  events;   /* fed by the cell's own events (lang/crtsv.c): a full stash drops "
         "its oldest */\n"
         "    uint32_t tag;      /* the message type of its values (g_msgs) */\n"
@@ -207,7 +225,8 @@ static void rt_tables(struct emitter* em) {
         "\n"
         "static struct g_co   g_cos[G_COROUTINES_MAX + 1]; /* index 0 is none */\n"
         "static struct g_chan g_chans[G_CHANNELS_MAX + 1];\n"
-        "static _Alignas(8) uint8_t g_chan_bytes[G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES];\n"
+        "static _Alignas(8) uint8_t g_chan_bytes[G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES + "
+        "G_PREFETCH_BYTES];\n"
         "static uint32_t      g_co_count;  /* slots ever taken */\n"
         "static int32_t       g_co_free;   /* the free list */\n"
         "static int32_t       g_runq;\n"
@@ -627,19 +646,20 @@ static void rt_queues(struct emitter* em) {
         "/* A buffer of bytes from the arena: the lowest offset where no live\n"
         " * channel's buffer lies, first fit over at most G_CHANNELS_MAX extents;\n"
         " * UINT32_MAX when there is none. */\n"
-        "static uint32_t g_arena_find(uint32_t bytes) {\n"
-        "    uint32_t at = 0;\n"
+        "static uint32_t g_arena_find(uint32_t at, uint32_t end, uint32_t bytes, const struct "
+        "g_chan* replacing) {\n"
         "    for (uint32_t round = 0; round <= G_CHANNELS_MAX; round++) {\n"
         "        uint32_t moved = 0;\n"
         "        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {\n"
         "            struct g_chan* ch = &g_chans[i];\n"
-        "            if (ch->live && ch->room != 0 && ch->off < at + bytes && at < ch->off + "
+        "            if (ch != replacing && ch->live && ch->room != 0 && ch->off < at + bytes && "
+        "at < ch->off + "
         "ch->room) {\n"
         "                at = ch->off + ch->room;\n"
         "                moved = 1;\n"
         "            }\n"
         "        }\n"
-        "        if (at + bytes > G_CHANNEL_BYTES_MAX) {\n"
+        "        if (at + bytes > end) {\n"
         "            return UINT32_MAX;\n"
         "        }\n"
         "        if (!moved) {\n"
@@ -651,7 +671,7 @@ static void rt_queues(struct emitter* em) {
         "\n"
         "/* The buffer of a channel the program made: no room ends the cell. */\n"
         "static uint32_t g_arena_take(uint32_t bytes) {\n"
-        "    uint32_t at = g_arena_find(bytes);\n"
+        "    uint32_t at = g_arena_find(0, G_CHANNEL_BYTES_MAX, bytes, NULL);\n"
         "    if (at == UINT32_MAX) {\n"
         "        G_FAIL(\"channel: the buffers exceed G_CHANNEL_BYTES_MAX bytes\\n\");\n"
         "    }\n"

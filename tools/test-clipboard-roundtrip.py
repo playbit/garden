@@ -49,7 +49,7 @@ def main():
             wait_for(log, "ready")
             garden("boot", "background=1", "incognito=1", "service=0", "compositor=0", "gateway=1",
                    "home=2", "gpu=3", "clipboard=4", "_build/apps/compositor.g.bin",
-                   "_build/apps/gateway.bin", "_build/tests/clipboard.g.bin",
+                   "_build/apps/gateway.g.bin", "_build/tests/clipboard.g.bin",
                    "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
             started = True
             wait_for(console, "clipboard-test: ready")

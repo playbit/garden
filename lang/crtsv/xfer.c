@@ -48,6 +48,98 @@ static void g_sv_drop(uint64_t h) {
     }
 }
 
+/* A raw Mailbox can arrive with messages already delivered for its handle.
+ * Make it counted before releasing the grant. Only the messages already in
+ * this CQ can then precede the first explicit read. Keep their bytes and
+ * attachments with that handle until it is opened, read, moved or dropped. */
+#if G_MAILBOX_GRANTS
+struct g_standing {
+    struct g_standing* next;
+    uint64_t           port;
+    uint32_t           size, ncaps;
+    uint64_t           caps[SYS_MSG_CAPS];
+    uint8_t            bytes[SYS_MSG_MAX];
+};
+_Static_assert(sizeof(struct g_standing) <= SYS_PAGE_SIZE, "one standing message per pool page");
+
+static struct g_standing *g_standing, *g_standing_free;
+
+static int g_mail_waiting(int64_t port) {
+    for (const struct g_standing* s = g_standing; s; s = s->next) {
+        if (s->port == (uint64_t)port)
+            return 1;
+    }
+    return 0;
+}
+
+static void g_mail_grant(int64_t port) {
+    if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, port, 0, 0, 0, 0, 0) < 0)
+        return; /* A capability without RECV cannot have standing messages. */
+    /* Slot zero holds the grant itself. Remove newest first and prepend, so
+     * the list delivers this endpoint's messages in their original order. */
+    for (uint32_t k = SYS_CQ_ENTRIES - 1; k != 0; k--) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
+            continue;
+        struct g_standing* s = g_standing_free;
+        if (s)
+            g_standing_free = s->next;
+        else if (!(s = cell_pool_run(1)))
+            G_FAIL("mailbox: no RAM for a standing message\n");
+        s->port = e->endpoint;
+        s->size = e->size;
+        s->ncaps = e->ncaps;
+        memcpy(s->caps, e->caps, e->ncaps * sizeof(uint64_t));
+        memcpy(s->bytes, e->payload, e->size);
+        s->next = g_standing;
+        g_standing = s;
+        cell_event_remove(k);
+    }
+}
+
+/* Only a grant with standing traffic takes pages. Each page is reused when
+ * read or discarded. Handles include their generation. */
+static const struct sys_event* g_mail_take(int64_t port) {
+    for (struct g_standing** at = &g_standing; *at; at = &(*at)->next) {
+        struct g_standing* s = *at;
+        if (s->port != (uint64_t)port)
+            continue;
+        static struct sys_event e;
+        e.endpoint = s->port;
+        e.kind = SYS_EVENT_MESSAGE;
+        e.size = s->size;
+        e.ncaps = s->ncaps;
+        memcpy(e.caps, s->caps, s->ncaps * sizeof(uint64_t));
+        memcpy(e.payload, s->bytes, s->size);
+        *at = s->next;
+        s->next = g_standing_free;
+        g_standing_free = s;
+        return &e;
+    }
+    return NULL;
+}
+
+static void g_mail_forget(int64_t port) {
+    const struct sys_event* e;
+    while ((e = g_mail_take(port))) {
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            g_sv_drop(e->caps[i]);
+        g_untaken++;
+    }
+}
+#else
+    #define g_mail_waiting(port) 0
+    #define g_mail_grant(port)   ((void)0)
+    #define g_mail_take(port)    ((const struct sys_event*)0)
+    #define g_mail_forget(port)  ((void)0)
+#endif
+
+static __attribute__((unused)) void g_mailbox_drop(int64_t h) {
+    g_mail_forget(h);
+    if (h > 0)
+        g_sv_drop((uint64_t)h);
+}
+
 /* A MSG_RECV of n credits pushed: the next doorbell serves it, the WAIT's
  * when the cell has nothing else to do. cell/hcall.c keeps the slots of at
  * most SYS_CQ_ENTRIES pushed pulls between two doorbells, so the ring is
@@ -62,12 +154,61 @@ static void g_pull_push(int64_t h, uint32_t n) {
     g_pulls++;
 }
 
+/* A receiver has one delivery handle and a single credit limit in sv.
+ * Mark aliases at import so the common, single-handle pull stays local. */
+static int g_count_reader(struct g_chan* ch) {
+    int64_t result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, ch->sv_r, 0, 0, 0, 0, 0);
+    if (result < 0)
+        return 0;
+    ch->sole_port = result & 1;
+    ch->receiver = (uint32_t)(result >> 1);
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (other != ch && other->live && other->sv_r && other->receiver == ch->receiver) {
+            other->aliased = 1;
+            ch->aliased = 1;
+        }
+    }
+    return 1;
+}
+
+/* Keep all outstanding pulls on one handle. A select or cancellation
+ * can leave credit on a record with no waiter. In that case the next
+ * event can serve a parked alias. Retry deferred pulls when the CQ drains,
+ * including after a close, move, or drop of the previous reader. */
+static int g_deferred_pulls;
+
+static void g_alias_pull(struct g_chan* ch) {
+    struct g_chan* owner = ch;
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (!other->live || !other->sv_r || other->receiver != ch->receiver)
+            continue;
+        if (other->credits) {
+            g_deferred_pulls = 1;
+            return;
+        }
+        if (other->then_seq)
+            owner = other; /* a send already pending when the alias arrived */
+    }
+    if (owner != ch)
+        g_deferred_pulls = 1;
+    g_pull_push(owner->sv_r, 1);
+    owner->credits = 1;
+    owner->asked = g_rings;
+}
+
 /* One credit per receiver parked on the record, at most what a completion
  * queue holds with the one a pending send's completion will make
  * (then_seq, g_sv_ride); a settling record pulls once the queue was read
  * out. */
 G_COLD void g_sv_pull(struct g_chan* ch) {
     if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
+        return;
+    }
+    if (ch->aliased) {
+        if (ch->recvq)
+            g_alias_pull(ch);
         return;
     }
     uint32_t want = 0;
@@ -82,6 +223,52 @@ G_COLD void g_sv_pull(struct g_chan* ch) {
     }
 }
 
+#if G_PREFETCH_BYTES
+/* Request a batch from a counted byte channel. Start with a drained stash
+ * and enough space for every requested message, so even a caller that
+ * stops receiving cannot strand an unrelated event behind this batch. */
+G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
+    if (!ch->sv || !ch->sv_r || ch->events || g_recv_dead(ch) || count < 1 || ch->settling
+        || count > SYS_CQ_ENTRIES)
+        return 0;
+    if (ch->credits || ch->count || ch->then_seq || (ch->duplex && g_mail_waiting(ch->sv_r)))
+        return 1;
+    uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
+    uint32_t off = ch->off;
+    if (ch->room < room) {
+        /* A full byte batch must leave all ordinary channel storage available.
+         * This stash is empty, so it can reuse its own extent when growing. */
+        uint32_t start = G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES;
+        off = g_arena_find(start, start + G_PREFETCH_BYTES, room, ch);
+        if (off == UINT32_MAX)
+            return 0;
+    }
+    int64_t n = count;
+    if (ch->sole_port) {
+        /* Only this reader can have credit. The batch can receive future
+         * arrivals while the cell runs, and the next WAIT flushes the pull. */
+        g_pull_push(ch->sv_r, (uint32_t)count);
+        ch->asked = g_rings;
+    } else {
+        n = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, count, 0, 0, 0, 0);
+        g_pulls = 0;
+        g_rings++;
+        if (n < 0)
+            return 0;
+    }
+    if (ch->room < room) {
+        ch->off = off;
+        ch->room = room;
+        ch->cap = SYS_CQ_ENTRIES;
+        ch->head = ch->tail = 0;
+    }
+    ch->polled = ch->sole_port ? 0 : (uint8_t)n;
+    ch->credits = (uint32_t)n;
+    return 1;
+}
+
+#endif
+
 /* Room in the record's stash for a value of size bytes: where its bytes
  * go, or 0. The stash is SYS_CQ_ENTRIES values, what a queue could hold
  * unasked, in at most a page of bytes, which is one message of the largest
@@ -94,7 +281,7 @@ static uint8_t* g_stash_alloc(struct g_chan* ch, int64_t size) {
         int64_t  all = (int64_t)SYS_CQ_ENTRIES * g_entry(ch->elem);
         uint32_t room =
             ch->elem != 0 && all < (int64_t)SYS_PAGE_SIZE ? (uint32_t)all : (uint32_t)SYS_PAGE_SIZE;
-        uint32_t at = g_arena_find(room);
+        uint32_t at = g_arena_find(0, G_CHANNEL_BYTES_MAX, room, NULL);
         if (at == UINT32_MAX) {
             return (uint8_t*)0;
         }
@@ -117,8 +304,19 @@ static uint32_t g_chan_free(void) {
     return n;
 }
 
+static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* direct);
+
 /* The first stashed value into dst: 1, or 0 when there is none. */
 static int g_sv_stashed(struct g_chan* ch, void* dst) {
+    if (ch->duplex) {
+        const struct sys_event* e;
+        while ((e = g_mail_take(ch->sv_r))) {
+            if (g_sv_deliver(ch, e, dst) == 2)
+                return 1;
+            if (ch->strict && ch->malformed)
+                return 0;
+        }
+    }
     int64_t  size = 0;
     uint8_t* p = g_buf_first(ch, &size);
     if (p == (uint8_t*)0) {
@@ -137,8 +335,8 @@ static void g_settled(struct g_chan* ch) {
 }
 
 /* A record for a capability that arrived: a wchan's with SEND, or an
- * rchan's with RECV, counted from here with no credit. A capability the
- * pull refuses is no endpoint with RECV: its record reads as closed. */
+ * rchan's with RECV. Import adds no credit and preserves any pull on
+ * another handle for the same endpoint. A refused reader is closed. */
 static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     int64_t        i = g_chan_slot();
     struct g_chan* ch = &g_chans[i];
@@ -154,7 +352,7 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     }
     ch->readers = 1;
     ch->sv_r = (int64_t)cap;
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, cap, 0, 0, 0, 0, 0) != 0) {
+    if (!g_count_reader(ch)) {
         ch->closed_r = 1;
         return i;
     }

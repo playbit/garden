@@ -42,7 +42,7 @@ Then, in a browser with WebGPU and JSPI:
 http://localhost:8099/?run=hello
 http://localhost:8099/?run=text.g
 http://localhost:8099/?run=apps/gpu.g,gpu_gradient.g&words=gpu=0&display=640x400
-http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu.g,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
+http://localhost:8099/?run=apps/home.g,apps/gateway.g,apps/source,apps/gpu.g,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
 ```
 
 `run` names the binaries of the line, `words` are `sv`'s, and `display`
@@ -170,7 +170,7 @@ the fault's syndrome in the signal frame, which the launcher reads.
 
 Run the web reader fixture with `python3 tests/web/blob-objects.py OBJECTS`.
 Serve that new directory from a separate HTTPS origin supporting HTTP/3 and
-cross-origin GET. Open the web host with `run=web_blob.g,apps/source,apps/gateway`,
+cross-origin GET. Open the web host with `run=web_blob.g,apps/source,apps/gateway.g`,
 `words=fs=0 source=1 gateway=2` and `blobReadBase` set to the fixture
 directory's HTTPS URL. Enable gzip at the origin to exercise verification
 of decoded bytes. Look for `web_blob: verified` on the guest console and

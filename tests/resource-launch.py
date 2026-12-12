@@ -32,7 +32,7 @@ def main():
 
     def boot(*opts, filesystem=True, compiler=False):
         roles = ["gateway=0", "source=1"] + (["fs=2"] if filesystem else [])
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+        binaries = ["_build/apps/gateway.g.bin", "_build/apps/source.bin"]
         binaries += ["_build/apps/fs.g.bin"] if filesystem else []
         garden("boot", "offscreen=1", "service=0", *([] if compiler else ["buildport=0"]),
                *roles, *opts, *binaries)
@@ -185,7 +185,7 @@ def main():
             assert "refused" in garden("start", binary, "denied", ok=False)
             garden("halt")
             garden("boot", "offscreen=1", "buildport=0", "service=0", "gateway=0",
-                   "prog0=/garden/" + str(stockkid.relative_to(ROOT)), "_build/apps/gateway.bin")
+                   "prog0=/garden/" + str(stockkid.relative_to(ROOT)), "_build/apps/gateway.g.bin")
             ran("load", stockparent)
             garden("halt")
             catalog_run(stockkid.relative_to(ROOT), stockparent.relative_to(ROOT))

@@ -7,7 +7,7 @@
 -- are the same but for the lines that start with "time:". Each scalar is
 -- read twice, from the parsed key and from the blob at its offset, and
 -- each tensor is looked up by its name.
--- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llm_gguf.g.bin
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/tests/llm_gguf.g.bin
 -- python3 tools/qwen4/gguf-dump.py <model>.gguf
 -- run: gguf: version 3, <n> keys, <n> tensors, alignment <n>, data at <offset>, blob <bytes> bytes
 -- run: key <name> <type> @<offset> <value>

@@ -1423,7 +1423,7 @@ func tree(_ c: Connection) throws -> Tree {
     let start = DispatchTime.now().uptimeNanoseconds
     // SYS_E_FULL: the gateway's three reads, microseconds apart, all met
     // a write of the compositor's, which takes tens to hundreds of
-    // microseconds and comes once a frame (apps/gateway.c, tree_reply).
+    // microseconds and comes once a frame (src/sys/gateway/inspect.g, snap).
     // The tree is asked for again 2 ms later, when that write is over, for
     // half a second at most.
     let deadline = start + 500_000_000

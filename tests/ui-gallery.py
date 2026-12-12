@@ -933,7 +933,7 @@ def font_frames(name, text, out):
 def boot(out, program, pixels=False, selection=False, font_fs=None):
     name = "uig" + uuid.uuid4().hex[:6]
     options = ["offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2"]
-    binaries = ["_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.g.bin"]
+    binaries = ["_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin"]
     if selection:
         options.extend(["service=0", "buildport=0", "clipboard=3"])
         binaries.append("_build/apps/clipboard.g.bin")

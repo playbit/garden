@@ -144,7 +144,7 @@ const test = `
 const filename = `compiler-test-${randomUUID()}.html`;
 const path = `_build/web/${filename}`;
 const url = new URL(filename, base);
-url.search = new URLSearchParams({ compiler: "1", run: "apps/gateway,apps/source", words: "gateway=0 source=1" });
+url.search = new URLSearchParams({ compiler: "1", run: "apps/gateway.g,apps/source", words: "gateway=0 source=1" });
 writeFileSync(path, page.replace(port, test), { flag: "wx" });
 try {
 	const run = spawnSync(process.execPath, ["host/web/cdp-run.mjs", chromium, url.href, "120"],

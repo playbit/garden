@@ -3,7 +3,7 @@
 nothing but the gateway behind it (docs/measurements/port-pulls.md).
 
   in    records of a type the gateway does not know, each answered with an
-        ERROR once its whole payload is reassembled (apps/gateway.c, feed):
+        ERROR once its whole payload is reassembled (src/sys/gateway.g, feed):
         bytes from the Mac to the gateway, and 24 bytes back a record.
   out   ROWS of a SHOT the gateway keeps, each answered with one PIXELS it
         copies from its own buffer, then DONE: bytes from the gateway to
@@ -15,7 +15,7 @@ usage: portbench.py <socket> in <payload bytes> <records> [passes]
        portbench.py <socket> ping <count> [passes]
 
   ./run.sh agent=1 incognito=1 compositor=0 gateway=1 gpu=2 \\
-    _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.g.bin \\
+    _build/apps/compositor.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin \\
     _build/tests/inputbench.bin &
   python3 tests/portbench.py _build/garden.sock in 1048576 128 3
   python3 tests/portbench.py _build/garden.sock out 128 3

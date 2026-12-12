@@ -79,7 +79,7 @@ The QUIC cell holds UDP and the vault cell holds the unlock port.
 
 ```sh
 _build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 \
-  _build/apps/gateway.bin _build/apps/source.bin _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
+  _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
   _build/apps/vault.g.bin
 node host/macos/profile.mjs _build/alice.sock \
   "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"

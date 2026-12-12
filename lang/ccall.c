@@ -401,6 +401,13 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     strcpy(out, r); /* nop, monotime: the slot's result */
 }
 
+/* A raw Mailbox may own standing deliveries in the cell as well as its
+ * capability in sv, so its drop cannot be pushed as a bare syscall. */
+static int direct_cap_drop(struct emitter* em, uint32_t arg) {
+    const struct type* t = ty(em, ntype(em, arg));
+    return t->kind == TY_CAP && (!em->co->conc || (t->a != CAP_MAILBOX && t->a != CAP_ANY));
+}
+
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
@@ -418,9 +425,7 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     }
     /* drop is CAP_DROP for a capability only; a wchan, rchan, task or a value
      * holding handles drops in the cell's own runtime (lang/cco.c) */
-    if (strcmp(sys_at(s)->name, "drop") == 0
-        && (e->b == 0 || ty(em, ntype(em, e->b))->kind != TY_CAP))
-    {
+    if (strcmp(sys_at(s)->name, "drop") == 0 && (e->b == 0 || !direct_cap_drop(em, e->b))) {
         return 0;
     }
     /* a pushed write's bytes must be in RAM until the flush: a literal is,
@@ -701,7 +706,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_CHANNEL:    xchannel(em, n, out); return;
         case SB_CLONE:      xclone(em, n, out); return;
         case SB_DROP:
-            if (ty(em, ntype(em, args))->kind == TY_CAP) {
+            if (direct_cap_drop(em, args)) {
                 xsys(em, "drop", n, out); /* CAP_DROP in sv */
                 consume(em, args);
             } else {
@@ -928,12 +933,85 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
         temp_new(em, ntype(em, n), out);
-        if (strcmp(bi->name, "std.mailbox.open") == 0) {
+        if (strcmp(bi->name, "std.mailbox.open") == 0
+            || strcmp(bi->name, "std.mailbox.packets") == 0)
+        {
             uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
             uint32_t tag = msg_tag(em, bytes);
+            if (strcmp(bi->name, "std.mailbox.packets") == 0) {
+                uint32_t def = names_full(em->ck, "std.mailbox.Packet");
+                uint32_t t = def ? type_of_def(em->ck, def) : TY_ERR;
+                uint32_t fields =
+                    ty(em, t)->kind == TY_REC ? at(em, at(em, em->ck->defs[def].node)->a)->a : 0;
+                uint32_t memory = type_new(em->ck, TY_CAP, CAP_MEMORY, 0);
+                uint32_t expected[] = {
+                    TY_INT,
+                    type_new(em->ck, TY_OPT, memory, 0),
+                    type_new(em->ck, TY_FIX, TY_BYTE, 4000)
+                };
+                const char* names[] = { "size", "gift", "bytes" };
+                for (uint32_t i = 0; i < 3; i++) {
+                    if (!fields || !tok_is(em->ck, at(em, fields)->tok, names[i])
+                        || field_type(em->ck, fields) != expected[i])
+                    {
+                        refuse(
+                            em,
+                            E_SCHEMA,
+                            "Schema",
+                            "std.mailbox.Packet needs size int, gift opt cap Memory, bytes arr "
+                            "4000 byte");
+                        return;
+                    }
+                    fields = at(em, fields)->next;
+                }
+                if (fields) {
+                    refuse(em, E_SCHEMA, "Schema", "unexpected fields in std.mailbox.Packet");
+                    return;
+                }
+                em->packet_send_tag = tag;
+                tag = em->packet_tag = msg_tag(em, t);
+            }
             eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
             eline(em, "g_chan_at(%s.r0)->sv_w = %s;", out, values[0]);
             eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
+        } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
+            em->prefetch = true;
+            eline(em, "%s = g_sv_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
+        } else if (strcmp(bi->name, "std.mailbox.submit") == 0) {
+            eline(
+                em,
+                "%s = g_mail_write(g_chan_at(*%s)->sv_w, g_slice_data(&%s), g_slice_len(&%s), 0, "
+                "0);",
+                out,
+                values[0],
+                values[1],
+                values[1]);
+        } else if (strcmp(bi->name, "std.mailbox.submit_many") == 0) {
+            eline(
+                em,
+                "%s = g_mail_submit_many(g_chan_at(*%s), g_slice_data(&%s), g_slice_len(&%s), "
+                "%s, %s.data, %s.len);",
+                out,
+                values[0],
+                values[1],
+                values[1],
+                values[2],
+                values[3],
+                values[3]);
+        } else if (strcmp(bi->name, "std.mailbox.padded") == 0) {
+            uint32_t reader = type_through(em->ck, ntype(em, args));
+            if (ty(em, ty(em, reader)->a)->kind == TY_REC) {
+                em->padded = true;
+                eline(
+                    em,
+                    "%s = g_sv_padded(g_chan_at(*%s), %s, %s);",
+                    out,
+                    values[0],
+                    values[1],
+                    values[2]);
+            } else {
+                eline(em, "%s = 0;", out);
+            }
         } else if (strcmp(bi->name, "std.mailbox.valid") == 0) {
             eline(em, "g_chan_at(*%s)->strict = 1;", values[0]);
             eline(em, "%s = !g_chan_at(*%s)->malformed;", out, values[0]);
@@ -963,7 +1041,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         } else {
             eline(
                 em,
-                "%s = g_mail_write(*%s, g_slice_data(&%s), g_slice_len(&%s), %s.tag ? %s.v : 0);",
+                "%s = g_mail_write(*%s, g_slice_data(&%s), g_slice_len(&%s), %s.tag ? %s.v : 0, "
+                "SYS_MSG_NOW) >= 0;",
                 out,
                 values[0],
                 values[1],
@@ -999,6 +1078,38 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eline(em, "%s.r0.v = g_chan_import((uint64_t)%s, 0, %u);", out, tx, tag);
         eline(em, "%s.r1.v = g_chan_import(%s, 1, %u);", out, rx, tag);
         eclose(em);
+        return;
+    }
+    if (strcmp(bi->name, "std.instance.inspect") == 0) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, ntype(em, n), out);
+        eline(
+            em,
+            "%s = hcall(SYS_OP_INSTANCE_INSPECT, *%s, (uintptr_t)%s.data, %s.len, %s, %s, %s);",
+            out,
+            a[0],
+            a[4],
+            a[4],
+            a[1],
+            a[2],
+            a[3]);
+        return;
+    }
+    if (strcmp(bi->name, "std.input.write") == 0) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, ntype(em, n), out);
+        eline(
+            em,
+            "%s = g_slice_len(&%s) %% sizeof(struct sys_input) ? SYS_E_INVALID : "
+            "hcall(SYS_OP_INPUT_WRITE, *%s, (uintptr_t)g_slice_data(&%s), "
+            "g_slice_len(&%s) / sizeof(struct sys_input), 0, 0, 0);",
+            out,
+            a[1],
+            a[0],
+            a[1],
+            a[1]);
         return;
     }
     if (strcmp(bi->name, "std.input.caret") == 0) {

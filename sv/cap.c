@@ -1771,6 +1771,7 @@ void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell) {
     }
     r->recv_held++;
     k->receiver = 1 + (uint32_t)(r - t->records);
+    k->scoped_pull = false;
     /* At the front of the record's slots; the first names the events of a
      * cell that stands (struct receiver, pull_handle). */
     uint32_t index = slot_index(t, k);
@@ -1817,6 +1818,10 @@ void endpoint_leave(struct cap_table* t, struct cap* k) {
      * now on, so that no event names a handle the cell no longer holds
      * (docs/mailbox.md 4); with none the record goes below. */
     if (r->pull_handle == SYS_HANDLE(k->generation, (uint64_t)index)) {
+        /* A counted runtime owns its pulls by handle. An unopened alias
+         * has no reader yet and must not consume a later send in its place. */
+        if (k->scoped_pull)
+            r->credit = 0;
         r->pull_handle =
             r->slots == 0 ? 0 : SYS_HANDLE(t->slots[r->slots].generation, (uint64_t)r->slots);
     }
