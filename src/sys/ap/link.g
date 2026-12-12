@@ -14,6 +14,7 @@ type Reply = rec
   tx opt wchan arr byte,
   rx opt rchan arr byte,
   grant Grant,
+  again bool,
   serial int
 
 type Request = rec
@@ -38,6 +39,7 @@ type Route = rec
 
 global queue Route
 global generation int
+global issued int
 
 -- A required feature cannot change on retry with this client. Keep the
 -- saved identity for offline use and retry on account change or reboot.
@@ -80,12 +82,22 @@ fn request op Op, slot byte, email str -> Reply = {
   ask req
 }
 
+-- Dropping a topic can precede the peer's stream-credit update. Retry
+-- zero-effect OPEN outside the owner so another stream can report loss.
+-- On failure return a generation only for a sustained lack of credit.
 fn borrow -> opt std.quic.Stream, int = {
   let version = epoch
-  if !account.settled account.attempts || epoch != version then return None, 0
-  var result = request Open active.slot ""
-  if let tx = result.tx then if let rx = result.rx then return Some std.quic.Stream { tx, rx }, result.serial
-  None, 0
+  if !account.settled account.attempts || epoch != version then return None, -1
+  let slot = active.slot
+  let deadline = monotime () + 10sec
+  while epoch == version {
+    var result = request Open slot ""
+    if let tx = result.tx then if let rx = result.rx then return Some std.quic.Stream { tx, rx }, result.serial
+    if !result.again then break
+    if monotime () >= deadline then return None, result.serial
+    std.time.sleep 10ms
+  }
+  None, -1
 }
 
 fn openstream -> opt std.quic.Stream = {
@@ -251,17 +263,6 @@ fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Pro
   Grant { }
 }
 
--- Dropping the old topic stream can precede the peer's stream-credit
--- update. Retry zero-effect OPEN while the account still owns the slot.
-fn operation c ref std.quic.Connection, version int -> std.quic.Status, opt std.quic.Stream = {
-  let deadline = monotime () + 10sec
-  while epoch == version && monotime () < deadline {
-    let status, stream = std.quic.open c
-    if status != std.quic.Again then return status, stream
-  }
-  std.quic.Again, None
-}
-
 fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref Request -> Reply = {
   use std.ap
   if req.op == Keep || req.op == Discard || req.op == Closed then {
@@ -300,12 +301,15 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     active.scope = answer.scope
   }
   if req.op == Open then if let conn = state.connection then {
+    use std.quic
     var c = conn
-    let status, opened = operation c req.version
+    let status, opened = quic.open c
     state.connection = Some c
-    if status == std.quic.Lost || status == std.quic.Invalid then stop state
-    if epoch == req.version && status == std.quic.Ok then if let stream = opened then {
+    if status == quic.Lost || status == quic.Invalid then stop state
+    if status == quic.Again then return Reply { again = true, serial = generation }
+    if epoch == req.version && status == quic.Ok then if let stream = opened then {
       var s = stream
+      issued = issued + 1
       return Reply { tx = Some (clone s.out), rx = Some (clone s.inbox), serial = generation }
     }
   }

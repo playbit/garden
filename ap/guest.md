@@ -278,13 +278,13 @@ nonce cannot replace a pinned peer. An account fence or dropping the
 serving task retires the link.
 
 If the AP fails to answer a Join, acknowledge a Send or finish an
-incoming frame within five seconds, the owner can retire the connection that issued
-the stream. Reports about an older connection cannot close a newer
-one. After six quiet seconds on an established link with no receipt
-due, send Leave on the existing stream and allow five seconds for
-the matching Left before reporting a stall. This detects a silent AP restart
-even when Near has nothing to send and no free stream for a new Join.
-Reconnecting does not extend the Channel lease.
+incoming frame within five seconds, the owner can retire that connection.
+Reports about an older connection cannot close a newer one. After six
+quiet seconds on an established link with no receipt due, try a fresh
+Join. If the same connection cannot replace the stream within ten
+seconds and no one else received a stream in the meantime, report a
+stall. This covers a silent restart before the AP acknowledged the old
+stream's reset. Reconnecting does not extend the Channel lease.
 
 This has the selected store's trust model. The relay supplies unique
 membership IDs, account attribution and routing. It sees sizes and

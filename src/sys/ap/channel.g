@@ -96,32 +96,6 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
   false
 }
 
--- Probe on the existing stream. A silent AP cannot acknowledge a
--- reset and free the slot for another Join. Only Left answers Leave.
--- Drain earlier frames without publishing them or extending the wait.
-fn leave s ref std.quic.Stream, r ref std.ap.Reader, room arr 32 byte = {
-  use std.ap
-  r.limit = monotime () + 5sec
-  r.deadline = r.limit
-  if !ap.writeframeuntil s ap.LEAVE room r.limit then return
-  var scratch = arr 2048 byte
-  loop {
-    let n, op = ap.prefix r s
-    if n == 0 then return
-    if op == ap.LEFT then {
-      let f = ap.control r s n op
-      if f.len == 33 && ap.equal f[1..33] room then r.limit = 0
-      return
-    }
-    var left = n - 1
-    while left > 0 {
-      let count = if left < 2048 then left else 2048
-      if !ap.take r s scratch[0..count] then return
-      left = left - count
-    }
-  }
-}
-
 -- The stream has one caller. Drain each ordered AP event, and give
 -- local work a turn between reads. A full destination can refuse a
 -- transmission. Only the link cell's Taken releases a lane's credit.
@@ -146,10 +120,7 @@ fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
   while live p {
     r.limit = if state.seq != state.ack then receipt else 0
     if r.limit != 0 && monotime () >= r.limit then return
-    if p.started && state.seq == state.ack && r.begin == r.end && monotime () >= quiet then {
-      leave s r state.room
-      return
-    }
+    if p.started && state.seq == state.ack && r.begin == r.end && monotime () >= quiet then return
     if !ap.equal peer zero && state.seq - state.ack < 4 then {
       var payload = copy ""
       if phase == HelloPending then {
@@ -211,16 +182,24 @@ fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
   }
 }
 
+-- A silent AP cannot acknowledge reset and release a detached slot.
+-- If replacing our own stream times out on the same connection, retire
+-- it unless another borrower got a slot in the meantime. Initial slot
+-- contention alone is never evidence of a lost connection.
 fn relay path Path -> int = {
   var p = path
+  var previous = -1
+  var issued = 0
   while live p {
     let opened, serial = link.borrow ()
     if let stream = opened then {
       if !live p then break
       var r = std.ap.Reader { }
       membership p stream r
+      previous = serial
+      issued = link.issued
       if r.limit != 0 && monotime () >= r.limit && live p then link.closed serial
-    }
+    } else if serial >= 0 && serial == previous && issued == link.issued && live p then link.closed serial
     if live p then std.time.sleep 250ms
   }
   0
