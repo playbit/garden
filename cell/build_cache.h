@@ -9,6 +9,7 @@
  * the object. Init's drop of its end gives the rest up. */
 #ifndef CELL_BUILD_CACHE_H
 #define CELL_BUILD_CACHE_H
+#include "cell/build.h"
 #include "cell/init.h"
 #include "cell/sys.h"
 #include "lib/sha256.h"
@@ -35,7 +36,7 @@ struct build_identity {
 /* On the same private endpoint a source hash asks for the root code hash
  * of that exact local closure. Both hashes are 32 bytes, an error is int64_t. */
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
-#define BUILD_REQUEST_NS      UINT64_C(90000000000)
+#define BUILD_REQUEST_NS      ((BUILD_SECONDS + 30) * UINT64_C(1000000000))
 struct build_request {
     struct build_identity identity;
     uint8_t               source[32]; /* for staging: restrict lookup to this checked closure */

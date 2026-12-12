@@ -103,11 +103,15 @@ or invoking a tool. They read exact lengths across splits and coalesced
 records. The source sends slices of at most `SYS_MSG_MAX`, retaining its
 offset on `SYS_E_FULL` while the worker drains the stream. Port framing
 therefore imposes no single-message or 4 MiB output-ring limit on a
-translation unit. Use a 60-second job deadline including I/O, drain
-compiler output while it runs, retaining only the diagnostic prefix,
-and reap the child and discard temporary output on failure. On timeout,
-return the service deadline error if the request is framed and the
-reply can still be written. A timeout, truncated record, disconnect or
+translation unit. The first header byte starts a single 120-second
+monotonic deadline for input, compilation and linking. Garden's Linux
+kernel omits `setitimer`, so the service polls the pipes and each child's
+pidfd with the remaining time. It kills and reaps an overdue child and
+discards the job's scratch files. The reply pipe has one extra second
+to deliver a terminal record. [Cold Home measurements](measurements/cold-home-builds.md)
+
+On timeout, the service returns a deadline error if the request is framed
+and the reply can still be written. A timeout, truncated record, disconnect or
 protocol error fails the outstanding request and retires the stream.
 A new session requires a fresh stream and INFO so remaining bytes
 cannot satisfy a later build.
@@ -184,7 +188,7 @@ a compositor client drew Clicker's first frame and exited 0.
    graph snapshot. For Clicker it follows the constant's `prog` reference
    at the indexed commit. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
-   its absolute 90-second deadline. Source reserves the 60-second worker job
+   its absolute 150-second deadline. Source reserves the 120-second worker job
    and its one-second terminal reply allowance before submitting any C.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before

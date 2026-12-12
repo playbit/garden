@@ -35,6 +35,10 @@ def build_references(directory, helper, objects):
 
 
 def exercise(helper, objects):
+    # A normal Mac build gets /cc-service from the pinned guest archive.
+    # Changing the header alone would leave its old deadline in the image.
+    header = (ROOT / "cell/build.h").read_text()
+    seconds = re.search(r"^#define BUILD_SECONDS\s+(\d+)", header, re.M)[1]
     name = "cc" + secrets.token_hex(4)
     socket = BUILD / (name + ".sock")
     results = Path(tempfile.mkdtemp(prefix="compiler-parity-", dir=BUILD))
@@ -85,7 +89,9 @@ def exercise(helper, objects):
                         cli("src", "import", tree)
                         for case, program in CASES.items():
                             before = jobs()
+                            started = time.monotonic()
                             out = Path(cli("src", "build", program).splitlines()[-1])
+                            elapsed = time.monotonic() - started
                             data = out.read_bytes()
                             binary = results / (case + ".bin")
                             binary.write_bytes(data)
@@ -94,7 +100,9 @@ def exercise(helper, objects):
                                 raise RuntimeError(f"{binary} differs from {reference}")
                             if jobs() != before + 1:
                                 raise RuntimeError(f"{program}: expected one guest build; see {console}")
-                            print(program, "MATCH", len(data), hashlib.sha256(data).hexdigest(), flush=True)
+                            if f"limit={seconds}s" not in console.read_text():
+                                raise RuntimeError(f"expected {seconds}s worker limit, check deps/llvm/guest-package")
+                            print(program, "MATCH", len(data), hashlib.sha256(data).hexdigest(), f"{elapsed:.2f}s", flush=True)
                         phases = re.findall(r"cc-service: (cc|link) pid=(\d+) status=0", console.read_text())
                         if ([kind for kind, _ in phases] != ["cc", "link"] * len(CASES)
                                 or len({pid for _, pid in phases}) != len(phases)):
