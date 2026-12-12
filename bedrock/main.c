@@ -630,7 +630,7 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
 /* Init (docs/source.md 8): a boot endpoint whose other end Bedrock keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the Instance, READ and WRITE; the ports' Channels that are
- * open; with gpu=, or a root's line that names a GPU cell, the GPU ring
+ * open; with gpu= or a source root and a GPU port, the GPU ring
  * and its port's Channel; then the words, the
  * line's of a test run or the root's, with the boot space as their
  * capability, and a test run's binaries. Init wires the rest with ordinary ops,
@@ -2821,15 +2821,14 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
 /* A boot from the boot space: init from the slot's binary in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
- * the ports that are open, the GPU ring and its port when the line names a
- * GPU cell, and the boot space and the slot, whose line init wires the
- * roles from (docs/source.md 9). */
+ * the open ports, the GPU ring with its port for gpu= or a source root,
+ * and the boot space and the selected slot (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
     int peer = !boot_root_role("gardenap=", 9) && port_open(PORT_PEER);
-    /* and a GPU cell without the ring and its port, which are made for a
-     * root that names one and for no other. */
-    int gpu = boot_root_role("gpu=", 4) && port_open(PORT_GPU);
+    /* A source root chooses the GPU program itself. Offer the device to
+     * its bootstrap whenever the host furnished the port. */
+    int gpu = (boot_root_source() || boot_root_role("gpu=", 4)) && port_open(PORT_GPU);
     int vault = boot_root_role("vault=", 6) && vault_port_open();
     bedrock_cell_count = BEDROCK_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= BEDROCK_INIT_SLOT; i++) {

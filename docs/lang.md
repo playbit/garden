@@ -699,7 +699,7 @@ operand can retain a place that a later operand changes. These forms have specif
 | `xs[i]` | Evaluate `i`, then `xs`. Check against the length at access. |
 | `place = e` | For an ordinary fixed-size assignment, evaluate `e`, then locate, check and write `place`. Rules for in-place construction appear below. |
 | `push xs v` | Evaluate `v`, then locate the buffer, check room and take the slot. A pushed slice-holding element is built in its slot. |
-| `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. A view and `arr n T` have fixed lengths. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
+| `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. For a view or `arr n T`, keep the initial address and fixed length. Changing `i` during `for x in rows[i]` over a fixed row leaves the loop on the original row. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
 | `load T bytes off`, `store bytes off v`, the [atomics](#atomics) | Evaluate offset, then values if present, then bytes. Check bounds just before access. |
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 
@@ -734,7 +734,10 @@ A **place** is addressable storage. A **root** is the binding, definition,
 static data or temporary that bounds a reference’s lifetime. `let`, `var`
 and value parameters copy ordinary values, alias reference values and move
 owned handles. Field access and indexing automatically follow references.
-`copy r` reads the whole `T` through a `ref T`. Arithmetic requires the value.
+`copy r` reads the whole `T` through a `ref T` when used as a value.
+Arithmetic requires the value. An immediate view conversion or range of
+a fixed array can still borrow the referent. Bind the array first to
+make an [independent copy](#typed-mappings).
 
 | Operation | Requirement |
 |---|---|
@@ -895,8 +898,9 @@ A declaration's signature reads the prelude alone. A standalone text's own
 `monotime` depends on the prelude's `MonoTime` as if it named it, so a
 program [shared by hash](source.md) carries that type.
 
-The root builtins that take a type or any number of arguments have no
-declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
+The prelude declares the byte form of `map`. Its typed forms take the same
+handle. The other root builtins that take a type or any number of arguments
+have no declaration. These include `print`, `channel`, `endpoint`, `decode`, `load`,
 `push`, `trim`, `drop`, `clone`,
 `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
@@ -909,10 +913,12 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `exit code` | never returns | End this cell with the given `int` status. |
 | `monotime ()` | `MonoTime` | The monotonic clock: a reading of the cell’s own clock, whose start is not said. Subtract two readings for the `Duration` between them. Add a `Duration` to one for a deadline. |
 | `cpuTicks ()`, `cpuHz ()` | `int` | Architectural counter and its frequency, both read from registers. |
-| `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
+| `memcreate size` | `opt cap Memory` | Create a zeroed object. Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative Bedrock error. |
 | `memread m off dst` / `memwrite m off src` | `bool` | Copy up to 65,536 bytes at a byte offset using READ or WRITE rights. These calls consume no mapping addresses. A rejected copy leaves the destination intact. |
-| `map m` | `opt view byte` | Ask Bedrock to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
+| `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
+| `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
+| `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `std.start.envelope T` | `opt rchan T` | Init’s marked service-grant channel when one was supplied. The standard service openers read it as `std.gateway.Boot`. A program can also declare its own `endpoint T` for starts that use its protocol. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
@@ -975,6 +981,72 @@ consisting only of such calls without view arguments can flush after the loop.
 Literal writes can be queued. Data-stack bytes pass through a RAM page for
 `WRITE`. Counted arrays, literals and mapped objects can be written directly.
 A failed generated check reports the function and statement, then traps.
+
+#### Typed mappings
+
+A plain element is a number (including a named number), a fixed array
+of plain elements or a nonempty record of plain fields. Every bit pattern
+must be valid. A boolean, enum, option, handle, link, reference, slice,
+view, buffer or variable-size array anywhere inside is refused (`E025`).
+The stride is the ordinary little-endian G layout size, including internal
+and trailing padding. Padding has no specified value. The mapping starts
+on a page boundary and the stride preserves natural alignment. A partial
+last element fails the whole mapping. Count, index and range bounds are
+in elements.
+
+All forms borrow the handle. Dropping, overwriting or moving it invalidates
+the mapping under the [ordinary borrow rules](#binding-and-references).
+Each call asks Bedrock, which reuses the window for that handle.
+Window or mapping-count exhaustion fails the call. A page-table allocation
+past the cell's RAM share ends the cell. Checking rights and stride can
+fail after the window is installed. The handle keeps that window.
+Rights travel with the handle at run time. Ask for a slice to read a clone
+or a received handle of unknown writability. Memory objects are nonempty,
+so a zero length always means failure for this form.
+
+```
+fn main = {
+  let m = try memcreate 4096
+  let pixels = try map u32 m
+  pixels[7] = 42
+  let reader = clone m
+  let row = map slice u32 reader
+  assert row.len == 1024
+  for pixel in row[7..8] { assert pixel == 42 }
+}
+```
+
+An aligned numeric element or field is read once per evaluation. A
+same-width aligned scalar write is indivisible with respect to that read.
+The compiler captures the load in a temporary before any check, including
+when the value supplies an index, shift count or divisor. A second expression
+can see a later write. Bind the value once to check and use it across
+expressions. A borrow keeps following the original storage.
+
+A whole record or fixed array copied by value can mix parts of different
+writes. A view of `copy r` or a range such as `(copy r)[0..4]` still
+borrows the original fixed array. Bind the value before lending a view
+of a private copy.
+
+```
+fn fill a view byte = { a[0] = 5 }
+fn main = {
+  let m = try memcreate 4096
+  let rows = try map arr 8 byte m
+  let r = ref rows[0]
+  let local = copy r
+  fill local
+  assert local[0] == 5 && rows[0][0] == 0
+  fill (copy r)
+  assert rows[0][0] == 5
+}
+```
+
+Neither a composite assignment nor a bulk copy
+is atomic. Overlapping accesses of different widths have no whole-value
+guarantee. All these accesses are unordered. Use [`std.atomic`](#atomics)
+on a byte mapping for publication, fences and read-modify-write. Keep
+writers off data a reader needs stable until the reader is done.
 
 #### Atomics
 
@@ -1458,7 +1530,7 @@ drops the handles it held.
 |---|---|
 | `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value transfers any handles it contains. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
-| `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. A write through its mapping faults. If Bedrock refuses the clone, the cell ends with `clone failed`. |
+| `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. The byte form faults on a write. A typed writable map returns `None` and `map slice T m` gives read-only access. If Bedrock refuses the clone, the cell ends with `clone failed`. |
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
@@ -1658,7 +1730,8 @@ string constant containing the 64 lowercase hexadecimal digits of the
 Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
-startup complete. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
+on the same endpoint. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
 
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
@@ -1859,7 +1932,7 @@ failures use the function’s bare name and statement index.
 | E022 | Shrunk | Shrink, move, replacement, call or suspension may invalidate a live or indirectly held borrow. |
 | E023 | Link | Relative link lacks a unique matching root, or copying/using a part could invalidate its offsets. |
 | E024 | NotFlat | Message or persistent type contains a borrow, or a persistent type contains a handle. |
-| E025 | Schema | Invalid recursive layout, slice element, message handle position or use of a handle in bytes or across cells. |
+| E025 | Schema | Invalid recursive layout, mapped or slice element, message handle position or use of a handle in bytes or across cells. |
 | E026 | Stacks | Excess stack need, unsupported variable-size or slice-owning layout, or a value requires a destination. |
 | E027 | Moved | Use after move/drop, partial or repeated move, copy of a handle, or overwrite of a handle in use. |
 | E028 | Namespace | Namespace and definition share a name. |

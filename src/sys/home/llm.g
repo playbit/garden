@@ -52,7 +52,7 @@ type Slot = rec
   op opt std.gateway.SourceOp,
   session buffer 64 byte,
   where buffer 64 byte,
-  draft Draft,
+  draft real.Draft,
   name buffer 128 byte,
   other buffer 128 byte,
   text buffer 256 byte,
@@ -67,9 +67,6 @@ type Slot = rec
   ntries int,
   wake opt wchan int,
   task opt task int
-
--- The session digest covers these two hashes in wire order.
-type Draft = rec base arr 32 byte, root arr 32 byte
 
 -- Where an answer that did not check is in its slot's tried, and the
 -- compiler's first lines on it in fixes: each turn's answers share the
@@ -562,19 +559,17 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   let root = copy info[n + 66..n + 130]
   let other = info[n + 131..n + 195]
   if !look.ishex parent || !look.ishex root || !look.ishex other then return -1
-  if !data.same other ZERO_HASH then {
+  if !data.same other real.ZERO_HASH then {
     slots[s].err = buffer 1024 byte
     lines (ref slots[s].err) "Resolve the pending merge before editing this thread." 1
     return -1
   }
-  slots[s].draft = Draft { look.unhex parent, look.unhex root }
-  if data.same parent ZERO_HASH then return 1
+  slots[s].draft = real.Draft { look.unhex parent, look.unhex root }
+  if data.same parent real.ZERO_HASH then return 1
   if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
   let basehash = slots[s].out[0..slots[s].out.len]
   if basehash.len >= 64 && data.same root basehash[0..64] then 0 else 1
 }
-
-const ZERO_HASH str = "0000000000000000000000000000000000000000000000000000000000000000"
 
 -- A successful PUT returns the new working tree followed by a newline.
 fn rememberroot s int -> bool = {

@@ -11,7 +11,6 @@ const ROOTS u32 = 19
 const RETIRE u32 = 32
 const STAGE_SOURCE u32 = 35
 const ROOT u32 = 112
-const STARTED u32 = 126
 
 -- Rows in init's shared listing. Binary and pin records use the same
 -- layout on both sides of the gateway.
@@ -70,9 +69,14 @@ fn request kind u32, b str -> Request = {
     q.size = u64 b.len
   } else if kind == u32 std.gateway.MsgStart then {
     q.kind = INIT_START
+    for i in 0..32 { q.hash[i] = b[i] }
+    if b.len == 48 then {
+      q.cell = load u64 b 32
+      q.incarnation = load u64 b 40
+      return if q.incarnation == 0 then Request { } else q
+    }
     q.flags = load u32 b 32
     q.size = u64 (load u32 b 36) << 20
-    for i in 0..32 { q.hash[i] = b[i] }
     let n = length b[40..272]
     if n < 232 then for i in 0..n { q.name[i] = b[40 + i] }
   } else if kind == PIN then {
@@ -114,9 +118,11 @@ fn request kind u32, b str -> Request = {
 
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
-  let link = kind == u32 gateway.MsgStart && out.homeGeneration == 0 && b.len == 272 + source.HEADER
-  let size = if link then 272 else b.len
-  let ok = if kind == u32 gateway.MsgStart then size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
+  let start = kind == u32 gateway.MsgStart
+  let prefix = if out.homeGeneration == 0 then 272 else 48
+  let link = start && b.len == prefix + source.HEADER
+  let size = if link then prefix else b.len
+  let ok = if start then link || size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
     PUSH => size > 16
     PIN => size == 280
     UNPIN => size > 0 && size <= 240
@@ -134,6 +140,10 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = request kind b[0..size]
+  if q.kind == 0 then {
+    done out kind INVALID
+    return true
+  }
   if link then {
     let status = source.link state out b[size..b.len] (ref q)
     if status != 0 then {
@@ -141,16 +151,12 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
       return true
     }
   }
-  if q.kind == 0 then {
-    done out kind INVALID
-    return true
-  }
   let r = ask state out q (if kind == PUSH then b else "")
   var result = r.result
   if kind == PUSH && (result == 0 || result == 1) then {
     emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
-    emit out STARTED (encode Target { cell = u32 result, incarnation = r.incarnation })
+    emit out (u32 gateway.MsgStarted) (encode Target { cell = u32 result, incarnation = r.incarnation })
     home.cells ()
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
   done out kind result

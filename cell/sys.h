@@ -1231,7 +1231,7 @@
  * INSTANCE, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
  * when the peer port is open), GPU_RING and GPU when it has gpu= (a
- * root's init: when its line has gpu= and the GPU port is open), WORDS
+ * root's init: with an open GPU port and either gpu= or a G root), WORDS
  * with the boot space, a BINARY per other binary of a test run, and EXITED
  * as cells end.
  * Init sends the rest, and the same kinds on, to the cells it wires: the

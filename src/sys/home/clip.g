@@ -14,7 +14,7 @@ global offer u64
 global chosen bool
 global item u16
 global format u16
-global received buffer 256 byte
+global received buffer editor.LIMIT byte
 
 -- The field that asked for the paste that waits: what had the keys at
 -- the chord, which was it, its length, its selection and its version
@@ -55,7 +55,7 @@ fn draftpaste ticket u32 = {
 fn asked f ref std.ui.Field -> bool = holder != 0 && holder == std.ui.focus && requested.id == f.id && requested.len == f.len && requested.caret == f.caret && requested.anchor == f.anchor && requested.version == f.version && made == std.ui.edit.edits
 
 -- What a field copied or cut, which the next pump publishes.
-global copytext buffer DRAFT byte
+global copytext buffer editor.LIMIT byte
 
 global wantcopy bool
 
@@ -64,7 +64,7 @@ global wantcopy bool
 fn publish text str -> bool = {
   if !available then return false
   trim copytext
-  for b in text { if copytext.len < DRAFT then push copytext b }
+  for b in text { if copytext.len < editor.LIMIT then push copytext b }
   wantcopy = true
   true
 }
@@ -118,6 +118,7 @@ fn pump out ref std.clipboard.Link = {
     offer = 0
     if !available || !std.clipboard.paste out pasteid gesture then {
       sign_in.pasting = false
+      if editor.phase == editor.Editing then editor.note "Clipboard unavailable."
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
     }
   }
@@ -146,15 +147,21 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     sign_in.pasting = chosen && clipboard.emit out { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
-    let limit = if composer then DRAFT else 254
-    if body.len > limit - received.len then sign_in.pasting = false else for b in body {
+    let limit = if composer then DRAFT else if editor.phase == editor.Editing then editor.LIMIT else 254
+    if body.len > limit - received.len then {
+      sign_in.pasting = false
+      if editor.phase == editor.Editing && asked (ref editor.field) then editor.note "Paste is too large for this part."
+    } else for b in body {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer then {
-      if asked (ref draft) && panelshown && !sign_in.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then {
+      if asked (ref draft) && panelshown && !sign_in.dialog && sharing.phase == sharing.Closed && editor.phase == editor.Closed && current == thread && !data.concluded current then {
         let _ = std.ui.paste (ref draft) drafttext received
       }
+    } else if editor.phase == editor.Editing && asked (ref editor.field) then {
+      let selected = look.max editor.field.anchor editor.field.caret - look.min editor.field.anchor editor.field.caret
+      if received.len > editor.LIMIT - editor.field.len + selected then editor.note "Paste is too large for this part." else if !std.ui.paste (ref editor.field) editor.code received then editor.note "Could not paste this text."
     } else if sign_in.dialog && !sign_in.pending && sign_in.editing () then {
       if asked (ref sign_in.key) then sign_in.insert (ref sign_in.key) sign_in.keytext received true
       if asked (ref sign_in.email) then sign_in.insert (ref sign_in.email) sign_in.emailtext received false

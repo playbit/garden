@@ -241,6 +241,73 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-store.py --host "$(ipconfig getifaddr en0)"
 ```
 
+## Channels between instances
+
+[`sys.ap.channel.serve`](../src/sys/ap/channel.g) takes a vault link,
+a shared 32-byte rendezvous name and one local link port. Use a
+buffered Channel of depth one for the near port's ready writer. It uses
+`sys.ap.link.borrow` for a stream and its connection generation on the
+confirmed account. The link occupies one of the four local streams.
+Stream 0 remains with the control reader. There is no new relay
+operation. The first caller is the two-instance test. Home does not
+open a link on sign-in.
+
+Both vaults derive a secret under the account key. Each member chooses
+a fresh random 16-byte nonce per link. Use the existing
+[AP envelope](protocol.md#source-hash-envelope-and-quic-packet-protection)
+with these derivations. Labels are ASCII and 00 is one zero byte.
+
+```text
+secret = HMAC-SHA256(accountKey, "garden.link.transport.v1" || 00 || canonicalAccountID || name)
+topic  = SHA256("garden.link.topic.v1" || 00 || secret)
+pair   = HMAC-SHA256(secret, nearNonce || farNonce)
+key    = HKDF-SHA256(IKM=secret or pair, salt="garden.link.envelope.v1", info=senderPeerID, L=32)
+```
+
+Select the sole other current member with the confirmed account ID.
+Wait on absence or ambiguity. Drain unrelated traffic. Accept only
+verified unicast to self from the selected member. Under the secret
+each sends Hello, one byte (near 1, far 0) and its nonce. Require the
+opposite role and a distinct nonzero nonce. Pinning the first valid
+Hello starts a 30-second limit for confirmation. Under the pair key
+the near side sends ASCII `!`. Far waits for its link cell to start
+its term before replying with `!`, which starts the near side's term.
+Each then relays one link frame per envelope. Rejoin repeats this
+exchange with fresh AP peer IDs and the original two nonces. A different
+nonce cannot replace a pinned peer. An account fence or dropping the
+serving task retires the link.
+
+If the AP fails to answer a Join, acknowledge a Send or finish an
+incoming frame within five seconds, the owner can retire that connection.
+Reports about an older connection cannot close a newer one. After six
+quiet seconds on an established link with no receipt due, try a fresh
+Join. Once a peer is pinned, allow ten seconds to replace the stream
+on that connection. A local stream grant to another caller cannot
+prove the AP acknowledged the old stream's reset. If replacement times
+out, retire the connection. This can also interrupt other streams under
+sustained contention. Initial competition for a slot cannot trigger a
+redial. Reconnecting does not extend the Channel lease.
+
+This has the selected store's trust model. The relay supplies unique
+membership IDs, account attribution and routing. It sees sizes and
+timing. The account key stays in the vault. Another holder of that key
+can derive the secret. Later compromise of the key can expose a recorded
+conversation. The link does not authenticate a hardware identity.
+
+With the [Go fixture](#run-two-gardens) built and exported, run
+
+```sh
+OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
+  python3 tools/sharing/test-ap-link.py --host "$(ipconfig getifaddr en0)"
+```
+
+This boots separate Ping and Pong instances, interrupts UDP, replaces
+both AP connections, restarts the AP without notice and admits a third
+guest on a second account to the same topic. The test also observes
+an idle service joining a separate topic before canceling it.
+It measures the live Channels and cuts both directions and each
+direction alone through lease expiry. [Channel rules](../docs/concurrency.md#across-two-instances)
+
 ## Account custody
 
 The vault signs the Garden login proof. The AP cell holds the account ID,

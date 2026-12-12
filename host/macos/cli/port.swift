@@ -598,6 +598,17 @@ struct BootSpec {
     var network = true // network=0 omits the VM's NIC, including across restarts
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
+
+    // A foreground system has no gateway. Only an explicit display choice
+    // offers it the GPU. Bare source hashes continue to run headless.
+    func graphics() throws -> [String] {
+        if offscreen {
+            guard !background && size == nil else { throw Failure("offscreen needs no window") }
+            return ["gpu=1"]
+        }
+        if size == nil && !background { return [] }
+        return ["gpu=1", "display=" + (size ?? "1")] + (background ? ["background=1"] : [])
+    }
 }
 
 // The variable the agent service reads in place of looking for Claude Code
@@ -731,7 +742,11 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
     if spec.incognito { vm.append("incognito=1") }
     if spec.console {
-        guard !spec.background, spec.size == nil else { throw Failure("console=1 runs headless") }
+        if spec.binaries.isEmpty {
+            vm += try spec.graphics()
+        } else if spec.background || spec.size != nil {
+            throw Failure("console=1 with binaries runs headless")
+        }
         // A local console system can have no gateway. Forward the serial
         // stream until power-off. An explicit selection must have booted.
         let root = spec.options.first { $0.hasPrefix("system=") }.map { String($0.dropFirst(7)).lowercased() }
@@ -746,8 +761,8 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
     // root's line, which may name a replicator or a GPU cell, is not known here, a test run
     // may restart into such a root, and vzrun's devices are the same across a restart. Init
-    // refuses a role without its port; Bedrock makes the GPU ring only for a line that names a
-    // GPU cell, gpu=<cell> or a root's gpu=<hash>.
+    // refuses a role without its port. Bedrock makes the GPU ring for a source
+    // root or a line naming a GPU cell.
     vm.append("peer=" + instance.peerSocketPath)
     vm.append("vault=" + instance.vaultSocketPath)
     vm.append("gpu=1")

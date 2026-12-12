@@ -89,6 +89,7 @@ static uint32_t tinfo_fields(
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
         uint32_t            ft = field_type(st->ck, p);
         const struct tinfo* fi = tinfo_get(st, ft, depth + 1);
+        info->plain &= fi->plain;
         info->has_ref |= fi->has_ref;
         if (at(st, p)->b == 0) {
             info->has_root |= fi->has_root; /* an in field's view is the record's own */
@@ -142,6 +143,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
             info->size = 1; /* the padding byte in the emitted C struct */
             return;
         }
+        info->plain = 1;
         if (tinfo_fields(st, info, t, body->a, depth) > 1) {
             tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
         }
@@ -420,6 +422,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
     if (ty_->kind != TY_TUPLE && info->tuple_storage) {
         info->tuple_storage = TUPLE_INDIRECT;
     }
+    /* Only a fixed array inherits this property from its element. */
+    if (ty_->kind != TY_REC && ty_->kind != TY_FIX)
+        info->plain = type_is_numeric(type_scalar(st->ck, t));
     holder_shape(st, info, t);
     if (info->shape >= SH_SIZED) {
         info->size = 0;
@@ -487,6 +492,7 @@ struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
     struct tinfo computed;
     memset(&computed, 0, sizeof computed);
     tinfo_compute(st, &computed, t, depth);
+    computed.mapped = 0;
     computed.state = 2;
     *info = computed;
     return info;

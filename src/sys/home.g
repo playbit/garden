@@ -218,7 +218,7 @@ fn draw w ref std.ui.Window = {
 -- described before it is the one a Shift-Tab in its first goes to.
 fn screen = {
   use std.ui
-  let modal = sign_in.dialog || sharing.phase != sharing.Closed
+  let modal = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
   let buffered = ui.keyn
   let grabbed = ui.grabbing
   if modal then {
@@ -259,7 +259,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if sign_in.dialog then sign_in.view () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else sharing.view ()
   } else keys ()
 }
 

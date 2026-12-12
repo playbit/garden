@@ -50,8 +50,7 @@ static uint32_t args_emit(
         args[count][0] = 0;
         if (at(em, a)->kind != N_BLOCK) {
             type_refused(em, pt);
-            xemit(em, a, v);
-            coerce(em, v, ntype(em, a), pt, v);
+            xas(em, a, pt, v);
             temp_init(em, pt, v, args[count]);
             if (tinfo_get(em->st, pt, 0)->tuple_parts) {
                 local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
@@ -362,8 +361,7 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     if (strcmp(name, "write") == 0) {
         uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
         char     v[CX_MAX];
-        xemit(em, at(em, n)->b, v);
-        coerce(em, v, ntype(em, at(em, n)->b), view, v);
+        xas(em, at(em, n)->b, view, v);
         eline(em, "g_write(%s.data, %s.len);", v, v);
         return;
     }
@@ -553,15 +551,15 @@ static void xprint(struct emitter* em, uint32_t n) {
         uint32_t t = ntype(em, a);
         uint32_t through = type_through(em->ck, t);
         fns[k] = print_fn(type_scalar(em->ck, through));
-        xemit(em, a, v);
+        xas(em, a, fns[k] == NULL ? view : 0, v);
         if (fns[k] == NULL) {
-            coerce(em, v, t, view, v);
             temp_init(em, view, v, vals[k]);
             continue;
         }
         if (ty(em, t)->kind == TY_REF) {
             snprintf(vals[k], CX_MAX, "(*%s)", v);
             strcpy(v, vals[k]);
+            mapped_read(em, through, v);
         }
         temp_init(em, through, v, vals[k]);
     }
@@ -849,10 +847,9 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         uint32_t i = 0;
         for (uint32_t p = args; p; p = at(em, p)->next, sig = ty(em, sig)->b, i++) {
             uint32_t t = ty(em, sig)->a;
-            xoperand(em, p, may_run_list(em, at(em, p)->next), v);
             if (t != TY_INT)
                 t = view;
-            coerce(em, v, ntype(em, p), t, v);
+            xas(em, p, t, v);
             temp_init(em, t, v, values[i]);
         }
         temp_new(em, ntype(em, n), out);
@@ -1192,9 +1189,7 @@ void xcall(struct emitter* em, uint32_t n, char* out) {
     out[0] = 0;
     if (em->ck->u->toks[tok].kind == T_UPPER) {
         /* Some v: the value as its opt */
-        char v[CX_MAX];
-        xemit(em, e->b, v);
-        coerce(em, v, ntype(em, e->b), ntype(em, n), out);
+        xas(em, e->b, ntype(em, n), out);
         return;
     }
     /* spawn prog's kind word is the builtin prog, never a local (lang/call.c) */

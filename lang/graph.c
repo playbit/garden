@@ -1879,6 +1879,51 @@ int graph_open(struct graph* g, const char* ref, const char* session) {
     return graph_end(g, 0);
 }
 
+/* Reopening a clean draft follows the ref, even if the draft was
+ * opened before the first import. Never move saved edits or a merge. */
+int graph_resume(struct graph* g, const char* ref, const char* session) {
+    struct session s;
+    if (!graph_begin(g))
+        return graph_end(g, 2);
+    int named = graph_session_get(g, session, &s);
+    if (named == 0) {
+        graph_end(g, 0);
+        return graph_open(g, ref, session);
+    }
+    if (named < 0)
+        return graph_end(g, 2);
+    if (strcmp(s.ref, ref)) {
+        out_put(g->err, "This session belongs to a different branch.\n");
+        return graph_end(g, 2);
+    }
+    uint8_t head[32];
+    int     found = graph_ref_get(g, g->r0, ref, head);
+    if (found < 0)
+        return graph_end(g, 2);
+    if (found && memcmp(s.base, head, 32) && !memcmp(s.other, graph_zero_hash, 32)) {
+        uint8_t       initial[32];
+        struct commit base, next;
+        if (memcmp(s.base, graph_zero_hash, 32)) {
+            if (!graph_commit_get(g, g->r0, s.base, &base))
+                return graph_end(g, 2);
+        } else {
+            if (!empty_root(g, initial))
+                return graph_end(g, 2);
+            base.root = initial;
+        }
+        if (!memcmp(s.root, base.root, 32)) {
+            if (!graph_commit_get(g, g->r0, head, &next))
+                return graph_end(g, 2);
+            memcpy(s.base, head, 32);
+            memcpy(s.root, next.root, 32);
+            if (!graph_session_put(g, &s))
+                return graph_end(g, 2);
+        }
+    }
+    graph_print_hash(g, s.root);
+    return graph_end(g, 0);
+}
+
 /* A session as a line: its name, its ref and its base, and a merge
  * session's other commit after them. */
 static void session_print(struct graph* g, const struct session* s) {
@@ -2728,6 +2773,22 @@ int graph_find(struct graph* g, const char* where, const char* name) {
     return graph_end(g, status != 0 ? status : write_out(g));
 }
 
+/* The same editable text as a mirror export, for one namespace. A
+ * directory with only child namespaces starts with an empty file. */
+int graph_namespace(struct graph* g, const char* where, const char* path) {
+    int status = read_begin(g, where, 1);
+    if (status != 0)
+        return graph_end(g, status);
+    uint32_t n = model_ns_path(g, path, 0);
+    if (!n)
+        return graph_end(g, 2);
+    uint32_t file = g->m->ns[n].file;
+    if (!file)
+        return graph_end(g, 0);
+    fmt_file(&g->u, file - 1, FMT_SHORT);
+    return graph_end(g, write_out(g));
+}
+
 int graph_list(struct graph* g, const char* where, const char* path) {
     static uint8_t hashes[NS_ENTRIES_MAX][32];
     int            status = read_begin(g, where, 1);
@@ -3105,7 +3166,9 @@ int graph_diff(struct graph* g, const char* a, const char* b) {
     static struct diff_pair stack[2 * NS_MAX + 1];
     struct where            wa;
     struct where            wb;
-    if (!graph_begin(g) || !graph_where_get(g, a, &wa) || !graph_where_get(g, b, &wb)) {
+    if (!graph_begin(g) || !(a ? graph_where_get(g, a, &wa) : empty_root(g, wa.root))
+        || !graph_where_get(g, b, &wb))
+    {
         return graph_end(g, 2);
     }
     /* A diff compares edited texts only after checking the bindings on

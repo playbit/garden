@@ -1309,6 +1309,80 @@ Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
 
+### Editing a namespace
+
+Choose a namespace or one of its definitions in **Source**, then
+**Edit namespace...**. On a thread page, **Edit prelude...** opens
+the root namespace. The editor shows one namespace’s G text, with its
+comments, in the same form as a Source export. A child namespace has
+its own text and remains intact when its parent changes.
+
+**Save draft** replaces the entire namespace in the working session.
+Removing a definition from the text removes it from the draft. **Previous**
+and **Next** move through large namespaces without saving. Save includes
+all parts. A namespace must fit in one Source request (1,047,200 bytes).
+Home refuses a larger text without applying a prefix. If the draft
+changed under the editor, copy your edits and reopen the draft.
+
+The editor resumes the session named in its header. A clean session
+follows the latest branch commit on open. A draft with saved edits
+keeps its own tree and base. For `main` this
+is `home-main`, with `home-runtime` for the runtime so you can try
+that separately. For `stable` it is `home-stable`. A thread with its
+own ref uses its ordinary work session. While the browser shows
+`main` before that ref exists, the editor also uses the main draft.
+
+**Commit draft...** reviews changes across the session against the
+commit the draft started from. **Commit** checks the graph and commits
+the saved changes together to the branch shown. If a concurrent commit
+requires a merge, Source keeps the merge in that session. Inspect it
+with `garden src conflicts <session>` and finish the merge before
+reopening the editor. Closing the editor leaves saved work in the session.
+**Discard edits** discards just the changes since the last save.
+
+### Editing the shared runtime
+
+Open **Edit runtime...** on a running app’s card, or select `sys.runtime`
+or one of its three functions under **Source → main**. Home opens
+`home-runtime`, a Source session based on `main`, and resumes it on
+later visits. The editor uses the draft even when the Source browser
+shows the committed definition.
+
+1. Edit `memcmp`, `memcpy` or `memset` in the namespace editor.
+   You can test your draft without committing it to `main`.
+2. **Build runtime** saves any changes and builds that tree inside Garden.
+   If another editor changed the draft, reopen it before saving. A build
+   error leaves the editor open with the compiler’s diagnostic.
+3. Select a running app and press **Restart cell**. Home preselects the
+   app if you opened the editor from its card. The program is rebuilt at
+   the ref or session in its label. Only this cell switches runtime.
+   Its committed data stays under the same label.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant G as Gateway
+  participant S as Source
+  participant I as Init
+  H->>S: Save sys.runtime if the draft still matches
+  S-->>H: New tree hash
+  H->>S: Build runtime at that tree
+  S-->>H: Runtime hash
+  H->>G: Restart selected cell and incarnation with runtime hash
+  G->>S: Link tests.clicker.main at main with that runtime
+  S-->>G: App hash
+  G->>I: Start app hash for that cell and incarnation
+  I-->>G: New cell and incarnation
+  G-->>H: Started
+```
+
+This needs the current source graph and the guest compiler. It works
+with the Mac agent service disabled. The picker uses named G apps
+started as `<program>@<where>`. As in the [linker](source-build.md#selecting-a-runtime),
+the program must have no direct program dependencies or `bedrock`
+declaration. Init refuses system roles and apps with clipboard or vault
+grants. Ordinary **Run** still uses the default runtime.
+
 ## 8) Trying it
 
 `tools/build-app.sh sys.home.main` builds Home. Its line is in
