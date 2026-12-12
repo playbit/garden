@@ -992,6 +992,11 @@ sequenceDiagram
     opt Automatic current
         Init->>Init: Copy current to good
     end
+    opt Managed VM
+        CLI->>Init: PING then HALT over the agent port
+        Init->>CLI: PONG then DONE
+        Init->>Init: Halt the instance
+    end
 ```
 
 - **C programs are leaves.** `make` writes an entry of kind

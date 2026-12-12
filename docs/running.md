@@ -416,6 +416,10 @@ gateway. Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
 to require the stored build. Use `display=1` to take focus or `offscreen=1`
 for a memory display. A bare hash runs headless.
 
+When `garden activate "$desktop"` restarts a managed instance into the
+desktop, use `garden halt` on that instance to stop it. The trusted
+bootstrap answers ping and halt even while the display sleeps.
+
 ### Boot a shared G system
 
 On a stopped instance, give the CLI the root's full source hash in hex or

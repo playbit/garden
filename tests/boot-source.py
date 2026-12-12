@@ -382,13 +382,23 @@ fn finish = {
         assert "home: on screen" in warm and "init: G root ready" in warm, warm
         assert "cc-service:" not in warm and "no slot holds" not in warm, warm
 
-        def activate_offline(digest):
+        def activate_offline(digest, halt=False):
             garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
                    "gateway=0", "_build/apps/gateway.g.bin")
             assert f"committed {digest} to current" in garden("activate", digest)
+            if halt:
+                # The management gateway is gone. Halt the running desktop
+                # through the same socket before the fixture timer fires.
+                until = time.monotonic() + 5
+                while "init: G root ready, current copied to good" not in console.read_text(errors="replace"):
+                    if time.monotonic() >= until:
+                        raise RuntimeError(console.read_text()[-3000:])
+                    time.sleep(.05)
+                garden("cells", ok=False)
+                garden("halt")
             return wait_off()
 
-        activated = activate_offline(desktop)
+        activated = activate_offline(desktop, halt=True)
         assert "home: on screen" in activated and "current copied to good" in activated, activated
 
         # Only Home changes. Observe both the pointer's effect on the
