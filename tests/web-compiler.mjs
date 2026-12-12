@@ -153,6 +153,8 @@ try {
 	process.stderr.write(run.stderr ?? "");
 	if (run.error) throw run.error;
 	assert.equal(run.status, 0);
+	assert.doesNotMatch(run.stdout, /Compiler test failed:/);
+	assert.match(run.stdout, /^done: halt 0$/m);
 	assert.equal((run.stdout.match(/cc-service: build \d+/g) || []).length, 1, "expected one cold compiler job");
 	assert.match(run.stdout, /cc-service: cc pid=\d+ status=0/);
 	assert.match(run.stdout, /cc-service: link pid=\d+ status=0/);
