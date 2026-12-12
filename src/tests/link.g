@@ -13,9 +13,9 @@ type End = rec
 
 type Path = rec near End, far End
 
-fn connect output wchan sys.link.Delivery T, inbox rchan sys.link.Delivery T -> Path, wchan sys.link.Offer T, sys.link.Reader (sys.link.Delivery T) = {
+fn connect output wchan sys.link.Delivery H T, inbox rchan sys.link.Delivery H T -> Path, wchan sys.link.Offer H T, sys.link.Reader (sys.link.Delivery H T) = {
   use sys.link
-  let ready, started = channel wchan (link.Offer T) 1
+  let ready, started = channel wchan (link.Offer H T) 1
   let held, gone = channel bool
   let a, ai = channel arr byte
   let ao, ar = channel arr byte
@@ -33,7 +33,7 @@ type Flight = rec due int, near bool, bytes buffer 4000 byte
 -- The tests issue at most 15 offers (wire ids through 31). Keep a
 -- separate sequence for each destination, wire id and frame kind.
 -- One credit per direction means a later sequence supersedes an older one.
-type Loss = rec near arr 7 int, far arr 7 int
+type Loss = rec near arr 9 int, far arr 9 int
 
 type Network = rec
   flights arr 64 Flight,
@@ -145,7 +145,7 @@ fn ping tx wchan int, rx sys.link.Reader int, done wchan bool = {
 
 fn roundtrips seed int = {
   net = Network { seed = seed }
-  let output, input = channel (sys.link.Delivery int) 2
+  let output, input = channel (sys.link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let tx, work = channel int
   let grantmsg, rx = sys.link.request 41 work
@@ -196,7 +196,7 @@ fn inject path ref Path, tx wchan int, value int = {
 fn replay seed int -> int = {
   use sys.link
   net = Network { seed = seed }
-  let output, input = channel (link.Delivery int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let a, x = channel int 1
   let b, y = channel int 1
@@ -257,7 +257,7 @@ fn replies tx wchan int = {
 -- still drains the last writer's reply and then closes.
 fn pause = {
   net = Network { seed = 53 }
-  let output, input = channel (sys.link.Delivery int) 2
+  let output, input = channel (sys.link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let data, work = channel int 16
   let grantmsg, back = sys.link.request 41 work
@@ -315,7 +315,7 @@ fn pause = {
 fn reuse = {
   use sys.link
   net = Network { seed = 17 }
-  let output, input = channel (link.Delivery int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   for i in 0..13 {
     let tx, rx = channel int 1
@@ -367,7 +367,7 @@ fn reuse = {
 fn full = {
   use sys.link
   net = Network { seed = 19 }
-  let output, input = channel (link.Delivery int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   var writers = arr 8 opt wchan int
   var readers = arr 8 opt (link.Reader int)
@@ -402,7 +402,7 @@ fn full = {
 fn losttaken = {
   use sys.link
   net = Network { seed = 13, cutnear = true }
-  let output, input = channel (link.Delivery int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let tx, work = channel int 1
   try send sendq link.Offer { rx = Some work }
@@ -423,7 +423,7 @@ fn losttaken = {
 fn cut near bool, far bool = {
   use sys.link
   net = Network { seed = 71 }
-  let output, input = channel (link.Delivery int) 2
+  let output, input = channel (link.Delivery int int) 2
   var path, sendq, inbox = connect output input
   let data, work = channel int 1
   let grantmsg, back = link.request 41 work
@@ -458,7 +458,7 @@ type Big = rec payload arr 3952 byte
 fn prefilled = {
   use sys.link
   net = Network { seed = 17 }
-  let output, input = channel (link.Delivery Big) 2
+  let output, input = channel (link.Delivery Big Big) 2
   var path, sendq, inbox = connect output input
   var value = Big { }
   for i in 1..4 {
@@ -498,7 +498,132 @@ fn prefilled = {
   print "link: startup offers, prefilled reader and live traffic in order\n"
 }
 
+-- Opening metadata and the payload need not have the same shape.
+-- Seed 23 loses the first Prefix on lane 3. Tail alone earns no credit.
+fn parts = {
+  net = Network { seed = 23 }
+  let output, input = channel (sys.link.Delivery int (arr 4000 byte)) 1
+  var path, sendq, inbox = connect output input
+  let tx, work = channel arr 4000 byte 2
+  let grant, back = sys.link.request 7 work
+  try send sendq grant
+  var value = arr 4000 byte
+  for i in 1..3 {
+    value[0] = byte i
+    value[3999] = byte (10 + i)
+    try send tx value
+  }
+  for _ in 0..40 { advance path }
+  var m = try recv inbox.data
+  let rx = sys.link.reader m
+  for i in 1..3 {
+    for _ in 0..40 { advance path }
+    let v = try recv rx.data
+    assert int v[0] == i && int v[3999] == 10 + i
+  }
+  assert net.lost[3].far[7] == 1
+  drop back
+  print "link: 4000 byte records after a lost prefix\n"
+}
+
+-- Only drain on command. Cross the cell boundary so that flush sees
+-- the same four slots and nonblocking sends as the AP path.
+fn drainframes frames rchan arr byte, commands rchan int, back wchan int = {
+  for limit in commands {
+    for _ in 0..limit {
+      select {
+        recv frames bytes => {
+          let f = try decode sys.link.Frame bytes
+          if f.kind == sys.link.Tail then try send back f.id
+        }
+        default => break
+      }
+    }
+    try send back 0
+  }
+}
+
+-- Either free just one slot per turn or offset the last lane by
+-- one tick so it competes with the first four on every retry.
+fn pressure port sys.link.Port int (arr byte), slow bool = {
+  use sys.link
+  var p = port
+  let done, _ = channel int
+  let out, frames = channel arr byte 4
+  let advance, commands = channel int
+  let back, responses = channel int
+  let consumer = try spawn cell drainframes frames commands back
+  var s = link.State { output = p.output, done = done, out = out, realtime = true, retry = (if slow then 1 else 5) }
+  let end = if slow then 2 else 6
+  let big = arr 4000 byte
+  for i in 1..end {
+    s.lanes[i] = link.Lane { live = true, reader = true, id = i * 2, seq = 1 }
+    link.retain s i { kind = link.Data, id = i * 2, seq = 1, body = encode (copy big[0..4000]) }
+  }
+  if slow then {
+    for i in 1..5 { link.reply s link.Taken i 1 }
+    s.now = 1
+    link.renew s
+    assert s.nextask == 0
+    try send advance 1
+    assert try recv responses == 0
+    s.now = 2
+    link.renew s
+    assert s.nextask == 2 + int 2sec
+    s.near = true
+    link.receive s { kind = link.Ask, seq = 1 } { data => Some (copy data) }
+    assert s.answerdue && s.deadline == 0
+    try send advance 1
+    assert try recv responses == 0
+    s.now = 3
+    link.renew s
+    assert !s.answerdue && s.deadline == 3
+    try send advance 1
+    assert try recv responses == 0
+  } else s.lanes[5].next = 1
+  var tails = arr 6 int
+  for i in 0..40 {
+    s.now = if slow then i + 4 else i
+    if slow && i % 4 == 3 then link.reply s link.Ask 0 i
+    link.flush s
+    try send advance (if slow then 1 else 4)
+    loop {
+      let id = try recv responses
+      if id == 0 then break
+      tails[id / 2] = tails[id / 2] + 1
+    }
+  }
+  for i in 1..end { assert tails[i] >= 2 }
+  drop consumer
+}
+
+-- A paused guest sees only a millisecond pass before the runner
+-- corrects its wall time. A subsequent correction cannot undo sleep.
+-- Three two-second stalls inside the read must not eat the margin.
 fn main = {
+  use sys.link
+  let start = monotime ()
+  var clock = link.Clock { last = start }
+  let wake = start + 1ms
+  let reset = wake + 2sec
+  assert link.sample clock wake (int 31sec) wake == int 31sec
+  assert link.sample clock reset 0 reset == int 33sec
+  assert link.sample clock (reset + 1ms) (int 30sec) (reset + 1ms) == int 63sec
+  var delayed = link.Clock { last = start }
+  for i in 1..4 {
+    let now = start + i * 6sec
+    assert link.sample delayed (now - 2sec) (int (i * 6sec)) now == int (i * 6sec)
+    assert link.sample delayed now (int (i * 6sec)) now == int (i * 6sec)
+  }
+  assert link.sample delayed (start + 29sec) (int 29sec) (start + 29sec) == int 29sec
+  var rollback = link.Clock { last = start, wall = int 100sec }
+  let late = start + 9sec
+  assert link.sample rollback (start + 1sec) (int 9sec) late == int 9sec
+  assert link.sample rollback late (int 36sec) late == int 36sec
+  parts ()
+  pressure { } true
+  pressure { } false
+  print "link: every lane delivered tails under queue pressure\n"
   prefilled ()
   let trace = replay 17
   assert trace == replay 17
