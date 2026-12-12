@@ -13,9 +13,9 @@ const HEADER int = 1376
 fn relay state ref State, out ref Output, n int -> bool = {
   if n == 0 then return true
   if n > TRANSFER_SIZE then return false
-  if let obj = state.answers then {
+  if let obj = takeReply (ref state.answers) then {
     let ok = records out obj.bytes[0..n]
-    state.answers = Some obj
+    state.answers.ready = Some obj
     return ok
   }
   false
@@ -87,11 +87,9 @@ fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet,
     if packet.size == 4 then idle packet else {
       let r = try decode SourceReply packet.bytes[0..packet.size]
       if r.kind != PART && r.kind != DONE then panic "gateway: unexpected Source reply"
-      if let mem = packet.gift then {
-        if let held = state.service.answers then state.service.answers = Some held else state.service.answers = mapped mem
-      }
+      if let mem = packet.gift then { remember (ref state.service.answers) mem }
       if good && !relay (ref state.service) out (int r.bytes) then {
-        print "gateway: malformed Source records\n"
+        print "gateway: could not read Source reply records\n"
         good = false
       }
       if r.kind == DONE then {

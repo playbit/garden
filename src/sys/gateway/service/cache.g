@@ -50,9 +50,9 @@ fn rootRows b str, out ref Output, result int, trial bool -> int = {
 
 fn rows state ref State, out ref Output, kind u32, result int -> int = {
   if result < 0 then return result
-  if let obj = state.listing then {
+  if let obj = takeReply (ref state.listing) then {
     let answer = if kind == u32 std.gateway.MsgBinaries then binaryRows obj.bytes out result else rootRows obj.bytes out result (kind != ROOTS)
-    state.listing = Some obj
+    state.listing.ready = Some obj
     return answer
   }
   INVALID

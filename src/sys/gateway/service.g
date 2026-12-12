@@ -10,6 +10,7 @@ type InitReply = rec
 
 type SourceReply = rec kind u32, bytes u32, status int
 type Mapped = rec memory cap Memory, bytes view byte in memory
+type ReplyMemory = rec pending opt cap Memory, ready opt Mapped
 
 type State = rec
   initTx opt wchan arr byte,
@@ -17,8 +18,8 @@ type State = rec
   sourceTx opt wchan arr byte,
   sourceRx opt rchan std.mailbox.Packet,
   transfer opt Mapped,
-  listing opt Mapped,
-  answers opt Mapped,
+  listing ReplyMemory,
+  answers ReplyMemory,
   sentInit bool,
   sentSource bool
 
@@ -62,6 +63,22 @@ const CLOSED int = -8
 fn mapped mem cap Memory -> opt Mapped = {
   if memsize mem < TRANSFER_SIZE then return None
   if let b = map mem then Some Mapped { mem, b } else None
+}
+
+-- The peer grants its reply object once. Keep a refused mapping's handle
+-- so the next request can retry without another grant.
+fn remember holder ref ReplyMemory, mem cap Memory = {
+  if holder.ready then return
+  if holder.pending then return
+  if memsize mem >= TRANSFER_SIZE then holder.pending = Some mem
+}
+
+fn takeReply holder ref ReplyMemory -> opt Mapped = {
+  if let obj = holder.ready then return Some obj
+  if let mem = holder.pending then {
+    if let bytes = map mem then return Some Mapped { mem, bytes } else holder.pending = Some mem
+  }
+  None
 }
 
 -- The producer keeps its writer and gives each reader a READ clone on
@@ -132,7 +149,7 @@ fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply
         if packet.size != 56 then emit out (u32 std.gateway.MsgSourceErr) packet.bytes[56..packet.size]
         if let mem = packet.gift then {
           if q.kind == INIT_BINARIES || q.kind == INIT_STAGE || q.kind == INIT_ROOTS || q.kind == INIT_STAGE_SOURCE then {
-            if let held = state.service.listing then state.service.listing = Some held else state.service.listing = mapped mem
+            remember (ref state.service.listing) mem
           }
         }
         return r
