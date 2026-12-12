@@ -90,8 +90,8 @@ fn read_byte reader rchan arr byte, result wchan int = {
   try send result (int bytes[0])
 }
 
--- The peer queues two bytes before prefetch and one after. The eager reader
--- holds the first two in order and leaves the later byte for the other handle.
+-- Both batches fill the peer's queue. One prefetch must take the first batch
+-- in full, and leave the next batch for the other handle.
 fn eager_alias port cap Mailbox, reader rchan arr byte, control wchan Grants, ready rchan int = {
   let _, bytes = std.mailbox.open port
   var eager = bytes
@@ -101,11 +101,17 @@ fn eager_alias port cap Mailbox, reader rchan arr byte, control wchan Grants, re
   assert std.mailbox.prefetch eager 16
   try sendraw control "F" None
   assert try recv ready == 42
-  select {
-    recv reader later => assert later.len == 1 && later[0] == 72
-    default => panic "prefetch consumed a later byte"
+  for i in 0..16 {
+    select {
+      recv reader later => assert later.len == 1 && int later[0] == 32 + i
+      default => panic "prefetch consumed a later byte"
+    }
   }
-  for i in 70..72 { assert int (try recv eager)[0] == i }
+  for i in 1..17 {
+    let packet = try recv eager
+    assert packet.len == 4000
+    for value in packet { assert int value == i }
+  }
 }
 
 -- A parked reader owns the next byte. Empty polls and a competing prefetch

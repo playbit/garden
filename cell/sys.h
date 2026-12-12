@@ -369,9 +369,9 @@
  * and the credit is out from when the sender would have reached its
  * receive. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
-/* MSG_RECV with b = 0: make the cell counted on this endpoint, preserving
- * any credit and the handle its delivery will name. A raw Mailbox grant
- * can alias a reader that already asked for its next message. */
+/* MSG_RECV with b = 0: make the cell counted, preserving any credit and
+ * its delivery handle. Returns 1 for a bound device port's sole,
+ * nondelegable receive handle with no outstanding credit, otherwise 0. */
 #define SYS_RECV_COUNTED 0x4
 /* MSG_RECV with b = 1..SYS_CQ_ENTRIES: take up to b messages now, after
  * outstanding credits. Polls and byte-stream prefetch leave no credit that
@@ -939,7 +939,7 @@
                                    /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                    /* SYS_RECV_CANCEL with b = 0 clears them;     */
                                    /* SYS_RECV_COUNTED with b = 0 preserves them  */
-                                   /* and their delivery handle, result 0;         */
+                                   /* and reports sole port eligibility above;    */
                                    /* SYS_RECV_NOW polls for up to b now, result  */
                                    /* the number posted. With none: SYS_E_CLOSED */
                                    /* if drained and closed, SYS_E_BUSY if other */

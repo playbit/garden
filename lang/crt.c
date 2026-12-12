@@ -208,6 +208,7 @@ static void rt_tables(struct emitter* em) {
         "#endif\n"
         "    uint8_t  closed_r; /* sv said no sender is left and the queue is drained */\n"
         "    uint8_t  settling; /* it came counted from now: what is on the queue came unasked */\n"
+        "    uint8_t  sole_port; /* counted import certified this port for future read batches */\n"
         "    uint8_t  events;   /* fed by the cell's own events (lang/crtsv.c): a full stash drops "
         "its oldest */\n"
         "    uint32_t tag;      /* the message type of its values (g_msgs) */\n"

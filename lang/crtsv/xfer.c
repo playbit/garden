@@ -194,13 +194,19 @@ G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
         if (off == UINT32_MAX)
             return 0;
     }
-    /* Keep only messages posted in this doorbell. An empty poll must leave
-     * the endpoint's credits and delivery handle available to a parked reader. */
-    int64_t n = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, count, 0, 0, 0, 0);
-    g_pulls = 0;
-    g_rings++;
-    if (n < 0)
-        return 0;
+    int64_t n = count;
+    if (ch->sole_port) {
+        /* Only this reader can have credit. The batch can receive future
+         * arrivals while the cell runs, and the next WAIT flushes the pull. */
+        g_pull_push(ch->sv_r, (uint32_t)count);
+        ch->asked = g_rings;
+    } else {
+        n = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, count, 0, 0, 0, 0);
+        g_pulls = 0;
+        g_rings++;
+        if (n < 0)
+            return 0;
+    }
     if (ch->room < room) {
         ch->off = off;
         ch->room = room;
@@ -296,10 +302,12 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     }
     ch->readers = 1;
     ch->sv_r = (int64_t)cap;
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, cap, 0, 0, 0, 0, 0) != 0) {
+    int64_t counted = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, cap, 0, 0, 0, 0, 0);
+    if (counted < 0) {
         ch->closed_r = 1;
         return i;
     }
+    ch->sole_port = counted == 1;
     ch->settling = 1;
     g_settling++;
     return i;

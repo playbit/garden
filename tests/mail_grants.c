@@ -24,7 +24,8 @@ static const struct sys_event* message(int64_t h) {
 static void duplicate(int64_t control, int64_t signal) {
     const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
     int64_t        first;
-    int64_t        port = cell_channel_create(2, rights, rights | SYS_RIGHT_DUPLICATE, &first);
+    int64_t        port = cell_channel_create(
+        SYS_CHANNEL_DEPTH, rights, rights | SYS_RIGHT_DUPLICATE, &first);
     cell_assert(port > 0 && first > 0);
     /* The aliases held here until P must leave the earlier bytes for the peer. */
     cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, first, 0, 0, 0, 0, 0) == 0);
@@ -38,18 +39,26 @@ static void duplicate(int64_t control, int64_t signal) {
     cell_assert(pair[0] > 0);
     static const struct sys_cap_slot stream[6] = { [1] = { .tag = 1 }, [5] = { .tag = 1 } };
     cell_assert(cell_msg_send(control, stream, sizeof stream, pair, 2, 0) >= 0);
-    static const uint8_t    bytes[] = { 70, 71, 72, 73, 74 };
+    static const uint8_t    bytes[] = { 73, 74 };
     static const int64_t    ready = 42;
     const struct sys_event* e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'E');
     cell_event_done();
-    cell_assert(cell_msg_send(port, bytes, 1, NULL, 0, 0) == 0);
-    cell_assert(cell_msg_send(port, bytes + 1, 1, NULL, 0, 0) == 0);
+    static uint8_t packet[SYS_MSG_MAX];
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        memset(packet, (int)(i + 1), sizeof packet);
+        cell_assert(cell_msg_send(port, packet, sizeof packet, NULL, 0, 0) == 0);
+    }
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'F');
     cell_event_done();
-    cell_assert(cell_msg_send(port, bytes + 2, 1, NULL, 0, 0) == 0);
+    /* The peer has prefetched once and has yet to read either handle. Every
+     * slot must be free for this second batch. A pending send returns its seq. */
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        uint8_t later = (uint8_t)(32 + i);
+        cell_assert(cell_msg_send(port, &later, 1, NULL, 0, 0) == 0);
+    }
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'P');
@@ -64,8 +73,8 @@ static void duplicate(int64_t control, int64_t signal) {
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'Q');
     cell_event_done();
-    cell_assert(cell_msg_send(port, bytes + 3, 1, NULL, 0, 0) == 0);
-    cell_assert(cell_msg_send(independent, bytes + 4, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(port, bytes, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(independent, bytes + 1, 1, NULL, 0, 0) == 0);
 }
 
 void cell_main(const struct sys_boot_info* boot) {

@@ -1013,10 +1013,11 @@ int64_t inspect_display(uint64_t rectangle, uint8_t* dst, uint64_t size) {
     return inspect_fill(dst, size);
 }
 
-/* No port, no UDP socket and no clipboard: no endpoint is a device's. */
+/* The counted-port test binds an endpoint for the import check only. */
+static uint32_t bound_port_peer = UINT32_MAX;
+
 uint32_t port_of_endpoint(uint32_t endpoint) {
-    (void)endpoint;
-    return PORT_COUNT;
+    return endpoint == bound_port_peer ? PORT_AGENT : PORT_COUNT;
 }
 
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
@@ -3472,6 +3473,61 @@ static void counted_alias(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
 }
 
+/* Only a sole, nondelegable device reader can reserve future arrivals.
+ * Model grants co-held by two cells, a RECV in transit, and the last slot
+ * inheriting credit left by another slot in this cell. */
+static void counted_port(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    uint64_t        owner = give(b, left, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    uint64_t        sender = give(b, right, SYS_RIGHT_SEND);
+    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = owner, .flags = SYS_RECV_COUNTED };
+    bound_port_peer = right;
+    CHECK(mail_op(1, count) == 0); /* sole but duplicable */
+    uint64_t reader = give(a, left, SYS_RIGHT_RECV);
+    count.a = reader;
+    CHECK(mail_op(0, count) == 0); /* owner still holds RECV in b */
+    uint32_t tx, rx;
+    object_create_channel(1, 0, &a->share, &tx, &rx);
+    uint64_t out = give(b, tx, SYS_RIGHT_SEND), in = give(a, rx, SYS_RIGHT_RECV);
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .flags = SYS_RECV_COUNTED })
+        == 0);
+    struct sys_attachment at = {
+        .handle = owner, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
+    };
+    m.scratch = 0;
+    CHECK(
+        mail_op(
+            1,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_SEND, .a = out, .d = put(b, &at, sizeof at), .e = 1 })
+        == 0);
+    CHECK(mail_op(0, count) == 0); /* b's slot is gone, but its grant is queued */
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .b = 1 }) == 0);
+    const struct sys_event* gift = mail_event(a, a->cq_head - 1);
+    CHECK(gift->kind == SYS_EVENT_MESSAGE && gift->endpoint == in && gift->ncaps == 1);
+    uint64_t old = gift->caps[0];
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = old, .b = 1 }) == 1);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = old }) == 0);
+    CHECK(mail_op(0, count) == 0); /* old's credit still exists */
+    CHECK(
+        mail_op(
+            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_CANCEL })
+        == 0);
+    CHECK(mail_op(0, count) == 1);
+    bound_port_peer = UINT32_MAX;
+    CHECK(mail_op(0, count) == 0); /* a plain Channel */
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = reader }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = in }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = out }) == 0);
+}
+
 /* A bounded poll through an alias leaves all earlier credits and their
  * delivery handle intact. A full CQ defers even a ready message until a
  * fresh poll. Draining the closed endpoint yields no unsolicited CLOSED. */
@@ -3519,16 +3575,64 @@ static void poll_alias(void) {
     const struct sys_event* first_polled = mail_event(a, full);
     CHECK(first_polled->kind == SYS_EVENT_MESSAGE && first_polled->endpoint == alias);
     const struct sys_event* second = mail_event(a, full + 1);
-    CHECK(second->kind == SYS_EVENT_MESSAGE && second->endpoint == alias && second->seq > first_polled->seq);
+    CHECK(
+        second->kind == SYS_EVENT_MESSAGE && second->endpoint == alias
+        && second->seq > first_polled->seq);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
     CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 3);
     const struct sys_event* last = mail_event(a, full + 2);
-    CHECK(
-        last->kind == SYS_EVENT_MESSAGE && last->endpoint == alias
-        && last->seq > second->seq);
+    CHECK(last->kind == SYS_EVENT_MESSAGE && last->endpoint == alias && last->seq > second->seq);
     CHECK(mail_op(0, poll) == SYS_E_CLOSED && a->cq_head == full + 3);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = original }) == 0);
+}
+
+/* A single poll must post the entire full queue before the cell can issue
+ * another receive. Check the contents in place without advancing the CQ tail. */
+static void poll_full_batch(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    object_create_channel(SYS_CHANNEL_DEPTH, 0, &a->share, &left, &right);
+    uint64_t reader = give(a, left, SYS_RIGHT_RECV);
+    uint64_t sender = give(b, right, SYS_RIGHT_SEND);
+    CHECK(
+        mail_op(
+            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_COUNTED })
+        == 0);
+    uint32_t first = a->cq_head;
+    uint8_t  bytes[SYS_MSG_MAX];
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        memset(bytes, (int)(i + 1), sizeof bytes);
+        CHECK(
+            mail_op(
+                1,
+                (struct sys_slot){
+                    .op = SYS_OP_MSG_SEND,
+                    .a = sender,
+                    .b = put(b, bytes, sizeof bytes),
+                    .c = sizeof bytes })
+            == 0);
+    }
+    CHECK(a->cq_head == first);
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_RECV, .a = reader, .b = SYS_CQ_ENTRIES, .flags = SYS_RECV_NOW })
+        == SYS_CQ_ENTRIES);
+    CHECK(a->cq_head == first + SYS_CQ_ENTRIES && a->ring->cq_tail == first);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        const struct sys_event* e = mail_event(a, first + i);
+        CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == reader && e->size == sizeof bytes);
+        memset(bytes, (int)(i + 1), sizeof bytes);
+        CHECK(memcmp(e->payload, bytes, sizeof bytes) == 0);
+    }
+    a->ring->cq_tail = a->cq_head;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = reader }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
 }
 
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
@@ -4481,7 +4585,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     blob_table_bound();
     pull_if_sent();
     counted_alias();
+    counted_port();
     poll_alias();
+    poll_full_batch();
     room_waiters();
     space_charge_follows();
     /* A raw cell is refused past the fixed WRITE budget. The largest legal

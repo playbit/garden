@@ -333,8 +333,13 @@ sequenceDiagram
   [Channels between machines](concurrency.md#61-channels-between-machines)
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the flags are mutually exclusive.
-  `SYS_RECV_COUNTED` with b = 0 makes the cell counted and returns 0.
-  It preserves the outstanding credits and the handle their events name.
+  `SYS_RECV_COUNTED` with b = 0 makes the cell counted. It preserves
+  outstanding credits and the handle their events name. A result of 1
+  certifies that this handle is the sole, nondelegable reader of a bound
+  device port and no credit exists. The receive count includes grants in
+  transit and dormant lenders. The supervisor creates the port’s cell-side
+  grant once, and this handle cannot be cloned or passed on, so its holder
+  can reserve future arrivals on the port. Other counted imports return 0.
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
   `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
   Outstanding credits receive first on their existing handle. The result
@@ -372,7 +377,7 @@ sequenceDiagram
   become one CLOSED event instead, section 2), or
   `SYS_E_INVALID` when the outstanding credits would exceed
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
-  credit is a byte and the bound is the CQ's. COUNTED and CANCEL return 0.
+  credit is a byte and the bound is the CQ's. CANCEL returns 0.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
   serves the pull, delivers what it can take, and the `WAIT` after it

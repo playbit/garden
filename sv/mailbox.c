@@ -1157,7 +1157,8 @@ struct receive_poll {
 static int deliver_message(struct cell* c, struct sys_event* e, struct receive_poll* poll) {
     struct receiver* r;
     struct receiver* closed;
-    struct message*  m = oldest_takeable(c, poll && poll->remaining ? poll->receiver : NULL, &r, &closed);
+    struct message*  m = oldest_takeable(
+        c, poll && poll->remaining ? poll->receiver : NULL, &r, &closed);
     if (m == NULL) {
         if (closed == NULL) {
             return 0;
@@ -1749,8 +1750,14 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
         if (s->flags == SYS_RECV_CANCEL) {
             r->credit = 0;
             r->pull_handle = s->a;
+            return 0;
         }
-        return 0;
+        /* give_port sends the cell side once. receivers includes RECV in
+         * other cells, in transit and held by a dormant lender. A sole
+         * nondelegable handle cannot acquire an alias while held. Require
+         * zero credit too: an earlier slot may have left its pull here. */
+        return !(ep->rights & SYS_RIGHT_DELEGATE) && o->receivers == 1 && !o->dormant_receivers
+            && !r->credit && port_of_endpoint(o->peer) != PORT_COUNT;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID;
@@ -1761,7 +1768,8 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
         run_delivery(c, UINT32_MAX, &poll);
         if (poll.remaining < s->b)
             return (int64_t)(s->b - poll.remaining);
-        if (object_queue(r->object)->count == 0 && object_at(object_at(r->object)->peer)->senders == 0)
+        if (object_queue(r->object)->count == 0
+            && object_at(object_at(r->object)->peer)->senders == 0)
             return SYS_E_CLOSED;
         return r->credit && r->pull_handle != s->a ? SYS_E_BUSY : 0;
     }

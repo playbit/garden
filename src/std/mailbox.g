@@ -45,7 +45,8 @@ fn submit writer ref wchan arr byte, bytes str -> int
 -- Each result is the send sequence or error for its message.
 fn submit_many writer ref wchan arr byte, bytes str, width int, results view int -> bool
 
--- Poll a drained cross-cell byte channel for up to 16 queued messages.
+-- Prefetch up to 16 messages on a drained cross-cell byte channel. A sole
+-- nondelegable device reader can request future arrivals in this batch.
 -- A newly imported reader can retry after yielding while its traffic settles.
 -- False if the reader cannot issue the batch; recv still works.
 fn prefetch input ref rchan arr byte, count int -> bool

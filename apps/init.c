@@ -398,7 +398,15 @@ static int64_t tell(
             m.gpu_send.tag = 1;
     }
     int64_t r;
-    if (split && kind == SYS_BOOT_CLIENT
+    if (kind == SYS_BOOT_AGENT && endpoint == to_gateway) {
+        /* The gateway reads and writes the operator port. Moving it without
+         * delegation lets it batch future reads on the sole receive handle. */
+        struct sys_attachment port = {
+            (uint64_t)cap, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE
+        };
+        r = cell_msg_send_attached(endpoint, &m, sizeof m, &port, 1, 0);
+    } else if (
+        split && kind == SYS_BOOT_CLIENT
         && (flags == SYS_BOOT_CLIENT_CLIPBOARD || flags == SYS_BOOT_CLIENT_COMPARTMENT))
     {
         /* A desktop session port belongs to this incarnation, so its exit
