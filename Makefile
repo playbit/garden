@@ -438,6 +438,29 @@ APP_SRC := src
 APP_CC := $(CC) $(CELL_FLAGS)
 APP_LD := $(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
+# A development pair for garden push. Keep the boot SDK, installed app
+# paths and compiler manifest unchanged. Use the ordinary cell targets
+# and flags, substituting only the entry object at the final app link.
+RUNTIME_SRC ?= cell/runtime/mem.c
+.PHONY: runtime-app
+runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(APP_LANG)
+	@set -eu; test -n "$(APP)" || { echo "set APP to a G main or C source" >&2; exit 1; }; \
+	d=$$(mktemp -d $(B)/runtime-app.XXXXXX); \
+	$(CC) $(CELL_FLAGS) -mgeneral-regs-only -c "$(RUNTIME_SRC)" -o $$d/runtime.o; \
+	$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -T $(RUNTIME).ld $$d/runtime.o -o $$d/runtime.elf; \
+	$(OBJCOPY) -O binary $$d/runtime.elf $$d/code; \
+	python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $$d/runtime.elf $$d/code $$d/runtime.bin > $$d/cell-runtime.h; \
+	$(CC) $(CELL_FLAGS) -mgeneral-regs-only $(CELL_ISA_FLAG) -I$$d -c cell/start.S -o $$d/start.o; \
+	case "$(APP)" in \
+	  *.main) tools/build-app.sh --emit $(APP_LANG) $(APP_SRC) "$(APP)" > $$d/app.c; src=$$d/app.c;; \
+	  *.c) src="$(APP)";; \
+	  *) echo "APP must name a G main or C source" >&2; exit 1;; \
+	esac; \
+	$(APP_CC) -c "$$src" -o $$d/app.o; \
+	$(APP_LD) $(subst $(B)/obj/cell/start.o,$$d/start.o,$(APP_OBJS)) $$d/app.o -o $$d/app.elf; \
+	$(OBJCOPY) -O binary $$d/app.elf $$d/app.bin; \
+	echo $$d
+
 APP_NM := $(NM)
 APP_OBJCOPY := $(OBJCOPY)
 APP_START := 0000000040000000

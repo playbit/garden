@@ -1702,7 +1702,7 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     }
     /* Size RAM and check the store reservation before allocating a slot.
      * cell_prepare rechecks the reservation on the private image. */
-    a->blocks = cell_binary_blocks(d->binary, s->size, &a->binary_flags);
+    a->blocks = cell_root_blocks(d, &a->binary_flags);
     if (a->blocks == 0) {
         return SYS_E_INVALID; /* before the host is asked for anything */
     }
@@ -1742,7 +1742,9 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     a->heap_space = object_at(d->heap->object)->space;
     a->binary = d->binary;
     a->size = s->size;
-    a->entry = (struct cell_entry){ .one_writer = !!a->binary_flags, .assets = d->assets };
+    a->entry = (struct cell_entry){
+        .one_writer = !!a->binary_flags, .assets = d->assets, .runtime = d->entry.runtime
+    };
     memcpy(a->name, s->name, sizeof a->name);
     by_cell(a->by, "started by cell ", parent->index);
     return 0;

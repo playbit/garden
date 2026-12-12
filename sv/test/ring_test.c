@@ -418,7 +418,7 @@ uint64_t sv_root_charge(const struct cell_spawn* d) {
 static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     flags = 0;
-    uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, &flags);
+    uint32_t                     blocks = cell_root_blocks(d, &flags);
     if (blocks == 0)
         return SYS_E_INVALID;
     /* What the spawn names, or its spawner's own limit (sv/main.c, root_admit) */
@@ -708,13 +708,15 @@ int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
 /* A sealed task with its first grants. From here sv reaches the RAM only
  * where the task was granted it: the rest is no access. */
 int64_t vm_make(
-    struct vm*              vm,
-    const struct vm_region* regions,
-    uint32_t                count,
-    uint64_t                pc,
-    uint64_t                x0,
-    struct vm_refusal*      why) {
+    struct vm*               vm,
+    const struct vm_runtime* runtime,
+    const struct vm_region*  regions,
+    uint32_t                 count,
+    uint64_t                 pc,
+    uint64_t                 x0,
+    struct vm_refusal*       why) {
     struct cell* c = cell_of(vm);
+    CHECK(!runtime);
     CHECK(count == 2 + (c->ram_shared != 0) && pc == SYS_CELL_ENTRY_IPA && x0 == SYS_BOOT_INFO_IPA);
     if (host_refused()) {
         *why = (struct vm_refusal){ VM_PART_TASK, "clone for a cell", -ENOMEM };
@@ -764,7 +766,11 @@ void vm_code_sync(const uint8_t* at, uint64_t size) {
 
 /* sv/task_mem.c: the model shares, as a PIPT host does. */
 const uint8_t vm_runtime_id[32] = { 1 };
-bool          vm_code_shareable(void) {
+bool          vm_runtime_room(const uint8_t id[32]) {
+    (void)id;
+    return false; /* No alternate executable backing in the host model. */
+}
+bool vm_code_shareable(void) {
     return true;
 }
 

@@ -130,8 +130,15 @@
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
 /* SHA-256 over the runtime target, exports and bytes (tools/cell-runtime.py).
- * All starts require the version embedded in the selected supervisor. */
+ * A root supplied by init may select another exact build at CELL_SPAWN.
+ * Otherwise the embedded version applies. A fork keeps its parent's. */
 #define SYS_BINARY_RUNTIME 24
+/* The hashed artifact is packed little-endian. The tag with NUL, the
+ * 4-byte ISA word and three 7-byte NUL-terminated names each followed
+ * by an 8-byte address precede up to one page of instructions. */
+#define SYS_RUNTIME_TAG    "garden-runtime-v1"
+#define SYS_RUNTIME_HEADER (18 + 4 + 3 * (7 + 8))
+#define SYS_RUNTIME_MAX    (SYS_RUNTIME_HEADER + SYS_PAGE_SIZE)
 /* The binary's shared word, 64 bits after the runtime digest: the
  * bytes from its start to the end of its .rodata (cell/cell.ld), which the
  * program never writes. When the binary's Memory object has no writer and
@@ -1063,7 +1070,10 @@
 #define SYS_OP_CLIPBOARD_OPEN 34
 /* A new cell of another program. a = IPA of a struct sys_cell_spawn in
  * RAM, which sv reads once and writes its two out fields to, b =
- * sizeof(struct sys_cell_spawn), c .. f = 0. The struct's instance says
+ * sizeof(struct sys_cell_spawn), e = f = 0. Only init starting a root
+ * may set c = READ handle to frozen Memory holding a runtime artifact,
+ * d = artifact bytes. Both zero selects the boot runtime. No transfer.
+ * CHECK validates the same artifact without retaining it. The struct's instance says
  * what the cell is under.
  * 0, a child, under the caller: main of the catalog's program key.code,
  * whose trailer has the boot type key.boot, named by the caller's name,
