@@ -4,8 +4,11 @@ type Record = rec value u64, reply opt wchan int, tail u64
 
 type Prefix = rec value u64, tag u64, handle u64
 
--- The poll leaves a credit. While waiting on byteinput, the short
--- record and its grant arrive in the stash before the first receive.
+fn release control wchan int = { try send control 1 }
+
+-- Let the local sender run only after the select parks. Its win leaves
+-- a credit on rx, so the short record and grant arrive in the stash
+-- while the receiver waits on byteinput.
 fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   use std.mailbox
   var rx = input
@@ -17,10 +20,14 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   assert !mailbox.padded rx 16 31
   assert !mailbox.padded rx 24 30
   assert mailbox.valid rx
+  yield ()
+  let control, ready = channel int
+  let task = spawn coro release control
   select {
     recv rx _ => panic "unexpected early packet"
-    default => { }
+    recv ready n => assert n == 1
   }
+  assert await task
   try send ack 0
   let _ = try recv byteinput
   var a = try recv rx

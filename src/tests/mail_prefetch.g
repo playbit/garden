@@ -2,15 +2,22 @@
 -- messages. It must fit in the ordinary stash whichever reader reserves first.
 type Reply = rec value int, memory opt cap Memory, bytes arr 3968 byte
 
+fn release control wchan int = { try send control 1 }
+
+-- The local sender runs after the select parks. The credit on replies
+-- then brings the Memory grant into the stash before proceed arrives.
 fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack wchan int, first bool = {
   try send ack 1
   var input = try recv grants
   assert try recv proceed == 1
   if first then assert std.mailbox.prefetch input 16
+  let control, ready = channel int
+  let task = spawn coro release control
   select {
     recv replies _ => panic "unexpected early reply"
-    default => { }
+    recv ready n => assert n == 1
   }
+  assert await task
   try send ack 2
   assert try recv proceed == 2
   if !first then assert std.mailbox.prefetch input 16
