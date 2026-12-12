@@ -12,8 +12,8 @@ fn read port ref cap Mailbox, bytes view byte -> int, opt cap Memory
 -- is consumed on success or failure. No message is queued on refusal.
 fn write port ref cap Mailbox, bytes str, gift opt cap Memory -> bool
 
--- Consume a received duplex endpoint for local byte-stream I/O. Both
--- directions share its one capability until the last direction is dropped.
+-- Consume a received endpoint for local byte-stream I/O. Both directions
+-- share its capability. For a receive-only grant, discard the writer.
 fn open port cap Mailbox -> wchan arr byte, rchan arr byte
 
 -- The bytes of one cross-cell message and its optional Memory attachment.

@@ -11,7 +11,7 @@ type Boot = rec
   input opt cap Input,
   tree opt cap Memory,
   tx opt wchan arr byte,
-  rx opt rchan arr byte,
+  rx opt cap Mailbox,
   port opt cap Mailbox,
   pad arr 32 byte,
   fullinc u64
@@ -159,11 +159,15 @@ fn closehome state ref State, port ref Output = {
   state.writer = None
 }
 
+-- Init can grant the reader with several full Home messages already
+-- delivered. Keep them with the Mailbox so a slow handoff from readhome
+-- leaves the completion queue free for init and Source replies.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
     if let tx = b.tx then state.homeTx = Some tx else panic "gateway: missing Home writer"
-    if let rx = b.rx then {
+    if let reader = b.rx then {
+      let _, rx = std.mailbox.open reader
       let tx, incoming = channel opt arr byte
       state.reader = Some (spawn coro readhome rx tx)
       state.homeRx = Some incoming
