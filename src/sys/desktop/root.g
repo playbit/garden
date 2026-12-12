@@ -16,7 +16,9 @@ fn run = {
   let _ = try spawn prog gpu.main gpuin
   try send relay gpu.Boot { kind = u32 BootGpuRing, ring = devices.ring }
   try send relay gpu.Boot { kind = u32 BootGpu, count = 1, port = devices.port }
-  var stream = gpu.client relay
+  let grants = gpu.client relay
+  var stream = try recv grants
+  let _ = spawn coro watch grants
   let home, homein = channel std.gateway.Boot 2
   let control, commands = channel host.Boot
   let shown, frames = channel host.Boot
@@ -30,4 +32,11 @@ fn run = {
   try send ready 1
   for _ in frames { }
   panic "display owner ended"
+}
+
+-- Home can be waiting indefinitely for a window tick. Observe EOF directly
+-- because a closed channel cannot win a select.
+fn watch grants rchan std.wgpu.Grant = {
+  let _ = recv grants
+  panic "desktop: GPU stream ended"
 }

@@ -78,6 +78,7 @@ type Mapped = rec mem cap Memory, bytes view byte in mem
 
 type Caps = rec
   txs arr STREAMS opt wchan std.wgpu.Note,
+  grants arr STREAMS opt wchan Grant,
   readers arr STREAMS opt task int,
   writers arr STREAMS opt task int,
   ours arr STREAMS opt Mapped,
@@ -206,6 +207,7 @@ fn gone caps ref Caps, k int = {
   for i in 0..STREAMS { if clients[i].voucher == k + 1 then clients[i].voucher = 0 }
   if c.minted then minted = minted - 1 else ended = ended + 1
   caps.txs[k] = None
+  caps.grants[k] = None
   caps.readers[k] = None
   caps.writers[k] = None
   caps.ours[k] = None
@@ -230,13 +232,13 @@ fn makequeues caps ref Caps, k int -> bool = {
 -- The two sides of the stream speak different types over the same
 -- wire. The relay reads Ask, the client writes Note, as for NoteMint.
 -- BootClient with a reply writer in the first capability slot.
-fn client relay wchan Boot -> std.wgpu.Grant = {
+fn client relay wchan Boot -> rchan std.wgpu.Grant = {
   let answer, reply = channel std.wgpu.Grant 1
   var request = arr 384 byte
   store request[0..4] 0 (u32 BootClient)
   request[256] = 1
   try sendraw relay request[0..384] answer
-  try recv reply
+  reply
 }
 
 fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
@@ -319,6 +321,7 @@ fn ringfailed caps ref Caps, why str = {
   fail why
 }
 
+-- Keep the reply open until this stream ends, including relay exit.
 fn boot caps ref Caps, b ref Boot = {
   var old = -1
   var free = -1
@@ -333,6 +336,7 @@ fn boot caps ref Caps, b ref Boot = {
       let requests, inbox = channel Ask
       let out, replies = channel std.wgpu.Note
       if !std.mailbox.post answer Grant { tx = Some requests, rx = Some replies } then ringfailed caps "cannot grant the requested client stream"
+      caps.grants[free] = Some answer
       attach caps free b.cell 0 0 out inbox
       seen = seen + 1
       return

@@ -974,8 +974,11 @@ The minimal desktop uses the same GPU relay and Home as the packaged
 desktop. The relay makes a client stream when the root supplies a reply
 writer. Home runs its own compositor without a gateway. The root waits
 until a shown frame includes Home’s own presentation. An earlier cursor
-frame cannot confirm the boot. The names below are
-ordinary program references in [the G function](../src/sys/desktop/root.g).
+frame cannot confirm the boot. A second coroutine waits for the relay’s
+grant channel to close. Losing the relay ends the root even when Home
+is waiting for a display tick. A sleeping display leaves both channels
+open and the attempt pending. The names below are ordinary program
+references in [the G function](../src/sys/desktop/root.g).
 
 ```mermaid
 sequenceDiagram
@@ -983,7 +986,7 @@ sequenceDiagram
     Root->>Init: 2 and reply writer
     Init->>Root: Display, Input reader, GPU ring and port
     Root->>GPU: Spawn sys.gpu.main and send ring, port and reply writer
-    GPU->>Root: Client stream
+    GPU->>Root: Client stream, keep grant writer open
     Root->>Home: Spawn sys.home.main with control and presentation channels
     Root->>Home: Display, Input reader and client stream
     Home->>GPU: Present

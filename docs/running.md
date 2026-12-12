@@ -328,7 +328,9 @@ root naming Home and the GPU relay, collects the binary cache, checks
 the surviving Home image over 1 MiB and boots again without the network
 or compiler. In a copy of Home it changes a sidebar label and checks
 that a pointer click opens Source and typing reaches the composer. A
-fault after presentation but before readiness tests fallback to good.
+relay fault before presentation and a root fault before readiness each
+test fallback to good. The test also halts the activated desktop from
+the CLI after the management gateway has exited.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's supervisor, init and gateway. Its supervisor must
 support the disk's store format and its init must understand the image's

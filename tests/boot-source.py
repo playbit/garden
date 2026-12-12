@@ -426,6 +426,22 @@ fn finish = {
         assert first_frame < log.index("G4 Home: drawing") < log.index("init: G root ready"), log
         report(log)
 
+        # While the delayed UI has no frame in flight, lose the relay.
+        # EOF must abort the root even though Home is waiting for input.
+        relay = tree / "sys/gpu.g"
+        relay_text = relay.read_text()
+        relay.write_text(relay_text.replace("  let notify, inbox = channel Event 16",
+            "  let _ = spawn coro crash ()\n  let notify, inbox = channel Event 16")
+            + '\nfn crash = { select { until (monotime () + 400000000) => panic "G4 lost relay" } }\n')
+        manage()
+        failed_gpu = stage()
+        garden("halt")
+        lost = activate_offline(failed_gpu)
+        report(lost)
+        assert lost.count("desktop: GPU stream ended") == 2, lost
+        assert "booting good" in lost and f"{desktop} in slot good" in lost, lost
+        relay.write_text(relay_text)
+
         # Fail between the first presentation and confirmation. Both
         # attempts and the return to good use the same VM without Source.
         program = tree / "sys/desktop/root.g"
