@@ -277,12 +277,12 @@ exchange with fresh AP peer IDs and the original two nonces. A different
 nonce cannot replace a pinned peer. An account fence or dropping the
 serving task retires the link.
 
-If the AP fails to answer a Join or acknowledge a Send within five
-seconds, the connection owner can retire the connection that issued
+If the AP fails to answer a Join, acknowledge a Send or finish an
+incoming frame within five seconds, the owner can retire the connection that issued
 the stream. Reports about an older connection cannot close a newer
 one. After six quiet seconds on an established link with no receipt
 due, send Leave on the existing stream and allow five seconds for
-a response before reporting a stall. This detects a silent AP restart
+the matching Left before reporting a stall. This detects a silent AP restart
 even when Near has nothing to send and no free stream for a new Join.
 Reconnecting does not extend the Channel lease.
 

@@ -97,15 +97,29 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
 }
 
 -- Probe on the existing stream. A silent AP cannot acknowledge a
--- reset and free the slot for another Join. Any new frame (normally
--- Left) proves the AP is still responsive. Drop the stream either way.
-fn leave s ref std.quic.Stream, r ref std.ap.Reader, room arr 32 byte, serial int = {
-  r.deadline = monotime () + 5sec
-  if std.ap.writeframeuntil s std.ap.LEAVE room r.deadline then {
-    let n, _ = std.ap.prefix r s
-    if n > 0 then return
+-- reset and free the slot for another Join. Only Left answers Leave.
+-- Drain earlier frames without publishing them or extending the wait.
+fn leave s ref std.quic.Stream, r ref std.ap.Reader, room arr 32 byte = {
+  use std.ap
+  r.limit = monotime () + 5sec
+  r.deadline = r.limit
+  if !ap.writeframeuntil s ap.LEAVE room r.limit then return
+  var scratch = arr 2048 byte
+  loop {
+    let n, op = ap.prefix r s
+    if n == 0 then return
+    if op == ap.LEFT then {
+      let f = ap.control r s n op
+      if f.len == 33 && ap.equal f[1..33] room then r.limit = 0
+      return
+    }
+    var left = n - 1
+    while left > 0 {
+      let count = if left < 2048 then left else 2048
+      if !ap.take r s scratch[0..count] then return
+      left = left - count
+    }
   }
-  if monotime () >= r.deadline then link.closed serial
 }
 
 -- The stream has one caller. Drain each ordered AP event, and give
@@ -115,16 +129,14 @@ fn leave s ref std.quic.Stream, r ref std.ap.Reader, room arr 32 byte, serial in
 -- transmission wakes it immediately, even at the longest wait.
 -- Even an idle link exchanges renewals every two seconds. Near
 -- may have no receipt outstanding when the relay disappears.
-fn membership p ref Path, stream std.quic.Stream, serial int = {
+-- A message can refresh its per-chunk deadline. Keep the outer
+-- limit across every read of the frame, including its final tag.
+fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
   use std.ap
   var s = stream
   var state = ap.Session { account = active.account, room = topic p.secret, root = p.secret, envelope = ap.LinkEnvelope }
-  var r = ap.Reader { limit = monotime () + 5sec }
-  if !ap.writeframeuntil s ap.JOIN state.room r.limit || !ap.snapshot r s state then {
-    if monotime () >= r.limit then link.closed serial
-    return
-  }
-  r.limit = 0
+  r.limit = monotime () + 5sec
+  if !ap.writeframeuntil s ap.JOIN state.room r.limit || !ap.snapshot r s state then return
   let zero = arr 16 byte
   var peer = store.peer state
   var phase = HelloPending
@@ -132,12 +144,10 @@ fn membership p ref Path, stream std.quic.Stream, serial int = {
   var quiet = monotime () + 6sec
   var idle = 0ms
   while live p {
-    if state.seq != state.ack && monotime () >= receipt then {
-      link.closed serial
-      return
-    }
+    r.limit = if state.seq != state.ack then receipt else 0
+    if r.limit != 0 && monotime () >= r.limit then return
     if p.started && state.seq == state.ack && r.begin == r.end && monotime () >= quiet then {
-      leave s r state.room serial
+      leave s r state.room
       return
     }
     if !ap.equal peer zero && state.seq - state.ack < 4 then {
@@ -157,6 +167,7 @@ fn membership p ref Path, stream std.quic.Stream, serial int = {
       if payload.len > 0 then {
         idle = 0ms
         if state.seq == state.ack then receipt = monotime () + 5sec
+        r.limit = receipt
         if !transmit state s p.version peer payload then return
       }
     }
@@ -172,7 +183,8 @@ fn membership p ref Path, stream std.quic.Stream, serial int = {
       r.begin = 0
       r.end = count
     }
-    r.deadline = monotime () + 5sec
+    if r.limit == 0 then r.limit = monotime () + 5sec
+    r.deadline = r.limit
     let n, op = ap.prefix r s
     if n == 0 || !live p then return
     quiet = monotime () + 6sec
@@ -205,7 +217,9 @@ fn relay path Path -> int = {
     let opened, serial = link.borrow ()
     if let stream = opened then {
       if !live p then break
-      membership p stream serial
+      var r = std.ap.Reader { }
+      membership p stream r
+      if r.limit != 0 && monotime () >= r.limit && live p then link.closed serial
     }
     if live p then std.time.sleep 250ms
   }
