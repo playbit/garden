@@ -47,6 +47,9 @@ the existing pacer and congestion controller.
 The [same short link test and route](network-aes.md#initial-end-to-end)
 gave 0.376 (0.361–0.471) vs 0.412 (0.395–0.424) MiB/s between minis.
 On the shared M5 Max it gave 0.448 (0.278–0.740) vs 0.222
-(0.216–0.706). Three alternating pairs each, with a third event-driven
+(0.216–0.706). Median mean RTT between minis changed from 8.211
+(6.311–8.460) to 7.499 (7.146–8.190) ms. Locally it changed from
+7.747 (4.654–9.265) to 17.099 (4.651–18.733) ms.
+Three alternating pairs each, with a third event-driven
 variant in each cycle. The old membership loop still polls. The local
 link regression warrants a separate comparison with polling removed.

@@ -95,7 +95,8 @@ fn flow = {
   assert !payload 0 8192 "y" false
   assert payload 0 0 data false
   assert same (std.quic.streams.read st 0).bytes data
-  assert st.recvlimit == 65536 && st.slots[0].rxlimit == 8192
+  let more = std.quic.streams.next st
+  assert more[0] == 14 && st.recvlimit == 65536 && st.slots[0].rxlimit == 8192
   assert payload 0 2048 data false
   assert same (std.quic.streams.read st 0).bytes data
   let maxstream = std.quic.streams.next st
@@ -126,9 +127,14 @@ fn credit = {
   assert (quic.streams.next st).len == 0
   st.recvcredit = st.recvcredit + 1
   assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81920
+  st.recvbytes = st.recvlimit - 8193
+  st.recvcredit = st.recvcredit + 1
+  assert (quic.streams.next st).len == 0
+  st.recvbytes = st.recvbytes + 1
+  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81921
   st.recvbytes = st.recvlimit
   st.recvcredit = st.recvcredit + 1
-  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81921
+  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81922
   assert (quic.streams.next st).len == 0
 }
 
