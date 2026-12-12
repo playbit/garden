@@ -64,16 +64,23 @@ type Lane = rec
   next int,
   pending buffer 4000 byte
 
+-- At most one completion queue (SYS_CQ_ENTRIES) of values can arrive
+-- with a reader before the runtime switches it to counted delivery.
+const BACKLOG int = 16
+
+type Source T = rec rx opt rchan T, early buffer BACKLOG T
+type Opening T = rec msg Offer T, early buffer BACKLOG T
+
 type State T = rec
   lanes arr SLOTS Lane,
   input opt rchan Offer T,
   output opt wchan Delivery T,
-  opening opt task opt Offer T,
+  opening opt task opt Opening T,
   closing bool,
   offeredtx opt Writer T,
-  offeredrx opt rchan T,
+  offeredrx opt Source T,
   needed int,
-  sources arr SLOTS opt rchan T,
+  sources arr SLOTS Source T,
   sinks arr SLOTS opt wchan T,
   reads arr SLOTS opt task opt T,
   writes arr SLOTS opt task bool,
@@ -96,6 +103,31 @@ fn takeone id int, rx rchan T, done wchan int -> opt T = {
   v
 }
 
+-- A second large arrival can block the queue ahead of the very poll
+-- that would let us send the offer. Yield to admit those arrivals and
+-- take only stashed values. An expired deadline leaves no receive
+-- credit and, unlike default, never polls the sender for another value.
+fn takeoffer input rchan Offer T, done wchan int -> opt Opening T = {
+  if let m = recv input then {
+    var opening = Opening { msg = m }
+    if let rx = opening.msg.rx then {
+      let now = monotime ()
+      for _ in 0..BACKLOG {
+        yield ()
+        select {
+          recv rx v => push opening.early v
+          until now => break
+        }
+      }
+      opening.msg.rx = Some rx
+    }
+    let _ = send done 0
+    return Some opening
+  }
+  let _ = send done 0
+  None
+}
+
 fn putone id int, tx wchan T, v T, done wchan int -> bool = {
   let ok = send tx v
   let _ = send done id
@@ -111,12 +143,18 @@ fn room s ref State T, need int -> bool = {
 fn pull s ref State T, i int = {
   if i == 0 then {
     if let rx = s.input then {
-      s.opening = Some (spawn coro takeone 0 (clone rx) (clone s.done))
+      s.opening = Some (spawn coro takeoffer (clone rx) (clone s.done))
       s.input = Some rx
     }
-  } else if let rx = s.sources[i] then {
-    s.reads[i] = Some (spawn coro takeone s.lanes[i].id (clone rx) (clone s.done))
-    s.sources[i] = Some rx
+  } else {
+    let seq = s.lanes[i].seq
+    let id = s.lanes[i].id
+    if seq <= s.sources[i].early.len then {
+      retain s i { kind = Data, id = id, seq = seq, body = encode s.sources[i].early[seq - 1] }
+    } else if let rx = s.sources[i].rx then {
+      s.reads[i] = Some (spawn coro takeone id (clone rx) (clone s.done))
+      s.sources[i].rx = Some rx
+    }
   }
 }
 
@@ -132,18 +170,18 @@ fn retire s ref State T, i int = {
     s.offeredtx = None
     s.offeredrx = None
   } else {
-    s.sources[i] = None
+    s.sources[i] = Source { }
     s.sinks[i] = None
   }
 }
 
-fn attach s ref State T, id int, source opt rchan T, sink opt Writer T = {
+fn attach s ref State T, id int, source opt Source T, sink opt Writer T = {
   var i = 1
   while i < SLOTS && s.lanes[i].live { i = i + 1 }
   assert i < SLOTS
   s.lanes[i] = Lane { live = true, id = id, seq = 1 }
   if let rx = source then {
-    s.sources[i] = Some rx
+    s.sources[i] = rx
     s.lanes[i].reader = true
     pull s i
   } else if let w = sink then {
@@ -153,7 +191,7 @@ fn attach s ref State T, id int, source opt rchan T, sink opt Writer T = {
 }
 
 -- Keep attachments in transit until the offer is accepted. A refused
--- offer drops them without consuming a value or leaving a proxy behind.
+-- offer drops them and any values that came with the reader.
 fn activate s ref State T, seq int = {
   s.opened = seq
   s.needed = 0
@@ -162,22 +200,22 @@ fn activate s ref State T, seq int = {
   if let rx = s.offeredrx then attach s (if s.near then base + 1 else base) (Some rx) None
 }
 
-fn offer s ref State T, seq int, m Offer T -> Frame = {
-  var msg = m
+fn offer s ref State T, seq int, m Opening T -> Frame = {
+  var opening = m
   var ends = u32 0
-  if let tx = msg.tx then {
-    if let gone = msg.gone then {
+  if let tx = opening.msg.tx then {
+    if let gone = opening.msg.gone then {
       ends = ends + 1
       s.offeredtx = Some Writer { tx, gone }
       s.needed = s.needed + 1
     } else return Frame { kind = Finish, seq = seq }
   }
-  if let rx = msg.rx then {
+  if let rx = opening.msg.rx then {
     ends = ends + 2
-    s.offeredrx = Some rx
+    s.offeredrx = Some Source { rx = Some rx, early = opening.early }
     s.needed = s.needed + 1
   }
-  Frame { kind = Data, seq = seq, ends = ends, body = encode msg.value }
+  Frame { kind = Data, seq = seq, ends = ends, body = encode opening.msg.value }
 }
 
 fn outgoing s ref State T, i int -> Frame = {
@@ -197,7 +235,7 @@ fn deliver s ref State T, i int, f Frame, v T = {
     if f.ends % 2 == 1 then {
       let tx, rx = channel T
       m.tx = Some tx
-      s.offeredrx = Some rx
+      s.offeredrx = Some Source { rx = Some rx }
     }
     if f.ends >= 2 then {
       let tx, rx = channel T

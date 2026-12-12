@@ -278,6 +278,11 @@ or gets its acknowledgement again. A last writer's drop travels as the
 next numbered frame. A failed local delivery returns Stop and releases
 the opposite reader. A refused first message releases its attached ends.
 
+Values already queued on a reader can arrive with the reader itself.
+The near link saves those arrivals immediately, freeing room for the
+offer's acknowledgement. Once the offer is accepted, the link forwards
+the saved values in order, one per credit, before asking for more.
+
 Export each direction once. Two separate offers of clones of the same
 writer would get different ids and could reorder sends to one queue.
 `sys.link.request` creates a fresh reply writer for the offer. Clone

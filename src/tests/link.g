@@ -13,9 +13,9 @@ type End = rec
 
 type Path = rec near End, far End
 
-fn connect input rchan sys.link.Offer int -> Path, sys.link.Reader (sys.link.Delivery int) = {
+fn connect input rchan sys.link.Offer T -> Path, sys.link.Reader (sys.link.Delivery T) = {
   use sys.link
-  let output, inbox = channel (link.Delivery int) 2
+  let output, inbox = channel (link.Delivery T) 2
   let held, gone = channel bool
   let a, ai = channel arr byte
   let ao, ar = channel arr byte
@@ -28,7 +28,7 @@ fn connect input rchan sys.link.Offer int -> Path, sys.link.Reader (sys.link.Del
 
 -- Delay is a function of frame identity, independent of which cell ran
 -- first. Drop the first copy of selected frames. A retry gets through.
-type Flight = rec due int, near bool, bytes buffer 64 byte
+type Flight = rec due int, near bool, bytes buffer 4000 byte
 
 -- The tests issue at most 15 offers (wire ids through 31). Keep a
 -- separate sequence for each destination, wire id and frame kind.
@@ -450,7 +450,46 @@ fn cut near bool, far bool = {
   assert !send sendq link.Offer { value = 1 }
 }
 
+type Big = rec payload arr 3952 byte
+
+-- The second arrival cannot fit beside the first in the runtime's
+-- one-page stash. It must not block the poll or the offer's Taken.
+fn prefilled = {
+  net = Network { seed = 17 }
+  let sendq, input = channel (sys.link.Offer Big) 1
+  var path, inbox = connect input
+  turn path.near true "p"
+  let tx, work = channel Big 2
+  var value = Big { }
+  value.payload[3951] = 41
+  try send tx value
+  value.payload[3951] = 42
+  try send tx value
+  let grant, back = sys.link.request value work
+  try send sendq grant
+  for _ in 0..40 { advance path }
+  var m = try recv inbox.data
+  assert m.value.payload[3951] == 42
+  let rx = sys.link.reader m
+  value.payload[3951] = 43
+  try send tx value
+  for i in 41..44 {
+    for _ in 0..40 { advance path }
+    let v = try recv rx.data
+    assert int v.payload[3951] == i
+  }
+  let reply = m.tx
+  value.payload[3951] = 44
+  try send (try reply) value
+  for _ in 0..40 { advance path }
+  let answer = try recv back.data
+  assert answer.payload[3951] == 44
+  assert path.near.expired == 0 && path.far.expired == 0
+  print "link: prefilled reader and live traffic in order\n"
+}
+
 fn main = {
+  prefilled ()
   let trace = replay 17
   assert trace == replay 17
   assert trace != replay 29
