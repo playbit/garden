@@ -266,8 +266,12 @@ The trace checks that commit closes both writable grants and that dropping
 one handle keeps the other mapped. Under memory pressure the pool must
 refuse a competing load while the only candidate is pinned. A clean
 unpinned block can be evicted and reloaded. The trace also checks rollback
-of a partial snapshot map, the last live close and slot reuse. The mixed stream submits
-Space operations and faults. [Paired hello measurements](measurements/sv-a4-space.md)
+of a partial snapshot map, the last live close and slot reuse. Writes to
+two Spaces interleave. A commit naming only the child must leave the
+unmapped owner's edits pending. A second commit names the child once and
+the owner twice, publishing a discard and both edits. Last live close under
+a pin must abandon data and zeros together and refund the writer.
+The mixed stream submits Space operations and faults. [Paired hello measurements](measurements/sv-a4-space.md)
 
 **Steps inside an operation.** At a large revoke, reap, output drain,
 flush wait or entry to a borrowed task, a byte can run another slot's
