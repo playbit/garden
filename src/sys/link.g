@@ -102,6 +102,8 @@ type State H T = rec
   margin int,
   deadline int,
   lastask int,
+  answerdue bool,
+  nextask int,
   near bool
 
 -- Neither a blocked delivery nor an idle Channel can stall the clock
@@ -343,6 +345,20 @@ fn completed s ref State H T, event int = {
   retain s i { kind = Stop, id = id, seq = s.lanes[i].seq }
 }
 
+-- A full local queue must not cost a renewal interval. Retry before
+-- ordinary traffic on the next turn. A newer Ask replaces an unsent
+-- Answer. Start each timer only when the frame enters the queue.
+fn renew s ref State H T = {
+  if s.near then {
+    if s.answerdue && emit s (encode Frame { kind = Answer, seq = s.lastask }) then {
+      s.answerdue = false
+      s.deadline = s.now + s.term + s.margin
+    }
+  } else if s.now >= s.nextask && emit s (encode Frame { kind = Ask, seq = s.now }) then {
+    s.nextask = s.now + int 2sec
+  }
+}
+
 -- The ask number is the far clock at send. Only the far side uses it
 -- as a time. A delayed answer never gives a fresh term from arrival.
 -- Data can beat the offer. Ignore it until the retry. For a retired
@@ -352,8 +368,8 @@ fn receive s ref State H T, f Frame, unpack (fn str -> opt T) = {
   if f.kind == Ask then {
     if s.near && f.seq > s.lastask then {
       s.lastask = f.seq
-      s.deadline = s.now + s.term + s.margin
-      reply s Answer 0 f.seq
+      s.answerdue = true
+      renew s
     }
     return
   }
@@ -564,7 +580,6 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
   clock = Clock { last = monotime (), wall = walltime () }
   start s p.ready p.gone
   try send s.out (copy "")
-  var renew = 0
   loop {
     var frame = copy ""
     let event = select {
@@ -578,10 +593,7 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
     let now = elapsed clock
     if now >= s.deadline then exit 0
     s.now = now
-    if !s.near && s.now >= renew then {
-      reply s Ask 0 s.now
-      renew = s.now + int 2sec
-    }
+    renew s
     if event != -1 then completed s event
     if frame.len > 0 then if let f = decode Frame frame then receive s f { data =>
       if data.len >= 8 && load int data 0 == data.len - 8 then Some (copy data[8..data.len]) else None

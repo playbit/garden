@@ -352,8 +352,10 @@ starts with the first part that did not fit, even if that is a Tail.
 After queuing both parts the sender retries the whole record every
 500 ms until acknowledged. The link retains the value across retries.
 
-The far side asks every two seconds. Its 30-second term runs from
-sending the last answered ask. The near side waits 35 seconds from
+The far side asks every two seconds. If the local AP queue is full,
+retry the pending Ask or the latest Answer before ordinary traffic on
+the next turn. Far's 30-second term runs from sending the last
+answered ask. The near side waits 35 seconds from
 answering the last newer ask. The extra five seconds allow for clock
 rate differences and teardown. With only answers cut, asks can reach
 the near side until the far side expires. The near end can therefore

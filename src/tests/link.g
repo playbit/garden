@@ -560,10 +560,30 @@ fn pressure port sys.link.Port int (arr byte), slow bool = {
     s.lanes[i] = link.Lane { live = true, reader = true, id = i * 2, seq = 1 }
     link.retain s i { kind = link.Data, id = i * 2, seq = 1, body = encode (copy big[0..4000]) }
   }
-  if slow then { for i in 1..4 { link.reply s link.Taken i 1 } } else s.lanes[5].next = 1
+  if slow then {
+    for i in 1..5 { link.reply s link.Taken i 1 }
+    s.now = 1
+    link.renew s
+    assert s.nextask == 0
+    try send advance 1
+    assert try recv responses == 0
+    s.now = 2
+    link.renew s
+    assert s.nextask == 2 + int 2sec
+    s.near = true
+    link.receive s { kind = link.Ask, seq = 1 } { data => Some (copy data) }
+    assert s.answerdue && s.deadline == 0
+    try send advance 1
+    assert try recv responses == 0
+    s.now = 3
+    link.renew s
+    assert !s.answerdue && s.deadline == 3
+    try send advance 1
+    assert try recv responses == 0
+  } else s.lanes[5].next = 1
   var tails = arr 6 int
   for i in 0..40 {
-    s.now = i
+    s.now = if slow then i + 4 else i
     if slow && i % 4 == 3 then link.reply s link.Ask 0 i
     link.flush s
     try send advance (if slow then 1 else 4)
