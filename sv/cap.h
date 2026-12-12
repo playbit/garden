@@ -370,6 +370,7 @@ struct cap {
     bool room;                   /* Channel with SEND: it waits for room at the peer's queue, */
                                  /* one of its cell's pending sends, until the ROOM is noted */
                                  /* or the slot leaves the table (sv/mailbox.c, waiter_add) */
+    bool     scoped_pull;        /* COUNTED: retire this handle’s unused credit when it leaves */
     uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
                        /* of it in the table's records; 0 for every other slot */
 };

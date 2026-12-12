@@ -334,12 +334,16 @@ sequenceDiagram
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the flags are mutually exclusive.
   `SYS_RECV_COUNTED` with b = 0 makes the cell counted. It preserves
-  outstanding credits and the handle their events name. A result of 1
-  certifies that this handle is the sole, nondelegable reader of a bound
+  outstanding credits and the handle their events name. The result shifted
+  right one bit identifies the cell's receiver for as long as it holds a
+  RECV slot for that endpoint. The number can be reused after the last
+  slot leaves. Bit zero certifies the sole, nondelegable reader of a bound
   device port and no credit exists. The receive count includes grants in
   transit and dormant lenders. The supervisor creates the port’s cell-side
   grant once, and this handle cannot be cloned or passed on, so its holder
-  can reserve future arrivals on the port. Other counted imports return 0.
+  can reserve future arrivals on the port. When a handle that issued
+  `SYS_RECV_COUNTED` leaves the table, unused credits naming that handle
+  expire. Another slot can then read the next message at its own pace.
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
   `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
   Outstanding credits receive first on their existing handle. The result
@@ -897,8 +901,13 @@ flowchart TB
   until TAKEN or CLOSED; `select`'s send case is NOW; a cell is counted
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_COUNTED` on typed channel import and on a raw Mailbox grant.
-  Either can alias an active reader. It pulls one credit per coroutine
-  parked in `recv`, pushed with the WAIT;
+  Either can alias an active reader. Normally G pushes one credit per
+  parked coroutine with the WAIT. When two records identify the same
+  receiver, they share a single pull once earlier credits drain. A
+  blocking pull left by a canceled wait can serve a parked alias.
+  Messages taken explicitly by NOW stay with their polling record.
+  G retries deferred readers when it has drained the CQ. On a channel
+  without aliases,
   a send whose next step is a `recv` (lang.md 4) goes out with that
   receive's credit, made by sv when the send completes, now or as its
   TAKEN or CLOSED is owed (the record counts a pending one's only once

@@ -1756,8 +1756,10 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
          * other cells, in transit and held by a dormant lender. A sole
          * nondelegable handle cannot acquire an alias while held. Require
          * zero credit too: an earlier slot may have left its pull here. */
-        return !(ep->rights & SYS_RIGHT_DELEGATE) && o->receivers == 1 && !o->dormant_receivers
-            && !r->credit && port_of_endpoint(o->peer) != PORT_COUNT;
+        ep->scoped_pull = true;
+        bool sole = !(ep->rights & SYS_RIGHT_DELEGATE) && o->receivers == 1 && !o->dormant_receivers
+                 && !r->credit && port_of_endpoint(o->peer) != PORT_COUNT;
+        return ((int64_t)ep->receiver << 1) | sole;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID;

@@ -84,10 +84,11 @@ fn memory_poll = {
   assert try recv seen == 2 && await receiver
 }
 
-fn read_byte reader rchan arr byte, result wchan int = {
+fn read_byte reader rchan arr byte, result wchan int -> int = {
   let bytes = try recv reader
   assert bytes.len == 1
   try send result (int bytes[0])
+  0
 }
 
 -- Both batches fill the peer's queue. One prefetch must take the first batch
@@ -163,10 +164,76 @@ fn duplicate control wchan Grants, grants rchan Grants, ready rchan int = {
       recv result value => assert value == 73
       until (monotime () + 1sec) => panic "duplicate canceled original reader"
     }
-    assert await task
+    let _ = try await task
     assert (try recv independent)[0] == 74
     drop writer
   } else panic "missing original"
+}
+
+fn granted grants rchan Grants -> cap Mailbox = {
+  var grant = try recv grants
+  let port = grant.stream
+  try port
+}
+
+fn request_alias control wchan Grants = { try sendraw control "B" None }
+
+-- The request runs after the select parks. Receiving the grant leaves a
+-- credit on the first handle. Keep the duplicate unopened as that handle
+-- goes away and an unrelated signal wakes this cell.
+fn inherited control wchan Grants, grants rchan Grants, ready rchan int = {
+  let output, reader = std.mailbox.open (granted (clone grants))
+  yield ()
+  let task = spawn coro request_alias (clone control)
+  var pending = Grants { }
+  select {
+    recv reader _ => panic "unexpected early message"
+    recv grants grant => pending = grant
+  }
+  assert await task
+  let port = pending.stream
+  var alias = try port
+  drop reader
+  drop output
+  try sendraw control "R" None
+  assert try recv ready == 42
+  yield ()
+  var buf = arr 1 byte
+  let n, gift = std.mailbox.read alias buf
+  assert n == 1 && buf[0] == 75
+  let mem = try gift
+  assert memsize mem == 4096
+}
+
+-- Sixteen clones park before a second handle for the same queue arrives.
+-- All seventeen readers must make progress within the shared credit limit.
+fn blocking control wchan Grants, grants rchan Grants = {
+  let _, reader = std.mailbox.open (granted (clone grants))
+  let report, result = channel int 17
+  var tasks = buffer task int
+  for _ in 0..16 {
+    let task = spawn coro read_byte (clone reader) (clone report)
+    push tasks task
+  }
+  yield ()
+  try sendraw control "B" None
+  let _, alias = std.mailbox.open (granted grants)
+  yield ()
+  let last = spawn coro read_byte alias report
+  yield ()
+  try sendraw control "N" None
+  var seen = arr 17 bool
+  for _ in 0..17 {
+    select {
+      recv result value => {
+        assert !seen[value]
+        seen[value] = true
+      }
+      until (monotime () + 1sec) => panic "blocked duplicate reader"
+    }
+  }
+  let _ = try await last
+  try sendraw control "Z" None
 }
 
 fn main = {
@@ -183,6 +250,8 @@ fn main = {
     recv grants grant => take grant (clone control) (clone ready)
     default => panic "missing queued Mailboxes"
   }
-  duplicate control grants ready
+  duplicate (clone control) (clone grants) (clone ready)
+  inherited (clone control) (clone grants) ready
+  blocking control grants
   print "mail_grants: unrelated select ready, standing packets and attachments retained\n"
 }

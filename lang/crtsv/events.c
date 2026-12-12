@@ -130,6 +130,8 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* dire
     }
     if (!direct && !ch->settling && ch->credits != 0) {
         ch->credits--;
+        if (ch->polled)
+            ch->polled--;
     }
     if (!ok) {
         g_xfer_retire(&x);
@@ -164,7 +166,19 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e, void* dire
 
 /* A message to the record of its endpoint. */
 static int g_sv_message(const struct sys_event* e) {
-    return g_sv_deliver(g_sv_record(e->endpoint, 1), e, NULL);
+    struct g_chan* ch = g_sv_record(e->endpoint, 1);
+    if (ch && ch->aliased && !ch->recvq && ch->credits && !ch->polled) {
+        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+            struct g_chan* other = &g_chans[i];
+            if (other->live && other->sv_r && other->receiver == ch->receiver && other->recvq
+                && !other->credits && !other->settling && !g_recv_dead(other))
+            {
+                ch->credits--;
+                return g_sv_deliver(other, e, NULL);
+            }
+        }
+    }
+    return g_sv_deliver(ch, e, NULL);
 }
 
 /* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
@@ -332,6 +346,14 @@ G_COLD int g_sv_dispatch(void) {
                     g_sv_pull(ch);
                 }
             }
+            if (g_deferred_pulls) {
+                g_deferred_pulls = 0;
+                for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+                    struct g_chan* ch = &g_chans[i];
+                    if (ch->live && ch->aliased && ch->recvq && !ch->credits)
+                        g_sv_pull(ch);
+                }
+            }
             return 0;
         }
         if (g_sv_program_reply(e)) {
@@ -393,10 +415,12 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
     int64_t result = 0;
     if (ch->credits == 0) {
         result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, 1, 0, 0, 0, 0);
-        if (result == 1)
+        if (result == 1) {
+            ch->polled = 1;
             ch->credits = 1;
-        else if (result != 0 && result != SYS_E_BUSY && result != SYS_E_CLOSED)
+        } else if (result != 0 && result != SYS_E_BUSY && result != SYS_E_CLOSED) {
             G_FAIL("select: sv refused a receive poll\n");
+        }
     } else if (ch->asked == g_rings) {
         hcall_flush();
     } else {

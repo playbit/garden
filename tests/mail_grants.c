@@ -28,7 +28,7 @@ static void duplicate(int64_t control, int64_t signal) {
         SYS_CHANNEL_DEPTH, rights, rights | SYS_RIGHT_DUPLICATE, &first);
     cell_assert(port > 0 && first > 0);
     /* The aliases held here until P must leave the earlier bytes for the peer. */
-    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, first, 0, 0, 0, 0, 0) == 0);
+    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, first, 0, 0, 0, 0, 0) > 0);
     int64_t grants[4];
     for (uint32_t i = 0; i < 3; i++) {
         grants[i] = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
@@ -75,6 +75,28 @@ static void duplicate(int64_t control, int64_t signal) {
     cell_event_done();
     cell_assert(cell_msg_send(port, bytes, 1, NULL, 0, 0) == 0);
     cell_assert(cell_msg_send(independent, bytes + 1, 1, NULL, 0, 0) == 0);
+}
+
+/* The first handle has a receive outstanding by the time the peer asks
+ * for the second. Wait for its next request before sending the data. */
+static int64_t blocked_alias(int64_t control, uint8_t request) {
+    const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
+    int64_t        first;
+    int64_t        port = cell_channel_create(
+        SYS_CHANNEL_DEPTH, rights, rights | SYS_RIGHT_DUPLICATE, &first);
+    cell_assert(port > 0 && first > 0);
+    int64_t alias = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
+    cell_assert(alias > 0);
+    static const struct sys_cap_slot slots[6] = { [5] = { .tag = 1 } };
+    cell_assert(cell_msg_send(control, slots, sizeof slots, &first, 1, 0) >= 0);
+    const struct sys_event* e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'B');
+    cell_event_done();
+    cell_assert(cell_msg_send(control, slots, sizeof slots, &alias, 1, 0) >= 0);
+    e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == request);
+    cell_event_done();
+    return port;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -127,6 +149,17 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint32_t i = 0; i < 3; i++)
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     duplicate(control, signal);
+    int64_t              inherited = blocked_alias(control, 'R');
+    static const uint8_t late = 75;
+    mem = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(mem > 0 && cell_msg_send(inherited, &late, 1, &mem, 1, 0) == 0);
+    cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
+    int64_t shared = blocked_alias(control, 'N');
+    for (uint8_t i = 0; i < SYS_CQ_ENTRIES + 1; i++)
+        cell_assert(cell_msg_send(shared, &i, 1, NULL, 0, 0) >= 0);
+    e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'Z');
+    cell_event_done();
     static const char ok[] =
         "mail_grants peer: moved mailbox works, discarded attachments closed\n";
     cell_write(ok, sizeof ok - 1);

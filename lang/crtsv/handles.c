@@ -234,6 +234,11 @@ G_COLD void g_sv_last_w(struct g_chan* ch) {
 G_COLD void g_sv_last_r(struct g_chan* ch) {
     if (ch->duplex)
         g_mail_forget(ch->sv_r);
+    /* With the writer alive the slot stays in sv, so dropping it cannot
+     * retire a pull. Only a reader that asked may cancel the shared credit. */
+    if (ch->sv_r && ch->sv_r == ch->sv_w && ch->credits > ch->polled
+        && hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, ch->sv_r, 0, 0, 0, 0, 0) != 0)
+        G_FAIL("channel: sv refused to retire a reader's credit\n");
     g_stash_drop(ch);
     ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
     ch->cap = 0;

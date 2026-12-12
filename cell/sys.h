@@ -370,8 +370,10 @@
  * receive. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
 /* MSG_RECV with b = 0: make the cell counted, preserving any credit and
- * its delivery handle. Returns 1 for a bound device port's sole,
- * nondelegable receive handle with no outstanding credit, otherwise 0. */
+ * its delivery handle. Unused credits addressed to this handle expire
+ * when it leaves. Result >> 1 identifies this cell's receiver while held,
+ * so aliases can coordinate pulls. Bit 0 certifies a bound device port's
+ * sole, nondelegable receive handle with no outstanding credit. */
 #define SYS_RECV_COUNTED 0x4
 /* MSG_RECV with b = 1..SYS_CQ_ENTRIES: take up to b messages now, after
  * outstanding credits. Polls and byte-stream prefetch leave no credit that
@@ -939,7 +941,7 @@
                                    /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                    /* SYS_RECV_CANCEL with b = 0 clears them;     */
                                    /* SYS_RECV_COUNTED with b = 0 preserves them  */
-                                   /* and reports sole port eligibility above;    */
+                                   /* and identifies the receiver as above;       */
                                    /* SYS_RECV_NOW polls for up to b now, result  */
                                    /* the number posted. With none: SYS_E_CLOSED */
                                    /* if drained and closed, SYS_E_BUSY if other */

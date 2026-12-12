@@ -154,12 +154,61 @@ static void g_pull_push(int64_t h, uint32_t n) {
     g_pulls++;
 }
 
+/* A receiver has one delivery handle and a single credit limit in sv.
+ * Mark aliases at import so the common, single-handle pull stays local. */
+static int g_count_reader(struct g_chan* ch) {
+    int64_t result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, ch->sv_r, 0, 0, 0, 0, 0);
+    if (result < 0)
+        return 0;
+    ch->sole_port = result & 1;
+    ch->receiver = (uint32_t)(result >> 1);
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (other != ch && other->live && other->sv_r && other->receiver == ch->receiver) {
+            other->aliased = 1;
+            ch->aliased = 1;
+        }
+    }
+    return 1;
+}
+
+/* Keep all outstanding pulls on one handle. A select or cancellation
+ * can leave credit on a record with no waiter. In that case the next
+ * event can serve a parked alias. Retry deferred pulls when the CQ drains,
+ * including after a close, move, or drop of the previous reader. */
+static int g_deferred_pulls;
+
+static void g_alias_pull(struct g_chan* ch) {
+    struct g_chan* owner = ch;
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (!other->live || !other->sv_r || other->receiver != ch->receiver)
+            continue;
+        if (other->credits) {
+            g_deferred_pulls = 1;
+            return;
+        }
+        if (other->then_seq)
+            owner = other; /* a send already pending when the alias arrived */
+    }
+    if (owner != ch)
+        g_deferred_pulls = 1;
+    g_pull_push(owner->sv_r, 1);
+    owner->credits = 1;
+    owner->asked = g_rings;
+}
+
 /* One credit per receiver parked on the record, at most what a completion
  * queue holds with the one a pending send's completion will make
  * (then_seq, g_sv_ride); a settling record pulls once the queue was read
  * out. */
 G_COLD void g_sv_pull(struct g_chan* ch) {
     if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
+        return;
+    }
+    if (ch->aliased) {
+        if (ch->recvq)
+            g_alias_pull(ch);
         return;
     }
     uint32_t want = 0;
@@ -213,6 +262,7 @@ G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
         ch->cap = SYS_CQ_ENTRIES;
         ch->head = ch->tail = 0;
     }
+    ch->polled = ch->sole_port ? 0 : (uint8_t)n;
     ch->credits = (uint32_t)n;
     return 1;
 }
@@ -302,12 +352,10 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     }
     ch->readers = 1;
     ch->sv_r = (int64_t)cap;
-    int64_t counted = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, cap, 0, 0, 0, 0, 0);
-    if (counted < 0) {
+    if (!g_count_reader(ch)) {
         ch->closed_r = 1;
         return i;
     }
-    ch->sole_port = counted == 1;
     ch->settling = 1;
     g_settling++;
     return i;

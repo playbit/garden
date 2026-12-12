@@ -3451,12 +3451,18 @@ static void counted_alias(void) {
                 .op = SYS_OP_MSG_RECV, .a = (uint64_t)sender, .flags = SYS_RECV_COUNTED })
         == SYS_E_RIGHTS);
     uint32_t before = a->cq_head;
-    CHECK(mail_op(0, count) == 0 && mail_op(1, send) == 0 && a->cq_head == before);
+    int64_t  token = mail_op(0, count);
+    CHECK(token > 0 && !(token & 1));
+    CHECK(
+        mail_op(
+            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = original, .flags = SYS_RECV_COUNTED })
+        == token);
+    CHECK(mail_op(1, send) == 0 && a->cq_head == before);
     CHECK(
         mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)original, .b = 2 })
         == 1);
     CHECK(a->cq_head == before + 1 && mail_event(a, before)->endpoint == (uint64_t)original);
-    CHECK(mail_op(0, count) == 0);
+    CHECK(mail_op(0, count) == token);
     count.b = 1;
     CHECK(mail_op(0, count) == SYS_E_INVALID);
     count.b = 0;
@@ -3468,7 +3474,12 @@ static void counted_alias(void) {
     CHECK(mail_op(0, count) == SYS_E_INVALID);
     CHECK(mail_op(1, send) == 0);
     CHECK(a->cq_head == before + 2 && mail_event(a, before + 1)->endpoint == (uint64_t)original);
+    /* Once the owner leaves, a future send waits for the alias to pull. */
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = original, .b = 1 }) == 1);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)original }) == 0);
+    CHECK(mail_op(1, send) == 0 && a->cq_head == before + 2);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 }) == 0);
+    CHECK(a->cq_head == before + 3 && mail_event(a, before + 2)->endpoint == (uint64_t)alias);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)alias }) == 0);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
 }
@@ -3487,16 +3498,17 @@ static void counted_port(void) {
     uint64_t        sender = give(b, right, SYS_RIGHT_SEND);
     struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = owner, .flags = SYS_RECV_COUNTED };
     bound_port_peer = right;
-    CHECK(mail_op(1, count) == 0); /* sole but duplicable */
+    CHECK((mail_op(1, count) & 1) == 0); /* sole but duplicable */
     uint64_t reader = give(a, left, SYS_RIGHT_RECV);
     count.a = reader;
-    CHECK(mail_op(0, count) == 0); /* owner still holds RECV in b */
+    int64_t token = mail_op(0, count);
+    CHECK(token > 0 && !(token & 1)); /* owner still holds RECV in b */
     uint32_t tx, rx;
     object_create_channel(1, 0, &a->share, &tx, &rx);
     uint64_t out = give(b, tx, SYS_RIGHT_SEND), in = give(a, rx, SYS_RIGHT_RECV);
     CHECK(
         mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .flags = SYS_RECV_COUNTED })
-        == 0);
+        > 0);
     struct sys_attachment at = {
         .handle = owner, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
     };
@@ -3507,21 +3519,21 @@ static void counted_port(void) {
             (struct sys_slot){
                 .op = SYS_OP_MSG_SEND, .a = out, .d = put(b, &at, sizeof at), .e = 1 })
         == 0);
-    CHECK(mail_op(0, count) == 0); /* b's slot is gone, but its grant is queued */
+    CHECK(mail_op(0, count) == token); /* b's slot is gone, but its grant is queued */
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .b = 1 }) == 0);
     const struct sys_event* gift = mail_event(a, a->cq_head - 1);
     CHECK(gift->kind == SYS_EVENT_MESSAGE && gift->endpoint == in && gift->ncaps == 1);
     uint64_t old = gift->caps[0];
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = old, .b = 1 }) == 1);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = old }) == 0);
-    CHECK(mail_op(0, count) == 0); /* old's credit still exists */
+    CHECK(mail_op(0, count) == token); /* old's credit still exists */
     CHECK(
         mail_op(
             0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_CANCEL })
         == 0);
-    CHECK(mail_op(0, count) == 1);
+    CHECK(mail_op(0, count) == (token | 1));
     bound_port_peer = UINT32_MAX;
-    CHECK(mail_op(0, count) == 0); /* a plain Channel */
+    CHECK(mail_op(0, count) == token); /* a plain Channel */
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = reader }) == 0);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = in }) == 0);
@@ -3601,7 +3613,7 @@ static void poll_full_batch(void) {
     CHECK(
         mail_op(
             0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_COUNTED })
-        == 0);
+        > 0);
     uint32_t first = a->cq_head;
     uint8_t  bytes[SYS_MSG_MAX];
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {

@@ -71,9 +71,9 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || g_recv_dead(rc) || rc->count != 0 || rc->recvq != 0
-        || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->sv_r)) || !g_moves_quietly(x, rc)
-        || cell_event_next() != (const struct sys_event*)0)
+    if (!rc->sv || rc->sv_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
+        || rc->recvq != 0 || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->sv_r))
+        || !g_moves_quietly(x, rc) || cell_event_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
     }
@@ -321,13 +321,13 @@ static int g_promote(struct g_chan* ch) {
     if (w <= 0)
         G_FAIL("channel: sv refused to make a Channel\n");
     int64_t r = (int64_t)other;
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {
+    ch->sv_r = r;
+    if (!g_count_reader(ch)) {
         G_FAIL("channel: sv refused the pull on a new Channel\n");
     }
     int receivers = ch->readers != 0;
     ch->sv = 1;
     ch->sv_w = w;
-    ch->sv_r = r;
     ch->writers++;
     ch->readers++;
     int64_t size = 0;

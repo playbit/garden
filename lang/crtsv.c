@@ -56,7 +56,8 @@
  *  - Receiving. The cell is counted on every endpoint it receives from, by
  *    a MSG_RECV with SYS_RECV_COUNTED when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of
- *    the scheduler flushes it (docs/mailbox.md 4). A message goes to the
+ *    the scheduler flushes it. Separate records for the same receiver share
+ *    their pulls (docs/mailbox.md 4). A message goes to the
  *    first parked receiver, else into the record's stash, the buffer of
  *    lang/crt.c, taken from the arena at its first value; when the stash,
  *    or the table for the records of the message's handles, has no room
