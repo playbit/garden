@@ -32,6 +32,7 @@ type Owner = rec
   live bool,
   cell u32,
   hello bool,
+  port opt cap Mailbox,
   tx opt wchan arr byte,
   rx opt rchan arr byte
 
@@ -265,7 +266,17 @@ global owner int
 global ownercell u32
 global lost bool
 
+-- Keep idle owners as Mailbox grants. Only the active session
+-- needs a G channel record, even at the 64-owner limit.
 fn helloowner h ref Handles, dest ref Owner -> bool = {
+  if let heldport = dest.port then {
+    var port = heldport
+    let duplicate = std.mailbox.duplicate port
+    dest.port = Some port
+    let tx, rx = std.mailbox.open (try duplicate)
+    dest.tx = Some tx
+    dest.rx = Some rx
+  }
   if dest.hello then return true
   var held = h.batch
   if held then { } else held = memcreate BATCH
@@ -308,6 +319,10 @@ fn append h ref Handles, n int = {
 }
 
 fn complete result int = {
+  if work == Pulling && owner >= 0 && owners[owner].cell == ownercell then {
+    owners[owner].tx = None
+    owners[owner].rx = None
+  }
   let id = short stores[active].id
   let elapsed = (cpuTicks () - started) * 1000000 / cpuHz ()
   if work == Serving then {
@@ -403,9 +418,7 @@ fn bootmessage msg Boot = {
     var found = false
     for i in 0..LIMIT {
       if owners[i].live then continue
-      let port = b.port
-      let tx, rx = std.mailbox.open (try port)
-      owners[i] = Owner { live = true, cell = b.cell, tx = Some tx, rx = Some rx }
+      owners[i] = Owner { live = true, cell = b.cell, port = b.port }
       found = true
       break
     }
@@ -415,6 +428,7 @@ fn bootmessage msg Boot = {
     wanted = true
   } else return
   spaces true
+  if deferred != 0 then revision 0
   for i in 0..LIMIT { if stores[i].live && stores[i].want then wanted = true }
 }
 
@@ -508,6 +522,8 @@ fn serve id str = {
 }
 
 -- ROOT(SNAPSHOT) is followed by LEAVES in the same answer.
+-- ROOT(REFUSED) is terminal at the server. Consume it as a peer
+-- error locally so the engine cannot send ERROR into the next turn.
 fn engine kind u16, data str = {
   if waiting || work != Pulling && work != Serving then {
     refuse "unexpected engine frame"
@@ -517,9 +533,10 @@ fn engine kind u16, data str = {
     frames = frames + 1
     bytes = bytes + data.len
   }
-  if !stores[active].live then {
+  let refused = kind == 2 && data.len > 8 && data[8] == 4
+  if !stores[active].live || work == Pulling && refused then {
     if work == Pulling && kind == 2 && data.len > 8 && data[8] == 3 then return
-    if kind != 6 && kind != 7 && !(kind == 2 && data.len > 8 && data[8] == 4) then sendframe 7 "\0\0"
+    if kind != 6 && kind != 7 && !refused then sendframe 7 "\0\0"
     var stop = arr 10 byte
     stop[0] = 10
     stop[4] = 7
@@ -595,10 +612,20 @@ fn feed chunk str = {
   }
 }
 
+global deferred u64
+
 fn revision mask u64 = {
+  let dirty = mask | deferred
+  deferred = 0
   for i in 0..LIMIT {
-    if mask & u64 1 << u64 i == 0 || !stores[i].live then continue
-    if refresh i false > 0 && heard then {
+    let bit = u64 1 << u64 i
+    if dirty & bit == 0 || !stores[i].live then continue
+    let r = refresh i false
+    if r < 0 && stores[i].live then {
+      print "replicator: watch refresh failed, error " r ", retry on next change\n"
+      deferred = deferred | bit
+    }
+    if r > 0 && heard then {
       hint i false
       wanted = true
     }

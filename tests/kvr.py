@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import select
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -33,6 +34,9 @@ def link(instances, cut):
             peers.append(peer)
         start = last = time.monotonic()
         counts = [0, 0]
+        pending = [bytearray(), bytearray()]
+        turns = [0, 0]
+        settled = False
         while time.monotonic() - start < 30:
             ready = select.select(peers, [], [], .05)[0]
             for peer in ready:
@@ -45,10 +49,28 @@ def link(instances, cut):
                     peers[1 - i].sendall(data[:14000 - counts[i]])
                     print("interrupted after 14000 bytes")
                     return
+                if settled:
+                    raise RuntimeError("unexpected traffic after settling")
                 counts[i] += len(data)
+                frames = pending[i]
+                frames.extend(data)
+                while len(frames) >= 8:
+                    size, kind = struct.unpack_from("<IH", frames)
+                    if size < 8:
+                        raise RuntimeError("invalid frame length")
+                    if len(frames) < size:
+                        break
+                    if kind == 104:
+                        turns[i] += 1
+                    del frames[:size]
                 peers[1 - i].sendall(data)
                 last = time.monotonic()
-            if time.monotonic() - last >= 1.4:
+            quiet = time.monotonic() - last
+            if quiet >= .4:
+                if any(pending) or not turns[0] or turns[0] != turns[1]:
+                    raise RuntimeError(f"incomplete frames or missing OVER, turns {turns}")
+                settled = True
+            if quiet >= 1.4:
                 if cut:
                     raise RuntimeError("no large reply")
                 print(f"link to last byte {(last - start) * 1000:.2f} ms, bytes {counts}, "

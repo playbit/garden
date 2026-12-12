@@ -1014,6 +1014,11 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
             eline(em, "g_chan_at(%s.r0)->bedrock_w = %s;", out, values[0]);
             eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
+        } else if (strcmp(bi->name, "std.mailbox.duplicate") == 0) {
+            eline(
+                em, "%s.v = cell_cap_clone(*%s, SYS_RIGHT_SEND | SYS_RIGHT_RECV);", out, values[0]);
+            eline(em, "%s.tag = %s.v > 0;", out, out);
+            eline(em, "if (!%s.tag) %s.v = 0;", out, out);
         } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
             em->prefetch = true;
             eline(em, "%s = g_bedrock_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
