@@ -225,7 +225,7 @@ building and `tests/hello` running.
    Ping and Pong on separate Garden instances. It covers 4,000-byte
    messages, a short cut, reconnect, a second account and lasting cuts
    in both directions and either alone. [Round trip and useful throughput](measurements/ap-link.md)
-   are for two VMs on one Mac. A run on separate Macs remains open.
+   include runs on two Macs over Wi-Fi and on one Mac.
 4. **The G model on another machine.** **Decided:** the first real cell.
    Home's Channel to `llm` reaches the `llm` cell of another instance of
    the account. That cell is a system cell its own init starts, so this
