@@ -1,4 +1,4 @@
-/* A2 and A3, docs/sv_plan.md. The ring and mailbox (sv/cell.c and sv/mailbox.c) and
+/* A2 through A4, docs/sv_plan.md. The ring and mailbox (sv/cell.c and sv/mailbox.c) and
  * the capability table (sv/cap.c) run here on the Mac under ASan and
  * UBSan, over a model of the shell and the host, driven by a byte string.
  *
@@ -17,6 +17,10 @@
  * and CQ releases. It submits one slot at a time and checks the result,
  * each taker's ordered payloads and moved handles, and each sender's
  * published and deferred completions against its own history after every op.
+ *
+ * The grant trace lends and moves mapped handles, with a peer's doorbell
+ * inside a large revoke and a reap. Check the host's grants against the
+ * live cells after each ring slot as well as at the end of each step.
  *
  * The mixed ring run reads its bytes in order; past the end every byte is 0 and the
  * run ends at the next step. A boot takes one byte first, at the run's
@@ -76,9 +80,8 @@
  * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
  * nothing behind it), the ports, UDP and the clipboard, the inspector's
  * records, the program catalog (CELL_SPAWN, PROGRAM_ASSETS), init and its
- * EXITED messages, RAM past the first GiB, and every interleaving finer
- * than a step: no thread steps where the core gives the lock up inside
- * an op, around a task's reap and a large mapping's end (A4). A thread
+ * EXITED messages and RAM past the first GiB. Only the dedicated traces
+ * step another thread within an operation. A thread
  * here always steps again, so a kick that is not sent to a thread in its
  * task goes unseen (cell_wake of a lender, cell_kick). A named cell's
  * table and the one-writer rule are the spaces' and the shell's, and not
@@ -138,7 +141,10 @@ enum {
 #define SCRATCH_SIZE UINT64_C(0x80000)
 
 struct grant {
-    uint64_t va, size;
+    uint64_t       va, size;
+    const uint8_t* host;
+    int            prot;
+    uint64_t       handle; /* a Memory or Display window's authority */
 };
 /* A capability through which a running task may write a Memory object. */
 struct shared {
@@ -180,6 +186,10 @@ static struct {
     uint32_t       writes;  /* what the other tasks still write in this step */
     uint32_t       nshared;
     struct shared  shared[SHARED];
+    uint32_t       unmap_at; /* close the receiving end during this large revoke */
+    uint64_t       close_handle;
+    uint64_t       try_handle;         /* lender probes its reserved handle during reap */
+    uint64_t       incarnation[CELLS]; /* the task made in each slot */
     uint32_t       ngrants[CELLS];
     struct grant   grants[CELLS][GRANTS];
 } m;
@@ -558,9 +568,125 @@ static struct cell* cell_of(const struct vm* vm) {
     return (struct cell*)(void*)((char*)(uintptr_t)vm - offsetof(struct cell, vm));
 }
 
-static void grant_add(uint32_t i, uint64_t va, uint64_t size) {
-    CHECK(m.ngrants[i] < GRANTS);
-    m.grants[i][m.ngrants[i]++] = (struct grant){ va, size };
+/* linux/task-map.h, garden_task_range: the file offset is the host
+ * address (sv/task_mem.c). Keep it and prot even across a partial trim. */
+static void grant_add(uint32_t i, struct grant g) {
+    CHECK(m.ngrants[i] < GRANTS && g.va && g.size && g.size <= UINT64_MAX - g.va);
+    CHECK(g.host && (g.va | g.size | (uintptr_t)g.host) % SYS_PAGE_SIZE == 0);
+    m.grants[i][m.ngrants[i]++] = g;
+}
+
+/* Linux UAPI asm-generic/mman-common.h: PROT_READ, PROT_WRITE, PROT_EXEC.
+ * The host sees the pages, not the handle. Bind each window to its handle
+ * (generation included) the first time it appears. A later handle for the
+ * same object cannot justify an old grant. */
+static void check_window(
+    struct cell* c, uint64_t va, const uint8_t* host, uint64_t size, int prot, uint64_t handle) {
+    CHECK(va >= SYS_WINDOW_IPA && va % SYS_MAP_ALIGN == 0);
+    CHECK(va <= c->window_next);
+    for (uint32_t i = 0; i < m.ngrants[c->index]; i++) {
+        struct grant* g = &m.grants[c->index][i];
+        if (g->va != va)
+            continue;
+        CHECK(g->host == host && g->prot == prot && g->size <= c->window_next - va);
+        CHECK(g->size % SYS_MAP_ALIGN == 0 && g->size >= size && g->size - size < SYS_MAP_ALIGN);
+        CHECK(!g->handle || g->handle == handle);
+        g->handle = handle;
+        return;
+    }
+    CHECK(false); /* a mapping promised to a holder is missing */
+}
+
+static void check_windows(struct cell* c, uint32_t windows) {
+    uint32_t maps = 0, large = 0, revoked = 0;
+    uint64_t display = 0;
+    CHECK(c->window_next <= SYS_WINDOW_IPA + SYS_WINDOW_SIZE);
+    for (uint32_t s = 1; s < c->caps.top; s++) {
+        const struct cap* k = &c->caps.slots[s];
+        if (!k->generation)
+            continue;
+        const struct object* o = object_at(k->object);
+        uint64_t             h = SYS_HANDLE(k->generation, s);
+        if (o->kind == SYS_OBJ_DISPLAY && !k->dormant && (k->rights & SYS_RIGHT_WRITE))
+            display = h;
+        if (o->kind != SYS_OBJ_MEMORY)
+            continue;
+        CHECK(!k->unmapped || (k->mapped_ipa && o->mapping && (c->vm_busy || c->stopping)));
+        if (!k->mapped_ipa)
+            continue;
+        CHECK(!k->dormant && (k->rights & SYS_RIGHT_READ));
+        maps++;
+        large += o->mapping != NULL;
+        if (k->unmapped) {
+            revoked++;
+            continue;
+        }
+        int prot = (k->rights & SYS_RIGHT_WRITE) ? 3 : 1;
+        check_window(c, k->mapped_ipa, o->host, o->size, prot, h);
+    }
+    for (uint32_t b = 0; b < 2; b++) {
+        if (!c->display_ipa[b])
+            continue;
+        CHECK(display && sv_display_holder == c);
+        check_window(c, c->display_ipa[b], display_buffer(b), display_buffer_size(), 3, display);
+        maps++;
+    }
+    CHECK(maps == c->memory_maps && large == c->large_maps);
+    CHECK(windows == maps - revoked); /* no other grant survives a close, move or loan */
+}
+
+/* The model backs the first GiB. Its grants do not overlap, so checking
+ * containment and the byte totals also checks for holes. */
+static void check_grants(struct cell* c) {
+    uint32_t n = m.ngrants[c->index];
+    if (!live(c) || c->vm.reaped) {
+        CHECK(n == 0);
+        return;
+    }
+    CHECK(c->vm_made && c->incarnation == m.incarnation[c->index]);
+    CHECK(c->ram_start && c->ram_start <= c->ram_next && c->ram_next <= SYS_RAM_BLOCKS_MAX);
+    CHECK(c->ram_blocks == c->ram_next - SYS_RAM_START_LEAST);
+    uint64_t ram = (uint64_t)c->ram_next * SYS_BLOCK_SIZE;
+    uint64_t start = (uint64_t)c->ram_start * SYS_BLOCK_SIZE;
+    uint64_t bytes = 0, stack = 0;
+    uint32_t windows = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct grant* g = &m.grants[c->index][i];
+        uint64_t            off = g->va - SYS_CELL_RAM_IPA;
+        if (off < c->ram_shared) {
+            const struct object* o = object_at(c->binary_object);
+            CHECK(o->kind == SYS_OBJ_MEMORY && !o->writers && c->ram_shared <= o->size);
+            CHECK(off == 0 && g->size == c->ram_shared && g->host == o->host && g->prot == 5);
+        } else if (off < ram) {
+            CHECK(g->host == c->ram + off && g->size <= ram - off);
+            CHECK(g->prot == (off < start ? 7 : 3));
+            CHECK(off >= start || g->size <= start - off);
+        } else if (g->va == SYS_STACK_BOTTOM) {
+            CHECK(g->host == c->ram + off && g->size == SYS_BOOT_END - g->va && g->prot == 3);
+        } else if (g->va - SYS_WINDOW_IPA < SYS_WINDOW_SIZE) {
+            windows++;
+            continue;
+        } else {
+            uint64_t delta = g->va - SYS_DATA_STACK_VA;
+            uint64_t at = delta % SYS_DATA_STACK_STRIDE;
+            CHECK(delta / SYS_DATA_STACK_STRIDE < SYS_DATA_STACKS_MAX && at < SYS_DATA_STACK_SIZE);
+            CHECK(g->prot == 3 && g->size <= SYS_DATA_STACK_SIZE - at);
+            uint64_t backing = (uintptr_t)g->host - (uintptr_t)c->ram;
+            CHECK(backing >= c->ram_shared && backing < ram && g->size <= ram - backing);
+            CHECK(g->size <= SYS_BLOCK_SIZE - backing % SYS_BLOCK_SIZE);
+            stack += g->size;
+            continue;
+        }
+        bytes += g->size;
+    }
+    CHECK(bytes == ram + SYS_BOOT_END - SYS_STACK_BOTTOM);
+    CHECK(stack == c->stack_pages * SYS_PAGE_SIZE);
+    check_windows(c, windows);
+}
+
+void host_check_grants(void) {
+    for (uint32_t i = 0; i < CELLS; i++)
+        check_grants(sv_cell(i));
 }
 
 int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
@@ -591,7 +717,8 @@ int64_t vm_make(
         return -1;
     }
     CHECK(mprotect(c->ram, CELL_RAM_OWN, PROT_NONE) == 0);
-    m.ngrants[c->index] = 0;
+    CHECK(m.ngrants[c->index] == 0);              /* the old task left nothing for this one */
+    m.incarnation[c->index] = c->incarnation + 1; /* fresh_state follows vm_make */
     for (uint32_t i = 0; i < count; i++) {
         /* The binary's shared pages are the object's: sv's view of them
          * stays read-only (vm_view), so that a write of sv's there ends
@@ -604,7 +731,10 @@ int64_t vm_make(
                 regions[i].size,
                 shared ? PROT_READ : PROT_READ | PROT_WRITE)
             == 0);
-        grant_add(c->index, regions[i].ipa, regions[i].size);
+        const struct vm_region* r = &regions[i];
+        if (i)
+            CHECK(r->ipa >= regions[i - 1].ipa + regions[i - 1].size);
+        grant_add(c->index, (struct grant){ r->ipa, r->size, r->host, r->prot, 0 });
     }
     *vm = (struct vm){
         .pid = 1,
@@ -647,7 +777,17 @@ int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
     return 0;
 }
 
+static void grant_peer(struct cell* c, struct sys_slot op, int64_t expected);
+
 void vm_reap(struct vm* vm) {
+    if (m.try_handle) {
+        uint64_t h = m.try_handle;
+        m.try_handle = 0;
+        grant_peer(
+            cell_of(vm),
+            (struct sys_slot){ .op = SYS_OP_MEM_MAP, .a = h, .b = SCRATCH_IPA },
+            SYS_E_INVALID);
+    }
     if (vm->pid > 0 && !vm->reaped) {
         vm->reaped = 1;
         m.ngrants[cell_of(vm)->index] = 0;
@@ -676,7 +816,6 @@ void vm_deny_fault(struct vm* vm) {
  * is refused; 1 for a task that has exited. A unit of RAM becomes memory
  * sv can reach. */
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot) {
-    (void)prot;
     uint32_t i = (uint32_t)pidfd;
     CHECK(i < CELLS && size != 0 && va % SYS_PAGE_SIZE == 0 && size % SYS_PAGE_SIZE == 0);
     struct cell* c = sv_cell(i);
@@ -689,7 +828,7 @@ int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int
         if (va < k->va + k->size && k->va < va + size)
             return -EEXIST;
     }
-    grant_add(i, va, size);
+    grant_add(i, (struct grant){ va, size, host, prot, 0 });
     if (va >= SYS_CELL_RAM_IPA && va < SYS_CELL_RAM_IPA + CELL_RAM_OWN) {
         CHECK(host == c->ram + (va - SYS_CELL_RAM_IPA) && size <= CELL_RAM_OWN);
         CHECK(mprotect((void*)(uintptr_t)host, size, PROT_READ | PROT_WRITE) == 0);
@@ -701,13 +840,14 @@ int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int
  * revoke the host cannot make ends the task (sv/task_mem.c). */
 int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     uint32_t i = (uint32_t)pidfd;
-    CHECK(i < CELLS);
+    CHECK(i < CELLS && size && size <= UINT64_MAX - va && (va | size) % SYS_PAGE_SIZE == 0);
     struct cell* c = sv_cell(i);
+    if (m.unmap_at && --m.unmap_at == 0)
+        grant_peer(c, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = m.close_handle }, 0);
     if (c->vm.reaped)
         return 0;
     if (host_refused()) {
-        c->vm.reaped = 1;
-        m.ngrants[i] = 0;
+        vm_reap(&c->vm);
         return TASK_E_NOMEM;
     }
     uint64_t end = va + size, pages = 0;
@@ -721,10 +861,17 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
         }
         pages += (hi - lo) / SYS_PAGE_SIZE;
         m.grants[i][g] = m.grants[i][--m.ngrants[i]];
-        if (lo > k.va)
-            grant_add(i, k.va, lo - k.va);
-        if (hi < k.va + k.size)
-            grant_add(i, hi, k.va + k.size - hi);
+        if (lo > k.va) {
+            struct grant left = k;
+            left.size = lo - k.va;
+            grant_add(i, left);
+        }
+        if (hi < k.va + k.size) {
+            k.host += hi - k.va;
+            k.size -= hi - k.va;
+            k.va = hi;
+            grant_add(i, k);
+        }
     }
     return (int64_t)pages;
 }
@@ -1805,8 +1952,7 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
         return;
     }
     if (how == 13 && next() < 32) {
-        c->vm.reaped = 1; /* the task ended: its grants went with it */
-        m.ngrants[c->index] = 0;
+        vm_reap(&c->vm); /* the task ended: its grants went with it */
         return;
     }
     struct sys_slot batch[8];
@@ -1879,6 +2025,7 @@ static void count(uint32_t id, uint32_t rights, bool dormant) {
 }
 
 static void audit(void) {
+    host_check_grants();
     uint32_t pending[CELLS] = { 0 };
     uint32_t waits[CELLS] = { 0 };   /* each cell's slots that wait for room */
     uint32_t listed = 0;             /* and those the queues list */
@@ -2324,8 +2471,7 @@ static void waits_note(void) {
  * its own cell's or the one it lends itself to; that task runs from there
  * while other threads step, and its exit is the thread's next step. So no
  * other thread steps between a cell's doorbell and what its own thread
- * makes of it, but where the core gives the lock up inside an op (a
- * task's reap, a large mapping's end), where the model takes no step.
+ * makes of it. Only grant_trace schedules a peer during a revoke or reap.
  * Bound: turns without a sleep or a task go round at most three at a
  * time: the lender's parked drain, which parks again and lends; the lent
  * cell's parked drain; and the lend's end. A round takes at least two of
@@ -4265,6 +4411,167 @@ static void run_start(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_make();
 }
 
+/* ---- Volatile grants (A4) ------------------------------------------------ */
+
+/* The interrupted thread is still inside the host call. Run exactly one
+ * peer doorbell under the lock, then resume the stopped task's thread.
+ * Neither peer op can itself yield here. */
+static void grant_peer(struct cell* c, struct sys_slot op, int64_t expected) {
+    CHECK(!sv_locked() && c->vm_busy && c->vm.stopped && !c->vm.reaped);
+    CHECK(m.thread == c->index && c->index < 2 && m.mailbox);
+    sv_lock();
+    CHECK(mail_op(1 - c->index, op) == expected);
+    m.thread = c->index;
+    m.mailbox = true;
+    sv_unlock();
+}
+
+static uint64_t map_memory(uint32_t slot, uint64_t handle, uint32_t rights) {
+    uint64_t info = out(sizeof(struct sys_mem_info));
+    int64_t  va = mail_op(slot, (struct sys_slot){ .op = SYS_OP_MEM_MAP, .a = handle, .b = info });
+    CHECK(va >= (int64_t)SYS_WINDOW_IPA);
+    const struct sys_mem_info* p = (void*)cell_ram_at(sv_cell(slot), info);
+    const struct cap*          k = cap_lookup(&sv_cell(slot)->caps, handle, SYS_OBJ_MEMORY);
+    CHECK(k && k->mapped_ipa == (uint64_t)va);
+    CHECK(p->rights == rights && p->size == object_at(k->object)->size);
+    return (uint64_t)va;
+}
+
+/* Cut a hole out of one alias, retaining the backing offset on the right.
+ * A single trim across the hole must retire both remaining pages. */
+static void stack_trace(void) {
+    uint64_t        va = SYS_DATA_STACK_VA + SYS_DATA_STACK_SIZE - 3 * SYS_PAGE_SIZE;
+    struct sys_slot map = { .op = SYS_OP_STACK_MAP, .a = va, .b = SCRATCH_IPA, .c = 3 };
+    CHECK(mail_op(0, map) == 3);
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_STACK_UNMAP, .a = va + SYS_PAGE_SIZE, .b = SYS_PAGE_SIZE })
+        == 0);
+    for (uint32_t j = 0; j < 3; j += 2) {
+        uint64_t off = j * SYS_PAGE_SIZE;
+        uint32_t i = 0;
+        while (i < m.ngrants[0] && m.grants[0][i].va != va + off)
+            i++;
+        CHECK(i < m.ngrants[0] && m.grants[0][i].size == SYS_PAGE_SIZE);
+        CHECK(m.grants[0][i].host == cell_ram_at(sv_cell(0), SCRATCH_IPA + off));
+    }
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_STACK_UNMAP, .a = va, .b = 3 * SYS_PAGE_SIZE })
+        == 0);
+    CHECK(sv_cell(0)->stack_pages == 0);
+}
+
+/* A Display loan ends both buffers. Closing it in the borrower returns
+ * the handle, with no buffer mapped on either side. */
+static void display_trace(uint64_t tx) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint64_t     h =
+        sv_display_holder
+            ? handle(a, SYS_OBJ_DISPLAY)
+            : (uint64_t)give(
+                  a,
+                  made(object_create_display()),
+                  SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+    struct sys_slot map = {
+        .op = SYS_OP_DISPLAY_MAP, .a = h, .c = out(sizeof(struct sys_mem_info))
+    };
+    for (uint32_t i = 0; i < 2; i++) {
+        map.b = i;
+        CHECK(mail_op(0, map) > 0);
+    }
+    struct sys_attachment cap = { h, SYS_RIGHT_SAME, SYS_CAP_LEND };
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_SEND, .a = tx, .d = put(a, &cap, sizeof cap), .e = 1 })
+        == 0);
+    CHECK(!a->memory_maps && sv_display_holder == b);
+    const struct sys_event* e = mail_event(b, b->cq_head - 1);
+    CHECK(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 1);
+    map.a = e->caps[0];
+    CHECK(mail_op(1, map) > 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }) == 0);
+    CHECK(!b->memory_maps && sv_display_holder == a);
+    e = mail_event(a, a->cq_head - 1);
+    CHECK(e->kind == SYS_EVENT_RETURNED && e->endpoint == h);
+}
+
+static void grant_trace(void) {
+    stack_trace();
+    struct cell*   a = sv_cell(0);
+    struct cell*   b = sv_cell(1);
+    const uint32_t rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    uint64_t       tx = handle(a, SYS_OBJ_CHANNEL);
+    display_trace(tx);
+    uint64_t size = SYS_BLOCK_SIZE + next() * SYS_PAGE_SIZE;
+    int64_t  h = mail_op(0, (struct sys_slot){ .op = SYS_OP_MEM_CREATE, .a = size });
+    CHECK(h > 0);
+    int64_t clone = mail_op(
+        0,
+        (struct sys_slot){
+            .op = SYS_OP_CAP_CLONE, .a = (uint64_t)h, .b = SYS_RIGHT_READ | SYS_RIGHT_TRANSFER });
+    CHECK(clone > 0);
+    uint64_t writer = map_memory(0, (uint64_t)h, rw);
+    uint64_t reader = map_memory(0, (uint64_t)clone, SYS_RIGHT_READ);
+    CHECK(reader > writer);
+
+    /* Closing the last receiver during either revoke refuses the whole
+     * send. Even a read-only alias of the same object must be restored. */
+    uint32_t left, right;
+    object_create_channel(1, 0, &a->share, &left, &right);
+    struct sys_attachment caps[] = {
+        { (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_LEND },
+        { (uint64_t)clone, SYS_RIGHT_READ, SYS_CAP_MOVE }
+    };
+    struct sys_slot send = {
+        .op = SYS_OP_MSG_SEND,
+        .a = (uint64_t)give(a, left, SYS_RIGHT_SEND),
+        .d = put(a, caps, sizeof caps),
+        .e = 2
+    };
+    m.close_handle = (uint64_t)give(b, right, SYS_RIGHT_RECV);
+    m.unmap_at = 1 + next() % 2;
+    CHECK(mail_op(0, send) == SYS_E_CLOSED && !m.unmap_at);
+    CHECK(map_memory(0, (uint64_t)h, rw) == writer);
+    CHECK(map_memory(0, (uint64_t)clone, SYS_RIGHT_READ) == reader);
+
+    send.a = tx;
+    CHECK(mail_op(0, send) == 0 && a->large_maps == 0);
+    CHECK(!cap_lookup(&a->caps, (uint64_t)clone, 0));
+    const struct sys_event* e = mail_event(b, b->cq_head - 1);
+    CHECK(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 2);
+    uint64_t borrowed = e->caps[0], moved = e->caps[1];
+    map_memory(1, borrowed, rw);
+    map_memory(1, moved, SYS_RIGHT_READ);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = moved }) == 0);
+    CHECK(b->large_maps == 1);
+
+    /* The lender still cannot map while the borrower's task is being
+     * reaped. Return enables the handle, never its previous address. */
+    uint64_t incarnation = b->incarnation;
+    m.try_handle = (uint64_t)h;
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0 && !m.try_handle);
+    e = mail_event(a, a->cq_head - 1);
+    CHECK(e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)h);
+    CHECK(map_memory(0, (uint64_t)h, rw) > reader);
+    cell_wake(boot_cell(1));
+    CHECK(b->incarnation != incarnation && !b->memory_maps);
+    audit();
+
+    /* The old channel is closed. Refuse the restore after one successful
+     * unmap. The cell must stop with the grant absent, then retire. */
+    send.e = 1;
+    a->ring->slots[a->ring_tail] = send;
+    a->ring->head = (a->ring_tail + 1) % SYS_RING_SLOT_COUNT;
+    host_refuse = 2;
+    CHECK(!mail_step(0) && !host_refuse && a->stopping && !a->vm.reaped);
+    CHECK(!mail_step(0) && a->state == CELL_FREE && a->exit_code == SYS_EXIT_FAULTED);
+}
+
 /* One Space capability of c's that its share pays for, with rights. */
 static int64_t space_paid(struct cell* c, uint32_t rights) {
     return charged(c, give(c, made(object_create_space(m.spaces++)), rights));
@@ -4592,6 +4899,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
 #endif
+    grant_trace();
+    world_end();
+    run_start(bytes, size, seed);
     mailbox_trace();
     reply_after_completion();
     blob_table_bound();

@@ -61,6 +61,14 @@ int64_t task_discard(uint8_t* host, uint64_t size);
 /* Release the extent after the calling thread gives up the lock. */
 void sv_unmap_later(uint8_t* mapping, uint64_t size);
 int  sv_locked(void);
+
+/* Observe individual slots even when a later slot would undo a grant. */
+#ifdef SV_RING_TEST
+void host_check_grants(void);
+#else
+static inline void host_check_grants(void) {}
+#endif
+
 /* Whether bytes more fit share, at limit, and each share above it
  * (sv/cap.h, share_chain_fits). Under the lock, reclaim inactive stack
  * mappings of share's own cells if that makes room for both; the other
