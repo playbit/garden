@@ -736,8 +736,9 @@ static struct cap* waiter_at(struct cell* k, uint32_t slot) {
 
 /* c's send through ep could not proceed and asked to be told:
  * the slot waits, after those that came before, unless it waits already.
- * SYS_E_AGAIN, or SYS_E_FULL if a new wait would exceed SYS_SENDS_PENDING_MAX. */
-static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
+ * At the pending limit NOW callers share one retry when a slot frees.
+ * An ordinary send can report the refusal to its caller. */
+static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q, bool now) {
     if (q->count < object_at(object_at(ep->object)->peer)->depth) {
         sv_die("bug: a slot waits for room at a queue that has some");
     }
@@ -745,7 +746,10 @@ static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
         return SYS_E_AGAIN;
     }
     if (c->pending == SYS_SENDS_PENDING_MAX) {
-        return SYS_E_FULL;
+        if (!now)
+            return SYS_E_FULL;
+        c->needs_send_slot = true;
+        return SYS_E_AGAIN;
     }
     uint32_t slot = (uint32_t)(ep - c->caps.slots);
     ep->room = true;
@@ -1080,7 +1084,14 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
  * (docs/mailbox.md 3). Posting it releases one pending slot. */
 static int deliver_note(struct cell* c, struct sys_event* e) {
     if (c->note_count == 0) {
-        return 0;
+        /* Posting a note or retiring a waiting handle frees a slot.
+         * No endpoint or slot was held for this retry. */
+        if (!c->needs_send_slot || c->pending == SYS_SENDS_PENDING_MAX)
+            return 0;
+        c->needs_send_slot = false;
+        event_header(e, 0, SYS_EVENT_ROOM, 0, sizeof(uint64_t));
+        memset(e->payload, 0, sizeof(uint64_t));
+        return 1;
     }
     const struct cell_note* n = &c->notes[c->note_head % SYS_SENDS_PENDING_MAX];
     event_header(e, n->handle, n->kind, 0, sizeof(uint64_t));
@@ -1257,10 +1268,11 @@ static void deliver_one(struct cell* c, const struct queue* offered, struct rece
  * recursion. The cells asked for meanwhile wait in a queue through struct
  * cell, each in it once however often it is asked for, and are served in
  * the order they were first asked for: what a delivery costs is the cells
- * it reaches, not the cells there are. Bound: every turn takes a message
- * from a queue nothing adds to under the lock but sv, an EXITED it owed
- * init for each message taken from init's boot queue (queue_take), and
- * those are at most the cells. */
+ * it reaches, not the cells there are. Bound: follow-up deliveries are
+ * charged to messages taken and waiters removed. Even a ROOM on an empty
+ * rendezvous consumes a waiter. No cell can add either under the lock.
+ * sv can add an EXITED owed to init for each take from its boot queue
+ * (queue_take), at most one per cell. */
 static uint32_t     deliver_depth;
 static struct cell* deliver_first; /* the queue's oldest, NULL when it is empty */
 static struct cell* deliver_last;  /* its newest, which the next one follows */
@@ -1695,7 +1707,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     struct message* m = queue_push(
         q, payload, s->c, caps, (uint32_t)n, c->index, c->incarnation, s->a);
     if (m == NULL) {
-        return (s->flags & SYS_MSG_ROOM) != 0 ? waiter_add(c, ep, q) : SYS_E_FULL;
+        return (s->flags & SYS_MSG_ROOM) ? waiter_add(c, ep, q, s->flags == flags) : SYS_E_FULL;
     }
     uint64_t seq = m->seq;
     uint32_t cost = offer_paid(c, m, sent, caps, n, peer);
@@ -1710,7 +1722,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
             }
             queue_pop_last(q);
             share_repay(cell_share(c), cost);
-            return s->flags == flags ? waiter_add(c, ep, q) : SYS_E_FULL;
+            return s->flags == flags ? waiter_add(c, ep, q, true) : SYS_E_FULL;
         }
         m->pending = 1;
         c->pending++;

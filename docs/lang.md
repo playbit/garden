@@ -1587,11 +1587,16 @@ send still receives its completion after the capability moves.
   operands and deadline. Another sender may have gone first. A close
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
-  leaves the choice pending. With `default` a send asks for no wake
-  and a receive checks the completion queue and polls the supervisor
-  once if it needs a message. An empty poll leaves earlier receive
-  requests in place, including requests on another handle for the same
-  endpoint. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
+  leaves the choice pending.
+  A losing case can leave a wake request on a handle the cell keeps.
+  When all 128 pending slots are in use, blocking send cases that
+  need a new request share a wake for the next free slot. They retry
+  their choices then, even if another Channel freed the slot. Until
+  then the other cases and deadline still apply. With `default` a send
+  asks for no wake and a receive checks the completion queue and polls
+  the supervisor once if it needs a message. An empty poll leaves earlier
+  receive requests in place, including requests on another handle for
+  the same endpoint. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
 - **A send and the receive after it.** A send whose next step is a
   `recv` on a local `rchan` of fixed-size values rides with that receive:
   the statement after the send begins with the `recv`, reading only

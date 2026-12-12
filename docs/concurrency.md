@@ -233,7 +233,8 @@ flowchart LR
   reserves nothing. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
   Three limits remain. `sendraw` never waits, a device's end reports
   no room as `false` ([decision 14](mailbox.md#13-decisions)), and a
-  cell with all 128 pending slots used cannot start another wait.
+  cell with all 128 pending slots used cannot start another per-handle
+  wait. Blocking `select` sends then share one wake for a free slot.
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

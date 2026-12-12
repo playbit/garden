@@ -171,18 +171,19 @@ sequenceDiagram
   for its own message to be taken would wait d takes longer than Go's,
   and a program that sends d + 1 values and then waits for the receiver's
   reply would deadlock where Go's does not (decision 3).
-- **The 16 slots are the limit of the queue.** With all 16 used the send
-  is `SYS_E_FULL`, a refusal: nothing in `sv` waits for room, and nothing
+- **The 16 slots are the limit of the queue.** With all 16 used a send
+  without `SYS_MSG_ROOM` is refused with `SYS_E_FULL`. Nothing
   of the sender's is kept, no message, no capability, no place in the
   queue.
 - **`SYS_MSG_ROOM`** asks for a wake on refusal for lack of room.
-  `SYS_E_AGAIN` means the handle waits for one `SYS_EVENT_ROOM`
-  (endpoint = the handle, size 8, payload 0). The check and registration
-  share the lock. An ordinary send needs a free queue slot. With
-  `SYS_MSG_NOW` it needs space within the buffer depth or, at depth
-  zero, an empty queue and a taker with CQ space. The delivery walk
-  sees that taker when it gets credit, acquires RECV or releases CQ
-  space and rings. Credit used up by an older message gives no such wake.
+  `SYS_E_AGAIN` means a retry is owed. Normally the handle waits for
+  one `SYS_EVENT_ROOM` (endpoint = the handle, size 8, payload 0).
+  The check and registration share the lock. An ordinary send needs
+  a free queue slot. With `SYS_MSG_NOW` it needs space within the
+  buffer depth or, at depth zero, an empty queue and a taker with
+  CQ space. The delivery walk sees that taker when it gets credit,
+  acquires RECV or releases CQ space and rings. Credit used up by
+  an older message gives no such wake.
   All waiters share one list. A take from a full queue, space opening
   in the buffer, a ready taker on an empty rendezvous or a close wakes
   the list in order. A wake asks the sender to retry. A free queue slot
@@ -198,13 +199,21 @@ sequenceDiagram
   as a TAKEN does ("Who is told" below). No op takes a wait back: it
   stays until a wake or the handle leaves, whatever became of the sender.
   A wait is one of the cell's pending sends until its event
-  is on the CQ. At `SYS_SENDS_PENDING_MAX` a new wait is refused with
-  `SYS_E_FULL`. A request on a handle already waiting still returns
-  `SYS_E_AGAIN`. ROOM, TAKEN and CLOSED notes are posted in the order
+  is on the CQ. A request on a handle already waiting still returns
+  `SYS_E_AGAIN`. Per-handle ROOM, TAKEN and CLOSED notes are posted in the order
   they arose. An end `sv` keeps for a device, the clipboard's, a
   port's or the network's, sends no ROOM event, and its refusal stays
   `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
   until the send completes (lang.md 4).
+- **At the pending limit.** An ordinary send needing a new wait returns
+  `SYS_E_FULL`. With NOW and ROOM the result is `SYS_E_AGAIN`. Instead
+  of adding a waiter to that queue, `sv` remembers one request for
+  the cell. After posting the queued notes, if a pending slot is free,
+  it posts a single ROOM with endpoint 0 and clears the request. A
+  completion on another Channel or a waiting handle leaving the table
+  can free the slot. No slot is reserved. G retries all blocking choices
+  waiting for ROOM on a zero endpoint. A late note for a retired handle
+  can cause the same harmless retry.
 
 ```mermaid
 sequenceDiagram

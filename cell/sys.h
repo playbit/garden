@@ -331,9 +331,8 @@
 #define SYS_CHANNEL_DEPTH 16
 
 /* Sends a cell may have pending at once, counting the TAKEN and CLOSED
- * events they will produce until those are on its CQ, and the ROOM events
- * it asked for as one each (SYS_MSG_ROOM): a send beyond it is
- * SYS_E_FULL. 128 matches the language's coroutine table. Select cases
+ * events they will produce until those are on its CQ, and one per handle
+ * waiting for ROOM. 128 matches the language's coroutine table. Select cases
  * on the same handle share a wait (docs/mailbox.md 3, 13). */
 #define SYS_SENDS_PENDING_MAX 128
 /* Concurrent claims per lender, including returns waiting for CQ room. */
@@ -343,13 +342,15 @@
 #define SYS_MSG_NOW 0x1
 /* MSG_SEND: ask for one SYS_EVENT_ROOM on refusal for a full queue,
  * or with SYS_MSG_NOW for lack of buffer space or a ready receiver.
- * SYS_E_AGAIN means the handle waits. A slot freed in a full queue,
+ * SYS_E_AGAIN means a retry is owed. A slot freed in a full queue,
  * space in the buffer, a taker on an empty rendezvous or a close tells
  * all waiters to retry. Requests on one handle share a wait. Dropping
  * the handle cancels it. A note already owed stays pending until posted
  * and names 0 if the handle leaves before posting. A new wait needs one
- * pending slot, else SYS_E_FULL. Device ends give no ROOM on SYS_E_FULL.
- * The next bit after NOW. */
+ * pending slot, else SYS_E_FULL for an ordinary send. At that limit
+ * NOW with ROOM returns SYS_E_AGAIN and shares one cell-wide ROOM
+ * (endpoint 0) when a pending slot frees. Device ends give no ROOM on
+ * SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */
@@ -611,14 +612,16 @@
  * each delivery takes one credit, or a slot in a synchronous SYS_RECV_NOW poll.
  * The oldest message at an endpoint goes to a taker with room, the
  * one after the last served when several have; a message nobody can take
- * waits in the queue, SYS_CHANNEL_DEPTH slots, and a sender sees
- * SYS_E_FULL only when that is full. Events arrive in send order across
+ * waits in the queue, SYS_CHANNEL_DEPTH slots. Events arrive in send order across
  * every endpoint, at the send and at the cell's next doorbell once it has
  * released entries by advancing cq_tail or added credits.
  *
  * A send whose message a taker takes during the MSG_SEND, or which lands
  * in the buffer, the first depth slots of the queue, completes at once,
- * result 0; any other is pending, result the message's seq, and the
+ * result 0. A full queue, lack of a pending slot or SYS_MSG_NOW without
+ * immediate acceptance can refuse a send without queuing it. See
+ * SYS_MSG_ROOM for SYS_E_AGAIN and SYS_E_FULL. Any other accepted send
+ * is pending, result the message's seq, and the
  * sender gets SYS_EVENT_TAKEN with the seq when the message enters the
  * buffer, which for depth 0 is its take. A direction closes by the count
  * of its holders: when no capability with SEND on the sending endpoint
@@ -2130,8 +2133,9 @@ struct sys_event {
     #define SYS_EVENT_RETURNED 10 /* endpoint is the lender's original handle, size 0 */
     #define SYS_EVENT_ROOM     11 /* retry a send refused with SYS_E_AGAIN            */
                                   /* (SYS_MSG_ROOM, docs/mailbox.md 3): endpoint the   */
-                                  /* handle that send named, or 0 once it has left the   */
-                                  /* table, size 8, the payload 0. It comes among the    */
+                                  /* handle, or 0 for a retired handle or a cell-wide    */
+                                  /* retry at the pending limit. Size 8, payload 0.     */
+                                  /* A handle's ROOM comes among the                    */
                                   /* cell's TAKEN and CLOSED, in the order they arose,   */
                                   /* and says to send again, no more: another sender may */
                                   /* have the room by then, and that refusal asks anew   */

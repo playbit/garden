@@ -5,6 +5,7 @@
 -- run: select_send: buffered
 -- run: select_send: rendezvous
 -- run: select_send: handles and close
+-- run: select_send: pending limit
 -- run: select_send: ok
 
 fn main = {
@@ -17,6 +18,8 @@ fn main = {
   handles ()
   print "select_send: handles and close\n"
   fragments ()
+  limit ()
+  print "select_send: pending limit\n"
   print "select_send: ok\n"
 }
 
@@ -153,3 +156,52 @@ fn readparts rx rchan arr byte, gate rchan int, done wchan int = {
   assert std.ap.equal (try recv rx) "last"
   try send done 17
 }
+
+-- Seven full queues and fifteen more messages occupy 127 pending slots.
+-- The losing send on the eighth leaves a ROOM wait in the last slot.
+fn limit = {
+  let start, gate = channel int 2
+  let tx, rx = channel int
+  let done, result = channel int 1
+  let _ = try spawn cell target rx (clone gate) done
+  let pipes, inputs = channel rchan int 8
+  let _ = try spawn cell drainposts inputs gate
+  for _ in 0..7 { let _ = fill (clone pipes) 16 }
+  let held = fill pipes 15
+  let local, ready = channel int 1
+  select {
+    send held 1 => panic "pending send selected"
+    send local 1 => { }
+  }
+  assert try recv ready == 1
+  let opener = spawn coro release start
+  select {
+    until (monotime () + 2sec) => panic "lost wait at pending limit"
+    send tx 42 => { }
+  }
+  drop held
+  try await opener
+  assert try recv result == 42
+}
+
+fn fill pipes wchan rchan int, count int -> wchan int = {
+  let tx, rx = channel int
+  try send pipes rx
+  for i in 0..count { assert std.mailbox.post tx i }
+  tx
+}
+
+fn drainposts inputs rchan rchan int, gate rchan int = {
+  try recv gate
+  for _ in 0..8 {
+    let rx = try recv inputs
+    for _ in rx { }
+  }
+}
+
+fn target rx rchan int, gate rchan int, done wchan int = {
+  try recv gate
+  try send done (try recv rx)
+}
+
+fn release start wchan int = { for _ in 0..2 { try send start 1 } }

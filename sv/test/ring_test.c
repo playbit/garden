@@ -3746,7 +3746,8 @@ static uint32_t room_queue(struct cell* t, int64_t* recv, uint32_t* sending) {
 /* The limit (cell/sys.h, SYS_SENDS_PENDING_MAX): a cell with as many
  * sends pending as it may have asks for room at a full queue and is
  * refused SYS_E_FULL, with no slot waiting and nothing more pending,
- * where another cell's ask there waits. Cell 0, which had `had` pending,
+ * where another cell's ask there waits. NOW with ROOM shares a single
+ * retry when a pending slot frees. Cell 0, which had `had` pending,
  * fills queues of its own to the limit, and cell 1 the one it asks at. */
 static void room_limit(struct cell* t, uint32_t had) {
     enum { QUEUES = SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH + 1 };
@@ -3781,9 +3782,34 @@ static void room_limit(struct cell* t, uint32_t had) {
         CHECK(mail_op(1, fill) > 0);
     CHECK(q->count == SYS_CHANNEL_DEPTH);
     CHECK(send_room(0, tx[made]) == SYS_E_FULL && q->room_slot == 0);
+    struct sys_slot now = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)tx[made], .flags = SYS_MSG_NOW };
+    CHECK(mail_op(0, now) == SYS_E_FULL && !c->needs_send_slot);
+    now.flags |= SYS_MSG_ROOM;
+    CHECK(mail_op(0, now) == SYS_E_AGAIN && mail_op(0, now) == SYS_E_AGAIN);
+    CHECK(c->needs_send_slot && !q->room_slot);
     CHECK(c->pending == SYS_SENDS_PENDING_MAX);
     CHECK(send_room(1, other) == SYS_E_AGAIN && q->room_cell == 1);
     CHECK(sv_cell(1)->pending == others + SYS_CHANNEL_DEPTH + 1);
+    t->ring->cq_tail = t->cq_head;
+    c->ring->cq_tail = c->cq_head;
+    uint32_t        head = c->cq_head;
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx[0], .b = 1 };
+    CHECK(mail_op(3, pull) == 0 && mail_event(c, head)->kind == SYS_EVENT_TAKEN);
+    expect_room(c, head + 1, 0);
+    CHECK(!c->needs_send_slot && c->pending == SYS_SENDS_PENDING_MAX - 1);
+    /* A drop releases the slot without a TAKEN. A WAIT in that same
+     * doorbell must see the cell-wide retry before it can park. */
+    int64_t last = give(c, sending, SYS_RIGHT_SEND);
+    CHECK(send_room(0, last) == SYS_E_AGAIN && c->pending == SYS_SENDS_PENDING_MAX);
+    CHECK(mail_op(0, now) == SYS_E_AGAIN && c->needs_send_slot);
+    struct sys_slot ops[] = {
+        { .op = SYS_OP_CAP_DROP, .a = (uint64_t)last }, { .op = SYS_OP_WAIT }
+    };
+    int64_t results[2];
+    c->ring->cq_tail = head = c->cq_head;
+    mail_ops(0, ops, 2, results);
+    CHECK(results[0] == 0 && results[1] == 1);
+    expect_room(c, head, 0);
     audit();
     for (uint32_t i = 0; i <= made; i++) { /* each queue closes: its sends are CLOSED */
         CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx[i] }) == 0);
