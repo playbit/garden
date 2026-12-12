@@ -55,9 +55,9 @@ AP, QUIC, vault and compositor. Those nine programs with the supervisor
 reached 9,667 objects and 3,701,416 bytes. Adding 512 reachable functions
 with comments raised that to 10,691 objects and 4,346,498 bytes.
 The test uses the stock asset catalog, excluding the LLM's separate
-model. It checks the source closure and builds the supervisor. Staging
-the entire desktop still requires addressing the separate 1 MiB program
-limit in the [boot slots](../source.md#9-the-binary-cache-boot-and-the-way-back).
+model. It checks the source closure and builds the supervisor. At this
+revision the 1 MiB publication limit prevented staging Home.
+[Booting a root containing Home](boot-home.md) measures the later change.
 
 ## Boot by hash
 
