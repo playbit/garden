@@ -354,13 +354,14 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    /* The deadline check may cross into the supervisor. Check before the
-     * scan and after each group, even when no definition is a function. */
+    /* The deadline check may cross into the supervisor. Check before each
+     * candidate's expensive work and every 64 definitions through the scan. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
-        if ((d - 1) % 64 == 0 && expired())
-            break;
         const struct node* f = &ck->u->nodes[ck->defs[d].node];
-        if (ck->defs[d].kind != D_FN || f->a || f->b || !f->c)
+        int                candidate = ck->defs[d].kind == D_FN && !f->a && !f->b && f->c;
+        if ((candidate || (d - 1) % 64 == 0) && expired())
+            break;
+        if (!candidate)
             continue;
         if (!whole) {
             /* A session can contain an unfinished sibling. Use the same
