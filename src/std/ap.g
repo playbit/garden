@@ -117,13 +117,14 @@ fn topic root str -> arr 32 byte = {
   sha256 input
 }
 
-type Envelope = enum#u32 SourceEnvelope#0 | StoreEnvelope#1
+type Envelope = enum#u32 SourceEnvelope#0 | StoreEnvelope#1 | LinkEnvelope#2
 
 fn key envelope Envelope, root str, sender str -> crypto.Keys = {
   assert root.len == 32 && sender.len == 16
   let salt = match envelope {
     SourceEnvelope => "garden.ap.source.key.v2"
     StoreEnvelope => "garden.store.envelope.v1"
+    LinkEnvelope => "garden.link.envelope.v1"
   }
   let prk = quic.crypto.hmac salt root
   var info = buffer 17 byte

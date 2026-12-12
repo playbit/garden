@@ -306,6 +306,79 @@ the tick it sent the answered ask. The near link waits a term plus a
 margin from the tick it sent its last answer. On expiry the link cell
 exits, dropping all its ends together.
 
+#### Across two instances
+
+[The AP adapter](../src/sys/ap/channel.g) runs in the AP cell. It owns
+one membership on the account's authenticated connection. A separate
+[link cell](../src/sys/link.g) runs the same credit, sequence and
+close rules as the seeded path. Once it has a peer, it waits up to
+30 seconds to [confirm a conversation](../ap/guest.md#channels-between-instances).
+Far's link cell acknowledges starting its lease before its AP client
+confirms to Near. Rejoining resets neither deadline.
+A different peer appearing on the topic cannot inherit the conversation.
+
+```mermaid
+sequenceDiagram
+  participant A as Ping
+  participant N as Near link
+  participant AP as AP clients and relay
+  participant F as Far link
+  participant B as Pong
+  A->>N: Offer 41 and two Channel ends
+  N->>AP: Data 0/1
+  AP->>F: Verified Data 0/1
+  F->>B: 41 and two local ends
+  F-->>N: Taken 0/1 via AP
+  A->>N: 4000 bytes
+  N->>F: Prefix 3/1 and Tail 3/1 via AP
+  F->>B: One 4000-byte message
+  F--xN: Taken 3/1 lost
+  Note over N,F: Rejoin with new peer IDs, confirm the same link
+  N->>F: Retry both parts
+  F-->>N: Taken 3/1 without another delivery
+```
+
+The first Channel's opening value and an attached Channel's element
+have independent types. The opening value is fixed and has up to 3,952
+bytes beside the three optional handles. The AP path carries byte arrays
+(including named arrays) up to the full local 4,000 bytes on the attached
+Channels. Their encoding adds an eight-byte count. A frame has a 40-byte
+fixed part. For more than 3,960 encoded bytes, send the first 64 as
+Prefix and the rest as Tail. Both have the same direction and number.
+A receiver saves at most one prefix per direction. A missing prefix
+leaves the tail unanswered. Both pieces use one credit, one ordered
+delivery and one Taken. When the local AP queue fills, the next pass
+starts with the first part that did not fit, even if that is a Tail.
+After queuing both parts the sender retries the whole record every
+500 ms until acknowledged. The link retains the value across retries.
+
+The far side asks every two seconds. If the local AP queue is full,
+retry the pending Ask or the latest Answer before ordinary traffic on
+the next turn. Far's 30-second term runs from sending the last
+answered ask. The near side waits 35 seconds from
+answering the last newer ask. The extra five seconds allow for clock
+rate differences and teardown. With only answers cut, asks can reach
+the near side until the far side expires. The near end can therefore
+take almost 65 seconds to close. Neither AP receipts nor data renew
+the term. The link checks its own deadline before processing input and
+wakes at least every 100 ms when idle. Expiry drops all the local
+ends, including blocked workers. A new membership cannot restart them.
+
+The guest monotonic clock can stop while the Mac sleeps. The link also
+counts elapsed [host-corrected wall time](time.md). It brackets each
+wall read with two monotonic reads so a scheduling delay alone cannot
+count as sleep. A forward clock step may close a link early.
+After an observed backward step, it measures from the corrected clock
+without giving back any time already counted. It keeps every observation.
+On a rollback the new baseline can be early by the duration of that
+read, so the link can close that much earlier. Sleep and an offsetting
+wall change between samples cannot be distinguished. Host correction
+arrives asynchronously,
+so a guest can run before it learns how long it slept. This suffices
+only for a link between independently running cells. Remote spawn
+requires a sleep-inclusive clock and an execution barrier that checks
+expiry before the worker runs on wake.
+
 ## 7) Portability constraints
 
 - **ISA baseline.** aarch64 everywhere (Pi 5, Apple silicon VMs, Graviton or
