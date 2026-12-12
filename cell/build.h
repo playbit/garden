@@ -11,7 +11,7 @@ enum build_failure { BUILD_SETUP = 1, BUILD_IO, BUILD_TIMEOUT, BUILD_OUTPUT };
 #define BUILD_C_MAX      (16u << 20)
 #define BUILD_BINARY_MAX 16777184u /* a reply's body less its digest */
 #define BUILD_DIAG_MAX   8192u
-#define BUILD_SECONDS    60
+#define BUILD_SECONDS    120 /* cold Home can take over a minute on the guest CPU */
 struct build_header {
     uint32_t magic, kind, id, size;
 };
