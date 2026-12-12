@@ -432,7 +432,8 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 4.5 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 198 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
+  | a tree's text, as full forms | 9 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 9 MiB |
+  | a tree's tokens | 2,359,296 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -670,7 +671,7 @@ nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph
 untouched. The final piece must match the digest before the ordinary
 import runs.
 A new transfer can replace an abandoned one. A writer whose offset or
-digest no longer matches must restart its transfer. The 8 MiB framed limit
+digest no longer matches must restart its transfer. The 16 MiB framed limit
 covers the compiler’s full source and all namespace paths. A blob put is
 always pieces, each with its offset, the blob's length and a number its
 sender picked for the put, and the source
@@ -1522,11 +1523,11 @@ Open:
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.
-- Where the unit's 4.5 MiB, counted over full forms (section 4), meets
-  a tree. The full forms of `src/` are 19 per cent longer than its files:
-  3,886,645 bytes for 3,253,638 on 2026-12-09, 82 per cent of the unit,
-  in 940,636 tokens of `LEX_TOKENS_MAX`'s 1,179,648. At that rate a tree
-  of files past about 3.8 MiB does not fit.
+- Which limit a growing tree meets first. The [compiler workspace
+  measurements](measurements/lang-tree-capacity.md) include a tree of
+  9,245,865 bytes in full forms and 2,296,554 tokens. Many small files
+  can run out of namespaces first, and the whole-tree check has its
+  own bounds on types, instances and calls.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).

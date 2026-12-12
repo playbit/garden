@@ -252,7 +252,7 @@ int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v) {
  * the comments on the line of token a. */
 static void collect_comments(struct parser* p, bool beside, uint32_t a) {
     while (kind_at(p, p->pos) == T_COMMENT && (!beside || lines_between(p, a, p->pos) == 0)) {
-        if (p->u->node_count == AST_NODES_MAX) {
+        if (!unit_node_room(p->u)) {
             report(p, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
             p->fatal = 1;
             return;
@@ -303,7 +303,7 @@ static uint32_t node(struct parser* p, uint8_t k, uint32_t tok) {
     if (p->failed) {
         return 0;
     }
-    if (p->u->node_count == AST_NODES_MAX) {
+    if (!unit_node_room(p->u)) {
         report(p, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
         p->fatal = 1;
         return 0;
@@ -2365,8 +2365,7 @@ uint32_t parse(struct unit* u) {
     struct parser p;
     memset(&p, 0, sizeof p);
     p.u = u;
-    u->node_count = 0;
-    u->made_nodes = 0;
+    unit_parse_begin(u);
     uint32_t none = node(&p, N_NONE, 0); /* index 0 is "none" */
     (void)none;
     for (uint32_t f = 0; f < u->file_count && !p.fatal; f++) {
