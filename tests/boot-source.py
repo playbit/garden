@@ -14,10 +14,50 @@ import subprocess
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
+
+
+def hash_only_activation(name, env):
+    """A gateway can list a source slot but accept only the old ACTIVATE."""
+    digest = bytes(range(32))
+    trial = struct.pack("<II8sII24x32s1208x", 2, 0, b"GRDNSLOT", 3, 1, digest)
+    path = BUILD / (name + ".sock")
+    try:
+        with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as jobs:
+            listener.bind(str(path))
+            listener.listen(1)
+            listener.settimeout(10)
+            for confirmed in (True, False):
+                cmd = [BUILD / "garden", "activate", "-n", name, digest.hex()]
+                run = jobs.submit(subprocess.run, cmd, cwd=ROOT, env=env, capture_output=True,
+                                  text=True, timeout=15, check=True)
+                with listener.accept()[0] as client, client.makefile("rb") as stream:
+                    client.settimeout(5)
+                    assert stream.read(8) == struct.pack("<II", 1, 8)  # PING
+                    client.sendall(struct.pack("<II", 101, 8) + stream.read(8))
+                    assert stream.read(8) == struct.pack("<II", 19, 0)  # ROOTS
+                    for slot in (0, 1):
+                        client.sendall(struct.pack("<III1284x", 112, 1288, slot))
+                    client.sendall(struct.pack("<II", 112, len(trial)) + trial)
+                    client.sendall(struct.pack("<IIIIq", 107, 16, 19, 0, 3))
+                    assert stream.read(44) == struct.pack("<II32sI", 17, 36, digest, 1)
+                    client.sendall(struct.pack("<6I", 108, 16, 17, 36, 2, 0))  # AGENT_E_SIZE
+                    assert stream.read(40) == struct.pack("<II32s", 17, 32, digest)
+                    if confirmed:
+                        client.sendall(struct.pack("<IIIIq", 107, 16, 17, 0, 0))
+                        expected = f"committed {digest.hex()} to current for restart"
+                    else:
+                        client.sendall(struct.pack("<6I", 108, 16, 17, 0, 6, 0))  # AGENT_E_CLOSED
+                        expected = f"sent activation for {digest.hex()}; commit unconfirmed"
+                    assert stream.read(1) == b""  # No receipt on a hash-only turn.
+                output = run.result().stdout
+                assert expected in output, output
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def exercise(tmp, name, packaged):
@@ -87,6 +127,7 @@ def exercise(tmp, name, packaged):
             "G4 ", "G root", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
 
     try:
+        hash_only_activation(name + "-legacy", env)
         tree = tmp / "src"
         shutil.copytree(ROOT / "tests/fixtures/g4", tree)
         sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
@@ -110,26 +151,25 @@ def exercise(tmp, name, packaged):
         garden("try", "offscreen=1", "buildport=0", old)
         other = name + "-try"
         subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
-        # A stored v2 line may pair an older gateway with this build's init.
-        mixed = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", parts[2])
-        mixed_hash = re.search(r"trial: root (" + HEX + ")", mixed)[1]
+        # A stored supervisor carries the runtime its init and gateway
+        # were linked against. Promote that complete root offline.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
-        garden("activate", mixed_hash)
-        assert f"good: root {mixed_hash}, attempts 0" in garden("roots")
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + old)
+        garden("activate", old)
+        assert f"good: root {old}, attempts 0" in garden("roots")
         garden("halt")
         manage()
         first = stage()
         report(select(first, "trial", "first"))
-        # Only the destination is a G slot. The running gateway comes from
-        # the stored package, including its hash-only ACTIVATE on pre-G4.
+        # Activate offline with this build's management cells. An archived
+        # pre-G4 init recognizes v2 slots only and cannot select a G root.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
+               "gateway=0", "_build/apps/gateway.g.bin")
         assert f"trial: root {first}" in garden("roots")
         activation = garden("activate", first)
         print(activation, end="", flush=True)
-        assert (f"committed {first} to current for restart" in activation or
-                f"sent activation for {first}; commit unconfirmed" in activation), activation
+        assert f"committed {first} to current for restart" in activation, activation
         log = wait_off()
         report(log)
         assert f"the root {first} in slot current" in log, log
@@ -310,6 +350,6 @@ fn app = {
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packaged-build", type=Path, default=BUILD,
-                        help="optional earlier store-compatible build with a version 2 supervisor")
+                        help="earlier version 2 build compatible with the store and asset catalog")
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
         exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)

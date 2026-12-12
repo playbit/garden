@@ -154,7 +154,10 @@ a compositor client drew Clicker's first frame and exited 0.
 1. **Select the toolchain.** H is the digest of the guest SDK manifest.
    The static helper includes Clang, LLD, libc++ and the cc1 flags.
    The ordered object list is itself a manifest entry. The service, headers,
-   runtime objects and linker script also contribute to H.
+   runtime objects and linker script also contribute to H. In particular,
+   `start.o` carries the [shared runtime](project.md#supervisor-and-runtime)
+   digest and addresses. Changing the runtime changes the SDK identity
+   and misses the old cache row without changing the program hash.
    Init hashes the actual source-cell binary it launches (S) and
    takes H from the trusted port's private preface. Source computes T
    independently from S and its public INFO. The active ID is

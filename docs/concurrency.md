@@ -255,9 +255,9 @@ flowchart LR
   what its emulated CPU has. Linux exposes native CPU features to EL0. A
   binary says what it was compiled for in a word of its header
   (cell/sys.h, `SYS_BINARY_ISA`), and `sv` refuses to start one on a host
-  that lacks any of it. So a binary moves between hosts that have its
-  target's feature set, and one that is to run on every host is built for
-  the least target.
+  that lacks any of it. A binary also needs the [shared runtime](project.md#supervisor-and-runtime)
+  it was linked against. A program rebuilt for another runtime keeps its
+  source identity and gets a new binary identity.
 - **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
   the snapshot format is independent of Linux page size. The current
   cell backend uses 4 KiB pages for data stack grants.

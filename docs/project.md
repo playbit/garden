@@ -244,6 +244,8 @@ source files.
 
 | Region | Address or layout |
 |---|---|
+| Fixed Linux launcher | Starts at `0x3fe0_0000`. |
+| Shared runtime | One Linux page at `0x3ffe_0000`, read and execute only. |
 | App binary and volatile RAM | Starts at `0x4000_0000`. The binary declares its initial RAM. Further units are granted on first access. |
 | Boot state | The end of the first GiB contains the guarded native stack, completion queue, boot info and submission ring. |
 | Shared Memory objects | Windows start at `0x0080_0000_0000`. |
@@ -290,6 +292,38 @@ and execute only from its Memory object, one copy for all of its cells
 (cell/sys.h, `SYS_BINARY_SHARED`); a cell cannot write its own code. The kernel's mapping interface checks the caller's relationship to
 the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
+
+Different binaries also share the same implementations of `memcpy`,
+`memset` and `memcmp`. The build links [one runtime](../cell/runtime/runtime.ld.S)
+for the target and keeps its symbols in `_build/cell-runtime.elf`. The
+[entry object](../cell/start.S) defines the three absolute addresses and
+carries a digest of the target, export names, addresses and linked bytes.
+The [selected supervisor](../sv/task.c) embeds those bytes and the same
+digest. It fills one fresh backing page, makes its own view read-only,
+and maps that page into each sealed task before entry. The launcher
+and runtime occupy the same 2 MiB region so the runtime can reuse the
+launcher's page table on 4 KiB Linux. A guard separates them from app RAM.
+All mutable state belongs to the calling cell.
+
+```mermaid
+flowchart LR
+    L[Runtime link] -->|Code and digest| S[Stored supervisor]
+    L -->|Addresses and digest| A[start.o]
+    A --> C[C binary]
+    A --> G[G binary]
+    S --> P[One backing page]
+    P -->|RX| X[C cell]
+    P -->|RX| Y[G cell]
+    C -->|Matching digest| X
+    G -->|Matching digest| Y
+```
+
+A start requires the digest at `SYS_BINARY_RUNTIME` to match. When the
+binary has a writable backing object, the supervisor checks the private
+copy as well. This check detects incompatible builds. It grants no
+authority. A staged root carries its runtime in its supervisor, so an
+offline rollback restores the matching code and addresses together.
+[Build identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
 
 Linux delivers synchronous faults on a separate signal stack. The launcher
 passes the fault address, syndrome and registers to the flat binary's fault
