@@ -13,17 +13,17 @@ type End = rec
 
 type Path = rec near End, far End
 
-fn connect input rchan sys.link.Offer T -> Path, sys.link.Reader (sys.link.Delivery T) = {
+fn connect output wchan sys.link.Delivery T, inbox rchan sys.link.Delivery T -> Path, wchan sys.link.Offer T, sys.link.Reader (sys.link.Delivery T) = {
   use sys.link
-  let output, inbox = channel (link.Delivery T) 2
+  let ready, started = channel wchan (link.Offer T) 1
   let held, gone = channel bool
   let a, ai = channel arr byte
   let ao, ar = channel arr byte
   let b, bi = channel arr byte
   let bo, br = channel arr byte
-  let near = try spawn cell link.run { input = Some input } ai ao TERM MARGIN
+  let near = try spawn cell link.run { ready = Some ready } ai ao TERM MARGIN
   let far = try spawn cell link.run { output = Some output, gone = Some gone } bi bo TERM MARGIN
-  Path { End { a, ar, near, 0 }, End { b, br, far, 0 } }, link.Reader { inbox, held }
+  Path { End { a, ar, near, 0 }, End { b, br, far, 0 } }, try recv started, link.Reader { inbox, held }
 }
 
 -- Delay is a function of frame identity, independent of which cell ran
@@ -145,8 +145,8 @@ fn ping tx wchan int, rx sys.link.Reader int, done wchan bool = {
 
 fn roundtrips seed int = {
   net = Network { seed = seed }
-  let sendq, input = channel (sys.link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (sys.link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   let tx, work = channel int
   let grantmsg, rx = sys.link.request 41 work
   try send sendq grantmsg
@@ -196,8 +196,8 @@ fn inject path ref Path, tx wchan int, value int = {
 fn replay seed int -> int = {
   use sys.link
   net = Network { seed = seed }
-  let sendq, input = channel (link.Offer int) 2
-  var path, inbox = connect input
+  let output, input = channel (link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   let a, x = channel int 1
   let b, y = channel int 1
   try send sendq link.Offer { value = 10, rx = Some x }
@@ -257,8 +257,8 @@ fn replies tx wchan int = {
 -- still drains the last writer's reply and then closes.
 fn pause = {
   net = Network { seed = 53 }
-  let sendq, input = channel (sys.link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (sys.link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   let data, work = channel int 16
   let grantmsg, back = sys.link.request 41 work
   try send sendq grantmsg
@@ -315,8 +315,8 @@ fn pause = {
 fn reuse = {
   use sys.link
   net = Network { seed = 17 }
-  let sendq, input = channel (link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   for i in 0..13 {
     let tx, rx = channel int 1
     try send sendq link.Offer { value = i, rx = Some rx }
@@ -367,8 +367,8 @@ fn reuse = {
 fn full = {
   use sys.link
   net = Network { seed = 19 }
-  let sendq, input = channel (link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   var writers = arr 8 opt wchan int
   var readers = arr 8 opt (link.Reader int)
   for i in 0..8 {
@@ -402,8 +402,8 @@ fn full = {
 fn losttaken = {
   use sys.link
   net = Network { seed = 13, cutnear = true }
-  let sendq, input = channel (link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   let tx, work = channel int 1
   try send sendq link.Offer { rx = Some work }
   for _ in 0..11 { advance path }
@@ -423,8 +423,8 @@ fn losttaken = {
 fn cut near bool, far bool = {
   use sys.link
   net = Network { seed = 71 }
-  let sendq, input = channel (link.Offer int) 1
-  var path, inbox = connect input
+  let output, input = channel (link.Delivery int) 2
+  var path, sendq, inbox = connect output input
   let data, work = channel int 1
   let grantmsg, back = link.request 41 work
   try send sendq grantmsg
@@ -452,25 +452,35 @@ fn cut near bool, far bool = {
 
 type Big = rec payload arr 3952 byte
 
--- The second arrival cannot fit beside the first in the runtime's
--- one-page stash. It must not block the poll or the offer's Taken.
+-- Send three offers before the first poll. Only one may arrive.
+-- Then transfer a reader whose second arrival cannot fit beside the
+-- first in the runtime's one-page stash. Neither may block Taken.
 fn prefilled = {
+  use sys.link
   net = Network { seed = 17 }
-  let sendq, input = channel (sys.link.Offer Big) 1
-  var path, inbox = connect input
-  turn path.near true "p"
-  let tx, work = channel Big 2
+  let output, input = channel (link.Delivery Big) 2
+  var path, sendq, inbox = connect output input
   var value = Big { }
+  for i in 1..4 {
+    value.payload[3951] = byte i
+    try send sendq link.Offer { value = value }
+  }
+  for i in 1..4 {
+    for _ in 0..40 { advance path }
+    let initial = try recv inbox.data
+    assert int initial.value.payload[3951] == i
+  }
+  let tx, work = channel Big 2
   value.payload[3951] = 41
   try send tx value
   value.payload[3951] = 42
   try send tx value
-  let grant, back = sys.link.request value work
+  let grant, back = link.request value work
   try send sendq grant
   for _ in 0..40 { advance path }
   var m = try recv inbox.data
   assert m.value.payload[3951] == 42
-  let rx = sys.link.reader m
+  let rx = link.reader m
   value.payload[3951] = 43
   try send tx value
   for i in 41..44 {
@@ -485,7 +495,7 @@ fn prefilled = {
   let answer = try recv back.data
   assert answer.payload[3951] == 44
   assert path.near.expired == 0 && path.far.expired == 0
-  print "link: prefilled reader and live traffic in order\n"
+  print "link: startup offers, prefilled reader and live traffic in order\n"
 }
 
 fn main = {

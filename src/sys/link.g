@@ -1,5 +1,6 @@
 -- Two instances of run, one at each end of a fresh byte path. The
--- spawner gives near a reader and far a writer for the first Channel.
+-- near link hands the spawner the first Channel's writer via ready.
+-- The spawner gives the far link its local delivery writer.
 -- Each message can bring another Channel in either direction. T is a
 -- fixed value without handles or relative links, at most 3952 bytes
 -- (4000 less the three optional handles in the offer). Export each
@@ -38,7 +39,7 @@ fn reader m ref Delivery T -> Reader T = {
   Reader { try rx, try held }
 }
 
-type Port T = rec input opt rchan Offer T, output opt wchan Delivery T, gone opt rchan bool
+type Port T = rec ready opt wchan wchan Offer T, output opt wchan Delivery T, gone opt rchan bool
 type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6
 
 type Frame = rec
@@ -380,12 +381,17 @@ fn receive s ref State T, f Frame = {
 -- one byte. Longer records are peer frames. An empty response ends
 -- each turn. A fresh path has new Channels and cannot revive this one.
 -- Expiry drops the whole table together, including a parked worker.
+-- Create the first Channel here so delivery is counted before anyone
+-- can send offers. Importing a prefilled reader at spawn could put
+-- several offers and their attachments ahead of the first poll.
 fn run port Port T, incoming rchan arr byte, out wchan arr byte, term int, margin int = {
   assert term > 0 && margin > 0
   let done, events = channel int
   var p = port
-  var s = State { input = p.input, output = p.output, done = done, out = out, term = term, margin = margin, deadline = term }
-  if let rx = s.input then {
+  var s = State { output = p.output, done = done, out = out, term = term, margin = margin, deadline = term }
+  if let ready = p.ready then {
+    let tx, rx = channel (Offer T) 2
+    try send ready tx
     s.input = Some rx
     s.near = true
     s.deadline = term + margin

@@ -245,10 +245,12 @@ flowchart LR
 #### The link on one instance
 
 [sys.link.run](../src/sys/link.g) runs twice. Each cell owns local
-Channel ends. Only bytes pass between them. In this example the first
-message on Channel 0 brings the reader for requests and the writer for
-replies. The message number gives the two directions fresh ids, even
-when the link reuses a slot.
+Channel ends. Only bytes pass between them. The near link creates
+Channel 0 and sends its writer to the spawner on `ready`. This lets
+the near link request one offer at a time from the first send. In this
+example the spawner is Ping. Its first offer brings the reader for
+requests and the writer for replies. The message number gives the two
+directions fresh ids, even when the link reuses a slot.
 
 ```mermaid
 sequenceDiagram
@@ -256,6 +258,7 @@ sequenceDiagram
   participant N as Near link
   participant F as Far link
   participant Q as Pong
+  N->>P: Channel 0 writer via ready
   P->>N: value, reply writer, request reader
   N->>F: Data 0/1, value, both ends present
   F->>Q: value and two new local ends
