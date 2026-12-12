@@ -59,6 +59,8 @@ enum tuple_storage { TUPLE_INLINE, TUPLE_DIRECT, TUPLE_INDIRECT };
 struct tinfo {
     uint8_t  state;       /* 0 new, 1 being computed, 2 done */
     uint8_t  shape;       /* enum shape */
+    uint8_t  mapped;      /* a map in this program can expose this type */
+    uint8_t  plain;       /* a number, or a nonempty record or fixed array of them */
     uint8_t  has_ref;     /* a ref or view at any depth: not flat */
     uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
     uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */

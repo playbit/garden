@@ -904,6 +904,15 @@ same "prog: the checked endpoint type survives an unused block" \
 if grep -q 'struct sys_program g_program' "$OUT/hash_program_interface.4.c"; then
   fail prog "a standalone entry with a generic endpoint has no checked prog interface"
 fi
+# A shared index must be loaded once. Both its check and the subscript
+# must use the captured value, even if another cell changes the index.
+index_body=$(sed -n '/^static uint32_t f_index.*{$/,/^}/p' "$OUT/build_typed_map.c")
+if [ "$(printf '%s\n' "$index_body" | grep -c 'g_slice_data')" != 1 ] ||
+   [ "$(printf '%s\n' "$index_body" | grep -c '__ATOMIC_RELAXED')" != 2 ]; then
+  fail typed_map "one load of the index and one of the selected field"
+else
+  passed=$((passed + 1))
+fi
 # Which sends ride with the recv after them (lang/cco.c send_then): in
 # main the channels named yes_ and no_, in each coroutine function its
 # one send.

@@ -4,7 +4,8 @@
  * xemit emits the statements that compute an expression and names its
  * value as a C expression with no side effects, so that the value can be
  * read more than once and the order of evaluation is the order of the
- * statements. A place's expression is read where it is used, so an
+ * statements. A possible Memory read is captured immediately. Any other
+ * place's expression is read where it is used, so an
  * operand evaluated before one that may run code is read into a
  * temporary first (xoperand), and a place that is checked, an index's
  * base, an assignment's place and a push's slot, is emitted after the
@@ -445,10 +446,12 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     snprintf(out, CX_MAX, "gv_%s", name);
 }
 
+static void xraw(struct emitter* em, uint32_t n, char* out);
+
 /* The base of a field or index, read through a reference: "(*p)" for a
  * fixed-size value; a variable-size one is its pointer either way. */
 void through(struct emitter* em, uint32_t n, char* out, uint32_t* t) {
-    xemit(em, n, out);
+    xraw(em, n, out);
     *t = ntype(em, n);
     if (ty(em, *t)->kind == TY_REF) {
         *t = ty(em, *t)->a;
@@ -575,16 +578,15 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
     uint32_t           bt;
     uint32_t           decl;
     char               tmp[CX_MAX];
-    if (tok_is(em->ck, e->tok, "len")) {
+    if (tok_is(em->ck, e->tok, "len")
+        && type_is_sized(em->ck, type_through(em->ck, ntype(em, e->a))))
+    {
+        char data[CX_MAX];
+        char len[CX_MAX];
         through(em, e->a, out, &bt);
-        if (type_is_sized(em->ck, bt)) {
-            char data[CX_MAX];
-            char len[CX_MAX];
-            if (view_parts(em, out, bt, data, len)) {
-                strcpy(out, len);
-            }
-            return;
-        }
+        if (view_parts(em, out, bt, data, len))
+            strcpy(out, len);
+        return;
     }
     xplace(em, n, out, &decl);
     if (decl == TY_ERR) {
@@ -611,6 +613,25 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
         snprintf(tmp, sizeof tmp, "%s.v", out);
         strcpy(out, tmp);
     }
+}
+
+/* Follow an inline field or array to the first indirection. Only there
+ * can the place be in a Memory object. The header of a borrow is local. */
+static uint32_t indirect(struct emitter* em, uint32_t n) {
+    if (at(em, n)->kind == N_FIELD
+        && type_is_sized(em->ck, type_through(em->ck, ntype(em, at(em, n)->a))))
+        return 0; /* .len reads the local header or a constant */
+    while (at(em, n)->kind == N_FIELD || at(em, n)->kind == N_INDEX) {
+        n = at(em, n)->a;
+        if (type_is_reference(em->ck, ntype(em, n)))
+            return ntype(em, n);
+    }
+    /* copy of a ref dereferences it. A copied slice or view already
+     * has its own array, independent of the original header. */
+    if (at(em, n)->kind == N_PREFIX && tok_kind(em, at(em, n)->tok) == T_COPY
+        && ty(em, ntype(em, at(em, n)->a))->kind == TY_REF)
+        return ntype(em, at(em, n)->a);
+    return 0;
 }
 
 /* xs[i] with 0 <= i < len checked, xs[lo..hi] as a view with 0 <= lo <= hi
@@ -652,16 +673,18 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
         em->indent++;
         emit_fail(em, "slice out of bounds");
         eclose(em);
-        if (ty(em, bt)->kind == TY_SLICE) {
-            char init[CX_MAX * 4];
+        if (ty(em, ntype(em, n))->kind == TY_SLICE) {
+            char init[CX_MAX * 6 + 64];
             char cb[CX_MAX];
             snprintf(
                 init,
                 sizeof init,
-                "g_slice_range(&%s, %s, %s, (int64_t)sizeof(%s))",
-                base,
+                "g_slice_range(&%s, %s + %s, %s - %s, sizeof(%s))",
+                ty(em, bt)->kind == TY_SLICE ? base : em->slice_base,
+                data,
                 lo,
                 hi,
+                lo,
                 ctype(em, ty(em, bt)->a, cb));
             temp_init(em, ntype(em, n), init, out);
             return;
@@ -688,6 +711,10 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
         temp_init(em, TY_INT, i, tmp);
         strcpy(i, tmp);
     }
+    /* The base is evaluated last. Inline fields and indices on the
+     * way back out preserve this header for a borrow of the part. */
+    if (ty(em, bt)->kind == TY_SLICE)
+        strcpy(em->slice_base, base);
     snprintf(out, CX_MAX, "%s[%s]", data, i);
     *decl = type_is_sized(em->ck, bt) ? ty(em, bt)->a : TY_ERR;
     if (raw || *decl == TY_ERR) {
@@ -1151,10 +1178,10 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
         if (varsize(em, ft)) {
             continue;
         }
-        xemit(em, value, v);
         if (ty(em, ft)->kind == TY_LINK
             || (ty(em, ft)->kind == TY_OPT && ty(em, ty(em, ft)->a)->kind == TY_LINK))
         {
+            xemit(em, value, v);
             if (is_ref_type(em, ntype(em, value))) {
                 temp_init(em, ntype(em, value), v, vals[count]); /* the reference, stored below */
             } else {
@@ -1162,7 +1189,7 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
             }
             continue;
         }
-        coerce(em, v, ntype(em, value), ft, v);
+        xas(em, value, ft, v);
         temp_init(em, ft, v, vals[count]);
     }
     return 1;
@@ -1265,7 +1292,7 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
     switch (tok_kind(em, e->tok)) {
         case T_TRY: xtry(em, n, out); return;
         case T_REF:
-            xemit(em, e->a, v);
+            xraw(em, e->a, v);
             /* a reference is its own, and a variable-size value is its
              * pointer already (coerce) */
             if (ty(em, ntype(em, e->a))->kind == TY_REF || varsize(em, ntype(em, e->a))) {
@@ -1294,7 +1321,67 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- the expression walk ---------------------------------------------------- */
 
+/* Capture a value before even a pure operator can repeat its expression
+ * (the check and access of xs[indices[i]], for example). Volatile keeps
+ * separate reads separate. Relaxed does not publish surrounding writes.
+ * A composite is a private copy, with no promise of coherence. */
+void read_into(struct emitter* em, uint32_t t, const char* dst, const char* place) {
+    if (!tinfo_get(em->st, t, 0)->mapped)
+        eline(em, "%s = %s;", dst, place);
+    else if (type_is_numeric(t))
+        eline(
+            em,
+            "__atomic_load((volatile __typeof__(%s)*)&%s, &%s, __ATOMIC_RELAXED);",
+            dst,
+            place,
+            dst);
+    else
+        eline(em, "%s = *(volatile __typeof__(%s)*)&%s;", dst, dst, place);
+}
+
+void mapped_read(struct emitter* em, uint32_t t, char* place) {
+    if (!tinfo_get(em->st, t, 0)->mapped)
+        return;
+    char tmp[CX_MAX];
+    temp_new(em, t, tmp);
+    read_into(em, t, tmp, place);
+    strcpy(place, tmp);
+}
+
+/* Borrow a place before coercion. A value argument reads it now. */
+void xas(struct emitter* em, uint32_t n, uint32_t want, char* out) {
+    xraw(em, n, out);
+    uint32_t from = ntype(em, n);
+    uint32_t via = indirect(em, n);
+    if (via && (!want || !type_is_reference(em->ck, want)))
+        mapped_read(em, from, out);
+    if (!want || !out[0] || is_unit(from))
+        return;
+    /* An implicit slice of a fixed array inside a slice borrows just
+     * like an explicit range, including the inline-header copy. */
+    if (via && ty(em, via)->kind == TY_SLICE && ty(em, from)->kind == TY_FIX
+        && ty(em, want)->kind == TY_SLICE)
+    {
+        char init[CX_MAX * 3 + 96];
+        snprintf(
+            init,
+            sizeof init,
+            "g_slice_range(&%s, %s.a, %uu, sizeof(%s.a[0]))",
+            em->slice_base,
+            out,
+            ty(em, from)->b,
+            out);
+        temp_init(em, want, init, out);
+        return;
+    }
+    coerce(em, out, from, want, out);
+}
+
 void xemit(struct emitter* em, uint32_t n, char* out) {
+    xas(em, n, 0, out);
+}
+
+static void xraw(struct emitter* em, uint32_t n, char* out) {
     const struct node* e = at(em, n);
     uint32_t           t = ntype(em, n);
     out[0] = 0;
@@ -1588,7 +1675,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         coerce(em, v, vt, target, v);
         snprintf(p, sizeof p, "(*%s)", eb->cname);
         prepare_overwrite(em, 0, p, target, 0);
-        assign_value(em, target, p, v);
+        assign_value(em, target, p, v, 1);
         consume(em, e->b);
         return;
     }
@@ -1627,7 +1714,8 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         link_write(em, p, v, ntype(em, e->b));
         return;
     }
-    if (at(em, e->b)->kind == N_CONS) {
+    if (at(em, e->b)->kind == N_CONS && !(indirect(em, e->a) && tinfo_get(em->st, decl, 0)->mapped))
+    {
         assign_cons(em, n, b, decl);
         return;
     }
@@ -1639,8 +1727,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         slice_store(em, p, v, ntype(em, e->b), decl);
         return;
     }
-    xemit(em, e->b, v);
-    coerce(em, v, ntype(em, e->b), decl, v);
+    xas(em, e->b, decl, v);
     if (may_run(em, e->a) && !is_literal(em, e->b)) {
         char tmp[CX_MAX];
         temp_init(em, decl, v, tmp); /* the value before the place's index runs */
@@ -1648,7 +1735,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     }
     assign_place(em, e->a, p, &decl);
     prepare_overwrite(em, b, p, decl, 0); /* what it held is its no more */
-    assign_value(em, decl, p, v);
+    assign_value(em, decl, p, v, indirect(em, e->a));
     consume(em, e->b);
 }
 
@@ -1987,6 +2074,8 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
         type_refused(em, st);
         return;
     }
+    if (number && (ty(em, ntype(em, e->a))->kind == TY_REF || indirect(em, e->a)))
+        mapped_read(em, st, s); /* every arm tests the same number */
     for (uint32_t arm = e->b; arm != 0; arm = at(em, arm)->next) {
         const struct node* a = at(em, arm);
         uint32_t           mark = scope_mark(em);
@@ -2051,14 +2140,33 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         em->indent++;
         bind_local(em, e->tok, NULL, TY_INT, i);
     } else if (e->kind == N_FOR) {
-        uint32_t it;
+        uint32_t it = ntype(em, e->a);
         char     data[CX_MAX];
         char     len[CX_MAX];
         char     elem[CX_MAX];
         char     i[CX_MAX];
-        through(em, e->a, a, &it);
+        /* A row inside a short slice can live in the slice variable
+         * itself. Borrow it as a slice so retargeting the variable
+         * preserves inline bytes and keeps mapped elements live. */
+        if (ty(em, it)->kind == TY_FIX && ty(em, indirect(em, e->a))->kind == TY_SLICE) {
+            it = type_new(em->ck, TY_SLICE, ty(em, it)->a, 0);
+            xas(em, e->a, it, a);
+        } else {
+            through(em, e->a, a, &it);
+        }
         if (!view_parts(em, a, it, data, len)) {
             return;
+        }
+        /* Keep the data address with the fixed length, even if the body
+         * retargets a view or changes i in rows[i]. Read each element
+         * only when its turn comes. */
+        if (ty(em, it)->kind == TY_FIX || ty(em, it)->kind == TY_VIEW) {
+            char cb[CX_MAX];
+            char ptr[CX_MAX];
+            ctype(em, ty(em, it)->a, cb);
+            strcat(cb, "*");
+            temp_c(em, cb, data, ptr);
+            strcpy(data, ptr);
         }
         temp_init(em, TY_INT, len, b);
         snprintf(name, sizeof name, "t%u", ++em->temps);
@@ -2085,6 +2193,9 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         if (ty(em, ty(em, it)->a)->kind == TY_SLICE) {
             slice_read(em, ty(em, it)->a, elem); /* a holder's slice, borrowed */
         }
+        if (ty(em, it)->kind == TY_VIEW || ty(em, it)->kind == TY_SLICE
+            || ty(em, ntype(em, e->a))->kind == TY_REF || indirect(em, e->a))
+            mapped_read(em, ty(em, it)->a, elem);
         em->bind_node = n;
         declare_local(em, e->tok, NULL, read_type(em->ck, ty(em, it)->a), elem, 0);
     } else {
@@ -2129,8 +2240,7 @@ static void emit_panic(struct emitter* em, uint32_t n) {
     uint32_t m = at(em, n)->a;
     uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
     char     v[CX_MAX];
-    xemit(em, m, v);
-    coerce(em, v, ntype(em, m), view, v);
+    xas(em, m, view, v);
     eline(em, "g_write(%s.data, %s.len);", v, v);
     eline(em, "__asm__ volatile(\"brk #0\");");
     eline(em, "__builtin_unreachable();");
@@ -2142,9 +2252,8 @@ static void emit_multi(struct emitter* em, uint32_t n, const char* dest, uint32_
     uint32_t i = 0;
     char     v[CX_MAX];
     for (uint32_t a = at(em, n)->a; a != 0; a = at(em, a)->next, i++) {
-        xemit(em, a, v);
+        xas(em, a, dest && l ? ty(em, l)->a : 0, v);
         if (dest != NULL && l != 0) {
-            coerce(em, v, ntype(em, a), ty(em, l)->a, v);
             eline(em, "%s.r%u = %s;", dest, i, v);
             if (tuple_arg_snapshot(em->st, ty(em, l)->a, at(em, a)->next)) {
                 char field[CX_MAX];
@@ -2206,7 +2315,7 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
         vemit(em, n, dest + 1, want); /* built where the value goes */
         return;
     }
-    xemit(em, n, v);
+    xas(em, n, dest ? want : 0, v);
     if (v[0] == 0 || is_unit(ntype(em, n))) {
         return;
     }
@@ -2214,7 +2323,6 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
         eline(em, "(void)%s;", v);
         return;
     }
-    coerce(em, v, ntype(em, n), want, v);
     eline(em, "%s = %s;", dest, v);
     /* the destination takes the value, but for a branch's value a choice
      * used in place lends, which its place keeps and drops (lang/roots.c

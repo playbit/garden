@@ -231,8 +231,10 @@ fn memread m cap Memory, offset int, dst view byte -> bool
 
 fn memwrite m cap Memory, offset int, src str -> bool
 
--- Maps the Memory object into this cell and gives its bytes. Each call maps
--- again, so keep the view. None when the window or the mappings are used up.
+-- Map the Memory object's bytes. Calls on one handle reuse its window.
+-- map T m asks for writable plain elements and returns opt view T.
+-- map slice T m borrows them read-only and returns an empty slice on failure.
+-- Both typed forms require a whole number of elements.
 fn map m cap Memory -> opt view byte
 
 -- Sends bytes on a channel to another cell, with None or a gift: a
