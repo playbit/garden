@@ -32,8 +32,6 @@ def exercise(profile):
     def garden(op, *args, stdin=None):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
                            input=stdin, text=True, capture_output=True, timeout=150)
-        if op == "tree" and r.returncode and "Bedrock refused: -5" in r.stderr:
-            return ""  # the compositor presented during the snapshot
         # A full-tree commit occupies the gateway and may outlast the
         # command's initial ping. Only retry read-only observations.
         if (op == "tree" or op == "src" and args[0] == "log") and "does not answer" in r.stderr:
