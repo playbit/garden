@@ -183,13 +183,12 @@ fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
 }
 
 -- A silent AP cannot acknowledge reset and release a detached slot.
--- If replacing our own stream times out on the same connection, retire
--- it unless another borrower got a slot in the meantime. Initial slot
--- contention alone is never evidence of a lost connection.
+-- OPEN only allocates locally. Even a successful OPEN by a different
+-- caller says nothing about the AP. Report starvation only when a
+-- bound link cannot replace its own stream on the same generation.
 fn relay path Path -> int = {
   var p = path
   var previous = -1
-  var issued = 0
   while live p {
     let opened, serial = link.borrow ()
     if let stream = opened then {
@@ -197,9 +196,8 @@ fn relay path Path -> int = {
       var r = std.ap.Reader { }
       membership p stream r
       previous = serial
-      issued = link.issued
       if r.limit != 0 && monotime () >= r.limit && live p then link.closed serial
-    } else if serial >= 0 && serial == previous && issued == link.issued && live p then link.closed serial
+    } else if serial >= 0 && serial == previous && !std.ap.equal p.remote (arr 16 byte) && live p then link.closed serial
     if live p then std.time.sleep 250ms
   }
   0

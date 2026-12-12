@@ -39,7 +39,6 @@ type Route = rec
 
 global queue Route
 global generation int
-global issued int
 
 -- A required feature cannot change on retry with this client. Keep the
 -- saved identity for offline use and retry on account change or reboot.
@@ -309,7 +308,6 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     if status == quic.Again then return Reply { again = true, serial = generation }
     if epoch == req.version && status == quic.Ok then if let stream = opened then {
       var s = stream
-      issued = issued + 1
       return Reply { tx = Some (clone s.out), rx = Some (clone s.inbox), serial = generation }
     }
   }

@@ -281,10 +281,12 @@ If the AP fails to answer a Join, acknowledge a Send or finish an
 incoming frame within five seconds, the owner can retire that connection.
 Reports about an older connection cannot close a newer one. After six
 quiet seconds on an established link with no receipt due, try a fresh
-Join. If the same connection cannot replace the stream within ten
-seconds and no one else received a stream in the meantime, report a
-stall. This covers a silent restart before the AP acknowledged the old
-stream's reset. Reconnecting does not extend the Channel lease.
+Join. Once a peer is pinned, allow ten seconds to replace the stream
+on that connection. A local stream grant to another caller cannot
+prove the AP acknowledged the old stream's reset. If replacement times
+out, retire the connection. This can also interrupt other streams under
+sustained contention. Initial competition for a slot cannot trigger a
+redial. Reconnecting does not extend the Channel lease.
 
 This has the selected store's trust model. The relay supplies unique
 membership IDs, account attribution and routing. It sees sizes and
