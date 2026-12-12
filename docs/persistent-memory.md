@@ -16,7 +16,9 @@ beside a large one while space remains available.
 
 **Implemented here.** The first change gives every open Space one ordered
 set of pending blocks. These are still dirty units in RAM or staged
-zeros. The remaining steps below are proposals. The dirty share,
+zeros. The second separates building a leaf from installing it. Both
+steps still run together in an ordinary write. Private leaves and
+the remaining steps below are proposals. The dirty share,
 transaction bound, mapping ABI, v7 bytes and crash behavior are
 unchanged. Mapping checks the existing 2,048-block Space ceiling
 even if a device record describes a larger object.
@@ -87,7 +89,7 @@ flowchart LR
 3. Early in the edit, page 3 alone has changed in block 17. Assume
    a dense leaf with no fold. Evict it while the other blocks fill the pool.
    Write the new 4 KiB page and two five-page leaf copies through
-   [block_store](../lib/ostore.c). The new leaf borrows the other 511
+   [leaf_build](../lib/ostore.c). The new leaf borrows the other 511
    page places from revision 7. A whole overwrite can use one 512-page
    extent. A zero leaf takes no data pages. Keep the 56-byte pointer
    outside the record tree. Drop the frame and its optional shadow.
@@ -133,9 +135,12 @@ flowchart LR
 ## One allocator, two lifetimes
 
 Keep [v7](store.md) intact. Reuse the page allocator, leaf forms,
-hashes, fold, verified read, upper path writer and flush. Split leaf
-construction from adoption. Calling `ostore_tx_write` for a spill would
-release the base in `tx_data`, and `object_finish` would install a root.
+hashes, fold, verified read, upper path writer and flush. Today
+`leaf_build` writes the changed bytes without touching the old leaf.
+`tx_install` immediately consumes the new pointer and per-page scratch.
+It retires replaced places after checking the clone family and updates
+the path. Calling `ostore_tx_write` for a spill would still perform
+both steps, and `object_finish` would install a root.
 Holding a transaction open also excludes the next transaction and
 `ostore_flush_begin`. A regular clone would consume a family slot
 (limit 16), allocate a durable record and enter lookup and recovery.
@@ -348,13 +353,14 @@ history and the stored-data contract.
    63, 64 and 2,047 across reopen, discard and overwrite in
    [spacediscard](../tests/spacediscard.c), and the 1,024/1,025
    boundary in [spacedirt](../tests/spacedirt.c).
-2. **Separate construction and installation of one leaf.** In
-   `lib/ostore.c` remove the immediate release from `tx_data`. Feed its
-   result straight to the installation step for ordinary writes.
-   Factor the verified read below `path_to` so it can read a specified
-   pointer. Check zero, unchanged, sparse, dense, folded and whole
-   leaves, including a clone sharing part of a whole extent. Compare
-   bytes, hashes, allocations, cuts and the guest `pages` counts.
+2. **Separate construction and installation of one leaf (implemented).**
+   The [store](../lib/ostore.c) verifies a leaf by pointer in
+   `leaf_read` after `path_to` locates it. Construction still spends
+   an open transaction's reservation. The [model](../lib/test/ostore_test.c)
+   changes one page of a cloned whole extent. The new leaf borrows
+   511 pages. Clearing the clone releases exactly the old page.
+   Repeating an unchanged write advances the transaction generation
+   without allocating a new leaf or releasing the old one.
 3. **Give a private leaf a lifetime.** Add temporary ownership in the
    same allocator, with stage, reload, adopt and abandon in the store
    model. Delete the assumption in `free_flush` and `super_build` that
