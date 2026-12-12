@@ -9,8 +9,9 @@ to 16 credits for the remaining body and sent bytes from cell RAM.
 The G gateway now asks for up to 16 messages once the length is known.
 It divides the remaining bytes by 4,000 and rounds down, so the record
 cannot finish before the last requested message. The receiver reserves
-space before issuing the batch. A stalled operator leaves Home and the
-boot channel in the gateway's select.
+space before issuing the batch. Programs that use prefetch get a separate
+64 KiB pool so a full batch leaves room for unrelated channel replies. A
+stalled operator leaves Home and the boot channel in the gateway's select.
 
 For a long reply, the gateway sends the header and first payload slice
 in one message. It then submits up to 16 full 4,000-byte messages per
@@ -32,17 +33,13 @@ The C binary and original G binary were the PR review fixtures for
 
 | Gateway | Inbound MB/s, median (range) | Outbound MB/s, median (range) |
 |---|---:|---:|
-| C | 814.6 (357.2–1,121.4) | 903.6 (572.5–947.2) |
-| G before the fix | 225.3 (146.8–314.2) | 234.9 (137.6–296.9) |
-| G after the fix | 888.7 (740.9–1,006.2) | 853.0 (653.7–1,796.5) |
+| C | 1,421.9 (1,305.1–1,536.5) | 1,183.2 (732.4–1,259.9) |
+| G before the fix | 344.0 (316.4–364.9) | 281.9 (250.3–322.6) |
+| G after the fix | 1,439.0 (1,252.1–1,502.0) | 1,882.6 (996.8–2,581.1) |
 
-The inbound sweep ran around 4:10 PM PT with a one-minute Mac load
-average of 34–36. The gateway subsequently gained batched writes. Its
-bulk receive path stayed the same. The outbound sweep at 4:21 PM PT
-compared that final writer with both reference binaries. At 4:25 PM,
-one further boot with the gateway binary from the final signed build
-repeated the inbound check at 1,068.4, 1,058.9 and 772.2 MB/s. The table
-uses only the counterbalanced sweeps.
+The updated binary came from the signed build at `c3203a39`. The inbound
+and outbound sweeps started at 4:34 and 4:35 PM PT, with one-minute Mac
+load averages of 57 and 40, respectively.
 
 Each result covers 12 passes across four boots per gateway and direction.
 For each direction the first sequence was C, original G, updated G,
@@ -61,11 +58,19 @@ buffers in `tests/portbench.py`:
   bytes against a reference capture and received PONG on the same stream.
 
 Throughput counts decimal MB of wire records as in
-[the earlier port benchmark](port-pulls.md). Across these boots, median
-time per 4,000 bytes fell from 17.8 to 4.5 µs inbound and from 17.0 to
-4.7 µs outbound. The updated G median was 9.1% above the matched C
-median inbound and 5.6% below it outbound. The ranges overlap in both
-directions.
+[the earlier port benchmark](port-pulls.md). On the final image, median throughput rose
+4.2× inbound and 6.7× outbound over the initial G port. Relative to the
+matched C runs, G was 1.2% faster inbound and 59.1% faster outbound.
+Outbound varied substantially between boots and measurement windows.
+
+An earlier pair of counterbalanced sweeps used the same procedure, before
+the bulk reader gained its own stash. The inbound sweep ran around
+4:10 PM PT with a one-minute Mac load average of 34–36. The outbound
+sweep ran at 4:21 PM after adding batched writes. Those C / initial G /
+updated G medians were 814.6 / 225.3 / 888.7 MB/s inbound and
+903.6 / 234.9 / 853.0 MB/s outbound. Updated G was 5.6% below C
+outbound in that window. The two windows do not isolate the performance
+effect of the storage change.
 
 ## Outbound diagnosis
 
@@ -84,7 +89,7 @@ median in the within-VM comparison.
 
 On separate boots, the existing `tests/hello` measured 1,594 ns per
 synchronous NOP and 11 ns per batched NOP before these changes,
-1,770 ns and 7 ns on the intermediate image, and 1,542 ns and 8 ns on
-the final signed image. Each boot ran a million NOPs
-per case. Hello exercises the supervisor independently of the gateway
+1,770 ns and 7 ns on the initial update, 1,542 ns and 8 ns on the
+batched writer, and 1,157 ns and 6 ns on the final signed image. Each
+boot ran a million NOPs per case. Hello exercises the supervisor independently of the gateway
 and had one sample per image.
