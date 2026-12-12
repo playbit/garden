@@ -281,7 +281,11 @@ service normally reports AGAIN at the admission limit. The [caller contract](#ca
 describes accept results during teardown. Each stream buffers 8 KiB of
 incoming data and 8 KiB waiting to send. Once the packet engine accepts a
 STREAM frame it retains the bytes for retransmission. Each stream can track
-128 frame acknowledgments, covering 115.5 KiB with 924-byte payloads.
+128 frame acknowledgments, covering 128 KiB with 1,024-byte payloads.
+A full 2,048-byte write fits two STREAM frames when credit permits.
+Return credit after reading half a stream window or 16 KiB across
+streams. Return any connection credit sooner when the peer has at
+most 8 KiB left across all streams.
 RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
@@ -294,6 +298,11 @@ gmake quic-vectors
 gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin
 gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin QUIC_CASE=pqc
 ```
+
+For sustained throughput, `gmake quic-echo QUIC_CASE=stream` echoes
+4 MiB using a 256 KiB stream and 512 KiB connection window at the Go
+peer. Compare with `QUIC_CASE=bulk` at 4 and 32 KiB respectively.
+Read CONNECT and verified bytes per second separately in the guest log.
 
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.
 Peak resident memory for the provider's Linux process must stay at or

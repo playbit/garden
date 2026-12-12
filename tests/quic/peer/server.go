@@ -165,7 +165,11 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
 		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
 	}
-	if mode == "bulk" {
+	if mode == "stream" {
+		qconf.InitialStreamReceiveWindow, qconf.MaxStreamReceiveWindow = 256<<10, 256<<10
+		qconf.InitialConnectionReceiveWindow, qconf.MaxConnectionReceiveWindow = 512<<10, 512<<10
+	}
+	if mode == "bulk" || mode == "stream" {
 		qconf.Tracer = keys.trace
 	}
 	if mode == "drain" {
@@ -190,7 +194,7 @@ func echo(ctx context.Context, s *quic.Stream) error {
 	if err := s.SetDeadline(deadline); err != nil {
 		return err
 	}
-	const limit = 1 << 20
+	const limit = 4 << 20
 	n, err := io.Copy(s, io.LimitReader(s, limit+1))
 	if err != nil {
 		return err
