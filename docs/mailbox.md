@@ -303,16 +303,18 @@ sequenceDiagram
   S-->>A: SYS_E_RIGHTS in the send's slot#59; the WAIT completes with 0, A does not sleep
 ```
 
-- **A pending send is bounded.** A cell may have at most
-  `SYS_SENDS_PENDING_MAX` sends pending, counting the TAKEN and CLOSED
-  events they will produce until those are on its CQ, and each handle
-  that waits for room as one until its ROOM is; a send that would
-  be pending beyond it is `SYS_E_FULL`. The limit of 128 matches the
-  language's coroutine table. A pending `sendraw` counts even after the
-  call returns. A pending send or a handle's wait for room also keeps
-  its slot when the coroutine waiting for it is canceled. One blocking
-  `select` can ask on several handles. A losing case's wait can outlive
-  the choice, but has no value or handles to send.
+- **A pending send is bounded.** A cell has `SYS_SENDS_PENDING_MAX`
+  slots. A pending send holds one until its TAKEN or CLOSED reaches the
+  CQ. Count each active per-handle wait and each unposted per-handle
+  ROOM separately. For example, two deferred ROOM notes and a new wait
+  on the same handle occupy three slots. The cell-wide retry costs no
+  slot. At the limit, an ordinary send needing a slot returns `SYS_E_FULL`.
+  The limit of 128 matches the language's coroutine table. A pending
+  `sendraw` counts even after the call returns. A pending send or a
+  handle's wait for room also keeps its slot when the coroutine waiting
+  for it is canceled. One blocking `select` can ask on several handles.
+  A losing case's wait can outlive the choice, but has no value or
+  handles to send.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it

@@ -330,10 +330,10 @@
  * 3); a Channel sv makes has depth 16. */
 #define SYS_CHANNEL_DEPTH 16
 
-/* Sends a cell may have pending at once, counting the TAKEN and CLOSED
- * events they will produce until those are on its CQ, and one per handle
- * waiting for ROOM. 128 matches the language's coroutine table. Select cases
- * on the same handle share a wait (docs/mailbox.md 3, 13). */
+/* Each pending send holds a slot until its TAKEN or CLOSED reaches the CQ.
+ * Count each active per-handle wait and each unposted per-handle ROOM
+ * separately, even on the same handle. The cell-wide retry costs no slot.
+ * 128 matches the language's coroutine table (docs/mailbox.md 3, 13). */
 #define SYS_SENDS_PENDING_MAX 128
 /* Concurrent claims per lender, including returns waiting for CQ room. */
 #define SYS_LOANS_MAX 32

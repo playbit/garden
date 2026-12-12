@@ -210,9 +210,9 @@ struct cell {
     uint64_t             log_past;
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
-    /* Pending sends (docs/mailbox.md 3): how many, counting the TAKEN and
-     * CLOSED notes they produced that are not on the CQ yet, and those
-     * notes in the order they arose. */
+    /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED
+     * and per-handle ROOM notes (docs/mailbox.md 3). The cell-wide retry
+     * uses needs_send_slot alone. */
     uint32_t pending;
     uint32_t pull_refused; /* a MSG_RECV of this doorbell was refused: a WAIT after it */
                            /* does not park (docs/mailbox.md 4) */

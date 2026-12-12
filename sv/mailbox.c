@@ -1080,8 +1080,8 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
     return 0;
 }
 
-/* The oldest TAKEN, CLOSED or ROOM the cell is owed for a send
- * (docs/mailbox.md 3). Posting it releases one pending slot. */
+/* Posting the oldest TAKEN, CLOSED or per-handle ROOM releases one
+ * pending slot. The cell-wide retry below uses none (docs/mailbox.md 3). */
 static int deliver_note(struct cell* c, struct sys_event* e) {
     if (c->note_count == 0) {
         /* Posting a note or retiring a waiting handle frees a slot.
