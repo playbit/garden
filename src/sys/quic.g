@@ -562,8 +562,15 @@ fn respond stream ref Stream, op std.quic.Op, result std.quic.Result -> bool = {
 
 fn data connections ref arr 4 Connection, c int, s int, e ref Event -> bool = {
   use std.quic
-  if connections[c].streams[s].readdeadline != 0 || e.size < 8 || e.size > 2056 then return false
+  if e.size < 8 || e.size > 2056 then return false
   if let h = decode quic.Header e.body[0..8] then {
+    if h.op == quic.Interrupt then {
+      if h.status != quic.Ok || e.size != 8 then return false
+      if connections[c].streams[s].readdeadline == 0 then return true
+      connections[c].streams[s].readdeadline = 0
+      return respond connections[c].streams[s] quic.WaitRead ({ status = quic.Again })
+    }
+    if connections[c].streams[s].readdeadline != 0 then return false
     var header = h
     var result = command c s header e.body[8..e.size]
     if connections[c].draininput && h.op == quic.WaitRead && result.status == quic.Again then result.status = quic.Drained
@@ -588,6 +595,7 @@ fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref 
     let d = ref ended[i]
     if e.gen != d.stream.port.gen then continue
     if e.size >= 8 && e.size <= 2056 then if let h = decode quic.Header e.body[0..8] then {
+      if h.op == quic.Interrupt && h.status == quic.Ok && e.size == 8 then return
       var r = quic.Result { status = quic.Lost }
       if h.status == quic.Ok && e.size == 8 && (h.op == quic.Read || h.op == quic.WaitRead) then r = readended d
       if h.status == quic.Ok && d.stopped && (e.size == 8 && (h.op == quic.SendStatus || h.op == quic.Fin) || e.size > 8 && h.op == quic.Write) then r.status = quic.StreamReset

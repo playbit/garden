@@ -1,8 +1,8 @@
 /* M13 QUIC service. Each Channel has one request issuer. A CONNECT carries
  * a SEND capability to a fresh reply Channel, so callers may share the
  * service's SEND end. Connection and stream replies go to the requesting
- * endpoint. One outstanding reply per connection or stream. DRAIN has no
- * reply and may be sent while a receive operation is outstanding. */
+ * endpoint. One outstanding reply per connection or stream. DRAIN and INTERRUPT
+ * have no reply and may be sent while a receive operation is outstanding. */
 #ifndef CELL_QUIC_H
 #define CELL_QUIC_H
 
@@ -32,7 +32,8 @@ enum quic_op {
     QUIC_OPEN_UNI,
     QUIC_ACCEPT_UNI,  /* waits up to 200 ms for a peer unidirectional stream */
     QUIC_SEND_STATUS, /* observe the send direction without writing bytes */
-    QUIC_DRAIN        /* one-way: finish outstanding and future input waits on queued input */
+    QUIC_DRAIN,       /* one-way: finish outstanding and future input waits on queued input */
+    QUIC_INTERRUPT    /* one-way: wake this stream's outstanding WAIT_READ with AGAIN */
 };
 
 enum quic_status {

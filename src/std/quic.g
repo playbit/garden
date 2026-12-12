@@ -2,8 +2,9 @@
 
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding reply. The one-way
--- Drain interrupts input waits. Separate streams can use separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | SendStatus#14 | Drain#15
+-- Drain ends connection input. Interrupt wakes a stream read.
+-- Separate streams can use separate coroutines.
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | SendStatus#14 | Drain#15 | Interrupt#16
 
 type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6 | Drained#7
 type Header = rec op Op, status Status
@@ -176,19 +177,21 @@ fn writestatus s ref Stream, op Op -> Status = {
 fn readinto s ref Stream, wait bool, dest ref arr 2048 byte -> Status, int = {
   let op = if wait then WaitRead else Read
   if !send s.out (encode Header { op = op }) then return Lost, 0
-  if let r = recv s.inbox then {
-    if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
-      if h.op == op then {
-        if h.status == Ok && r.len > 8 then {
-          for i in 8..r.len { dest[i - 8] = r[i] }
-          return Ok, r.len - 8
-        }
-        if h.status != Ok && r.len == 8 then return h.status, 0
-      }
-    }
-    return Invalid, 0
-  }
+  if let r = recv s.inbox then { return readreply op r dest }
   Lost, 0
+}
+
+fn readreply op Op, r str, dest ref arr 2048 byte -> Status, int = {
+  if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
+    if h.op == op then {
+      if h.status == Ok && r.len > 8 then {
+        for i in 8..r.len { dest[i - 8] = r[i] }
+        return Ok, r.len - 8
+      }
+      if h.status != Ok && r.len == 8 then return h.status, 0
+    }
+  }
+  Invalid, 0
 }
 
 fn readresult s ref Stream, wait bool -> Result = {

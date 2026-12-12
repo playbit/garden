@@ -96,11 +96,41 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
   false
 }
 
+-- Take ready output first. Only wait for input at a frame boundary.
+-- If output arrives during the wait, consume the single read reply
+-- before writing, even when stream bytes won the race with Interrupt.
+fn nextframe p ref Path, s ref std.quic.Stream, r ref std.ap.Reader, quiet MonoTime -> opt arr byte = {
+  use std.quic
+  select {
+    recv p.outgoing frame => return Some frame
+    default => { }
+  }
+  if r.begin != r.end then return Some (copy "")
+  if !send s.out (encode quic.Header { op = quic.WaitRead }) then return None
+  var payload = copy ""
+  var reply = copy ""
+  select {
+    recv s.inbox data => reply = data
+    recv p.outgoing frame => {
+      payload = frame
+      if !send s.out (encode quic.Header { op = quic.Interrupt }) then return None
+      if let data = recv s.inbox then reply = data else return None
+    }
+    until (if r.limit == 0 then quiet else r.limit) => return None
+  }
+  let status, count = quic.readreply quic.WaitRead reply r.pending
+  if status != quic.Ok && status != quic.Again then return None
+  r.begin = 0
+  r.end = count
+  if !live p then return None
+  Some payload
+}
+
 -- The stream has one caller. Drain each ordered AP event, and give
 -- local work a turn between reads. A full destination can refuse a
 -- transmission. Only the link cell's Taken releases a lane's credit.
--- An idle stream backs off to 32 ms between reads. A local
--- transmission wakes it immediately, even at the longest wait.
+-- While up to four receipts are pending, another local frame can
+-- follow immediately. In particular Tail need not wait for Prefix.
 -- Even an idle link exchanges renewals every two seconds. Near
 -- may have no receipt outstanding when the relay disappears.
 -- A message can refresh its per-chunk deadline. Keep the outer
@@ -116,7 +146,6 @@ fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
   var phase = HelloPending
   var receipt = monotime ()
   var quiet = monotime () + 6sec
-  var idle = 0ms
   while live p {
     r.limit = if state.seq != state.ack then receipt else 0
     if r.limit != 0 && monotime () >= r.limit then return
@@ -130,27 +159,19 @@ fn membership p ref Path, stream std.quic.Stream, r ref std.ap.Reader = {
         payload = copy "!"
         phase = if p.local.near then AwaitConfirm else Connected
       } else if phase == Connected then {
-        select {
-          recv p.outgoing frame => payload = frame
-          until (monotime () + idle) => { }
-        }
+        if let frame = nextframe p s r quiet then payload = frame else return
       }
       if payload.len > 0 then {
-        idle = 0ms
         if state.seq == state.ack then receipt = monotime () + 5sec
         r.limit = receipt
         if !transmit state s p.version peer payload then return
       }
+      if phase == Connected && r.begin == r.end then continue
     }
     if r.begin == r.end then {
-      let wait = phase != Connected || state.seq != state.ack
-      let status, count = std.quic.readinto s wait r.pending
-      if status == std.quic.Again then {
-        if !wait && idle < 32ms then idle = if idle == 0ms then 1ms else idle * 2
-        continue
-      }
+      let status, count = std.quic.readinto s true r.pending
+      if status == std.quic.Again then continue
       if status != std.quic.Ok then return
-      idle = 0ms
       r.begin = 0
       r.end = count
     }
