@@ -14,10 +14,50 @@ import subprocess
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
+
+
+def hash_only_activation(name, env):
+    """A gateway can list a source slot but accept only the old ACTIVATE."""
+    digest = bytes(range(32))
+    trial = struct.pack("<II8sII24x32s1208x", 2, 0, b"GRDNSLOT", 3, 1, digest)
+    path = BUILD / (name + ".sock")
+    try:
+        with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as jobs:
+            listener.bind(str(path))
+            listener.listen(1)
+            listener.settimeout(10)
+            for confirmed in (True, False):
+                cmd = [BUILD / "garden", "activate", "-n", name, digest.hex()]
+                run = jobs.submit(subprocess.run, cmd, cwd=ROOT, env=env, capture_output=True,
+                                  text=True, timeout=15, check=True)
+                with listener.accept()[0] as client, client.makefile("rb") as stream:
+                    client.settimeout(5)
+                    assert stream.read(8) == struct.pack("<II", 1, 8)  # PING
+                    client.sendall(struct.pack("<II", 101, 8) + stream.read(8))
+                    assert stream.read(8) == struct.pack("<II", 19, 0)  # ROOTS
+                    for slot in (0, 1):
+                        client.sendall(struct.pack("<III1284x", 112, 1288, slot))
+                    client.sendall(struct.pack("<II", 112, len(trial)) + trial)
+                    client.sendall(struct.pack("<IIIIq", 107, 16, 19, 0, 3))
+                    assert stream.read(44) == struct.pack("<II32sI", 17, 36, digest, 1)
+                    client.sendall(struct.pack("<6I", 108, 16, 17, 36, 2, 0))  # AGENT_E_SIZE
+                    assert stream.read(40) == struct.pack("<II32s", 17, 32, digest)
+                    if confirmed:
+                        client.sendall(struct.pack("<IIIIq", 107, 16, 17, 0, 0))
+                        expected = f"committed {digest.hex()} to current for restart"
+                    else:
+                        client.sendall(struct.pack("<6I", 108, 16, 17, 0, 6, 0))  # AGENT_E_CLOSED
+                        expected = f"sent activation for {digest.hex()}; commit unconfirmed"
+                    assert stream.read(1) == b""  # No receipt on a hash-only turn.
+                output = run.result().stdout
+                assert expected in output, output
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def exercise(tmp, name, packaged):
@@ -87,6 +127,7 @@ def exercise(tmp, name, packaged):
             "G4 ", "G root", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
 
     try:
+        hash_only_activation(name + "-legacy", env)
         tree = tmp / "src"
         shutil.copytree(ROOT / "tests/fixtures/g4", tree)
         sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
@@ -128,8 +169,7 @@ def exercise(tmp, name, packaged):
         assert f"trial: root {first}" in garden("roots")
         activation = garden("activate", first)
         print(activation, end="", flush=True)
-        assert (f"committed {first} to current for restart" in activation or
-                f"sent activation for {first}; commit unconfirmed" in activation), activation
+        assert f"committed {first} to current for restart" in activation, activation
         log = wait_off()
         report(log)
         assert f"the root {first} in slot current" in log, log
