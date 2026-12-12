@@ -1,6 +1,6 @@
 /* sv/store.c: the store on a block device, format version 7
  * (docs/store.md): sv's embedding of the core, lib/ostore.c, which keeps
- * the format. Here: the device and the core's functions over it, sv's lock
+ * the format. The host supplies the device (sv/store_device.c). Here: sv's lock
  * around every change, the flush's three steps with the futex a flush
  * under the lock waits on, the volume's growth, the spaces as sv names
  * them, the commit's diff of a block against its shadow
@@ -14,7 +14,6 @@
 
 #include "cell/sys.h"
 #include "sv/cap.h"
-#include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/room.h"
@@ -38,16 +37,7 @@ static void locked(void) {
 
 /* ---- State ------------------------------------------------------------ */
 
-/* The device, read and written through the kernel's page cache, which is
- * a second cache behind the block pool (sv/space.c): a block that left
- * the pool with its last window is read again from there in 70 us, and
- * the kernel reads ahead of a run of blocks while sv hashes. With
- * O_DIRECT (Linux open(2)) a read of 5 GiB took a quarter longer and a
- * program's blob loaded again two thirds longer, for memory that is the
- * kernel's to take back either way
- * (docs/measurements/store-direct-reads.md). */
-static int64_t     fd = -1;
-static const char* device = ""; /* the path store_open was given */
+static void* device;
 /* The record table and transaction buffers live here. The free-space
  * and flush tables are allocated from recorded geometry during open. */
 static struct ostore st;
@@ -100,77 +90,9 @@ _Static_assert(
     "half the first volume holds the reserve and the largest transaction");
 
 static void require_store(void) {
-    if (fd < 0) {
+    if (!device) {
         sv_die("store: no store is open");
     }
-}
-
-/* ---- The device: the core's functions (lib/ostore.h) ----------------- */
-
-/* Both loops are bounded by a count a working device never approaches: a
- * block device moves whole sectors per call. Beyond it, or on any error,
- * sv stops: a store it cannot read or write is not one it can keep. The
- * flush's thread writes with no lock, so nothing here touches state. */
-static void read_at(uint64_t offset, void* buf, uint64_t len) {
-    uint8_t* p = buf;
-    for (uint32_t i = 0; i < 1024 && len > 0; i++) {
-        int64_t n = linux_pread64(fd, p, len, offset);
-        if (n == -LINUX_EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            sv_die("store: read failed");
-        }
-        p += n;
-        offset += (uint64_t)n;
-        len -= (uint64_t)n;
-    }
-    if (len != 0) {
-        sv_die("store: read did not finish");
-    }
-}
-
-static void write_at(uint64_t offset, const void* buf, uint64_t len) {
-    const uint8_t* p = buf;
-    for (uint32_t i = 0; i < 1024 && len > 0; i++) {
-        int64_t n = linux_pwrite64(fd, p, len, offset);
-        if (n == -LINUX_EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            sv_die("store: write failed");
-        }
-        p += n;
-        offset += (uint64_t)n;
-        len -= (uint64_t)n;
-    }
-    if (len != 0) {
-        sv_die("store: write did not finish");
-    }
-}
-
-void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
-    (void)dev;
-    read_at(page * SYS_PAGE_SIZE, buf, pages * SYS_PAGE_SIZE);
-}
-
-void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
-    (void)dev;
-    write_at(page * SYS_PAGE_SIZE, buf, pages * SYS_PAGE_SIZE);
-}
-
-void ostore_host_sync(void* dev) {
-    (void)dev;
-    for (uint32_t i = 0; i < 1024; i++) { /* a tick may land in it */
-        int64_t r = linux_fsync(fd);
-        if (r != -LINUX_EINTR) {
-            if (r < 0) {
-                sv_die("store: fsync failed");
-            }
-            return;
-        }
-    }
-    sv_die("store: fsync did not finish");
 }
 
 /* A copy that failed while another served, a page or a node that failed
@@ -194,12 +116,7 @@ const uint64_t ostore_host_record_size = sizeof(struct store_space_state);
 void* ostore_host_reserve(void* old, uint64_t old_size, uint64_t size) {
     if (old || old_size)
         sv_die("store: the store's tables reserved twice");
-    /* Linux mmap(2), MAP_NORESERVE. Only ranges admitted below are touched. */
-    int64_t p = linux_mmap(
-        size,
-        LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | LINUX_MAP_NORESERVE,
-        -1);
+    int64_t p = host_reserve(size);
     return p < 0 ? NULL : (void*)(uintptr_t)p;
 }
 
@@ -269,7 +186,7 @@ int ostore_host_held(void* dev, uint64_t rec) {
 
 uint64_t store_flush_begin(void) {
     locked();
-    if (fd < 0) {
+    if (!device) {
         return 0;
     }
     if (tx_open) {
@@ -295,9 +212,7 @@ void store_flush_write(void) {
     }
     ostore_flush_write(&st);
     __atomic_store_n(&flush_state, FLUSH_WRITTEN, __ATOMIC_RELEASE);
-    if (linux_futex_wake(&flush_state, 1) < 0) { /* store_flush, at most one: it holds the lock */
-        sv_die("futex wake failed");
-    }
+    host_wake(&flush_state); /* store_flush, at most one: it holds the lock */
 }
 
 /* The end, under the lock: every transaction up to the flush's generation
@@ -327,7 +242,7 @@ uint64_t store_flush(void) {
     locked();
     /* Bound: each turn is one sleep that store_flush_write's wake ends. */
     while (__atomic_load_n(&flush_state, __ATOMIC_ACQUIRE) == FLUSH_WRITING) {
-        (void)linux_futex_wait(&flush_state, FLUSH_WRITING); /* 0, -EAGAIN or -EINTR: look */
+        host_wait(&flush_state, FLUSH_WRITING);
     }
     if (flush_state == FLUSH_WRITTEN) {
         (void)store_flush_end();
@@ -353,35 +268,17 @@ uint64_t store_flush_target(void) {
 
 /* ---- Opening ---------------------------------------------------------- */
 
-void store_random_id(uint64_t id[2]) {
-    uint8_t* p = (uint8_t*)id;
-    uint64_t got = 0;
-    for (uint32_t i = 0; i < 16 && got < 16; i++) { /* Bound: 16 turns, a byte each at least */
-        int64_t n = linux_getrandom(p + got, 16 - got);
-        if (n == -LINUX_EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            sv_die("getrandom failed");
-        }
-        got += (uint64_t)n;
-    }
-    if (got != 16 || (id[0] == 0 && id[1] == 0)) {
-        sv_die("getrandom did not give 16 bytes");
-    }
-}
-
 /* No superblock copy verifies, or the free space or the records the newest
  * names fail in both their copies: a store of another version says so by
  * its magic and version and is refused by name; anything else is refused
  * as corrupt. */
-static _Noreturn void refuse(void) {
+static _Noreturn void refuse(const char* path) {
     static uint64_t front[2][SYS_PAGE_SIZE / 8]; /* superblock A's and B's front pages */
-    read_at(0, front, sizeof front);
+    ostore_host_read(device, 0, front, 2);
     for (uint32_t c = 0; c < 2; c++) {
         if (front[c][0] == SB_MAGIC && front[c][1] != OSTORE_VERSION) {
             print_str(SV_STDERR, "sv: store: ");
-            print_str(SV_STDERR, device);
+            print_str(SV_STDERR, path);
             print_str(SV_STDERR, " is a format version ");
             print_u64(SV_STDERR, front[c][1]);
             print_str(
@@ -397,22 +294,8 @@ static _Noreturn void refuse(void) {
 }
 
 void store_open(const char* path, uint64_t hwcap) {
-    if (!sha256_supported(hwcap)) {
-        sv_die("store: this CPU has no SHA-256 instructions (HWCAP_SHA2)");
-    }
-    sha256_selftest();
-    device = path;
-    fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
-    if (fd < 0) {
-        print_str(SV_STDERR, "sv: store: cannot open ");
-        print_str(SV_STDERR, path);
-        print_str(SV_STDERR, "\n");
-        sv_exit(SV_EXIT_SV_ERROR);
-    }
     uint64_t size = 0;
-    if (linux_ioctl(fd, LINUX_BLKGETSIZE64, &size) < 0) {
-        sv_die("store: BLKGETSIZE64 failed: not a block device?");
-    }
+    device = host_store_open(path, hwcap, &size);
     print_str(SV_STDERR, "sv: store: ");
     print_str(SV_STDERR, path);
     print_str(SV_STDERR, ", ");
@@ -426,7 +309,7 @@ void store_open(const char* path, uint64_t hwcap) {
     memset(zero, 0, sizeof zero);
     sha256(zero, sizeof zero, zero_hash);
     uint64_t start_ns = sv_now_ns();
-    int64_t  e = ostore_open(&st, &fd, pages);
+    int64_t  e = ostore_open(&st, device, pages);
     if (e == OSTORE_E_EMPTY) {
         uint64_t id[2];
         store_random_id(id);
@@ -434,7 +317,7 @@ void store_open(const char* path, uint64_t hwcap) {
         while (volume > pages) { /* Bound: 5 turns, to OSTORE_DEVICE_MIN */
             volume /= 2;
         }
-        e = ostore_format(&st, &fd, pages, volume, id);
+        e = ostore_format(&st, device, pages, volume, id);
         if (e == OSTORE_E_FULL)
             sv_die("store: insufficient RAM for initial store tables");
         if (e < 0) {
@@ -451,7 +334,7 @@ void store_open(const char* path, uint64_t hwcap) {
     if (e == OSTORE_E_FULL)
         sv_die("store: insufficient RAM for the recorded object table");
     if (e == OSTORE_E_CORRUPT) {
-        refuse();
+        refuse(path);
     }
     if (e < 0) {
         sv_die("store: the device's size is not one the format takes");
@@ -1066,7 +949,7 @@ int64_t store_tx_end(void) {
 }
 
 void store_report(void) {
-    if (fd < 0) {
+    if (!device) {
         return;
     }
     struct ostore_stats s;
