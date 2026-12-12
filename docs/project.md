@@ -219,8 +219,9 @@ flowchart TB
    and docs/m2.md.
 9. **Current language for the core.** `sv/` and `cell/` build with strict
    C11, assembly, clang and lld. The ABI is expressed as C structs.
-   Seeded Mac tests exercise capabilities, ring parsing, mailbox delivery
-   and both volatile and persistent grants under ASan and UBSan. [Supervisor plan](sv_plan.md#track-a-the-core-under-test)
+   Seeded Mac tests exercise capabilities, ring parsing, mailbox delivery,
+   volatile and persistent grants, and cell operations interleaved at
+   lock releases under ASan and UBSan. [Supervisor plan](sv_plan.md#track-a-the-core-under-test)
 10. **Third-party code policy.** Garden owns the foundation.
     The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
