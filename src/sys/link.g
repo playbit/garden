@@ -501,15 +501,27 @@ fn run port Port H T, incoming rchan arr byte, out wchan arr byte, term int, mar
 -- wall time for time spent asleep, asynchronously after resume.
 type Clock = rec last MonoTime, wall int, elapsed int
 
--- Advance by at least the awake interval. Rebase after a backward
--- step so it cannot hide a later sleep. Allow a millisecond between
--- reading the two clocks without accumulating sampling jitter.
-fn sample c ref Clock, now MonoTime, wall int -> int = {
-  c.elapsed = c.elapsed + int (now - c.last)
-  c.last = now
-  if wall - c.wall > c.elapsed then c.elapsed = wall - c.wall
-  if wall - c.wall < c.elapsed - int 1ms then c.wall = wall - c.elapsed
+-- The wall read can fall anywhere between the two monotonic reads.
+-- Only a value outside that interval proves a clock step. Count a
+-- forward step once, and rebase on a backward step without refunding
+-- elapsed time. A scheduling delay alone can do neither.
+fn sample c ref Clock, before MonoTime, wall int, after MonoTime -> int = {
+  let low = c.wall + int (before - c.last)
+  let high = c.wall + int (after - c.last)
+  c.elapsed = c.elapsed + int (after - c.last)
+  c.last = after
+  c.wall = high
+  if wall > high then {
+    c.elapsed = c.elapsed + (wall - high)
+    c.wall = wall
+  } else if wall < low then c.wall = wall + int (after - before)
   c.elapsed
+}
+
+fn elapsed c ref Clock -> int = {
+  let before = monotime ()
+  let wall = walltime ()
+  sample c before wall (monotime ())
 }
 
 -- The first empty record pins the peer. Allow one term for the second
@@ -530,7 +542,7 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
       until (monotime () + 100ms) => false
       recv incoming _ => true
     }
-    if sample clock (monotime ()) (walltime ()) >= s.term then exit 0
+    if elapsed clock >= s.term then exit 0
     if confirmed then break
   }
   clock = Clock { last = monotime (), wall = walltime () }
@@ -547,7 +559,7 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
         -1
       }
     }
-    let now = sample clock (monotime ()) (walltime ())
+    let now = elapsed clock
     if now >= s.deadline then exit 0
     s.now = now
     if !s.near && s.now >= renew then {

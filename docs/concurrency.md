@@ -361,8 +361,10 @@ wakes at least every 100 ms when idle. Expiry drops all the local
 ends, including blocked workers. A new membership cannot restart them.
 
 The guest monotonic clock can stop while the Mac sleeps. The link also
-counts elapsed [host-corrected wall time](time.md). A forward clock
-step may close a link early. After an observed backward step, it
+counts elapsed [host-corrected wall time](time.md). It brackets each
+wall read with two monotonic reads so a scheduling delay alone cannot
+count as sleep. A forward clock step may close a link early.
+After an observed backward step, it
 measures further wall time from the corrected clock without giving
 back any time already counted. Host correction arrives asynchronously,
 so a guest can run before it learns how long it slept. This suffices
