@@ -31,7 +31,8 @@ the permanent documents.
 - An instance connects out to the AP over QUIC, and the AP relays
   messages between the members of a topic. The QUIC cell connects out and
   does not listen for connections (cell/quic.h).
-- Every Channel joins cells of one instance.
+- Every Channel still joins cells of one instance. Two link cells can
+  now relay between local Channels over a simulated path (step 2).
 
 ## 2) The design
 
@@ -199,13 +200,23 @@ building and `tests/hello` running.
    waits; and a device's end tells of no room. Every waiter is woken for
    one free slot. A sender that must not wait, as the compositor telling
    a client, sends in a `select` beside a `default`.
-2. **A link on one instance.** Two link cells in one instance relay
-   Channels over a byte path between them that a test can delay, reorder
-   across Channels, drop and cut, all from a seed. It carries values and
-   Channel ends, closes by count and keeps the lease. Acceptance:
-   `tests.ping` and `tests.pong` pass unchanged through the link, a cut
-   closes both sides after the grace period, a pause shorter than it
-   loses nothing, and one seed gives one run.
+2. **A link on one instance.** Built in [sys.link](../src/sys/link.g).
+   [tests.link](../src/tests/link.g) runs two link cells, delays, drops,
+   reorders and cuts frames and drives both clocks. The same seed replays
+   the same two-Channel trace. A short pause loses nothing. A lasting cut
+   in either or both directions closes the far end first. The 1,000
+   round trips use the unchanged `tests.ping_pong.pong` loop. Both
+   `tests.ping` and the C pair also share Memory with a live writer,
+   which cannot cross (2.3).
+
+   The first Channel carries a fixed, handle-free value and optionally
+   one sending and one receiving end for values of that type. Move the
+   last local reader when passing a receiving end. The link has eight
+   slots for these directions and one unacknowledged frame per direction.
+   A last writer's close follows its data. The link learns of the last
+   reader's drop on its next delivery, as any local sender does. The test
+   uses a term of 24 ticks and a margin of four. Production times and how
+   to handle sleep remain open.
 3. **A link through the AP.** Two instances of one account relay a
    link's sealed frames over a topic. Acceptance: ping on one Mac and
    pong on another, with the round trip as a
