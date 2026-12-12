@@ -197,9 +197,7 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
     uint32_t object = binary_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
-        binary_dead(
-            path,
-            "invalid binary size, ISA word, shared word or direct-start namespace requirements");
+        binary_dead(path, "invalid binary size, ISA, runtime digest, shared word or namespaces");
     return object;
 }
 
@@ -601,7 +599,9 @@ static uint32_t binary_blocks(
     {
         return 0;
     }
-    if (!binary_isa_fits(binary->host)) {
+    if (!binary_isa_fits(binary->host)
+        || memcmp(binary->host + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id))
+    {
         return 0;
     }
     /* Read the backing object's RAM word once to size the start. */
@@ -683,7 +683,9 @@ void cell_program_load(const char* path) {
  * as well as the selected row before the slot acquires any authority. */
 static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry entry) {
     struct sys_namespace_access main;
-    if (!cell_namespace_access(image, size, 0, &main, NULL)
+    if (size < SYS_BINARY_SHARED + sizeof(uint64_t)
+        || memcmp(image + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id)
+        || !cell_namespace_access(image, size, 0, &main, NULL)
         || (main.writes & 1u) != (uint32_t)entry.one_writer)
         return false;
     struct sys_namespace_access access = main;

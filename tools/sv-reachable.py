@@ -112,9 +112,11 @@ class Graph:
                     extent = node["range"]
                     begin = extent["begin"]["offset"]
                     asm = source.text[begin:extent["end"]["offset"] + 1]
-                    # The AST leaves the assembly template opaque. Recognize sv's
-                    # four leaf instructions; a new template needs its edges audited.
-                    leaf = rb'[\w\s]+\(\s*"(?:svc #0|dmb ish|dmb ishld|mrs %0, tpidr_el0)"\s*[:)]'
+                    # The AST leaves the template opaque. These instructions,
+                    # including vm_code_sync's cache maintenance, have no call
+                    # edges. Audit each new template before accepting it.
+                    leaf = (rb'[\w\s]+\(\s*"(?:svc #0|dmb ish|dmb ishld|mrs %0, tpidr_el0|'
+                            rb'mrs %0, ctr_el0|dc cvau, %0|ic ivau, %0|dsb ish|dsb ish\\n\\tisb)"\s*[:)]')
                     if not re.match(leaf, asm):
                         file, line = source.location(begin)
                         sys.exit(f"{file}:{line}: unclassified inline assembly in {caller}")

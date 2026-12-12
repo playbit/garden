@@ -50,7 +50,8 @@ $(addprefix $(SDK_REF)/,$(CELL_C_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.c
 $(addprefix $(SDK_REF)/,$(CELL_S_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.S
 $(addprefix $(SDK_REF)/,$(CELL_LIB_OBJS)): $(SDK_REF)/$(B)/obj/cell-lib/%.o: lib/%.c
 $(addprefix $(SDK_REF)/,$(CELL_C_OBJS) $(CELL_S_OBJS)): private SDK_REGS := -mgeneral-regs-only
-$(SDK_REF)/$(B)/obj/cell/start.o: private SDK_REGS := -mgeneral-regs-only $(CELL_ISA_FLAG)
+$(SDK_REF)/$(B)/obj/cell/start.o: $(RUNTIME).h
+$(SDK_REF)/$(B)/obj/cell/start.o: private SDK_REGS := -mgeneral-regs-only $(CELL_ISA_FLAG) -I$(B)
 $(SDK_OBJS) $(SDK_PROGRAM_OBJS): $(LLVM_PKG)/package.ok $(SDK_REF)/clang.ok Makefile host/macos/package.mk
 	@mkdir -p $(@D)
 	@$(SDK_CC) $(SDK_REGS) -MMD -MP -c $(filter %.c %.S,$^) -o $@

@@ -319,7 +319,7 @@ void cell_create(
  * does not fit a cell: not within the Memory object, a word that does not
  * hold the binary and SYS_POOL_MIN past it or is past SYS_RAM_BLOCKS_MAX,
  * a shared word past the binary's end (SYS_BINARY_SHARED), a namespace declaration
- * invalid for a direct start, or an ISA word the host does not meet
+ * invalid for a direct start, a different runtime digest, or an ISA word the host does not meet
  * (cell_host_isa). The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
  * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell

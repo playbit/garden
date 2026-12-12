@@ -763,7 +763,8 @@ void vm_code_sync(const uint8_t* at, uint64_t size) {
 }
 
 /* sv/task_mem.c: the model shares, as a PIPT host does. */
-bool vm_code_shareable(void) {
+const uint8_t vm_runtime_id[32] = { 1 };
+bool          vm_code_shareable(void) {
     return true;
 }
 
@@ -948,6 +949,9 @@ uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool opt
     memcpy(object_at((uint32_t)object)->host + SYS_BINARY_RAM, &word, sizeof word);
     uint64_t shared = IMAGE / 2; /* its first host page, or four, shared (cell/sys.h) */
     memcpy(object_at((uint32_t)object)->host + SYS_BINARY_SHARED, &shared, sizeof shared);
+    uint8_t* id = object_at((uint32_t)object)->host + SYS_BINARY_RUNTIME;
+    CHECK(!cell_binary_blocks((uint32_t)object, IMAGE, NULL));
+    memcpy(id, vm_runtime_id, sizeof vm_runtime_id);
     *size = IMAGE;
     return (uint32_t)object;
 }
@@ -1488,6 +1492,7 @@ static void image_write(uint8_t* at, uint8_t v) {
     memcpy(at + SYS_BINARY_FLAGS, &flags, sizeof flags);
     memcpy(at + SYS_BINARY_RAM, &word, sizeof word);
     memcpy(at + SYS_BINARY_SHARED, &shared, sizeof shared);
+    memcpy(at + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id);
 }
 
 static uint64_t attachments(struct cell* c, uint64_t* count) {

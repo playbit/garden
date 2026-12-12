@@ -110,21 +110,21 @@ def exercise(tmp, name, packaged):
         garden("try", "offscreen=1", "buildport=0", old)
         other = name + "-try"
         subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
-        # A stored v2 line may pair an older gateway with this build's init.
-        mixed = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", parts[2])
-        mixed_hash = re.search(r"trial: root (" + HEX + ")", mixed)[1]
+        # A stored supervisor carries the runtime its init and gateway
+        # were linked against. Promote that complete root offline.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
-        garden("activate", mixed_hash)
-        assert f"good: root {mixed_hash}, attempts 0" in garden("roots")
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + old)
+        garden("activate", old)
+        assert f"good: root {old}, attempts 0" in garden("roots")
         garden("halt")
         manage()
         first = stage()
         report(select(first, "trial", "first"))
-        # Only the destination is a G slot. The running gateway comes from
-        # the stored package, including its hash-only ACTIVATE on pre-G4.
+        # Activate offline with this build's management cells. An archived
+        # pre-G4 init recognizes v2 slots only and cannot select a G root.
         garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "system=" + mixed_hash)
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
+               "gateway=0", "_build/apps/gateway.g.bin")
         assert f"trial: root {first}" in garden("roots")
         activation = garden("activate", first)
         print(activation, end="", flush=True)
@@ -310,6 +310,6 @@ fn app = {
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packaged-build", type=Path, default=BUILD,
-                        help="optional earlier store-compatible build with a version 2 supervisor")
+                        help="earlier version 2 build compatible with the store and asset catalog")
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
         exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)
