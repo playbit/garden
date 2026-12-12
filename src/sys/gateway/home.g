@@ -35,6 +35,7 @@ global left u32
 global owed int
 global nextid u32
 global running u32
+global runGeneration int
 global changed bool
 global shared bool
 global wrote bool
@@ -144,7 +145,6 @@ fn close port ref Output = {
   shared = false
   wrote = false
   resultsize = 0
-  running = 0
 }
 
 -- Source operations that transfer files, blobs, executable bytes or
@@ -188,6 +188,7 @@ fn run port ref Output, homeout ref Output, payload str = {
   nextid = nextid + 1
   if nextid == 0 then nextid = 1
   running = nextid
+  runGeneration = generation
   var request = arr 208 byte
   for i in 0..208 { request[i] = payload[i] }
   store request 0 running
@@ -202,8 +203,9 @@ fn port out ref Output, kind u32, payload str -> bool = {
     if payload.len < 24 || payload.len > 24 + gateway.RAN_TEXT_MAX then {
       bad out kind n gateway.ErrorSize
     } else {
-      if load u32 payload 0 == running then running = 0
-      if active then {
+      let matched = running != 0 && load u32 payload 0 == running
+      if matched then running = 0
+      if active && (!matched || runGeneration == generation) then {
         for i in 0..payload.len { outcome[i] = payload[i] }
         resultsize = payload.len
       }
