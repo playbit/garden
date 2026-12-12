@@ -18,7 +18,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> [<name>]"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("build", "<program> [<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
+    ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
     ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("drop", "<source-hash>"), ("collect", ""),
 ]
@@ -89,6 +89,8 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         let hash = try parseHash(w[0])
         let kinds = ["publish": SOURCE_PUBLISH, "add": SOURCE_ADD, "status": SOURCE_STATUS, "drop": SOURCE_DROP]
         return .request(SourceRequest(kind: kinds[op]!, flags: exportPublic ? 0x100 : 0, at: hashHex(hash[...])))
+    case "runtime" where w.count <= 1:
+        return .request(SourceRequest(kind: SOURCE_BUILD, flags: SOURCE_RUNTIME, at: w.first ?? "main"))
     case "build" where w.count == 1 || w.count == 2:
         return .request(SourceRequest(kind: SOURCE_BUILD, at: w.count == 2 ? w[1] : "main", name: w[0]))
     case "collect" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_COLLECT))
@@ -146,7 +148,7 @@ func sourceColumns(_ word: String) throws -> UInt32 {
 // the loop's own lines, each "garden: " and a line feed.
 func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     switch plan {
-    case .request(let q) where q.kind == SOURCE_BUILD:
+    case .request(let q) where q.kind == SOURCE_BUILD && q.flags & SOURCE_RUNTIME == 0:
         var bytes = Data()
         var overflow = false
         let status = try sourceRequest(c, q, out: { part in

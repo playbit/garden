@@ -294,9 +294,10 @@ the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
 
 Cells linked to the same implementation of `memcpy`, `memset` and
-`memcmp` share one physical page. The [runtime link](../cell/runtime/runtime.ld.S)
-gives [start.o](../cell/start.S) three absolute addresses and the SHA-256
-of the target ISA, export names, addresses and linked instructions. Calls
+`memcmp` share one physical page. The [bootstrap link](../cell/runtime/runtime.ld.S)
+or [guest build](source-build.md#selecting-a-runtime) binds three absolute
+addresses and puts the SHA-256 of the target ISA, export names, addresses
+and linked instructions in the [entry header](../cell/start.S). Calls
 go directly to those addresses. Every task maps its page RX at
 `SYS_RUNTIME_IPA`, in the launcher's 2 MiB region, reusing the launcher's
 page table on 4 KiB Linux. A guard separates them from app RAM.

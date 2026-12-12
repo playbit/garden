@@ -29,6 +29,29 @@ static inline void build_toolchain(
     sha256_final(&h, id);
 }
 
+/* Source's explicit builds on the private channel. A runtime fits in
+ * the shared transfer buffer. On a selected app miss init returns its
+ * verified link addresses instead of INIT_E_NOBINARY. A hit returns just
+ * the app's byte hash, since the caller will start it in the guest. */
+enum export_kind { EXPORT_PROGRAM, EXPORT_RUNTIME, EXPORT_LINK };
+struct build_export {
+    uint32_t kind, size;
+    uint8_t  program[32], runtime[32];
+};
+struct build_link {
+    uint64_t address[3];
+};
+
+static inline void link_toolchain(
+    const uint8_t sdk[32], const uint8_t runtime[32], uint8_t id[32]) {
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, "garden-link-v1", 14);
+    sha256_update(&h, sdk, 32);
+    sha256_update(&h, runtime, 32);
+    sha256_final(&h, id);
+}
+
 struct build_identity {
     uint8_t program[32], toolchain[32];
 };

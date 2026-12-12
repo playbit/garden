@@ -109,6 +109,8 @@ int apps_print(struct apps* a, struct out* out, struct out* err);
  * program built.
  * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
+/* Build the three sys.runtime functions together, without an app entry. */
+int run_runtime(struct checker* ck, char* passes, struct out* out);
 int run_find_program(
     struct checker* ck,
     char*           after,

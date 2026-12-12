@@ -6372,16 +6372,75 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     return 1;
 }
 
+/* Only the checked Source role has this channel. Store the page as an
+ * ordinary artifact, without a program binding or a root of its own. */
+static int64_t store_runtime(const struct build_export* x) {
+    if (x->size < SYS_RUNTIME_HEADER + 4 || x->size > SYS_RUNTIME_MAX)
+        return SYS_E_INVALID;
+    struct draft* d = &built_draft;
+    int64_t       r = draft_begin(d, x->size);
+    if (!r)
+        r = draft_write(d, build_bytes, x->size);
+    if (!r) {
+        uint8_t digest[32];
+        sha256_final(&d->sum, digest);
+        if (!memcmp(digest, x->runtime, 32)) {
+            r = draft_store(d, digest);
+            return r < 0 ? r : 0;
+        }
+        r = SYS_E_INVALID;
+    }
+    draft_drop(d);
+    return r;
+}
+
+/* Read the exact dependency, even for a cache hit. A push may have
+ * stored arbitrary bytes. sv independently verifies the pair at start. */
+static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
+    struct binary_entry e;
+    int64_t             r = entry_get(id, &e);
+    if (r < 0 || e.size < SYS_RUNTIME_HEADER + 4 || e.size > SYS_RUNTIME_MAX)
+        return SYS_E_INVALID;
+    int64_t frozen = frozen_copy(id, &e, -1);
+    if (frozen < 0)
+        return frozen;
+    uint8_t header[SYS_RUNTIME_HEADER];
+    int     ok = cell_mem_copy(frozen, 0, header, sizeof header, SYS_RIGHT_READ);
+    drop(frozen);
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    if (!ok || memcmp(header, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG)
+        || memcmp(header + sizeof SYS_RUNTIME_TAG, boot + SYS_BINARY_ISA, 4))
+        return SYS_E_INVALID;
+    static const char names[3][7] = { "memcmp", "memcpy", "memset" };
+    const uint8_t*    p = header + sizeof SYS_RUNTIME_TAG + 4;
+    for (uint32_t i = 0; i < 3; i++) {
+        if (memcmp(p, names[i], 7))
+            return SYS_E_INVALID;
+        uint64_t a;
+        memcpy(&a, p + 7, 8);
+        if (a % 4 || a - SYS_RUNTIME_IPA > e.size - SYS_RUNTIME_HEADER - 4)
+            return SYS_E_INVALID;
+        for (uint32_t j = 0; j < i; j++)
+            if (a == link->address[j])
+                return SYS_E_INVALID;
+        link->address[i] = a;
+        p += 15;
+    }
+    return 0;
+}
+
 /* Source has selected a program in a named snapshot. A hit returns a
  * read-only copy. On a miss keep this cache key held through admission and
  * acknowledge only after the authenticated row is committed. */
 static int export_request(const struct sys_event* e) {
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
-    if (e->size != 32 || e->ncaps != 1)
+    struct build_export x;
+    if (e->size != sizeof x || e->ncaps != 1)
         fail("invalid private cache lookup");
+    memcpy(&x, e->payload, sizeof x);
     struct build_request q = { 0 };
-    memcpy(q.identity.program, e->payload, 32);
+    memcpy(q.identity.program, x.program, 32);
     memcpy(q.identity.toolchain, active_toolchain, 32);
     q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t reply = (int64_t)e->caps[0];
@@ -6390,23 +6449,45 @@ static int export_request(const struct sys_event* e) {
     int64_t             r, cap = 0;
     struct build_result built;
     uint8_t             key[COMPILED_KEY];
+    struct build_link   link;
+    const void*         answer = &r;
+    uint32_t            size = sizeof r;
+    if (x.kind == EXPORT_RUNTIME) {
+        r = store_runtime(&x);
+        goto done;
+    }
+    if (x.kind == EXPORT_LINK) {
+        r = link_runtime(x.runtime, &link);
+        if (r < 0)
+            goto done;
+        link_toolchain(active_toolchain, x.runtime, q.identity.toolchain);
+    } else if (x.kind != EXPORT_PROGRAM) {
+        r = SYS_E_INVALID;
+        goto done;
+    }
     held = q.identity.program;
-    compiled_key(key, held, active_toolchain);
+    compiled_key(key, held, q.identity.toolchain);
     int64_t o = compiled_object(key, &built);
     if (o == INIT_E_NOBINARY) {
         cell_msg_recv(reply, 1);
         int64_t miss = INIT_E_NOBINARY;
-        r = cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
+        r = x.kind == EXPORT_LINK
+              ? cell_msg_send(reply, &link, sizeof link, NULL, 0, 0)
+              : cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
         if (!r)
             r = store_build(reply, &q, key);
+    } else if (o >= 0 && x.kind == EXPORT_LINK) {
+        answer = built.meta.binary;
+        size = sizeof built.meta.binary;
     } else if (o >= 0) {
         cap = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
         r = cap < 0 ? cap : (int64_t)built.meta.size;
     } else {
         r = o;
     }
+done:
     held = NULL;
-    int64_t sent = cell_msg_send(reply, &r, sizeof r, cap > 0 ? &cap : NULL, cap > 0, 0);
+    int64_t sent = cell_msg_send(reply, answer, size, cap > 0 ? &cap : NULL, cap > 0, 0);
     if (sent < 0 && cap > 0)
         drop(cap);
     if (sent < 0 && sent != SYS_E_CLOSED)
@@ -6417,7 +6498,7 @@ static int export_request(const struct sys_event* e) {
 
 static void lifecycle(const struct sys_event* e) {
     if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
-        if (e->size != 32 || e->ncaps != 1)
+        if (e->size != sizeof(struct build_export) || e->ncaps != 1)
             fail("invalid competing cache lookup");
         int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
         (void)cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);

@@ -11,7 +11,7 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [runtime=<hash> [at=<where>]] [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -274,13 +274,35 @@ func loadCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]: a cell from the cache.
+// With an explicit runtime, Source links the named G app and returns its
+// byte hash. Only then does the existing START touch the live label.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
-    let w = try startWords(rest.dropFirst(2))
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [runtime=<hash> [at=<where>]] [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
+    var options = rest.dropFirst(2)
+    var selection: SourceRequest?
+    if let option = options.first, option.hasPrefix("runtime=") {
+        let hash = try parseHash(String(option.dropFirst(8)))
+        options = options.dropFirst()
+        var at = "main"
+        if let option = options.first, option.hasPrefix("at=") {
+            at = String(option.dropFirst(3))
+            options = options.dropFirst()
+        }
+        selection = SourceRequest(kind: SOURCE_BUILD, flags: SOURCE_LINK, at: at, name: rest[0], other: hashHex(hash[...]))
+    }
+    let w = try startWords(options)
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
+    var program = rest[0]
+    if let request = selection {
+        var reply: [UInt8] = []
+        let status = try sourceRequest(c, request, out: { reply += $0 }, err: { FileHandle.standardError.write(Data($0)) })
+        guard status == 0 else { throw Failure("runtime link failed (\(status))") }
+        let hash = try parseHash(String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .newlines))
+        program = hashHex(hash[...])
+        say("garden: linked \(program)")
+    }
+    let r = try start(c, hash: program, label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
@@ -447,10 +469,10 @@ func srcCommand(_ instance: Instance) -> Never {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))
         }
-        if op == "build" {
+        if op == "build" || op == "runtime" {
             exitedHandler = { _, x in FileHandle.standardError.write(Data(("garden: " + x.line + "\n").utf8)) }
         }
-        let c = try connect(instance, probe: op != "build")
+        let c = try connect(instance, probe: op != "build" && op != "runtime")
         let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
         close(c.fd)
         if status < 0 { refuse(sourceRefusal(c, status)) }

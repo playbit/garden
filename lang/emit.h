@@ -247,6 +247,7 @@ uint32_t emit(
     struct co*      co,
     struct hasher*  hs,
     const char*     path,
+    const uint32_t  runtime[3],
     struct out*     out);
 
 void ebuf_printf(struct ebuf* b, const char* fmt, ...); /* into one output region */
