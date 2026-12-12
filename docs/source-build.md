@@ -266,7 +266,10 @@ change. A boot line may enroll eight targets. The combined catalog holds up to
 32 immutable targets until shutdown. The caller asks the supervisor to
 resolve a miss, waits on its own reply channel, then uses the ordinary
 `CELL_SPAWN` admission path. Init supplies the verified binary and any
-frozen blob Memory through `PROGRAM_PUBLISH`.
+frozen blob Memory through `PROGRAM_PUBLISH`. A published image, including
+its trailer, is at most 2 MiB. This bounds the supervisor's hash and
+duplicate comparison under the lock. The cache and direct starts can
+handle larger images.
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
 the name at `main` and holds that graph snapshot through the reply. An

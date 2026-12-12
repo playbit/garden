@@ -271,6 +271,10 @@ python3 tests/boot-source.py
 
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
+It checks that a child over 2 MiB leaves trial intact. It also boots a
+root naming `sys.home.main`, collects the binary cache, checks the surviving
+image over 1 MiB and boots again without the network or compiler.
+Only the test child starts. Home is in the catalog for the root to spawn.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's supervisor, init and gateway. Its supervisor must
 support the disk's store format and its init must understand the image's
