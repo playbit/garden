@@ -47,8 +47,11 @@ After settling, `garden cells` showed 9.0 MiB held per C replicator
 and 7.0 MiB per G replicator for direct pulls, 11.0 and 9.0 MiB
 respectively for live pulls. This is a per-cell charge at rest. It excludes
 peak memory or host RSS. Raw binary sizes were 76,512 bytes for C and
-132,084 for G (+55,572 bytes, 72.6%). Both binaries included account
-mode. These timing runs used the raw peer port.
+132,084 for the timed G build (+55,572 bytes, 72.6%). Both binaries
+included account mode. These timing runs used the raw peer port on the
+G binary at `b2661f74`. The subsequent account reader and ACK fix
+increased the G binary to 132,436 bytes (+55,924 bytes, 73.1% over C).
+The raw path is unchanged.
 
 ## Individual pulls
 

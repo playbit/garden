@@ -703,6 +703,7 @@ type Admission = rec
   selected u64,
   generation u64,
   pair u64,
+  ownerbinding u64,
   logical Id,
   remote Id,
   said bool,
@@ -831,13 +832,15 @@ fn ready = {
   if heard then rounds admission.remote
 }
 
--- Each reader forwards closure too. Handoff is unbuffered, so dropping
--- an old reader retires any undelivered message with it.
+-- A cancelled reader can still finish one send, including a close.
+-- Pair numbers never repeat. Select can rebind the same generation,
+-- so each owner reader needs its own serial.
 type Event = rec
   selection bool,
   control std.replica.Control,
   closed bool,
   peer bool,
+  serial u64,
   data std.mailbox.Packet,
   input bool
 
@@ -847,14 +850,14 @@ fn controls input rchan std.replica.Control, selection bool, tx wchan Event -> i
   0
 }
 
-fn packets port rchan std.mailbox.Packet, peerdata bool, tx wchan Event -> int = {
+fn packets port rchan std.mailbox.Packet, peerdata bool, serial u64, tx wchan Event -> int = {
   var input = port
   if std.mailbox.valid input then {
     for msg in input {
-      if !send tx Event { input = true, peer = peerdata, data = msg } then return 0
+      if !send tx Event { input = true, peer = peerdata, serial = serial, data = msg } then return 0
     }
   }
-  let _ = send tx Event { input = true, peer = peerdata, closed = true }
+  let _ = send tx Event { input = true, peer = peerdata, serial = serial, closed = true }
   0
 }
 
@@ -876,7 +879,8 @@ fn selectowner control std.replica.Control, generation u64, events wchan Event =
     binding.grant = Some space
     let tx, rx = std.mailbox.packets (try port)
     owners[0] = Owner { live = true, tx = Some tx }
-    binding.ownerreader = Some (spawn coro packets rx false events)
+    admission.ownerbinding = admission.ownerbinding + 1
+    binding.ownerreader = Some (spawn coro packets rx false admission.ownerbinding events)
     ready ()
   } else endselection ()
 }
@@ -902,7 +906,7 @@ fn pair control std.replica.Control, number u64, events wchan Event = {
   let port = msg.port
   let tx, rx = std.mailbox.packets (try port)
   handles.peer = Some tx
-  binding.peerreader = Some (spawn coro packets rx true events)
+  binding.peerreader = Some (spawn coro packets rx true number events)
   ready ()
 }
 
@@ -922,6 +926,7 @@ fn controlmessage event Event, events wchan Event = {
   }
 }
 
+-- This ACK releases the bytes even if its error ends the Pair.
 fn ownerpacket msg std.mailbox.Packet = {
   if msg.size != 32 || load u32 msg.bytes 0 != 3 || !waiting && !admission.stale then {
     endselection ()
@@ -936,6 +941,7 @@ fn ownerpacket msg std.mailbox.Packet = {
     if work == Pulling && pending > 0 then drain ()
     return
   }
+  waiting = false
   if load u32 msg.bytes 4 != 0 then {
     admission.full = true
     applied = -5
@@ -985,6 +991,11 @@ fn receivepacket packet std.mailbox.Packet -> bool = {
 
 fn dispatch event Event, events wchan Event = {
   var e = event
+  if e.input then {
+    if e.peer then {
+      if admission.generation == 0 || e.serial != admission.pair then return
+    } else if !owners[0].live || e.serial != admission.ownerbinding then return
+  }
   if !e.input then controlmessage e events else if e.closed then {
     if e.peer then endpair () else endselection ()
   } else {

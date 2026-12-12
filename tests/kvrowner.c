@@ -479,7 +479,8 @@ static void control_frame(uint16_t type, const void* payload, uint32_t bytes) {
 /* A selected owner can refuse an actual APPLY without a logical quota
  * change. Keep the pair and tree unchanged until AP's delayed local echo. */
 static int     storage_retry_requested;
-static int64_t storage_full(
+static int64_t refusal = SYS_E_FULL;
+static int64_t refuse_import(
     struct kvt*             t,
     int64_t                 w,
     const uint8_t*          key,
@@ -492,7 +493,7 @@ static int64_t storage_full(
     (void)len;
     (void)old;
     (void)next;
-    return SYS_E_FULL;
+    return refusal;
 }
 
 static uint32_t receive_frame(void) {
@@ -641,7 +642,8 @@ static void wait_closed(int64_t endpoint) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         int closed = e->kind == SYS_EVENT_CLOSED && (int64_t)e->endpoint == endpoint;
-        CHECK(e->kind != SYS_EVENT_MESSAGE);
+        /* An APPLY notice can accompany the ACK that retires the pair. */
+        CHECK(e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint == cell_sync_endpoint());
         cell_event_done();
         if (closed)
             break;
@@ -662,28 +664,28 @@ static void replace_account(int64_t selection) {
     CHECK(cell_commit(&replacement.host, 1, 0) > 0);
 
     int64_t old = data;
-    pair(10, account_b);
+    pair(12, account_b);
     peer_hello(16);
-    wait_closed(old); /* KVR installed 10 while A still owns the selection. */
+    wait_closed(old); /* KVR installed 12 while A still owns the selection. */
     old = data;
-    pair(11, account_b);
+    pair(13, account_b);
     peer_hello(16);
-    wait_closed(old); /* 10 retired without sending a single frame. */
+    wait_closed(old); /* 12 retired without sending a single frame. */
 
     CHECK(!cell_sync_close());
     sender = cell_sync_bind(&replacement);
     CHECK(sender > 0);
     select_child(selection, account_b, replacement.host, new_id);
-    hello_open(); /* 11 names B's logical store in its first OPEN. */
+    hello_open(); /* 13 names B's logical store in its first OPEN. */
 
     int64_t current = data;
-    pair(12, account_a);
+    pair(14, account_a);
     wait_closed(data);
     data = current;
     control_frame(103, NULL, 0);
     expect_frame(104, 8);
     control_frame(104, NULL, 0);
-    end_pair(11);
+    end_pair(13);
     wait_closed(data);
     CHECK(!cell_kv_close(&replacement));
     SAY("kvrowner: matching account generation required before HELLO across owner replacement\n");
@@ -778,7 +780,7 @@ static void paired(int64_t bootstrap) {
     CHECK(cell_commit(&remote_db.host, 1, 0) > 0);
     memcpy(hint, logical_id, 16);
     root_hash(&remote_tree, hint + 16);
-    cell_sync_set_admit(storage_full);
+    cell_sync_set_admit(refuse_import);
     control_frame(105, hint, sizeof hint);
     expect_frame(101, 24);
     remote_serves();
@@ -843,6 +845,33 @@ static void paired(int64_t bootstrap) {
     remote_serves();
     expect_frame(104, 8);
     control_frame(104, NULL, 0);
+    /* Replace Pair 9 with its reader parked. A late close of 9 must
+     * not end 10. A refused APPLY is an ACK, so 11 can use the batch
+     * again without waiting for another reply from the same binding. */
+    int64_t old = data;
+    pair(10, account_a);
+    peer_hello(16);
+    hello_open();
+    CHECK(!cell_cap_drop(old));
+    write_row(&remote_tree, 90);
+    CHECK(cell_commit(&remote_db.host, 1, 0) > 0);
+    refusal = KV_E_FORMAT;
+    cell_sync_set_admit(refuse_import);
+    remote_serves();
+    wait_closed(data);
+    check_row(&selected, 90, 0);
+    cell_sync_set_admit(NULL);
+    pair(11, account_a);
+    peer_hello(16);
+    hello_open();
+    remote_serves();
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    /* Drain the round triggered by the successful owner commit. */
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    check_row(&selected, 90, 1);
+    SAY("kvrowner: live Pair replaced and refused batch recovered on the same binding\n");
     replace_account(selection);
     CHECK(!cell_cap_drop(selection) && !cell_cap_drop(control));
     CHECK(!cell_kv_close(&remote_db) && !cell_kv_close(&sentinel_db));
