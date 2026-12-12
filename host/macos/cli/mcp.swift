@@ -657,7 +657,7 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
     let path = namespace.joined(separator: "/")
     if namespace.count > 1 {
         let leaf = namespace.dropFirst().joined(separator: "/")
-        let boot = ["home": "home", "compositor": "compositor", "gpu": "gpu", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "fs": "fs", "vault": "vault"]
+        let boot = ["home": "home", "compositor": "compositor", "gateway": "gateway", "gpu": "gpu", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "fs": "fs", "vault": "vault"]
         switch namespace.first {
         case "sys":
             if let installed = boot[leaf] { return "apps/" + installed + ".g.bin" }
