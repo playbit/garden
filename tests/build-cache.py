@@ -202,6 +202,15 @@ def main(measure):
             refusal = garden("start", new, "unavailable", ok=False)
             assert new in refusal and "compiler unavailable" in refusal, refusal
             print(refusal, flush=True)
+            # A valid flat binary with only its pinned runtime changed
+            # must fail before entry, even without the compiler.
+            wrong = bytearray((BUILD / "tests/hello.bin").read_bytes())
+            wrong[24] ^= 1  # SYS_BINARY_RUNTIME in cell/sys.h
+            path = profile / "wrong-runtime.bin"
+            path.write_bytes(wrong)
+            garden("push", path)
+            refusal = garden("start", hashlib.sha256(wrong).hexdigest(), "wrong-runtime", ok=False)
+            assert "the start was refused: -1" in refusal, refusal
             start(b, "byte-hash-without-compiler")
             assert "authenticate" in garden("collect", ok=False)
             garden("halt")

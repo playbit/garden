@@ -2857,9 +2857,8 @@ static void boot_root_cells(const char** envp) {
     uint32_t blocks = cell_binary_blocks(binary, size, &flags);
     if (blocks == 0) {
         sv_die(
-            "the root's init has an invalid RAM word (SYS_BINARY_RAM), a namespace declaration "
-            "invalid for a direct start (SYS_BINARY_FLAGS) or an ISA word this host does not "
-            "meet (SYS_BINARY_ISA); stage a root from a build that fits");
+            "the root's init has an invalid RAM word, namespace declaration, runtime digest "
+            "or ISA for this host (cell/sys.h). Stage a root from a build that fits");
     }
     boot_memory(root_init_name, binary, size, blocks, room_blocks);
     int64_t r = cell_prepare(

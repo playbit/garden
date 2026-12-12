@@ -226,21 +226,85 @@ flowchart LR
   a hypercell.
 - **A queue is on one machine.** The receiving end of a Channel can move
   to another machine. It is not held on two.
-- **No room is a wait, never a failure.** A `send` past a queue's 16
-  slots parks until `sv` says there is room
-  ([mailbox.md](mailbox.md#3-sending-depth-pending-sends-taken)). Not yet
-  so in four places: a `select` send case that is not ready is not woken
-  when it would be, `sendraw` never waits, a send toward a device's
-  end that has no room is `false`
-  ([mailbox.md](mailbox.md#13-decisions) decision 14), and so is a send
-  that needs a new pending slot when the cell has used all 128
-  (mailbox.md 3, "A pending send is bounded").
+- **No room is a wait, never a failure.** An ordinary send can wait
+  for acceptance. A `select` send must be accepted at the instant it
+  wins. Until then the sender keeps the value. When space in the buffer
+  or a receiver becomes available, the sender can try again. A wake
+  reserves nothing. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
+  Three limits remain. `sendraw` never waits, a device's end reports
+  no room as `false` ([decision 14](mailbox.md#13-decisions)), and a
+  cell with all 128 pending slots used cannot start another per-handle
+  wait. Blocking `select` sends then share one wake for a free slot.
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When
   it ends, a hypercell started over the link is ended on its machine
   first, and then each side's ends close as a peer's exit closes them.
   A close is final. A later connection is a new link.
+
+#### The link on one instance
+
+[sys.link.run](../src/sys/link.g) runs twice. Each cell owns local
+Channel ends. Only bytes pass between them. The near link creates
+Channel 0 and sends its writer to the spawner on `ready`. This lets
+the near link request one offer at a time from the first send. In this
+example the spawner is Ping. Its first offer brings the reader for
+requests and the writer for replies. The message number gives the two
+directions fresh ids, even when the link reuses a slot.
+
+```mermaid
+sequenceDiagram
+  participant P as Ping
+  participant N as Near link
+  participant F as Far link
+  participant Q as Pong
+  N->>P: Channel 0 writer via ready
+  P->>N: value, reply writer, request reader
+  N->>F: Data 0/1, value, both ends present
+  F->>Q: value and two new local ends
+  F-->>N: Taken 0/1
+  P->>N: 41
+  N->>F: Data 3/1, 41
+  F->>Q: 41
+  F--xN: Taken 3/1 lost
+  N->>F: Data 3/1 again
+  F-->>N: Taken 3/1 again
+  Q->>F: 42
+  F->>N: Data 2/1, 42
+  N->>P: 42
+  N-->>F: Taken 2/1
+```
+
+Each direction has one credit. A pending local send holds that credit
+without holding up the other directions. A duplicate waits for that send
+or gets its acknowledgement again. A last writer's drop travels as the
+next numbered frame. A failed local delivery returns Stop and releases
+the opposite reader. A refused first message releases its attached ends.
+
+Values already queued on a reader can arrive with the reader itself.
+The near link saves those arrivals immediately, freeing room for the
+offer's acknowledgement. Once the offer is accepted, the link forwards
+the saved values in order, one per credit, before asking for more.
+
+Export each direction once. Two separate offers of clones of the same
+writer would get different ids and could reorder sends to one queue.
+`sys.link.request` creates a fresh reply writer for the offer. Clone
+the writer after delivery so all the clones use the same queue.
+
+A local send discovers a last reader's drop only when it tries to send.
+To release an idle direction, `sys.link.Reader` holds the sending end of
+a second, local Channel. Keep the reader whole while using its data end.
+The last holder's drop wakes the link, which retries Stop until the other
+link acknowledges it and drops its reader. This includes Channel 0,
+even when all eight slots are busy. Stop carries the next expected
+sequence number. An offer accepted before the close survives a lost
+acknowledgement. An offer still waiting for room releases its ends.
+
+The [test path](../src/tests/link.g) advances the two clocks even when
+it cuts the traffic between them. The far link dates a renewal from
+the tick it sent the answered ask. The near link waits a term plus a
+margin from the tick it sent its last answer. On expiry the link cell
+exits, dropping all its ends together.
 
 ## 7) Portability constraints
 
@@ -255,9 +319,9 @@ flowchart LR
   what its emulated CPU has. Linux exposes native CPU features to EL0. A
   binary says what it was compiled for in a word of its header
   (cell/sys.h, `SYS_BINARY_ISA`), and `sv` refuses to start one on a host
-  that lacks any of it. So a binary moves between hosts that have its
-  target's feature set, and one that is to run on every host is built for
-  the least target.
+  that lacks any of it. A binary also needs the [shared runtime](project.md#supervisor-and-runtime)
+  it was linked against. A program rebuilt for another runtime keeps its
+  source identity and gets a new binary identity.
 - **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
   the snapshot format is independent of Linux page size. The current
   cell backend uses 4 KiB pages for data stack grants.

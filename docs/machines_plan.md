@@ -31,7 +31,8 @@ the permanent documents.
 - An instance connects out to the AP over QUIC, and the AP relays
   messages between the members of a topic. The QUIC cell connects out and
   does not listen for connections (cell/quic.h).
-- Every Channel joins cells of one instance.
+- Every Channel still joins cells of one instance. Two link cells can
+  now relay between local Channels over a simulated path (step 2).
 
 ## 2) The design
 
@@ -188,24 +189,36 @@ building and `tests/hello` running.
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
    with this plan. No code: `sv` already does more than is promised.
-1. **A sender waits for room.** Built: a send refused for want of room
-   may ask for one `ROOM` event, which `sv` posts when a message has left
-   the queue ([mailbox.md](mailbox.md#3-sending-depth-pending-sends-taken)),
-   and the language's `send` parks on it in place of returning `false`
-   (`tests.room`). Three debts it names, each to be paid when a program
-   or the link needs it: a `select` send case is tried and not waited
-   for, since room in a queue is not a receiver that is ready, so
-   `sys.ap.sendpart` spins on one until its deadline; `sendraw` never
-   waits; and a device's end tells of no room. Every waiter is woken for
-   one free slot. A sender that must not wait, as the compositor telling
-   a client, sends in a `select` beside a `default`.
-2. **A link on one instance.** Two link cells in one instance relay
-   Channels over a byte path between them that a test can delay, reorder
-   across Channels, drop and cut, all from a seed. It carries values and
-   Channel ends, closes by count and keeps the lease. Acceptance:
-   `tests.ping` and `tests.pong` pass unchanged through the link, a cut
-   closes both sides after the grace period, a pause shorter than it
-   loses nothing, and one seed gives one run.
+1. **A sender waits for room.** Built. An ordinary `send` can wait for
+   a queue slot (`tests.room`). A blocking `select` send can wait for
+   buffer space or a receiver (`tests.select_send`). Both use
+   [ROOM](mailbox.md#3-sending-depth-pending-sends-taken). Every waiter
+   wakes to retry. `sys.ap.sendpart` puts its deadline before its send.
+   A sender that must never wait uses `default`. Two limits remain for
+   a future caller or link. `sendraw` never waits and a device's end
+   gives no wake for room.
+2. **A link on one instance.** Built in [sys.link](../src/sys/link.g).
+   [tests.link](../src/tests/link.g) runs two link cells, delays, drops,
+   reorders and cuts frames and drives both clocks. The same seed replays
+   the same two-Channel trace. A pause loses nothing if the next renewal
+   completes before the current term expires. A lasting cut
+   in either or both directions closes the far end first. The 1,000
+   round trips use the unchanged `tests.ping_pong.pong` loop. Both
+   `tests.ping` and the C pair also share Memory with a live writer,
+   which cannot cross (2.3).
+
+   The first Channel carries a fixed value of at most 3,952 bytes and
+   optionally one sending and one receiving end for values of that type.
+   The value must be free of handles and [relative links](lang.md#links).
+   G cannot copy a field containing links out of the offer. Export each
+   direction once. Move the last local reader and clone a shared writer
+   at the destination. The link has eight slots for these directions and
+   one unacknowledged frame per direction. A last writer's close follows
+   its data. A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
+   tells the link when the last reader goes, even while idle. The test
+   uses a term of 24 ticks and a margin of four. The term includes time
+   since the last answered ask was sent and time to renew after the path
+   returns. Production times and how to handle sleep remain open.
 3. **A link through the AP.** Two instances of one account relay a
    link's sealed frames over a topic. Acceptance: ping on one Mac and
    pong on another, with the round trip as a
@@ -257,8 +270,6 @@ have nothing in flight.
   (`in shared`), which is a pinned revision and could be fetched by hash.
 - What a far instance grants a cell started on it, a GPU or the network
   among them. That is its init's policy.
-- Whether `select`'s send case is woken by `ROOM` or by a send that can
-  be taken back.
 
 ## 5) Out of scope
 

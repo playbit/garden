@@ -150,7 +150,7 @@ sequenceDiagram
 
 - **`MSG_SEND`** 8: a = the endpoint handle (SEND), b = the payload's
   IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `sys_attachment[e]` array or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
-  slot's flags `SYS_MSG_NOW`, `SYS_MSG_ROOM` or 0. The payload is copied at once.
+  slot may set either or both of `SYS_MSG_NOW` and `SYS_MSG_ROOM`. The payload is copied at once.
 - **A send completes at once or is pending.** The message is queued at E
   and `sv` offers it to E's takers (section 4) before the op returns. It
   completes at once, result 0, when a taker took it during the send, or
@@ -171,20 +171,25 @@ sequenceDiagram
   for its own message to be taken would wait d takes longer than Go's,
   and a program that sends d + 1 values and then waits for the receiver's
   reply would deadlock where Go's does not (decision 3).
-- **The 16 slots are the limit of the queue.** With all 16 used the send
-  is `SYS_E_FULL`, a refusal: nothing in `sv` waits for room, and nothing
+- **The 16 slots are the limit of the queue.** With all 16 used a send
+  without `SYS_MSG_ROOM` is refused with `SYS_E_FULL`. Nothing
   of the sender's is kept, no message, no capability, no place in the
   queue.
-- **`SYS_MSG_ROOM`** asks to be told of room. The refusal is then
-  `SYS_E_AGAIN`, and the cell is owed one `SYS_EVENT_ROOM` (endpoint =
-  the handle the send named, size 8, the payload 0) when a message has
-  left that queue or its direction has closed. The event says to send
-  again and no more: every sender that waited is told at once, in the
-  order they asked, so another may have the slot by then, and that
-  refusal asks anew; after a close the send again is `SYS_E_CLOSED`.
-  Repeated requests through one handle share a wait until the next take
-  or close. If the queue fills again, the handle can start another wait
-  while its previous event still awaits space on the CQ.
+- **`SYS_MSG_ROOM`** asks for a wake on refusal for lack of room.
+  `SYS_E_AGAIN` means a retry is owed. Normally the handle waits for
+  one `SYS_EVENT_ROOM` (endpoint = the handle, size 8, payload 0).
+  The check and registration share the lock. An ordinary send needs
+  a free queue slot. With `SYS_MSG_NOW` it needs space within the
+  buffer depth or, at depth zero, an empty queue and a taker with
+  CQ space. The delivery walk sees that taker when it gets credit,
+  acquires RECV or releases CQ space and rings. Credit used up by
+  an older message gives no such wake.
+  All waiters share one list. A take from a full queue, space opening
+  in the buffer, a ready taker on an empty rendezvous or a close wakes
+  the list in order. A wake asks the sender to retry. A free queue slot
+  can wake a NOW sender too early, another sender can win first, and
+  retry after close gives `SYS_E_CLOSED`. Requests on one handle share
+  a wait. It can start another while an earlier note awaits CQ space.
   To the `WAIT` that shares its doorbell `SYS_E_AGAIN` is a refusal like
   any other, and that `WAIT` does not park ("A send and the `WAIT`"
   below). The wait is the handle's: it goes with the handle when that
@@ -192,18 +197,23 @@ sequenceDiagram
   event comes for it. An event already owed when the handle leaves, one
   that waits for a place on the CQ, still comes and names no handle (0),
   as a TAKEN does ("Who is told" below). No op takes a wait back: it
-  stays until the queue moves or closes, whatever became of the sender.
+  stays until a wake or the handle leaves, whatever became of the sender.
   A wait is one of the cell's pending sends until its event
-  is on the CQ. At `SYS_SENDS_PENDING_MAX` a new wait is refused with
-  `SYS_E_FULL`. A request on a handle already waiting still returns
-  `SYS_E_AGAIN`. ROOM, TAKEN and CLOSED notes are posted in the order
-  they arose. With `SYS_MSG_NOW` the flag is `SYS_E_INVALID`: no
-  event says when a send would complete at once, which on a rendezvous
-  is when a receiver is ready, and `select`'s send case is still tried
-  and not waited for. An end `sv` keeps for a device, the clipboard's, a
+  is on the CQ. A request on a handle already waiting still returns
+  `SYS_E_AGAIN`. Per-handle ROOM, TAKEN and CLOSED notes are posted in the order
+  they arose. An end `sv` keeps for a device, the clipboard's, a
   port's or the network's, sends no ROOM event, and its refusal stays
   `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
   until the send completes (lang.md 4).
+- **At the pending limit.** An ordinary send needing a new wait returns
+  `SYS_E_FULL`. With NOW and ROOM the result is `SYS_E_AGAIN`. Instead
+  of adding a waiter to that queue, `sv` remembers one request for
+  the cell. After posting the queued notes, if a pending slot is free,
+  it posts a single ROOM with endpoint 0 and clears the request. A
+  completion on another Channel or a waiting handle leaving the table
+  can free the slot. No slot is reserved. G retries all blocking choices
+  waiting for ROOM on a zero endpoint. A late note for a retired handle
+  can cause the same harmless retry.
 
 ```mermaid
 sequenceDiagram
@@ -220,10 +230,31 @@ sequenceDiagram
   A->>S: MSG_SEND on F with SYS_MSG_ROOM, the same message
   S-->>A: result 0 or a seq: queued, or SYS_E_AGAIN where another sender had the slot first
 ```
-- **`SYS_MSG_NOW`** makes the send succeed only if it would complete at
-  once, else `SYS_E_FULL` without queuing anything. It is what `select`
-  on a send needs: a case that completes now or is not taken; on a
-  rendezvous it succeeds exactly when a receiver is waiting with room.
+- **`SYS_MSG_NOW`** makes a send succeed only if it completes at once.
+  On refusal the sender keeps its handles and nothing queues. A
+  `select` with `default` uses NOW alone. A blocking one adds ROOM.
+  The coroutine keeps the offers and retries the whole choice when
+  woken. If another case has already won, there is no offer to retry.
+
+```mermaid
+sequenceDiagram
+  participant A as AP
+  participant S as sv
+  participant B as Source
+  A->>S: Fragment 17, NOW + ROOM
+  S-->>A: AGAIN, all 16 slots full
+  B->>S: Pull one fragment
+  S->>B: Fragment 1
+  S-->>A: ROOM
+  A->>A: Retry from the first case, until deadline
+  alt deadline reached
+    A->>A: Drop fragment 17
+  else still in time
+    A->>S: Fragment 17, NOW + ROOM
+    S-->>A: Accepted or refused again
+  end
+```
+
 - **A send and the `WAIT` for its answer share a doorbell.** A cell that
   sends and then waits rings twice, for its `MSG_SEND` and for its
   `WAIT`. Pushed as two slots and rung once (`cell_msg_send_wait`,
@@ -272,14 +303,18 @@ sequenceDiagram
   S-->>A: SYS_E_RIGHTS in the send's slot#59; the WAIT completes with 0, A does not sleep
 ```
 
-- **A pending send is bounded.** A cell may have at most
-  `SYS_SENDS_PENDING_MAX` sends pending, counting the TAKEN and CLOSED
-  events they will produce until those are on its CQ, and each handle
-  that waits for room as one until its ROOM is; a send that would
-  be pending beyond it is `SYS_E_FULL`. The limit of 128 matches the
-  language's coroutine table. A pending `sendraw` counts even after the
-  call returns. A pending send or a handle's wait for room also keeps
-  its slot when the coroutine waiting for it is canceled.
+- **A pending send is bounded.** A cell has `SYS_SENDS_PENDING_MAX`
+  slots. A pending send holds one until its TAKEN or CLOSED reaches the
+  CQ. Count each active per-handle wait and each unposted per-handle
+  ROOM separately. For example, two deferred ROOM notes and a new wait
+  on the same handle occupy three slots. The cell-wide retry costs no
+  slot. At the limit, an ordinary send needing a slot returns `SYS_E_FULL`.
+  The limit of 128 matches the language's coroutine table. A pending
+  `sendraw` counts even after the call returns. A pending send or a
+  handle's wait for room also keeps its slot when the coroutine waiting
+  for it is canceled. One blocking `select` can ask on several handles.
+  A losing case's wait can outlive the choice, but has no value or
+  handles to send.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
@@ -766,7 +801,7 @@ and CLOSED.
 | `SYS_OP_CELL_FORK` | 27 | |
 | `SYS_OP_CELL_READY` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
-| `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit; not with `SYS_MSG_NOW` |
+| `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit after `SYS_MSG_NOW` |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
@@ -898,7 +933,7 @@ flowchart TB
   a message is a slot of `caps` placed by the type's descriptor, a
   `CAP_CLONE` of the cell's capability or the capability itself when it
   is the side's last there; a send that is pending parks on its seq
-  until TAKEN or CLOSED; `select`'s send case is NOW; a cell is counted
+  until TAKEN or CLOSED; a blocking `select` retries on ROOM. A cell is counted
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_COUNTED` on typed channel import and on a raw Mailbox grant.
   Either can alias an active reader. Normally G pushes one credit per
@@ -921,8 +956,7 @@ flowchart TB
   own handle kept; or a channel's sending handle, which goes in the
   `handles[1]` as a typed message's does. What the runtime works around
   is in lang.md 8:
-  standing from arrival, no event for the moment a send would complete
-  at once, no op that says a capability's kind.
+  standing from arrival and no op that says a capability's kind.
 
 ## 10) Measurements
 
@@ -1041,12 +1075,12 @@ Each is a `Decision:` comment at the place in the code.
     (section 3).
 14. **A full queue is a refusal, and a sender may ask to be told of
     room.** `sv` keeps nothing of a refused send but which handles wait,
-    and tells all of them at a take or a close, to send again. One told
+    and tells all of them to retry on room or close. One told
     alone that did not send would leave the rest waiting beside a free
     slot. Many senders at one full queue are all woken for one slot; a
-    fairer hand-out waits for a program that needs it. A send that must
-    complete at once (`SYS_MSG_NOW`, `select`'s send case) is told
-    nothing, and neither is one toward a device's end (section 3).
+    fairer hand-out waits for a program that needs it. NOW and ROOM
+    compose so that a `select` can wait without committing any send.
+    A device's end gives no such wake (section 3).
 15. **A stop makes a waiting cell runnable** before waking it, so that the
     deadlock rule counts a cell about to end as one that can act
     (sections 6 and 8).
