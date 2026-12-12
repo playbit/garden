@@ -504,6 +504,13 @@ int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t ca
 int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
 int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 
+/* One in-memory key set and KVTS session for std.kvts. */
+int64_t cell_kvts_reset(const uint8_t* key, size_t len);
+int64_t cell_kvts_insert(const uint8_t* key, size_t len);
+int64_t cell_kvts_begin(bool pull);
+int64_t cell_kvts_feed(const uint8_t* frame, size_t len);
+int64_t cell_kvts_next(uint8_t* dst, size_t cap, int64_t* count);
+
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
  * same binary's tree in every Garden, the replica id from the id and the

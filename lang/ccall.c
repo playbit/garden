@@ -772,6 +772,20 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (strncmp(bi->name, "std.kvts.", 9) == 0) {
+        char values[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
+        temp_new(em, ntype(em, n), out);
+        const char* op = bi->name + 9;
+        const char* a = values[0];
+        if (!strcmp(op, "begin"))
+            eline(em, "%s = cell_kvts_begin(%s);", out, a);
+        else if (!strcmp(op, "next"))
+            eline(em, "%s.r0 = cell_kvts_next(%s.data, %s.len, &%s.r1);", out, a, a, out);
+        else
+            eline(em, "%s = cell_kvts_%s(g_slice_data(&%s), g_slice_len(&%s));", out, op, a, a);
+        return;
+    }
     if (strncmp(bi->name, "std.replica.", 12) == 0) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);

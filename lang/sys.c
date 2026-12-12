@@ -78,6 +78,11 @@ static const struct builtin builtins[] = {
     { "std.atomic.swap", "view byte, int, T -> T", SB_NONE }, /* the old value */
     { "std.atomic.cas", "view byte, int, T, T -> bool", SB_NONE },
     { "std.atomic.fence", "", SB_NONE },
+    { "std.kvts.reset", "str -> int", SB_NONE },
+    { "std.kvts.insert", "str -> int", SB_NONE },
+    { "std.kvts.begin", "bool -> int", SB_NONE },
+    { "std.kvts.feed", "str -> int", SB_NONE },
+    { "std.kvts.next", "view byte -> int, int", SB_NONE },
     { "std.replica.open", "str, view byte, bool -> int", SB_NONE },
     { "std.replica.publish", "ref wchan arr byte, u64, str -> int", SB_NONE },
     { "std.replica.limits", "str -> int", SB_NONE },

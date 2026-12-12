@@ -2726,11 +2726,17 @@ static void wire(void) {
         if (fs_pair[0].scope) {
             int64_t child, admin = boot_channel(&child);
             int64_t caps[] = { peer, fs_peer_local };
-            int64_t directions[] = {
-                fs_pair[0].pulling, fs_pair[1].scope ? fs_pair[1].pulling : -1
+            /* sys.fs.transport.Boot: two directions and two Mailbox slots. */
+            struct {
+                int64_t             first, second;
+                struct sys_cap_slot port, owner;
+            } boot = {
+                .first = fs_pair[0].pulling,
+                .second = fs_pair[1].scope ? fs_pair[1].pulling : -1,
+                .port.tag = 1,
+                .owner.tag = 1
             };
-            if (uncounted(child) < 0
-                || cell_msg_send(admin, directions, sizeof directions, caps, 2, 0) < 0)
+            if (uncounted(child) < 0 || cell_msg_send(admin, &boot, sizeof boot, caps, 2, 0) < 0)
                 fail("filesystem peer boot");
             drop(admin);
             fs_peer_local = 0;
