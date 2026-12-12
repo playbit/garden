@@ -220,8 +220,9 @@ end, since one session at a time is the rule.
 ### Paired filesystem inventory
 
 The explicit filesystem test link carries one pull in each configured
-direction. Init gives the transport the peer port and a session on the
-filesystem owner. Only the owner holds the private archive. The owner fixes
+direction. Init gives the [G transport](../src/sys/fs/transport.g) the
+peer port and a session on the [filesystem owner](../src/sys/fs/peer.g).
+Both are duplex Mailboxes. Only the owner holds the private archive. The owner fixes
 the inventory at the start of each direction and offers v7 records from
 the granted subtree and author epoch. Both sides use
 a volatile KVT with key `SHA256("GRDNFSI1" || filesystem[16] || epoch[16] ||
@@ -232,6 +233,14 @@ Distinct contents at one sequence produce separate keys so the owner can
 detect an identity conflict. The puller collects the missing keys in sequence
 order. Every dependency outside this inventory must already be installed,
 including earlier edits under a different grant in the same author epoch.
+
+[`std.kvts`](../src/std/kvts.g) gives the transport one in-memory key
+set per cell. `reset` starts a new set, `insert` adds keys and `begin`
+seals it for a pull or a serve. The [runtime](../cell/inventory.c) calls
+the C engine. `next` copies an outgoing frame or a missing key into G
+memory, requests a frame from `feed`, or reports completion or an error.
+The transport drains outgoing frames before acting on errors. Resetting
+also discards an interrupted walk without touching an owner's store.
 
 A new transport sends raw byte 253 (restart) followed by its 16-byte local
 mount epoch, each byte encoded as two nibbles, high first. Its peer answers

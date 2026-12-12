@@ -1460,8 +1460,9 @@ The harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
-filesystem owner (`fs=0 /apps/fspeer.g.bin`) and the transport
-(`peer=1 /apps/fspeer.bin`). It connects their private Unix sockets and
+filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
+transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
+It connects their private Unix sockets and
 forwards bytes. Init supplies the local grant from
 `fspeer=send,scope,first-last,epoch` or `fspeer=pull,scope,first-last,epoch`.
 Here `scope` is the subtree File ID and `epoch` is the author's two
