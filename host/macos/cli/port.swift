@@ -1878,7 +1878,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var reason = ""
-    guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 210000, onRecord: { type, bytes in
+    guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
         if type == AGENT_SOURCE_OUT {
             guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
             linked = hashHex(bytes[...])
@@ -1893,7 +1893,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
             if let end = c.earlyEnds?[cell], end.incarnation == incarnation { c.startEnd = end }
             c.earlyEnds = nil
         }
-    }) else { throw Failure("no DONE for the start within 210 s", lost: true) }
+    }) else { throw Failure("no DONE for the start within 270 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
@@ -2203,12 +2203,11 @@ func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
 func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void,
                    file: (String, ArraySlice<UInt8>) -> Void = { _, _ in }, base: ([UInt8]) -> Void = { _ in }) throws -> Int64 {
     try sendRecord(c, AGENT_SOURCE, try sourcePayload(q))
+    let seconds = q.kind == SOURCE_BUILD ? 180 : 120 // between records, as in AgentPort.limits
     var bad: String? = nil
     while true {
-        // An operation may take seconds, an import or a check of a large
-        // tree, and its records come as the cell says them: 120 s between two.
-        guard let r = try recvRecord(c, timeoutMs: 120_000) else {
-            throw Failure("no answer from the source cell of \(c.instance.name): the connection ended, or nothing came within 120 s", lost: true)
+        guard let r = try recvRecord(c, timeoutMs: seconds * 1000) else {
+            throw Failure("no answer from the source cell of \(c.instance.name): the connection ended, or nothing came within \(seconds) s", lost: true)
         }
         let p = r.payload
         switch r.type {

@@ -18,8 +18,10 @@ ROOTS = [line[22:] for line in (REPO / "lang/test/source-pack-v2.hex").read_text
 
 
 def garden(op, instance, *args, text=None, check=True):
+    # Desktop builds by hash. Pong builds through run and garden_build.
+    timeout = 180 if op in ("build", "run", "mcp") else 120
     r = subprocess.run([CLI, op, "-n", instance, *args], cwd=REPO, input=text,
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
         raise RuntimeError(f"{op} {instance} {args}: {r.stdout}{r.stderr}")
     return r

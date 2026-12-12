@@ -1,4 +1,4 @@
-/* A2 through A4, docs/sv_plan.md. The ring and mailbox (sv/cell.c and sv/mailbox.c) and
+/* A2 through A5, docs/sv_plan.md. The ring and mailbox (sv/cell.c and sv/mailbox.c) and
  * the capability table, Space pool and store run here on the Mac under ASan and
  * UBSan, over a model of the shell and the host, driven by a byte string.
  *
@@ -83,7 +83,9 @@
  * gmake fuzz writes a failing input under _build/fuzz. Replay one with
  * `_build/ringtest <file>`, which also shows what sv printed.
  * `_build/ringtest seeds <dir>` writes the build's streams as files, a
- * fuzzer's first corpus (gmake fuzz).
+ * fuzzer's first corpus (gmake fuzz). `_build/ringtest --clones [file]`
+ * prints the clone decisions in each seed once or in one replay file
+ * for the Lean comparison (gmake conform).
  *
  * What the model leaves out, so no run reaches the code behind it: the
  * flush timer, reclamation thread, ports, UDP, clipboard, the inspector's
@@ -249,6 +251,24 @@ static void core_failed(void) {
     fprintf(stderr, "ringtest: seed %u, byte %zu: a check of the core's failed\n", m.seed, m.at);
 }
 #define CHECK(expr) ((expr) ? (void)0 : fail(#expr, __LINE__))
+
+/* The arguments and answer of the core's rights check, after lookup
+ * but before a clone needs room. Keep the seed and byte for replay. */
+static bool trace_clones;
+
+void host_clone_decision(uint32_t kind, uint32_t held, uint64_t requested, bool allowed) {
+    if (trace_clones)
+        CHECK(
+            printf(
+                "%u %zu %u %u %" PRIu64 " %u\n",
+                m.seed,
+                m.at,
+                kind,
+                held,
+                requested,
+                (unsigned)allowed)
+            > 0);
+}
 
 static uint8_t next(void) {
     return m.at < m.size ? m.bytes[m.at++] : 0;
@@ -5518,6 +5538,27 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 22);
 }
 
+/* The two exceptions to ordinary narrowing, and a request whose
+ * low word alone would be legal. Leave the children for teardown. */
+static void clone_trace(void) {
+    struct sys_slot clone = {
+        .op = SYS_OP_CAP_CLONE, .a = handle(sv_cell(0), SYS_OBJ_CLIPBOARD), .b = SYS_RIGHT_WRITE
+    };
+    CHECK(mail_op(0, clone) > 0);
+    clone.b |= UINT64_C(1) << 32;
+    CHECK(mail_op(0, clone) == SYS_E_RIGHTS);
+
+    clone.a = (uint64_t)space_paid(sv_cell(0), SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    clone.b = SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE;
+    int64_t snapshot = mail_op(0, clone);
+    CHECK(snapshot > 0);
+    clone.a = (uint64_t)snapshot;
+    clone.b = SYS_RIGHT_SNAPSHOT;
+    CHECK(mail_op(0, clone) > 0);
+    clone.b = SYS_RIGHT_READ;
+    CHECK(mail_op(0, clone) == SYS_E_RIGHTS);
+}
+
 /* b, at its share and waiting on bh with a credit, takes what a sends
  * during the send's own offer, before the send has made a loan's lender
  * dormant or a narrowed move's hold (sv/mailbox.c, attachment_sent): the
@@ -5840,6 +5881,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     space_trace();
+    clone_trace();
     world_end();
     run_start(bytes, size, seed);
     grant_trace();
@@ -6056,6 +6098,25 @@ static void key_records(void) {
     CHECK(k.text_size == 1 && k.text[0] == 'e');
 }
 
+static int replay(const char* path) {
+    static uint8_t bytes[1 << 20];
+    FILE*          f = fopen(path, "rb");
+    if (!f) {
+        perror(path);
+        return 1;
+    }
+    size_t size = fread(bytes, 1, sizeof bytes, f);
+    bool   complete = fgetc(f) == EOF && !ferror(f);
+    if (fclose(f) != 0 || !complete) {
+        fprintf(stderr, "ringtest: cannot read %s in full (limit %zu bytes)\n", path, sizeof bytes);
+        return 1;
+    }
+    uint64_t answer = run(bytes, size, 0);
+    if (!trace_clones)
+        printf("ringtest: %s: %016" PRIx64 "\n", path, answer);
+    return fflush(stdout) != 0;
+}
+
 int main(int argc, char** argv) {
     static uint8_t seeded[STREAM];
     if (argc == 3 && strcmp(argv[1], "seeds") == 0) { /* the streams as a fuzzer's first corpus */
@@ -6072,17 +6133,23 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (argc == 2) { /* replay one input, with what sv prints */
-        static uint8_t bytes[1 << 20];
-        FILE*          f = fopen(argv[1], "rb");
-        if (f == NULL) {
-            perror(argv[1]);
-            return 1;
+    if (argc >= 2 && strcmp(argv[1], "--clones") == 0) {
+        trace_clones = host_quiet = true;
+        if (argc == 2) {
+            for (uint32_t seed = 1; seed <= SEEDS; seed++) {
+                stream(seed, seeded, sizeof seeded);
+                run(seeded, sizeof seeded, seed);
+            }
+            return fflush(stdout) != 0;
         }
-        size_t size = fread(bytes, 1, sizeof bytes, f);
-        fclose(f);
-        printf("ringtest: %s: %016" PRIx64 "\n", argv[1], run(bytes, size, 0));
-        return 0;
+        argc--;
+        argv++;
+    }
+    if (argc == 2)
+        return replay(argv[1]);
+    if (argc != 1) {
+        fprintf(stderr, "usage: ringtest [--clones] [file] | ringtest seeds <dir>\n");
+        return 1;
     }
     key_records();
     struct sys_input mark = {

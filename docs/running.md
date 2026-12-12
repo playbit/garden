@@ -111,9 +111,10 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
-Run `gmake test-compiler-parity` on Apple silicon to compare the guest's Hello
-and Home binaries byte-for-byte with the pinned Mac helper and check that
-starting Hello by program hash reuses the cached binary across a reboot.
+Run `gmake test-compiler-parity` on Apple silicon to check the packaged service's
+deadline against `cell/build.h`, compare the guest's Hello and Home binaries
+byte-for-byte with the pinned Mac helper and check that starting Hello by
+program hash reuses the cached binary across a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
@@ -784,6 +785,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
 | The supervisor's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
+| Supervisor clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#supervisor-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
@@ -837,6 +839,34 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 ./run.sh incognito=1 compositor=0 gpu=3 input=tests/clicker-scale.input \
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
+
+### Supervisor conformance and proofs
+
+The ordinary build and fuzzer run without Lean. For the two optional
+targets, use the Lean version in [the pin](../sv/spec/lean-toolchain).
+With Elan, run `elan toolchain install "$(cat sv/spec/lean-toolchain)"`
+from the repository root. The targets run Lean from `sv/spec/`.
+
+```sh
+gmake prove
+gmake conform
+gmake conform INPUT=_build/fuzz/ring/seed-1  # after gmake fuzz
+```
+
+`prove` checks attenuation and transitivity of the [clone rights
+rule](../sv/spec/Clone.lean). `conform` replays all 32 seeds once or the
+single file named by `INPUT` (up to 1 MiB). The harness writes each
+`CAP_CLONE` rights check after lookup and before reservation to
+`_build/clone.trace`. Each line gives the seed (0 for a file), byte
+position, object kind, source mask, requested mask and core decision
+(1 allows). Lean stops on a mismatch and reports the inputs. Other
+operations run in the harness without a Lean comparison.
+
+Both targets report a stale specification if the core, its test headers
+or the ring harness changed. Review the reported diff against the rule,
+update the model as needed, then copy `_build/sv-spec.sha256` to
+`sv/spec/sources.sha256` and rerun both targets. Include the updated
+hashes in the reviewed change.
 
 ### Frequently changing GUI text
 

@@ -26,7 +26,8 @@ $(WORKER_BUILD)/cell.flags: force-worker-flags
 $(SDK_OBJS): $(WORKER_BUILD)/cell.flags
 else
 WORKER_C_FLAGS := -Oz -DNDEBUG
-WORKER_CXX_FLAGS := -Oz -DNDEBUG -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination
+# CMake probes the C++ flags before LLVM_ENABLE_LTO takes effect.
+WORKER_CXX_FLAGS := -Oz -DNDEBUG -fvisibility=hidden -flto=full -fwhole-program-vtables -fvirtual-function-elimination
 WORKER_UNWIND := OFF
 WORKER_LTO := Full
 WORKER_EPHEMERAL_CC := OFF

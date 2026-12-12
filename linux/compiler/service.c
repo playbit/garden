@@ -5,6 +5,7 @@
 #include "cell/build_cache.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -25,9 +27,38 @@ static void fail(const char* op) {
     exit(1);
 }
 
+// Garden's kernel has no setitimer for alarm(). A single job owns the
+// stream from the first header byte through the reply. Zero means idle.
+static int64_t deadline_ms;
+
+static int64_t now_ms(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now))
+        fail("clock");
+    return now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int ready(int fd, short events, int64_t until) {
+    struct pollfd p = { .fd = fd, .events = events };
+    for (;;) {
+        int64_t left = until - now_ms();
+        if (left <= 0)
+            return 0;
+        int n = poll(&p, 1, (int)left);
+        if (n >= 0)
+            return n; // On pipe closure, let read or write report it.
+        if (errno != EINTR)
+            fail("poll");
+    }
+}
+
 static int read_all(int fd, void* buf, size_t size) {
     unsigned char* at = buf;
     while (size) {
+        if (fd == 0 && deadline_ms && !ready(fd, POLLIN, deadline_ms)) {
+            errno = ETIMEDOUT;
+            return 0;
+        }
         ssize_t n = read(fd, at, size);
         if (n < 0 && errno == EINTR)
             continue;
@@ -43,6 +74,13 @@ static int write_all(int fd, const void* buf, size_t size) {
     const char* at = buf;
     while (size) {
         ssize_t n = write(fd, at, size);
+        if (n < 0 && errno == EAGAIN && fd == 1) {
+            // Allow a terminal error one second to reach Source.
+            if (ready(fd, POLLOUT, deadline_ms + 1000))
+                continue;
+            errno = ETIMEDOUT;
+            return 0;
+        }
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
@@ -117,7 +155,12 @@ static void limit(int kind, rlim_t value) {
         _exit(125);
 }
 
-static unsigned phase(char* argv[], unsigned seconds) {
+enum { PHASE_TIMEOUT = 256 }; // outside the child exit status range
+
+static unsigned phase(char* argv[]) {
+    int64_t left = deadline_ms - now_ms();
+    if (left <= 0)
+        return PHASE_TIMEOUT;
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0)
@@ -133,18 +176,27 @@ static unsigned phase(char* argv[], unsigned seconds) {
         limit(RLIMIT_CORE, 0);
         limit(RLIMIT_FSIZE, 64u << 20);
         limit(RLIMIT_AS, 1u << 30);
-        limit(RLIMIT_CPU, seconds);
-        alarm(seconds);
+        limit(RLIMIT_CPU, (left + 999) / 1000);
         worker_confine();
         char* env[] = { NULL };
         execve("/garden-llvm", argv, env);
         _exit(125);
     }
+    // The child stays ours until waitpid, including if it exits before
+    // pidfd_open or between the timeout and kill.
+    int fd = (int)syscall(SYS_pidfd_open, pid, 0);
+    if (fd < 0)
+        fail("pidfd_open");
+    int done = ready(fd, POLLIN, deadline_ms);
+    if (close(fd) || (!done && kill(pid, SIGKILL) && errno != ESRCH))
+        fail("finish compiler phase");
     int status;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR)
             fail("waitpid");
     fprintf(stderr, "cc-service: %s pid=%d status=%d\n", argv[1], pid, status);
+    if (!done || now_ms() >= deadline_ms)
+        return PHASE_TIMEOUT;
     return WIFEXITED(status) ? (unsigned)WEXITSTATUS(status) : 0x80000000u | WTERMSIG(status);
 }
 
@@ -178,21 +230,10 @@ static void reply_error(uint32_t id, struct build_error error, const char* reaso
     send_bytes(diag, size);
 }
 
-static unsigned remaining(time_t deadline) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now))
-        fail("clock");
-    return deadline > now.tv_sec ? (unsigned)(deadline - now.tv_sec) : 0;
-}
-
 static void build(struct build_header h, char* link[], int scratch) {
-    struct timespec start;
-    if (clock_gettime(CLOCK_MONOTONIC, &start))
-        fail("clock");
-    time_t deadline = start.tv_sec + BUILD_SECONDS;
-    int    fd = scratch ? open("job/app.c", O_WRONLY | O_CREAT | O_EXCL, 0600) : -1;
-    int    stored = fd >= 0;
-    char   buf[65536];
+    int  fd = scratch ? open("job/app.c", O_WRONLY | O_CREAT | O_EXCL, 0600) : -1;
+    int  stored = fd >= 0;
+    char buf[65536];
     for (uint32_t left = h.size; left;) {
         size_t n = left < sizeof buf ? left : sizeof buf;
         if (!read_all(0, buf, n))
@@ -211,15 +252,12 @@ static void build(struct build_header h, char* link[], int scratch) {
         return;
     }
     char*    cc[] = { "garden-llvm", "cc", "-c", "job/app.c", "-o", "job/app.o", NULL };
-    unsigned seconds = remaining(deadline);
-    unsigned stage = BUILD_COMPILE, status = seconds ? phase(cc, seconds) : 0;
-    if (!status && seconds) {
+    unsigned stage = BUILD_COMPILE, status = phase(cc);
+    if (!status) {
         stage = BUILD_LINK;
-        seconds = remaining(deadline);
-        if (seconds)
-            status = phase(link, seconds);
+        status = phase(link);
     }
-    if (!seconds || status == (0x80000000u | SIGALRM)) {
+    if (status == PHASE_TIMEOUT) {
         reply_error(
             h.id,
             (struct build_error){ BUILD_SERVICE, BUILD_TIMEOUT, 0 },
@@ -278,6 +316,8 @@ static void build(struct build_header h, char* link[], int scratch) {
 
 int main(void) {
     grant();
+    if (fcntl(1, F_SETFL, O_NONBLOCK))
+        fail("reply pipe");
     // The SDK is immutable, with a single writable, size-limited scratch mount.
     if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)
         || mount("/cc", "/cc", NULL, MS_BIND, NULL)
@@ -307,21 +347,19 @@ int main(void) {
         struct build_header h;
         if (!read_all(0, &h, 1))
             return 0;
-        // Bound the complete frame, including a stalled read, reply or wait.
-        // Leave one second for a phase to report its own timeout.
-        alarm(BUILD_SECONDS + 1);
+        deadline_ms = now_ms() + BUILD_SECONDS * 1000;
         if (!read_all(0, (char*)&h + 1, sizeof h - 1))
             fail("truncated build header");
         if (h.magic != BUILD_MAGIC || h.kind != BUILD_C || h.id != id || !h.size
             || h.size > BUILD_C_MAX)
             fail("invalid build frame");
-        fprintf(stderr, "cc-service: build %u input=%u\n", id, h.size);
+        fprintf(stderr, "cc-service: build %u input=%u limit=%ds\n", id, h.size, BUILD_SECONDS);
         int scratch = !mount(
             "tmpfs", "job", "tmpfs", MS_NOEXEC | MS_NODEV | MS_NOSUID, "size=160m,mode=0700");
         build(h, link, scratch);
         if (scratch && umount("job"))
             fail("release job scratch");
-        alarm(0);
+        deadline_ms = 0;
     }
     return 0;
 }
