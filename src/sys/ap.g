@@ -173,7 +173,8 @@ type Transfer = rec
   root arr 32 byte,
   attempt arr 8 byte,
   peer arr 16 byte,
-  request arr 8 byte
+  request arr 8 byte,
+  wantby MonoTime
 
 -- Forward a terminal sentinel as well as messages. A select receive alone
 -- does not wake on closure, so an idle remote subscription also ends.
@@ -222,19 +223,12 @@ fn fragment source ref Source, chunk str -> arr byte = {
 
 -- Source synchronously commits each PACK. A large closure can fill the
 -- inter-cell pending queue while the next verified frame is already here.
--- A send would wait for room with no deadline, so this tries, as a
--- select's case beside a default, until the deadline. The case goes only
--- if it completes at once, which on this Channel, whose 16 slots are all
--- buffer (apps/init.c, pair), is whenever one is free.
+-- Check the deadline before each attempt, including after a wake.
 fn sendpart source ref Source, bytes str, deadline MonoTime -> bool = {
-  while monotime () < deadline {
-    let went = select {
-      send source.out (copy bytes) => true
-      default => false
-    }
-    if went then return true
+  select {
+    until deadline => false
+    send source.out (copy bytes) => true
   }
-  false
 }
 
 fn notify source ref Source, op byte, data str -> bool = {
@@ -282,6 +276,8 @@ type PendingRecord = rec
   deadline MonoTime,
   data buffer 4096 byte
 
+-- An older peer can reject the inventory and stay on this topic without
+-- sending WANT. Start its response budget only on the last OFFER batch.
 fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, version int, data str, pending ref PendingRecord -> bool = {
   let zero = arr 16 byte
   if data.len == 33 && data[0] == DROP then return true
@@ -296,15 +292,22 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, ver
   if !transmit state s version t.peer data[1..data.len] then return false
   pending = PendingRecord { peer = t.peer, seq = state.seq, deadline = monotime () + 5sec }
   for b in data[1..data.len] { push pending.data b }
+  if t.mode == PUBLISH && op == OFFER && data.len >= 19 then {
+    let total = int (load u32 data 11)
+    let first = int (load u32 data 15)
+    if first + (data.len - 19) / 36 == total then t.wantby = monotime () + 30sec
+  }
   if t.mode == PUBLISH && (op == END || op == REFUSED) then {
     t.peer = zero
     t.request = arr 8 byte
+    t.wantby = 0
   }
   true
 }
 
 -- The discovery query and offer name the source-pack version.
 -- Every source-pack frame, including GET, is directed.
+-- Check before admission, including the first GET after an idle stream.
 fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, version int, source ref Source, event ref std.ap.Delivery -> bool = {
   use std.ap
   let empty = arr 16 byte
@@ -318,6 +321,11 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, ve
   }
   if !event.direct || event.data.len < 10 || event.data.len > 4096 || event.data[0] != 2 then return true
   let op = event.data[1]
+  if t.wantby != 0 && monotime () >= t.wantby then {
+    t.peer = empty
+    t.request = arr 8 byte
+    t.wantby = 0
+  }
   if t.mode == PUBLISH && op == GET then {
     let zeroid = arr 8 byte
     if event.data.len != 42 || ap.equal event.data[2..10] zeroid || !ap.equal event.data[10..42] t.root then return true
@@ -332,6 +340,7 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, ve
   }
   if !ap.equal event.sender t.peer || !ap.equal event.data[2..10] t.request then return true
   if t.mode == PUBLISH && op != GET && op != WANT then return true
+  if t.mode == PUBLISH then t.wantby = 0
   if t.mode == FETCH && op != OFFER && op != ASSETS && op != PACK && op != END && op != REFUSED then return true
   notify source RECORD event.data
 }
@@ -842,6 +851,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     }
     t.peer = arr 16 byte
     t.request = arr 8 byte
+    t.wantby = 0
     if !notify source GAP "" then return
     let pending = incoming source false
     if source.closed then return

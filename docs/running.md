@@ -76,7 +76,10 @@ Run `gmake test-lang-docs` locally to check the G examples in
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build. After a file of
+one-app builds even if another app prevents a full build. If the bootstrap
+runtime's code or exports change, run a full `gmake` for the target to
+update the supervisor in an existing image. Rebuilding an identical
+runtime keeps one-app builds working. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
 constant in `src/` holds its id and built the image again.
@@ -146,6 +149,41 @@ for `hello from cell`, both timing lines and `exit 0`. A guest power-off
 alone gives the runner status zero. If the runner exits 3 before `sv` asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
+
+## Replace one cell's runtime
+
+Boot a local instance with the current supervisor, init and gateway once.
+For a running instance named `dev`, the following restarts the label
+`edit` with a modified `memcmp`. Its positive result changes from 1 to 7.
+Keep the old app hash to switch back. The witness keeps printing 1.
+
+```sh
+garden() { op=$1; shift; _build/garden "$op" -n dev "$@"; }
+hash_file() { shasum -a 256 "$1" | cut -d' ' -f1; }
+app=tests/fixtures/runtime-watch.c
+a=$(gmake -s runtime-app APP="$app" | tail -n1)
+garden push "$a/app.bin"
+garden start "$(hash_file "$a/app.bin")" witness discard
+garden start "$(hash_file "$a/app.bin")" edit
+sed 's/? -1 : 1;/? -1 : 7;/' cell/runtime/mem.c > "$a/seven.c"
+b=$(gmake -s runtime-app APP="$app" RUNTIME_SRC="$a/seven.c" | tail -n1)
+garden push "$b/runtime.bin"
+garden push "$b/app.bin"
+garden start "$(hash_file "$b/app.bin")" edit
+garden console -l 20
+garden start "$(hash_file "$a/app.bin")" edit
+```
+
+Use a G entry such as `APP=tests.hello.main` or a standalone C source.
+The host links just that caller and writes the pair in a fresh build
+directory. The installed SDK, guest compiler, boot and program catalog
+keep their original runtime. A fork inherits the selected runtime.
+A missing or malformed dependency fails before init stops a live label.
+Collection keeps the runtime during a live start and desktop recovery.
+To keep it after the last caller exits, use `garden pin seven "$(hash_file "$b/runtime.bin")"`
+before collecting, or push the artifact again. To run the complete test
+in a disposable instance, use `python3 tests/runtime-replace.py` after
+`gmake`.
 
 ## Choose a run
 
@@ -268,9 +306,17 @@ python3 tests/boot-source.py
 
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
+It checks that a child over 2 MiB leaves trial intact. It also boots a
+root naming `sys.home.main`, collects the binary cache, checks the surviving
+image over 1 MiB and boots again without the network or compiler.
+Only the test child starts. Home is in the catalog for the root to spawn.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's supervisor, init and gateway. Its supervisor must
-support the disk's store format.
+support the disk's store format and its init must understand the image's
+public asset catalog. Keep the three binaries from that build together.
+A supervisor with a shared runtime supplies the version its init and
+gateway require, even with the build port off. The current management
+boot activates the source slot because a version 2 init cannot read it.
 
 For a manual run, choose a new instance name. Only the management boot
 needs a gateway, Source and the local compiler.
@@ -596,6 +642,17 @@ building and starting both programs. It also checks the old authored commit,
 the recipient's existing main, and collection after pin removal. The
 printed store paths can be inspected after both VMs halt.
 
+For the [desktop closure measurement](measurements/desktop-source-sharing.md),
+build the [offline origin](#installed-ranges-with-an-offline-origin) above,
+then run `python3 tools/sharing/test-desktop.py`. The origin also holds the
+catalog blobs and acknowledges publication of their verified descriptors.
+The test interrupts Gallery, reboots both peers, finishes the transfer,
+then fetches Home, Gallery and a supervisor referencing nine programs.
+With the ordinary filesystem, no origin and no peer, it installs and builds
+all three by hash and checks collection after each drop. The supervisor
+exercises source capacity only. The [G4 test](#boot-a-shared-g-system)
+exercises the boot slots.
+
 For an existing program, use different instance names and start both Gardens
 with the following roles. Run the link in another terminal.
 
@@ -663,7 +720,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
-| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
+| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
 | The supervisor's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
 | Supervisor clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#supervisor-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
@@ -689,6 +746,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
+| [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Short and full mailbox records | Build with `tools/build-app.sh tests.mail_prefix.main` and run `./run.sh incognito=1 _build/tests/mail_prefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mail_prefix.g) |
 | Prefetched mailbox bytes | Run `./run.sh _build/tests/mail_prefetch.g.bin`. A full 16-message reservation and a queued 4 KiB reply carrying Memory coexist in either acquisition order. The final reader releases its window even if a writer survives. [Test](../src/tests/mail_prefetch.g) |
 | Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with standing messages that are read, dropped or forwarded. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty raw and typed polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |

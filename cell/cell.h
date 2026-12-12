@@ -17,7 +17,7 @@
 #include "lib/kvts.h"
 
 /* The three builtins the compiler may call in freestanding code, and apps
- * may too, with memcmp (cell/mem.c). The compiler also calls __udivti3
+ * may too, with memcmp (cell/runtime/mem.c and cell/mem.c). The compiler also calls __udivti3
  * (cell/div.c) for a 128-bit division. */
 void* memset(void* dst, int c, size_t n);
 void* memcpy(void* restrict dst, const void* restrict src, size_t n);
@@ -105,7 +105,7 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * rights1 at *endpoint1. Each needs SEND or RECV and may add delegation.
  * cell_msg_send: size payload bytes and count handles (in RAM, at most
  * SYS_MSG_CAPS, distinct, none the endpoint) to the peer of endpoint;
- * the handles leave this cell for the receiver's; flags SYS_MSG_NOW,
+ * the handles leave this cell for the receiver's; flags SYS_MSG_NOW and/or
  * SYS_MSG_ROOM or 0;
  * 0 when the send completed at once, the message's seq when it is
  * pending, which SYS_EVENT_TAKEN with that seq completes, or an error.

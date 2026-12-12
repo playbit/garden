@@ -842,7 +842,8 @@ static void boot_node(struct checker* ck, struct boot* b, uint32_t n, uint32_t d
         return;
     }
     boot_list(ck, b, e->a, d, stmt);
-    boot_list(ck, b, e->b, d, stmt);
+    if (e->kind != N_PARAM) /* A field's "in" name is a token, not a node. */
+        boot_list(ck, b, e->b, d, stmt);
     boot_list(ck, b, e->c, d, stmt);
 }
 

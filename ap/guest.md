@@ -7,6 +7,11 @@ selects peers, and authenticates and encrypts messages. The
 cell's proofs. The AP cell speaks [garden-ap/3](protocol.md) over the
 [QUIC cell's public stream interface](../docs/quic.md).
 
+The publisher reserves one requester at a time. If the requester stays
+on the topic but sends no WANT within 30 seconds of the last OFFER batch,
+the next GET can take its place. A late WANT from the old requester is
+ignored. The deadline does not cover sending the inventory or the PACKs.
+
 ```mermaid
 flowchart LR
   M[Mac runner] -->|Device secret| V[Vault cell]

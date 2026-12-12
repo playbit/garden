@@ -332,7 +332,30 @@ $(CELL_S_OBJS): $(B)/obj/cell/%.o: cell/%.S Makefile
 # CELL_FLAGS, which the release compiler's package is pinned to
 # (host/macos/package.mk, check-release-compiler).
 CELL_ISA_FLAG := -DCELL_ISA=$(CELL_ISA)
-$(B)/obj/cell/start.o: CELL_FLAGS += $(CELL_ISA_FLAG)
+
+# The same target image supplies the addresses in every start.o and the
+# executable bytes in sv. Keep its ELF for symbolizing faults.
+RUNTIME := $(B)/cell-runtime
+$(RUNTIME).o: cell/runtime/mem.c Makefile
+	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
+-include $(RUNTIME).d
+$(RUNTIME).ld: cell/runtime/runtime.ld.S cell/sys.h Makefile
+	@mkdir -p $(@D)
+	@$(CC) $(CELL_TARGET) -I. -E -P $< -o $@
+$(RUNTIME).elf: $(RUNTIME).o $(RUNTIME).ld
+	@$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -T $(RUNTIME).ld $< -o $@
+$(RUNTIME).bin: $(RUNTIME).elf
+	@$(OBJCOPY) -O binary $< $@
+# The one-app build compares this header's time to the supervisor and
+# image. A relink with identical code and exports keeps them current.
+$(RUNTIME).h: $(RUNTIME).bin $(RUNTIME).elf tools/cell-runtime.py Makefile
+	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $< > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+$(B)/obj/cell/start.o: $(RUNTIME).h
+$(B)/obj/cell/start.o: private CELL_FLAGS += $(CELL_ISA_FLAG) -I$(B)
+$(B)/obj/sv/task.o: $(RUNTIME).h
+$(B)/obj/sv/task.o: private SV_FLAGS += -I$(B)
+
 $(CELL_LIB_OBJS): $(B)/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
@@ -417,6 +440,29 @@ APP_SRC := src
 APP_CC := $(CC) $(CELL_FLAGS)
 APP_LD := $(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
+# A development pair for garden push. Keep the boot SDK, installed app
+# paths and compiler manifest unchanged. Use the ordinary cell targets
+# and flags, substituting only the entry object at the final app link.
+RUNTIME_SRC ?= cell/runtime/mem.c
+.PHONY: runtime-app
+runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(APP_LANG)
+	@set -eu; test -n "$(APP)" || { echo "set APP to a G main or C source" >&2; exit 1; }; \
+	d=$$(mktemp -d $(B)/runtime-app.XXXXXX); \
+	$(CC) $(CELL_FLAGS) -mgeneral-regs-only -c "$(RUNTIME_SRC)" -o $$d/runtime.o; \
+	$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -T $(RUNTIME).ld $$d/runtime.o -o $$d/runtime.elf; \
+	$(OBJCOPY) -O binary $$d/runtime.elf $$d/code; \
+	python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $$d/runtime.elf $$d/code $$d/runtime.bin > $$d/cell-runtime.h; \
+	$(CC) $(CELL_FLAGS) -mgeneral-regs-only $(CELL_ISA_FLAG) -I$$d -c cell/start.S -o $$d/start.o; \
+	case "$(APP)" in \
+	  *.main) tools/build-app.sh --emit $(APP_LANG) $(APP_SRC) "$(APP)" > $$d/app.c; src=$$d/app.c;; \
+	  *.c) src="$(APP)";; \
+	  *) echo "APP must name a G main or C source" >&2; exit 1;; \
+	esac; \
+	$(APP_CC) -c "$$src" -o $$d/app.o; \
+	$(APP_LD) $(subst $(B)/obj/cell/start.o,$$d/start.o,$(APP_OBJS)) $$d/app.o -o $$d/app.elf; \
+	$(OBJCOPY) -O binary $$d/app.elf $$d/app.bin; \
+	echo $$d
+
 APP_NM := $(NM)
 APP_OBJCOPY := $(OBJCOPY)
 APP_START := 0000000040000000
@@ -424,7 +470,7 @@ APP_START := 0000000040000000
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok). It also refuses after a change of one of
 # SYSTEM_ASSETS, until make has built the image with its catalog again.
-APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
+APP_WATCH := Makefile tools/app-backend.c tools/cell-runtime.py cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
 # When this make began, for the record to say: a source saved while the
@@ -739,9 +785,9 @@ $(B)/sv: $(SV_OBJS) $(B)/ostoretest.ok
 
 # Count source lines reachable in sv (docs/sv_plan.md, A0).
 .PHONY: sv-reachable
-sv-reachable:
+sv-reachable: $(RUNTIME).h
 	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
-	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
+	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS) -I$(B)
 
 # Immutable, public blobs distributed with the system. The source cell serves
 # the others from the file system's public blobs. The llm cell's shader is
@@ -800,7 +846,9 @@ build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 # The trusted Linux launcher executes the flat Garden binary after confinement.
 $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h sv/linux.h Makefile
 	@mkdir -p $(B)
-	@$(CC) $(SV_FLAGS) -static -fuse-ld=lld -Wl,--no-pie linux/cell/entry.S linux/cell/launcher.c -o $@
+	@base=$$(echo SYS_LAUNCHER_IPA | $(CC) -E -P -x assembler-with-cpp -include cell/sys.h -) && \
+	  $(CC) $(SV_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--image-base=$$base \
+	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 $(B)/build-grants: $(B)/sv $(B)/apps/init.bin $(B)/apps/source.bin

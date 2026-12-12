@@ -136,8 +136,8 @@ Returning nothing is fine.
    changes (AGENTS.md 3.1). Docs and Mermaid diagrams updated with the
    design they describe. Run logs, dumps and screenshots stay out of
    commits unless requested (AGENTS.md 3.8). The PR description includes
-   the chat URI as inline code (AGENTS.md 3.6). Leave formatting to the
-   repository formatter.
+   the chat title and URI in the format specified by AGENTS.md 3.6. Leave
+   formatting to the repository formatter.
 9. **A few simple composable parts.** Trace the requested behaviour from
    its caller through the parts it uses. Can existing operations express
    it directly? If a PR adds a supervisor op for a Home feature, could
@@ -312,8 +312,8 @@ the blocker and leave the review incomplete rather than claim completion.
 Every later code change on the branch reopens this question for the new
 head. The PR description ends with a "Review" section: the reviewed head, the
 reviewer (tool, model, effort), each finding and what became of it, the
-validation that ran, and what remained unchecked; the chat URI stays, as
-AGENTS.md 3.6 asks.
+validation that ran, and what remained unchecked. Keep the chat line specified
+by AGENTS.md 3.6.
 
 ### Findings posted on the PR
 

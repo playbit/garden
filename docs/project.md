@@ -245,6 +245,8 @@ source files.
 
 | Region | Address or layout |
 |---|---|
+| Fixed Linux launcher | Starts at `0x3fe0_0000`. |
+| Shared runtime | One Linux page at `0x3ffe_0000`, read and execute only. |
 | App binary and volatile RAM | Starts at `0x4000_0000`. The binary declares its initial RAM. Further units are granted on first access. |
 | Boot state | The end of the first GiB contains the guarded native stack, completion queue, boot info and submission ring. |
 | Shared Memory objects | Windows start at `0x0080_0000_0000`. |
@@ -291,6 +293,41 @@ and execute only from its Memory object, one copy for all of its cells
 (cell/sys.h, `SYS_BINARY_SHARED`); a cell cannot write its own code. The kernel's mapping interface checks the caller's relationship to
 the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
+
+Cells linked to the same implementation of `memcpy`, `memset` and
+`memcmp` share one physical page. The [runtime link](../cell/runtime/runtime.ld.S)
+gives [start.o](../cell/start.S) three absolute addresses and the SHA-256
+of the target ISA, export names, addresses and linked instructions. Calls
+go directly to those addresses. Every task maps its page RX at
+`SYS_RUNTIME_IPA`, in the launcher's 2 MiB region, reusing the launcher's
+page table on 4 KiB Linux. A guard separates them from app RAM.
+All mutable state belongs to the calling cell.
+
+The [supervisor](../sv/task.c) embeds the bootstrap runtime. Boot and
+catalog starts use it, so rolling back a system root restores its runtime
+offline. A [direct app start](running.md#replace-one-cells-runtime) can
+select a different runtime by the digest at `SYS_BINARY_RUNTIME`. Init
+reads the exact artifact from the byte cache and holds it frozen across
+the check, retirement of the old cell and start of the new one.
+
+```mermaid
+flowchart LR
+    S[Stored supervisor] --> A[Bootstrap page A]
+    I[Init] -->|Frozen runtime B and app linked to B| V[sv checks digest and exports]
+    V --> B[Page B]
+    A -->|RX| W[Witness]
+    A -->|RX| G[Gateway]
+    B -->|RX| E[Restarted editor]
+    B -->|RX| F[Editor fork]
+```
+
+The supervisor checks the ISA and digest against the binary, including
+the private copy if the binary has a writer. Each additional runtime gets
+a fresh backing page with a read-only supervisor view. Up to 64 additional
+versions can be live together. A fork keeps its parent's version. The last
+task using an additional version releases its page when reaped. Validation
+establishes identity and layout. The code runs with the cell's authority.
+[Build identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
 
 Linux delivers synchronous faults on a separate signal stack. The launcher
 passes the fault address, syndrome and registers to the flat binary's fault
