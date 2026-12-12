@@ -8,9 +8,9 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| Channel through the AP, two Mac minis over Thunderbolt | 14.024 ms round trip (13.683–14.471), 0.121 MiB/s useful (0.111–0.122), medians of three boot pairs. | [Dec 12, AP and native baselines](ap-link-baseline.md) |
+| Channel through the AP, two Mac minis over Thunderbolt | 8.541 ms mean RTT, 0.354 MiB/s useful, medians of three pairs. | [Dec 12, Arm AES](network-aes.md) |
 | Channel through the AP, two Macs over Wi-Fi | 33.200 ms round trip (32.865–34.101), 79.9 KiB/s useful (72.1–88.0), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#two-macs-over-wi-fi) |
-| Channel through the AP, two VMs on one Mac | 6.367 ms round trip (6.343–6.442), 145.8 KiB/s useful (136.4–146.8), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#one-mac) |
+| Channel through the AP, two VMs on one Mac | 4.604 ms mean RTT, 0.851 MiB/s useful, medians of three pairs. | [Dec 12, Arm AES](network-aes.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
 | Shared cell runtime, desktop binaries plus supervisor and launcher | 2,640 bytes smaller for six programs. All six map one physical page. Cell page tables total 844 KiB in both builds. | [Dec 11, shared runtime](shared-cell-runtime.md) |
 | Space pool bookkeeping, 1,024 units | 68 KiB promised for the unit records, lookup table and free map, down from 76 KiB. One byte per huge block still exhausts a slot at 256 blocks. | [Dec 12, per-Space pending blocks](persistent-memory.md) |

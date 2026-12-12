@@ -321,7 +321,7 @@ $(B)/ostoretest.ok: $(B)/ostoretest
 # never calls; cell/kv.c is the store's embedder (docs/kv.md 5).
 CELL_C_OBJS := $(patsubst cell/%.c,$(B)/obj/cell/%.o,$(sort $(wildcard cell/*.c)))
 CELL_S_OBJS := $(patsubst cell/%.S,$(B)/obj/cell/%.o,$(sort $(wildcard cell/*.S)))
-CELL_LIB_OBJS := $(patsubst %,$(B)/obj/cell-lib/%.o,sha256 kv kvt kvts schema civil)
+CELL_LIB_OBJS := $(patsubst %,$(B)/obj/cell-lib/%.o,sha256 aes kv kvt kvts schema civil)
 CELL_OBJS := $(CELL_C_OBJS) $(CELL_S_OBJS) $(CELL_LIB_OBJS)
 
 $(CELL_C_OBJS): $(B)/obj/cell/%.o: cell/%.c Makefile

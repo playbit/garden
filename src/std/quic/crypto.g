@@ -115,29 +115,6 @@ fn schedule key str -> arr 176 byte = {
   words
 }
 
-fn aes rounds str, block str -> arr 16 byte = {
-  assert (rounds.len == 176 || rounds.len == 240) && block.len == 16
-  let count = rounds.len / 16 - 1
-  var s = arr 16 byte
-  for i in 0..16 { s[i] = block[i] ^ rounds[i] }
-  for r in 1..count + 1 {
-    var shifted = arr 16 byte
-    for col in 0..4 {
-      for row in 0..4 { shifted[4 * col + row] = sub s[4 * ((col + row) % 4) + row] }
-    }
-    for col in 0..4 {
-      let k = 4 * col
-      let sum = shifted[k] ^ shifted[k + 1] ^ shifted[k + 2] ^ shifted[k + 3]
-      for row in 0..4 {
-        let v = shifted[k + row]
-        let mix = if r == count then byte 0 else sum ^ xtime (v ^ shifted[k + (row + 1) % 4])
-        s[k + row] = v ^ mix ^ rounds[16 * r + k + row]
-      }
-    }
-  }
-  s
-}
-
 type Field = rec hi u64, lo u64
 
 -- NIST SP 800-38D algorithms 1 and 2. MSB first, with reduction
@@ -192,7 +169,7 @@ fn gcmcrypt rounds str, iv str, pn u64, body view byte = {
   var pos = 0
   while pos < body.len {
     let ctr = counter iv pn (u32 (pos / 16 + 2))
-    let pad = aes rounds ctr
+    let pad = std.crypto.aes rounds ctr
     for i in 0..16 { if pos + i < body.len then body[pos + i] = body[pos + i] ^ pad[i] }
     pos = pos + 16
   }
@@ -200,7 +177,7 @@ fn gcmcrypt rounds str, iv str, pn u64, body view byte = {
 
 fn gcmtag rounds str, iv str, pn u64, header str, body str -> arr 16 byte = {
   let zero = arr 16 byte
-  let hash = aes rounds zero
+  let hash = std.crypto.aes rounds zero
   let h = Field { paddedword hash 0, paddedword hash 8 }
   var y = absorb (absorb { } h header) h body
   y.hi = y.hi ^ u64 header.len << 3
@@ -210,7 +187,7 @@ fn gcmtag rounds str, iv str, pn u64, header str, body str -> arr 16 byte = {
   putbe out[0..8] y.hi
   putbe out[8..16] y.lo
   let ctr = counter iv pn 1
-  let mask = aes rounds ctr
+  let mask = std.crypto.aes rounds ctr
   for i in 0..16 { out[i] = out[i] ^ mask[i] }
   out
 }
@@ -274,7 +251,7 @@ fn openpacket keys ref Keys, pn int, packet view byte, offset int, width int -> 
 -- packet-number offset, independent of the packet-number width.
 fn header keys ref Keys, packet view byte, pnoff int, unprotect bool -> bool = {
   if pnoff < 1 || pnoff > packet.len - 20 then return false
-  let mask = aes keys.hp packet[pnoff + 4..pnoff + 20]
+  let mask = std.crypto.aes keys.hp packet[pnoff + 4..pnoff + 20]
   let bits = if packet[0] & 0x80 == 0 then byte 31 else byte 15
   let first = packet[0] ^ mask[0] & bits
   let width = 1 + int ((if unprotect then first else packet[0]) & 3)
