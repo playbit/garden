@@ -241,6 +241,56 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-store.py --host "$(ipconfig getifaddr en0)"
 ```
 
+## Channels between instances
+
+[`sys.ap.channel.serve`](../src/sys/ap/channel.g) takes a vault link,
+a shared 32-byte rendezvous name and one local link port. It uses
+`sys.ap.link.openstream` on the confirmed account. It consumes one
+of the four local streams alongside stream 0. There is no new relay
+operation. The first caller is the two-instance test. Home does not
+open a link on sign-in.
+
+Both vaults derive a secret under the account key. Each member chooses
+a fresh random 16-byte nonce per link. Use the existing
+[AP envelope](protocol.md#source-hash-envelope-and-quic-packet-protection)
+with these derivations. Labels are ASCII and 00 is one zero byte.
+
+```text
+secret = HMAC-SHA256(accountKey, "garden.link.transport.v1" || 00 || canonicalAccountID || name)
+topic  = SHA256("garden.link.topic.v1" || 00 || secret)
+pair   = HMAC-SHA256(secret, nearNonce || farNonce)
+key    = HKDF-SHA256(IKM=secret or pair, salt="garden.link.envelope.v1", info=senderPeerID, L=32)
+```
+
+Select the sole other current member with the confirmed account ID.
+Wait on absence or ambiguity. Drain unrelated traffic. Accept only
+verified unicast to self from the selected member. Under the secret
+each sends Hello, one byte (near 1, far 0) and its nonce. Require the
+opposite role and a distinct nonzero nonce. Under the pair key the near side
+sends ASCII `!`. The far side starts its term on receipt and replies
+with `!`, which starts the near side's term. Each then relays one link
+frame per envelope. Rejoin repeats this exchange with fresh AP peer IDs and the
+original two nonces. A different nonce cannot replace a pinned peer.
+An account fence retires the link.
+
+This has the selected store's trust model. The relay supplies unique
+membership IDs, account attribution and routing. It sees sizes and
+timing. The account key stays in the vault. Another holder of that key
+can derive the secret. Later compromise of the key can expose a recorded
+conversation. The link does not authenticate a hardware identity.
+
+With the [Go fixture](#run-two-gardens) built and exported, run
+
+```sh
+OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
+  python3 tools/sharing/test-ap-link.py --host "$(ipconfig getifaddr en0)"
+```
+
+This boots separate Ping and Pong instances, interrupts UDP, replaces
+both AP connections, and admits a third account on the same topic.
+It measures the live Channels and cuts both directions and each
+direction alone through lease expiry. [Channel rules](../docs/concurrency.md#across-two-instances)
+
 ## Account custody
 
 The vault signs the Garden login proof. The AP cell holds the account ID,

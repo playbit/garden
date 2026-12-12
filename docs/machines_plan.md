@@ -31,8 +31,8 @@ the permanent documents.
 - An instance connects out to the AP over QUIC, and the AP relays
   messages between the members of a topic. The QUIC cell connects out and
   does not listen for connections (cell/quic.h).
-- Every Channel still joins cells of one instance. Two link cells can
-  now relay between local Channels over a simulated path (step 2).
+- Two link cells relay between local Channels over a simulated path
+  (step 2) or a topic on the authenticated AP connection (step 3).
 
 ## 2) The design
 
@@ -150,7 +150,7 @@ cable is Thunderbolt Bridge, with no kernel extension.
   out. A link's frames are small, as a topic's messages are expected to
   be, and bulk data goes through the blob store by hash.
 - **Sealed frames.** The two instances seal a link's frames so that the
-  relay cannot read them. How they agree a key is open (section 4).
+  relay cannot read them. [Account derivation and handshake](../ap/guest.md#channels-between-instances)
 - **A direct path** needs the QUIC cell to listen for a connection, which
   is new work, so it comes after the relay (step 7).
 - **rdma-anywhere** ([nbald/rdma-anywhere](https://github.com/nbald/rdma-anywhere))
@@ -208,21 +208,24 @@ building and `tests/hello` running.
    which cannot cross (2.3).
 
    The first Channel carries a fixed value of at most 3,952 bytes and
-   optionally one sending and one receiving end for values of that type.
+   optionally one sending and one receiving end with a separate element type.
    The value must be free of handles and [relative links](lang.md#links).
    G cannot copy a field containing links out of the offer. Export each
    direction once. Move the last local reader and clone a shared writer
    at the destination. The link has eight slots for these directions and
-   one unacknowledged frame per direction. A last writer's close follows
+   one unacknowledged message per direction. A last writer's close follows
    its data. A [reader's lifetime Channel](concurrency.md#the-link-on-one-instance)
    tells the link when the last reader goes, even while idle. The test
    uses a term of 24 ticks and a margin of four. The term includes time
    since the last answered ask was sent and time to renew after the path
-   returns. Production times and how to handle sleep remain open.
-3. **A link through the AP.** Two instances of one account relay a
-   link's sealed frames over a topic. Acceptance: ping on one Mac and
-   pong on another, with the round trip as a
-   [measurement entry](measurements/README.md).
+   returns.
+3. **A link through the AP.** [Built](concurrency.md#across-two-instances).
+   Two instances of one account relay sealed frames over a topic.
+   The [acceptance](../ap/guest.md#channels-between-instances) runs
+   Ping and Pong on separate Garden instances. It covers 4,000-byte
+   messages, a short cut, reconnect, a second account and lasting cuts
+   in both directions and either alone. [Round trip and useful throughput](measurements/ap-link.md)
+   are for two VMs on one Mac. A run on separate Macs remains open.
 4. **The G model on another machine.** **Decided:** the first real cell.
    Home's Channel to `llm` reaches the `llm` cell of another instance of
    the account. That cell is a system cell its own init starts, so this
@@ -262,8 +265,6 @@ have nothing in flight.
 ## 4) Open questions
 
 - G's spelling for the place a `spawn prog` names.
-- How two instances of one account agree a key the relay does not have.
-- The length of the grace lease and of its margin, and who sets them.
 - A far machine that sleeps. The term's clock must count the sleep, and
   the cell must not run after a wake before the term is checked.
 - Whether a cell started elsewhere reads its spawner's committed table

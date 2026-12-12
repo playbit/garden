@@ -1,9 +1,10 @@
 -- Two instances of run, one at each end of a fresh byte path. The
 -- near link hands the spawner the first Channel's writer via ready.
 -- The spawner gives the far link its local delivery writer.
--- Each message can bring another Channel in either direction. T is a
--- fixed value without handles or relative links, at most 3952 bytes
--- (4000 less the three optional handles in the offer). Export each
+-- Each message can bring another Channel in either direction. The opening value H
+-- is fixed, without handles or relative links, at most 3952 bytes
+-- (4000 less the three optional handles in the offer). Attached Channels
+-- carry T, independently of H. Export each
 -- direction once. Move the last local reader and clone a shared writer
 -- only at its destination.
 --
@@ -14,33 +15,33 @@ type Reader T = rec data rchan T, held wchan bool
 
 type Writer T = rec data wchan T, gone rchan bool
 
-type Offer T = rec
-  value T,
+type Offer H T = rec
+  value H,
   tx opt wchan T,
   gone opt rchan bool,
   rx opt rchan T
 
-type Delivery T = rec
-  value T,
+type Delivery H T = rec
+  value H,
   tx opt wchan T,
   rx opt rchan T,
   held opt wchan bool
 
 -- Mint one fresh reply writer per offer. Only its proxy is cloned.
-fn request value T, input rchan T -> Offer T, Reader T = {
+fn request value H, input rchan T -> Offer H T, Reader T = {
   let tx, rx = channel T 1
   let held, gone = channel bool
   Offer { value, Some tx, Some gone, Some input }, Reader { rx, held }
 }
 
-fn reader m ref Delivery T -> Reader T = {
+fn reader m ref Delivery H T -> Reader T = {
   let rx = m.rx
   let held = m.held
   Reader { try rx, try held }
 }
 
-type Port T = rec ready opt wchan wchan Offer T, output opt wchan Delivery T, gone opt rchan bool
-type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6
+type Port H T = rec ready opt wchan wchan Offer H T, output opt wchan Delivery H T, gone opt rchan bool
+type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6 | Prefix#7 | Tail#8
 
 type Frame = rec
   kind Kind,
@@ -63,20 +64,23 @@ type Lane = rec
   id int,
   seq int,
   next int,
-  pending buffer 4000 byte
+  pending buffer 4000 byte,
+  prefix buffer 128 byte,
+  first buffer 64 byte
 
 -- At most one completion queue (SYS_CQ_ENTRIES) of values can arrive
 -- with a reader before the runtime switches it to counted delivery.
 const BACKLOG int = 16
 
-type Source T = rec rx opt rchan T, early buffer BACKLOG T
-type Opening T = rec msg Offer T, early buffer BACKLOG T
+type Saved = rec bytes buffer 4008 byte
+type Source T = rec rx opt rchan T, early buffer BACKLOG Saved
+type Opening H T = rec msg Offer H T, early buffer BACKLOG Saved
 
-type State T = rec
+type State H T = rec
   lanes arr SLOTS Lane,
-  input opt rchan Offer T,
-  output opt wchan Delivery T,
-  opening opt task opt Opening T,
+  input opt rchan Offer H T,
+  output opt wchan Delivery H T,
+  opening opt task opt Opening H T,
   closing bool,
   offeredtx opt Writer T,
   offeredrx opt Source T,
@@ -90,6 +94,9 @@ type State T = rec
   out wchan arr byte,
   opened int,
   now int,
+  retry int,
+  cursor int,
+  realtime bool,
   term int,
   margin int,
   deadline int,
@@ -108,7 +115,7 @@ fn takeone id int, rx rchan T, done wchan int -> opt T = {
 -- that would let us send the offer. Yield to admit those arrivals and
 -- take only stashed values. An expired deadline leaves no receive
 -- credit and, unlike default, never polls the sender for another value.
-fn takeoffer input rchan Offer T, done wchan int -> opt Opening T = {
+fn takeoffer input rchan Offer H T, done wchan int -> opt Opening H T = {
   if let m = recv input then {
     var opening = Opening { msg = m }
     if let rx = opening.msg.rx then {
@@ -116,7 +123,11 @@ fn takeoffer input rchan Offer T, done wchan int -> opt Opening T = {
       for _ in 0..BACKLOG {
         yield ()
         select {
-          recv rx v => push opening.early v
+          recv rx v => {
+            var saved = Saved { }
+            for b in encode v { push saved.bytes b }
+            push opening.early saved
+          }
           until now => break
         }
       }
@@ -135,13 +146,13 @@ fn putone id int, tx wchan T, v T, done wchan int -> bool = {
   ok
 }
 
-fn room s ref State T, need int -> bool = {
+fn room s ref State H T, need int -> bool = {
   var free = 0
   for i in 1..SLOTS { if !s.lanes[i].live then free = free + 1 }
   free >= need
 }
 
-fn pull s ref State T, i int = {
+fn pull s ref State H T, i int = {
   if i == 0 then {
     if let rx = s.input then {
       s.opening = Some (spawn coro takeoffer (clone rx) (clone s.done))
@@ -151,7 +162,7 @@ fn pull s ref State T, i int = {
     let seq = s.lanes[i].seq
     let id = s.lanes[i].id
     if seq <= s.sources[i].early.len then {
-      retain s i { kind = Data, id = id, seq = seq, body = encode s.sources[i].early[seq - 1] }
+      retain s i { kind = Data, id = id, seq = seq, body = s.sources[i].early[seq - 1].bytes }
     } else if let rx = s.sources[i].rx then {
       s.reads[i] = Some (spawn coro takeone id (clone rx) (clone s.done))
       s.sources[i].rx = Some rx
@@ -159,7 +170,7 @@ fn pull s ref State T, i int = {
   }
 }
 
-fn retire s ref State T, i int = {
+fn retire s ref State H T, i int = {
   s.lanes[i].live = false
   s.reads[i] = None
   s.writes[i] = None
@@ -176,7 +187,7 @@ fn retire s ref State T, i int = {
   }
 }
 
-fn attach s ref State T, id int, source opt Source T, sink opt Writer T = {
+fn attach s ref State H T, id int, source opt Source T, sink opt Writer T = {
   var i = 1
   while i < SLOTS && s.lanes[i].live { i = i + 1 }
   assert i < SLOTS
@@ -193,7 +204,7 @@ fn attach s ref State T, id int, source opt Source T, sink opt Writer T = {
 
 -- Keep attachments in transit until the offer is accepted. A refused
 -- offer drops them and any values that came with the reader.
-fn activate s ref State T, seq int = {
+fn activate s ref State H T, seq int = {
   s.opened = seq
   s.needed = 0
   let base = 2 * seq
@@ -201,7 +212,7 @@ fn activate s ref State T, seq int = {
   if let rx = s.offeredrx then attach s (if s.near then base + 1 else base) (Some rx) None
 }
 
-fn offer s ref State T, seq int, m Opening T -> Frame = {
+fn offer s ref State H T, seq int, m Opening H T -> Frame = {
   var opening = m
   var ends = u32 0
   if let tx = opening.msg.tx then {
@@ -219,7 +230,7 @@ fn offer s ref State T, seq int, m Opening T -> Frame = {
   Frame { kind = Data, seq = seq, ends = ends, body = encode opening.msg.value }
 }
 
-fn outgoing s ref State T, i int -> Frame = {
+fn outgoing s ref State H T, i int -> Frame = {
   let seq = s.lanes[i].seq
   let id = s.lanes[i].id
   if i == 0 then {
@@ -230,43 +241,60 @@ fn outgoing s ref State T, i int -> Frame = {
   Frame { kind = Finish, id = id, seq = seq }
 }
 
-fn deliver s ref State T, i int, f Frame, v T = {
-  if i == 0 then {
-    var m = Delivery { value = v }
-    if f.ends % 2 == 1 then {
-      let tx, rx = channel T
-      m.tx = Some tx
-      s.offeredrx = Some Source { rx = Some rx }
-    }
-    if f.ends >= 2 then {
-      let tx, rx = channel T
-      let held, gone = channel bool
-      m.rx = Some rx
-      m.held = Some held
-      s.offeredtx = Some Writer { tx, gone }
-    }
-    if let tx = s.output then {
-      s.writes[i] = Some (spawn coro putone 0 (clone tx) m (clone s.done))
-      s.output = Some tx
-    }
-  } else if let tx = s.sinks[i] then {
-    s.writes[i] = Some (spawn coro putone f.id (clone tx) v (clone s.done))
-    s.sinks[i] = Some tx
+fn delivery s ref State H T, v H -> Delivery H T = Delivery { value = v }
+
+fn deliver s ref State H T, i int, f Frame, v H = {
+  var m = delivery s v
+  if f.ends % 2 == 1 then {
+    let tx, rx = channel T
+    m.tx = Some tx
+    s.offeredrx = Some Source { rx = Some rx }
+  }
+  if f.ends >= 2 then {
+    let tx, rx = channel T
+    let held, gone = channel bool
+    m.rx = Some rx
+    m.held = Some held
+    s.offeredtx = Some Writer { tx, gone }
+  }
+  if let tx = s.output then {
+    s.writes[i] = Some (spawn coro putone 0 (clone tx) m (clone s.done))
+    s.output = Some tx
   }
 }
 
-fn reply s ref State T, kind Kind, id int, seq int = {
-  try send s.out (encode Frame { kind = kind, id = id, seq = seq })
+-- An AP path can stall independently of the lease. A missed transmission
+-- costs a retry, never the one copy retained against the lane's credit.
+fn emit s ref State H T, bytes str = {
+  if s.realtime then {
+    select {
+      send s.out (copy bytes) => { }
+      default => { }
+    }
+  } else try send s.out (copy bytes)
 }
 
-fn findlane s ref State T, id int -> int = {
+fn reply s ref State H T, kind Kind, id int, seq int = {
+  emit s (encode Frame { kind = kind, id = id, seq = seq })
+}
+
+fn findlane s ref State H T, id int -> int = {
   for i in 0..SLOTS { if s.lanes[i].live && s.lanes[i].id == id then return i }
   -1
 }
 
-fn retain s ref State T, i int, f Frame = {
-  let bytes = encode f
-  for b in bytes { push s.lanes[i].pending b }
+-- The two parts share one credit and are retried together. A G array's
+-- encoding includes its eight-byte count. Neither part exceeds 4000.
+fn retain s ref State H T, i int, f Frame = {
+  if f.body.len > 3960 then {
+    assert i != 0 && f.kind == Data && f.body.len <= 4008
+    let head = encode Frame { kind = Prefix, id = f.id, seq = f.seq, body = f.body[0..64] }
+    let tail = encode Frame { kind = Tail, id = f.id, seq = f.seq, body = f.body[64..f.body.len] }
+    for b in head { push s.lanes[i].prefix b }
+    for b in tail { push s.lanes[i].pending b }
+  } else {
+    for b in encode f { push s.lanes[i].pending b }
+  }
   s.lanes[i].next = s.now
 }
 
@@ -276,7 +304,7 @@ fn retain s ref State T, i int, f Frame = {
 -- A negative id reports the last reader's drop. Stop travels reliably
 -- like Finish, but in the reverse direction. Cancellation can leave a
 -- completion for an already retired id. Wire ids are never recycled.
-fn completed s ref State T, event int = {
+fn completed s ref State H T, event int = {
   let id = if event < 0 then -event - 2 else event
   let i = findlane s id
   if i < 0 || s.lanes[i].pending.len != 0 then return
@@ -315,7 +343,7 @@ fn completed s ref State T, event int = {
 -- as a time. A delayed answer never gives a fresh term from arrival.
 -- Data can beat the offer. Ignore it until the retry. For a retired
 -- id answer again, including when the final acknowledgement was lost.
-fn receive s ref State T, f Frame = {
+fn receive s ref State H T, f Frame, unpack (fn str -> opt T) = {
   if f.seq <= 0 || f.id < 0 then return
   if f.kind == Ask then {
     if s.near && f.seq > s.lastask then {
@@ -333,7 +361,7 @@ fn receive s ref State T, f Frame = {
   if i < 0 then {
     if f.id / 2 > s.opened then return
     if f.kind == Stop || f.kind == Finish then reply s Taken f.id f.seq
-    if f.kind == Data then reply s Stop f.id f.seq
+    if f.kind == Data || f.kind == Tail then reply s Stop f.id f.seq
     return
   }
   let seq = s.lanes[i].seq
@@ -346,18 +374,19 @@ fn receive s ref State T, f Frame = {
   if s.lanes[i].pending.len != 0 then {
     if f.kind != Taken || f.seq != seq then return
     let sent = try decode Frame s.lanes[i].pending
-    if sent.kind != Data then {
+    if sent.kind != Data && sent.kind != Tail then {
       retire s i
       return
     }
     s.lanes[i].pending = buffer 4000 byte
+    s.lanes[i].prefix = buffer 128 byte
     s.lanes[i].seq = seq + 1
     if i == 0 then activate s seq
     pull s i
     return
   }
   if s.lanes[i].reader then return
-  if f.kind != Data && f.kind != Finish then return
+  if f.kind != Data && f.kind != Finish && f.kind != Prefix && f.kind != Tail then return
   if f.seq < seq then {
     reply s Taken f.id f.seq
     return
@@ -374,7 +403,62 @@ fn receive s ref State T, f Frame = {
   }
   if f.ends > 3 || i != 0 && f.ends != 0 then return
   if i == 0 && !room s (int (f.ends % 2 + f.ends / 2)) then return
-  if let v = decode T f.body then deliver s i f v
+  if i == 0 then {
+    if f.kind == Data then if let v = decode H f.body then deliver s i f v
+    return
+  }
+  if f.kind == Prefix then {
+    if f.body.len == 64 && s.lanes[i].first.len == 0 then for b in f.body {
+      push s.lanes[i].first b
+    }
+    return
+  }
+  var bytes = buffer 4008 byte
+  if f.kind == Tail then {
+    if s.lanes[i].first.len != 64 || f.body.len <= 3896 || f.body.len > 3944 then return
+    for b in s.lanes[i].first { push bytes b }
+  }
+  for b in f.body { push bytes b }
+  s.lanes[i].first = buffer 64 byte
+  if let v = unpack bytes then if let tx = s.sinks[i] then {
+    s.writes[i] = Some (spawn coro putone f.id (clone tx) v (clone s.done))
+    s.sinks[i] = Some tx
+  }
+}
+
+fn start s ref State H T, readyout opt wchan wchan Offer H T, lifetime opt rchan bool = {
+  s.deadline = s.term
+  if let ready = readyout then {
+    let tx, rx = channel (Offer H T) 2
+    try send ready tx
+    s.input = Some rx
+    s.near = true
+    s.deadline = s.term + s.margin
+  }
+  if let tx = s.output then {
+    assert !s.near
+    let gone = lifetime
+    s.watches[0] = Some (spawn coro takeone (-2) (try gone) (clone s.done))
+    s.output = Some tx
+  } else assert s.near
+  s.lanes[0] = Lane { live = true, reader = s.near, seq = 1 }
+  if s.near then pull s 0
+}
+
+-- The live path's queue may hold fewer frames than one retry pass.
+-- Rotate the first attempt so parked consumers cannot monopolize it.
+fn flush s ref State H T = {
+  let first = s.cursor
+  for j in 0..SLOTS {
+    let i = (first + j) % SLOTS
+    if s.lanes[i].live && s.lanes[i].pending.len > 0 && s.now >= s.lanes[i].next then {
+      if i == 0 && !room s s.needed then continue
+      if s.realtime && s.cursor == first then s.cursor = (i + 1) % SLOTS
+      if s.lanes[i].prefix.len > 0 then emit s s.lanes[i].prefix
+      emit s s.lanes[i].pending
+      s.lanes[i].next = s.now + s.retry
+    }
+  }
 }
 
 -- The path driver supplies local ticks as empty records and polls with
@@ -384,33 +468,19 @@ fn receive s ref State T, f Frame = {
 -- Create the first Channel here so delivery is counted before anyone
 -- can send offers. Importing a prefilled reader at spawn could put
 -- several offers and their attachments ahead of the first poll.
-fn run port Port T, incoming rchan arr byte, out wchan arr byte, term int, margin int = {
+fn run port Port H T, incoming rchan arr byte, out wchan arr byte, term int, margin int = {
   assert term > 0 && margin > 0
   let done, events = channel int
   var p = port
-  var s = State { output = p.output, done = done, out = out, term = term, margin = margin, deadline = term }
-  if let ready = p.ready then {
-    let tx, rx = channel (Offer T) 2
-    try send ready tx
-    s.input = Some rx
-    s.near = true
-    s.deadline = term + margin
-  }
-  if let tx = s.output then {
-    assert !s.near
-    let gone = p.gone
-    s.watches[0] = Some (spawn coro takeone (-2) (try gone) (clone s.done))
-    s.output = Some tx
-  } else assert s.near
-  s.lanes[0] = Lane { live = true, reader = s.near, seq = 1 }
-  if s.near then pull s 0
+  var s = State { output = p.output, done = done, out = out, term = term, margin = margin, retry = RETRY }
+  start s p.ready p.gone
   for bytes in incoming {
     if bytes.len == 0 then {
       s.now = s.now + 1
       if s.now >= s.deadline then exit 0
       if !s.near then reply s Ask 0 s.now
     } else if bytes.len > 1 then {
-      if let f = decode Frame bytes then receive s f
+      if let f = decode Frame bytes then receive s f { data => decode T data }
     }
     yield ()
     loop {
@@ -421,13 +491,59 @@ fn run port Port T, incoming rchan arr byte, out wchan arr byte, term int, margi
       if id == -1 then break
       completed s id
     }
-    for i in 0..SLOTS {
-      if s.lanes[i].live && s.lanes[i].pending.len > 0 && s.now >= s.lanes[i].next then {
-        if i == 0 && !room s s.needed then continue
-        try send s.out (copy s.lanes[i].pending[0..s.lanes[i].pending.len])
-        s.lanes[i].next = s.now + RETRY
+    flush s
+    try send s.out (copy "")
+  }
+}
+
+-- Sample before accepting input, including input queued during a stall.
+-- Monotonic time is a lower bound. On a Mac the runner also corrects
+-- wall time for time spent asleep, asynchronously after resume.
+type Clock = rec last MonoTime, wall int, elapsed int
+
+-- A later backward wall adjustment must not freeze an already
+-- sleep-adjusted lease. Always advance by at least the awake interval.
+fn sample c ref Clock, now MonoTime, wall int -> int = {
+  c.elapsed = c.elapsed + int (now - c.last)
+  c.last = now
+  if wall - c.wall > c.elapsed then c.elapsed = wall - c.wall
+  c.elapsed
+}
+
+-- A live path starts with an empty record, then carries peer frames.
+-- T is arr byte or a named byte array. The path cannot supply ticks, stop
+-- the local clock by withholding input, or keep a blocked send alive.
+-- Exit with the table intact. Returning would drop individual
+-- ends while another cell can already observe the first close.
+fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wchan bool = {
+  let _ = try recv incoming
+  let done, events = channel int
+  var p = port
+  var s = State { output = p.output, done = done, out = out, term = int 30sec, margin = int 5sec, retry = int 500ms, realtime = true }
+  var clock = Clock { last = monotime (), wall = walltime () }
+  start s p.ready p.gone
+  var renew = 0
+  loop {
+    var frame = copy ""
+    let event = select {
+      until (monotime () + 100ms) => -1
+      recv events id => id
+      recv incoming data => {
+        frame = data
+        -1
       }
     }
-    try send s.out (copy "")
+    let now = sample clock (monotime ()) (walltime ())
+    if now >= s.deadline then exit 0
+    s.now = now
+    if !s.near && s.now >= renew then {
+      reply s Ask 0 s.now
+      renew = s.now + int 2sec
+    }
+    if event != -1 then completed s event
+    if frame.len > 0 then if let f = decode Frame frame then receive s f { data =>
+      if data.len >= 8 && load int data 0 == data.len - 8 then Some (copy data[8..data.len]) else None
+    }
+    flush s
   }
 }
