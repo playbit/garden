@@ -325,6 +325,8 @@ void cell_create(
  * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell
  * that holds the object with WRITE may change the word between two reads;
  * a spawn takes its parent's ram_start, read at the parent's start. */
+struct cell_spawn;
+uint32_t cell_root_blocks(const struct cell_spawn* d, uint32_t* flags);
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
 /* The bytes from its base a start of the binary maps from its object
  * rather than copies (cell/sys.h, SYS_BINARY_SHARED): a multiple of the
@@ -343,10 +345,11 @@ struct program_binary {
 void     cell_program_load(const char* path);
 uint32_t cell_program_asset_mask(void);
 struct cell_entry {
-    uint64_t index;
-    uint32_t assets; /* one plus the admitted resource object, zero for no slots */
-    uint32_t bindings;
-    bool     one_writer;                  /* default-store reservation already admitted for main */
+    const struct vm_runtime* runtime;
+    uint64_t                 index;
+    uint32_t                 assets; /* one plus the admitted resource object, zero for no slots */
+    uint32_t                 bindings;
+    bool                     one_writer;  /* default-store reservation already admitted for main */
     const struct program_binary* program; /* immutable catalog entry; NULL for a function */
 };
 /* Prepare a cell at run time using the same loader. A start refused for

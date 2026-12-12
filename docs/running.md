@@ -76,7 +76,7 @@ Run `gmake test-lang-docs` locally to check the G examples in
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build. If the shared
+one-app builds even if another app prevents a full build. If the bootstrap
 runtime was rebuilt, run a full `gmake` for the target to update the
 supervisor in an existing image before building one app. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
@@ -148,6 +148,41 @@ for `hello from cell`, both timing lines and `exit 0`. A guest power-off
 alone gives the runner status zero. If the runner exits 3 before `sv` asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
+
+## Replace one cell's runtime
+
+Boot a local instance with the current supervisor, init and gateway once.
+For a running instance named `dev`, the following restarts the label
+`edit` with a modified `memcmp`. Its positive result changes from 1 to 7.
+Keep the old app hash to switch back. The witness keeps printing 1.
+
+```sh
+garden() { op=$1; shift; _build/garden "$op" -n dev "$@"; }
+hash_file() { shasum -a 256 "$1" | cut -d' ' -f1; }
+app=tests/fixtures/runtime-watch.c
+a=$(gmake -s runtime-app APP="$app" | tail -n1)
+garden push "$a/app.bin"
+garden start "$(hash_file "$a/app.bin")" witness discard
+garden start "$(hash_file "$a/app.bin")" edit
+sed 's/? -1 : 1;/? -1 : 7;/' cell/runtime/mem.c > "$a/seven.c"
+b=$(gmake -s runtime-app APP="$app" RUNTIME_SRC="$a/seven.c" | tail -n1)
+garden push "$b/runtime.bin"
+garden push "$b/app.bin"
+garden start "$(hash_file "$b/app.bin")" edit
+garden console -l 20
+garden start "$(hash_file "$a/app.bin")" edit
+```
+
+Use a G entry such as `APP=tests.hello.main` or a standalone C source.
+The host links just that caller and writes the pair in a fresh build
+directory. The installed SDK, guest compiler, boot and program catalog
+keep their original runtime. A fork inherits the selected runtime.
+A missing or malformed dependency fails before init stops a live label.
+Collection keeps the runtime during a live start and desktop recovery.
+To keep it after the last caller exits, use `garden pin seven "$(hash_file "$b/runtime.bin")"`
+before collecting, or push the artifact again. To run the complete test
+in a disposable instance, use `python3 tests/runtime-replace.py` after
+`gmake`.
 
 ## Choose a run
 

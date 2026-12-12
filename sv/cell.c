@@ -384,7 +384,11 @@ static int64_t slot_ram(struct cell* c, struct vm_refusal* why) {
 }
 
 static int64_t slot_vm(
-    struct cell* c, uint32_t blocks, uint32_t binary_object, struct vm_refusal* why) {
+    struct cell*             c,
+    uint32_t                 blocks,
+    uint32_t                 binary_object,
+    const struct vm_runtime* runtime,
+    struct vm_refusal*       why) {
     uint64_t start = (uint64_t)blocks * SYS_BLOCK_SIZE;
     uint64_t shared = c->ram_shared;
     if (blocks < SYS_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX || shared >= start) {
@@ -418,7 +422,7 @@ static int64_t slot_vm(
         .host = c->ram + (SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA),
         .prot = 3, /* PROT_READ | PROT_WRITE */
     };
-    if (vm_make(&c->vm, regions, n, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA, why) < 0) {
+    if (vm_make(&c->vm, runtime, regions, n, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA, why) < 0) {
         return -1;
     }
     c->vm_made = 1;
@@ -555,7 +559,7 @@ void cell_create(
     struct vm_refusal why;
     if (slot_ram(c, &why) < 0
         || ram_share(c, binary_object, cell_binary_shared(binary_object, binary_size), &why) < 0
-        || slot_vm(c, blocks, binary_object, &why) < 0)
+        || slot_vm(c, blocks, binary_object, NULL, &why) < 0)
     {
         vm_refusal_print(&why);
         sv_exit(SV_EXIT_SV_ERROR);
@@ -591,17 +595,25 @@ static bool binary_isa_fits(const uint8_t* binary) {
     return false;
 }
 
+static bool runtime_matches(const uint8_t* image, const struct vm_runtime* runtime) {
+    const uint8_t* id = runtime ? runtime->id : vm_runtime_id;
+    return !memcmp(image + SYS_BINARY_RUNTIME, id, sizeof vm_runtime_id)
+        && (!runtime || !memcmp(image + SYS_BINARY_ISA, &runtime->isa, sizeof runtime->isa));
+}
+
 static uint32_t binary_blocks(
-    uint32_t binary_object, uint64_t binary_size, uint32_t* flags, bool direct) {
+    uint32_t                 binary_object,
+    uint64_t                 binary_size,
+    uint32_t*                flags,
+    bool                     direct,
+    const struct vm_runtime* runtime) {
     const struct object* binary = object_at(binary_object);
     if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t)
         || binary_size > binary->size)
     {
         return 0;
     }
-    if (!binary_isa_fits(binary->host)
-        || memcmp(binary->host + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id))
-    {
+    if (!binary_isa_fits(binary->host) || !runtime_matches(binary->host, runtime)) {
         return 0;
     }
     /* Read the backing object's RAM word once to size the start. */
@@ -631,7 +643,11 @@ static uint32_t binary_blocks(
 }
 
 uint32_t cell_binary_blocks(uint32_t object, uint64_t size, uint32_t* flags) {
-    return binary_blocks(object, size, flags, true);
+    return binary_blocks(object, size, flags, true, NULL);
+}
+
+uint32_t cell_root_blocks(const struct cell_spawn* d, uint32_t* flags) {
+    return binary_blocks(d->binary, d->root->size, flags, true, d->entry.runtime);
 }
 
 /* Bound the immutable Memory objects sv holds for boot-enrolled programs. */
@@ -650,7 +666,7 @@ static const struct program_binary* program_find(const uint8_t code[32]) {
 }
 
 static bool program_read(struct program_binary* p) {
-    p->blocks = binary_blocks(p->object, p->size, NULL, false);
+    p->blocks = binary_blocks(p->object, p->size, NULL, false, NULL);
     if (!p->blocks || p->size < sizeof p->interface)
         return false;
     const uint8_t* image = object_at(p->object)->host;
@@ -683,8 +699,7 @@ void cell_program_load(const char* path) {
  * as well as the selected row before the slot acquires any authority. */
 static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry entry) {
     struct sys_namespace_access main;
-    if (size < SYS_BINARY_SHARED + sizeof(uint64_t)
-        || memcmp(image + SYS_BINARY_RUNTIME, vm_runtime_id, sizeof vm_runtime_id)
+    if (size < SYS_BINARY_SHARED + sizeof(uint64_t) || !runtime_matches(image, entry.runtime)
         || !cell_namespace_access(image, size, 0, &main, NULL)
         || (main.writes & 1u) != (uint32_t)entry.one_writer)
         return false;
@@ -730,7 +745,7 @@ int64_t cell_prepare(
     if (image_assets_fit(c->ram, binary_size, entry.assets)
         && image_admits(c->ram, binary_size, entry))
     {
-        r = slot_vm(c, blocks, binary_object, &why);
+        r = slot_vm(c, blocks, binary_object, entry.runtime, &why);
         if (r < 0)
             r = start_refused(cause_of(why.part), why.call, why.err);
     }
@@ -1453,7 +1468,10 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
     share_pay(cell_share(c), cost); /* read_handles found the room */
     struct cell_spawn d = {
-        .entry = { .index = s->a, .bindings = s->flags, .one_writer = c->one_writer },
+        .entry = { .runtime = c->vm.runtime,
+                   .index = s->a,
+                   .bindings = s->flags,
+                   .one_writer = c->one_writer },
         .word = s->f != 0 ? word : NULL,
         .binding = binding,
         .payload = s->c == 0 ? NULL : cell_ram_at(c, s->b),
@@ -2066,12 +2084,61 @@ static int64_t root_read(
     return n;
 }
 
+/* The artifact is exactly the preimage of SYS_BINARY_RUNTIME. Check
+ * the immutable bytes before CHECK can authorize retiring a live label.
+ * Export addresses are little-endian and unaligned in this format. */
+static int64_t runtime_read(
+    struct cell* c, uint64_t handle, uint64_t size, struct vm_runtime* out) {
+    struct cap* cap = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (!cap || size <= SYS_RUNTIME_HEADER || size > SYS_RUNTIME_MAX)
+        return SYS_E_INVALID;
+    const struct object* o = object_at(cap->object);
+    if (!(cap->rights & SYS_RIGHT_READ) || o->writers)
+        return SYS_E_RIGHTS;
+    /* A complete Arm instruction at each export. Trailing read-only
+     * data may end on any byte (cell/runtime/runtime.ld.S). */
+    if (size > o->size || size < SYS_RUNTIME_HEADER + 4)
+        return SYS_E_INVALID;
+    static const char names[3][7] = { "memcmp", "memcpy", "memset" };
+    uint64_t          addresses[3];
+    _Static_assert(
+        sizeof SYS_RUNTIME_TAG + sizeof out->isa + sizeof names + sizeof addresses
+            == SYS_RUNTIME_HEADER,
+        "runtime header layout");
+    const uint8_t* p = o->host;
+    if (memcmp(p, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
+        return SYS_E_INVALID;
+    p += sizeof SYS_RUNTIME_TAG;
+    memcpy(&out->isa, p, sizeof out->isa);
+    p += sizeof out->isa;
+    if (out->isa & ~host_isa)
+        return SYS_E_INVALID;
+    out->size = (uint32_t)(size - SYS_RUNTIME_HEADER);
+    for (uint32_t i = 0; i < 3; i++) {
+        if (memcmp(p, names[i], sizeof names[i]))
+            return SYS_E_INVALID;
+        p += sizeof names[i];
+        memcpy(&addresses[i], p, sizeof addresses[i]);
+        p += sizeof addresses[i];
+        if (addresses[i] % 4 || addresses[i] - SYS_RUNTIME_IPA > out->size - 4)
+            return SYS_E_INVALID;
+        for (uint32_t j = 0; j < i; j++)
+            if (addresses[j] == addresses[i])
+                return SYS_E_INVALID;
+    }
+    out->code = p;
+    sha256(o->host, size, out->id);
+    if (!memcmp(out->id, vm_runtime_id, sizeof out->id))
+        return SYS_E_INVALID; /* The embedded page always has a single backing. */
+    return vm_runtime_room(out->id) ? 0 : SYS_E_FULL;
+}
+
 /* SYS_CELL_CHECK: what a root's spawn would be refused for before a slot
  * is chosen, of its image, its blobs and its share of RAM, the one it
  * names or its spawner's own limit (sv/main.c, root_admit). */
 static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
-    uint32_t                     blocks = cell_binary_blocks(d->binary, a->size, NULL);
+    uint32_t                     blocks = cell_root_blocks(d, NULL);
     if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
         return SYS_E_INVALID;
     uint32_t limit =
@@ -2088,7 +2155,7 @@ static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
  * before a transfer can deliver into the caller, the endpoints out of its
  * table, and the two out fields, in the range checked writable above. */
 static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
-    if (s->b != sizeof(struct sys_cell_spawn) || s->c || s->d || s->e || s->f) {
+    if (s->b != sizeof(struct sys_cell_spawn) || !!s->c != !!s->d || s->e || s->f) {
         return SYS_E_INVALID;
     }
     if (!cell_ram_writable(c, s->a, sizeof(struct sys_cell_spawn))) {
@@ -2112,6 +2179,15 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
                                 : root_read(c, &a, sent, caps, &d);
     if (n < 0) {
         return n;
+    }
+    struct vm_runtime runtime = { 0 };
+    if (s->c) {
+        if (c != sv_init_cell || !a.instance)
+            return SYS_E_RIGHTS;
+        int64_t r = runtime_read(c, s->c, s->d, &runtime);
+        if (r < 0)
+            return r;
+        d.entry.runtime = &runtime;
     }
     if (a.flags & SYS_CELL_CHECK) {
         return root_check(c, &d);

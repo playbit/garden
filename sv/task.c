@@ -16,6 +16,7 @@
 #include "cell/task.h"
 #include "sv/linux.h"
 #include "sv/print.h"
+#include "sv/mem.h"
 #include "sv/sv.h"
 #include "sv/vm.h"
 
@@ -60,6 +61,53 @@ _Static_assert(sizeof(struct seccomp_notif_resp) == 24, "seccomp_notif_resp is 2
  * first mapping (arch/arm64/mm/flush.c). */
 static uint8_t* runtime_page;
 _Static_assert(sizeof runtime_code <= SYS_PAGE_SIZE, "runtime fits the smallest host page");
+
+/* Starts and final destruction hold the supervisor lock. At most 64
+ * additional versions (4 MiB of virtual backing at SYS_MAP_ALIGN).
+ * The bootstrap path never searches this table. */
+static struct vm_runtime versions[64];
+
+static struct vm_runtime* runtime_slot(const uint8_t id[32]) {
+    struct vm_runtime* empty = NULL;
+    for (uint32_t i = 0; i < sizeof versions / sizeof versions[0]; i++) {
+        struct vm_runtime* v = &versions[i];
+        if (!v->users)
+            empty = v;
+        else if (!memcmp(id, v->id, sizeof v->id))
+            return v;
+    }
+    return empty;
+}
+
+bool vm_runtime_room(const uint8_t id[32]) {
+    return runtime_slot(id) != NULL;
+}
+
+/* A fresh shmem page for each distinct image, as for the embedded runtime. */
+static int64_t runtime_hold(struct vm* vm, const struct vm_runtime* image) {
+    struct vm_runtime* v = runtime_slot(image->id);
+    if (!v)
+        return -LINUX_ENOMEM;
+    if (!v->users) {
+        uint8_t* page;
+        if (!room_has(room_page(), ROOM_CELL) || vm_alloc_host(SYS_MAP_ALIGN, &page) < 0)
+            return -LINUX_ENOMEM;
+        memcpy(page, image->code, image->size);
+        vm_code_sync(page, image->size);
+        int64_t r = vm_view(page, SYS_MAP_ALIGN, page);
+        if (r < 0) {
+            vm_extent_free(page, SYS_MAP_ALIGN);
+            return r;
+        }
+        *v = *image;
+        v->code = page;
+    }
+    if (v->users >= SYS_CELL_INDEX_LIMIT)
+        sv_die("bug: runtime has more users than cells");
+    v->users++;
+    vm->runtime = v;
+    return 0;
+}
 
 int64_t vm_init(void) {
     /* A write whose reader is gone fails with EPIPE instead of ending sv,
@@ -184,6 +232,15 @@ void vm_reap(struct vm* vm) {
 
 void vm_destroy(struct vm* vm) {
     vm_reap(vm);
+    struct vm_runtime* v = vm->runtime;
+    if (v) {
+        if (!v->users)
+            sv_die("bug: dropped unused runtime");
+        if (--v->users == 0) {
+            vm_extent_free((uint8_t*)v->code, SYS_MAP_ALIGN);
+            *v = (struct vm_runtime){ 0 };
+        }
+    }
     close_fd(vm->seal);
     close_fd(vm->listener);
     close_fd(vm->interrupt);
@@ -329,12 +386,13 @@ static int64_t seal(struct vm* vm, const char** why) {
 }
 
 int64_t vm_make(
-    struct vm*              vm,
-    const struct vm_region* regions,
-    uint32_t                count,
-    uint64_t                pc,
-    uint64_t                x0,
-    struct vm_refusal*      why) {
+    struct vm*               vm,
+    const struct vm_runtime* runtime,
+    const struct vm_region*  regions,
+    uint32_t                 count,
+    uint64_t                 pc,
+    uint64_t                 x0,
+    struct vm_refusal*       why) {
     if (count < 2 || count > 3 || pc != SYS_CELL_ENTRY_IPA || x0 != SYS_BOOT_INFO_IPA
         || regions[0].ipa != pc || regions[count - 1].ipa != SYS_STACK_BOTTOM)
     {
@@ -358,6 +416,10 @@ int64_t vm_make(
     if (r >= 0) {
         r = seal(vm, &call);
     }
+    if (r >= 0 && runtime) {
+        call = "shared cell runtime backing";
+        r = runtime_hold(vm, runtime);
+    }
     /* linux/task-map.h GARDEN_TASK_MAP uses MAP_FIXED_NOREPLACE
      * (linux/task-map.inc). Linux UAPI asm-generic/mman-common.h:
      * PROT_READ | PROT_EXEC, never PROT_WRITE. */
@@ -365,7 +427,12 @@ int64_t vm_make(
         call = "shared cell runtime mapping";
         r = vm_refuse()
               ? -LINUX_ENOMEM
-              : task_map(vm->pidfd, SYS_RUNTIME_IPA, room_page(), runtime_page, 5);
+              : task_map(
+                    vm->pidfd,
+                    SYS_RUNTIME_IPA,
+                    room_page(),
+                    vm->runtime ? vm->runtime->code : runtime_page,
+                    5);
     }
     for (uint32_t i = 0; r >= 0 && i < count; i++) {
         const struct vm_region* p = &regions[i];

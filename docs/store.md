@@ -1683,7 +1683,9 @@ a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, running and waiting cells, and the
-request being served. Published runtime targets stay live for their catalog's
+request being served. Init keeps a direct app's alternate runtime through
+its start, lifetime and desktop recovery. An app pin alone does not retain
+the runtime after exit. Published runtime targets stay live for their catalog's
 lifetime. Code edges carry their parent's T through the traversal. Init
 refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
 without the trusted grant also refuses the sweep when compiled rows exist,
