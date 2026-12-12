@@ -475,13 +475,24 @@ Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
 to require the stored build. A bare hash runs headless.
 
 For a managed boot of the staged hash, use the same profile and name.
-The Mac can inspect the same instance while Home runs.
+The gateway can answer ping before Home starts, so wait for the root to
+confirm presentation before inspecting the desktop.
 
 ```sh
 garden boot offscreen=1 service=0 network=0 buildport=0 system="$desktop"
-garden cells
-garden tree
-garden shot -f home.png
+console="_build/$name.console"
+tries=100
+while ! grep -q 'init: G root ready' "$console" && [ "$tries" -gt 0 ]; do
+  sleep 0.1
+  tries=$((tries - 1))
+done
+if grep -q 'init: G root ready' "$console"; then
+  garden cells
+  garden tree
+  garden shot -f "_build/$name.png"
+else
+  tail "$console" >&2
+fi
 garden halt
 ```
 
