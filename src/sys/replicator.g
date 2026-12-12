@@ -84,6 +84,7 @@ global started int
 global frames int
 global bytes int
 global failed bool
+global declined bool
 
 fn same a str, b str -> bool = {
   if a.len != b.len then return false
@@ -273,9 +274,11 @@ fn helloowner h ref Handles, dest ref Owner -> bool = {
     var port = heldport
     let duplicate = std.mailbox.duplicate port
     dest.port = Some port
-    let tx, rx = std.mailbox.open (try duplicate)
-    dest.tx = Some tx
-    dest.rx = Some rx
+    if let endpointcopy = duplicate then {
+      let tx, rx = std.mailbox.open endpointcopy
+      dest.tx = Some tx
+      dest.rx = Some rx
+    } else return false
   }
   if dest.hello then return true
   var held = h.batch
@@ -361,6 +364,7 @@ fn drain = {
       kvts.INPUT => return
       kvts.OUTPUT => {
         if work == Serving then {
+          declined = n > 8 && load u16 outgoing 4 == 2 && outgoing[8] == 4
           frames = frames + 1
           bytes = bytes + n
         }
@@ -548,9 +552,14 @@ fn engine kind u16, data str = {
   drain ()
 }
 
+-- Existing pullers can acknowledge ROOT(REFUSED) with ERROR(E_KEY).
 fn frame data str = {
   let kind = load u16 data 4
   let body = data[8..data.len]
+  if declined && kind != CHANGED then {
+    declined = false
+    if kind == 7 && body.len == 2 && load u16 body 0 == 80 then return
+  }
   if kind >= 1 && kind <= 8 then {
     engine kind data
     return
