@@ -351,5 +351,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packaged-build", type=Path, default=BUILD,
                         help="earlier version 2 build compatible with the store and asset catalog")
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory() as directory:
         exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)
