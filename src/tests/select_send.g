@@ -1,0 +1,153 @@
+-- tests.select_send: gate the receiver so the senders must park. A spare
+-- pending slot is neither a buffer slot nor a waiting receiver.
+--   ./run.sh _build/tests/select_send.g.bin
+--
+-- run: select_send: buffered
+-- run: select_send: rendezvous
+-- run: select_send: handles and close
+-- run: select_send: ok
+
+fn main = {
+  let tx, rx = channel int 1
+  compete tx rx 10
+  print "select_send: buffered\n"
+  let out, input = channel int
+  compete out input 0
+  print "select_send: rendezvous\n"
+  handles ()
+  print "select_send: handles and close\n"
+  fragments ()
+  print "select_send: ok\n"
+}
+
+fn compete tx wchan int, rx rchan int, first int = {
+  let start, gate = channel int 1
+  let report, sum = channel int 1
+  let _ = try spawn cell drain rx gate report
+  if first != 0 then try send tx first
+  select {
+    send tx 99 => panic "unexpected send"
+    default => { }
+  }
+  let a = spawn coro offer (clone tx) 1
+  let b = spawn coro offer (clone tx) 2
+  let accepted = spawn coro pending (clone tx)
+  yield ()
+  drop accepted
+  yield ()
+  try send start 1
+  assert try await a == 1
+  assert try await b == 2
+  drop tx
+  assert try recv sum == first + 8 + 3
+}
+
+-- This ordinary send can go pending beside the uncommitted offers.
+-- Canceling its task leaves the accepted message with the receiver.
+fn pending tx wchan int -> bool = send tx 8
+
+fn drain rx rchan int, gate rchan int, report wchan int = {
+  try recv gate
+  var sum = 0
+  for v in rx { sum = sum + v }
+  try send report sum
+}
+
+fn counted calls ref int, v int -> int = {
+  calls = copy calls + 1
+  v
+}
+
+-- Both cases share one wake. Only the first may send, even on retry.
+fn offer tx wchan int, v int -> int = {
+  var calls = 0
+  let which = select {
+    until (monotime () + 2sec) => panic "send timed out"
+    send tx (counted calls v) => v
+    send tx (counted calls 100) => panic "later case"
+  }
+  assert calls == 2
+  which
+}
+
+-- A timeout drops the unaccepted offer. Canceling a task leaves its
+-- select waiting. After the peer exits only the deadline can win.
+fn handles = {
+  let tx, rx = channel wchan int
+  let start, gate = channel int 1
+  let _ = try spawn cell reply rx gate
+  let local, reader = channel int
+  let take = spawn coro read reader
+  select {
+    send local 7 => { }
+    send tx (clone local) => panic "gate still shut"
+    until (monotime () + 2sec) => panic "missed promotion"
+  }
+  assert try await take == 7
+  let lost, empty = channel int
+  let deadline = monotime () + 5ms
+  select {
+    send tx lost => panic "no receiver yet"
+    until deadline => { }
+  }
+  assert monotime () >= deadline
+  if let _ = recv empty then panic "lost offer"
+  let win, answer = channel int 1
+  let other, unused = channel int
+  let task = spawn coro choose (clone tx) win other
+  yield ()
+  drop task
+  try send start 1
+  assert try recv answer == 42
+  if let _ = recv unused then panic "second offer"
+  let late, closed = channel int
+  select {
+    send tx late => panic "closed"
+    until (monotime () + 20ms) => { }
+  }
+  if let _ = recv closed then panic "late offer"
+}
+
+-- The second offer promotes the first offer's channel before the
+-- select parks. This reader then pulls through the supervisor.
+fn read rx rchan int -> int = try recv rx
+
+fn choose tx wchan wchan int, win wchan int, other wchan int = {
+  select {
+    send tx win => { }
+    send tx other => panic "second case"
+  }
+}
+
+fn reply rx rchan wchan int, gate rchan int = {
+  try recv gate
+  let answer = try recv rx
+  try send answer 42
+}
+
+-- The AP's 17th fragment must let another coroutine open the gate.
+fn fragments = {
+  use sys.ap
+  let tx, rx = channel arr byte 16
+  let _, inbox = channel arr byte
+  var source = ap.Source { out = tx, inbox = inbox }
+  let start, gate = channel int
+  let done, finished = channel int 1
+  let _ = try spawn cell readparts rx gate done
+  assert !ap.sendpart source "expired" (monotime ())
+  let deadline = monotime () + 2sec
+  for _ in 0..16 { assert ap.sendpart source "first" deadline }
+  let opener = spawn coro open start
+  assert ap.sendpart source "last" deadline
+  try await opener
+  assert try recv finished == 17
+}
+
+fn open start wchan int = { try send start 1 }
+
+fn readparts rx rchan arr byte, gate rchan int, done wchan int = {
+  try recv gate
+  for _ in 0..16 { assert std.ap.equal (try recv rx) "first" }
+  assert std.ap.equal (try recv rx) "last"
+  try send done 17
+}

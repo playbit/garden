@@ -333,27 +333,23 @@
 /* Sends a cell may have pending at once, counting the TAKEN and CLOSED
  * events they will produce until those are on its CQ, and the ROOM events
  * it asked for as one each (SYS_MSG_ROOM): a send beyond it is
- * SYS_E_FULL. 128: the language's coroutine table has 128 slots and a
- * coroutine parks on at most one send (docs/mailbox.md 3; Decision 13 of
- * docs/mailbox.md 13). */
+ * SYS_E_FULL. 128 matches the language's coroutine table. Select cases
+ * on the same handle share a wait (docs/mailbox.md 3, 13). */
 #define SYS_SENDS_PENDING_MAX 128
 /* Concurrent claims per lender, including returns waiting for CQ room. */
 #define SYS_LOANS_MAX 32
 
-/* MSG_SEND's slot flag: succeed only if the send would complete at once,
- * else SYS_E_FULL with nothing queued (docs/mailbox.md 3). */
+/* MSG_SEND: complete at once or refuse without queuing (docs/mailbox.md 3). */
 #define SYS_MSG_NOW 0x1
-/* MSG_SEND's slot flag: a send that finds every slot of the peer's queue
- * used is SYS_E_AGAIN in place of SYS_E_FULL, and the cell is owed one
- * SYS_EVENT_ROOM naming the handle, posted when a message has left that
- * queue or its direction has closed, which is when to send again
- * (docs/mailbox.md 3). Requests on one handle share a wait until that
- * take or close. Dropping the handle cancels the wait. After the take
- * or close its event stays pending until posted and names 0 if the
- * handle leaves before posting. Each new wait needs one pending slot,
- * else SYS_E_FULL. Device ends give no ROOM event on SYS_E_FULL.
- * With SYS_MSG_NOW the flag is SYS_E_INVALID: no event says when a send
- * would complete at once. The next bit after NOW. */
+/* MSG_SEND: ask for one SYS_EVENT_ROOM on refusal for a full queue,
+ * or with SYS_MSG_NOW for lack of buffer space or a ready receiver.
+ * SYS_E_AGAIN means the handle waits. A slot freed in a full queue,
+ * space in the buffer, a taker on an empty rendezvous or a close tells
+ * all waiters to retry. Requests on one handle share a wait. Dropping
+ * the handle cancels it. A note already owed stays pending until posted
+ * and names 0 if the handle leaves before posting. A new wait needs one
+ * pending slot, else SYS_E_FULL. Device ends give no ROOM on SYS_E_FULL.
+ * The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */
@@ -716,8 +712,8 @@
                                 /* IPA, c = payload size (0..SYS_MSG_MAX),   */
                                 /* d = IPA of sys_attachment[e] or 0, e  */
                                 /* = their count, 0..SYS_MSG_CAPS; flags =   */
-                                /* SYS_MSG_NOW, SYS_MSG_ROOM or 0. The       */
-                                /* payload is copied                         */
+                                /* any subset of SYS_MSG_NOW and SYS_MSG_ROOM.*/
+                                /* The payload is copied                     */
                                 /* at once. Each attachment requires TRANSFER*/
                                 /* and revokes the sender's mappings. The    */
                                 /* receiver takes its delivered rights; the  */
@@ -1483,9 +1479,8 @@
                                /* exists; MSG_RECV: no SEND on the peer and    */
                                /* the queue is empty (docs/mailbox.md 2)       */
 #define SYS_E_DISK_FULL (-9)   /* store admission refused with SYS_REPORT_DISK_FULL */
-#define SYS_E_AGAIN     (-10)  /* MSG_SEND with SYS_MSG_ROOM: the peer's queue */
-                               /* has no free slot, and a SYS_EVENT_ROOM says  */
-                               /* when to send again                           */
+#define SYS_E_AGAIN     (-10)  /* MSG_SEND with SYS_MSG_ROOM refused the send. */
+                               /* SYS_EVENT_ROOM says when to send again.      */
 
 #ifndef __ASSEMBLER__
 
@@ -2133,9 +2128,8 @@ struct sys_event {
                                   /* with it to its next holder (docs/mailbox.md 6)     */
 
     #define SYS_EVENT_RETURNED 10 /* endpoint is the lender's original handle, size 0 */
-    #define SYS_EVENT_ROOM     11 /* a queue that refused a send of the cell's with      */
-                                  /* SYS_E_AGAIN has had a message leave, or its         */
-                                  /* direction closed (docs/mailbox.md 3): endpoint the  */
+    #define SYS_EVENT_ROOM     11 /* retry a send refused with SYS_E_AGAIN            */
+                                  /* (SYS_MSG_ROOM, docs/mailbox.md 3): endpoint the   */
                                   /* handle that send named, or 0 once it has left the   */
                                   /* table, size 8, the payload 0. It comes among the    */
                                   /* cell's TAKEN and CLOSED, in the order they arose,   */

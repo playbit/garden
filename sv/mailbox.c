@@ -637,12 +637,18 @@ static struct message* oldest_takeable(
         if (r->recv_held == 0 || (r->counted && r->credit == 0 && r != once)) {
             continue; /* counted ahead of a capability that has not come, or no credit */
         }
-        struct message* m = queue_peek(object_queue(r->object));
+        struct queue*   q = object_queue(r->object);
+        struct message* m = queue_peek(q);
         if (m != NULL) {
             if (best == NULL || m->seq < best->seq) {
                 best = m;
                 *taker = r;
             }
+        } else if (q->room_slot != 0 && (!r->counted || r->credit != 0)) {
+            /* A one-shot poll cannot take a later send. Otherwise this
+             * same walk sees new credits, new holders and CQ releases.
+             * Delivery defers the notes until after this walk. */
+            waiters_tell(r->object);
         } else if (
             *closed == NULL && r->counted && r->credit != 0
             && object_at(object_at(r->object)->peer)->senders == 0)
@@ -707,14 +713,14 @@ static void note_push(const struct message* m, uint32_t kind) {
     deliver_and_wake(k);
 }
 
-/* ---- Room at a full queue (docs/mailbox.md 3) --------------------------
+/* ---- Room for a send (docs/mailbox.md 3) --------------------------
  *
- * A send that finds every slot of the peer's queue used is refused, and
- * one that asked (SYS_MSG_ROOM) is told when to send again: its slot
- * waits at that queue (struct queue, room_slot) until a message leaves it
- * or its direction closes, when every waiter is owed a ROOM and waits no
- * longer. Nothing is held for the sender meanwhile: no message, no
- * capability, no place in the queue. A waiter is one of its cell's
+ * A refused send that asked (SYS_MSG_ROOM) waits at the peer's queue
+ * for a free slot, or with SYS_MSG_NOW for buffer space or a taker.
+ * One list suffices: every wake is advice to try the send again.
+ * A take that frees a slot can wake a NOW sender too early. Nothing
+ * is held for the sender meanwhile, no message, capability or place
+ * in the queue. A waiter is one of its cell's
  * pending sends, so the notes it turns into have their room in the ring
  * (struct cell, notes), and a slot waits once however many of its sends
  * ask. */
@@ -728,11 +734,11 @@ static struct cap* waiter_at(struct cell* k, uint32_t slot) {
     return w;
 }
 
-/* c's send through ep found every slot of q used and asked to be told:
+/* c's send through ep could not proceed and asked to be told:
  * the slot waits, after those that came before, unless it waits already.
  * SYS_E_AGAIN, or SYS_E_FULL if a new wait would exceed SYS_SENDS_PENDING_MAX. */
 static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
-    if (q->count != SYS_CHANNEL_DEPTH) {
+    if (q->count < object_at(object_at(ep->object)->peer)->depth) {
         sv_die("bug: a slot waits for room at a queue that has some");
     }
     if (ep->room) {
@@ -782,7 +788,7 @@ static void waiter_note(struct cell* k, uint64_t handle) {
     deliver_and_wake(k);
 }
 
-/* A message left the queue of endpoint e, or its direction closed: every
+/* A take, a waiting receiver or a close at endpoint e: every
  * slot that waits there is owed its ROOM, the first to wait first, and
  * waits no longer. All of them, since the event says to send again and no
  * more: one told alone that did not send would leave the rest waiting
@@ -910,7 +916,8 @@ static void queue_take(uint32_t e, uint32_t taker_index) {
         }
     }
     sv_queue_left(e);
-    waiters_tell(e); /* after sv's own, ahead of any cell's for the slot: then they ask again */
+    if (q->room_slot && (q->count == SYS_CHANNEL_DEPTH - 1 || q->count < o->depth))
+        waiters_tell(e); /* a full queue lost a message, or the buffer has space */
     if (!q->count)
         tell_if_closed(o); /* the last queued message can be taken after the last SEND drop */
 }
@@ -1638,11 +1645,11 @@ static uint32_t offer_paid(
  * The result says whether the send completed at once or is pending:
  * Decision 3 of docs/mailbox.md 13, at once when taken during the send or
  * into the buffer, pending until its message enters the buffer; and
- * Decision 14, a full queue is a refusal, SYS_E_FULL, or SYS_E_AGAIN and
- * a ROOM event for a send that asked (waiter_add). */
+ * Decision 14, a refusal for lack of space or a taker can ask for
+ * a ROOM event (waiter_add). */
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
-    if (s->f != 0 || (s->flags & ~flags) != 0 || s->flags == flags) {
+    if (s->f != 0 || (s->flags & ~flags) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1703,7 +1710,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
             }
             queue_pop_last(q);
             share_repay(cell_share(c), cost);
-            return SYS_E_FULL;
+            return s->flags == flags ? waiter_add(c, ep, q) : SYS_E_FULL;
         }
         m->pending = 1;
         c->pending++;

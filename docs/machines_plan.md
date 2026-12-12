@@ -188,17 +188,14 @@ building and `tests/hello` running.
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
    with this plan. No code: `sv` already does more than is promised.
-1. **A sender waits for room.** Built: a send refused for want of room
-   may ask for one `ROOM` event, which `sv` posts when a message has left
-   the queue ([mailbox.md](mailbox.md#3-sending-depth-pending-sends-taken)),
-   and the language's `send` parks on it in place of returning `false`
-   (`tests.room`). Three debts it names, each to be paid when a program
-   or the link needs it: a `select` send case is tried and not waited
-   for, since room in a queue is not a receiver that is ready, so
-   `sys.ap.sendpart` spins on one until its deadline; `sendraw` never
-   waits; and a device's end tells of no room. Every waiter is woken for
-   one free slot. A sender that must not wait, as the compositor telling
-   a client, sends in a `select` beside a `default`.
+1. **A sender waits for room.** Built. An ordinary `send` can wait for
+   a queue slot (`tests.room`). A blocking `select` send can wait for
+   buffer space or a receiver (`tests.select_send`). Both use
+   [ROOM](mailbox.md#3-sending-depth-pending-sends-taken). Every waiter
+   wakes to retry. `sys.ap.sendpart` puts its deadline before its send.
+   A sender that must never wait uses `default`. Two limits remain for
+   a future caller or link. `sendraw` never waits and a device's end
+   gives no wake for room.
 2. **A link on one instance.** Two link cells in one instance relay
    Channels over a byte path between them that a test can delay, reorder
    across Channels, drop and cut, all from a seed. It carries values and
@@ -257,8 +254,6 @@ have nothing in flight.
   (`in shared`), which is a pinned revision and could be fetched by hash.
 - What a far instance grants a cell started on it, a GPU or the network
   among them. That is its init's policy.
-- Whether `select`'s send case is woken by `ROOM` or by a send that can
-  be taken back.
 
 ## 5) Out of scope
 

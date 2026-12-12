@@ -2392,7 +2392,7 @@ static void mappings_ahead(struct cell* c, const struct sys_slot* s, struct ahea
             ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
             const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
             if (ep == NULL || (ep->rights & SYS_RIGHT_SEND) == 0 || s->f != 0
-                || (s->flags & ~flags) != 0 || s->flags == flags)
+                || (s->flags & ~flags) != 0)
             {
                 return;
             }
