@@ -77,6 +77,20 @@ fn main = {
     first = small[1][0..2]
   }
   assert sum == 23
+  let two = Rows { data = shared[0..2] }
+  var selected = two.data
+  sum = 0
+  for x in selected[0] {
+    sum = sum + int x
+    selected = two.data[1..2]
+  }
+  assert sum == 30 && selected.len == 1
+  sum = 0
+  for x in shared[0] {
+    sum = sum + int x
+    small[0][3] = 9
+  }
+  assert sum == 39
   assert sub[0] == 23 && (row shared)[1] == 23
   assert private[0] == 0 && (row held.data)[1] == 0
   if let _ = map arr 3 byte t.memory then panic "partial element"

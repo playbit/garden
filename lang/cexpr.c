@@ -2134,12 +2134,20 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         em->indent++;
         bind_local(em, e->tok, NULL, TY_INT, i);
     } else if (e->kind == N_FOR) {
-        uint32_t it;
+        uint32_t it = ntype(em, e->a);
         char     data[CX_MAX];
         char     len[CX_MAX];
         char     elem[CX_MAX];
         char     i[CX_MAX];
-        through(em, e->a, a, &it);
+        /* A row inside a short slice can live in the slice variable
+         * itself. Borrow it as a slice so retargeting the variable
+         * preserves inline bytes and keeps mapped elements live. */
+        if (ty(em, it)->kind == TY_FIX && ty(em, indirect(em, e->a))->kind == TY_SLICE) {
+            it = type_new(em->ck, TY_SLICE, ty(em, it)->a, 0);
+            xas(em, e->a, it, a);
+        } else {
+            through(em, e->a, a, &it);
+        }
         if (!view_parts(em, a, it, data, len)) {
             return;
         }
