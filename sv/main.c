@@ -2798,9 +2798,8 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
 /* A boot from the boot space: init from the slot's binary in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
- * the ports that are open, the GPU ring and its port when the line names a
- * GPU cell, and the boot space and the slot, whose line init wires the
- * roles from (docs/source.md 9). */
+ * the open ports, the GPU ring with its port for gpu= or a source root,
+ * and the boot space and the selected slot (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
     int peer = !boot_root_role("gardenap=", 9) && port_open(PORT_PEER);

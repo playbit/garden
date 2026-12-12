@@ -230,7 +230,6 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
           let t1 = cpuTicks ()
           if !window then { try display.present c.display k }
           store.composited = store.composited + 1
-          if store.composited == 1 then { let _ = send c.ready host.Boot { } }
           ready = false
           composite c t0 t1
           if window && store.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
@@ -424,6 +423,7 @@ type Caps = rec
   boot rchan std.scene.host.Boot,
   heldboot opt rchan std.scene.host.Boot,
   ready wchan std.scene.host.Boot,
+  announced bool,
   shown rchan std.scene.host.Shown,
   records rchan InputRecord,
   commands rchan std.scene.Msg,
@@ -1376,6 +1376,8 @@ fn windowtick last u64 -> u64 = {
 
 -- The frame in flight is on screen: every client whose present it holds
 -- hears.
+-- The cursor can reach the screen before the local UI submits a frame.
+-- Wait for a shown snapshot that acknowledges its own presentation.
 fn onframe c ref Caps, f std.scene.host.Shown = {
   use std.scene.host std.scene
   let now = u64 (monotime ())
@@ -1415,6 +1417,10 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
       }
       c.tree = Some t
     }
+  }
+  if !c.announced && (host.own < 0 || displayed.ack[host.own].present) then {
+    c.announced = true
+    let _ = send c.ready host.Boot { }
   }
   host.shown c.peers displayed f (u64 framecompositens)
 }

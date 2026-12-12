@@ -2530,8 +2530,8 @@ boots are not counted. When the init of a current ends, `sv` restarts
 only if good held another root to reach when the slot was chosen, and
 powers off otherwise: a life in which the root was declared good
 restarts once more at its init's end, into a boot that is not counted.
-A life that made the GPU ring, a test run's with `gpu=` or a root's
-whose line names a GPU cell, first has `vzrun` give the ring back,
+A life that made the GPU ring (`gpu=` or a source root with a GPU
+port) first has `vzrun` give the ring back,
 since the next life's pool is on the memory `vzrun` maps (docs/m7.md
 4), and powers off where it would restart when `vzrun` does not within
 two seconds, saying so: the next boot boots the boot space as a restart

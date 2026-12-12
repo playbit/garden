@@ -395,6 +395,12 @@ fn finish = {
         # disclosure and the keyboard's text inside the actual composer.
         # Home draws the sidebar before the composer consumes a key, so
         # the final Left redraws the field with the complete draft.
+        # Give the compositor a cursor-only frame before the UI starts.
+        # That frame must not release the root's readiness send.
+        home = tree / "sys/home.g"
+        home.write_text(home.read_text().replace('  print "home: no gateway',
+            '  select { until (monotime () + 1200000000) => print "G4 Home: drawing\\n" }\n'
+            '  print "home: no gateway'))
         sidebar = tree / "sys/home/sidebar.g"
         sidebar.write_text(sidebar.read_text().replace('    ui.text "Source" look.ONCHROME',
             '''    ui.text "Garden source" look.ONCHROME
@@ -406,7 +412,8 @@ fn finish = {
         log = garden("boot", "console=1", "network=0", "buildport=0", "offscreen=1",
                      "input=tests/boot-home.input", "system=" + changed)
         assert "G4 Home: expanded Source and typed garden" in log, log
-        assert "compositor: frame 1 composited" in log and "init: G root ready" in log, log
+        first_frame = log.index("compositor: frame 1 composited")
+        assert first_frame < log.index("G4 Home: drawing") < log.index("init: G root ready"), log
         report(log)
 
         # Fail between the first presentation and confirmation. Both

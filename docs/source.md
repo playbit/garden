@@ -972,8 +972,9 @@ sequenceDiagram
 
 The minimal desktop uses the same GPU relay and Home as the packaged
 desktop. The relay makes a client stream when the root supplies a reply
-writer. Home runs its own compositor without a gateway. Its first
-presentation releases the root's readiness send. The names below are
+writer. Home runs its own compositor without a gateway. The root waits
+until a shown frame includes Home’s own presentation. An earlier cursor
+frame cannot confirm the boot. The names below are
 ordinary program references in [the G function](../src/sys/desktop/root.g).
 
 ```mermaid
@@ -1178,7 +1179,8 @@ sequenceDiagram
   serves a new root, a new `sv` and the way back. A restart gives the
   new `sv` no binaries and drops the test line's program catalog, so an
   instance booted from a line installs its first root this way. A run
-  that made a GPU ring (`gpu=`, or a root whose line names a GPU cell) has `vzrun` give the ring back first,
+  that made a GPU ring (`gpu=` or a source root with a GPU port) has
+  `vzrun` give the ring back first,
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
