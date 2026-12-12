@@ -1131,6 +1131,11 @@ static uint32_t dir_list(const struct graph_model* m, uint32_t mn, int root, str
     return count;
 }
 
+static void graph_unit(struct graph* g, int names) {
+    run_unit(&g->u, g->unit_mem, names, g->err);
+    g->u.grow = g->grow;
+}
+
 /* The unit of the model, in g->u: the namespaces numbered breadth first
  * and each namespace's children in the order of their directory entries'
  * bytes, as lang/dir.c reads the export, so that the definitions are
@@ -1140,7 +1145,7 @@ static int unit_make(struct graph* g) {
     static uint32_t         model_of[NS_MAX];
     struct graph_model*     m = g->m;
     struct unit*            u = &g->u;
-    run_unit(u, g->unit_mem, 1, g->err);
+    graph_unit(g, 1);
     tree_begin(u);
     for (uint32_t n = 1; n < m->ns_count; n++) {
         m->ns[n].file = 0;
@@ -1616,9 +1621,9 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
 
 /* ---- the operations -------------------------------------------------------------- */
 
-/* The work memory, aligned as malloc aligns: the unit, the checker and
+/* The work memory, aligned as malloc aligns: the checker and
  * after it the passes, the model, the two object buffers and the app
- * index (struct apps), which a pass may run beside, each part
+ * index (struct apps), which a pass may run beside, then the unit, each part
  * rounded to 16 bytes. The passes are the compiler's, for the tree's
  * check (a commit, a merge, check) and a hash, and they hold too the
  * merge's tables (graph_merge_bytes) and the text a put or a replace-all
@@ -1627,7 +1632,7 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
  * merge, and then only with no conflict to keep, so that nothing reads
  * its tables after it. */
 struct work_layout {
-    size_t ck, source, m, def, obj, apps, cache, end;
+    size_t source, m, def, obj, apps, cache, unit;
 };
 
 static struct work_layout work_layout(void) {
@@ -1642,8 +1647,7 @@ static struct work_layout work_layout(void) {
     if (sizeof(struct graph_model) > editing)
         editing = sizeof(struct graph_model);
     struct work_layout l;
-    l.ck = run_unit_bytes();
-    size_t after = l.ck + sizeof(struct checker);
+    size_t             after = sizeof(struct checker);
     l.source = (after + editing + 15) & ~(size_t)15;
     size_t source_end = l.source + graph_source_bytes();
     l.m = ((after + passes > source_end ? after + passes : source_end) + 15) & ~(size_t)15;
@@ -1652,17 +1656,21 @@ static struct work_layout work_layout(void) {
     l.obj = l.def + object;
     l.apps = l.obj + object;
     l.cache = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
-    l.end = l.cache + graph_source_cache_bytes();
+    l.unit = (l.cache + graph_source_cache_bytes() + 15) & ~(size_t)15;
     return l;
 }
 
+size_t graph_work_start(void) {
+    return work_layout().unit + run_unit_start();
+}
+
 size_t graph_work_bytes(void) {
-    return work_layout().end;
+    return work_layout().unit + run_unit_bytes();
 }
 
 uint8_t* graph_emit_buffer(struct graph* g, size_t bytes) {
     struct work_layout l = work_layout();
-    return bytes <= l.apps - l.m ? (uint8_t*)g->unit_mem + l.m : NULL;
+    return bytes <= l.apps - l.m ? (uint8_t*)g->m : NULL;
 }
 
 void graph_attach(
@@ -1676,8 +1684,8 @@ void graph_attach(
     g->r0 = -1;
     g->r1 = -1;
     kvt_attach(&g->t, s);
-    g->unit_mem = work;
-    g->ck = (struct checker*)(void*)(work + l.ck);
+    g->unit_mem = work + l.unit;
+    g->ck = (struct checker*)(void*)work;
     g->passes = (char*)(g->ck + 1);
     g->m = (struct graph_model*)(void*)(work + l.m);
     g->text = (struct graph_model*)(void*)g->passes;
@@ -1925,7 +1933,7 @@ int graph_abort(struct graph* g, const char* session) {
 static int text_read(struct graph* g, const char* text, uint32_t len) {
     struct unit* u = &g->u;
     uint32_t     room = 0;
-    run_unit(u, g->unit_mem, 0, g->err);
+    graph_unit(g, 0);
     tree_begin(u);
     char* at = tree_room(u, &room);
     if (at == NULL || len > room) {
@@ -2448,7 +2456,7 @@ static int import(
         /* The new base and root are one session update after the import succeeds. */
         memcpy(s.base, base, 32);
     }
-    run_unit(&g->u, g->unit_mem, 1, g->err);
+    graph_unit(g, 1);
     tree_begin(&g->u);
     if (!load(&g->u, arg)) {
         return 2;

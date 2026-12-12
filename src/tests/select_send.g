@@ -1,0 +1,207 @@
+-- tests.select_send: gate the receiver so the senders must park. A spare
+-- pending slot is neither a buffer slot nor a waiting receiver.
+--   ./run.sh _build/tests/select_send.g.bin
+--
+-- run: select_send: buffered
+-- run: select_send: rendezvous
+-- run: select_send: handles and close
+-- run: select_send: pending limit
+-- run: select_send: ok
+
+fn main = {
+  let tx, rx = channel int 1
+  compete tx rx 10
+  print "select_send: buffered\n"
+  let out, input = channel int
+  compete out input 0
+  print "select_send: rendezvous\n"
+  handles ()
+  print "select_send: handles and close\n"
+  fragments ()
+  limit ()
+  print "select_send: pending limit\n"
+  print "select_send: ok\n"
+}
+
+fn compete tx wchan int, rx rchan int, first int = {
+  let start, gate = channel int 1
+  let report, sum = channel int 1
+  let _ = try spawn cell drain rx gate report
+  if first != 0 then try send tx first
+  select {
+    send tx 99 => panic "unexpected send"
+    default => { }
+  }
+  let a = spawn coro offer (clone tx) 1
+  let b = spawn coro offer (clone tx) 2
+  let accepted = spawn coro pending (clone tx)
+  yield ()
+  drop accepted
+  yield ()
+  try send start 1
+  assert try await a == 1
+  assert try await b == 2
+  drop tx
+  assert try recv sum == first + 8 + 3
+}
+
+-- This ordinary send can go pending beside the uncommitted offers.
+-- Canceling its task leaves the accepted message with the receiver.
+fn pending tx wchan int -> bool = send tx 8
+
+fn drain rx rchan int, gate rchan int, report wchan int = {
+  try recv gate
+  var sum = 0
+  for v in rx { sum = sum + v }
+  try send report sum
+}
+
+fn counted calls ref int, v int -> int = {
+  calls = copy calls + 1
+  v
+}
+
+-- A competing sender can take the opportunity first. Retrying must
+-- reuse the value even when it takes more than one wake.
+fn offer tx wchan int, v int -> int = {
+  var calls = 0
+  let which = select {
+    until (monotime () + 2sec) => panic "send timed out"
+    send tx (counted calls v) => v
+  }
+  assert calls == 1
+  which
+}
+
+-- A timeout drops the unaccepted offer. Canceling a task leaves its
+-- select waiting. After the peer exits only the deadline can win.
+fn handles = {
+  let tx, rx = channel wchan int
+  let start, gate = channel int 1
+  let _ = try spawn cell reply rx gate
+  let local, reader = channel int
+  let take = spawn coro read reader
+  select {
+    send local 7 => { }
+    send tx (clone local) => panic "gate still shut"
+    until (monotime () + 2sec) => panic "missed promotion"
+  }
+  assert try await take == 7
+  let lost, empty = channel int
+  let deadline = monotime () + 5ms
+  select {
+    send tx lost => panic "no receiver yet"
+    until deadline => { }
+  }
+  assert monotime () >= deadline
+  if let _ = recv empty then panic "lost offer"
+  let win, answer = channel int 1
+  let other, unused = channel int
+  let task = spawn coro choose (clone tx) win other
+  yield ()
+  drop task
+  try send start 1
+  assert try recv answer == 42
+  if let _ = recv unused then panic "second offer"
+  let late, closed = channel int
+  select {
+    send tx late => panic "closed"
+    until (monotime () + 20ms) => { }
+  }
+  if let _ = recv closed then panic "late offer"
+}
+
+-- The second offer promotes the first offer's channel before the
+-- select parks. This reader then pulls through the supervisor.
+fn read rx rchan int -> int = try recv rx
+
+-- Both cases share one wake, with no competitor to take the credit.
+-- The first offer wins on retry and the other handle must drop.
+fn choose tx wchan wchan int, win wchan int, other wchan int = {
+  select {
+    send tx win => { }
+    send tx other => panic "second case"
+  }
+}
+
+fn reply rx rchan wchan int, gate rchan int = {
+  try recv gate
+  let answer = try recv rx
+  try send answer 42
+}
+
+-- The AP's 17th fragment must let another coroutine open the gate.
+fn fragments = {
+  use sys.ap
+  let tx, rx = channel arr byte 16
+  let _, inbox = channel arr byte
+  var source = ap.Source { out = tx, inbox = inbox }
+  let start, gate = channel int
+  let done, finished = channel int 1
+  let _ = try spawn cell readparts rx gate done
+  assert !ap.sendpart source "expired" (monotime ())
+  let deadline = monotime () + 2sec
+  for _ in 0..16 { assert ap.sendpart source "first" deadline }
+  let opener = spawn coro open start
+  assert ap.sendpart source "last" deadline
+  try await opener
+  assert try recv finished == 17
+}
+
+fn open start wchan int = { try send start 1 }
+
+fn readparts rx rchan arr byte, gate rchan int, done wchan int = {
+  try recv gate
+  for _ in 0..16 { assert std.ap.equal (try recv rx) "first" }
+  assert std.ap.equal (try recv rx) "last"
+  try send done 17
+}
+
+-- Seven full queues and fifteen more messages occupy 127 pending slots.
+-- The losing send on the eighth leaves a ROOM wait in the last slot.
+fn limit = {
+  let start, gate = channel int 2
+  let tx, rx = channel int
+  let done, result = channel int 1
+  let _ = try spawn cell target rx (clone gate) done
+  let pipes, inputs = channel rchan int 8
+  let _ = try spawn cell drainposts inputs gate
+  for _ in 0..7 { let _ = fill (clone pipes) 16 }
+  let held = fill pipes 15
+  let local, ready = channel int 1
+  select {
+    send held 1 => panic "pending send selected"
+    send local 1 => { }
+  }
+  assert try recv ready == 1
+  let opener = spawn coro release start
+  select {
+    until (monotime () + 2sec) => panic "lost wait at pending limit"
+    send tx 42 => { }
+  }
+  drop held
+  try await opener
+  assert try recv result == 42
+}
+
+fn fill pipes wchan rchan int, count int -> wchan int = {
+  let tx, rx = channel int
+  try send pipes rx
+  for i in 0..count { assert std.mailbox.post tx i }
+  tx
+}
+
+fn drainposts inputs rchan rchan int, gate rchan int = {
+  try recv gate
+  for _ in 0..8 {
+    let rx = try recv inputs
+    for _ in rx { }
+  }
+}
+
+fn target rx rchan int, gate rchan int, done wchan int = {
+  try recv gate
+  try send done (try recv rx)
+}
+
+fn release start wchan int = { for _ in 0..2 { try send start 1 } }

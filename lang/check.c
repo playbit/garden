@@ -155,7 +155,7 @@ uint32_t field_pattern(struct checker* ck, uint32_t d, uint32_t param) {
  * it yet: 0, said, when the tree is full. */
 static uint32_t node_copy(struct checker* ck, uint32_t n) {
     struct unit* u = ck->u;
-    if (u->node_count == AST_NODES_MAX) {
+    if (!unit_node_room(u)) {
         check_error(ck, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
         return 0;
     }

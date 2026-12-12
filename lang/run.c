@@ -16,50 +16,59 @@
 
 /* ---- memory --------------------------------------------------------------- */
 
-/* The unit's arrays first, aligned as malloc aligns, then its text: the
- * tokens, the nodes, the files and namespaces, what the resolver records,
- * the rendering, the source and the paths. */
-struct layout {
-    size_t nodes, files, nss, tok_def, ref_ns, ref_keep, tok_local, out, src, paths, end;
+/* The growing part is last. Once all files have been lexed, the parser
+ * puts the two per-token tables and the nodes right after the tokens
+ * actually written. No pointer moves during a parse or a check. */
+struct tables {
+    struct file files[FILES_MAX];
+    struct ns   nss[NS_MAX];
+    uint16_t    ref_ns[AST_NODES_MAX];
+    uint8_t     ref_keep[AST_NODES_MAX];
+    _Alignas(16) char out[OUT_MAX];
+    char       src[EDIT_BYTES_MAX + 1];
+    char       paths[PATHS_MAX];
+    struct tok toks[];
 };
 
-static struct layout layout(void) {
-    struct layout l;
-    l.nodes = (size_t)LEX_TOKENS_MAX * sizeof(struct tok);
-    l.files = l.nodes + (size_t)AST_NODES_MAX * sizeof(struct node);
-    l.nss = l.files + (size_t)FILES_MAX * sizeof(struct file);
-    l.tok_def = l.nss + (size_t)NS_MAX * sizeof(struct ns);
-    l.ref_ns = l.tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
-    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint16_t);
-    l.tok_local = (l.ref_keep + AST_NODES_MAX + 1) & ~(size_t)1;
-    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint16_t);
-    l.src = l.out + OUT_MAX;
-    l.paths = l.src + EDIT_BYTES_MAX + 1;
-    l.end = (l.paths + PATHS_MAX + 15) & ~(size_t)15;
-    return l;
+size_t run_unit_bytes(void) {
+    size_t bytes =
+        sizeof(struct tables)
+        + (size_t)LEX_TOKENS_MAX * (sizeof(struct tok) + sizeof(uint32_t) + sizeof(uint16_t))
+        + (size_t)AST_NODES_MAX * sizeof(struct node);
+    return (bytes + 15) & ~(size_t)15;
 }
 
-size_t run_unit_bytes(void) {
-    return layout().end;
+size_t run_unit_start(void) {
+    return sizeof(struct tables);
 }
 
 void run_unit(struct unit* u, char* mem, int names, struct out* err) {
-    struct layout l = layout();
+    struct tables* t = (void*)mem;
     memset(u, 0, sizeof *u);
     u->err = err;
-    u->toks = (struct tok*)(void*)mem;
-    u->nodes = (struct node*)(void*)(mem + l.nodes);
-    u->files = (struct file*)(void*)(mem + l.files);
-    u->nss = (struct ns*)(void*)(mem + l.nss);
-    u->out = mem + l.out;
-    u->src = mem + l.src;
-    u->paths = mem + l.paths;
+    u->files = t->files;
+    u->nss = t->nss;
+    u->out = t->out;
+    u->src = t->src;
+    u->paths = t->paths;
+    u->toks = t->toks;
     if (names) {
-        u->tok_def = (uint32_t*)(void*)(mem + l.tok_def);
-        u->ref_ns = (uint16_t*)(void*)(mem + l.ref_ns);
-        u->ref_keep = (uint8_t*)(mem + l.ref_keep);
-        u->tok_local = (uint16_t*)(void*)(mem + l.tok_local);
+        u->ref_ns = t->ref_ns;
+        u->ref_keep = t->ref_keep;
     }
+}
+
+void unit_parse_begin(struct unit* u) {
+    char* next = (char*)(u->toks + u->tok_count);
+    if (u->ref_ns) {
+        u->tok_def = (void*)next;
+        u->tok_local = (void*)(u->tok_def + u->tok_count);
+        next = (char*)(u->tok_local + ((u->tok_count + 1) & ~1u));
+    }
+    u->nodes = (void*)next;
+    u->node_count = 0;
+    u->node_room = u->grow ? 0 : AST_NODES_MAX;
+    u->made_nodes = 0;
 }
 
 size_t run_pass_bytes(enum run_kind kind) {

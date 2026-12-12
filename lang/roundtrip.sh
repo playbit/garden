@@ -320,18 +320,18 @@ graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store hash uses old.call)" = "$oldhash" ] || fail "changed historical binding on export"
 
 # At the stored text limit, editable backticks must neither exhaust the byte
-# budget nor wrap a 99-column line and insert another semicolon token. Six
+# budget nor wrap a 99-column line and insert another semicolon token. Twelve
 # files share the limit, each definition under a graph object.
-source_bytes=$((4608 * 1024))
+source_bytes=$((9216 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
-for ns in a b use/yy d e f; do
+for ns in a b use/yy d e f g h i j k l; do
   awk -v ns="$ns" -v source_bytes="$source_bytes" 'BEGIN {
     fn = "fn `use` `use` int -> int = `use`"
     if (ns == "a") fn = "fn f `use` int -> int = { @`use`.yy.n () + @`use`.yy.n () + @`use`.yy.n () }"
     if (ns == "use/yy") fn = "fn n -> int = 1"
     if (ns == "d") fn = sprintf("fn `use` -> str = { \"%077d\" }", 0)
-    pad = source_bytes / 6 + gsub(/`/, "`", fn) - length(fn) - 5
+    pad = source_bytes / 12 + gsub(/`/, "`", fn) - length(fn) - 5
     printf "-- "
     while (pad >= 1024) { printf "%01024d", 0; pad -= 1024 }
     printf "%0*d\n%s\n", pad, 0, fn
@@ -349,16 +349,19 @@ fi
 grep -q "larger than $source_bytes bytes" "$OUT/over" || fail "expected the source limit"
 
 # The shorter directive for two absolute calls would cost one extra token.
-# Fill the rest of the token budget with four ordinary functions, each
+# Fill the rest of the token budget with eight ordinary functions, each
 # under a graph object.
 dense=$OUT/token-limit
 mkdir -p "$dense/longnamespace"
 echo 'fn `use` longnamespace int -> int = { @longnamespace.fs.n () + @longnamespace.fs.n () }' >"$dense/app.g"
 echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
-for ns in b c d e; do
-  awk 'BEGIN {
+# The two files above take 36 tokens, each wrapper 9, each line 2.
+tokens=$((2304 * 1024))
+lines=$(((tokens - 36 - 8 * 9) / 2))
+for ns in b c d e f g h i; do
+  awk -v ns="$ns" -v lines="$lines" 'BEGIN {
     print "fn f -> int = {"
-    for (i = 0; i < 147447; i++) print "  0"
+    for (i = 0; i < int(lines / 8) + (ns == "b" ? lines % 8 : 0); i++) print "  0"
     print "}"
   }' >"$dense/$ns.g"
 done
@@ -369,4 +372,4 @@ printf -- '--\n' >>"$dense/c.g" # one token more, a comment
 if "$lang" graph "$OUT/a.store" import limit "$dense" >"$OUT/over" 2>&1; then
   fail "accepted a token beyond the token limit"
 fi
-grep -q "more than $((1152 * 1024)) tokens" "$OUT/over" || fail "expected the token limit"
+grep -q "more than $tokens tokens" "$OUT/over" || fail "expected the token limit"

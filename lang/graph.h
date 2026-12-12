@@ -40,7 +40,8 @@
  * comments. SRC_MAX of short entries could be more than this, so
  * graph_model_entry_new refuses past it. */
 #define GRAPH_ENTRIES_MAX (1u << 17)
-#define GRAPH_TEXT_MAX    (4u * SRC_MAX)
+/* One stored tree, the replacement text of an edit and their names. */
+#define GRAPH_TEXT_MAX (3u * SRC_MAX)
 
 enum graph_entry_kind { GE_DEF = 1, GE_FREE = 2 };
 
@@ -91,6 +92,7 @@ struct share_assets;
 enum share_pin { SHARE_INSTALLED = 1, SHARE_PUBLISHED = 2, SHARE_ON_DEMAND = 4 };
 enum share_result { SHARE_OK, SHARE_MISSING, SHARE_ERROR };
 struct graph {
+    void (*grow)(uintptr_t end); /* back work up to the exclusive end, or NULL */
     /* Sharing moves the blobs of a closure, or checks this instance has them
      * before a local installation (lang/share.c). */
     int (*hold_assets)(const struct share_assets*);
@@ -132,10 +134,13 @@ struct graph {
     uint32_t trees_read; /* by graph_tree_read, counted for the model test */
 };
 
-/* The bytes of the work memory graph_attach takes. */
+/* With grow, back graph_work_start() before graph_attach. The callback
+ * backs the requested prefix in place or stops the cell. Without it, supply
+ * graph_work_bytes() from the start. */
+size_t graph_work_start(void);
 size_t graph_work_bytes(void);
-/* Readies g on the store s, open and writable, with work: graph_work_bytes
- * of it, aligned as malloc aligns, and the sinks out and err. The work is
+/* Readies g on the store s, open and writable, with work as
+ * above, aligned as malloc aligns, and the sinks out and err. The work is
  * g's alone: between operations it holds the tree show, find, list or hash
  * read. */
 void graph_attach(

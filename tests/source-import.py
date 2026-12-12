@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 RECORD_TEXT = (1 << 20) - 1376  # cell/source.h, SOURCE_TEXT_MAX
-IMPORT_MAX = 8 << 20  # lang/mirror_format.h, SOURCE_IMPORT_MAX
+IMPORT_MAX = 16 << 20  # lang/mirror_format.h, SOURCE_IMPORT_MAX
 
 
 def send_piece(port, reply, offset, total, digest, data):

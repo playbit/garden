@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-#define SOURCE_IMPORT_MAX (8u << 20) /* G files and frame headers */
+#define SOURCE_IMPORT_MAX (16u << 20) /* G files and frame headers */
 
 /* An import frame is this header, path, contents, then zeros to 8 bytes.
  * An AGENT_SOURCE_FILE export record holds the header, path and a chunk

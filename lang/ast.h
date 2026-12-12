@@ -144,12 +144,11 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: its text is at most 4.5 MiB, and its tree has
- * fewer nodes than it has tokens. Decision: a source tree is one unit for
- * now, so these bound the tree; they were one file's. The compiler takes
- * what they need before it starts (lang/run.c), and Garden's source cell
- * holds that as static data, promised whole at its start (apps/source.c). */
-#define SRC_MAX        (4608u << 10)
+/* A tree is one unit. The graph reads it back in stored full forms,
+ * which include the qualifiers a directory's short forms can omit.
+ * Size the arena for the limits here (lang/run.c). The source cell backs
+ * it on first use (apps/source.c). */
+#define SRC_MAX        (9u << 20)
 #define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX  LEX_TOKENS_MAX
 /* The rendering holds one file or one definition at a time, or a listing
@@ -161,7 +160,7 @@ struct node {
  * writes a line, the referrer's full name, for each statement that refers
  * to the name. The checker keeps its nested scopes here too, 8 MiB
  * (lang/check.c). */
-#define OUT_MAX         (2u * SRC_MAX)
+#define OUT_MAX         EDIT_BYTES_MAX
 #define PARSE_DEPTH_MAX 64u /* nested expressions, blocks and types */
 
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
@@ -220,10 +219,10 @@ struct fmt_rename {
  * One message from init to source holds them (cell/sys.h, SYS_ASSETS_MAX). */
 #define BLOBS_MAX 60u
 
-/* One compile: the source, its tokens, its nodes and the rendering, all in
- * one allocation made at start and released at exit. err is where every
- * pass says what is wrong: the diagnostics of lang.md 5, and a problem
- * with a file, the tree or a limit. */
+/* One compile in one arena. The source, rendering and token positions
+ * are fixed from the start. The node array starts at unit_parse_begin.
+ * err takes the diagnostics of lang.md 5 and problems with files, the
+ * tree or a limit. */
 struct unit {
     struct out*  err;
     char*        src;
@@ -233,6 +232,8 @@ struct unit {
     uint32_t     tok_count;
     struct node* nodes;
     uint32_t     node_count;
+    uint32_t     node_room;      /* nodes backed so far */
+    void (*grow)(uintptr_t end); /* NULL for a fully backed arena */
     /* The first node a check made, the fields of an instance of a generic
      * type (lang/check.c type_instance), or 0 for none: the nodes from it
      * on are no file's, and the next check begins without them. */
@@ -287,6 +288,22 @@ struct unit {
     uint32_t                 move_ns;   /* a subtree's original root during a stored rendering */
     const char*              move_path; /* its new full name */
 };
+
+/* After lexing, before making the first node of this parse. */
+void unit_parse_begin(struct unit* u);
+
+/* Both the parser and the checker append nodes. Grow in batches so the
+ * cell only has to ask its pool once per 64K nodes. */
+static inline bool unit_node_room(struct unit* u) {
+    if (u->node_count < u->node_room)
+        return true;
+    if (u->node_count == AST_NODES_MAX)
+        return false;
+    uint32_t room = u->node_count + (1u << 16);
+    u->node_room = room < AST_NODES_MAX ? room : AST_NODES_MAX;
+    u->grow((uintptr_t)u->nodes + u->node_room * sizeof *u->nodes);
+    return true;
+}
 
 /* Builds the tree of every file's tokens into u->nodes, each file's
  * definitions in its files[] entry. Says one line per syntax error on

@@ -40,13 +40,7 @@ _Static_assert(
 /* The compaction rule's floor, as lang/cmdgraph.c's: a compaction for
  * every 2 MiB written past four blocks. */
 #define COMPACT_AT 4u
-/* sv reserves the whole .bss at startup. Blocks past the cell's first
- * 2 MiB count against its slot's share of available RAM. Round the
- * compiler and graph workspace from graph_work_bytes() up to a whole MiB.
- * Startup reports both sizes and stops if the layout outgrows this area. */
-#define WORK_BYTES (198u << 20)
 
-static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;
 static int64_t      gateway;  /* the Channel to the gateway, the boot capability */
 static int64_t      store;    /* the default store's space, for its commits */
@@ -83,14 +77,19 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
-static void put_u64(uint64_t v) {
-    char     out[20];
-    uint64_t i = sizeof out;
-    do {
-        out[--i] = (char)('0' + v % 10);
-        v /= 10;
-    } while (v != 0);
-    cell_write(out + i, sizeof out - i);
+/* The graph is the only user of the page pool in this cell. Keep one
+ * contiguous run, extending it in place as larger trees reach the end.
+ * No data stacks or other runs can intervene. Stay below the boot block,
+ * which cell_pool_run would skip. */
+static uintptr_t work_end;
+
+static void grow_work(uintptr_t end) {
+    if (end <= work_end)
+        return;
+    uint32_t pages = (uint32_t)((end - work_end + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+    if ((uintptr_t)cell_pool_run(pages) != work_end)
+        fail("cannot grow graph workspace");
+    work_end += (uintptr_t)pages * SYS_PAGE_SIZE;
 }
 
 /* ---- the answer --------------------------------------------------------- */
@@ -1129,7 +1128,13 @@ invalid:
 static void store_open(void) {
     struct kv* s = cell_store();
     store = cell_store_handle();
+    uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+    char*    work = cell_pool_run(pages);
+    if (!work || (uintptr_t)work + graph_work_bytes() > SYS_BOOT_BLOCK_IPA)
+        fail("no room for graph workspace");
+    work_end = (uintptr_t)work + (uintptr_t)pages * SYS_PAGE_SIZE;
     graph_attach(&graph, s, work, kvt_now_ms(cell_time()), &sink_out, &sink_err);
+    graph.grow = grow_work;
     int64_t one = kv_begin_read(s, 1);
     int     fresh = one == KV_E_INVALID;
     if (one >= 0) {
@@ -1897,14 +1902,6 @@ void cell_main(const struct sys_boot_info* boot) {
     gateway = (int64_t)boot->boot_cap;
     if (gateway == 0) {
         fail("no boot endpoint: run with source=<this cell> and gateway=");
-    }
-    if (graph_work_bytes() > sizeof work) {
-        SAY("source: the graph's work is ");
-        put_u64(graph_work_bytes());
-        SAY(" bytes, more than the ");
-        put_u64(sizeof work);
-        SAY(" this cell holds\n");
-        cell_exit(1);
     }
     answers_mem = cell_mem_create(SOURCE_REPLY_SIZE);
     answers = answers_mem < 0 ? NULL : cell_mem_map(answers_mem, NULL);
