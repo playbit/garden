@@ -23,6 +23,7 @@ bool     host_quiet;
 uint32_t host_refuse;
 void (*host_between)(void);
 void (*host_unlocked)(void);
+void (*host_extent)(uint8_t*, uint64_t, bool);
 void (*host_failed)(void);
 void (*host_printed)(const char*);
 
@@ -129,12 +130,17 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
 
 int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
     int64_t err = vm_alloc_host(size, host);
-    if (err == 0)
+    if (err == 0) {
         *mapping = *host;
+        if (host_extent)
+            host_extent(*mapping, size, true);
+    }
     return err;
 }
 
 void sv_unmap_later(uint8_t* mapping, uint64_t size) {
+    if (host_extent)
+        host_extent(mapping, size, false);
     if (munmap(mapping, size) < 0)
         abort();
 }
