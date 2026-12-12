@@ -21,4 +21,10 @@ bool            host_refused(void);
  * tasks write the memory they share with sv. NULL for none. */
 extern void (*host_between)(void);
 
+/* Observe an extent reservation and its return to the host. */
+extern void (*host_extent)(uint8_t* mapping, uint64_t size, bool added);
+
+/* A scheduling point after the core gives up the supervisor lock. */
+extern void (*host_unlocked)(void);
+
 #endif /* SV_TEST_HOST_H */

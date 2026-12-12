@@ -1,5 +1,5 @@
 /* sv/space.h: spaces in memory: the block pool, the blocks loaded into it,
- * every cell's windows onto them, and the five space ops (docs/m2.md 1, 3,
+ * every cell's windows onto them, and the space ops (docs/m2.md 1, 3,
  * 4, 5). sv/store.c keeps the disk; this keeps what is mapped. */
 #ifndef SV_SPACE_H
 #define SV_SPACE_H
@@ -15,7 +15,7 @@ struct cell;
  * its virtual address in the cell, with a grant onto the block's unit
  * while the block is loaded. They are the slot's, reached
  * through struct cell's windows (sv/cell.h) and read and written by
- * sv/space.c alone; whoever makes a slot has their storage and so their
+ * sv/space.c in the guest. Whoever makes a slot has their storage and so their
  * size, 24 bytes a window. */
 struct window {
     uint64_t va;    /* granted VA; retained across a deferred revoke */
@@ -40,6 +40,11 @@ struct window {
                              /* is not what the record says until the cell's thread */
                              /* settles it (space_vm_busy) */
 #define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
+
+#ifdef SV_RING_TEST
+/* The host pages for a window whose unit still holds the right block. */
+const uint8_t* space_window_pages(const struct window* win);
+#endif
 
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);

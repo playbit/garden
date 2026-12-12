@@ -105,8 +105,12 @@ Garden should have as few "moving parts" as possible, where each part combines w
 5. Keep every step buildable and runnable.
 6. Before committing, the build passes with `-Werror` and hello runs. Fix
    failures before pushing or opening a PR. Serialize git index writes.
-   Commit messages say what changed and why. Include the chat URI as inline
-   code in the PR description.
+   Commit messages say what changed and why. Include the chat title in double
+   quotes and the chat URI in inline code on one line in the PR description.
+
+   ```text
+   Chat "<chat title>" `codex://threads/<thread-id>`
+   ```
 7. Diagram mechanisms in design docs and PRs with Mermaid. Keep diagrams
    current and use `#59;` for a semicolon in an edge label.
    When a sketch would help explain how the parts work together, share a

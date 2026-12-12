@@ -288,17 +288,17 @@ fn app = {
         slots = garden("roots")
         root.write_text(root_text)
         calls = []
-        for i in range(18):
+        for i, ch in enumerate("abcdefghijklmnopqrstuvwxyz0123456789"):
             # Distinct literals survive suffix merging. Each definition fits
-            # one graph object; together the bytes alone exceed 1 MiB.
-            data = chr(ord("a") + i) * (60 << 10)
+            # one graph object. Together the bytes alone exceed 2 MiB.
+            data = ch * (60 << 10)
             (tree / f"part{i}.g").write_text(f'fn emit = write "{data}"\n')
             calls.append(f"  part{i}.emit ()\n")
         child.write_text(child_text.replace("  try send report", "".join(calls) + "  try send report"))
         garden("src", "import", tree)
         large = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
         refused = garden("stage", large, ok=False)
-        assert "1 MiB" in refused, refused
+        assert "2 MiB" in refused, refused
         assert garden("roots") == slots
 
         # An old packaged current cannot promote a replacement it hasn't booted.
@@ -340,6 +340,34 @@ fn app = {
         assert f"the root {first} in slot current" in restarted, restarted
         assert "G4 child: first edition" in restarted and "current copied to good" in restarted, restarted
         report(restarted)
+
+        # Publish Home in the root's catalog. Only the test child needs to
+        # run. Home needs display and gateway grants to start a desktop.
+        for part in tree.glob("part*.g"):
+            part.unlink()
+        shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("tests", "c", ".base"))
+        root.write_text(root_text.replace("  let report", "  let _ = prog sys.home.main\n  let report"))
+        child.write_text(child_text)
+        manage()
+        garden("src", "import", tree)
+        digest = garden("src", "hash", "main", "system.main").split()[0]
+        garden("halt")
+        cold = garden("boot", "network=0", digest)
+        assert f"system={digest}: no slot holds" in cold and "init: G root ready" in cold, cold
+        report(cold)
+        manage()
+        garden("collect")
+        listing = garden("binaries")
+        # Only Home in these slots exceeds the former publication limit.
+        images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
+        large = [(h, int(size)) for h, size in images if int(size) > 1 << 20]
+        assert len(large) == 1 and large[0][1] <= 2 << 20, listing
+        print("Home after collection", *large[0], flush=True)
+        garden("halt")
+        warm = garden("boot", "network=0", "buildport=0", digest)
+        assert "G4 child: second edition" in warm and "init: G root ready" in warm, warm
+        report(warm)
     finally:
         for n in (name, name + "-try"):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,
@@ -351,5 +379,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packaged-build", type=Path, default=BUILD,
                         help="earlier version 2 build compatible with the store and asset catalog")
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory() as directory:
         exercise(Path(directory), "g4" + uuid.uuid4().hex[:8], parser.parse_args().packaged_build)
