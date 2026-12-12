@@ -1,7 +1,7 @@
 /* lib/ostore.c: the object store, format version 7; lib/ostore.h says what
  * it is and the format in brief. Freestanding: memcpy, memset and memcmp
  * from whoever links it, SHA-256 from lib/sha256.c. */
-#include "lib/ostore.h"
+#include "lib/ostore_private.h"
 
 #include <stddef.h>
 
@@ -348,14 +348,14 @@ static void take(struct ostore* s, uint64_t page, uint64_t n) {
     s->free_pages -= n;
 }
 
-/* Pages taken and never written: free at once, since nothing names them. */
+/* Pages taken but never published: free at once, since nothing names them. */
 static void give_back(struct ostore* s, uint64_t page, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         uint64_t p = page + i;
         need(
             s,
             p >= s->area_first && p < s->area_end && bit(s->live, p) && !bit(s->next, p)
-                && !bit(s->prior, p),
+                && !bit(s->prior, p) && !bit(s->temporary, p),
             "store: a page given back that was not taken");
         bit_clear(s->live, p);
         s->efree[p / BLOCK]++;
@@ -374,7 +374,7 @@ static void release(struct ostore* s, uint64_t page, uint64_t n, int prior) {
         need(
             s,
             p >= s->area_first && p < s->area_end && bit(s->live, p) && !bit(s->next, p)
-                && !bit(s->prior, p),
+                && !bit(s->prior, p) && !bit(s->temporary, p),
             "store: a place released twice or never taken");
         bit_set(prior ? s->prior : s->next, p);
         s->bitmap_dirty[p / OSTORE_BITMAP_BITS] = 1;
@@ -1617,7 +1617,8 @@ static uint32_t pages_gather(
         const struct ostore_ptr* c = &n->child[i];
         s->page_state[i] = 0;
         if (zero_at(s, c, 0)) {
-            memset(dst + (uint64_t)i * PAGE, 0, PAGE);
+            if (dst)
+                memset(dst + (uint64_t)i * PAGE, 0, PAGE);
         } else if (c->place[0] == 0) {
             s->page_state[i] = 1; /* known and absent */
             bad++;
@@ -1643,7 +1644,8 @@ static uint32_t pages_gather(
             uint32_t       i = s->sort[k + j].page;
             const uint8_t* b = j < held ? s->pre[at - wfirst + j] : s->run[j - held];
             uint8_t        h[HASH];
-            memcpy(dst + (uint64_t)i * PAGE, b, PAGE);
+            if (dst)
+                memcpy(dst + (uint64_t)i * PAGE, b, PAGE);
             sha256(b, PAGE, h);
             if (!hash_eq(h, n->child[i].hash)) {
                 s->page_state[i] = 1;
@@ -1730,11 +1732,13 @@ static int64_t block_whole(
 }
 
 /* Verify a leaf from its pointer alone, including a whole extent's
- * hash and the distinction between zero and missing content. */
+ * hash and the distinction between zero and missing content. With no
+ * destination, verify the bytes and return just the decoded node. */
 static int64_t leaf_read(
     struct ostore* s, const struct ostore_ptr* x, uint8_t* dst, struct ostore_block* out) {
     if (zero_at(s, x, 1)) {
-        memset(dst, 0, (uint64_t)BLOCK * PAGE);
+        if (dst)
+            memset(dst, 0, (uint64_t)BLOCK * PAGE);
         for (uint32_t i = 0; i < BLOCK; i++) {
             memcpy(out->hash[i], s->zero_hash[0], HASH);
             out->place[i] = 0;
@@ -1746,7 +1750,7 @@ static int64_t leaf_read(
         return OSTORE_E_IO;
     }
     if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
-        return block_whole(s, x, dst, out);
+        return block_whole(s, x, dst ? dst : s->run[0], out);
     }
     return block_nodes(s, x, dst, out);
 }
@@ -2427,19 +2431,16 @@ static void release_leaf(struct ostore* s, uint64_t rec, uint64_t b, const struc
     release_block(s, rec, b, old);
 }
 
-/* Install tx_last on the current path. For data, consume leaf_build's
- * scratch before the next write. A discard has no cached node and a
- * hash-only leaf has no local places to release. */
-static void tx_install(struct ostore* s, const struct ostore_ptr* old, struct ostore_block* node) {
+/* Install tx_last on the current path. Compare old and new places
+ * before walking the family, which reuses rel_page. A discard has no
+ * cached node and a hash-only leaf has no local places to release. */
+static void tx_install(
+    struct ostore* s, const struct ostore_ptr* old, const uint64_t* before, const uint64_t* after) {
     uint64_t rec = s->tx_rec;
     uint64_t block = s->tx_block;
-    if (node) {
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            uint64_t was = node->place[i];
-            s->cand[i] = was != s->page_new[i] ? was : 0;
-            memcpy(node->hash[i], s->page_hash[i], HASH);
-            node->place[i] = s->page_new[i];
-        }
+    if (before) {
+        for (uint32_t i = 0; i < BLOCK; i++)
+            s->cand[i] = before[i] != after[i] ? before[i] : 0;
         release_block(s, rec, block, old);
     } else if (old[1].place[0]) {
         release_leaf(s, rec, block, old);
@@ -2451,6 +2452,24 @@ static void tx_install(struct ostore* s, const struct ostore_ptr* old, struct os
         s->path[2].dirty = 1;
     }
     s->tx_obj = 1;
+}
+
+static void tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct ostore_ptr* old) {
+    const struct ostore_record* r = &s->table.rec[rec];
+    need(s, s->tx_written < s->tx_blocks, "store: more blocks than the transaction's begin");
+    need(
+        s,
+        rec == s->tx_rec ? block > s->tx_block : r->generation != s->tx_gen,
+        "store: an object's blocks out of order, or its writes apart");
+    set_zero(s, &s->tx_last, 1);
+    s->tx_written++;
+    if (rec != s->tx_rec) {
+        object_finish(s);
+        object_start(s, rec);
+    }
+    s->tx_block = block;
+    path_move(s, block);
+    path_old(s, block, old);
 }
 
 int64_t ostore_tx_write(
@@ -2465,31 +2484,142 @@ int64_t ostore_tx_write(
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
-    need(s, s->tx_written < s->tx_blocks, "store: more blocks than the transaction's begin");
-    need(
-        s,
-        rec == s->tx_rec ? block > s->tx_block : r->generation != s->tx_gen,
-        "store: an object's blocks out of order, or its writes apart");
     if (src && !src_hash(s, r, block, src, changed, node)) {
         return OSTORE_E_INVALID; /* a page past the size: refused, the rest goes on */
     }
-    set_zero(s, &s->tx_last, 1);
-    s->tx_written++;
-    if (rec != s->tx_rec) {
-        object_finish(s);
-        object_start(s, rec);
-    }
-    s->tx_block = block;
-    path_move(s, block);
     struct ostore_ptr old[OSTORE_LEVELS + 1];
-    path_old(s, block, old);
+    tx_position(s, rec, block, old);
     if (src) {
         if (!leaf_build(s, src, node, &old[1], &s->tx_last))
             return 0;
     } else if (zero_at(s, &old[1], 1)) {
         return 0;
     }
-    tx_install(s, old, src ? node : NULL);
+    tx_install(s, old, src ? node->place : NULL, s->page_new);
+    if (src) {
+        memcpy(node->hash, s->page_hash, sizeof node->hash);
+        memcpy(node->place, s->page_new, sizeof node->place);
+    }
+    return 0;
+}
+
+/* A private leaf borrows only from its committed base. New pages and
+ * both node copies stay live across every flush, but no bitmap on the
+ * drive owns them. Promotion may follow a flush that cleared dirty. */
+enum lifetime { STAGE, PROMOTE, ABANDON };
+
+static void temporary_range(struct ostore* s, uint64_t page, uint32_t n, enum lifetime how) {
+    for (uint64_t p = page; p < page + n; p++) {
+        need(
+            s,
+            bit(s->live, p) && !bit(s->next, p) && !bit(s->prior, p)
+                && bit(s->temporary, p) == (how != STAGE),
+            "store: inconsistent temporary ownership");
+        if (how == STAGE) {
+            bit_set(s->temporary, p);
+            s->temporary_pages++;
+        } else {
+            bit_clear(s->temporary, p);
+            s->temporary_pages--;
+            s->bitmap_dirty[p / OSTORE_BITMAP_BITS] = 1;
+        }
+    }
+    if (how == ABANDON)
+        give_back(s, page, n);
+}
+
+static void private_places(
+    struct ostore*               s,
+    const struct ostore_private* work,
+    const uint64_t*              places,
+    enum lifetime                how) {
+    const struct ostore_ptr* x = &work->leaf;
+    if (!x->place[0] || same_places(x, &work->base))
+        return;
+    uint32_t form = form_of(x->place[0]);
+    if (form == OSTORE_FORM_WHOLE) {
+        temporary_range(s, pg(x->place[0]), BLOCK, how);
+        return;
+    }
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint64_t p = places[i];
+        if (p && (how == STAGE ? p != s->scratch.place[i] : bit(s->temporary, p)))
+            temporary_range(s, p, 1, how);
+    }
+    for (uint32_t i = 0; i < 2; i++)
+        temporary_range(s, pg(x->place[i]), form_pages(form), how);
+}
+
+void ostore_abandon(struct ostore* s, struct ostore_private* work) {
+    need(s, !s->tx_open, "store: abandonment inside a transaction");
+    /* If both node copies failed, leave the temporary places quarantined
+     * until reopen. Never infer their ownership from damaged bytes. */
+    if (work->rec && !same_places(&work->leaf, &work->base) && rel_pages(s, &work->leaf))
+        private_places(s, work, s->rel_page, ABANDON);
+    memset(work, 0, sizeof *work);
+}
+
+int64_t ostore_reload(
+    struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node) {
+    if (!work->rec)
+        return OSTORE_E_INVALID;
+    return leaf_read(s, &work->leaf, dst, node);
+}
+
+int64_t ostore_stage(
+    struct ostore*         s,
+    struct ostore_private* work,
+    uint64_t               rec,
+    uint64_t               block,
+    const uint8_t*         src) {
+    need(s, !s->tx_open, "store: staging inside a transaction");
+    const struct ostore_record* r = object_at(s, rec);
+    if (!r || block >= blocks_of(r) || (work->rec && (work->rec != rec || work->block != block)))
+        return OSTORE_E_INVALID;
+    struct ostore_private next = { .rec = rec, .block = block };
+    if (path_to(s, r, block, &next.base) < 0)
+        return OSTORE_E_IO;
+    if (work->rec && memcmp(&next.base, &work->base, sizeof next.base))
+        return OSTORE_E_INVALID;
+    if (leaf_read(s, &next.base, NULL, &s->scratch) < 0)
+        return OSTORE_E_IO;
+    if (!src_hash(s, r, block, src, NULL, &s->scratch))
+        return OSTORE_E_INVALID;
+    struct ostore_tx_size size = { .data = 1, .nodes = 1 };
+    if (!room_for(s, OSTORE_TX_PAGES(size), 0) || !ranges_take(s, 1, OSTORE_NODE_PAGES))
+        return OSTORE_E_FULL;
+    s->tx_data_left = 1;
+    if (leaf_build(s, src, &s->scratch, &next.base, &next.leaf))
+        private_places(s, &next, s->page_new, STAGE);
+    else
+        next.leaf = next.base;
+    ranges_free(s);
+    ostore_abandon(s, work);
+    *work = next;
+    return 0;
+}
+
+int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
+    need(s, s->tx_open, "store: adoption outside a transaction");
+    const struct ostore_record* r = object_at(s, work->rec);
+    if (!r || work->block >= blocks_of(r))
+        return OSTORE_E_INVALID;
+    struct ostore_ptr base;
+    if (path_to(s, r, work->block, &base) < 0)
+        return OSTORE_E_IO;
+    if (memcmp(&base, &work->base, sizeof base))
+        return OSTORE_E_INVALID;
+    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, &base))
+        return OSTORE_E_IO;
+
+    struct ostore_ptr old[OSTORE_LEVELS + 1];
+    tx_position(s, work->rec, work->block, old);
+    if (memcmp(&work->leaf, &base, sizeof base)) {
+        private_places(s, work, s->scratch.place, PROMOTE);
+        s->tx_last = work->leaf;
+        tx_install(s, old, s->rel_page, s->scratch.place);
+    }
+    memset(work, 0, sizeof *work);
     return 0;
 }
 
@@ -2992,8 +3122,8 @@ static void free_entries(struct ostore* s, uint32_t k, uint32_t j) {
 }
 
 /* The free space as of the begin: each changed bitmap page as in use but
- * for what was released before it, to the home not holding its current
- * version, and the hash pages above up to the top; both copies. */
+ * for temporary places and what was released before it, to the other
+ * home, and the hash pages above up to the top; both copies. */
 static void free_flush(struct ostore* s) {
     for (uint32_t b = 0; b < s->bitmap_pages; b++) {
         s->fl_item_written[b] = 0;
@@ -3004,7 +3134,7 @@ static void free_flush(struct ostore* s) {
         uint64_t* img = s->fl_item[b];
         uint64_t  w0 = (uint64_t)b * (PAGE / 8);
         for (uint32_t w = 0; w < PAGE / 8; w++) {
-            img[w] = s->live[w0 + w] & ~s->prior[w0 + w];
+            img[w] = s->live[w0 + w] & ~(s->prior[w0 + w] | s->temporary[w0 + w]);
         }
         sha256(img, PAGE, s->fl_item_hash[b]);
         s->fl_item_written[b] = !hash_eq(s->fl_item_hash[b], s->item_hash[b]);
@@ -3033,7 +3163,7 @@ static void super_build(struct ostore* s) {
     sb->objects_size = s->table_size;
     memcpy(sb->free_hash, w ? s->fl_item_hash[top] : s->item_hash[top], HASH);
     sb->free_home = w ? 1u - s->item_home[top] : s->item_home[top];
-    sb->free_pages = s->free_pages + s->prior_pages;
+    sb->free_pages = s->free_pages + s->prior_pages + s->temporary_pages;
     sb->deleting = s->dying;
     sha256(sb, sizeof *sb, sb->hash);
     s->fl_letter = 1u - s->letter;
@@ -3242,6 +3372,7 @@ static struct table_layout work_layout(
     uint64_t*           live = table_slice(&layout, bm, bb, ba, PAGE);
     uint64_t*           next = table_slice(&layout, bm, bb, ba, PAGE);
     uint64_t*           prior = table_slice(&layout, bm, bb, ba, PAGE);
+    uint64_t*           temporary = table_slice(&layout, bm, bb, ba, PAGE);
     void*               fl_item = table_slice(&layout, im, ib, ia, PAGE);
     uint16_t*           efree = table_slice(
         &layout, s->largest / BLOCK, before / BLOCK, after / BLOCK, sizeof *s->efree);
@@ -3255,6 +3386,7 @@ static struct table_layout work_layout(
         s->live = live;
         s->next = next;
         s->prior = prior;
+        s->temporary = temporary;
         s->fl_item = fl_item;
         s->efree = efree;
         s->item_hash = item_hash;
@@ -3332,6 +3464,7 @@ static int reset(struct ostore* s, void* dev, uint64_t pages, uint64_t largest) 
      * bitmap page at a time. */
     memset(s->next, 0, (uint64_t)s->bitmap_pages * PAGE);
     memset(s->prior, 0, (uint64_t)s->bitmap_pages * PAGE);
+    memset(s->temporary, 0, (uint64_t)s->bitmap_pages * PAGE);
     /* Geometry can change even when rounded reservations have equal sizes. */
     s->backed_pages = 0;
     return record_capacity(s, 1) ? 0 : OSTORE_E_FULL;
@@ -3407,6 +3540,7 @@ int64_t ostore_expand(struct ostore* s, uint64_t pages) {
     memset(s->live + from * (PAGE / 8), 0, n * PAGE);
     memset(s->next + from * (PAGE / 8), 0, n * PAGE);
     memset(s->prior + from * (PAGE / 8), 0, n * PAGE);
+    memset(s->temporary + from * (PAGE / 8), 0, n * PAGE);
     memset(s->released + from, 0, n);
     /* The new end in use from now; the old one in use until the end of
      * the flush that writes the new, both superblocks, which names it no
@@ -4216,7 +4350,7 @@ static void verify_bitmap(struct ostore* s) {
 uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages) {
     need(
         s,
-        !s->tx_open && s->flush_state == FLUSH_IDLE && !s->changed,
+        !s->tx_open && s->flush_state == FLUSH_IDLE && !s->changed && !s->temporary_pages,
         "store: verify of a store not as the drive holds it");
     uint64_t before = s->problems;
     s->reach = reach;
