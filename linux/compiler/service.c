@@ -27,7 +27,7 @@ static void fail(const char* op) {
     exit(1);
 }
 
-// Garden's kernel has no setitimer for alarm(). A single job owns the
+// Garden's Linux kernel has no setitimer for alarm(). A single job owns the
 // stream from the first header byte through the reply. Zero means idle.
 static int64_t deadline_ms;
 

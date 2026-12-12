@@ -767,11 +767,11 @@ static int compile_program(
     if (status)
         return status;
     uint8_t  actual[32];
-    uint32_t declaration = g->ck->defs[g->ck->root].supervisor;
+    uint32_t declaration = g->ck->defs[g->ck->root].bedrock;
     if (declaration) {
         char digest[65] = { 0 };
         if (str_decode(g->ck, declaration, (uint8_t*)digest, 64) != 64
-            || !graph_unhex(digest, job.meta.supervisor))
+            || !graph_unhex(digest, job.meta.bedrock))
             return 2;
     }
     build_toolchain(frontend, sdk_digest, actual);
@@ -805,7 +805,7 @@ static int compile_program(
         out_put(
             g->err,
             "source: selected runtimes require a direct app without program dependencies or a "
-            "supervisor\n");
+            "bedrock declaration\n");
         return 2;
     }
 submit:
@@ -1479,7 +1479,7 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
         return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
     struct checker*   ck = g->ck;
     const struct def* f = &ck->defs[ck->root];
-    if (!f->supervisor || f->boot != TY_INT)
+    if (!f->bedrock || f->boot != TY_INT)
         return graph_end(g, INIT_E_BUILD);
     memcpy(program, ck->program_hash[ck->root], 32);
     int pending = share_pending_root(g, source);

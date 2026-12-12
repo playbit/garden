@@ -57,12 +57,12 @@ const W int = 1280
 
 const H int = 800
 
--- What sv hashes of a frame of the Display (sv/display.c, dump): its
+-- What Bedrock hashes of a frame of the Display (bedrock/display.c, dump): its
 -- rows as a PNG's scanlines, a zero and then red, green and blue a
 -- pixel, from XRGB8888, whose bytes in memory are B, G, R, X.
 global scanlines arr 3072800 byte
 
--- The line a way of running the scene says its frame by: the SHA-256 sv
+-- The line a way of running the scene says its frame by: the SHA-256 Bedrock
 -- would print for a Display that held px, W by H of XRGB8888.
 fn say who str, px view byte = {
   var o = 0

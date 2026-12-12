@@ -1,5 +1,5 @@
-/* tests/promise: memory sv promised is memory the cells that start after it
- * do not get (sv/room.h; docs/m6.md 5, "How many cells"). The root makes
+/* tests/promise: memory Bedrock promised is memory the cells that start after it
+ * do not get (bedrock/room.h; docs/m6.md 5, "How many cells"). The root makes
  * 64 MiB of Memory objects, 16 of 4 MiB, and touches none of it: the
  * host has given nothing yet. Then it spawns cells that
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
@@ -8,12 +8,12 @@
  * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with one of
  * this binary on a line, or two, it is the share that refuses first, at
  * 73 to 76 cells a tree, by what the share is at the boot. With three it
- * is the machine's room, on 2,048 MiB: sv's "memory" line then says "no
+ * is the machine's room, on 2,048 MiB: Bedrock's "memory" line then says "no
  * room for a cell's start", where a
  * share's refusal is on its "RAM refused" line. The root hears
  * SYS_E_FULL for either. Then the
  * root maps every object and writes and reads back every page of it,
- * with the machine as full as sv lets it be. Before sv counted what it
+ * with the machine as full as Bedrock lets it be. Before Bedrock counted what it
  * had promised, that was the kernel's panic; now every byte is there,
  * the root says so and exits, which ends its cells.
  *   ./run.sh incognito=1 _build/tests/promise.bin
@@ -24,9 +24,9 @@
 #define PIECES 16
 
 /* What a leaf takes of its RAM before it waits, a byte in each of three
- * blocks: three pages of the host's, and 6 MiB by sv's count, which
- * promises a block past the first 2 MiB of a cell's RAM whole (sv/main.c,
- * start_memory; sv/room.h). A
+ * blocks: three pages of the host's, and 6 MiB by Bedrock's count, which
+ * promises a block past the first 2 MiB of a cell's RAM whole (bedrock/main.c,
+ * start_memory; bedrock/room.h). A
  * cell that only waits is half a megabyte, and a tree of those ends at
  * its share with room left in the machine. */
 #define BLOCK     (2 * 1024 * 1024)
@@ -72,7 +72,7 @@ static void leaf(void) {
     if (cell_msg_send(out, "u", 1, NULL, 0, 0) != 0) {
         fail("a leaf's byte");
     }
-    for (;;) { /* Bound: sv ends the cell */
+    for (;;) { /* Bound: Bedrock ends the cell */
         (void)cell_event_wait();
         cell_event_done();
     }

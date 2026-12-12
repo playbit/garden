@@ -28,7 +28,7 @@ A step and its arguments may also be one quoted argument: "click 100 80".
 At the end it prints the app's scene nodes, its console lines and whether
 its cell still runs or how it ended. The console lines are all but the
 kernel's and those that begin with a system cell's name (compositor:,
-gpu:, vzrun:, gateway:, init:, garden:) or sv: about another cell.
+gpu:, vzrun:, gateway:, init:, garden:) or bedrock: about another cell.
 """
 import fcntl, os, re, shutil, signal, subprocess, sys, time
 
@@ -227,7 +227,7 @@ class Instance:
         cell = self.cells[-1]
         sh([GARDEN, "stop", "-n", self.name, str(cell)], timeout=30, check=False)
         for _ in range(100):
-            if re.search(rf"sv: cell {cell}: (exit|fault|stop|ended)", self.console()):
+            if re.search(rf"bedrock: cell {cell}: (exit|fault|stop|ended)", self.console()):
                 break
             time.sleep(0.05)
         time.sleep(0.2)
@@ -257,7 +257,7 @@ class Instance:
 
 
 def app_lines(text, cells):
-    """The console lines of the app: its prints, and the supervisor's lines
+    """The console lines of the app: its prints, and Bedrock's lines
     about its cells and cells it started."""
     keep = []
     ours = set(cells)
@@ -265,11 +265,11 @@ def app_lines(text, cells):
         line = raw.strip()
         if not line:
             continue
-        m = re.match(r"sv: cell (\d+): .*(?:started|spawned) by cell (\d+)", line)
+        m = re.match(r"bedrock: cell (\d+): .*(?:started|spawned) by cell (\d+)", line)
         if m and int(m.group(2)) in ours:
             ours.add(int(m.group(1)))
-        if line.startswith("sv:"):
-            m = re.match(r"sv: cell (\d+)", line)
+        if line.startswith("bedrock:"):
+            m = re.match(r"bedrock: cell (\d+)", line)
             if m and int(m.group(1)) in ours:
                 keep.append(line)
             continue
@@ -281,10 +281,10 @@ def app_lines(text, cells):
 
 def status(text, cell):
     m = None
-    starts = [x.end() for x in re.finditer(rf"sv: cell {cell}: \S+, \d+ bytes at [^\n]*started by", text)]
+    starts = [x.end() for x in re.finditer(rf"bedrock: cell {cell}: \S+, \d+ bytes at [^\n]*started by", text)]
     if starts:
         text = text[starts[-1]:]
-    for m in re.finditer(rf"sv: cell {cell}: (exit (-?\d+)|fault[^\n]*|stop[^\n]*)", text):
+    for m in re.finditer(rf"bedrock: cell {cell}: (exit (-?\d+)|fault[^\n]*|stop[^\n]*)", text):
         pass
     if not m:
         return "running"

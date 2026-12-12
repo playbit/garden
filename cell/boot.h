@@ -12,7 +12,7 @@ static inline void boot_binding(const struct sys_boot_slot* s, uint8_t out[32]) 
     sha256_init(&h);
     sha256_update(&h, "GRDNBOOT3", 9);
     sha256_update(&h, s->root, 32);
-    sha256_update(&h, s->sv_hash, 32);
+    sha256_update(&h, s->bedrock_hash, 32);
     sha256_update(&h, s->init_hash, 32);
     sha256_update(&h, &s->program_count, sizeof s->program_count);
     sha256_update(&h, s->programs, s->program_count * sizeof s->programs[0]);

@@ -8,13 +8,13 @@
  * many blocks of a space of its own, knocks on the boot Channel and waits,
  * its share held dirty, while tidy works beside it. Last it stores into
  * the blocks after them, as many as the pool has but two: the first is
- * past its share, and sv ends the hoard there with a line that names it.
+ * past its share, and Bedrock ends the hoard there with a line that names it.
  * Its writes go with its space, and tidy's cells after that have the
  * pool. Run with incognito=1:
  *
  *   ./run.sh incognito=1 _build/tests/hoard.bin _build/tests/tidy.bin
  *
- * Under a sv that let it, the hoard would hold all of those blocks dirty
+ * Under a Bedrock that let it, the hoard would hold all of those blocks dirty
  * and say so, and knock again: tidy's next cell would find no unit. */
 #include "cell/cell.h"
 
@@ -79,7 +79,7 @@ static const struct sys_event* event_wait(void) {
 }
 
 /* The cell of entry 1, to its end: a Channel's SEND end is its first
- * message, and the CLOSED on the RECV end says it has gone, by when sv
+ * message, and the CLOSED on the RECV end says it has gone, by when Bedrock
  * has released all it held. */
 static void litter_ended(void) {
     int64_t send;
@@ -126,7 +126,7 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint64_t b = SHARE + 1; b <= UNITS - 2; b++) {
         p[b * SYS_BLOCK_SIZE] = 1;
     }
-    SAY("hoard: FAILED: sv let it hold ");
+    SAY("hoard: FAILED: Bedrock let it hold ");
     put_u64(UNITS - 2);
     SAY(" huge blocks dirty\n");
     (void)cell_msg_send(boot_cap, "full", 4, NULL, 0, 0);

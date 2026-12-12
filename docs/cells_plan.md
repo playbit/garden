@@ -34,7 +34,7 @@ What the numbers say:
 - A hand-off between cells costs about 5,000 times one inside a cell, so
   today work is worth sending to another cell only in pieces of a
   millisecond or more.
-- A ring removes the supervisor from the path while both cells run, which
+- A ring removes Bedrock from the path while both cells run, which
   is the case that matters for a busy pool of workers.
 - Starting a cell costs most of a millisecond. Programs that want many
   cores keep their workers alive and feed them, they do not start one per
@@ -86,7 +86,7 @@ flowchart LR
 | Memory | shared | none shared, but a Memory object both hold | none shared, but a Memory object both hold |
 | Arguments | values and moved handles | fixed-size message values and moved handles | one channel end, typed by the target's `endpoint T` |
 | Its failure | ends this cell | ends that cell | ends that cell |
-| Kept apart by | nothing | the language | the supervisor and the kernel |
+| Kept apart by | nothing | the language | Bedrock and the Linux kernel |
 | Suspends the caller | no | until the child has started | until the child has started |
 
 Everything else stays as [the specification](lang.md#cells) has it: the
@@ -96,7 +96,7 @@ means, and that dropping a `cell` stops it.
 ### 2.1 What `spawn cell` promises
 
 The promise below is what a program may rely on. It is written so that
-the supervisor can later run a `spawn cell` child inside its spawner's
+Bedrock can later run a `spawn cell` child inside its spawner's
 address space, on a thread of its own, without any program changing.
 
 1. **Its own globals.** They start from their initializers, never from
@@ -141,7 +141,7 @@ Two rules follow, both already true and now stated:
 
 Not planned. Recorded so that the promise above can be checked against it.
 
-- **Supervisor.** A cell that shares its spawner's address space but has
+- **Bedrock.** A cell that shares its spawner's address space but has
   its own Cell object, capability table, ring and slot, so that points 2,
   5 and 6 hold unchanged. Its RAM, stacks and window sit at other addresses
   in the same space.
@@ -155,7 +155,7 @@ Not planned. Recorded so that the promise above can be checked against it.
   thread takes its capability space and its address space separately, so
   "own handles, shared address space" exists there as it stands.
 
-What it would save is small as far as I can tell. `sv` maps a frozen
+What it would save is small as far as I can tell. Bedrock maps a frozen
 binary's code and constants into every cell of it from one copy, its
 Memory object, and copies only the rest (cell/sys.h, `SYS_BINARY_SHARED`;
 [measured](measurements/shared-binary-text.md)). Globals, runtime state
@@ -170,14 +170,14 @@ channels with a ring"), which waits on three choices of yours. In short:
 
 - A cross-cell channel of fixed-size, handle-free values up to 240 bytes
   moves them through two one-page Memory objects, one written by each
-  side, and uses its supervisor Channel only to wake a peer that sleeps.
+  side, and uses its Bedrock Channel only to wake a peer that sleeps.
 - Version 1 serves one sending cell and one receiving cell. Cloning an end
-  to a third cell retires the ring, and the channel continues through the
-  supervisor in order.
+  to a third cell retires the ring, and the channel continues through
+  Bedrock in order.
 - Depth, close and failure results match today's, so a program sees no
   difference but time.
-- No change to `sv`, the kernel hook, the launcher or seccomp. The work is
-  in lang/crtsv.c and the idle path of lang/crt.c.
+- No change to Bedrock, the Linux kernel hook, the launcher or seccomp. The work is
+  in lang/crtbedrock.c and the idle path of lang/crt.c.
 
 Acceptance: a round trip between two running cells under 1 µs on a quiet
 machine, `tests/hello` unchanged, and no loss when the peer sleeps.
@@ -220,7 +220,7 @@ gain for pixel and sample loops. So:
   Measure a tile loop against `load`/`store` and against a private buffer.
 - **C2b.** If C2a shows the loss, a typed view of memory this cell holds
   alone compiles as a private buffer does. A cell holds memory alone when
-  it was lent to it (C3), because the supervisor revokes the lender's
+  it was lent to it (C3), because Bedrock revokes the lender's
   mappings for the length of the loan.
 
 **Decided 2026-12-09 (was Q4):** the spelling is `map T m`, and `map m`
@@ -233,7 +233,7 @@ as a `cap Memory`. G can move one in a message today, and the worker can
 move it back. What a move lacks is the promise of return: a worker that
 fails or forgets keeps the memory.
 
-The supervisor already has loans
+Bedrock already has loans
 ([mailbox.md, section 5](mailbox.md#5-handle-rights-moves-and-loans)).
 An attachment can be sent as LEND. The lender's mappings are revoked and
 its handle is reserved. The borrower can use the object but can neither
@@ -245,7 +245,7 @@ loans out. G does not expose any of this (no use of `SYS_CAP_LEND` under
 ```mermaid
 sequenceDiagram
     participant A as lender coroutine
-    participant S as supervisor
+    participant S as Bedrock
     participant B as worker cell
     A->>S: send Job with pixels lent
     S->>B: Job, pixels mapped for B alone
@@ -270,11 +270,11 @@ What G needs:
 A call with a result is then a lend, a `recv` of the reply and an `await`
 of the loan, which a library function can wrap.
 
-Cost. **Guess:** a loan and its return are two trips through the
-supervisor plus a map on each side, about 250 µs today (map and unmap
+Cost. **Guess:** a loan and its return are two trips through
+Bedrock plus a map on each side, about 250 µs today (map and unmap
 measured near 30 µs, a trip near 100 µs). Copying runs near 10 GiB a
 second, so a loan pays above roughly 2 MiB. The ring cannot carry it,
-because handles cross only through the supervisor. If loans of small
+because handles cross only through Bedrock. If loans of small
 buffers matter, the answer is a long-lived shared object and typed views
 (C2), not a faster loan.
 
@@ -303,8 +303,8 @@ Step C1 waits on three choices of Rasmus's in its design note (section
 
 - Threads that share globals or a scheduler inside one cell.
 - Starting a cell as a copy of a running one. Every cell page is a shared
-  mapping of one supervisor file, so Linux has no copy-on-write to offer.
+  mapping of one Bedrock file, so Linux has no copy-on-write to offer.
 - Making `spawn` itself faster. Of its 753 µs, task creation is about 70
-  and about 480 pass after the supervisor's part, not yet broken down.
+  and about 480 pass after Bedrock's part, not yet broken down.
   Long-lived workers make it a start-up cost.
 - Function values. Wanted, separate work.

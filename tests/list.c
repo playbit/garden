@@ -32,7 +32,7 @@ static uint32_t       scrolled;
  * at the vblank that shows the frame, after garden load ended at its
  * composite; and after the 22nd, while the cell waits for its own put to
  * be shown. While the display sleeps no frame comes and the wheel still
- * scrolls: then the oldest held message goes when another comes, as sv
+ * scrolls: then the oldest held message goes when another comes, as Bedrock
  * drops an old input record, and a line says how many. */
 static union scene_reply held[HELD_MAX];
 static uint32_t          held_first, held_count;

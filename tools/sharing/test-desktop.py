@@ -17,8 +17,8 @@ def desktop(tree):
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns("tests", "c", ".base"))
     # Reach real programs through prog. Add enough distinct source to cross
     # both 10,265 objects and 4 MiB without requiring the LLM's model.
-    sv = sha256((build / "sv").read_bytes()).hexdigest()
-    root = f'fn main = {{\n  supervisor "{sv}"\n  let ready, _ = endpoint int\n'
+    bedrock = sha256((build / "bedrock").read_bytes()).hexdigest()
+    root = f'fn main = {{\n  bedrock "{bedrock}"\n  let ready, _ = endpoint int\n'
     root += "".join(f"  let _ = prog sys.{role}.main\n" for role in roles)
     root += "".join(f"  let _ = part{i} ()\n" for i in range(512))
     root += "  try send ready 1\n}\n"

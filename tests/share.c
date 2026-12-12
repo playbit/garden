@@ -82,7 +82,7 @@ void cell_main(const struct sys_boot_info* boot) {
     /* The record this cell would record as the root, allocated before the
      * cells come together: the commit then closes every cell's window, so
      * that the store of the root is each cell's first to a closed window
-     * and waits for sv, while the others look and find none too. */
+     * and waits for Bedrock, while the others look and find none too. */
     struct shared* mine = cell_root() == NULL ? cell_palloc(sizeof *mine) : NULL;
     cell_assert(cell_commit(&heap, 1, 0) > 0);
     uint64_t tick = cell_time() / TICK_NS + 1;

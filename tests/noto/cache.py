@@ -154,7 +154,7 @@ def main():
                              capture_output=True, text=True, timeout=120)
         console = run.stdout + run.stderr
         required = ("color cache: 20 px/em", "color cache: 40 px/em", "evicted and reloaded",
-                    "prepared all 4012 Noto base glyphs", "sv: cell 1: exit 0:")
+                    "prepared all 4012 Noto base glyphs", "bedrock: cell 1: exit 0:")
         if run.returncode or not all(message in console for message in required):
             raise RuntimeError("\n".join(line for line in console.splitlines() if not line.startswith("sample ")))
         for gid in (1743, 3830, 3766):

@@ -1,5 +1,5 @@
 /* The launcher enters this flat binary at EL0 with x0 pointing to boot info.
- * sv maps the binary, zeroed RAM and the fixed native stack before entry.
+ * Bedrock maps the binary, zeroed RAM and the fixed native stack before entry.
  * The branch at SYS_BINARY_FAULT is called on the launcher's signal stack.
  */
 #include "cell/sys.h"

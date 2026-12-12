@@ -14,7 +14,7 @@
  * its own beside them; the space is verified again after it. Last, two
  * seconds of NOP round trips beside a cell that reads the space in a
  * loop, as tests/stall times them beside commits: what a doorbell waits
- * while another cell's first accesses load blocks under sv's lock. sv's
+ * while another cell's first accesses load blocks under Bedrock's lock. Bedrock's
  * pool line at the end says how many first accesses there were, how many
  * blocks were loaded and how many evicted. Run with incognito=1: it leaves
  * two spaces in the store.
@@ -291,11 +291,11 @@ static void second(void) {
 
 /* Entry 2: the space whose id the first message carries, mapped whole and
  * read in a loop, until the parent drops the Cell handle. Each block's
- * first access in the first round faults and exits to sv, over 100 us,
+ * first access in the first round faults and exits to Bedrock, over 100 us,
  * since no window of a new cell has memory before it does: one that takes
  * under 10 us took no fault at all, read through a translation that
- * neither sv nor the guest's KVM made, which the cell alone can see. A
- * first access that faults and is answered without sv, about 66 us, is
+ * neither Bedrock nor the guest's KVM made, which the cell alone can see. A
+ * first access that faults and is answered without Bedrock, about 66 us, is
  * not told apart here; its word is compared like any other. */
 static void reader(void) {
     const struct sys_event* e = cell_event_wait();

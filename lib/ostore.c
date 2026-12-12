@@ -11,7 +11,7 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n);
 void* memset(void* dst, int c, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
-/* sv is built with -fno-builtin, so that a call to memcpy is the call
+/* Bedrock is built with -fno-builtin, so that a call to memcpy is the call
  * written; the core copies and compares a word, a hash, an entry, sizes
  * the compiler knows, which it expands in place only when they are named
  * as its builtins. As calls they were a call every eight bytes of a page
@@ -99,7 +99,7 @@ _Static_assert(OSTORE_PREFETCH >= 5, "a dense level-one node fits the read windo
 /* ---- Small things ----------------------------------------------------- */
 
 /* Whether two hashes are equal: four words, with no call, which memcmp
- * would be in sv (above). */
+ * would be in Bedrock (above). */
 static int hash_eq(const void* a, const void* b) {
     const uint8_t* x = a;
     const uint8_t* y = b;
@@ -1234,7 +1234,7 @@ int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owne
         return 0;
     }
     uint64_t buckets = s->table.rec[1].size;
-    for (uint32_t i = 0; i < n; i++) { /* Bound: n squared, n two in sv */
+    for (uint32_t i = 0; i < n; i++) { /* Bound: n squared, n two in Bedrock */
         uint64_t b = bucket_of(id_hash(s, ids + 2 * i), buckets);
         uint64_t k = s->table.bucket[b].count;
         for (uint32_t j = 0; j < n; j++) {

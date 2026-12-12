@@ -4,7 +4,7 @@ A slot's default share of memory was an eighth of what the machine held
 at `sv`'s startup. It is a half now (`sv/main.c`, `cells_limit_set`).
 A start that names a share is unchanged. This entry counts what a share
 holds before and after and runs the tests that fill one.
-[How many cells](../m6.md#5-cells-at-run-time) · [sv/cell.h](../../sv/cell.h) · [tests/cells](../../tests/cells.c) · [tests/swell](../../tests/swell.c)
+[How many cells](../m6.md#5-cells-at-run-time) · [bedrock/cell.h](../../bedrock/cell.h) · [tests/cells](../../tests/cells.c) · [tests/swell](../../tests/swell.c)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB unless said, `incognito=1`. Other

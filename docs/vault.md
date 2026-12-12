@@ -4,7 +4,7 @@ The vault keeps what a copy of an instance's disk must not reveal. Today
 that includes the Playbit account key, the Garden AP client's identity,
 and per-program data and keys. One G
 cell, `sys.vault`, holds the instance key, seals each item by itself and
-serves fixed-size requests from cells of its own instance. `sv` and the
+serves fixed-size requests from cells of its own instance. Bedrock and the
 store do no cryptography. What comes next is in the
 [vault plan](vault_plan.md).
 [The cell](../src/sys/vault.g) · [Protocol and client](../src/std/vault.g)
@@ -14,7 +14,7 @@ store do no cryptography. What comes next is in the
 | Part | Holds | Does not hold |
 | --- | --- | --- |
 | Mac runner | The device secret | Items |
-| `sv` | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
+| Bedrock | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
 | Home | The control Channel, and an account key while the person types it | Items, the instance key |
 | `sys.vault` | The instance key, the selected account tier key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the Instance, an access list |
@@ -36,7 +36,7 @@ flowchart LR
     R -->|owner APPLY| V
 ```
 
-`sv`, init, the kernel and the host are in the trust set, as they are for
+Bedrock, init, the Linux kernel and the host are in the trust set, as they are for
 everything. Init starts the vault under the role `vault=`, before the AP
 client when present. A line or root can name the vault independently. The AP
 client requires it. The raw replicator and vault cannot share a boot.
@@ -123,7 +123,7 @@ With both services, `std.clipboard.open` and
 `std.vault.open` can be called in either order. A graphical vault client can use
 `std.ui.window`. The clipboard client also carries the scene ends for
 callers using `std.ui.windowon`.
-Init marks the grant envelope with `SYS_CELL_GRANTS`. The supervisor
+Init marks the grant envelope with `SYS_CELL_GRANTS`. Bedrock
 gives the program only receive rights to the envelope itself. A
 spawned program’s own boot channel has its caller’s protocol and remains
 available to that program. Item requests have no compartment selector.
@@ -142,7 +142,7 @@ same items.
 
 `garden retire LABEL` on the operator port removes the inactive label’s
 heap, default store and instance-local vault items. Stop the program first. Init refuses
-system labels and the supervisor refuses roots another holder still uses.
+system labels and Bedrock refuses roots another holder still uses.
 Init keeps the vault’s first data label in its own heap. A later boot
 under another vault binary path or from a staged root opens the same
 vault storage, including any existing account rows. Unpinning a binary, stopping a cell and a development `discard` start
@@ -414,7 +414,7 @@ local balance. A live program grant supplies its exact balance.
 
 ## Unlocking
 
-The vault's unlock source is console port 9, which `sv` binds to a Channel
+The vault's unlock source is console port 9, which Bedrock binds to a Channel
 only the vault holds. The runner writes records there and the vault
 answers each one. A record is a big-endian 16-bit length, then a kind, a
 4-byte tag and a body. An answer is `00 06`, the kind, a status and the
@@ -479,7 +479,7 @@ to `<name>.vault`, waits for the answer and can supply a development profile
 through the named agent on an `apsetup=1` boot. It exits 2 when its secret does not open
 the vault.
 [Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
-[Port](../sv/port.h)
+[Port](../bedrock/port.h)
 
 ## The account key and the Garden AP client
 
@@ -580,7 +580,7 @@ finds every item.
 
 ## What the vault does not protect
 
-- A host that controls the VM, a changed `sv` or init, or the kernel.
+- A host that controls the VM, a changed Bedrock or init, or the Linux kernel.
 - The vault cell's memory while it runs, which holds the instance key.
 - A client that is compromised while it runs. It can use its key items
   and read its data items for as long as it runs. It cannot take a key

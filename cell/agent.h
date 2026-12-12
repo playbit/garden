@@ -330,7 +330,7 @@ struct agent_binary {
 };
 
 struct agent_stage {
-    uint8_t sv[32];                  /* the sv binary's hash */
+    uint8_t bedrock[32];             /* the Bedrock binary's hash */
     uint8_t init[32];                /* init's binary's hash */
     char    line[SYS_BOOT_LINE_MAX]; /* the root's line (cell/init.h), NUL-terminated */
 };
@@ -356,7 +356,7 @@ _Static_assert(sizeof(struct agent_exited) == 256, "one agent exit record");
 struct agent_done {
     uint32_t type;     /* the request's */
     uint32_t reserved; /* 0 */
-    int64_t  result;   /* sv's result of the operation the request became, 0 when none */
+    int64_t  result;   /* Bedrock's result of the operation the request became, 0 when none */
 };
 
 struct agent_error {

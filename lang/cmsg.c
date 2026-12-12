@@ -2,22 +2,22 @@
  * 3 "Messages are flat"; docs/lang_plan.md A6c). A value is its own
  * serialized form (lang.md 1), so the forms here move values between a
  * program and bytes it shares with another party: the payload of a message
- * on a Channel of sv, or a Memory object mapped by capability.
+ * on a Channel of Bedrock, or a Memory object mapped by capability.
  *
  *  - endpoint T: the cell's boot channel typed, as a wchan T and an rchan T
- *    of one record of the generated runtime (lang/crtsv.c g_boot_open). T is
+ *    of one record of the generated runtime (lang/crtbedrock.c g_boot_open). T is
  *    a message type that crosses cells: a flat value, including a record
  *    with a slice tail, its handles at the descriptor's offsets, or an arr
  *    of fixed-size elements with no
  *    handle. Decision: an arr crosses as its elements alone, its length the
- *    message's size, since sv carries the size and a C peer's payload has
+ *    message's size, since Bedrock carries the size and a C peer's payload has
  *    no length word: a C peer's message is an arr byte, and a glang peer's
  *    a rec or enum (lang.md 2, "Two programs").
  *  - The message table: per message type its size, or its element's size
  *    for an arr, and its descriptor, the handles in it (lang.md 3,
  *    "Messages are flat"): where each lies, what it is and, for a channel's
  *    handle, the message type of that channel. The runtime moves a
- *    message's capabilities by it, out and in (lang/crtsv.c). Decision:
+ *    message's capabilities by it, out and in (lang/crtbedrock.c). Decision:
  *    the offsets are the C compiler's (__builtin_offsetof on the emitted
  *    types), so that the table cannot disagree with the layout.
  *  - decode T bytes: the bytes verified before they are a value (lang.md 3):
@@ -105,7 +105,7 @@ uint32_t msg_tag(struct emitter* em, uint32_t t) {
  * whose coroutine is this cell's, or a capability whose kind the type does
  * not say; 4 *bad is a variable-size message, whose bytes have no check
  * yet. A channel's handle crosses when its values do, since the channel
- * follows it (lang/crtsv.c). Kept per type in em->cross (1 while it is
+ * follows it (lang/crtbedrock.c). Kept per type in em->cross (1 while it is
  * being computed: a type that carries a channel of itself crosses if the
  * rest of it does), except an answer that leaned on a type still open,
  * which is asked again, so that what is reported does not turn on which
@@ -202,7 +202,7 @@ static uint8_t cross_why(struct emitter* em, uint32_t t, uint32_t* bad) {
     return why;
 }
 
-int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report) {
+int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report) {
     const struct type* x = ty(em, t);
     char               cb[CX_MAX];
     char               buf[TYPE_STR_MAX];
@@ -862,7 +862,7 @@ void out_check(struct emitter* em, uint32_t t, const char* p, const char* what) 
     char               fn[CX_MAX];
     char               cb[CX_MAX];
     if (t == TY_ERR || !has_link(em->st, x->kind == TY_ARR ? x->a : t)
-        || !msg_sv_ok(em, t, elem, 0))
+        || !msg_bedrock_ok(em, t, elem, 0))
     {
         return;
     }
@@ -968,10 +968,10 @@ static uint32_t caps_walk(
     }
 }
 
-/* The message table (lang/crt.c, lang/crtsv.c): g_caps, every type's
+/* The message table (lang/crt.c, lang/crtbedrock.c): g_caps, every type's
  * descriptor entries; g_msgs, by tag, a type's size or its element's and
  * where its entries are; g_msg_ok, the type's check by tag. A type that
- * crosses no Channel of sv has zero sizes and never passes g_msg_ok. */
+ * crosses no Channel of Bedrock has zero sizes and never passes g_msg_ok. */
 void emit_msg_table(struct emitter* em) {
     struct stacks*  st = em->st;
     struct ebuf*    b = &em->decls;
@@ -988,13 +988,13 @@ void emit_msg_table(struct emitter* em) {
     uint32_t mark = b->len;
     for (uint32_t i = 0; i < st->msg_count; i++) {
         uint32_t t = st->msgs[i].type;
-        if (msg_sv_ok(em, t, elem, 0) && elem[0] == 0) {
+        if (msg_bedrock_ok(em, t, elem, 0) && elem[0] == 0) {
             (void)caps_walk(em, ctype(em, t, cb), t, "", NULL, 0); /* its channels' types met */
         }
     }
     b->len = mark; /* nothing of that walk is kept: the table is written below */
     for (uint32_t i = 0; i < st->msg_count; i++) {
-        if (msg_sv_ok(em, st->msgs[i].type, elem, 0)) {
+        if (msg_bedrock_ok(em, st->msgs[i].type, elem, 0)) {
             check_fn(em, st->msgs[i].type, fn); /* the checks' definitions, before the table */
         }
     }
@@ -1021,7 +1021,7 @@ void emit_msg_table(struct emitter* em) {
         uint32_t t = st->msgs[i].type;
         first[i] = total;
         count[i] = 0;
-        if (msg_sv_ok(em, t, elem, 0) && elem[0] == 0) {
+        if (msg_bedrock_ok(em, t, elem, 0) && elem[0] == 0) {
             count[i] = caps_walk(em, ctype(em, t, cb), t, "", NULL, 0);
             total += count[i];
         }
@@ -1032,7 +1032,7 @@ void emit_msg_table(struct emitter* em) {
         "\n"
         "/* g_msgs, by tag: a fixed size, or an element size for an arr whose length\n"
         " * is the message's; the type's entries in g_caps. A type that crosses no\n"
-        " * Channel of sv has zero sizes and never passes g_msg_ok. */\n"
+        " * Channel of Bedrock has zero sizes and never passes g_msg_ok. */\n"
         "struct g_msgt {\n"
         "    int64_t  size;\n"
         "    int64_t  elem;\n"
@@ -1051,7 +1051,7 @@ void emit_msg_table(struct emitter* em) {
             snprintf(take, sizeof take, "g_hcopy_%s", tname(em, t, fn));
         }
         type_str(em->ck, t, tn);
-        if (!msg_sv_ok(em, t, elem, 0)) {
+        if (!msg_bedrock_ok(em, t, elem, 0)) {
             ebuf_printf(b, "    { 0, 0, 0, 0, %s }, /* %u: %s */\n", take, i + 1, tn);
         } else if (elem[0] != 0) {
             ebuf_printf(b, "    { 0, %s, 0, 0, 0 }, /* %u: %s */\n", elem, i + 1, tn);
@@ -1078,7 +1078,7 @@ void emit_msg_table(struct emitter* em) {
         "static int g_msg_ok(uint32_t tag, const uint8_t* p, int64_t n) {\n"
         "    switch (tag) {\n");
     for (uint32_t i = 0; i < st->msg_count; i++) {
-        if (msg_sv_ok(em, st->msgs[i].type, elem, 0)) {
+        if (msg_bedrock_ok(em, st->msgs[i].type, elem, 0)) {
             check_fn(em, st->msgs[i].type, fn);
             ebuf_printf(b, "    case %u: return %s(p, n);\n", i + 1, fn);
         }
@@ -1113,10 +1113,10 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
         return;
     int      envelope = ty(em, t)->kind == TY_OPT;
     uint32_t msg = envelope ? ty(em, ty(em, t)->a)->a : ty(em, ty(em, ty(em, t)->a)->a)->a;
-    if (!msg_sv_ok(em, msg, elem, 1))
+    if (!msg_bedrock_ok(em, msg, elem, 1))
         return;
     /* Each protocol is registered before main, so a message received before its
-     * first use is retained with the right type. The supervisor selects which
+     * first use is retained with the right type. Bedrock selects which
      * protocol this start actually carries. */
     uint32_t tag = msg_tag(em, msg);
     if (envelope) {
@@ -1236,7 +1236,7 @@ void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
     eclose(em);
 }
 
-/* The type a report or an event of sv's is read as, as decode reads
+/* The type a report or an event of Bedrock's is read as, as decode reads
  * bytes: fixed-size and flat, with no handle. 1, or 0 refused. */
 static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
     char buf[TYPE_STR_MAX];
@@ -1248,7 +1248,7 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
             em,
             E_SCHEMA,
             "Schema",
-            "%s %s holds a handle, which sv's bytes cannot carry",
+            "%s %s holds a handle, which Bedrock's bytes cannot carry",
             what,
             type_str(em->ck, t, buf));
         return 0;
@@ -1258,7 +1258,7 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
             em,
             E_SCHEMA,
             "Schema",
-            "%s %s: a type of variable size, where sv writes a fixed record",
+            "%s %s: a type of variable size, where Bedrock writes a fixed record",
             what,
             type_str(em->ck, t, buf));
         return 0;
@@ -1272,7 +1272,7 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
  * sys_input), each verified as a T as a message is, which the C compiler
  * holds to the payload's size. Decision: one type a program for each kind,
  * as the boot channel's, so that the record is made before main runs
- * (lang/crtsv.c g_boot_start) and no event before the first use of the
+ * (lang/crtbedrock.c g_boot_start) and no event before the first use of the
  * word is lost; the record is the cell's for its life, so a second use
  * does not make another and the drops of its handles reach nothing. */
 void xevents(struct emitter* em, uint32_t n, char* out) {
@@ -1327,7 +1327,7 @@ void xevents(struct emitter* em, uint32_t n, char* out) {
 
 /* std.display.info T d -> opt T: DISPLAY_INFO's report, struct sys_display_info,
  * read as a T the way decode reads bytes, copied and then checked, which
- * the C compiler holds to the report's size; None when sv refused, which a
+ * the C compiler holds to the report's size; None when Bedrock refused, which a
  * Display that is the sender's word and none brings about. */
 void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
@@ -1384,7 +1384,7 @@ void pack_message(
     const char*     what) {
     char fn[CX_MAX], elem[CX_MAX];
     eline(em, "%s = g_pack_%s(%s, %s);", size, tname(em, t, fn), dst, src);
-    if (has_link(em->st, t) && msg_sv_ok(em, t, elem, 0)) {
+    if (has_link(em->st, t) && msg_bedrock_ok(em, t, elem, 0)) {
         eline(em, "if (!%s((const uint8_t*)(%s), %s)) {", check_fn(em, t, fn), dst, size);
         em->indent++;
         emit_fail(em, what);
@@ -1438,7 +1438,7 @@ void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right) {
     eline(em, "%s = cell_mem_copy(%s, %s, %s.data, %s.len, %s);", out, handle, offset, v, v, right);
 }
 
-/* sv accepts only cell RAM as the target. G views may live in a mapped
+/* Bedrock accepts only cell RAM as the target. G views may live in a mapped
  * stack, so the synchronous call fills the runtime's bounce buffer. */
 void xrandombytes(struct emitter* em, uint32_t n, char* out) {
     char v[CX_MAX], init[CX_MAX * 2 + 64];
@@ -1458,7 +1458,7 @@ void xerasebytes(struct emitter* em, uint32_t n) {
  * binding the gift came from dead after (lang.md 4), its handle and
  * mapping the giver's still; or a channel's sending handle, which moves
  * as a typed message's does and is dropped where nothing was sent, and
- * whose channel's values are ones that cross cells (msg_sv_ok). The
+ * whose channel's values are ones that cross cells (msg_bedrock_ok). The
  * bytes are evaluated last, after the gift, so that their view is checked
  * against what the gift's evaluation left (lang.md 2, "The order of
  * evaluation"). */
@@ -1482,7 +1482,7 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     if (at(em, value)->kind == N_CALL && tok_is(em->ck, at(em, at(em, value)->a)->tok, "Some"))
         value = at(em, value)->b;
     uint32_t call = at(em, value)->kind == N_CALL ? builtin_of(em->ck, value) : 0;
-    /* how the gift goes (lang/crtsv/send.c g_sendraw): 0 a Memory
+    /* how the gift goes (lang/crtbedrock/send.c g_sendraw): 0 a Memory
      * capability's clone, 1 a clone the program made, 2 a channel's
      * sending handle */
     int how = call && sys_at(call)->special == SB_CLONE;
@@ -1491,7 +1491,7 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
         /* The handle leaves the cell, so its channel's values cross as a
          * typed message's handle's do (lang.md 5): refused here, where the
          * runtime would end the cell at the send (g_promote). */
-        if (!msg_sv_ok(em, ntype(em, gift), v, 1)) {
+        if (!msg_bedrock_ok(em, ntype(em, gift), v, 1)) {
             return;
         }
     }

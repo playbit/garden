@@ -217,10 +217,10 @@ def large_files(growth=False):
                 compared = list(map(int, re.findall(r"fs: compared (\d+) returned bytes", log)))
                 assert compared == list(sizes), log[-6000:]
             if grant:
-                dirty = max(map(int, re.findall(r"sv: commit \d+: (\d+) blocks", log)))
+                dirty = max(map(int, re.findall(r"bedrock: commit \d+: (\d+) blocks", log)))
                 assert dirty <= 9, dirty
                 print(f"peak checkpoint: {dirty} dirty 2 MiB blocks", flush=True)
-                pool = re.search(r"sv: pool: writes not yet committed: ([^;]+)", log)
+                pool = re.search(r"bedrock: pool: writes not yet committed: ([^;]+)", log)
                 assert pool
                 print(pool[0], flush=True)
             identifiers = dict(re.findall(r"fs: blob (\w+) ([0-9a-f]{64})", log))

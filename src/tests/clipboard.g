@@ -3,7 +3,7 @@
 -- the remaining fixture, then publishes from Garden-owned memory.
 global names arr 4 buffer 255 byte
 
--- Four supervisor output rings plus a partial final packet. The native
+-- Four Bedrock output rings plus a partial final packet. The native
 -- source and reader generate and compare the same byte at every offset.
 const LARGE int = 262147
 

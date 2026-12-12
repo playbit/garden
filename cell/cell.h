@@ -1,7 +1,7 @@
 /* cell/cell.h: the cell runtime API for apps. See docs/project.md section 4.
  *
  * Every pointer handed to the runtime is a plain pointer into the cell's RAM;
- * the identity map makes it the IPA that crosses to sv.
+ * the identity map makes it the IPA that crosses to Bedrock.
  */
 #ifndef CELL_H
 #define CELL_H
@@ -47,10 +47,10 @@ void hcall_push(
 
 /* One doorbell for everything queued. Nothing queued, nothing rung. */
 void hcall_flush(void);
-/* Notify sv after writing the submission ring directly. */
+/* Notify Bedrock after writing the submission ring directly. */
 void cell_ring_doorbell(void);
 
-/* SYS_OP_WRITE: n bytes to sv's stdout, from RAM or from the high half. */
+/* SYS_OP_WRITE: n bytes to Bedrock's stdout, from RAM or from the high half. */
 void           cell_write(const void* p, uint64_t n);
 _Noreturn void cell_exit(int64_t code); /* SYS_OP_EXIT */
 uint64_t       cell_ticks(void);        /* CNTVCT_EL0, with an isb before the read */
@@ -60,7 +60,7 @@ uint64_t       cell_time(void);         /* SYS_OP_TIME: the wall clock, ns since
 uint64_t cell_time_zone(struct sys_zone* zone);
 uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 
-/* sv installs a Memory object's window with the capability's rights. Repeated
+/* Bedrock installs a Memory object's window with the capability's rights. Repeated
  * maps of one handle return the same address. On success info receives the
  * size and rights. An unavailable mapping returns NULL. */
 int         cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right);
@@ -70,7 +70,7 @@ const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
 
 /* Where a program's count blob slots are (cell/assets.c): each slot's
  * bytes and their length, read-only and mapped until the cell ends, found
- * through assets, the Memory sv gave the cell at its start (struct
+ * through assets, the Memory Bedrock gave the cell at its start (struct
  * sys_boot_info): the image's catalog, or a blob table whose objects the
  * cell opens. A slot the table places in a store record is NULL here, and
  * cell_blob_map maps it when the program first uses it, the record's Space
@@ -92,7 +92,7 @@ void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length);
  * SYS_BOOT_DISPLAY.
  * cell_display_info: the mode and the last frame shown. cell_display_map:
  * frame buffer 0 or 1 in the window region, writable, its pages installed;
- * the address, or NULL when sv refused. cell_display_present: the buffer
+ * the address, or NULL when Bedrock refused. cell_display_present: the buffer
  * at the next vblank; the frame's number, or SYS_E_FULL while the previous
  * one is not on screen, which SYS_EVENT_FRAME announces. */
 int64_t cell_display_info(int64_t handle, struct sys_display_info* info);
@@ -116,7 +116,7 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * subset allowed by the object kind. Requires DUPLICATE. cell_cap_drop: retires
  * the handle, its mappings with it; the last SEND or RECV on an endpoint
  * closes its direction, and a Cell's drop ends the cell. A negative handle,
- * which an event carries in place of a capability sv refused the cell
+ * which an event carries in place of a capability Bedrock refused the cell
  * (cell/sys.h, SYS_EVENT_MESSAGE), is none: its drop is 0, so that code
  * dropping a message's capabilities needs no case for it. */
 int64_t cell_channel_create(uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1);
@@ -200,7 +200,7 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
 /* Events (cell/sys.h, "Protocol"): messages for the cell arrive on its
  * completion queue, in send order, one page each, read in place.
  * cell_event_next: the oldest unread event, or NULL. cell_event_done:
- * releases the oldest unread event, so that sv may reuse its page; the
+ * releases the oldest unread event, so that Bedrock may reuse its page; the
  * pointer from cell_event_next is dead after it. cell_wait: stops the cell
  * until at least one unread event exists and returns how many there are;
  * 0, without stopping, when the latest MSG_SEND the program pushed into
@@ -213,7 +213,7 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
  * the oldest, or NULL past the newest; nothing is released and the sync
  * Channel's batches are not applied, so it is for a reader that must see
  * an event behind one it cannot take yet (the language's spawn,
- * lang/crtsv.c). cell_event_remove: releases the unread event k places
+ * lang/crtbedrock.c). cell_event_remove: releases the unread event k places
  * behind the oldest, which must be there, the others keeping their order;
  * the pointers from cell_event_next and cell_event_peek are dead after it.
  * cell_event_head: the CQ's current head, to read before scanning it.
@@ -261,12 +261,12 @@ void* cell_palloc(uint64_t size);
  * for the owner is the replicator's alone. cell_space_map:
  * blocks [first, first + count) of the space at a run of slots the runtime
  * picks, with the handle's rights; the address, or NULL when no run is
- * free or sv refused; the address is this cell's and this run's, so
+ * free or Bedrock refused; the address is this cell's and this run's, so
  * nothing persistent may hold it. cell_space_grow: blocks more, the new
  * count. cell_space_close: every mapping the handle made is removed and
  * the handle dropped. cell_commit: count handles, each with WRITE, in one
  * transaction, with SYS_COMMIT_SYNC or 0; the generation now current. The
- * arrays cross to sv, so they are in RAM, not in the heap. */
+ * arrays cross to Bedrock, so they are in RAM, not in the heap. */
 int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64_t id[2]);
 int64_t cell_space_prepare(const void* block);
 int64_t cell_space_open(int64_t owner, const uint64_t id[2]);
@@ -286,7 +286,7 @@ int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags);
  * run of count slots for the handle with no block in them yet, its
  * address, or 0 when no run is free; cell_space_map_at maps blocks
  * [first, first + count) of the space at va, inside a run reserved for
- * the handle, info (when not NULL) receiving sv's report: 0, or sv's
+ * the handle, info (when not NULL) receiving Bedrock's report: 0, or Bedrock's
  * error. cell_space_unmap removes every block of the handle and frees its
  * slots, the handle kept; cell_space_close is that and the drop. */
 uint64_t cell_space_reserve(int64_t handle, uint64_t count);
@@ -309,12 +309,12 @@ void cell_space_unmap(int64_t handle);
  * rights, in the fault handler. With CELL_EXTENTS_OPEN_MAX open, over
  * every such body, the extent opened longest ago is closed first, and
  * its blocks leave the block pool with their last window. So is it when
- * sv has no object or window left for one more and two or more are open.
+ * Bedrock has no object or window left for one more and two or more are open.
  * So a body of any length takes at most that many objects, and that many
  * times each windows.
  * ids is read at every such touch and must be memory that never faults,
  * cell RAM or a mapped Memory object, and stay. The id of a body of one
- * space is copied. An extent sv will not open or map, or one that is not
+ * space is copied. An extent Bedrock will not open or map, or one that is not
  * each blocks, ends the cell at the touch with a line that says which,
  * then the fault record. 0, or SYS_E_FULL with CELL_EXTENT_RUNS_MAX
  * bodies kept or no run of addresses left. */
@@ -345,16 +345,16 @@ int64_t cell_space_snapshot_at(
 /* A run that grows (docs/lang.md 3, "Persistent roots"; lang/croot.c, a
  * persistent root that is an object): cell_space_run reserves slots and,
  * after them, guard slots for the handle's space, maps its block 0 at the
- * first (info receives sv's report) and keeps the run until released or the cell ends.
+ * first (info receives Bedrock's report) and keeps the run until released or the cell ends.
  * A later touch of a block of the run that has no mapping maps it, and
- * grows the space first when sv says the block is past its end: an
+ * grows the space first when Bedrock says the block is past its end: an
  * EL0 fault handled on the task's alternate stack,
  * with one hcall to map a block of the space and, past its end, a refused
  * map, a grow or two and the map. A touch in the guard slots, or a block
- * sv will not give, ends the cell with a line that begins with name and
+ * Bedrock will not give, ends the cell with a line that begins with name and
  * says the limit, then the fault record. Returns 0 with *va the run's address;
  * SYS_E_FULL when CELL_RUNS_MAX runs are kept or no free run of slots is
- * that long; or sv's error for the map, with nothing kept. */
+ * that long; or Bedrock's error for the map, with nothing kept. */
 /* At most 32 program roots keep permanent runs. Field handles share the
  * remaining descriptors, up to one transaction's worth of runs in all. */
 #define CELL_RUNS_MAX SYS_TX_SPACES_MAX
@@ -374,7 +374,7 @@ uint64_t cell_space_run_unmap(int64_t handle);
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
  * the store in it, s the app's own struct kv: 0, or SYS_E_FULL for no
- * run, SYS_E_INVALID for a space larger than a store, sv's error for the
+ * run, SYS_E_INVALID for a space larger than a store, Bedrock's error for the
  * map, or kv_open's; the handle stays the app's. SYS_E_BUSY protects
  * the selected writer and the default Space's permanent writable view.
  * A caller can release a read-only snapshot with cell_space_unmap and
@@ -407,7 +407,7 @@ int64_t cell_store_handle(void);
 /* A private, single-writer plain KV indexes immutable child spaces. An
  * empty key selects the unpublished stage for reads, or discards it at
  * finish. Read/hash return the record's logical length or an error. A
- * negative mount handle, SYS_E_FULL where sv refused the cell the
+ * negative mount handle, SYS_E_FULL where Bedrock refused the cell the
  * capability (cell/sys.h, SYS_EVENT_MESSAGE), is the mount's answer. */
 int64_t cell_record_mount(int64_t handle);
 int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t size);
@@ -437,7 +437,7 @@ int64_t cell_record_drop(const uint8_t* key, int64_t size);
  * size, negative for an extent manifest; or a negative error. It is the
  * caller's to send. cell_record_map, in the cell that received it: the
  * record's bytes from byte 64 on (RECORD_PREFIX, where a blob's payload
- * starts) at one run of addresses, read-only and live, so that sv loads
+ * starts) at one run of addresses, read-only and live, so that Bedrock loads
  * a block at its first touch and every cell that maps it shares the unit
  * (cell/sys.h, SYS_OP_SPACE_MAP); their address at bytes, and how many
  * they are. A record in one Space is mapped in a run of slots here. One
@@ -450,7 +450,7 @@ int64_t cell_record_drop(const uint8_t* key, int64_t size);
  * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole,
  * an extent never written, and KV_E_FORMAT for a Space that is not the
  * record size says; the capability is dropped then, with nothing left
- * mapped. A negative space, SYS_E_FULL where sv refused the cell the
+ * mapped. A negative space, SYS_E_FULL where Bedrock refused the cell the
  * capability for want of an object of its share (cell/sys.h,
  * SYS_EVENT_MESSAGE), is the answer as it is. */
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
@@ -516,7 +516,7 @@ void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], ui
  * declares how many it uses by defining cell_stack_count, 0 to
  * SYS_DATA_STACKS_MAX; the runtime's own definition is weak and 0. Stack k
  * is SYS_DATA_STACK_SIZE of address space at cell_stack_base(k), whose
- * pages come from the cell's pool. The runtime requests a range from sv
+ * pages come from the cell's pool. The runtime requests a range from Bedrock
  * on a miss and Linux services touches within it. The 2 GiB above it
  * are never mapped, and a touch there ends the cell with a fault record, as
  * does a touch in an undeclared stack. cell_stack_trim: unmaps every page
@@ -542,7 +542,7 @@ void     cell_stack_unoffer(const void* address);
 uint64_t cell_pool_free(void);
 /* pages contiguous pages of the pool, zero and committed, which the cell
  * keeps for its life and never gives back: the coroutine frames lang
- * emits (lang/crt.c). NULL when the pool has no such run, or sv refused
+ * emits (lang/crt.c). NULL when the pool has no such run, or Bedrock refused
  * a unit of RAM for it, after which the cell must end. */
 void* cell_pool_run(uint32_t pages);
 
@@ -583,7 +583,7 @@ int  cell_sync_event(const struct sys_event* e);
 void cell_sync_idle(void);
 
 /* Linux reports BRK as SIGTRAP. The launcher passes its record to this
- * binary's fault entry, which sends it to sv. */
+ * binary's fault entry, which sends it to Bedrock. */
 static inline void cell_assert(int ok) {
     if (!ok) {
         __asm__ volatile("brk #0");

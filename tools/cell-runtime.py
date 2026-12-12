@@ -1,4 +1,4 @@
-"""Bind the entry object and supervisor to one target's linked runtime."""
+"""Bind the entry object and Bedrock to one target's linked runtime."""
 import hashlib
 from pathlib import Path
 import subprocess

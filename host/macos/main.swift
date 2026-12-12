@@ -1,4 +1,4 @@
-// host/macos/main.swift: boots the Garden kernel and initramfs in a VM made
+// host/macos/main.swift: boots the Linux kernel and initramfs in a VM made
 // by Virtualization.framework. Linux runs Garden cells as EL0 tasks. docs/m1.md section 1.3; the window, its
 // input and the GPU's side are docs/vzrun.md.
 //
@@ -25,7 +25,7 @@
 // stream of the GPU ring draws on its WebGPU surface (below), black while
 // none has it, and the Mac's keyboard and pointer go to the guest over a
 // console port (docs/vzrun.md), which window=1 on the kernel's line tells
-// sv to read; vzrun is
+// Bedrock to read; vzrun is
 // then an application with a window instead of a tool on a queue, and the
 // run still ends when the guest powers off. The window comes to the front
 // with the keyboard; with background=1 it is shown without activating the
@@ -34,7 +34,7 @@
 // be made fullscreen, by its green button or the system's shortcut, and
 // with fullscreen=1 it is before the VM starts: the surface is then the
 // screen's size (docs/vzrun.md 2). A virtio entropy device is
-// always attached: sv's ids are random. With network=1 a virtio NIC
+// always attached: Bedrock's ids are random. With network=1 a virtio NIC
 // uses NAT. A guest with a QUIC role acquires its address in the background.
 // With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
@@ -50,18 +50,18 @@
 // (docs/kvts.md 5), bridged to a Unix socket at that path the same way;
 // its bytes from the guest wait for a connection instead of being dropped.
 // With gpu=1, a fourth port, the GPU port, for the GPU ring's knocks, a
-// sixth, the ring port, which only sv holds, and a virtio device no driver
-// in the guest claims (gpuport.swift): sv writes on the ring port where
+// sixth, the ring port, which only Bedrock holds, and a virtio device no driver
+// in the guest claims (gpuport.swift): Bedrock writes on the ring port where
 // the ring is in the guest's memory, vzrun maps it through the device and
-// serves it, and gives it back when sv asks, before sv executes itself
+// serves it, and gives it back when Bedrock asks, before Bedrock executes itself
 // (docs/m7.md 3, 4); with display= as well, the window has a WebGPU surface
 // that a stream of the ring may take, a layer Dawn owns
 // (SurfaceView below; docs/m7.md 6); with wgpu=null as well, every
 // stream's adapter is Dawn's Null backend's, whatever the stream asks
 // for (dawn.cc; docs/m7.md 6). Always, a fifth port: the time port (time.swift; docs/time.md), on
-// which sv asks for the Mac's time and zone and vzrun answers, and says
+// which Bedrock asks for the Mac's time and zone and vzrun answers, and says
 // unasked when the Mac woke or its clock or zone changed; time=host on the
-// kernel's line tells sv to use it. With pause=<seconds>, three seconds
+// kernel's line tells Bedrock to use it. With pause=<seconds>, three seconds
 // after the start the VM is paused for that long and resumed, which stops
 // the guest's clocks as the Mac's sleep does: the test of the clock's
 // correction.
@@ -69,7 +69,7 @@
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
 // 3 when the guest was still running after the timeout, or had not
-// brought sv up ten seconds after the VM started.
+// brought Bedrock up ten seconds after the VM started.
 //
 // vzrun is the application of Garden.app, the bundle's executable, with
 // garden (cli/) beside it. Its file in the bundle is GardenVM, so that a
@@ -85,15 +85,15 @@ import Virtualization
 // 33 s nested); a guest that is still up after this has hung.
 let timeoutSeconds = 120.0
 
-// How long a guest has to bring sv up. sv asks for the time once it has
-// the store and before any cell runs (sv/main.c, devices_open), and vzrun
+// How long a guest has to bring Bedrock up. Bedrock asks for the time once it has
+// the store and before any cell runs (bedrock/main.c, devices_open), and vzrun
 // puts time=host on every line, so the first ask on the time port says
-// that sv is up. A guest that has not asked after this long is not going
+// that Bedrock is up. A guest that has not asked after this long is not going
 // to: its kernel hung on the way to init, as it does when Virtualization
 // refuses the console's first bytes and never gives the buffer back
-// (docs/vzrun.md 8), or it has no console to start sv on. It never ends
+// (docs/vzrun.md 8), or it has no console to start Bedrock on. It never ends
 // by itself, so the run is ended for it, with agent= as well, which has
-// no other clock. vzrun knows that sv is not up, not why.
+// no other clock. vzrun knows that Bedrock is not up, not why.
 let startSeconds = 10.0
 
 // The clone of the disk image an incognito=1 run is on (below), named until
@@ -111,7 +111,7 @@ func unlinkClone() {
 
 // Whether the guest runs: from the call that starts the VM to its stop,
 // or to that call's failure. From the call, not from its completion, which
-// the VM queue serves later: the guest may be up by then, and sv counts
+// the VM queue serves later: the guest may be up by then, and Bedrock counts
 // its boot attempt on the disk within milliseconds. By itself, a failure
 // while the guest does not run has nothing that writes the disk, and gives
 // the profile up before its alert (fail); one while it does keeps the
@@ -338,7 +338,7 @@ if let image = diskPath {
         }
         runLock.withLock { clonePath = path }
     }
-    // Synchronization .full: a flush from the guest (sv's fsync) reaches the
+    // Synchronization .full: a flush from the guest (Bedrock's fsync) reaches the
     // drive, not only the Mac's page cache, which is what a commit with SYNC
     // promises (docs/m2.md 3).
     let attachment: VZDiskImageStorageDeviceAttachment
@@ -364,7 +364,7 @@ if let g = gpuPort {
 do {
     // One console device for our ports. Port 0, with the window: the
     // Mac's keyboard and pointer as evdev-shaped records from the view,
-    // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 1). Port 1, with
+    // which Bedrock reads as /dev/vport<n>p0 (docs/vzrun.md 1). Port 1, with
     // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
     // (docs/kvts.md 5). Ports 3 and 5, with gpu=1: the GPU port and the
@@ -425,7 +425,7 @@ do {
     }
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
-        consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, sv's alone
+        consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, Bedrock's alone
     }
     if reportBoot {
         let port = VZVirtioConsolePortConfiguration()
@@ -452,7 +452,7 @@ do {
 // An input record starts with an 8-byte evdev header. PORT_KEY adds 44 bytes
 // of ticket, logical key and counted text. EV_SYN ends the report (docs/vzrun.md 1).
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
-let PORT_KEY: UInt16 = 0x8001 // sv/input.c, struct port_key
+let PORT_KEY: UInt16 = 0x8001 // bedrock/input.c, struct port_key
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
 let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
@@ -1385,7 +1385,7 @@ func applicationMenu() -> NSMenu {
 
 // Garden by itself is ended by asking the guest to halt: a HALT on the
 // agent port, the record garden halt sends (PortBridge.halt), which the
-// gateway passes to init and sv ends the run on, its stores as a halt
+// gateway passes to init and Bedrock ends the run on, its stores as a halt
 // leaves them. vzrun exits when the guest has stopped
 // (Delegate), and the window is there until then. A guest that has not
 // stopped in ten seconds is not going to, its gateway gone or stuck: the
@@ -1461,7 +1461,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
                 "vzrun: peer: \(p.dropped) bytes from the guest dropped as the link closed\n".data(using: .utf8)!)
         }
         // By itself, a run that nobody asked to end is one the system
-        // ended: sv refused something or init is gone. The person has no
+        // ended: Bedrock refused something or init is gone. The person has no
         // terminal, and the next start begins the console anew.
         if standalone != nil && CommandLine.arguments.count == 1 && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
         standaloneExit(0) // exit, and by itself the pid file with it
@@ -1526,9 +1526,9 @@ func didStart(_ result: Result<Void, Error>) {
         DispatchQueue.global().async { fail("cannot start the VM: \(error.localizedDescription)") }
         return
     }
-    // sv may ask for its ring back before AppKit has a surface.
+    // Bedrock may ask for its ring back before AppKit has a surface.
     gpuPort?.start()
-    // The guest's time to bring sv up (startSeconds), which a pause=
+    // The guest's time to bring Bedrock up (startSeconds), which a pause=
     // takes its seconds out of: those are added.
     let limit = startSeconds + (pauseSeconds ?? 0)
     DispatchQueue.global().asyncAfter(deadline: start + limit) {
@@ -1536,7 +1536,7 @@ func didStart(_ result: Result<Void, Error>) {
             // By itself the reader is a person at an alert, who has
             // no docs/vzrun.md: what to do is said in its place.
             fail(
-                "sv has not asked for the time \(String(format: "%g", limit)) s after the VM started: the guest stalled before sv was up, and the run is ended"
+                "Bedrock has not asked for the time \(String(format: "%g", limit)) s after the VM started: the guest stalled before Bedrock was up, and the run is ended"
                     + (standalone != nil ? ". Open Garden again" : " (docs/vzrun.md 8)"),
                 status: 3)
         }
@@ -1561,7 +1561,7 @@ func armRunTimeout() {
     }
 }
 
-// sv gives its first clock request one second, even if AppKit is still starting.
+// Bedrock gives its first clock request one second, even if AppKit is still starting.
 timePort.startReader()
 if !fullscreen {
     startVM()

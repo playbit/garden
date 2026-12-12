@@ -112,7 +112,7 @@ fn handles = {
 }
 
 -- The second offer promotes the first offer's channel before the
--- select parks. This reader then pulls through the supervisor.
+-- select parks. This reader then pulls through Bedrock.
 fn read rx rchan int -> int = try recv rx
 
 -- Both cases share one wake, with no competitor to take the credit.

@@ -9,7 +9,7 @@
 -- its end shows. A handle given where nothing is sent is dropped: to
 -- a cell that takes no message while its queue fills, and to one that
 -- receives no more, before this cell knows that and after. A handle
--- kept where it is to be gone shows as a receive that never ends: sv
+-- kept where it is to be gone shows as a receive that never ends: Bedrock
 -- or the runtime says that everything waits, and the run does not
 -- print its line.
 --   ./run.sh incognito=1 _build/tests/raw_reply.g.bin
@@ -23,7 +23,7 @@ type Answer = rec n int, bare int
 type Ask = rec n int, reply opt wchan Answer
 
 -- The bytes the asker sends: an Ask as a C peer writes it, with the
--- slot's tag for a handle that sv carries (struct sys_cap_slot).
+-- slot's tag for a handle that Bedrock carries (struct sys_cap_slot).
 type AskBytes = rec
   n int,
   tag byte,
@@ -70,7 +70,7 @@ fn quitter asks rchan Ask, left wchan int = {
 -- on. Then 24 clones to a cell that takes none until told: those its
 -- queue has no room for are refused, and the channel closes after the
 -- answers to the rest only if the refused ones were dropped. Then one
--- to a cell that closed its receiving side, refused by sv and
+-- to a cell that closed its receiving side, refused by Bedrock and
 -- dropped, and after a typed send has found that side closed, one
 -- more, which the runtime refuses itself and drops.
 fn main = {

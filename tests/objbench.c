@@ -1,12 +1,12 @@
 /* tests/objbench: the object store's numbers (docs/store_plan.md, step 2),
  * as the cell measures them with CNTVCT_EL0; the bytes each commit wrote
- * are in sv's commit lines. A commit of one page, 200 times, into an
+ * are in Bedrock's commit lines. A commit of one page, 200 times, into an
  * object of one page, into an object of one full block, and into an
  * object of 1 GiB with a page in every block and the written block full;
  * then objects of one page, a word written in each, created and committed
  * 64 to a commit until the sample is complete or the store is full.
  * The next boot opens each by id and reads its word, which loads its
- * block, timed; sv's line at that boot's start says what opening the
+ * block, timed; Bedrock's line at that boot's start says what opening the
  * store with them took. A first boot retains the sample: run it
  * with incognito=1, or on an image of its own for the second boot. */
 #include "cell/cell.h"
@@ -144,7 +144,7 @@ static void objects(struct record* rec, int64_t heap) {
         int64_t  h[BATCH];
         uint64_t n = 0;
         for (; n < BATCH && rec->count < OBJECTS_MAX; n++) {
-            uint64_t id[2]; /* in RAM, where sv writes it, then into the heap */
+            uint64_t id[2]; /* in RAM, where Bedrock writes it, then into the heap */
             int64_t  r = cell_space_create(cell_store_handle(), 1, 0, id);
             if (r < 0) {
                 refused = r;

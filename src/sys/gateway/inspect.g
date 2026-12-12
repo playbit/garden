@@ -19,7 +19,7 @@ const BUSY int = -7
 const SHOT_MAX int = 0x2000000
 const SHOT_BUFFER int = 32 + SHOT_MAX
 
--- All supervisor buffers are in cell RAM. Only the pages written for a
+-- All Bedrock buffers are in cell RAM. Only the pages written for a
 -- particular capture need to be resident.
 global page arr 16384 byte
 

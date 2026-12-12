@@ -1,7 +1,7 @@
 /* tests/large: a large Memory object, and what the cells beside it wait
- * (cell/sys.h, SYS_MEMORY_SIZE_MAX; sv/cell.c, "A large mapping's end,
- * ahead of its op"). An object of a block or more is a mapping of sv's
- * own, as large as its slot's share and the machine's room hold, and sv
+ * (cell/sys.h, SYS_MEMORY_SIZE_MAX; bedrock/cell.c, "A large mapping's end,
+ * ahead of its op"). An object of a block or more is a mapping of Bedrock's
+ * own, as large as its slot's share and the machine's room hold, and Bedrock
  * releases its lock while Linux removes the cell's page-table entries.
  *
  * Entry 0 finds the largest object its share holds, a power of two from
@@ -17,7 +17,7 @@
  * Each cell also stores into a record of the heap it shares with entry 0
  * and says so right before its mapping's end, and entry 0 commits the
  * heap when it receives the note. If the commit closes a window while
- * its cell is stopped in a revoke, sv updates the grant before letting
+ * its cell is stopped in a revoke, Bedrock updates the grant before letting
  * the cell run again. The final "pool" line counts such updates.
  *
  * Entry 0 counts NOP round trips from receipt of the first note through

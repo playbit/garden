@@ -113,7 +113,7 @@ fn withdrawop s int -> bool = {
 }
 
 -- A stop, a pause or a resume of cell queued, for the incarnation inc its
--- row had when it was asked (data.act): the gateway carries it to sv,
+-- row had when it was asked (data.act): the gateway carries it to Bedrock,
 -- which refuses the request when another cell has started in the slot
 -- since (cell/sys.h, SYS_OP_CELL_STOP), so that it never reaches a cell
 -- the person did not see. False when the queue is full.
@@ -542,7 +542,7 @@ fn caps id int, result int = {
 }
 
 -- A stop's answer: refused, a line under the toolbar, std.gateway.ROLE
--- init's answer to a role of the root and anything else sv's to a cell
+-- init's answer to a role of the root and anything else Bedrock's to a cell
 -- not running. Done, the cells asked again, whose answer takes its row
 -- away.
 fn stopped id int, result int = if result < 0 then data.refused id (result == std.gateway.ROLE) else data.acted id

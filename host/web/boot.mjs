@@ -1,4 +1,4 @@
-// The supervisor opens catalog paths from the guest root.
+// Bedrock opens catalog paths from the guest root.
 function guestPath(path) {
 	const parts = [];
 	for (const part of path.split("/")) {
@@ -28,11 +28,11 @@ export function bootArgs(names, options, manifests) {
 		words.push(`first=${paths.length}`);
 		paths.push("/garden/_build/apps/init.bin");
 	} else if (paths.length > 0 && !parsed.some(w => /^(first|cellshare)=/.test(w))) {
-		// A line of binaries without init: sv boots its cells itself and
+		// A line of binaries without init: Bedrock boots its cells itself and
 		// holds no fraction, so the line gives each the half init gives a
 		// start that names none, as run.sh does (apps/init.c,
 		// START_SHARE_PART). No binaries is a root of the boot space, whose
-		// init gives the shares, and sv refuses the word there.
+		// init gives the shares, and Bedrock refuses the word there.
 		words.push("cellshare=2");
 	}
 	return [...words, "--", ...paths].join(" ");

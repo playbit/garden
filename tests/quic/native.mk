@@ -1,5 +1,5 @@
 # Run the deterministic crypto, handshake, timer and stream vectors in
-# independent cells. Each boot fits the supervisor's boot binary limit.
+# independent cells. Each boot fits Bedrock's boot binary limit.
 QUIC_CRYPTO_VECTORS := quic_crypto quic_keccak quic_mlkem quic_tls quic_cert quic_handshake
 QUIC_WIRE_VECTORS := quic_recovery quic_schedule quic_streams quic_wire quic_cid quic_http3 ap_read
 QUIC_VECTORS := $(QUIC_CRYPTO_VECTORS) $(QUIC_WIRE_VECTORS)
@@ -31,7 +31,7 @@ quic-vectors: $(QUIC_VECTOR_BINS)
 	  if ! ./run.sh incognito=1 $$apps > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	  cat "$$log"; id=0; \
 	  for test do \
-	    grep -q "^$$test:" "$$log"; grep -q "^sv: cell $$id: exit 0:" "$$log"; \
+	    grep -q "^$$test:" "$$log"; grep -q "^bedrock: cell $$id: exit 0:" "$$log"; \
 	    id=$$((id + 1)); \
 	  done; \
 	}; run $(QUIC_CRYPTO_VECTORS); run $(QUIC_WIRE_VECTORS)
@@ -41,6 +41,6 @@ quic-schedules: $(B)/tests/quic_schedule_long.g.bin
 	@set -eu; log=$$(mktemp "$(B)/quic-schedules-XXXXXX"); \
 	if ! ./run.sh incognito=1 $< > "$$log" 2>&1 || \
 	   ! grep -q '^quic_schedule: 128 deterministic schedules passed' "$$log" || \
-	   ! grep -q '^sv: cell 0: exit 0:' "$$log"; then cat "$$log"; exit 1; fi; \
+	   ! grep -q '^bedrock: cell 0: exit 0:' "$$log"; then cat "$$log"; exit 1; fi; \
 	grep '^quic_schedule:' "$$log"
 quic-conformance: quic-schedules

@@ -49,7 +49,7 @@ static void pull(int64_t boot_cap) {
 }
 
 /* A space of BLOCKS blocks written, BATCH blocks to a commit, read back
- * and closed. Every access is served or sv ends the cell. */
+ * and closed. Every access is served or Bedrock ends the cell. */
 static int round(void) {
     uint64_t id[2];
     int64_t  h = cell_space_create(cell_store_handle(), BLOCKS, 0, id);
@@ -89,7 +89,7 @@ static void after(void) {
 }
 
 /* A cell of entry 1 to its end: 1 when it said it did its round; an end
- * without an answer, sv's, is a CLOSED. */
+ * without an answer, Bedrock's, is a CLOSED. */
 static int round_after(void) {
     int64_t send;
     int64_t recv = cell_channel_create(

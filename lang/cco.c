@@ -1,6 +1,6 @@
 /* lang/cco.c: the coroutines, channels and cells of the Garden app language
  * as C (docs/lang.md section 4, docs/lang_plan.md A6, A6b and A7), over the
- * runtime lang/crt.c and lang/crtsv.c generate into the same file.
+ * runtime lang/crt.c and lang/crtbedrock.c generate into the same file.
  *
  * A coroutine root, an instance spawn coro starts (and main, when the program uses
  * concurrency), becomes a C function over a frame: "static void co_f(struct
@@ -420,7 +420,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     char            type[161], value[CX_MAX], program[CX_MAX], endpoint[CX_MAX], r[CX_MAX];
     char            init[CX_MAX * 3 + 512], names[48], wc[SPAWN_WORD_MAX + 40];
     uint8_t         bytes[32];
-    if (!msg_sv_ok(em, elem, value, 1))
+    if (!msg_bedrock_ok(em, elem, value, 1))
         return;
     if (hash_boot_type(em->hs, ck, elem, bytes) != HASH_OK) {
         refuse(em, E_SCHEMA, "Schema", "the boot channel type exceeds the hash graph limits");
@@ -487,12 +487,12 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
  * cell's first message, their handles prepared as its capabilities
  * (g_msg_out by each parameter's message type), then CELL_FORK of the entry,
  * which is the root's tag in the frames enum: the child is this binary, so
- * its g_enter reads the same number (lang/crtsv.c), with the cell's word
+ * its g_enter reads the same number (lang/crtbedrock.c), with the cell's word
  * when the spawn names it (lang/croot.c, roots_spawn_word). The handles
  * moved into the cell; the result is the Cell capability, whose drop ends
  * it. Then a suspension point, where the coroutine waits for the cell's
  * start, and the resume, which ends this cell when the start failed. When
- * sv answers that the name is held the result is None and nothing waits:
+ * Bedrock answers that the name is held the result is None and nothing waits:
  * the handles that moved into the spawn are dropped here, as any moved
  * into what did not take them. Decision: every parameter is fixed-size
  * (lang/roots.c spawn_params) and the function has no result
@@ -539,7 +539,7 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     {
         pts[k] = type_subst(ck, ty(em, l)->a, ck->gnodes[g].bindings);
         xemit(em, a, v);
-        if (varsize(em, pts[k]) || !msg_sv_ok(em, pts[k], elem, 1)) {
+        if (varsize(em, pts[k]) || !msg_bedrock_ok(em, pts[k], elem, 1)) {
             return; /* a variable-size one was reported by lang/roots.c */
         }
         coerce(em, v, ntype(em, a), pts[k], v);
@@ -756,7 +756,7 @@ static void send_slot(
  * handles, the wchan first (lang.md 4); its values are T's C size each, or a
  * byte queue when T is variable-size (elem 0, lang/crt.c), and its record
  * keeps T's tag in the message table, for the day a handle of it leaves the
- * cell (lang/crtsv.c). The count is a literal or a constant (lang/call.c),
+ * cell (lang/crtbedrock.c). The count is a literal or a constant (lang/call.c),
  * 0 for the unbuffered one. */
 void xchannel(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
@@ -887,10 +887,10 @@ static uint32_t recv_first(struct emitter* em, uint32_t n) {
  * handle that the end of the turn would drop. Then xsend calls g_send_then
  * with the recv's rchan, unless a data stack would be given back between
  * the two (stack_between), so that across cells the send can ride with the
- * WAIT of the recv (lang/crtsv/send.c g_sv_then): between the send's true
+ * WAIT of the recv (lang/crtbedrock/send.c g_bedrock_then): between the send's true
  * and the recv the coroutine only reads, so a cell that sleeps in the
  * send sleeps where the recv would have. The send's false skips the
- * sleep, sv's WAIT answering at once behind a refused send. */
+ * sleep, Bedrock's WAIT answering at once behind a refused send. */
 void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
     em->then_send = 0;
     em->then_turn = 0;
@@ -921,8 +921,8 @@ void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
  * statement ends, or, when the send ends a turn of for v in r, the stack
  * of a buffer the turn bound, idle at the turn's end (lang/cexpr.c
  * buffer_drops). A cell that slept in the send would sleep with those
- * pages not yet offered to sv, which takes an idle stack's pages from a
- * stopped cell when its share needs the room (sv/cell.c cell_share_fits);
+ * pages not yet offered to Bedrock, which takes an idle stack's pages from a
+ * stopped cell when its share needs the room (bedrock/cell.c cell_share_fits);
  * the send unridden offers them before the recv's WAIT. The first check
  * never fires today: a buffer is bound by a statement of a block, which
  * send_then passes, and that unmarks the send whose operand the block
@@ -963,7 +963,7 @@ static void send_call(
  * pointer to a variable-size one, which the channel keeps while the sender
  * waits for a receiver; the channel holds its handles from here, and a
  * value not sent (false: no receiver is left) drops them. Across cells the
- * runtime zeroes the fields of the handles sv took (lang/crtsv.c), so the
+ * runtime zeroes the fields of the handles Bedrock took (lang/crtbedrock.c), so the
  * drop after a false finds only what never left. */
 void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     uint32_t ch = at(em, n)->b;
@@ -1103,7 +1103,7 @@ int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
 }
 
 /* clone h: a second handle with the same right; the count goes up. Of a
- * Memory capability: CAP_CLONE with READ, a handle of sv's that reads and
+ * Memory capability: CAP_CLONE with READ, a handle of Bedrock's that reads and
  * never writes (docs/mailbox.md 5); a refusal ends the cell with a message:
  * its one cause is the cell's own capability table being full, which no
  * other cell's allocation brings about. */
@@ -1159,7 +1159,7 @@ void xdrop(struct emitter* em, uint32_t n) {
 /* The failed try of a send or recv says which: a send fails on a closed
  * channel, or when the sender was canceled and would have waited; a recv
  * on a closed and drained one, or canceled likewise. A memcreate's and a
- * map's say that sv refused. */
+ * map's say that Bedrock refused. */
 void try_fail(struct emitter* em, uint32_t v) {
     const char* op = NULL;
     /* the builtins, not a function of the program named as one */
@@ -1181,7 +1181,7 @@ void try_fail(struct emitter* em, uint32_t v) {
         if (!g) {
             emit_fail(
                 em,
-                "spawn prog failed: sv refused the program, its boot type or grant, the name, "
+                "spawn prog failed: Bedrock refused the program, its boot type or grant, the name, "
                 "bindings or data spaces");
             return;
         }
@@ -1222,14 +1222,14 @@ void try_fail(struct emitter* em, uint32_t v) {
     emit_fail(em, what);
     eclose(em);
     if (strcmp(op, "send") == 0) {
-        /* across cells a send is false for two more reasons (lang/crtsv.c) */
+        /* across cells a send is false for two more reasons (lang/crtbedrock.c) */
         eline(em, "if (co->refused == G_NO_ROOM) {");
         em->indent++;
         emit_fail(em, "send across cells: no room for the message or another pending send");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;
-        emit_fail(em, "send of a value sv will not carry on this channel");
+        emit_fail(em, "send of a value Bedrock will not carry on this channel");
         eclose(em);
     }
     snprintf(what, sizeof what, "%s on a closed channel", op);

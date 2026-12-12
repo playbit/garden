@@ -1,4 +1,4 @@
-/* tests/swell: what sv refuses of the RAM cells take (cell/sys.h,
+/* tests/swell: what Bedrock refuses of the RAM cells take (cell/sys.h,
  * SYS_CELL_RAM_SIZE; docs/m6.md 5, "How many cells"). A cell's .bss is
  * promised to the machine's room and charged to its slot's share at its
  * start, and every block of its data stacks' pool past that at its first
@@ -6,7 +6,7 @@
  * SYS_E_FULL, and a block they cannot hold is handed back to the cell,
  * which ends with its stack's line and its fault record, the run going on.
  *
- * The root first makes 32 MiB of Memory objects and touches none: sv
+ * The root first makes 32 MiB of Memory objects and touches none: Bedrock
  * promises them. Then it spawns cells of entry 1, each heard before the
  * next, whose .bss of 10 MiB is promised at their CELL_FORK and of which they
  * touch 6, until a CELL_FORK is refused. Then it grows data stack 0 by 48 MiB,
@@ -15,8 +15,8 @@
  * left. Each MiB mapped needs 4 MiB of the share for alias metadata plus
  * any additional blocks its backing pool needs. The root, its objects
  * and its cells are one share, a half of what the machine held at
- * startup, run.sh's cellshare=2 (sv's "cells" line). One of this binary on a line is one share,
- * so its CELL_FORK refused and its stack ended are refused for its share:
+ * startup, run.sh's cellshare=2 (Bedrock's "cells" line). One of this binary on a line is one
+ * share, so its CELL_FORK refused and its stack ended are refused for its share:
  *   ./run.sh incognito=1 _build/tests/swell.bin
  * Three of them are more shares than the room holds, so each CELL_FORK
  * refused is refused for the room, and each root's stack is refused for
@@ -84,7 +84,7 @@ static void leaf(void) {
     if (cell_msg_send(out, "u", 1, NULL, 0, 0) != 0) {
         fail("a leaf's byte");
     }
-    for (;;) { /* Bound: sv ends the cell */
+    for (;;) { /* Bound: Bedrock ends the cell */
         (void)cell_event_wait();
         cell_event_done();
     }

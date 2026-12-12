@@ -9,13 +9,13 @@ work to page the in-memory metadata.
 
 ```mermaid
 flowchart TB
-  subgraph above["above sv: cells"]
+  subgraph above["above Bedrock: cells"]
     N["names: a namespace is a table<br/>name to object id"]
     K["lib/kv, lib/kvt: a table in one object"]
     F["filesystem: namespace edits and immutable blobs in private storage"]
     G["a guest system's disk: one raw object"]
   end
-  subgraph sv["sv: the store"]
+  subgraph bedrock["Bedrock: the store"]
     O["objects: an id, a size, one owner,<br/>a hash tree of pages#59; create, delete, clone, commit"]
     P["pages: the device, the free-space bits,<br/>the superblocks"]
   end
@@ -33,7 +33,7 @@ library stores its pages in one space. [Space operations](m2.md#5-operations)
 
 ## 2) The device
 
-The supervisor opens one page-addressed device. The superblock records
+Bedrock opens one page-addressed device. The superblock records
 the size chosen at format time. Earlier supervisors used at most 64 GiB. The reader
 reopens an existing volume at its recorded size. [Physical layout](store.md#the-device)
 
@@ -66,7 +66,7 @@ the next flush and a reserve of 1/64 of the device. A page count alone
 cannot guarantee consecutive ranges for nodes. A transaction obtains
 the required ranges before writing and returns unused ones at its end.
 
-If the dirty blocks do not fit, the supervisor checks them against
+If the dirty blocks do not fit, Bedrock checks them against
 their committed page hashes with their write windows closed. For the
 retry it counts the changed blocks in transaction order. Each nonzero
 block reserves its data and level-1 node. Every distinct ancestor takes
@@ -97,7 +97,7 @@ at the same position.
   same position still has the same place, top down: if a relative has
   the same top node the commit releases nothing, and if it shares a
   level 2 child nothing under that child is released.
-- **A clone owns nothing** (decision 13). `sv` cannot find the ids in
+- **A clone owns nothing** (decision 13). Bedrock cannot find the ids in
   a clone's data. Whoever knows where they are clones what the
   original owned and writes the new ids: the names layer for a table,
   the language's runtime for a record with `obj` fields.
@@ -149,9 +149,9 @@ releases their backing while existing snapshots stay valid.
 
 Device bitmap, release, extent and flush metadata are reserved for the
 device's largest volume and backed for the volume's, which doubles as it
-fills (store.md, "The device"): the supervisor charges them to RAM as the
+fills (store.md, "The device"): Bedrock charges them to RAM as the
 volume grows. The live record table, ID index, flush snapshot and
-supervisor state grow as records are used, with stable virtual addresses.
+Bedrock state grow as records are used, with stable virtual addresses.
 [Geometry costs](measurements/store-limits.md) ·
 [Record-table growth](measurements/store-record-growth.md)
 
@@ -201,7 +201,7 @@ Deleting an owner detaches it from lookup. Existing capabilities,
 including those in messages, keep held objects intact. A bounded walk
 sheds children and frees the tree when the last hold goes. Whole-tree
 recursion would put the cost of deleting a large owner under one
-supervisor lock.
+Bedrock lock.
 
 ### Admission and recovery
 
@@ -231,7 +231,7 @@ unreadable node remain allocated. The flush that persists the cursor
 also makes its released pages reusable. A crash resumes from that pair.
 [Store core and bounds](../lib/ostore.h) · [Reclamation measurements](measurements/store-3c.md)
 
-`sv` steps on last close of a listed object and after flush. Each step
+Bedrock steps on last close of a listed object and after flush. Each step
 takes its own lock hold. Lookup and inspection must tolerate holes in
 the record numbers. When a producer abandons objects faster than
 reclamation, a subsequent allocation can encounter a full table until

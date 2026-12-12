@@ -130,17 +130,17 @@ func run(test, alpn, provider, address, mac string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(out, []byte("quic caller: PASS "+test+"\r\n")) || !bytes.Contains(out, []byte("sv: all cells exited")) {
+	if !bytes.Contains(out, []byte("quic caller: PASS "+test+"\r\n")) || !bytes.Contains(out, []byte("bedrock: all cells exited")) {
 		return fmt.Errorf("guest acceptance failed (console %s)", log.Name())
 	}
 	// The runner also powers off after a fault. A caller PASS can precede a
 	// teardown failure, so check the exits of both roles and their init.
-	init := regexp.MustCompile(`(?m)^sv: cell ([0-9]+) is init:`).FindSubmatch(out)
+	init := regexp.MustCompile(`(?m)^bedrock: cell ([0-9]+) is init:`).FindSubmatch(out)
 	if init == nil {
 		return fmt.Errorf("missing init cell (console %s)", log.Name())
 	}
 	for _, id := range []string{"0", "1", string(init[1])} {
-		exit := fmt.Sprintf("sv: cell %s: exit 0:", id)
+		exit := fmt.Sprintf("bedrock: cell %s: exit 0:", id)
 		if !bytes.Contains(out, []byte(exit)) {
 			return fmt.Errorf("missing clean exit for cell %s (console %s)", id, log.Name())
 		}

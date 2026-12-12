@@ -1,4 +1,4 @@
-/* Native code may make sv's call itself (cell/task.h) and act as if it
+/* Native code may make Bedrock's call itself (cell/task.h) and act as if it
  * did not wait for the answer. This cell sends a message and WAIT together
  * and then would execute a store loop: the recipient must see it held
  * before the message reaches it. Further children exercise Linux syscall
@@ -6,7 +6,7 @@
  * of a listener the launcher already closed. */
 #include "cell/cell.h"
 #include "cell/task.h"
-#include "sv/linux.h" /* deliberate raw Linux syscalls in the test children */
+#include "bedrock/linux.h" /* deliberate raw Linux syscalls in the test children */
 
 static void check_at(int ok, const char* condition, uint32_t length) {
     if (!ok) {
@@ -115,7 +115,7 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (boot->entry == 6) {
         invalid_receiver();
     } else if (boot->entry == 7) {
-        /* sv closed the seal's pipe; SIGPIPE stays ignored, as sv left it
+        /* Bedrock closed the seal's pipe; SIGPIPE stays ignored, as Bedrock left it
          * across the exec, so the write fails and the cell goes on. */
         const uint8_t late = TASK_SEALED;
         cell_exit(linux_write(TASK_SEAL_FD, &late, 1) == -LINUX_EPIPE ? 0 : 1);

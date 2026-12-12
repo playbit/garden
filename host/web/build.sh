@@ -5,7 +5,7 @@
 # module. Outputs, on the Mac under _build/web/site:
 #
 #   vmlinux32.wasm   the kernel: Linux 7.3.4, unkernel's arch/wasm, and
-#                      linux/task-map.inc  the shmem hook sv grants a cell
+#                      linux/task-map.inc  the shmem hook Bedrock grants a cell
 #                                          its pages through, as it is
 #                      host/web/esr.patch  an ESR record in a signal's frame,
 #                                          which the launcher reads to tell
@@ -53,7 +53,7 @@ kernel/build.sh kernel # the patched wasm-ld, the kernel tree, the control kerne
 git -C "$K" config garden.series "$SERIES"
 kernel/build.sh base   # unkernel's own initramfs, for its smoke test
 
-# Garden's kernel: a worktree of unkernel's branch with the two changes,
+# Garden's Linux kernel: a worktree of unkernel's branch with the two changes,
 # built beside the control. Its branch is put on unkernel's at every
 # build, which takes the two changes out again and follows a moved pin.
 # The hook goes in as linux/build.sh puts it in Garden's own kernel.

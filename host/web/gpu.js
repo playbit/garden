@@ -1,9 +1,9 @@
 // host/web/gpu.js: the page's side of the GPU ring (docs/m7.md 3 and 6;
 // cell/gpu.h), what host/macos/gpuring.c and the streams of
-// host/macos/dawn.cc are to vzrun. The ring's memory is the guest's: sv
-// exports its pages through unkernel's kwshm (sv/gpu.c, GPU_RING_EXPORT)
+// host/macos/dawn.cc are to vzrun. The ring's memory is the guest's: Bedrock
+// exports its pages through unkernel's kwshm (bedrock/gpu.c, GPU_RING_EXPORT)
 // and the page reads and writes them in place. The two ports are vsock
-// streams (sv/port.c): the ring port, on which sv names the export, and
+// streams (bedrock/port.c): the ring port, on which Bedrock names the export, and
 // the GPU port, whose bytes are knocks. A stream's wire server is
 // host/web/wire.js over the page's WebGPU, and the window's surface is a
 // canvas.
@@ -14,7 +14,7 @@
 // costs it a knock.
 import { WireServer } from "./wire.js";
 
-export const PORT_VSOCK = 7000; // sv/port.c: port k is the host's vsock port PORT_VSOCK + k
+export const PORT_VSOCK = 7000; // bedrock/port.c: port k is the host's vsock port PORT_VSOCK + k
 export const PORT_GPU = 3;
 const PORT_RING = 5;
 
@@ -322,7 +322,7 @@ export class GpuHost {
 		this.#frames = 0;
 	}
 
-	// The ring port: sv's records, struct gpu_control.
+	// The ring port: Bedrock's records, struct gpu_control.
 	async #ring(conn) {
 		this.#control = conn.writable.getWriter();
 		const reader = conn.readable.getReader();
@@ -340,7 +340,7 @@ export class GpuHost {
 				const record = new DataView(have.buffer, have.byteOffset, CONTROL);
 				have = have.subarray(CONTROL);
 				if (record.getUint32(0, true) !== GPU_MAGIC) {
-					this.#log("gpu: a record on the ring port that is not sv's");
+					this.#log("gpu: a record on the ring port that is not Bedrock's");
 					return;
 				}
 				const kind = record.getUint32(4, true);
@@ -361,7 +361,7 @@ export class GpuHost {
 	}
 
 	// A ring to serve: one at a time, so whatever an earlier one left goes
-	// first, as when sv sends a second setup without a release between.
+	// first, as when Bedrock sends a second setup without a release between.
 	async #setup(id) {
 		this.#reset();
 		this.#file = null; // no knock serves the earlier ring while the new one's pages are asked for
@@ -386,7 +386,7 @@ export class GpuHost {
 		this.#log(`gpu: serving the ring, export ${id}`);
 	}
 
-	// sv takes the ring back before it executes itself.
+	// Bedrock takes the ring back before it executes itself.
 	#release() {
 		this.#reset();
 		this.#file = null;
