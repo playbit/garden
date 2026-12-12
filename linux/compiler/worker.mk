@@ -50,6 +50,7 @@ $(WORKER_BUILD)/worker.ok: deps/llvm/package $(LLVM_SOURCE)/source.ok $(LLVM_PKG
     $(wildcard linux/compiler/*.c) linux/compiler/CMakeLists.txt linux/compiler/worker.mk \
     deps/llvm/garden-llvm.cpp deps/llvm/cc1.py cell/build.h cell/build_cache.h cell/init.h \
     cell/sys.h lib/kv.h lib/sha256.c lib/sha256.h $(if $(filter web,$(TARGET)),$(WORKER_BUILD)/cell.flags) | check-release-compiler
+	@rm -f $@
 	@test -f "$(TOOLCHAIN)" || { echo 'Set TOOLCHAIN to an AArch64 Linux CMake toolchain file' >&2; exit 1; }
 	@mkdir -p $(WORKER_BUILD)
 	@cd $(WORKER_BUILD) && python3 $(abspath deps/llvm/cc1.py) $(abspath $(LLVM_PKG))/bin/llvm $(firstword $(subst ., ,$(LLVM_RELEASE))) $(CELL_FLAGS)
