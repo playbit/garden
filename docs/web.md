@@ -63,6 +63,7 @@ Run `node tests/web-boot.mjs` to check init selection and blob read-base validat
 Build the optional compiler image with `gmake TARGET=web web-compiler`.
 It uses the [guest compiler build dependencies](running.md#build-dependencies)
 and packs Clang, LLD and the web SDK into `_build/web/garden-compiler.cpio`.
+The archive carries the compiler and runtime notices under `/cc/licenses`.
 With `compiler=1` the page selects this image and its resource manifest,
 then enables the compiler.
 The compiler service generates a fresh cache key inside the guest for the

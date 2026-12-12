@@ -50,6 +50,10 @@ done | LC_ALL=C sort -u)
   if [ "$image" = garden-compiler ]; then
     cat "$b/cc-files"
     echo "file /build-grants $b/build-grants 0400 0 0"
+    echo "dir /cc/licenses 0555 0 0"
+    for notice in "$b/release-sdk/licenses/"*.txt; do
+      echo "file /cc/licenses/${notice##*/} $notice 0444 0 0"
+    done
   fi
   for d in $dirs; do echo "dir /garden/_build/$d 0755 0 0"; done
   for bin in $bins; do echo "file /garden/_build/$bin $b/$bin 0644 0 0"; done
