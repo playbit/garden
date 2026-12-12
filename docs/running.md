@@ -409,8 +409,9 @@ garden boot background=1 network=0 "$desktop"
 ```
 
 The CLI stages a missing selection on this disk and streams the console
-until the window closes. Click the disclosure beside Source, click the
-composer at bottom right and type. Home uses sample data without a
+until interrupted. Click the disclosure beside Source, click the
+composer at bottom right and type. Closing the window interrupts this
+gateway-free run like Ctrl-C. Home uses sample data without a
 gateway. Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
 to require the stored build. Use `display=1` to take focus or `offscreen=1`
 for a memory display. A bare hash runs headless.

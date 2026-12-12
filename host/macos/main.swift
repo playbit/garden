@@ -1340,11 +1340,10 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
     }
     // macOS refuses while another fullscreen window is closing, as that of
     // a run that has just ended: asked again, a few times.
-    // By itself, the window is Garden: closing it asks the guest to halt,
-    // and the window stays until the guest has (shutDown). A run that was
-    // given its arguments ends when the guest does, and its window with it.
+    // A foreground system has no gateway. Closing its only window
+    // interrupts the CLI run. Standalone normally asks its gateway to halt.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if standalone == nil { return true }
+        if standalone == nil && !reportBoot { return true }
         shutDown()
         return false
     }
@@ -1396,7 +1395,11 @@ var shuttingDown = false
 func shutDown() {
     if shuttingDown { return }
     shuttingDown = true
-    guard let bridge = agent else { standaloneExit(0) } // no agent port: nobody to ask
+    guard let bridge = agent else {
+        // Like Ctrl-C, this is an interruption, never a successful guest exit.
+        unlinkClone()
+        standaloneExit(reportBoot ? 130 : 0)
+    }
     DispatchQueue.global().async { bridge.halt() }
     DispatchQueue.main.asyncAfter(deadline: .now() + haltSeconds) {
         FileHandle.standardError.write(
@@ -1652,7 +1655,7 @@ if let size = displaySize {
     window.contentMinSize = NSSize(width: 64, height: 64)
     window.delegate = windowDelegate
     app.mainMenu = applicationMenu()
-    if standalone != nil { app.delegate = terminator }
+    if standalone != nil || reportBoot { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     if background {
         // Shown, not activated: an inactive application's orderFront keeps
