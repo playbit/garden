@@ -249,9 +249,18 @@ Today snapshot mapping verifies content eagerly and returns IO to
 the caller. First allow eviction **after** this check. For eventual
 lazy snapshots, explicitly move content errors to the load or checked
 prepare, with tests for corruption and callers that expect map-time
-failure. Once refaults can resolve a pin, revoke snapshot aliases on
-the first write instead of copying them at writable map time. Keep
-a disposable diff buffer only if the measured hash savings justify it.
+failure.
+
+Today a live `SPACE_MAP` with WRITE reserves a window without copying
+the block. If snapshots still share the clean unit on first access
+through that window, even a read copies the block to a shadow and
+moves the snapshot grants there. An untouched window costs no copy.
+[Snapshot mapping](snapshots.md)
+
+Once a fault can reload a pinned revision, let reads keep sharing
+the clean unit. Revoke the snapshot grants on the first write and
+let readers reload from their pins. Keep a disposable diff buffer
+only if the measured hash savings justify it.
 
 The current 1,024-block bound pays for two things, the supervisor's
 transaction array and the core's worst-case node range array. Both
