@@ -25,9 +25,9 @@ type Packet = rec size int, gift opt cap Memory, bytes arr 4000 byte
 fn packets port cap Mailbox -> wchan arr byte, rchan mailbox.Packet
 
 -- Configure a counted receiver before it processes its first message.
--- A fixed record may arrive at full size or with exactly prefix bytes;
--- the shorter form ends in zeros and both undergo ordinary wire checks.
-fn padded input ref rchan T, prefix int -> bool
+-- The first u32 selects full size for fullKind or exactly prefix bytes otherwise.
+-- The shorter form ends in zeros and both undergo ordinary wire checks.
+fn padded input ref rchan T, prefix int, fullKind u32 -> bool
 
 -- Watch a typed input. A malformed message wakes a waiting receiver with
 -- None. Test valid to acknowledge the fault and resume receiving.

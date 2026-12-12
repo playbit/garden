@@ -17,12 +17,14 @@ static struct g_chan* g_sv_record(uint64_t h, int recv) {
 #if G_PADDED
 /* The input protocol is chosen once, before processing (including stashing)
  * any message. Ordinary receivers retain their original exact-size check. */
-G_RT int g_sv_padded(struct g_chan* ch, int64_t prefix) {
+G_RT int g_sv_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind) {
     const struct g_msgt* m = &g_msgs[ch->tag];
-    if (!ch->sv || ch->sv_r == 0 || ch->closed_r || m->take || prefix <= 0 || prefix >= m->size
-        || m->size > SYS_MSG_MAX || (ch->prefix != 0 && ch->prefix != prefix))
+    if (!ch->sv || ch->sv_r == 0 || ch->closed_r || m->take || prefix < 4 || prefix >= m->size
+        || m->size > SYS_MSG_MAX
+        || (ch->prefix != 0 && (ch->prefix != prefix || ch->full_kind != full_kind)))
         return 0;
     ch->prefix = (uint16_t)prefix;
+    ch->full_kind = full_kind;
     return 1;
 }
 
@@ -59,11 +61,17 @@ static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
 #if G_PADDED
     if (ch->prefix == 0) {
         ch->prefix = UINT16_MAX;
-    } else if (ok && n == ch->prefix && ch->prefix != UINT16_MAX) {
-        memcpy(g_bounce, payload, (size_t)n);
-        memset(g_bounce + n, 0, (size_t)(m->size - n));
-        payload = g_bounce;
-        n = m->size;
+    } else if (ok && ch->prefix != UINT16_MAX) {
+        uint32_t kind = 0;
+        if (n >= 4)
+            memcpy(&kind, payload, sizeof kind);
+        ok = n == (kind == ch->full_kind ? m->size : ch->prefix);
+        if (ok && n == ch->prefix) {
+            memcpy(g_bounce, payload, (size_t)n);
+            memset(g_bounce + n, 0, (size_t)(m->size - n));
+            payload = g_bounce;
+            n = m->size;
+        }
     }
 #endif
 #if G_PACKET_TAG
@@ -306,7 +314,7 @@ G_COLD int g_sv_starts(void) {
 /* The queue read out, each event to its record, in order. 0 the queue is
  * empty: every settling record has seen what came unasked and pulls for
  * its receivers from here; 1 a message waits at the head (g_sv_message);
- * 2 the turn's bound was reached with events left, so that a peer feeding
+ * 2 a grant or the turn's bound yields to a runnable receiver, so a peer feeding
  * the queue as fast as it is read cannot keep the coroutines it woke
  * from running. Bound: four queues of events a call. */
 G_COLD int g_sv_dispatch(void) {
@@ -339,6 +347,12 @@ G_COLD int g_sv_dispatch(void) {
         if (e->kind == SYS_EVENT_MESSAGE) {
             if (!g_sv_message(e)) {
                 return 1;
+            }
+            /* A grant can bring a raw Mailbox. Give its receiver a turn
+             * to open it before inspecting standing traffic on that handle. */
+            if (e->ncaps && g_runq) {
+                cell_event_done();
+                return 2;
             }
         } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
             g_sv_note(e);

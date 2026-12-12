@@ -245,11 +245,13 @@ fn run state ref State, port ref Output, input rchan arr byte = {
   }
 }
 
+-- Startup has one coroutine. Take each grant and open its Mailbox before
+-- suspending, while standing messages for the new handle are still on the CQ.
 fn main = {
   use std.mailbox
   let _, initial = endpoint Boot
   var boots = initial
-  assert mailbox.padded boots 384
+  assert mailbox.padded boots 384 (u32 BootExited)
   var state = State { sourceCell = -1, boots = clone boots }
   for msg in boots {
     var b = msg

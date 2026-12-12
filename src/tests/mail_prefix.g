@@ -10,11 +10,12 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   use std.mailbox
   var rx = input
   var byteinput = bytes
-  assert !mailbox.padded byteinput 8
-  assert !mailbox.padded rx 0
-  assert !mailbox.padded rx 32
-  assert mailbox.padded rx 24
-  assert !mailbox.padded rx 16
+  assert !mailbox.padded byteinput 8 31
+  assert !mailbox.padded rx 3 31
+  assert !mailbox.padded rx 32 31
+  assert mailbox.padded rx 24 31
+  assert !mailbox.padded rx 16 31
+  assert !mailbox.padded rx 24 30
   assert mailbox.valid rx
   select {
     recv rx _ => panic "unexpected early packet"
@@ -27,7 +28,9 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   if let reply = a.reply then try send reply 17 else panic "missing prefix grant"
   let full = try recv rx
   assert full.value == 31 && full.tail == 92
-  for i in 1..4 {
+  let zero = try recv rx
+  assert zero.value == 31 && zero.tail == 0
+  for i in 1..6 {
     if let _ = recv rx then panic "accepted malformed prefix"
     assert !mailbox.valid rx
     try send ack i
@@ -38,17 +41,18 @@ fn main = {
   let tx, input = channel Record 4
   let proceed, byteinput = channel arr byte 1
   var local = input
-  assert !std.mailbox.padded local 24
+  assert !std.mailbox.padded local 24 31
   let ack, replies = channel int 1
   var heard = replies
   let _ = try spawn cell receiver local byteinput ack
-  assert !std.mailbox.padded heard 4
+  assert !std.mailbox.padded heard 4 31
   assert try recv heard == 0
   let grant, accepted = channel int
   try sendraw tx (encode Prefix { value = 17, tag = 1 }) grant
   try send proceed (copy "continue")
   assert try recv accepted == 17
   try send tx Record { value = 31, tail = 92 }
+  try send tx Record { value = 31 }
   let long = arr 33 byte
   try sendraw tx long[0..25] None
   assert try recv heard == 1
@@ -56,5 +60,9 @@ fn main = {
   assert try recv heard == 2
   try sendraw tx (encode Prefix { value = 17, tag = 1 }) None
   assert try recv heard == 3
+  try sendraw tx (encode Prefix { value = 31 }) None
+  assert try recv heard == 4
+  try send tx Record { value = 17 }
+  assert try recv heard == 5
   print "mailprefix: exactly two record sizes, zero extension and checked attachments\n"
 }

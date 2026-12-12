@@ -199,6 +199,7 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t  duplex; /* both directions own one local-only capability */\n"
         "    uint8_t  strict, malformed; /* checked input wakes on malformed messages */\n"
         "#if G_PADDED\n"
+        "    uint32_t full_kind; /* first little-endian word of the full-length record */\n"
         "    uint16_t prefix; /* short wire length; UINT16_MAX once ordinary delivery began */\n"
         "#endif\n"
         "    uint8_t  closed_r; /* sv said no sender is left and the queue is drained */\n"

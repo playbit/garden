@@ -46,7 +46,7 @@ static const struct builtin builtins[] = {
     { "std.mailbox.post", "wchan T, T -> bool", SB_NONE },
     { "std.mailbox.packets", "cap Mailbox -> wchan arr byte, rchan Packet", SB_NONE },
     { "std.mailbox.open", "cap Mailbox -> wchan arr byte, rchan arr byte", SB_NONE },
-    { "std.mailbox.padded", "ref rchan T, int -> bool", SB_NONE },
+    { "std.mailbox.padded", "ref rchan T, int, u32 -> bool", SB_NONE },
     { "std.mailbox.valid", "ref rchan T -> bool", SB_NONE },
     { "std.mailbox.offer", "ref wchan arr byte, str -> int, opt cap Mailbox", SB_NONE },
     { "std.mailbox.read", "ref cap Mailbox, view byte -> int, opt cap Memory", SB_NONE },
