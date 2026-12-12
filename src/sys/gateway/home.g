@@ -23,10 +23,16 @@ global assembly arr LONG_MAX byte
 global want int
 global have int
 
--- Non-answer messages received while awaiting a thread answer.
-type Message = rec size int, bytes arr 4000 byte
+-- Count whole requests against the relay limit. Home sends one
+-- namespace at a time, in full messages up to the last. Bound the
+-- number of fragments too, even for an invalid stream of tiny pieces.
+const SLOTS int = STASH + LONG_MAX / 4000
 
-global saved arr STASH Message
+type Message = rec size int, last bool, bytes arr 4000 byte
+
+global saved arr SLOTS Message
+global requests int
+global remaining int
 global first int
 global count int
 global relaykind u32
@@ -140,6 +146,8 @@ fn close port ref Output = {
   want = 0
   first = 0
   count = 0
+  requests = 0
+  remaining = 0
   owed = 0
   changed = false
   shared = false
@@ -222,7 +230,7 @@ fn port out ref Output, kind u32, payload str -> bool = {
     25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
     _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
   }
-  if !valid then bad out kind n gateway.ErrorSize else if !active || count == STASH then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
+  if !valid then bad out kind n gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
     append kind payload
     relaykind = kind
     relaysize = n
@@ -274,7 +282,8 @@ fn answer out ref Output, msg str -> bool = {
 fn stashed -> opt arr byte = {
   if relaying () || count == 0 then return None
   let idx = first
-  first = (first + 1) % STASH
+  first = (first + 1) % SLOTS
+  if saved[idx].last then requests = requests - 1
   count = count - 1
   Some (copy saved[idx].bytes[0..saved[idx].size])
 }
@@ -297,18 +306,26 @@ fn record port ref Output, homeout ref Output, msg str -> opt arr byte = {
 fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
   use std.gateway
   assert msg.len <= 4000
-  if (want == 0 || relaying () || owed > 0) && answer port msg then return None
   if relaying () then {
-    let slot = (first + count) % STASH
+    if count == 0 then remaining = if want == 0 then 0 else want - have
+    if remaining == 0 then {
+      if answer port msg then return None
+      if msg.len >= 8 then remaining = 8 + int (load u32 msg 4)
+    }
+    remaining = if remaining > msg.len then remaining - msg.len else 0
+    let slot = (first + count) % SLOTS
+    saved[slot].last = remaining == 0
+    if remaining == 0 then requests = requests + 1
     for i in 0..msg.len { saved[slot].bytes[i] = msg[i] }
     saved[slot].size = msg.len
     count = count + 1
-    if count == STASH then {
+    if requests == STASH || count == SLOTS then {
       bad port relaykind relaysize gateway.ErrorNoHome
       cancel ()
     }
     return None
   }
+  if want == 0 && answer port msg then return None
   overflow = false
   if want == 0 then {
     if msg.len < 8 then {

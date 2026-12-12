@@ -334,7 +334,8 @@ harness charges the person's account.
 
 To check Home’s Show Source action with an older source graph, run
 `./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
-cell list that arrives first, fragmented program names and an in-flight ref change.
+cell list that arrives first, fragmented program names, an in-flight ref change
+and a thread query during a 35-message namespace save.
 
 ## Source graph and boot roots
 

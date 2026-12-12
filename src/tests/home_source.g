@@ -59,6 +59,7 @@ fn main = {
   explanationfences ()
   cancelledop ()
   aliaslinks ()
+  fragmented ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -202,4 +203,43 @@ fn continuedheader first str = {
     }
   }
   assert wrapped.code && seen == 2
+}
+
+-- A thread query arrives after the first fragment of a namespace
+-- replacement. Home finishes sending the text before it can reply.
+fn fragmented = {
+  use sys.gateway.home std.gateway
+  let tx, _ = channel arr byte 1
+  home.attach ()
+  var port = sys.gateway.Output { channel = clone tx, homeGeneration = home.generation }
+  var out = sys.gateway.Output { channel = tx, homeGeneration = home.generation }
+  var part = arr 4000 byte
+  store part 0 (u32 gateway.MsgSource)
+  store part 4 (u32 (35 * 4000 - 8))
+  store part 8 (u32 gateway.SourceReplaceAll)
+  store part 16 (u32 (35 * 4000 - 8 - 1376))
+  if let _ = home.request part port out then assert false
+  assert home.port port (u32 gateway.MsgThreads) ""
+  store part 0 (u32 gateway.MsgDone)
+  for i in 1..35 {
+    store part 8 (u32 i)
+    if let _ = home.request part port out then assert false
+  }
+  assert home.relaying () && home.requests == 1
+  let done = gateway.TellDone { kind = gateway.MsgDone, size = 16, request = gateway.MsgThreads }
+  if let _ = home.request (encode done) port out then assert false
+  assert !home.relaying ()
+  var complete = false
+  for _ in 1..35 {
+    let msg = if let m = home.stashed () then m else copy ""
+    assert msg.len == 4000
+    if let full = home.request msg port out then {
+      assert !complete && full.len == 140000
+      for i in 1..35 { assert load u32 full (4000 * i + 8) == u32 i }
+      complete = true
+    }
+  }
+  assert complete && home.requests == 0
+  home.close port
+  print "home_source: a thread query survived a 35-message save\n"
 }
