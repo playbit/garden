@@ -242,6 +242,62 @@ flowchart LR
   first, and then each side's ends close as a peer's exit closes them.
   A close is final. A later connection is a new link.
 
+#### The link on one instance
+
+[sys.link.run](../src/sys/link.g) runs twice. Each cell owns local
+Channel ends. Only bytes pass between them. In this example the first
+message on Channel 0 brings the reader for requests and the writer for
+replies. The message number gives the two directions fresh ids, even
+when the link reuses a slot.
+
+```mermaid
+sequenceDiagram
+  participant P as Ping
+  participant N as Near link
+  participant F as Far link
+  participant Q as Pong
+  P->>N: value, reply writer, request reader
+  N->>F: Data 0/1, value, both ends present
+  F->>Q: value and two new local ends
+  F-->>N: Taken 0/1
+  P->>N: 41
+  N->>F: Data 3/1, 41
+  F->>Q: 41
+  F--xN: Taken 3/1 lost
+  N->>F: Data 3/1 again
+  F-->>N: Taken 3/1 again
+  Q->>F: 42
+  F->>N: Data 2/1, 42
+  N->>P: 42
+  N-->>F: Taken 2/1
+```
+
+Each direction has one credit. A pending local send holds that credit
+without holding up the other directions. A duplicate waits for that send
+or gets its acknowledgement again. A last writer's drop travels as the
+next numbered frame. A failed local delivery returns Stop and releases
+the opposite reader. A refused first message releases its attached ends.
+
+Export each direction once. Two separate offers of clones of the same
+writer would get different ids and could reorder sends to one queue.
+`sys.link.request` creates a fresh reply writer for the offer. Clone
+the writer after delivery so all the clones use the same queue.
+
+A local send discovers a last reader's drop only when it tries to send.
+To release an idle direction, `sys.link.Reader` holds the sending end of
+a second, local Channel. Keep the reader whole while using its data end.
+The last holder's drop wakes the link, which retries Stop until the other
+link acknowledges it and drops its reader. This includes Channel 0,
+even when all eight slots are busy. Stop carries the next expected
+sequence number. An offer accepted before the close survives a lost
+acknowledgement. An offer still waiting for room releases its ends.
+
+The [test path](../src/tests/link.g) advances the two clocks even when
+it cuts the traffic between them. The far link dates a renewal from
+the tick it sent the answered ask. The near link waits a term plus a
+margin from the tick it sent its last answer. On expiry the link cell
+exits, dropping all its ends together.
+
 ## 7) Portability constraints
 
 - **ISA baseline.** aarch64 everywhere (Pi 5, Apple silicon VMs, Graviton or
