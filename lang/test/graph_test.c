@@ -2881,9 +2881,9 @@ static void legacy_merge_case(void) {
         "the legacy automatic commit is byte-identical across writers");
 }
 
-/* The short source fits the lexer: 1,089,990 bytes in 483,848 tokens. Its
- * full form, each call qualified, is 4,990,710 bytes, past the stored tree's
- * source-unit limit. The alternate input is the original root. */
+/* The short source fits the lexer. Qualifying every call adds 64 bytes
+ * per call, taking the full form past SRC_MAX. The alternate input is the
+ * original root. */
 static int import_fixture(struct unit* u, void* original) {
     const char ns[] = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij";
     uint32_t   n = tree_ns(u, NS_ROOT, ns, sizeof ns - 1, ns);
@@ -2892,7 +2892,7 @@ static int import_fixture(struct unit* u, void* original) {
     need(n && bytes && room == EDIT_BYTES_MAX, "fresh import fixture");
     size_t len = (size_t)snprintf(bytes, room, "fn token -> int = 1\n");
     if (original == NULL) {
-        for (unsigned i = 0; i < 240; i++) {
+        for (unsigned i = 0; i < 480; i++) {
             len += (size_t)snprintf(bytes + len, room - len, "fn f%u -> int = {\n var n = 0\n", i);
             for (unsigned j = 0; j < 250; j++) {
                 const char call[] = " n = n + token ()\n";
