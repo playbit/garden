@@ -11,6 +11,11 @@ if [ "$#" -eq 0 ]; then
   exec gmake TARGET=web B="$b" repack-web
 fi
 gen=_build/linux/gen_init_cpio
+image=garden
+if [ "$1" = --compiler ]; then
+  image=garden-compiler
+  shift
+fi
 for f in "$b/sv" "$b/cell-launcher"; do
   [ -x "$f" ] || { echo "$0: no $f (gmake TARGET=web)" >&2; exit 1; }
 done
@@ -40,16 +45,25 @@ done | LC_ALL=C sort -u)
   echo "file /cell $b/cell-launcher 0755 0 0"
   echo "file /system-assets $b/system-assets 0444 0 0"
   echo "file /init $b/sv 0755 0 0"
+  if [ "$image" = garden-compiler ]; then
+    cat "$b/cc-files"
+    echo "file /build-grants $b/build-grants 0400 0 0"
+  fi
   for d in $dirs; do echo "dir /garden/_build/$d 0755 0 0"; done
   for bin in $bins; do echo "file /garden/_build/$bin $b/$bin 0644 0 0"; done
-} > "$b/garden.list"
+} > "$b/$image.list"
 # Use the same executable-manifest reader as run.sh, including for programs
 # built by hand. The page consults these guest paths before choosing init.
-: > "$b/resource-programs.tmp"
-for bin in $bins; do
-  needs=$(_build/garden --binary-needs-resources "$b/$bin")
-  if [ "$needs" = 1 ]; then echo "/garden/_build/$bin" >> "$b/resource-programs.tmp"; fi
-done
-"$gen" "$b/garden.list" > "$b/garden.cpio"
-mv "$b/resource-programs.tmp" "$b/resource-programs"
-ls -l "$b/garden.cpio"
+if [ "$image" = garden ]; then
+  : > "$b/resource-programs.tmp"
+  for bin in $bins; do
+    needs=$(_build/garden --binary-needs-resources "$b/$bin")
+    if [ "$needs" = 1 ]; then echo "/garden/_build/$bin" >> "$b/resource-programs.tmp"; fi
+  done
+fi
+"$gen" "$b/$image.list" > "$b/$image.cpio.tmp"
+mv "$b/$image.cpio.tmp" "$b/$image.cpio"
+if [ "$image" = garden ]; then
+  mv "$b/resource-programs.tmp" "$b/resource-programs"
+fi
+ls -l "$b/$image.cpio"
