@@ -115,7 +115,7 @@ sequenceDiagram
 
 Bedrock prints the first answer, `bedrock: time: the host's, <ms> ms since
 1970, zone <name> <offset> s, round trip <n> us`, then a line for every
-step of 10 ms or more (`sv: time: stepped +5249.989 ms, round trip 278
+step of 10 ms or more (`bedrock: time: stepped +5249.989 ms, round trip 278
 us`) and for every change of zone. Smaller steps are a minute's drift
 and are not said.
 

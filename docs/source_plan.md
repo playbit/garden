@@ -73,7 +73,7 @@ hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts a child with `spawn prog`. Its readiness
 grant confirms an activated current. [Run the local acceptance](running.md#boot-a-local-g-system)
-· [Supervisor measurements](measurements/g4-local-boot.md)
+· [Local G boot measurements](measurements/g4-local-boot.md)
 
 Remaining desktop work:
 

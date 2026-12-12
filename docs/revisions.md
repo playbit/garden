@@ -286,9 +286,10 @@ What else was considered is in parentheses.
    one page of data on the drive beside its node, and a block that was
    never written has no node and no pages there. (Storing zero pages:
    2 MiB for the first byte of every block.)
-6. **Store compatibility follows the [on-disk contract](store.md).** The
-   supervisor reads versions 3–6 and upgrades the format when an operation
-   needs a newer feature. Version 2 is refused at open.
+6. **Store compatibility follows the [on-disk contract](store.md).**
+   Bedrock opens version 7. The earlier supervisor read versions 3–6,
+   upgraded the format when an operation needed a newer feature and
+   refused version 2 at open.
 7. **Whole past `OSTORE_WHOLE_PAGES`, 256 pages.** Past half a block
    changed, a node and its pages buy nothing over a block written whole
    into a free extent, which also resets the fold. (Always by the page: a

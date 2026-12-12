@@ -376,6 +376,8 @@ Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
 public asset catalog. Keep the three binaries from that build together.
+For a build from before the rename, pass a fixture directory containing
+that image's `/init` as `bedrock` and its matching `apps/` directory.
 A Bedrock binary with a shared runtime supplies the version its init and
 gateway require, even with the build port off. The current management
 boot activates the source slot because a version 2 init cannot read it.

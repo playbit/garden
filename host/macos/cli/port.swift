@@ -782,7 +782,7 @@ private func runWithBootReport(_ proc: Process, observe: (String) -> Void) throw
         pending.append(bytes)
         while let end = pending.firstIndex(of: 10) {
             let line = String(decoding: pending[..<end], as: UTF8.self).trimmingCharacters(in: .newlines)
-            if line == "bedrock: end of boot report" {
+            if line == "sv: end of boot report" {
                 guard writeAll(report.fileDescriptor, [1], 1) else { throw Failure("cannot acknowledge boot report") }
             } else {
                 FileHandle.standardOutput.write(pending[...end])

@@ -66,8 +66,8 @@ _Noreturn void bedrock_exit(int64_t code) {
     if (linux_getpid() == 1) { /* The DHCP task can report its own failure. */
         if (bedrock_boot_report) {
             /* Power-off can discard outstanding virtio output. The CLI acks
-             * after reading the last record. Bound shutdown if it has gone. */
-            print_str(BEDROCK_STDERR, "bedrock: end of boot report\n");
+             * after reading this fixed wire marker. Bound shutdown if it has gone. */
+            print_str(BEDROCK_STDERR, "sv: end of boot report\n");
             struct linux_pollfd   p = { .fd = BEDROCK_STDERR, .events = LINUX_POLLIN };
             struct linux_timespec timeout = { .sec = 10 };
             uint8_t               ack = 0;
