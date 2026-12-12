@@ -1547,9 +1547,13 @@ send still receives its completion after the capability moves.
   [Channels between machines](concurrency.md#61-channels-between-machines)
   A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver
-  requests one message per parked coroutine. A byte-stream reader may also
-  prefetch a bounded batch with `std.mailbox.prefetch`. Messages can arrive
-  before the first request, or on credit left by a canceled receive or
+  normally requests one message per parked coroutine. When the runtime
+  finds two reader records for the same endpoint in a cell, it lets existing
+  requests drain, then shares one blocking request across those records.
+  This limit stays with each record even after the other reader drops.
+  A byte-stream reader may also prefetch a bounded batch with
+  `std.mailbox.prefetch`. Messages can arrive before the first request,
+  or on credit left by a canceled receive or
   `select` that took another case. They wait locally for a reader. When a raw
   `cap Mailbox` arrives, the runtime switches it to counted delivery and
   saves messages already on the completion queue. Each saved message uses
@@ -1587,7 +1591,9 @@ send still receives its completion after the capability moves.
   integer or bool literals and locals before it, or the send ends the
   body of `for v in r` where neither `v` nor a binding of the body holds
   a handle, `v` is of a fixed size, and no buffer of the turn gives its
-  stack back at the turn's end. When the send crosses cells, the
+  stack back at the turn's end. A reader record that has shared its
+  endpoint with another reader record in the cell always requests the
+  receive separately. Otherwise, when the send crosses cells, the
   receive would wait (its channel crosses, is open, holds nothing that
   arrived, has no other receiver waiting and no request that waits for
   an earlier send to complete, and the message moves no
