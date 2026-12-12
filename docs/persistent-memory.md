@@ -1,0 +1,411 @@
+# Persistent memory bounded by storage
+
+Proposal for [project §6, item 10](project.md#6-milestones-after-m0).
+[Current measurements](measurements/persistent-memory.md) ·
+[Pool](revisions.md#3-the-commit) · [Snapshots](snapshots.md) ·
+[Store contract](store.md#writing)
+
+**Destination.** On a 2 GiB guest with room on the device, overwrite 1,536
+blocks of one Space (3 GiB) through stable addresses. A second cell holds
+the previous revision. Revisit evicted bytes, publish once, verify both
+views, close the reader and recover the space it alone held. Repeat with
+writer death and with power cuts during unrelated and publishing flushes.
+A separate full-device run must identify the failing root, leave the old
+revision readable and allow cleanup. A small writer must make progress
+beside a large one while space remains available.
+
+**Implemented here.** The first change gives every open Space one ordered
+set of pending blocks. These are still dirty units in RAM or staged
+zeros. The remaining steps below are proposals. The dirty share,
+transaction bound, mapping ABI, v7 bytes and crash behavior are
+unchanged. Mapping checks the existing 2,048-block Space ceiling
+even if a device record describes a larger object.
+
+## What owns a byte?
+
+A **Space** has one committed tree and one set of pending replacements
+shared by all live handles. A pending replacement is a block of data or
+a zero subtree. A **window** says which bytes a cell may access and at
+what address. A **grant** makes those bytes resident at that address for
+a while. A **snapshot** selects the committed bytes at map time, even for
+a page first read after publication. Today a **shadow** can hold both
+a reader's committed bytes and the comparison copy for a later commit.
+Once pins can reload their own bytes, every shadow can be disposable.
+
+[First write and discard](../sv/space.c) now mark the same bit.
+Commit enumerates just the named Spaces, once each. Last close visits
+the same bits for one Space. Discards already work without a frame.
+To extend this to data, keep a replacement pending across changes of
+residency. Its source on a fault would then be one of the following.
+
+| View | Source on a fault | When the frame can go |
+|---|---|---|
+| Clean live block | Current committed leaf | After revoking its grants |
+| Writable live block | Shared resident bytes | After revocation and successful staging |
+| Staged live block | Verified private leaf or zeros | On revocation while the leaf is current |
+| Snapshot | Saved committed leaf or zeros | Once the pin protects every place it needs |
+| Unmapped diff shadow | Never authoritative | Immediately |
+
+The working set needs one current source per block. When a block is
+opened for writing, any older private leaf is stale. Keep it only for
+comparison or rollback of a failed staging attempt. On failure retain
+the latest resident bytes. A stale pointer must never serve a refault.
+
+### An image editor and a thumbnail reader
+
+The image is a born child of the editor's store. In revision 7, block
+17 contains blue pixels. The reader has SNAPSHOT alone. The editor and
+a worker each have WRITE through their owner, as a second SPACE_OPEN
+allows. CAP_CLONE cannot duplicate Space WRITE. Each cell has its own
+base. Only the heap has the same base after restart.
+
+```mermaid
+flowchart LR
+    E["Editor p = base + 17 × 2 MiB"] -->|live| W["Space, block 17"]
+    A["Worker q"] -->|live| W
+    W -->|grant| U["One writable frame"]
+    U -->|close all live grants, encode| D["Private leaf, green"]
+    D -->|fault at p or q, verify| U
+    R["Reader r"] -->|pin at map| B["Committed leaf 7, blue"]
+    B -->|511 unchanged page places| D
+    D -->|finish overwrite, adopt at COMMIT| G["Committed leaf 8, green"]
+    G -->|flush and sync| S["Durable superblock"]
+```
+
+1. The reader pins revision 7. A live read may share its immutable
+   frame. Before opening the first writable grant, reserve replacement
+   space, separate the reader, and mark block 17 pending. Both live
+   aliases see green. The reader sees blue. Changing a pointer in one
+   cell must never leave another live reader on an obsolete frame.
+2. The editor writes 3 GiB. Prefer free frames, disposable shadows,
+   then oldest reloadable frames, then frames needing a write. Preserve
+   the preceding fault's frame for an instruction spanning two blocks
+   (`cell_keep`). Revoke *all* live grants on the victim, including
+   read-only ones. A stopped busy task must settle its stale grants
+   before running. Retain the backing until the kernel can no longer
+   use it. Never sample a frame while a running task can write it.
+3. Early in the edit, page 3 alone has changed in block 17. Assume
+   a dense leaf with no fold. Evict it while the other blocks fill the pool.
+   Write the new 4 KiB page and two five-page leaf copies through
+   [block_store](../lib/ostore.c). The new leaf borrows the other 511
+   page places from revision 7. A whole overwrite can use one 512-page
+   extent. A zero leaf takes no data pages. Keep the 56-byte pointer
+   outside the record tree. Drop the frame and its optional shadow.
+   No generation, event, birth or new object. Another Space can flush.
+4. Reading p faults. Resolve the same window to the private leaf, verify
+   it, and grant a frame read-only. A read through q finds the same
+   frame. A later store first obtains capacity for another rewrite.
+   Compare against the correct base. For an initial implementation,
+   rebuild against the committed leaf and free the previous private
+   places only when the new leaf is complete. This bounds each block
+   to one working version plus transient rewrite space. No delta chain.
+   Finish overwriting block 17 as well. At 1,536 dense whole-block
+   replacements the reader and writer together can require 6 GiB of
+   data places plus metadata. No admission may assume blue is free.
+5. **Commit.** Freeze the named Spaces together. Finish resident
+   replacements and adopt prepared leaves, walking blocks in increasing
+   order within each Space. The example touches three level-2 nodes
+   and one level-3 root. Update one object record, with any coupled
+   births and retirements in the same transaction. New readers see 8.
+   The reader at r still sees 7 and gets REVISION once per watching
+   handle. A SYNC reply waits
+   for durability. A plain commit can be visible before it is durable.
+   After the reader closes, any retired page also past its durability
+   barrier and held by no clone becomes allocatable.
+6. **Abort.** Repeat from 7 and kill the editor before commit. The
+   worker can still read green or commit it. Even a live READ or a
+   live capability in transit keeps the edits. On the last live close
+   outside the replicator, revoke the working view, return private
+   places and reservations, and forget staged zeros without REVISION.
+   A snapshot-only handle or a replicator watch alone retains no edits.
+   Preserve the existing check for a replicator actively mapping dirty
+   data. Unmapping alone never aborts. SPACE_DISCARD stages zeros,
+   which is different from abandoning edits. A new unheld object still
+   goes through the dying list. Growth can already persist separately,
+   so abandoning data does not promise to shrink a Space.
+7. **Crash.** A cut before publication, including after a different
+   Space's SYNC, recovers blue and free temporary pages. During the
+   publishing flush the newest valid superblock gives all old or all
+   new roots. After SYNC it gives green. No reader pin survives reboot.
+   Verify reachability and free count after every cut. A hash failure
+   while reloading green is an error, never a reason to return blue.
+
+## One allocator, two lifetimes
+
+Keep [v7](store.md) intact. Reuse the page allocator, leaf forms,
+hashes, fold, verified read, upper path writer and flush. Split leaf
+construction from adoption. Calling `ostore_tx_write` for a spill would
+release the base in `tx_data`, and `object_finish` would install a root.
+Holding a transaction open also excludes the next transaction and
+`ostore_flush_begin`. A regular clone would consume a family slot
+(limit 16), allocate a durable record and enter lookup and recovery.
+None of those results belongs to eviction.
+
+### Reservation
+
+- Reserve before WRITE becomes possible, including SPACE_PREPARE.
+  With a writable 2 MiB grant the next instruction could change any
+  of 512 pages. Reserve 512 data pages, up to five more for the first
+  node in a run, and actual pairs of seven-page ranges in distinct
+  extents for the leaf and each distinct touched ancestor. Count data
+  pages as credits, since runs can split. Use the existing range
+  allocator for contiguous metadata. Reserve record flush debt too.
+  A conservative four-level first block costs at most 517 + 56 + 10
+  pages under today's bounds. Share ancestor and record reservations
+  within a Space. Charge extra levels before accepting a crossing grow.
+- This is a transient worst case. Under storage pressure, revoke and
+  encode sparse dirty frames early to return excess credits, even
+  with RAM available. Retain only actual private places, publication
+  ranges and debt. An unchanged write still owes transaction semantics.
+  A discard needs its replacement path but no data allocation. Never
+  spend anticipated releases. Keep the 1/64 reserve and 513-page floor
+  for metadata and reclamation. Birth and unlink lists require their
+  own combined check before publishing.
+- Keep charges with the Space. Report private pages, promised pages,
+  pinned retired pages, releases awaiting flush, free allocatable pages
+  and metadata RAM separately. Deduct unplaced credits in every
+  admission path including growth, table operations and floor checks.
+  A placed page has already reduced free space. Charge it once.
+  A failed admission unwinds new promises and preserves earlier edits,
+  view bindings and pins. Revalidate capabilities and incarnation
+  after any wait that drops the lock. A device can be full of promises
+  even when its raw free count is high. Use the unpromised count in
+  the growth decision in `sv/store.c`.
+- Block admission wastes capacity near a full device. Bound that loss
+  by staging other work first. Measure sparse and dense writes before
+  choosing smaller write grants. Page-sized grants would require a
+  separate mapping experiment including fault counts, kernel mapping
+  cost and sparse block zero. Retain 2 MiB identity and the v7 hash
+  even if grant size changes. Keep the 20 KiB decoded node only with
+  a cached frame or in bounded scratch, never per spilled block.
+
+### What reaches a flush
+
+Use one extra volatile bit per volume page, `temporary`, a subset of
+`live` excluded from publication. At 8 GiB this costs 256 KiB, at
+1 TiB 32 MiB. Include it in `work_layout`, growth admission and
+reset. This cost compounds [existing bitmap debt](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store).
+Measure before committing to it for large devices.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Temporary: take for work or a reserved node range
+    Temporary --> Free: abandon or supersede
+    Temporary --> Published: adopt and mark bitmap dirty
+    Published --> Released: last committed reference replaced
+    Released --> Free: flush ends without a pin
+    Released --> Temporary: flush ends with a reader pin
+    Temporary --> Free: last pin after flush
+```
+
+| At flush begin | Bitmap written | Superblock free count |
+|---|---|---|
+| Today | `live & ~prior` | `free_pages + prior_pages` |
+| Proposed | `live & ~(prior \| temporary)` | `free_pages + prior_pages + temporary_pages` |
+
+Keep temporary, next and prior disjoint. A taken private page is
+unavailable to every allocator, including metadata flushes. A borrowed
+committed page keeps its original classification. Adoption clears only
+the private bits belonging to the selected leaves and marks their
+bitmap pages dirty **even if an intervening flush cleared the dirty
+flag**. On abandonment free only private places. Use explicit ownership
+of runs or walk the verified leaf against its committed base. If a
+private node is lost, never guess which places to free. Keep a bounded
+allocation inventory for unwind or quarantine the affected pages until
+reopen. Never publish an unreadable leaf intentionally.
+
+Freeze records, bitmap and count at the same begin. Promotion during
+an older flush belongs wholly to the next flush. Only the end of a
+flush that excludes an old place may recycle it. For a still-pinned
+place at that end, transfer it directly to temporary without incrementing
+`efree`. If a pin closes first, leave the release pending. Expansion
+must preserve the old volume's holds through the two-front switch.
+Run the offline verifier on a freshly reopened image and check volatile
+ownership independently in the running model.
+
+## Readers and publication
+
+Pin the **leaf pointer** at each selected block position at snapshot
+map time under the lock. Share identical pins by Space, index and
+places (equal hashes alone do not identify storage). Hold the original
+mapping generation for reporting. A zero pointer needs no disk hold.
+Retaining leaves lets old upper paths go. A future large range may
+justify a root pin, but retaining an entire Space for a one-block watch
+can strand every replacement below that root.
+
+Treat pins as volatile relatives in [release_block](../lib/ostore.c).
+Check the same position across the whole clone family, including the
+case where a clone is the last durable owner to let go. Keep a bounded
+index of pins per family and position, paid for at map time. Only
+places whose last durable reference is retired need the extra hold.
+When several pins share one page, transfer its hold to a remaining
+reader or release on the last drop. The release path must account for
+a whole extent partially reused by a sparse leaf. Refuse a snapshot
+atomically if its metadata cannot be charged. Keep reads verifiable
+by the saved pointer and keep snapshot grants read-only.
+
+Today snapshot mapping verifies content eagerly and returns IO to
+the caller. First allow eviction **after** this check. For eventual
+lazy snapshots, explicitly move content errors to the load or checked
+prepare, with tests for corruption and callers that expect map-time
+failure. Once refaults can resolve a pin, revoke snapshot aliases on
+the first write instead of copying them at writable map time. Keep
+a disposable diff buffer only if the measured hash savings justify it.
+
+The current 1,024-block bound pays for two things, the supervisor's
+transaction array and the core's worst-case node range array. Both
+are still needed after introducing spill. Stage leaves incrementally. Reserve upper nodes by
+distinct path while admitting changes. Stream sorted leaves through
+`path_move` and `level_finish` with one path of bounded height and a
+proposed top per named Space. Finish all fallible work before adoption
+and deferred releases. Install the roots, births and unlinks together
+in one lock hold, with one generation. Never issue a sequence of smaller
+public commits. Preserve the distinction between a dirty transaction
+that restored its original bytes and an empty transaction.
+
+Start with synchronous bounded single-block spills. Measure the worst
+lock hold and peer doorbell delay. Before allowing a large commit, bound
+the work under the lock. Freeze named Spaces, park conflicting writers
+and revalidate the frozen set, ownership and reservations after each
+unlock. Prepare paths in bounded batches outside the publication step.
+An unrelated flush must see the old roots and exclude the staged pages.
+Defer retirement walks with their old pointers until safe, and prevent
+a flush from recording unreferenced allocations. A concrete bound for
+publishing bitmap changes and release work is an acceptance condition
+for removing the transaction limit. Prebuilding paths alone does not
+bound the final walk. Keep the limit until this is demonstrated.
+
+## Pressure and addresses
+
+A checked write must be able to fail before it mutates data. Use
+`SYS_E_DISK_FULL` for exhausted device pages or fragmented node ranges,
+`SYS_E_FULL` for RAM, descriptor or transaction limits, and `SYS_E_IO`
+for a failed verified read. Extend [disk_admission](../sv/cell.c) and
+[cell_space_prepare](../cell/space.c) together. A successful prepare
+must cover the promised write across eviction until commit or discard.
+Do not return its credits early if the caller relies on that guarantee.
+Reserve separate room for retirement so making room never requires
+another full data reservation. A sparse host image can still run out
+of host storage. Today [device write failures](../sv/store_device.c)
+stop the supervisor. Logical admission cannot guarantee host disk space.
+
+Try local growth, an owed flush and bounded reclamation. Reuse the
+existing limit of 16 batches of up to 64 walk steps, stop on no
+progress, and cap the number of victims encoded per fault. Never wait
+for a remote peer or for a pin to close. Only the owning service can
+select **closed, demonstrably replicated** data for eviction. Never
+infer another copy from a hash, a SYNCED bit or a disconnected peer.
+No automatic eviction of personal data without that evidence.
+
+An ordinary instruction has no error return. On failure end just the
+faulting cell. Include cell label, Space id, block, requested and
+available capacity, and the resource refused. The runtime knows the
+G root name in `grow_run`. Carry the diagnostic back through the
+fault slot so already mapped roots also name the root. Treat that name
+as diagnostic data only. Preserve the pending ring batch and avoid
+reentering a filesystem operation from the signal handler.
+
+Bind a stable, guarded range to a capability at open or start. Resolve
+a fault by range, offset, view and current authority. Keep a sparse
+set of installed grants and revoke them on transfer, close and reuse.
+Live and snapshot handles can have different VAs. The heap remains at
+`SYS_HEAP_VA`. Other durable references remain ids or relative offsets.
+A pin or migration descriptor names identity and revision, never a
+host page or private device place. A moving group must publish first
+or explicitly transfer its frozen working bytes. Replication sees
+committed data only. Volatile Memory and its transfer rules stay intact.
+
+## Independently testable changes
+
+Each step retains a buildable Garden. Delete quota-specific assertions,
+recipes and comments with the behavior they describe. Keep measurement
+history and the stored-data contract.
+
+1. **Enumerate work by Space (implemented).** Reuse the existing 256-byte discard row
+   per object as a pending bitmap. A set bit selects a dirty unit found
+   by `unit_find` or a staged zero. A clean resident zero or a snapshot
+   alone is never a write. Keep the two counts to check the distinction.
+   Iterate each deduplicated Space once, its bits low to high. The store
+   needs consecutive writes per object and increasing blocks within it.
+   Delete `dirty_units`, `dirty_count`, `unit.dirty_at`, their pool
+   allocation, both global last-close scans, `commit_sift` and
+   `commit_sort`. Keep `commit_blocks` for admission retry, the dirty
+   share and all ABI limits. Check the bound before indexing the row,
+   clear it before object reuse, and assert the walk matches both counts.
+   A4's [Space trace](../sv/test/ring_test.c) covers out-of-order
+   blocks, mixed zeros and data, aliases, unmap, a commit naming only
+   the child and last live close with a pin. The guest checks blocks
+   63, 64 and 2,047 across reopen, discard and overwrite in
+   [spacediscard](../tests/spacediscard.c), and the 1,024/1,025
+   boundary in [spacedirt](../tests/spacedirt.c).
+2. **Separate construction and installation of one leaf.** In
+   `lib/ostore.c` remove the immediate release from `tx_data`. Feed its
+   result straight to the installation step for ordinary writes.
+   Factor the verified read below `path_to` so it can read a specified
+   pointer. Check zero, unchanged, sparse, dense, folded and whole
+   leaves, including a clone sharing part of a whole extent. Compare
+   bytes, hashes, allocations, cuts and the guest `pages` counts.
+3. **Give a private leaf a lifetime.** Add temporary ownership in the
+   same allocator, with stage, reload, adopt and abandon in the store
+   model. Delete the assumption in `free_flush` and `super_build` that
+   every unreleased allocation is durable. Test other-Space flush,
+   overwrite, abort, growth, promotion during a flush, both sync cuts
+   and exact free counts after reopen with `ostore_verify`. A4's
+   buffer host starts blank on each world and its sync is a no-op.
+   Use [ostore_test](../lib/test/ostore_test.c) for lost-write cuts.
+4. **Admit and evict live writes.** First exercise with tiny pool
+   pressure in A4. Extend the pending lookup to distinguish a private
+   pointer from a staged zero. Give each Space a sparse index of
+   prepared leaves, bounded by admitted metadata and device size,
+   with storage reserved at startup and backed on demand. Delete the
+   dirty veto from `unit_evictable`, the dependency of `unit_idle`
+   and `commit_write` on a resident dirty unit, and the late data
+   reservation and rehash retry in `commit_begin` once covered by
+   admission. Keep quota accounting until both kinds can spill.
+   Force a busy peer, two WRITE handles, a READ alias, snapshot before
+   and after spill, overwrite after reload, last close in transit and
+   slot reuse. Force a failed prepare, then retry. Check no revision
+   or durable event from spill. Run the guest on a small disk.
+5. **Release the dirty share.** Require a single writer to pass 256
+   blocks of each kind and 512 huge frames with dirty data intact.
+   Delete `SYS_DIRTY_SHARE`, `SHARE_DIRTY_HUGE/SMALL`, `share.dirty`,
+   `unit.charged`, `dirty_count_of`, share checks in `dirt_refused`,
+   the dirty condition on slot reuse in `sv/main.c`, charge reports
+   and the associated A4 teardown checks. Delete `INIT_DIRTY_RESERVE`
+   and the share-based `INIT_BINARY_MAX` calculation in `cell/init.h`,
+   plus the assertion in `apps/init.c`. Size the binary cache by its
+   real loading limits. Rewrite `dirty`, `hoard/tidy`, `blobquota`,
+   `kvrowner`, `kvbench`, `pressure` and `spacedirt` around storage
+   refusal, sibling progress and abandonment. Keep the atomic block
+   bound until step 7.
+6. **Pin revisions independently of frames.** Add the leaf holds and
+   release checks above. Delete the pinned-frame veto, permanent
+   `unit.snapshot` units, `unit_pin`, `unit_split`, snapshot-specific
+   shadow promotion in `unit_idle`, and `unit.writers` when no longer
+   needed. Remove the A4 rule that every snapshot has a grant.
+   Check a cold pin across multiple commits, discard, deletion, clone
+   retirement and both orders of flush and unpin. Run `revision`
+   with `revreader`, then the replicator watch and pressure tests.
+7. **Stream one atomic commit.** Remove `commit_blocks`,
+   `SPACE_DIRTY_MAX`, the combined refusal in `commit_check`,
+   `OSTORE_TX_BLOCKS_MAX`, `TX_RANGES` and the 8,192-entry
+   `tx_range` allocation. Replace the maximum-transaction growth
+   assertion in `sv/store.c`. Convert boot and RAM snapshot callers
+   to the same bounded path. Keep the independent 64 publish and
+   16 delete handle bounds. Exercise 1,025 blocks in one Space and
+   across Spaces, a coupled birth and retirement, and the full editor
+   example with a power cut at each publication edge.
+8. **Make binding implicit.** First bind the heap at start and delete
+   `map_try`, `map_blocks` and `map_grown` in `cell/heap.c`. Then
+   bind guarded views on open, switch KV, G roots and extent callers
+   together, and retire `SYS_OP_SPACE_MAP`, `SYS_OP_SPACE_UNMAP`,
+   `SYS_SPACE_MAP_SNAPSHOT`, `slot_handle`, `slot_mapped`, `windows_run`
+   and the all-block array in `sv/sv.h`. Replace the 2,048-window,
+   2,048-block and 512-heap-block coupling with sparse range checks.
+   Remove the fixed bitmap as that limit goes. Audit G's slot division
+   in `lang/croot.c` and persisted offset widths before raising a
+   format-specific size. Keep checked preparation where callers handle
+   refusal. Check guard faults, aliases, stale handles, snapshot rights,
+   cross-block accesses, heap restart and an image beyond 4 GiB.
+   Leave volatile Memory grants and source-specific remote paging alone.

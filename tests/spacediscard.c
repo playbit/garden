@@ -10,6 +10,35 @@ static uint8_t* snapshot(int64_t h, uint32_t count) {
     return (void*)(uintptr_t)va;
 }
 
+/* Dirty in descending order across a word boundary and the last bit.
+ * Both commits have to find the replacements after unmap. */
+static void sparse_commit(int64_t store) {
+    uint64_t id[2];
+    int64_t  h = cell_space_create(store, SYS_SPACE_BLOCKS_MAX, 0, id);
+    uint32_t last = SYS_SPACE_BLOCKS_MAX - 1;
+    uint8_t* pair = cell_space_map(h, 63, 2);
+    uint8_t* end = cell_space_map(h, last, 1);
+    cell_assert(pair && end);
+    end[0] = 3;
+    pair[SYS_BLOCK_SIZE] = 2;
+    pair[0] = 1;
+    cell_space_unmap(h);
+    cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
+    pair = cell_space_map(h, 63, 2);
+    end = cell_space_map(h, last, 1);
+    cell_assert(pair && end && pair[0] == 1 && pair[SYS_BLOCK_SIZE] == 2 && end[0] == 3);
+    struct sys_block_range ranges[] = { { 63, 2 }, { last, 1 } };
+    cell_assert(cell_space_discard(h, ranges, 2) == 0);
+    pair[SYS_BLOCK_SIZE + SYS_PAGE_SIZE] = 4;
+    cell_space_unmap(h);
+    cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0 && cell_space_close(h) == 0);
+    h = cell_space_open(store, id);
+    pair = cell_space_map(h, 63, 2);
+    end = cell_space_map(h, last, 1);
+    cell_assert(pair && end && !pair[0] && !pair[SYS_BLOCK_SIZE] && !end[0]);
+    cell_assert(pair[SYS_BLOCK_SIZE + SYS_PAGE_SIZE] == 4 && cell_space_close(h) == 0);
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     uint64_t id[2];
     int64_t  h = cell_space_create(boot->store, 4, 0, id);
@@ -72,5 +101,7 @@ void cell_main(const struct sys_boot_info* boot) {
     h = cell_space_open(boot->store, id);
     live = cell_space_map(h, 2, 1);
     cell_assert(live && !live[SYS_PAGE_SIZE]);
+    cell_assert(cell_space_close(h) == 0);
+    sparse_commit(boot->store);
     cell_write("spacediscard: ok\n", 17);
 }

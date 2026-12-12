@@ -5409,6 +5409,52 @@ static void handoff_recall(void) {
     threads_check();
 }
 
+/* Dirty the owner's blocks backwards around an edit to its child.
+ * An unmap and a commit of the child leave both owner blocks pending.
+ * Publish again in reverse object order, naming the owner twice. */
+static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t off) {
+    struct cell*    a = sv_cell(0);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = owner,
+        .c = 2,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_EXTENT_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    uint64_t high = map.f + SYS_BLOCK_SIZE;
+    trace_fault(0, high + off, true, false);
+    ((uint8_t*)mapped_block(0, high, 3))[off] = 41;
+    trace_fault(0, va + off, true, false);
+    ((uint8_t*)mapped_block(0, va, 3))[off] = 42;
+    trace_fault(0, map.f + off, true, false);
+    ((uint8_t*)mapped_block(0, map.f, 3))[off] = 43;
+    struct sys_slot unmap = { .op = SYS_OP_SPACE_UNMAP, .a = owner };
+    CHECK(mail_op(0, unmap) == 0 && !grant_at(0, high) && !grant_at(0, map.f));
+    uint64_t        handles[] = { child, owner, owner };
+    struct sys_slot commit = {
+        .op = SYS_OP_COMMIT, .a = put(a, handles, sizeof handles), .b = 1, .flags = SYS_COMMIT_SYNC
+    };
+    CHECK(mail_op(0, commit) > 0 && mapped_block(0, va, 1)[off] == 42);
+    map.e = SYS_SPACE_MAP_SNAPSHOT;
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    CHECK(!mapped_block(0, high, 1)[off] && !mapped_block(0, map.f, 1)[off]);
+    CHECK(mail_op(0, unmap) == 0);
+    struct sys_block_range range = { (uint32_t)((va - SYS_SPACE_VA) / SYS_BLOCK_SIZE), 1 };
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_SPACE_DISCARD, .a = child, .b = put(a, &range, sizeof range), .c = 1 })
+        == 0);
+    commit.b = 3;
+    CHECK(mail_op(0, commit) > 0);
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    CHECK(mapped_block(0, high, 1)[off] == 41 && mapped_block(0, map.f, 1)[off] == 43);
+    trace_fault(0, va + off, false, false);
+    CHECK(!mapped_block(0, va, 1)[off]);
+}
+
 static void space_trace(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
@@ -5500,7 +5546,11 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 22 && mapped_block(1, pin, 1)[off] == 11);
 
     /* A discard revokes both live grants, including B's deferred one.
-     * Closing the last live handle abandons the working zeros. */
+     * Closing the last live handle abandons both the working zeros
+     * and the other block's uncommitted write under the same pin. */
+    uint64_t other = SYS_SPACE_VA + (1 - block) * SYS_BLOCK_SIZE;
+    trace_fault(0, other + off, true, false);
+    ((uint8_t*)mapped_block(0, other, 3))[off] = 33;
     struct sys_block_range range = { block, 1 };
     while_reader_busy((struct sys_slot){
         .op = SYS_OP_SPACE_DISCARD, .a = map.a, .b = put(a, &range, sizeof range), .c = 1 });
@@ -5510,6 +5560,7 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }) == 0);
     CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
+    CHECK(!grant_at(0, other) && !a->share.dirty[0] && !a->share.dirty[1]);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = snap.a }) == 0);
     CHECK(mail_op(1, snap) == (int64_t)snap.f && mapped_block(1, pin, 1)[off] == 22);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
@@ -5536,6 +5587,9 @@ static void space_trace(void) {
     CHECK(!host_refuse && !grant_at(0, va) && mapped_block(1, heap, 1)[off] == 0);
     trace_fault(0, va + off, false, false);
     CHECK(mapped_block(0, va, 1)[off] == 22);
+    trace_fault(0, other + off, false, false);
+    CHECK(!mapped_block(0, other, 1)[off]);
+    pending_trace(owner, (uint64_t)reopened, va, off);
 }
 
 /* The two exceptions to ordinary narrowing, and a request whose

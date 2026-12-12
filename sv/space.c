@@ -64,7 +64,6 @@ struct unit {
     uint32_t list;      /* the list it is on, LIST_* below; LIST_NONE free or an old revision */
     uint32_t older;     /* its neighbours there, the one that joined it before this one */
     uint32_t newer;     /* and the one after; NONE at either end */
-    uint32_t dirty_at;  /* while dirt: its place in dirty_units; NONE while clean */
     uint32_t left;      /* idle_count + 1 as it was when a window of a busy cell left the
                            unit with its grant still in that cell's VM, which may map
                            the unit's pages until every VM has been idle once more
@@ -94,15 +93,12 @@ struct list {
  * its space and index, open addressing with linear probing over 1 <<
  * table_bits entries, at least twice the units so that it is at most half
  * full, each a unit's number or NONE; a bit for each free unit, so that
- * the lowest is found by the word (unit_lowest); and the dirty units, in
- * no order, which a COMMIT looks through for the blocks it writes and the
- * last capability's discard for those it drops, where both walked every
- * unit. 60 bytes and a few a unit, promised whole. And each unit's level-1
- * node, its pages' hashes and places, 20 KiB a unit, in a mapping of its
- * own on the host's small pages: a node is written where its unit is
- * taken, and the room is asked for its pages then, as for the unit's
- * (unit_room), so that the nodes of units never used cost nothing and a
- * recount of sv's own reads none of them. */
+ * the lowest is found by the word. The 56-byte records, table and free
+ * map are promised whole. Each unit's level-1 node holds its pages'
+ * hashes and places, 20 KiB a unit in a separate mapping. Only when
+ * taking a unit do we ask for its node's pages too (unit_room). The
+ * nodes of units never used cost nothing and a recount of sv's own
+ * reads none of them. */
 static uint32_t units_huge; /* the huge units, then the small: their numbers */
 /* A sparse grant may allocate its entire shmem range, even on reads.
  * Reserve the absent bytes once per live unit; mincore releases the
@@ -115,29 +111,31 @@ static struct ostore_block* nodes;
 static uint32_t*            table;
 static uint32_t             table_bits;
 static uint64_t*            free_map;
-static uint32_t*            dirty_units;
-static uint32_t             dirty_count;
 static struct list          blocks_list[2];  /* by kind: huge, small */
 static struct list          shadows_list[2]; /* likewise */
-/* At most one Space capability object names a store record. Its working
- * zero blocks need one bit each and no pool unit. Cleared on last hold. */
-#define DISCARD_WORDS (SYS_SPACE_BLOCKS_MAX / 64)
-static uint64_t (*discards)[DISCARD_WORDS]; /* by object index (sv/cap.h, objects_side_table) */
+/* One bit per pending replacement, indexed by the Space's one capability
+ * object. A dirty live unit holds data. Every other set bit means a staged
+ * zero, even if a clean unit holds working zeros or a reader's old bytes.
+ * The row is empty before the last hold frees the object. */
+#define BLOCK_WORDS (SYS_SPACE_BLOCKS_MAX / 64)
+_Static_assert(SYS_SPACE_BLOCKS_MAX % 64 == 0, "whole words of pending blocks");
+static uint64_t (*pending)[BLOCK_WORDS];
 
 static bool marked(const uint64_t* bits, uint32_t index) {
     return index < SYS_SPACE_BLOCKS_MAX && (bits[index / 64] >> (index % 64)) & 1;
 }
 
-static bool block_discarded(uint32_t space, uint32_t index) {
-    return store_space_state(space)->discarded
-        && marked(discards[store_space_state(space)->object], index);
+static bool block_discarded(uint32_t space, uint32_t index, uint32_t u) {
+    const struct store_space_state* state = store_space_state(space);
+    return state->discarded && (u == NONE || !units[u].dirt)
+        && marked(pending[state->object], index);
 }
 
-static void discard_forget(uint32_t space, uint32_t index) {
-    if (!block_discarded(space, index))
-        sv_die("bug: unlisted block discard");
-    discards[store_space_state(space)->object][index / 64] &= ~(SYS_U64(1) << (index % 64));
-    store_space_state(space)->discarded--;
+static void pending_remove(struct store_space_state* state, uint32_t index) {
+    uint64_t* bits = pending[state->object];
+    if (!marked(bits, index))
+        sv_die("bug: removing a block that is not pending");
+    bits[index / 64] &= ~(SYS_U64(1) << (index % 64));
 }
 
 static uint8_t*            pool_huge;  /* the huge units, from a block boundary */
@@ -244,10 +242,7 @@ static uint64_t align_up(uint64_t n, uint64_t to) {
     return (n + to - 1) & ~(to - 1);
 }
 
-/* The pool's tables mapped, for units_all units, every unit free and on
- * no list: the records, the table, the free map and the dirty units in one
- * mapping, promised whole (sv/room.h); the nodes in another, promised by
- * the unit (unit_room). */
+/* Map the pool's tables with every unit free and on no list. */
 static void tables_init(void) {
     table_bits = 1;
     while ((SYS_U64(1) << table_bits) < 2 * (uint64_t)units_all) { /* Bound: 31 doublings */
@@ -259,8 +254,7 @@ static void tables_init(void) {
     uint64_t entries = SYS_U64(1) << table_bits;
     uint64_t at_table = align_up((uint64_t)units_all * sizeof(struct unit), 64);
     uint64_t at_free = align_up(at_table + entries * sizeof(uint32_t), 64);
-    uint64_t at_dirty = align_up(at_free + (uint64_t)units_all / 64 * sizeof(uint64_t), 64);
-    uint64_t size = align_up(at_dirty + (uint64_t)units_all * sizeof(uint32_t), room_page());
+    uint64_t size = align_up(at_free + (uint64_t)units_all / 64 * sizeof(uint64_t), room_page());
     uint64_t nodes_size = align_up((uint64_t)units_all * sizeof(struct ostore_block), room_page());
     uint8_t* base = host_map_zero(size);
     nodes = (struct ostore_block*)(void*)host_map_zero(nodes_size);
@@ -270,7 +264,6 @@ static void tables_init(void) {
     units = (struct unit*)(void*)base;
     table = (uint32_t*)(void*)(base + at_table);
     free_map = (uint64_t*)(void*)(base + at_free);
-    dirty_units = (uint32_t*)(void*)(base + at_dirty);
     room_own(base, size, false);
     for (uint32_t u = 0; u < units_all; u++) { /* Bound: the units */
         units[u].space = NONE;
@@ -278,7 +271,6 @@ static void tables_init(void) {
         units[u].shadow_of = NONE;
         units[u].older = NONE;
         units[u].newer = NONE;
-        units[u].dirty_at = NONE;
     }
     memset(table, 0xff, entries * sizeof(uint32_t)); /* NONE */
     memset(free_map, 0xff, (uint64_t)units_all / 64 * sizeof(uint64_t));
@@ -303,9 +295,9 @@ void space_init(void) {
      * room does not evict it, since an eviction deletes grants under
      * sv's lock; a free huge unit keeps its pages, so the pool holds what
      * it held at its fullest (docs/project.md 10). */
-    discards = objects_side_table(sizeof discards[0]);
-    if (discards == NULL) {
-        sv_die("the host refused the spaces' table of discards");
+    pending = objects_side_table(sizeof pending[0]);
+    if (pending == NULL) {
+        sv_die("the host refused the spaces' table of pending blocks");
     }
     uint64_t half = room_now() / 2 / SYS_BLOCK_SIZE / 64 * 64;
     units_huge = half > UNITS_LEAST ? (uint32_t)half : UNITS_LEAST;
@@ -491,7 +483,7 @@ static int unit_marked(uint32_t u) {
 }
 
 static void unit_release(uint32_t u) {
-    if (units[u].maps != 0 || units[u].space == NONE || units[u].dirty_at != NONE) {
+    if (units[u].maps != 0 || units[u].space == NONE || units[u].dirt) {
         sv_die("bug: a unit freed while a window maps it, free, or dirty");
     }
     if (units[u].list == LIST_BLOCKS) {
@@ -787,7 +779,6 @@ static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     units[s].shadow_of = NONE;
     units[s].older = NONE;
     units[s].newer = NONE;
-    units[s].dirty_at = NONE;
 }
 
 /* ---- What a slot holds dirty (cell/sys.h, SYS_DIRTY_SHARE) ------------- */
@@ -806,54 +797,48 @@ static enum share_count dirty_count_of(uint32_t k) {
     sv_die("bug: a kind of unit neither huge nor small");
 }
 
-/* Unit u, clean, dirty from now on: charged to the share of c, the cell
- * whose store found it clean, which has room for it, and counted among its
- * space's dirty units, which have room for it too (dirt_refused), and the
- * pool's. The charge is the slot's and stays with the unit, whoever stores
- * into it next or commits it, and whatever becomes of the cell, until
- * unit_clean. */
-static void unit_charge(struct cell* c, uint32_t u) {
-    struct share* share = cell_share(c);
-    uint32_t      k = (uint32_t)unit_small(u);
-    uint32_t*     space = &store_space_state(units[u].space)->dirty;
+/* The first write adds one replacement or takes over a staged zero.
+ * All further writers share the first writer's charge until unit_clean. */
+static void unit_charge(struct cell* c, uint32_t u, uint32_t object) {
+    struct share*             share = cell_share(c);
+    uint32_t                  k = (uint32_t)unit_small(u);
+    struct store_space_state* state = store_space_state(units[u].space);
+    uint32_t                  index = units[u].index;
     if (units[u].dirt || units[u].charged != NONE || share->dirty[k] >= SYS_DIRTY_SHARE
-        || *space >= SPACE_DIRTY_MAX || dirty_count >= units_all)
-    {
-        sv_die("bug: dirt charged twice, or past the share or the space's");
+        || index >= SYS_SPACE_BLOCKS_MAX || object_at(object)->space != units[u].space)
+        sv_die("bug: invalid dirty unit charge");
+    state->object = object;
+    if (marked(pending[object], index)) {
+        if (!state->discarded)
+            sv_die("bug: pending block without data or a discard");
+        state->discarded--;
     }
+    if (state->dirty + state->discarded >= SPACE_DIRTY_MAX)
+        sv_die("bug: a space charged past its transaction limit");
+    pending[object][index / 64] |= SYS_U64(1) << (index % 64);
+    state->dirty++;
     share_add(share, dirty_count_of(k), 1);
-    (*space)++;
     units[u].charged = c->charged;
     units[u].dirt = 1;
-    units[u].dirty_at = dirty_count;
-    dirty_units[dirty_count++] = u;
     if (share->dirty[k] > fills.dirty_most[k]) {
         fills.dirty_most[k] = share->dirty[k];
     }
 }
 
-/* Unit u's writes committed or discarded: clean, the share it was charged
- * to charged for it no longer, its space's count without it, and out of
- * the pool's dirty units, the last of them taking its place. */
+/* Commit, discard and abandonment each refund the original payer once. */
 static void unit_clean(uint32_t u) {
-    uint32_t at = units[u].dirty_at;
-    if (!units[u].dirt || units[u].charged == NONE || at >= dirty_count || dirty_units[at] != u) {
-        sv_die("bug: a clean unit cleaned, or a dirty one charged to no slot or not listed");
-    }
-    struct share* share = &sv_cell(units[u].charged)->share;
-    uint32_t      k = (uint32_t)unit_small(u);
-    uint32_t*     space = &store_space_state(units[u].space)->dirty;
-    if (share->dirty[k] == 0 || *space == 0) {
+    if (!units[u].dirt || units[u].charged == NONE)
+        sv_die("bug: cleaning an uncharged unit");
+    struct share*             share = &sv_cell(units[u].charged)->share;
+    uint32_t                  k = (uint32_t)unit_small(u);
+    struct store_space_state* state = store_space_state(units[u].space);
+    if (share->dirty[k] == 0 || state->dirty == 0)
         sv_die("bug: a share's or a space's dirty units below zero");
-    }
+    pending_remove(state, units[u].index);
+    state->dirty--;
     share_sub(share, dirty_count_of(k), 1);
-    (*space)--;
-    uint32_t last = dirty_units[--dirty_count];
-    dirty_units[at] = last;
-    units[last].dirty_at = at; /* u's own place when it was the last */
     units[u].charged = NONE;
     units[u].dirt = 0;
-    units[u].dirty_at = NONE;
 }
 
 /* Whether a page holds nothing but zeros. */
@@ -990,7 +975,7 @@ static int64_t unit_shadow(uint32_t u, int take) {
  * being full then: its committed revision read from the drive into a
  * unit, which is what its node describes. 0, SYS_E_FULL or SYS_E_IO. */
 static int64_t unit_shadow_read(uint32_t u) {
-    if ((!units[u].dirt && !block_discarded(units[u].space, units[u].index))
+    if ((!units[u].dirt && !block_discarded(units[u].space, units[u].index, u))
         || units[u].shadow != NONE)
     {
         sv_die("bug: a shadow read for a clean or shadowed unit");
@@ -1023,7 +1008,7 @@ static void unit_pin(uint32_t u) {
 static uint32_t unit_load(
     uint32_t space, uint32_t index, uint32_t keep, bool snapshot, int64_t* err) {
     uint32_t u = unit_find(space, index);
-    bool     zero = block_discarded(space, index) && !snapshot;
+    bool     zero = block_discarded(space, index, u) && !snapshot;
     if (zero && u != NONE && units[u].snaps) {
         unit_pin(u);
         u = NONE;
@@ -1053,7 +1038,7 @@ static uint32_t unit_committed(uint32_t space, uint32_t index, int64_t* err) {
     }
     /* With only snapshot windows (including the first map), a pending
      * discard can share the original until a live window needs zeros. */
-    bool working_zero = block_discarded(space, index) && units[u].maps != units[u].snaps;
+    bool working_zero = block_discarded(space, index, u) && units[u].maps != units[u].snaps;
     if (!working_zero && !units[u].dirt && units[u].writers == 0 && units[u].shadow == NONE) {
         return u;
     }
@@ -1114,7 +1099,7 @@ static void unit_idle(uint32_t u) {
     if (units[u].maps != 0 || units[u].dirt || units[u].shadow_of != NONE) {
         sv_die("bug: an idle unit that is mapped, dirty or a shadow");
     }
-    if (block_discarded(units[u].space, units[u].index))
+    if (block_discarded(units[u].space, units[u].index, u))
         unit_detach(u); /* the committed shadow and the live zeros differ */
     uint32_t s = units[u].shadow;
     if (s != NONE) {
@@ -1317,7 +1302,7 @@ static uint64_t space_flags(uint32_t space) {
 /* Revoke live grants using GARDEN_TASK_UNMAP (linux/task-map.h).
  * window_detach also records a busy VM's deferred revoke before a unit is reused.
  * Snapshots keep the same pages even if the space's working revision changes. */
-static void discard_windows(uint32_t space, const uint64_t bits[DISCARD_WORDS]) {
+static void discard_windows(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
     for (uint32_t k = 0; k < sv_cell_count; k++) {
         struct cell* c = sv_cell(k);
         for (uint32_t w = 0; w < c->space_window_top; w++) {
@@ -1327,7 +1312,12 @@ static void discard_windows(uint32_t space, const uint64_t bits[DISCARD_WORDS]) 
                 window_detach(c, w);
         }
     }
-    for (uint32_t i = 0; i < DISCARD_WORDS; i++) {
+}
+
+/* All selected live grants are gone. Cleaning a dirty unit can clear
+ * its bit in bits, so walk a copy of each word. */
+static void discard_units(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
+    for (uint32_t i = 0; i < BLOCK_WORDS; i++) {
         for (uint64_t word = bits[i]; word; word &= word - 1) {
             uint32_t u = unit_find(space, i * 64 + (uint32_t)__builtin_ctzll(word));
             if (u == NONE)
@@ -1343,46 +1333,39 @@ static void discard_windows(uint32_t space, const uint64_t bits[DISCARD_WORDS]) 
     }
 }
 
-static void discard_abandon(uint32_t space) {
-    if (store_space_state(space)->discarded) {
-        uint64_t* bits = discards[store_space_state(space)->object];
-        discard_windows(space, bits);
-        memset(bits, 0, sizeof discards[0]);
-        store_space_state(space)->discarded = 0;
+/* No live holder outside the replicator remains. A mapped dirty unit
+ * still in use by the replicator keeps the entire working set alive. */
+static void abandon(uint32_t space, bool watched) {
+    struct store_space_state* state = store_space_state(space);
+    if (!state->dirty && !state->discarded)
+        return;
+    uint64_t* bits = pending[state->object];
+    if (watched) {
+        for (uint32_t i = 0; i < BLOCK_WORDS; i++) {
+            for (uint64_t word = bits[i]; word; word &= word - 1) {
+                uint32_t u = unit_find(space, i * 64 + (uint32_t)__builtin_ctzll(word));
+                if (u != NONE && units[u].dirt && units[u].maps)
+                    return;
+            }
+        }
+        if (state->discarded)
+            discard_windows(space, bits);
+        fills.watched += state->dirty;
+    } else {
+        fills.discards += state->dirty;
     }
+    discard_units(space, bits);
+    if (state->dirty)
+        sv_die("bug: dirty units left after abandonment");
+    memset(bits, 0, sizeof pending[0]);
+    state->discarded = 0;
 }
 
-/* Nothing can map the space now, so what holds it is dirt and the dirty
- * units' shadows: a clean unit goes with its last window (window_release),
- * an old revision with its last snapshot window, and a window needs a
- * capability. Each dirty unit clean and free, its shadow with it; then no
- * unit holds the space, which its count of units says. A walk of the
- * pool's dirty units, from the last, since a unit made clean takes the
- * last one's place: once at the end of every space's last capability, a
- * cell's end among them, where a walk of every unit would grow with the
- * pool. */
 void space_discard(uint32_t space) {
     locked();
-    if (space >= store_space_end()) {
-        sv_die("bug: a discard of no space of the store");
-    }
-    for (uint32_t k = dirty_count; k-- > 0;) { /* Bound: the dirty units */
-        uint32_t u = dirty_units[k];
-        if (units[u].space != space) {
-            continue;
-        }
-        if (units[u].maps != 0 || units[u].snapshot || units[u].shadow_of != NONE) {
-            sv_die("bug: a space without a capability has a unit mapped, pinned or a shadow dirty");
-        }
-        unit_detach(u); /* the shadow free: no window maps it */
-        unit_clean(u);
-        unit_release(u);
-        fills.discards++;
-    }
-    discard_abandon(space);
-    if (store_space_state(space)->units != 0 || store_space_state(space)->dirty != 0) {
+    abandon(space, false);
+    if (store_space_state(space)->units)
         sv_die("bug: a unit left of a space without a capability");
-    }
 }
 
 /* A new space ends at once, so that its id finds nothing from the drop on
@@ -1713,7 +1696,9 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     uint64_t first = s->b;
     uint64_t count = s->c;
     uint32_t ci = (uint32_t)(cap - c->caps.slots);
-    if (count == 0 || first > blocks || count > blocks - first
+    /* A store record can be wider than a Space and its pending bitmap. */
+    uint64_t limit = blocks < SYS_SPACE_BLOCKS_MAX ? blocks : SYS_SPACE_BLOCKS_MAX;
+    if (count == 0 || first > limit || count > limit - first
         || cap_maps_any(c, ci, space, first, count))
     {
         return SYS_E_INVALID;
@@ -1813,7 +1798,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     store_space_info(space, id, &blocks, &generation, &flags);
     if (flags & SYS_SPACE_DELETING)
         return SYS_E_INVALID;
-    uint64_t selected[DISCARD_WORDS] = { 0 }, needed[DISCARD_WORDS] = { 0 };
+    uint64_t selected[BLOCK_WORDS] = { 0 }, needed[BLOCK_WORDS] = { 0 };
     if (blocks > SYS_SPACE_BLOCKS_MAX)
         blocks = SYS_SPACE_BLOCKS_MAX;
     uint32_t last = 0, added = 0, removed = 0;
@@ -1824,13 +1809,13 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
             return SYS_E_INVALID;
         last = r.first + r.count;
         for (uint32_t b = r.first; b < last; b++) {
-            if (block_discarded(space, b))
+            uint32_t u = unit_find(space, b);
+            if (block_discarded(space, b, u))
                 continue;
             uint64_t pages[PAGE_WORDS];
             if (store_block_pages(space, b, pages) < 0)
                 return SYS_E_IO;
             uint64_t bit = SYS_U64(1) << (b % 64);
-            uint32_t u = unit_find(space, b);
             if (!pages_none(pages)) {
                 needed[b / 64] |= bit;
                 if (++added > SPACE_DIRTY_MAX - store_space_state(space)->discarded)
@@ -1848,42 +1833,12 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     if (!removed && !added)
         return 0;
     discard_windows(space, selected);
+    discard_units(space, selected);
     store_space_state(space)->object = cap->object;
-    for (uint32_t i = 0; i < DISCARD_WORDS; i++)
-        discards[cap->object][i] |= needed[i];
+    for (uint32_t i = 0; i < BLOCK_WORDS; i++)
+        pending[cap->object][i] |= needed[i];
     store_space_state(space)->discarded += added;
     return 0;
-}
-
-/* The space's writes not yet committed discarded while capabilities still
- * name it: every dirty unit freed, its shadow an old revision where a
- * snapshot window maps it (unit_detach), as space_discard does at an
- * object's end. Nothing changes when a window maps a dirty unit of it. */
-static void space_discard_watched(uint32_t space) {
-    for (uint32_t k = 0; k < dirty_count; k++) { /* Bound: the dirty units */
-        const struct unit* x = &units[dirty_units[k]];
-        if (x->space != space) {
-            continue;
-        }
-        if (x->snapshot || x->shadow_of != NONE) {
-            sv_die("bug: an old revision or a shadow among the dirty units");
-        }
-        if (x->maps != 0) {
-            return;
-        }
-    }
-    for (uint32_t k = dirty_count;
-         k-- > 0;) { /* Bound: the same, from the last, as space_discard */
-        uint32_t u = dirty_units[k];
-        if (units[u].space != space) {
-            continue;
-        }
-        unit_detach(u);
-        unit_clean(u);
-        unit_release(u);
-        fills.watched++;
-    }
-    discard_abandon(space);
 }
 
 /* Keep uncommitted pages while a live capability outside the replicator
@@ -1909,7 +1864,7 @@ void space_cap_gone(uint32_t object) {
     if (theirs != o->holds - o->snapshot_holds) {
         return; /* a cell holds it, or a message does */
     }
-    space_discard_watched(o->space);
+    abandon(o->space, true);
 }
 
 /* Copy both bounded lists out of cell RAM. Saves the capabilities to
@@ -1977,25 +1932,24 @@ static int64_t commit_handles(
  * clean, its shadow taken first if it has none, the block as committed,
  * none when no unit of its kind is free, and the commit hashes; and the
  * unit charged to c's share. A unit dirty already is charged already. */
-static bool unit_dirty(struct cell* c, uint32_t u) {
+static bool unit_dirty(struct cell* c, const struct window* win, uint32_t u) {
     if (units[u].snaps != 0) {
         sv_die("bug: a store under snapshot windows"); /* the writable window split them off */
     }
     if (units[u].dirt) {
         return true;
     }
-    if (block_discarded(units[u].space, units[u].index)) {
+    if (block_discarded(units[u].space, units[u].index, u)) {
         /* A sparse overwrite must also clear committed pages absent from
          * the new working copy. Keep its old descriptor for the diff. */
         if (units[u].shadow != NONE)
             memcpy(&nodes[u], &nodes[units[u].shadow], sizeof nodes[u]);
         else if (store_block_read(units[u].space, units[u].index, staged, &nodes[u]) < 0)
             return false;
-        discard_forget(units[u].space, units[u].index);
     } else if (units[u].shadow == NONE) {
         (void)unit_shadow(u, 0);
     }
-    unit_charge(c, u);
+    unit_charge(c, u, c->caps.slots[win->cap].object);
     return true;
 }
 
@@ -2006,13 +1960,11 @@ static bool unit_dirty(struct cell* c, uint32_t u) {
  * Asked before a load, so that a refused store loads nothing; the table
  * asked for a unit another window loaded only at a full share or space. */
 static int dirt_refused(struct cell* c, const struct window* win) {
+    const struct store_space_state* state = store_space_state(win->space);
     if (cell_share(c)->dirty[block_small(win->index)] < SYS_DIRTY_SHARE
-        && (store_space_state(win->space)->dirty + store_space_state(win->space)->discarded
-                < SPACE_DIRTY_MAX
-            || block_discarded(win->space, win->index)))
-    {
+        && (state->dirty + state->discarded < SPACE_DIRTY_MAX
+            || marked(pending[state->object], win->index)))
         return 0;
-    }
     uint32_t u = win->unit != NONE ? win->unit : unit_find(win->space, win->index);
     return u == NONE || !units[u].dirt;
 }
@@ -2027,7 +1979,7 @@ static enum space_access window_open(struct cell* c, uint32_t w) {
     if ((win->flags & WINDOW_OPEN) != 0) {
         return SPACE_ACCESS_AGAIN; /* The grant may already be writable. */
     }
-    if (!unit_dirty(c, win->unit))
+    if (!unit_dirty(c, win, win->unit))
         return SPACE_ACCESS_UNREADABLE;
     win->flags |= WINDOW_OPEN;
     window_update(c, w);
@@ -2071,7 +2023,7 @@ static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
     if (u == NONE) {
         return err == SYS_E_IO ? SPACE_ACCESS_UNREADABLE : SPACE_ACCESS_NO_UNIT;
     }
-    if (store && !unit_dirty(c, u)) {
+    if (store && !unit_dirty(c, win, u)) {
         if (units[u].maps == 0)
             unit_idle(u);
         return SPACE_ACCESS_UNREADABLE;
@@ -2289,88 +2241,46 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
 
 /* ---- COMMIT ------------------------------------------------------------- */
 
-/* A dirty block a COMMIT writes: its unit, keyed by its space and its
- * index, so that sorted by the key the transaction's writes come as the
- * store takes them, space by space, each space's blocks in increasing
- * order (store_tx_write). */
+/* The low-space retry records which pending blocks need no write. */
 struct commit_block {
-    uint64_t key;
+    uint32_t space;
+    uint32_t index;
     uint32_t unit;
     uint32_t unchanged; /* proved equal to the committed block on a low-space retry */
 };
 
 static struct commit_block commit_blocks[OSTORE_TX_BLOCKS_MAX]; /* a transaction's at the most */
 
-static void commit_sift(struct commit_block* a, uint32_t root, uint32_t n) {
-    for (uint32_t k = 0; k < 32; k++) { /* Bound: the depth of a heap of the list's size */
-        uint32_t c = 2 * root + 1;
-        if (c >= n) {
-            return;
-        }
-        if (c + 1 < n && a[c + 1].key > a[c].key) {
-            c++;
-        }
-        if (a[root].key >= a[c].key) {
-            return;
-        }
-        struct commit_block x = a[root];
-        a[root] = a[c];
-        a[c] = x;
-        root = c;
-    }
-}
-
-/* Heapsort by key: no recursion, n log n. */
-static void commit_sort(struct commit_block* a, uint32_t n) {
-    for (uint32_t i = n / 2; i-- > 0;) {
-        commit_sift(a, i, n);
-    }
-    for (uint32_t end = n; end > 1; end--) {
-        struct commit_block x = a[0];
-        a[0] = a[end - 1];
-        a[end - 1] = x;
-        commit_sift(a, 0, end - 1);
-    }
-}
-
-/* Pass 1: the dirty units of these spaces, the blocks the transaction
- * writes, into commit_blocks in the order the store takes them. Their
- * count, which is the sum of the spaces' counts of dirty units that
- * space_op_commit held to one transaction's before it closed anything. */
+/* commit_handles deduplicates Spaces. The store needs each Space's
+ * writes together and its blocks in increasing order, which the bitmap
+ * gives directly. Check both counts before submitting any write. */
 static uint32_t commit_list(const uint32_t* spaces, uint32_t n) {
     uint32_t count = 0;
-    for (uint32_t k = 0; k < dirty_count; k++) { /* Bound: the dirty units */
-        uint32_t u = dirty_units[k];
-        if (units[u].space == NONE || !units[u].dirt) {
-            sv_die("bug: a free or clean unit among the dirty");
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (spaces[i] == units[u].space) {
-                if (count == OSTORE_TX_BLOCKS_MAX) {
-                    sv_die("bug: a COMMIT's dirty blocks past its spaces' counts");
-                }
-                uint64_t key = (uint64_t)units[u].space << 32 | units[u].index;
-                commit_blocks[count++] = (struct commit_block){ key, u, 0 };
-                break;
-            }
-        }
-    }
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t space = spaces[i];
-        if (!store_space_state(space)->discarded)
+        uint32_t                        space = spaces[i];
+        const struct store_space_state* state = store_space_state(space);
+        if (!state->dirty && !state->discarded)
             continue;
-        const uint64_t* bits = discards[store_space_state(space)->object];
-        for (uint32_t j = 0; j < DISCARD_WORDS; j++) {
+        const uint64_t* bits = pending[state->object];
+        uint32_t        dirty = 0, discarded = 0;
+        for (uint32_t j = 0; j < BLOCK_WORDS; j++) {
             for (uint64_t word = bits[j]; word; word &= word - 1) {
                 uint32_t b = j * 64 + (uint32_t)__builtin_ctzll(word);
+                uint32_t u = unit_find(space, b);
+                if (u != NONE && units[u].dirt) {
+                    dirty++;
+                } else {
+                    u = NONE;
+                    discarded++;
+                }
                 if (count == OSTORE_TX_BLOCKS_MAX)
                     sv_die("bug: too many blocks in an admitted COMMIT");
-                commit_blocks[count++] =
-                    (struct commit_block){ (uint64_t)space << 32 | b, NONE, 0 };
+                commit_blocks[count++] = (struct commit_block){ space, b, u, 0 };
             }
         }
+        if (dirty != state->dirty || discarded != state->discarded)
+            sv_die("bug: pending data or discard count mismatch");
     }
-    commit_sort(commit_blocks, count);
     return count;
 }
 
@@ -2414,10 +2324,7 @@ static int64_t commit_begin(const struct commit* tx, struct ostore_tx_size full,
         commit_blocks[k].unchanged = content == COMMIT_SAME;
         if (content != COMMIT_SAME)
             store_tx_count(
-                &size,
-                (uint32_t)(commit_blocks[k].key >> 32),
-                (uint32_t)commit_blocks[k].key,
-                content == COMMIT_DATA);
+                &size, commit_blocks[k].space, commit_blocks[k].index, content == COMMIT_DATA);
     }
     if (size.blocks == 0) {
         /* Submit one unchanged block to advance the generation. Its data,
@@ -2437,8 +2344,8 @@ static void commit_write(uint32_t count) {
     for (uint32_t k = 0; k < count; k++) {
         uint32_t u = commit_blocks[k].unit;
         if (u == NONE) {
-            uint32_t space = (uint32_t)(commit_blocks[k].key >> 32);
-            uint32_t index = (uint32_t)commit_blocks[k].key;
+            uint32_t space = commit_blocks[k].space;
+            uint32_t index = commit_blocks[k].index;
             store_tx_discard(space, index);
             u = unit_find(space, index);
             if (u != NONE) {
@@ -2449,7 +2356,9 @@ static void commit_write(uint32_t count) {
                     store_zero_node(&nodes[u]);
                 }
             }
-            discard_forget(space, index);
+            struct store_space_state* state = store_space_state(space);
+            pending_remove(state, index);
+            state->discarded--;
             continue;
         }
         struct unit* unit = &units[u];
