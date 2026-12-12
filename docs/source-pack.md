@@ -78,5 +78,5 @@ after the root in graph scratch, rejects duplicates before WANT and
 saves that order for comparison with its own walk at END. It buffers
 one record, sized for the largest missing object, across PACK boundaries.
 The compiler's whole-tree limits and the boot slot's binary limits apply
-separately. A failed `src status` can include a diagnostic after the
-counters, including the limit hit on the receiving Garden.
+separately. For a failed transfer, `src status` returns the counters on
+stdout and any diagnostic, including a limit hit, on stderr.

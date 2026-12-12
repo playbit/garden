@@ -1607,7 +1607,7 @@ static int shared_source(const struct source_request* q) {
             last ? peer.bytes : 0,
             (unsigned long long)(last ? elapsed : 0));
         if (last && fetch_failed && !peer.fetching && !ap_pending && fetch_error_size)
-            out_bytes(g->out, fetch_error, fetch_error_size);
+            out_bytes(g->err, fetch_error, fetch_error_size);
         if (publication != PUB_NONE && !memcmp(root, publish_root, 32))
             out_put(
                 g->out,
