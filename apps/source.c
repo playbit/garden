@@ -743,6 +743,8 @@ static int compile_program(struct graph* g, const char* name) {
         status = build_result();
         complete = 0;
     } else {
+        /* An interrupted job can still have reply bytes in the stream.
+         * A full queue that cannot admit them aborts the exchange like a timeout. */
         retire_compiler();
         out_printf(
             g->err,
@@ -2013,7 +2015,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
                        : job_answer(reply, q.deadline);
-            if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
+            if ((sent < 0 && sent != SYS_E_CLOSED && sent != SYS_E_FULL)
+                || cell_cap_drop(reply) < 0)
                 fail("private build completion");
             continue;
         }

@@ -112,8 +112,9 @@ function show(bytes) {
 try {
 	const support = await checkSupport();
 	status.textContent = `${navigator.userAgent}\nsupport: ${JSON.stringify(support)}`;
-	const response = await fetch("./resource-programs");
-	if (!response.ok) throw new Error(`resource-programs: HTTP ${response.status}`);
+	const manifest = compiler ? "resource-programs-compiler" : "resource-programs";
+	const response = await fetch(`./${manifest}`);
+	if (!response.ok) throw new Error(`${manifest}: HTTP ${response.status}`);
 	const args = bootArgs(names, words, await response.text());
 	const base = readBase(params.get("blobReadBase") || "https://blob.garden");
 	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda webblob=1 ${args}`;

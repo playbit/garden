@@ -56,3 +56,19 @@ The guest architectural counter reported 759–760 ms for the synchronous
 loop and 137 ms for the batched loop across the six boots. All six exited
 successfully. The Chromium run of `tests/waituntil` also passed and
 reported its expected deadlock with the paused sleeper.
+
+### Mac Virtualization.framework
+
+The same M5 Max ran `./run.sh incognito=1 _build/tests/hello.bin`
+with native AArch64 cells, Garden Linux 7.3.3, four vCPUs, 2,048 MiB of
+guest RAM, and no nesting. Both images used the same kernel and runner.
+The baseline was Garden `3f70a315`. Each image booted twice, with the
+order reversed for the second pair. Times in ms are from `CLOCK` for
+one million operations.
+
+| Image | Synchronous NOPs | Batched NOPs |
+|---|---:|---:|
+| Baseline | 1,142, 1,155 | 5, 6 |
+| Wait for new entries | 1,136, 1,142 | 5, 5 |
+
+All four boots printed Hello and exited successfully.

@@ -7,6 +7,7 @@ MUSL_CROSS_ROOT ?= $(HOME)/playbit/llvm/build-target/aarch64-linux
 export MUSL_CROSS_ROOT
 TOOLCHAIN ?= linux/compiler/musl.cmake
 NATIVE_TOOLS ?= /opt/homebrew/opt/llvm/bin
+WORKER_BINARIES := $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/garden-cc-service
 
 ifeq ($(TARGET),web)
 # The smaller native LLVM build increased cold build time in Chromium.
@@ -16,7 +17,7 @@ WORKER_UNWIND := ON
 WORKER_LTO := OFF
 WORKER_EPHEMERAL_CC := ON
 GUEST_CC_PACKAGE := $(WORKER_BUILD)
-GUEST_CC_INPUTS := $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/garden-cc-service
+GUEST_CC_INPUTS := $(WORKER_BUILD)/worker.ok
 .PHONY: force-worker-flags
 $(WORKER_BUILD)/cell.flags: force-worker-flags
 	@mkdir -p $(@D)
@@ -34,12 +35,18 @@ GUEST_CC_INPUTS := $(GUEST_LLVM_PKG)/package.ok deps/llvm/guest-package
 .PHONY: linux-worker-package
 GUEST_LLVM_DIST := _build/deps/garden-llvm-$(LLVM_RELEASE)-aarch64-linux.tar.xz
 linux-worker-package: $(GUEST_LLVM_DIST)
-$(GUEST_LLVM_DIST): $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/garden-cc-service linux/compiler/package.py linux/compiler/musl-COPYRIGHT
+$(GUEST_LLVM_DIST): $(WORKER_BUILD)/worker.ok linux/compiler/package.py linux/compiler/musl-COPYRIGHT
 	python3 linux/compiler/package.py $(LLVM_SOURCE) $(LLVM_PKG) $(WORKER_BUILD) $@
 	shasum -a 256 $@
 endif
 
-$(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/garden-cc-service &: deps/llvm/package $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOOLCHAIN) \
+# One make target owns both binaries. If either was removed, rerun the recipe.
+ifneq ($(words $(wildcard $(WORKER_BINARIES))),2)
+.PHONY: worker-binary-missing
+$(WORKER_BUILD)/worker.ok: worker-binary-missing
+endif
+
+$(WORKER_BUILD)/worker.ok: deps/llvm/package $(LLVM_SOURCE)/source.ok $(LLVM_PKG)/package.ok $(TOOLCHAIN) \
     $(wildcard linux/compiler/*.c) linux/compiler/CMakeLists.txt linux/compiler/worker.mk \
     deps/llvm/garden-llvm.cpp deps/llvm/cc1.py cell/build.h cell/build_cache.h cell/init.h \
     cell/sys.h lib/kv.h lib/sha256.c lib/sha256.h $(if $(filter web,$(TARGET)),$(WORKER_BUILD)/cell.flags) | check-release-compiler
@@ -67,6 +74,7 @@ $(WORKER_BUILD)/garden-llvm $(WORKER_BUILD)/garden-cc-service &: deps/llvm/packa
 	$(LLVM_BIN)/llvm-strip -o $(WORKER_BUILD)/garden-cc-service $(WORKER_BUILD)/build/bin/garden-cc-service
 	@$(LLVM_BIN)/llvm-readelf -h -l -d $(WORKER_BUILD)/garden-llvm > $(WORKER_BUILD)/elf.txt
 	@awk '/Machine:.*AArch64/ { arm=1 } /INTERP|NEEDED|DYNAMIC/ { dynamic=1 } END { exit !arm || dynamic }' $(WORKER_BUILD)/elf.txt
+	@touch $@
 
 $(B)/cc-files: $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
 	@python3 linux/compiler/image.py $@ $(GUEST_CC_PACKAGE) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)

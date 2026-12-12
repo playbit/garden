@@ -12,8 +12,10 @@ if [ "$#" -eq 0 ]; then
 fi
 gen=_build/linux/gen_init_cpio
 image=garden
+resources=resource-programs
 if [ "$1" = --compiler ]; then
   image=garden-compiler
+  resources=resource-programs-compiler
   shift
 fi
 for f in "$b/sv" "$b/cell-launcher"; do
@@ -54,16 +56,12 @@ done | LC_ALL=C sort -u)
 } > "$b/$image.list"
 # Use the same executable-manifest reader as run.sh, including for programs
 # built by hand. The page consults these guest paths before choosing init.
-if [ "$image" = garden ]; then
-  : > "$b/resource-programs.tmp"
-  for bin in $bins; do
-    needs=$(_build/garden --binary-needs-resources "$b/$bin")
-    if [ "$needs" = 1 ]; then echo "/garden/_build/$bin" >> "$b/resource-programs.tmp"; fi
-  done
-fi
+: > "$b/$resources.tmp"
+for bin in $bins; do
+  needs=$(_build/garden --binary-needs-resources "$b/$bin")
+  if [ "$needs" = 1 ]; then echo "/garden/_build/$bin" >> "$b/$resources.tmp"; fi
+done
 "$gen" "$b/$image.list" > "$b/$image.cpio.tmp"
 mv "$b/$image.cpio.tmp" "$b/$image.cpio"
-if [ "$image" = garden ]; then
-  mv "$b/resource-programs.tmp" "$b/resource-programs"
-fi
+mv "$b/$resources.tmp" "$b/$resources"
 ls -l "$b/$image.cpio"
