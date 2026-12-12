@@ -96,7 +96,7 @@ void field_write(struct checker* ck, const struct place* pl) {
  * through a block or a branch; a context whose type has variables expects
  * none and asks it of the type unification found (check_arg, cons_field). */
 void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl) {
-    if (pl->dep == 0 || t == TY_ERR) {
+    if ((!pl->dep && !pl->slice) || t == TY_ERR) {
         return;
     }
     uint32_t v = want;
@@ -106,7 +106,10 @@ void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place
     if (ck->types[v].kind == TY_VIEW && ck->types[type_through(ck, t)].kind != TY_VIEW
         && type_fits(ck, t, want, 0))
     {
-        field_write(ck, pl);
+        if (pl->slice)
+            immutable_error(ck, pl);
+        else
+            field_write(ck, pl);
     }
 }
 
@@ -502,7 +505,7 @@ static uint32_t check_index(
     if (range) {
         check_expr(ck, e->b, 0, 0, NULL);
         /* a range of a slice is a slice: read-only stays read-only */
-        if (slice) {
+        if (slice || bp.slice) {
             return type_new(ck, TY_SLICE, elem, 0);
         }
         /* Any other range is a view, which is written through (lang.md 2,

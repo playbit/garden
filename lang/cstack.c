@@ -260,7 +260,23 @@ void finish_tuple(struct emitter* em, uint32_t type, const char* value) {
     tuple_copy(em, NULL, type, value, NULL, NULL, NULL, TUPLE_FINISH);
 }
 
-void assign_value(struct emitter* em, uint32_t type, const char* dst, const char* src) {
+void assign_value(
+    struct emitter* em, uint32_t type, const char* dst, const char* src, int indirect) {
+    if (indirect && tinfo_get(em->st, type, 0)->mapped) {
+        char cb[CX_MAX];
+        ctype(em, type, cb);
+        if (type_is_numeric(type))
+            eline(
+                em,
+                "__atomic_store((volatile %s*)&%s, &(%s){%s}, __ATOMIC_RELAXED);",
+                cb,
+                dst,
+                cb,
+                src);
+        else
+            eline(em, "*(volatile %s*)&%s = %s;", cb, dst, src);
+        return;
+    }
     char home[CX_MAX];
     int  parts = tinfo_get(em->st, type, 0)->tuple_parts;
     if (parts) {
@@ -459,7 +475,10 @@ static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t 
     snprintf(name, sizeof name, "t%u", ++em->temps);
     for_head(em, name, "0", len, i);
     em->indent++;
-    eline(em, "((%s*)(%s + 1))[%s] = %s[%s];", ctype(em, ty(em, want)->a, cb), dst, i, data, i);
+    char elem[CX_MAX];
+    snprintf(elem, sizeof elem, "%s[%s]", data, i);
+    mapped_read(em, ty(em, want)->a, elem);
+    eline(em, "((%s*)(%s + 1))[%s] = %s;", ctype(em, ty(em, want)->a, cb), dst, i, elem);
     eclose(em);
 }
 
@@ -727,8 +746,7 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         temp_init(em, elem, init, out);
         return;
     }
-    xemit(em, v, val);
-    coerce(em, val, ntype(em, v), elem, val);
+    xas(em, v, elem, val);
     if (may_run(em, xs)) {
         char tmp[CX_MAX];
         temp_init(em, elem, val, tmp); /* the value before the buffer's expression runs */
@@ -764,21 +782,53 @@ void xtrim(struct emitter* em, uint32_t n) {
     eline(em, "%s.len = 0;", lvalue(em, p, xt, b));
 }
 
-/* map m -> opt view byte: the address and size sv granted, or None on a
- * refusal. Code that needs an object again can keep the view beside its
- * handle (docs/lang.md 2, "Binding and references"). */
+/* One grant per handle. The byte form keeps its historical permissions.
+ * For a typed mapping check the actual grant, including on imported caps.
+ * Every plain type's alignment divides the page and its own size. */
 void xmap(struct emitter* em, uint32_t n, char* out) {
-    char v[CX_MAX];
-    char info[CX_MAX];
-    char p[CX_MAX];
-    char init[CX_MAX * 2 + 24];
-    xemit(em, at(em, n)->b, v);
+    uint32_t a = at(em, n)->b;
+    int      typed = at(em, a)->next != 0;
+    while (at(em, a)->next)
+        a = at(em, a)->next;
+    uint32_t result = ntype(em, n);
+    int      slice = ty(em, result)->kind == TY_SLICE;
+    uint32_t elem = ty(em, slice ? result : ty(em, result)->a)->a;
+    uint32_t stride = tinfo_get(em->st, elem, 0)->size;
+    char     v[CX_MAX];
+    char     info[CX_MAX];
+    char     p[CX_MAX];
+    char     init[CX_MAX * 2 + 24];
+    xemit(em, a, v);
     temp_c(em, "struct sys_mem_info", NULL, info);
     snprintf(init, sizeof init, "cell_mem_map(%s, &%s)", v, info);
     temp_c(em, "void*", init, p);
-    temp_new(em, ntype(em, n), out); /* an opt view is the view, its data null for None */
-    eline(em, "%s.data = (uint8_t*)%s;", out, p);
-    eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
+    if (typed) {
+        const char* rights = slice ? "SYS_RIGHT_READ" : "(SYS_RIGHT_READ | SYS_RIGHT_WRITE)";
+        eline(
+            em,
+            "if (%s && ((%s.rights & %s) != %s || %s.size %% %uu)) %s = 0;",
+            p,
+            info,
+            rights,
+            rights,
+            info,
+            stride,
+            p);
+    }
+    temp_new(em, result, out);
+    if (slice) {
+        eline(
+            em,
+            "%s = %s ? g_slice_lend(%s, %s.size / %uu) : (struct g_slice){0};",
+            out,
+            p,
+            p,
+            info,
+            stride);
+    } else {
+        eline(em, "%s.data = %s;", out, p);
+        eline(em, "%s.len = %s ? (int64_t)(%s.size / %uu) : 0;", out, p, info, stride);
+    }
 }
 
 /* std.display.map d k -> opt view byte: the Display's frame buffer k mapped as

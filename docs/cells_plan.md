@@ -191,40 +191,28 @@ treats the peer as untrusted in both cases.
 
 ## 4) Step C2: typed views of a Memory object
 
-Today `map m` gives a `view byte`, and a program reads numbers out of it
-with `load T bytes off` and writes them with `store`. A worker that sums
-a row of pixels pays a bounds check and an offset computation for each
-value, and the code does not say what the memory holds.
+**Decided 2026-12-09 (was Q4).** Write `map T m` for typed access and
+`map m` for bytes.
 
-To build: `map T m` gives `opt view T`, a view of the whole object as
-elements of `T`, with ordinary indexing, slicing and `for`.
+**C2a.** [Typed mappings](lang.md#typed-mappings) use ordinary views,
+slices and borrows. A writer can use
+`map u32 m` and a worker holding a READ clone can use `map slice u32 m`.
+The compiler captures each numeric read once. A composite copy can mix
+writes. [Tile measurements](measurements/typed-memory.md) compare a
+mapped pixel loop with byte offsets and a private array.
 
-- `T` is a **plain** type: a number, or a record or fixed array of plain
-  types. Every bit pattern of a plain type is a valid value, so nothing
-  another cell writes can make an invalid one. `bool`, variants, options,
-  links and handles are not plain.
-- A mapping of a read-only clone is a `slice T`. **Guess:** today it is a
-  `view byte` whose writes fault, which this would tidy.
-- Two cells that write the same element race. G gives the value one of
-  them wrote, never a torn check. Ordering is the program's business,
-  through `std.atomic` or by giving each worker its own range.
+```mermaid
+flowchart LR
+    M["4,096-byte Memory"] -->|writer| V["map u32 m<br/>1,024 pixels"]
+    M -->|READ clone| S["map slice u32 reader<br/>1,024 pixels"]
+    S -->|"pixels[7]"| T["one local u32"]
+    T --> C["bounds check"]
+    T --> U["index used after check"]
+```
 
-One design point decides the cost. A view of memory that another cell can
-write must compile every G read to exactly one machine load. Otherwise the
-C compiler may read twice, and a value that passed a check can differ when
-used. **Guess:** the generated C reads mapped views with plain loads today,
-which allows that. Single loads block vectorising, which is most of the
-gain for pixel and sample loops. So:
-
-- **C2a.** Typed views whose every read is one load. Sound under sharing.
-  Measure a tile loop against `load`/`store` and against a private buffer.
-- **C2b.** If C2a shows the loss, a typed view of memory this cell holds
-  alone compiles as a private buffer does. A cell holds memory alone when
-  it was lent to it (C3), because the supervisor revokes the lender's
-  mappings for the length of the loan.
-
-**Decided 2026-12-09 (was Q4):** the spelling is `map T m`, and `map m`
-stays as the byte form.
+**C2b** needs proof of exclusive access before using private-buffer
+code for a mapping. Revoking the lender's window alone leaves existing
+clones able to read. C3 by itself does not give that proof.
 
 ## 5) Step C3: lend memory for the length of a call
 
@@ -248,7 +236,7 @@ sequenceDiagram
     participant S as supervisor
     participant B as worker cell
     A->>S: send Job with pixels lent
-    S->>B: Job, pixels mapped for B alone
+    S->>B: Job, pixels mapped by B
     Note over A: other coroutines of the cell keep running
     B->>B: work in place
     B->>S: drop pixels, or end
@@ -289,7 +277,7 @@ above.
 flowchart LR
     C1["C1 ring"] --> C2a["C2a typed views"]
     C2a --> C3["C3 lending"]
-    C3 --> C2b["C2b fast views of lent memory"]
+    C3 --> C2b["C2b fast views with proven exclusivity"]
     C1 -.-> M["measure on a quiet machine"]
 ```
 

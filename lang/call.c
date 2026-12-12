@@ -1032,6 +1032,17 @@ static uint32_t call_builtin(
             if (ck->sys_sig[s - 1] == TY_ERR) {
                 return TY_ERR; /* monotime without its MonoTime: said (lang/sys.c) */
             }
+            /* The prelude declares the byte form. With a type before the
+             * same handle argument, only the result changes. */
+            uint32_t mapped = 0;
+            if (!strcmp(bi->name, "map") && args && at(ck, args)->next) {
+                uint32_t t = type_from_exprs(ck, &args);
+                if (t == TY_ERR)
+                    return TY_ERR;
+                mapped = ck->types[t].kind == TY_SLICE
+                           ? t
+                           : type_new(ck, TY_OPT, type_new(ck, TY_VIEW, t, 0), 0);
+            }
             uint32_t bindings[FN_VARS_MAX] = { 0 };
             uint32_t saved_var_def = ck->var_def;
             ck->var_def = 0;
@@ -1050,7 +1061,7 @@ static uint32_t call_builtin(
                 ck->raw_store = 1;
                 persist_named(ck, 0, 1);
             }
-            return r;
+            return mapped ? mapped : r;
         }
         case SB_LOAD: return check_load(ck, bi->name, args);
         case SB_CONV: return check_conv(ck, name, args);

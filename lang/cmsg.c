@@ -1095,9 +1095,7 @@ void emit_msg_table(struct emitter* em) {
 /* The view byte of an argument: a view, or an arr or buffer of bytes. */
 static void view_arg(struct emitter* em, uint32_t a, char* out) {
     uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
-    char     v[CX_MAX];
-    xemit(em, a, v);
-    coerce(em, v, ntype(em, a), view, out);
+    xas(em, a, view, out);
 }
 
 /* endpoint T: the boot channel's record as both handles (lang.md 4: a wchan

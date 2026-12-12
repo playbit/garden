@@ -2627,6 +2627,27 @@ static void walk_call_block(
     }
 }
 
+/* A view, slice or ref can reach any part of a mapped element. Mark
+ * each layout once, after tinfo has ruled out cycles and excessive depth. */
+static void mark_mapped(struct stacks* st, uint32_t t, uint32_t depth) {
+    struct tinfo* info = tinfo_get(st, t, 0);
+    if (info->mapped)
+        return;
+    if (depth > TINFO_DEPTH_MAX) {
+        check_error(st->ck, 4, "Limit", "mapped types nest deeper than %u", TINFO_DEPTH_MAX);
+        return;
+    }
+    info->mapped = 1;
+    const struct type* x = ty(st, t);
+    if (x->kind == TY_FIX) {
+        mark_mapped(st, x->a, depth + 1);
+    } else if (x->kind == TY_REC) {
+        const struct node* body = at(st, at(st, st->ck->defs[x->a].node)->a);
+        for (uint32_t p = body->a; p; p = at(st, p)->next)
+            mark_mapped(st, field_type(st->ck, p), depth + 1);
+    }
+}
+
 static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* out) {
     const struct builtin* bi = sys_at(s);
     uint32_t              args = at(st, n)->b;
@@ -2884,6 +2905,23 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         uint32_t na = walk_args(st, args, list, xa, 1, held);
         call_shrinks(st, args, list, xa, na, 0, held);
         return;
+    }
+    if (!strcmp(bi->name, "map") && args) {
+        uint32_t result = out->type;
+        if (ty(st, result)->kind == TY_OPT)
+            result = ty(st, result)->a;
+        uint32_t elem = ty(st, result)->a;
+        if (!tinfo_get(st, elem, 0)->plain)
+            check_error(
+                st->ck,
+                E_SCHEMA,
+                "Schema",
+                "map requires plain elements, got %s",
+                type_str(st->ck, elem, buf));
+        else
+            mark_mapped(st, elem, 0);
+        while (at(st, args)->next)
+            args = at(st, args)->next; /* only the handle is evaluated */
     }
     uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
     if (!strcmp(bi->name, "recv") || !strcmp(bi->name, "yield")) {

@@ -1309,7 +1309,8 @@ static void walk(struct resolver* rs, uint32_t n) {
                 prog_named(rs, e->b);
                 break;
             }
-            if (types != 0) {
+            /* The one argument of map m is a value even if named like a type. */
+            if (types != 0 || (s && !strcmp(sys_at(s)->name, "map") && a && at(rs, a)->next)) {
                 a = type_run(rs, a, types == 2);
             }
             const struct node* head = at(rs, e->a);
