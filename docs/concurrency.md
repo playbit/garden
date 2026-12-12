@@ -287,7 +287,10 @@ A local send discovers a last reader's drop only when it tries to send.
 To release an idle direction, `sys.link.Reader` holds the sending end of
 a second, local Channel. Keep the reader whole while using its data end.
 The last holder's drop wakes the link, which retries Stop until the other
-link acknowledges it and drops its reader.
+link acknowledges it and drops its reader. This includes Channel 0,
+even when all eight slots are busy. Stop carries the next expected
+sequence number. An offer accepted before the close survives a lost
+acknowledgement. An offer still waiting for room releases its ends.
 
 The [test path](../src/tests/link.g) advances the two clocks even when
 it cuts the traffic between them. The far link dates a renewal from

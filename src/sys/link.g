@@ -37,7 +37,7 @@ fn reader m ref Delivery T -> Reader T = {
   Reader { try rx, try held }
 }
 
-type Port T = rec input opt rchan Offer T, output opt wchan Delivery T
+type Port T = rec input opt rchan Offer T, output opt wchan Delivery T, gone opt rchan bool
 type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6
 
 type Frame = rec
@@ -68,6 +68,7 @@ type State T = rec
   input opt rchan Offer T,
   output opt wchan Delivery T,
   opening opt task opt Offer T,
+  closing bool,
   offeredtx opt Writer T,
   offeredrx opt rchan T,
   needed int,
@@ -124,6 +125,7 @@ fn retire s ref State T, i int = {
   s.writes[i] = None
   s.watches[i] = None
   if i == 0 then {
+    s.opening = None
     s.input = None
     s.output = None
     s.offeredtx = None
@@ -145,7 +147,7 @@ fn attach s ref State T, id int, source opt rchan T, sink opt Writer T = {
     pull s i
   } else if let w = sink then {
     s.sinks[i] = Some (clone w.data)
-    s.watches[i] = Some (spawn coro takeone (-id) (clone w.gone) (clone s.done))
+    s.watches[i] = Some (spawn coro takeone (-id - 2) (clone w.gone) (clone s.done))
   }
 }
 
@@ -228,11 +230,14 @@ fn retain s ref State T, i int, f Frame = {
   s.lanes[i].next = s.now
 }
 
+-- Stop names the next message the sink expected. If the first Channel
+-- closes during an offer, settle the local delivery before sending Stop.
+-- Stop can then acknowledge a delivered offer even if Taken was lost.
 -- A negative id reports the last reader's drop. Stop travels reliably
 -- like Finish, but in the reverse direction. Cancellation can leave a
 -- completion for an already retired id. Wire ids are never recycled.
 fn completed s ref State T, event int = {
-  let id = if event < 0 then -event else event
+  let id = if event < 0 then -event - 2 else event
   let i = findlane s id
   if i < 0 || s.lanes[i].pending.len != 0 then return
   if s.lanes[i].reader then {
@@ -240,20 +245,25 @@ fn completed s ref State T, event int = {
     retain s i f
     return
   }
-  if event >= 0 then {
-    if let t = s.writes[i] then {
-      if try await t then {
-        if i == 0 then activate s s.lanes[i].seq
-        reply s Taken id s.lanes[i].seq
-        s.lanes[i].seq = s.lanes[i].seq + 1
+  if let t = s.writes[i] then {
+    if event < 0 && i == 0 then {
+      s.closing = true
+      s.writes[i] = Some t
+      return
+    } else if event >= 0 && try await t then {
+      let seq = s.lanes[i].seq
+      if i == 0 then activate s seq
+      s.lanes[i].seq = seq + 1
+      if i != 0 || !s.closing then {
+        reply s Taken id seq
         return
       }
     }
   }
   if i == 0 then {
-    reply s Stop id s.lanes[i].seq
-    retire s i
-    return
+    s.output = None
+    s.offeredtx = None
+    s.offeredrx = None
   }
   s.watches[i] = None
   s.writes[i] = None
@@ -288,6 +298,7 @@ fn receive s ref State T, f Frame = {
   }
   let seq = s.lanes[i].seq
   if s.lanes[i].reader && f.kind == Stop then {
+    if i == 0 && f.seq == seq + 1 && s.lanes[i].pending.len != 0 then activate s seq
     reply s Taken f.id f.seq
     retire s i
     return
@@ -342,6 +353,8 @@ fn run port Port T, incoming rchan arr byte, out wchan arr byte, term int, margi
   }
   if let tx = s.output then {
     assert !s.near
+    let gone = p.gone
+    s.watches[0] = Some (spawn coro takeone (-2) (try gone) (clone s.done))
     s.output = Some tx
   } else assert s.near
   s.lanes[0] = Lane { live = true, reader = s.near, seq = 1 }
