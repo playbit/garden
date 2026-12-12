@@ -518,19 +518,12 @@ fn sample c ref Clock, before MonoTime, wall int, after MonoTime -> int = {
   c.elapsed
 }
 
--- A backward step makes the old offset unusable. Read again if
--- preempted, to narrow the uncertainty of the new baseline. Use
--- the wall value itself so we never assume sleep already counted.
+-- Keep every observation. Discarding one on a slow read can lose
+-- a rollback followed immediately by a host correction for sleep.
 fn elapsed c ref Clock -> int = {
-  var before = monotime ()
-  var wall = walltime ()
-  var after = monotime ()
-  if after - before > 1ms && wall < c.wall + int (before - c.last) then {
-    before = monotime ()
-    wall = walltime ()
-    after = monotime ()
-  }
-  sample c before wall after
+  let before = monotime ()
+  let wall = walltime ()
+  sample c before wall (monotime ())
 }
 
 -- The first empty record pins the peer. Allow one term for the second
