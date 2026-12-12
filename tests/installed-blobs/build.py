@@ -34,6 +34,17 @@ def main():
         objects[key] = data
         return key
 
+    recipe = {}
+    for line in args.record.read_text().splitlines():
+        if line.startswith(("APP_", "SYSTEM_ASSETS=")) and "=" in line:
+            key, value = line.split("=", 1)
+            recipe[key] = shlex.split(shlex.split(value)[0])
+
+    # The desktop can publish catalog blobs already retained at this origin.
+    for path in recipe["SYSTEM_ASSETS"]:
+        data = (ROOT / path).read_bytes()
+        keep(struct.pack("<8sQqq32s", b"GRDNBLB1", len(data), 0, 0, keep(data)))
+
     descriptors = {bytes.fromhex(line.partition("#")[0].strip())
                    for line in (ROOT / "tools/system-ranges.txt").read_text().splitlines()
                    if line.partition("#")[0].strip()}
@@ -49,11 +60,6 @@ def main():
             stream.write(digest + struct.pack("<Q", len(data)) + data)
     (out / "origin.S").write_text('.section .rodata\n.global origin_start, origin_end\n'
                                   '.balign 16\norigin_start:\n.incbin "objects"\norigin_end:\n')
-    recipe = {}
-    for line in args.record.read_text().splitlines():
-        if line.startswith("APP_") and "=" in line:
-            key, value = line.split("=", 1)
-            recipe[key] = shlex.split(shlex.split(value)[0])
 
     def run(argv, **opts):
         subprocess.run(argv, cwd=ROOT, check=True, **opts)
