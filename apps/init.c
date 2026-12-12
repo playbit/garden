@@ -1660,14 +1660,20 @@ static int64_t        build_jobs;
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
 
+static uint64_t build_now(void) {
+    return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+}
+
 /* Consume the guest worker's private preface before moving the port.
  * The worker waits for our acknowledgement before sending public INFO. */
 static int receive_build_grant(void) {
     struct build_grant grant;
     uint32_t           at = 0;
-    uint64_t           until = cell_ticks() + 5 * cell_ticks_per_second();
+    uint64_t           until = build_now() + UINT64_C(5000000000);
     cell_msg_recv(build_port, 1);
-    while (at < sizeof grant && cell_ticks() < until) {
+    while (at < sizeof grant && build_now() < until) {
+        uint32_t head = cell_event_head();
+        bool     handled = false;
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -1676,6 +1682,7 @@ static int receive_build_grant(void) {
                 /* A root's notice on its Cell handle: taken here, so that the
                  * cells started so far cannot fill the CQ ahead of the grant. */
                 cell_event_remove(i);
+                handled = true;
                 break;
             }
             if (e->endpoint != (uint64_t)build_port)
@@ -1685,11 +1692,13 @@ static int receive_build_grant(void) {
             memcpy((uint8_t*)&grant + at, e->payload, e->size);
             at += e->size;
             cell_event_remove(i);
+            handled = true;
             if (at < sizeof grant)
                 cell_msg_recv(build_port, 1);
             break;
         }
-        hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+        if (!handled && cell_wait_after(head, until) == SYS_E_FULL)
+            return 0;
     }
     uint8_t ack = 1;
     if (at != sizeof grant || memcmp(grant.magic, BUILD_KEY_MAGIC, 8)
@@ -4316,11 +4325,14 @@ _Static_assert(
  * deadline has passed or the source cell has gone the credit is taken
  * back: INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
 static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max) {
+    bool full = false;
     for (;;) {
         int source_gone = !cell_of(source_cell) || !cell_of(source_cell)->live;
-        int expired = cell_ticks() >= deadline || source_gone;
+        int expired = full || build_now() >= deadline || source_gone;
         if (expired && uncounted(mine) < 0)
             fail("cancel build reply credit");
+        uint32_t head = cell_event_head();
+        bool     handled = false;
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -4328,15 +4340,20 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
             if (e->endpoint != (uint64_t)mine) {
                 if (expired)
                     continue;
-                if (target_request(e, i, 0))
+                if (target_request(e, i, 0)) {
+                    handled = true;
                     break;
+                }
                 if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-                    if (request(e, i, REQUEST_LOOKUP))
+                    if (request(e, i, REQUEST_LOOKUP)) {
+                        handled = true;
                         break;
+                    }
                     continue;
                 }
                 lifecycle(e);
                 cell_event_remove(i);
+                handled = true;
                 break;
             }
             int64_t n = INIT_E_BUILD;
@@ -4348,6 +4365,8 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
             return n;
         }
         if (expired) {
+            if (full)
+                return SYS_E_FULL;
             static const char timeout[] = "source: build deadline expired";
             if (!source_gone) {
                 memcpy(build_failure.diagnostic, timeout, sizeof timeout - 1);
@@ -4355,7 +4374,8 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
             }
             return source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
         }
-        hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+        if (!handled)
+            full = cell_wait_after(head, deadline) == SYS_E_FULL;
     }
 }
 
@@ -4447,7 +4467,7 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
     if (staging)
         memcpy(q.source, staging->root, 32);
     memcpy(&q.identity, key + 1, sizeof q.identity);
-    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t mine, reply_end;
     int64_t r = pair_of(1, &mine, &reply_end);
     if (r < 0)
@@ -5017,7 +5037,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     else {
         /* Allow the source lookup its receipt budget plus time to check
          * the graph, commit the pin and reply. */
-        uint64_t until = cell_ticks() + (30 + BUILD_RECEIPT_SECONDS) * cell_ticks_per_second();
+        uint64_t until = build_now() + (30 + BUILD_RECEIPT_SECONDS) * UINT64_C(1000000000);
         r = build_await(mine, until, &answer, sizeof answer);
     }
     drop(mine);
@@ -6297,7 +6317,7 @@ static int export_request(const struct sys_event* e) {
     struct build_request q = { 0 };
     memcpy(q.identity.program, e->payload, 32);
     memcpy(q.identity.toolchain, active_toolchain, 32);
-    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t reply = (int64_t)e->caps[0];
     cell_event_done();
     cell_msg_recv(build_jobs, 1);

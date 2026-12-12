@@ -215,7 +215,10 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
  * an event behind one it cannot take yet (the language's spawn,
  * lang/crtsv.c). cell_event_remove: releases the unread event k places
  * behind the oldest, which must be there, the others keeping their order;
- * the pointers from cell_event_next and cell_event_peek are dead after it. */
+ * the pointers from cell_event_next and cell_event_peek are dead after it.
+ * cell_event_head: the CQ's current head, to read before scanning it.
+ * cell_wait_after: wait until the head differs from that reading or the
+ * deadline is reached. Returns SYS_E_FULL if the unchanged CQ is full. */
 const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);
 int64_t                 cell_wait(void);
@@ -223,6 +226,8 @@ int64_t                 cell_wait_until(uint64_t deadline);
 const struct sys_event* cell_event_wait(void);
 const struct sys_event* cell_event_peek(uint32_t k);
 void                    cell_event_remove(uint32_t k);
+uint32_t                cell_event_head(void);
+int64_t                 cell_wait_after(uint32_t head, uint64_t deadline);
 
 /* The heap (docs/m2.md 1, 4; cell/heap.c): the cell's persistent space,
  * mapped at SYS_HEAP_VA before cell_main, block i at SYS_HEAP_VA + i *

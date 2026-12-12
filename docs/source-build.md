@@ -16,6 +16,11 @@ port 8. Only the 32-byte profile key travels on that device. Inside the
 guest, the supervisor starts the service with anonymous request and reply
 pipes and exposes those pipes as a single private Garden endpoint.
 
+The optional [browser compiler image](web.md#compiling-in-the-browser)
+uses the web target's instruction set and generates its own cache key
+for the ephemeral store. It uses the same private endpoint and worker
+filesystem confinement.
+
 While the port is attached, the bootstrap permits only a vouched-for
 supervisor to execute, including on a boot-slot restart. A root that
 requires another supervisor needs a fresh VM without the device.
@@ -110,8 +115,9 @@ cannot satisfy a later build.
 Once the tree is resolved, the source cell reuses 16 MiB of its graph
 workspace for canonical source, emitted C and then the backend reply.
 The unit, checker and compiler passes stay live beside it. Each send
-reads directly from cell RAM. The deadline uses the monotonic
-nanoseconds returned by `SYS_OP_CLOCK`.
+reads directly from cell RAM. Init and Source use `SYS_OP_CLOCK` for
+build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)
+while leaving unrelated events queued for their normal handlers.
 
 **Compiler filesystem.** The service enters a read-only SDK root in a private mount namespace. Each
 request gets a fresh size-limited tmpfs for its inputs, outputs and

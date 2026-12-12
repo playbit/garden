@@ -343,21 +343,28 @@ static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
-/* WAIT has no deadline. CLOCK returns consumed CQ slots to sv while polling.
- * Leave unrelated messages for the ordinary loop. */
+/* Leave unrelated events for the ordinary loop. Wait for arrivals after
+ * the scan, even if those events are still unread. */
 static int wait_compiler(int info, uint64_t until) {
     while (compiler && build_now() < until) {
+        uint32_t head = cell_event_head();
+        bool     handled = false;
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
             if (compiler_event(e)) {
                 cell_event_remove(i);
+                handled = true;
                 break;
             }
         }
         if (info ? info_ready : complete)
             return compiler != 0;
+        if (!handled && cell_wait_after(head, until) == SYS_E_FULL) {
+            port_failure = "build completion queue is full";
+            return 0;
+        }
     }
     return 0;
 }
@@ -408,14 +415,16 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
     int64_t  sent = cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
     uint64_t at = 0;
     int      open = sent == 0;
-    while (open && at < job.meta.size && cell_ticks() < deadline) {
-        (void)build_now(); /* CLOCK gives consumed CQ slots back while polling */
+    while (open && at < job.meta.size && build_now() < deadline) {
+        uint32_t head = cell_event_head();
+        bool     handled = false;
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
             if (e->endpoint != (uint64_t)reply)
                 continue;
+            handled = true;
             uint64_t asked = UINT64_MAX; /* a CLOSED, or what is no request: the end */
             if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asked && !e->ncaps)
                 memcpy(&asked, e->payload, sizeof asked);
@@ -436,6 +445,10 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
                 cell_msg_recv(reply, 1);
             sent = cell_msg_send(reply, &asked, sizeof asked, NULL, 0, 0);
             open = sent == 0;
+            break;
+        }
+        if (!handled && cell_wait_after(head, deadline) == SYS_E_FULL) {
+            sent = SYS_E_FULL;
             break;
         }
     }
@@ -540,7 +553,7 @@ static int build_files(struct graph* g) {
  * any frame. Expiring a source search leaves the compiler available on retry. */
 static uint64_t lookup_deadline;
 static int      lookup_expired(void) {
-    return cell_ticks() >= lookup_deadline;
+    return build_now() >= lookup_deadline;
 }
 
 /* Keep both graph readers through the host reply. */
@@ -614,8 +627,9 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
 /* One credit per cache response. Competing init builds get the ordinary
  * busy reply while this graph snapshot is in use. */
 static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) {
-    while (cell_ticks() < deadline) {
-        (void)build_now();
+    while (build_now() < deadline) {
+        uint32_t head = cell_event_head();
+        bool     handled = false;
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -623,6 +637,7 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
             if (e->endpoint != (uint64_t)channel) {
                 if (compiler_event(e)) {
                     cell_event_remove(i);
+                    handled = true;
                     break;
                 }
                 continue;
@@ -643,6 +658,8 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
             cell_event_remove(i);
             return r;
         }
+        if (!handled && cell_wait_after(head, deadline) == SYS_E_FULL)
+            return SYS_E_FULL;
     }
     return INIT_E_BUILD;
 }
@@ -820,7 +837,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
         return graph_end(g, 2);
     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
     int64_t  channel = 0;
-    uint64_t deadline = cell_ticks() + 90 * cell_ticks_per_second();
+    uint64_t deadline = build_now() + BUILD_REQUEST_NS;
     status = export_cached(g, &channel, deadline);
     if (status == INIT_E_NOBINARY) {
         status = graph_read_loaded(g, 1);
@@ -1974,7 +1991,7 @@ void cell_main(const struct sys_boot_info* boot) {
             memcpy(&q, e->payload, sizeof q);
             job.identity = q.identity;
             memcpy(job_source, q.source, 32);
-            uint64_t reserve = (BUILD_SECONDS + 1) * cell_ticks_per_second();
+            uint64_t reserve = (BUILD_SECONDS + 1) * UINT64_C(1000000000);
             lookup_deadline = q.deadline > reserve ? q.deadline - reserve : 0;
             int64_t reply = (int64_t)e->caps[0];
             cell_event_done();
