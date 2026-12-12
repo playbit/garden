@@ -71,6 +71,7 @@ int  sv_locked(void);
 /* Observe individual slots even when a later slot would undo a grant. */
 #ifdef SV_RING_TEST
 void host_check_grants(void);
+void host_clone_decision(uint32_t kind, uint32_t held, uint64_t requested, bool allowed);
 #else
 static inline void host_check_grants(void) {}
 #endif

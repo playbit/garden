@@ -2,8 +2,9 @@
 
 The core runs the capability table, ring operations, Space windows and
 store without Linux calls. Seeded tests on a Mac model host gate the
-build and also run under a fuzzer (A0–A4). Init supplies starts with
-data grants (B1).
+build and also run under a fuzzer (A0–A4). The optional Lean checks
+start with the rights decision in `CAP_CLONE` (A5–A6). Init supplies
+starts with data grants (B1).
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -333,16 +334,39 @@ sequenceDiagram
 ```
 
 **A5. What runs when.** One harness turns a byte string into ops on the
-core over the model host. The fuzz target and the planned verification
-targets run on occasion and their tools are optional: a Mac without Lean
-builds and boots Garden, and a target that lacks its tool says so.
+core over the model host. The fuzz and verification targets run on occasion.
+Their tools are optional. A Mac without Lean builds and boots Garden,
+and a target that lacks its tool says so.
 
 | Run | When | Needs |
 |---|---|---|
 | The invariant tests, `captest` and `ringtest`: fixed seeds, capabilities, ring, mailbox delivery, grants and interleaved operations under ASan and UBSan | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
 | `gmake fuzz`: the ring test's harness under libFuzzer, for `FUZZ_SECONDS`, 300 unless given. [Recipes](running.md#tests-by-subsystem) | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
-| `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
-| `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
+| `gmake conform` compares the core's clone rights decisions with Lean on the ring streams | on occasion | Lean |
+| `gmake prove` checks the theorems about the Lean model | on occasion, and when the model changes | Lean |
+
+The [first rule](../sv/spec/Clone.lean) begins after argument and handle
+validation and ends before reservation. On each call the test host records
+the object kind, held rights, full 64-bit request and the core's decision.
+Lean compares its own decision for those inputs. For example, a Space with
+READ and DUPLICATE can grant SNAPSHOT and DUPLICATE. The child can clone
+SNAPSHOT again but cannot recover READ. The proofs cover attenuation and
+transitivity for every input of those widths.
+[Run the checks](running.md#supervisor-conformance-and-proofs) · [Paired hello measurements](measurements/sv-a5-clone.md)
+
+```mermaid
+flowchart LR
+    S[Seed or replay file] --> R[Existing ring harness]
+    R --> C[Core clone decision]
+    C -->|Kind, held rights, request| L[Lean rule]
+    C -->|Actual answer| M[Compare]
+    L -->|Expected answer| M
+    L --> P[Prove limits on granted rights]
+```
+
+The model takes the source rights from the trace. It does not yet model
+lookup, room, installation, the resulting handle or the rest of the
+operation stream. Those state transitions remain for A6.
 
 **A6. The specification in Lean.** Model the core state and one
 transition per op using the implementation's integer widths. A hand-written
@@ -363,10 +387,10 @@ under `sv/spec/`, with its toolchain pinned beside it.
   and the model does not, and the theorems go on passing about rules
   `sv` no longer follows. Two guards until the model is generated (C1).
   The conformance run finds a difference its streams reach. And the
-  model records the hash of the core's sources and of the op table it
-  was written against, so that `gmake prove` and `gmake conform` say
-  "stale" when either changed since. The second says that something
-  changed and not what.
+  [model records the hashes](../sv/spec/sources.sha256) of the core's
+  sources, headers and ring harness including its op table. Both
+  `gmake prove` and `gmake conform` report a stale specification and
+  list changed files. A reader must check what the changes mean.
 
 Lean, and not a bounded checker of the C, because the core's C is to be
 replaced by G and a proof about the rules outlives the language they are
@@ -377,8 +401,8 @@ find under the fuzzer until then.
 written, section 6 gets this work as an item, and docs/running.md gets
 the recipes.
 
-A0 through A4 and the C0 trial are complete. The optional
-Lean emitter (C1) depends on a decision to port the core.
+A0 through A4 and the C0 trial are complete. A5 runs the first A6 rule.
+The optional Lean emitter (C1) depends on a decision to port the core.
 
 ## Track B: what leaves `sv`
 
@@ -553,8 +577,7 @@ and distinct labels must receive distinct spaces.
 ## Decisions
 
 - Track A first.
-- The fuzz target and the planned verification targets run on occasion,
-  and their tools are optional.
+- The fuzz and verification targets run on occasion. Their tools are optional.
 - The invariant test runs in `gmake` and gates `sv`'s link.
 - G is the destination, for `sv` and for init.
 - B1: the starter decides which data a cell gets. Init implements B1 in `apps/init.c`.
@@ -565,8 +588,9 @@ Open:
 1. **Lean for the rules, and no checker of today's C.** Recommended, and
    what this plan assumes. C0 tried a bounded checker on the C emitted
    by the G compiler.
-2. **The Lean model in the tree**, maintained, where Playbit's practice
-   elsewhere is a proof made on demand and kept out of the repository.
+2. **Maintaining the Lean model in the tree.** The first rule is in
+   `sv/spec/`. Playbit's practice elsewhere is a proof made on demand
+   and kept out of the repository.
 3. **Where the occasional runs happen.** A nightly run on the test Mac is the
    obvious place for the fuzzer, with the corpus kept under `_build/`.
 4. **Its place in docs/project.md section 6**, and its name.
