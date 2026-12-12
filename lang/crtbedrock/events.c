@@ -74,6 +74,37 @@ static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void*
         }
     }
 #endif
+#if G_CONTROL_TAG
+    /* KVR predates tagged grants. Populate the optional slots locally
+     * before ordinary channel validation and ownership transfer. */
+    if (ch == &g_chans[g_boot_chan] && !n && x.n == 2) {
+        static const struct sys_boot_message boot = { .gpu_recv.tag = 1, .clipboard_grant.tag = 1 };
+        payload = (const uint8_t*)&boot;
+        n = sizeof boot;
+    } else if (ch->tag == G_CONTROL_TAG) {
+        static struct {
+            uint32_t            kind, reserved;
+            uint8_t             body[48];
+            struct sys_cap_slot grant, port;
+        } msg;
+        memset(&msg, 0, sizeof msg);
+        if (n == sizeof(struct kvr_control) && !x.n) {
+            memcpy(&msg, payload, 16);
+            ok = ok && (msg.kind == KVR_END || msg.kind == KVR_RETRY);
+        } else if (n == sizeof(struct kvr_select) && x.n == 2) {
+            memcpy(&msg, payload, 32);
+            ok = ok && msg.kind == KVR_SELECT;
+            msg.grant.tag = msg.port.tag = 1;
+        } else if (n == sizeof(struct kvr_pair) && x.n == 1) {
+            memcpy(&msg, payload, 56);
+            ok = ok && msg.kind == KVR_PAIR;
+            msg.port.tag = 1;
+        } else
+            ok = 0;
+        payload = (const uint8_t*)&msg;
+        n = sizeof msg;
+    }
+#endif
 #if G_PACKET_TAG
     /* Construct the G value locally. No peer-provided bytes determine a
      * handle slot. The size query checks a Memory without mapping it. */

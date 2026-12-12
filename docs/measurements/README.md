@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| K4, 1,000 rows each way, two VMs | Direct 46.02 ms in G and 46.06 ms in C, live 59.52 and 56.62 ms. Medians of five pairs. | [Dec 12, replicator in G](kvr-g.md) |
 | Paired filesystem sync, two VMs, 27 groups after convergence | G 253.0 ms and C 245.7 ms, medians of ten pairs. Transport CPU across both cells was 2.92 ms and 2.26 ms in five more pairs. | [Dec 12, G filesystem transport](fs-transport.md) |
 | Channel through the AP, two Mac minis over Thunderbolt | 8.043 ms mean RTT, 0.388 MiB/s useful, medians of three pairs. | [Dec 12, Arm AES](network-aes.md) |
 | Channel through the AP, two Macs over Wi-Fi | 33.200 ms round trip (32.865–34.101), 79.9 KiB/s useful (72.1–88.0), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#two-macs-over-wi-fi) |

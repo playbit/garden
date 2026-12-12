@@ -23,14 +23,16 @@ uint64_t cell_replica_revision(int64_t handle) {
     return 0;
 }
 
+void cell_replica_unwatch(int64_t slot) {
+    if (slot >= 0 && slot < 64 && watches[slot]) {
+        cell_assert(cell_space_close(watches[slot]) == 0);
+        watches[slot] = 0;
+    }
+}
+
 /* A new map precedes release of the previous one. A commit during
  * replacement either appears in it or has a revision on the new handle. */
-int64_t cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap) {
-    if (slot < 0 || slot >= 64 || len != 16 || cap != SHA256_SIZE)
-        return SYS_E_INVALID;
-    uint64_t words[2];
-    memcpy(words, id, sizeof words);
-    int64_t  h = cell_space_open(0, words);
+static int64_t watch(int64_t slot, int64_t h, bool selected, uint8_t* root) {
     int64_t  r = h;
     uint64_t va = 0;
     if (h > 0) {
@@ -39,19 +41,36 @@ int64_t cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t*
         r = va ? cell_space_snapshot_at(h, 0, 1, va, &info) : SYS_E_FULL;
         if (r == 0 && (info.flags & SYS_SPACE_DELETING))
             r = SYS_E_INVALID;
+        const uint64_t child = SYS_SPACE_PRIVATE | SYS_SPACE_DELETABLE;
+        if (!r && selected && ((info.flags & (SYS_SPACE_NEW | child)) != child || !info.generation))
+            r = SYS_E_INVALID;
         if (r < 0)
             cell_assert(cell_space_close(h) == 0);
     }
     if (r < 0 && r != SYS_E_INVALID)
         return r;
-    if (watches[slot])
-        cell_assert(cell_space_close(watches[slot]) == 0);
+    cell_replica_unwatch(slot);
     watches[slot] = r < 0 ? 0 : h;
     if (r < 0)
         return r;
     uint32_t flags = 0;
     return kv_root_hash((const uint8_t*)(uintptr_t)va, 0, &flags, root) == 0
         && (flags & KV_ROOT_TREE);
+}
+
+int64_t cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap) {
+    if (slot < 0 || slot >= 64 || len != 16 || cap != SHA256_SIZE)
+        return SYS_E_INVALID;
+    uint64_t words[2];
+    memcpy(words, id, sizeof words);
+    return watch(slot, cell_space_open(0, words), false, root);
+}
+
+int64_t cell_replica_selected(int64_t grant, uint8_t* root, size_t cap) {
+    if (grant <= 0 || cap != SHA256_SIZE)
+        return SYS_E_INVALID;
+    int64_t h = cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
+    return watch(0, h, true, root);
 }
 
 static int64_t start(bool pull, uint64_t now, uint64_t replica) {
@@ -69,7 +88,21 @@ static int64_t start(bool pull, uint64_t now, uint64_t replica) {
     return r;
 }
 
-static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collect) {
+static bool compatible(const uint8_t key[SHA256_SIZE]) {
+    struct kvt_info info;
+    kvt_attach(&tree, &store);
+    int64_t reader = kv_begin_read(&store, 0);
+    if (reader < 0)
+        return false;
+    bool valid = kvt_info(&tree, reader, &info) == 0 && info.meta.replica_id
+              && info.meta.branch_factor == KVT_BRANCH_FACTOR
+              && !memcmp(info.meta.hash_key, key, SHA256_SIZE);
+    cell_assert(kv_end_read(&store, reader) == 0);
+    return valid;
+}
+
+static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collect, int64_t grant) {
+    cell_assert(!grant || !write);
     if (phase != IDLE || len != 16)
         return KVTS_E_STATE;
     uint64_t words[2], replica;
@@ -78,7 +111,8 @@ static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collec
     cell_space_tree_key(words, key, &replica);
     /* A commit between snapshot maps requires an entirely fresh handle. */
     for (uint32_t attempt = 0; attempt < 8; attempt++) {
-        int64_t h = cell_space_open(0, words);
+        int64_t h = grant ? cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE)
+                          : cell_space_open(0, words);
         if (h < 0)
             return h;
         int64_t r = write ? cell_kv_open(h, &store) : cell_kv_open_snapshot(h, &store, NULL);
@@ -87,6 +121,10 @@ static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collec
             if (!write && r == KV_E_BUSY)
                 continue;
             return r;
+        }
+        if (grant && !compatible(key)) {
+            cell_assert(cell_kv_close(&store) == 0);
+            return KVTS_E_KEY;
         }
         source = write ? DIRECT : SNAPSHOT;
         r = start(write || collect, kvt_now_ms(cell_time()), replica);
@@ -98,11 +136,28 @@ static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collec
 }
 
 int64_t cell_kvts_snapshot(const uint8_t* id, size_t len, bool collect) {
-    return open_store(id, len, false, collect);
+    return open_store(id, len, false, collect, 0);
 }
 
 int64_t cell_kvts_pull(const uint8_t* id, size_t len) {
-    return open_store(id, len, true, false);
+    return open_store(id, len, true, false, 0);
+}
+
+int64_t cell_kvts_selected(int64_t grant, const uint8_t* id, size_t len, bool collect) {
+    if (grant <= 0)
+        return SYS_E_INVALID;
+    return open_store(id, len, false, collect, grant);
+}
+
+void cell_kvts_cancel(void) {
+    if (phase == IDLE || source != SNAPSHOT)
+        return;
+    if (pulling)
+        (void)kvts_pull_finish(&session.pull);
+    else
+        (void)kvts_serve_end(&session.serve);
+    cell_assert(cell_kv_close(&store) == 0);
+    phase = IDLE;
 }
 
 int64_t cell_kvts_reset(const uint8_t* key, size_t len) {

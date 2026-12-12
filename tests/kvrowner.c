@@ -1,5 +1,5 @@
 /* Alone, exercise snapshot attenuation and the selected owner's APPLY binding.
- * Beside apps/replicator, act as its local store owner and a fixture AP peer.
+ * Beside sys.replicator, act as its local store owner and a fixture AP peer.
  * See docs/kvr.md, "One selected replica". */
 #include "cell/cell.h"
 #include "cell/kvr.h"

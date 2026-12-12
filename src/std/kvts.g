@@ -32,5 +32,11 @@ fn pull id str -> int
 -- Neither opens a writer. DONE reports the count of winners on a pull.
 fn snapshot id str, collect bool -> int
 
+-- A selected private snapshot must match the logical store's tree key.
+fn selected grant ref cap Space, logical str, collect bool -> int
+
+-- Abandon an unfinished snapshot when its peer goes away.
+fn cancel
+
 -- One 8-aligned sync_entry, key and authenticated entry for the owner.
 const LEAF int = 4

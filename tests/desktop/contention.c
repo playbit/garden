@@ -2,7 +2,7 @@
 #include "cell/cell.h"
 #include "lib/sha256.h"
 
-const struct sys_event* __real_cell_event_wait(void);
+const struct sys_event* __real_cell_event_next(void);
 
 static int64_t open_id(const char* name, size_t len) {
     uint8_t  digest[SHA256_SIZE];
@@ -14,9 +14,9 @@ static int64_t open_id(const char* name, size_t len) {
     return h;
 }
 
-const struct sys_event* __wrap_cell_event_wait(void) {
-    const struct sys_event* e = __real_cell_event_wait();
-    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof(struct sys_boot_message))
+const struct sys_event* __wrap_cell_event_next(void) {
+    const struct sys_event* e = __real_cell_event_next();
+    if (!e || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof(struct sys_boot_message))
         return e;
     struct sys_boot_message m;
     memcpy(&m, e->payload, sizeof m);

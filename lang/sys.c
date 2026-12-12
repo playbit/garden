@@ -84,6 +84,12 @@ static const struct builtin builtins[] = {
     { "std.kvts.insert", "str -> int", SB_NONE },
     { "std.kvts.begin", "bool -> int", SB_NONE },
     { "std.instance.identity", "-> arr 16 byte", SB_NONE },
+    { "std.replica.bootstrap", "-> rchan ReplicaBoot", SB_NONE },
+    { "std.replica.restrict", "cap Space -> opt cap Space", SB_NONE },
+    { "std.replica.selected", "ref cap Space, view byte -> int", SB_NONE },
+    { "std.replica.unwatch", "int", SB_NONE },
+    { "std.kvts.selected", "ref cap Space, str, bool -> int", SB_NONE },
+    { "std.kvts.cancel", "->", SB_NONE },
     { "std.replica.watch", "int, str, view byte -> int", SB_NONE },
     { "std.replica.revisions", "-> rchan u64", SB_NONE },
     { "std.kvts.pull", "str -> int", SB_NONE },
@@ -269,6 +275,10 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     }
     if (word_is(word, len, "str")) {
         return type_new(ck, TY_SLICE, TY_BYTE, 0);
+    }
+    if (word_is(word, len, "ReplicaBoot")) {
+        uint32_t d = names_full(ck, "std.replica.Boot");
+        return d && ck->defs[d].kind == D_TYPE ? type_of_def(ck, d) : TY_ERR;
     }
     if (word_is(word, len, "Packet")) {
         uint32_t d = names_full(ck, "std.mailbox.Packet");

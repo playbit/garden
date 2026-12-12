@@ -100,7 +100,7 @@ def run(secret, alternate):
         # On a later replicator-only boot, the two ordinary tables are watched.
         # The inactive vault's existing table must remain unopened.
         garden("boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
-               "_build/apps/gateway.g.bin", "_build/apps/replicator.bin")
+               "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin")
         for label in (a, b):
             table = hashlib.sha256(("garden store\0" + label).encode()).hexdigest()[:16]
             adapter.wait_log(instance, ("replicator: store " + table + " is a tree").encode())

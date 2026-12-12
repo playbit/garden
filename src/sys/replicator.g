@@ -1,15 +1,7 @@
 -- K4. One peer, one turn at a time. Bedrock enforces writer exclusion
 -- when the direct path maps a store. All other sessions read snapshots.
-type Boot = rec
-  kind u32,
-  cell u32,
-  body arr 248 byte,
-  instance opt cap Instance,
-  pad arr 64 byte,
-  port opt cap Mailbox,
-  tail arr 32 byte
-
 type Id = arr 16 byte
+
 type Hash = arr 32 byte
 
 type Store = rec
@@ -114,15 +106,19 @@ fn write h ref Handles, data str = {
   if failed then return
   let sender = h.peer
   var tx = try sender
-  var pos = 0
-  while pos < data.len {
-    var end = pos + 4000
-    if end > data.len then end = data.len
-    if std.mailbox.submit tx data[pos..end] < 0 then {
-      refuse "peer send failed"
-      break
+  if account && data.len > 4000 then {
+    if !large tx data then refuse "large frame send failed"
+  } else {
+    var pos = 0
+    while pos < data.len {
+      var end = pos + 4000
+      if end > data.len then end = data.len
+      if std.mailbox.submit tx data[pos..end] < 0 then {
+        refuse "peer send failed"
+        break
+      }
+      pos = end
     }
-    pos = end
   }
   h.peer = Some tx
 }
@@ -156,7 +152,7 @@ fn hint i int, repeat bool = {
 
 fn refresh i int, initial bool -> int = {
   var root = arr 32 byte
-  let result = std.replica.watch i stores[i].id root
+  let result = if account then selectedwatch (ref binding) root else std.replica.watch i stores[i].id root
   if result == -1 then stores[i].live = false
   if result <= 0 then return result
   if stores[i].tree && same stores[i].root root then return 0
@@ -179,7 +175,7 @@ fn add id Id = {
     if rc < 0 then {
       stores[i].live = false
       print "replicator: cannot watch store, error " rc "\n"
-    } else if rc > 0 && heard then {
+    } else if rc > 0 && heard && !account then {
       wanted = true
       hint i false
     }
@@ -307,7 +303,7 @@ fn apply dest ref Owner = {
   let tx = try sender
   waiting = sendraw tx msg None
   dest.tx = Some tx
-  if !waiting then lost = true
+  if !waiting then { if account then failed = true else lost = true }
 }
 
 fn append h ref Handles, n int = {
@@ -322,7 +318,7 @@ fn append h ref Handles, n int = {
 }
 
 fn complete result int = {
-  if work == Pulling && owner >= 0 && owners[owner].cell == ownercell then {
+  if !account && work == Pulling && owner >= 0 && owners[owner].cell == ownercell then {
     owners[owner].tx = None
     owners[owner].rx = None
   }
@@ -372,6 +368,10 @@ fn drain = {
       }
       kvts.LEAF => {
         if lost then continue
+        if admission.stale then {
+          pending = n
+          return
+        }
         if used + n > BATCH then {
           pending = n
           apply (ref owners[owner])
@@ -383,6 +383,7 @@ fn drain = {
         if work == Pulling && !lost && count > 0 then apply (ref owners[owner])
       }
       _ => {
+        if account then failed = true
         complete tag
         return
       }
@@ -414,7 +415,7 @@ fn ownerended k int = {
   }
 }
 
-fn bootmessage msg Boot = {
+fn bootmessage msg std.replica.Boot = {
   var b = msg
   let k = ownerof b.cell
   if k >= 0 then ownerended k
@@ -439,7 +440,7 @@ fn bootmessage msg Boot = {
 -- Start a round only on a change. A refused pull stays wanted without
 -- spinning. Recheck holders after each session before choosing the next.
 fn advance = {
-  if failed || !heard || work != Free then return
+  if failed || !heard || work != Free || account && !admission.said then return
   if lead && turn == Idle && wanted then {
     wanted = false
     turn = Mine
@@ -452,12 +453,16 @@ fn advance = {
     let i = cursor
     cursor = cursor + 1
     if !stores[i].live || !stores[i].want || stores[i].absent || !stores[i].tree && !stores[i].known then continue
-    if !looked then {
+    if !account && !looked then {
       holders ()
       looked = true
     }
     owner = -1
-    if stores[i].holds > 0 then {
+    if account then {
+      if !stores[i].tree then continue
+      owner = 0
+      ownercell = 0
+    } else if stores[i].holds > 0 then {
       if !checked then {
         for k in 0..LIMIT { if owners[k].live then capabilities owners[k].cell k }
         checked = true
@@ -472,6 +477,10 @@ fn advance = {
     started = cpuTicks ()
     sendframe OPEN stores[i].id
     return
+  }
+  if admission.full then {
+    print "replicator: selected owner full; catch-up pending\n"
+    admission.full = false
   }
   sendframe OVER ""
   turn = if lead then Theirs else Idle
@@ -496,11 +505,11 @@ fn pull = {
   target = stores[active].remote
   var r = -7
   if !lost && stores[active].live then {
-    if owner < 0 then r = std.kvts.pull stores[active].id else r = std.kvts.snapshot stores[active].id true
+    if owner < 0 then r = std.kvts.pull stores[active].id else r = snapshot (ref binding) stores[active].id true
   }
   if r < 0 then {
     sendframe 7 "\0\0"
-    if !temporary r then {
+    if temporary r then retrylater PULL_AGAIN else {
       stores[active].want = false
       stores[active].tree = false
     }
@@ -509,27 +518,36 @@ fn pull = {
     return
   }
   session Pulling
-  if owner >= 0 && !helloowner (ref handles) (ref owners[owner]) then lost = true
+  if owner >= 0 && !helloowner (ref handles) (ref owners[owner]) then {
+    if account then failed = true else lost = true
+  }
   drain ()
 }
 
 fn serve id str = {
   let i = find id
-  if i < 0 || !stores[i].tree || std.kvts.snapshot id false < 0 then {
+  if i < 0 || !stores[i].tree then {
+    sendframe NONE ""
+    return
+  }
+  let r = snapshot (ref binding) id false
+  if r < 0 then {
+    if temporary r then retrylater HINT_AGAIN
     sendframe NONE ""
     return
   }
   active = i
+  admission.served = false
   session Serving
   sendframe HAVE ""
   drain ()
 }
 
--- ROOT(SNAPSHOT) is followed by LEAVES in the same answer.
 -- ROOT(REFUSED) is terminal at the server. Consume it as a peer
 -- error locally so the engine cannot send ERROR into the next turn.
+-- ROOT(SNAPSHOT) is followed by LEAVES in the same answer.
 fn engine kind u16, data str = {
-  if waiting || work != Pulling && work != Serving then {
+  if waiting || pending > 0 || work != Pulling && work != Serving then {
     refuse "unexpected engine frame"
     return
   }
@@ -538,6 +556,22 @@ fn engine kind u16, data str = {
     bytes = bytes + data.len
   }
   let refused = kind == 2 && data.len > 8 && data[8] == 4
+  if account && work == Serving then {
+    if !admission.served && kind == 7 && load u16 data 8 == 0 then {
+      std.kvts.cancel ()
+      work = Free
+      return
+    }
+    if kind != 7 && kind == 1 == admission.served then {
+      refuse "out-of-turn paired request"
+      return
+    }
+    if kind == 1 && data.len >= 20 && data[11] != 0 && load u64 data 12 == 0 then {
+      refuse "uninitialized paired puller"
+      return
+    }
+    admission.served = true
+  }
   if !stores[active].live || work == Pulling && refused then {
     if work == Pulling && kind == 2 && data.len > 8 && data[8] == 3 then return
     if kind != 6 && kind != 7 && !refused then sendframe 7 "\0\0"
@@ -553,6 +587,24 @@ fn engine kind u16, data str = {
 }
 
 -- Existing pullers can acknowledge ROOT(REFUSED) with ERROR(E_KEY).
+fn sayhello version byte = {
+  var hello = arr 18 byte
+  store hello 0 identity
+  hello[16] = version
+  sendframe HELLO hello
+}
+
+fn rounds remote str = {
+  for i in 0..16 {
+    if identity[i] == remote[i] then continue
+    lead = identity[i] < remote[i]
+    break
+  }
+  if lead then print "replicator: the lower identity: leading the rounds\n" else print "replicator: the higher identity: following\n"
+  wanted = true
+  for i in 0..LIMIT { stores[i].want = stores[i].tree }
+}
+
 fn frame data str = {
   let kind = load u16 data 4
   let body = data[8..data.len]
@@ -565,27 +617,21 @@ fn frame data str = {
     return
   }
   if kind == HELLO then {
-    if heard || body.len != 18 || load u16 body 16 != 1 || same identity body[0..16] then {
+    let version = if account then u16 2 else u16 1
+    if heard || body.len != 18 || load u16 body 16 != version || same identity body[0..16] || account && !same admission.remote body[0..16] then {
       refuse "invalid HELLO"
       return
     }
     heard = true
-    for i in 0..16 {
-      if identity[i] == body[i] then continue
-      lead = identity[i] < body[i]
-      break
-    }
-    if lead then print "replicator: the lower identity: leading the rounds\n" else print "replicator: the higher identity: following\n"
-    wanted = true
-    for i in 0..LIMIT { stores[i].want = stores[i].tree }
-  } else if !heard then refuse "frame before HELLO" else if kind == CHANGED && body.len == 48 then {
+    if !account || admission.said then rounds body[0..16]
+  } else if !heard || account && !admission.said then refuse "frame before HELLO" else if kind == CHANGED && body.len == 48 then {
     let i = find body[0..16]
     if i < 0 then return
     copybytes stores[i].remote body[16..48]
     stores[i].known = true
     stores[i].absent = false
     stores[i].want = !stores[i].synced || !same stores[i].remote stores[i].pulled
-    wanted = wanted || stores[i].want
+    wanted = wanted || stores[i].want || account
   } else if (kind == HAVE || kind == NONE) && body.len == 0 && work == Opening then {
     if kind == HAVE then pull () else {
       stores[active].absent = true
@@ -634,7 +680,8 @@ fn revision mask u64 = {
       print "replicator: watch refresh failed, error " r ", retry on next change\n"
       deferred = deferred | bit
     }
-    if r > 0 && heard then {
+    if temporary r then retrylater HINT_AGAIN
+    if r > 0 && heard && (!account || admission.said) then {
       hint i false
       wanted = true
     }
@@ -650,9 +697,327 @@ fn reader src ref Owner -> opt rchan arr byte = {
   None
 }
 
+-- A Pair and a Select travel on independent mailboxes. A future Pair
+-- may already have received HELLO while the old owner is going away.
+type Admission = rec
+  selected u64,
+  generation u64,
+  pair u64,
+  logical Id,
+  remote Id,
+  said bool,
+  stale bool,
+  served bool,
+  retry int,
+  full bool,
+  selectionclosed bool,
+  controlclosed bool
+
+type Binding = rec grant opt cap Space, peerreader opt task int, ownerreader opt task int
+
+global account bool
+global admission Admission
+global binding Binding
+
+const SELECT u32 = 1
+const PAIR u32 = 2
+const END u32 = 3
+const RETRY u32 = 4
+const HINT_AGAIN int = 1
+const PULL_AGAIN int = 2
+
+fn large tx ref wchan arr byte, data str -> bool = {
+  if let gift = memcreate ((data.len + 4095) / 4096 * 4096) then {
+    var mem = gift
+    var pos = 0
+    while pos < data.len {
+      let end = if data.len - pos > 65536 then pos + 65536 else data.len
+      if !memwrite mem pos data[pos..end] then return false
+      pos = end
+    }
+    var header = arr 4 byte
+    store header 0 (u32 data.len)
+    return std.mailbox.share tx header mem >= 0
+  }
+  false
+}
+
+fn selectedwatch b ref Binding, root view byte -> int = {
+  let held = b.grant
+  var space = try held
+  let result = std.replica.selected space root
+  b.grant = Some space
+  result
+}
+
+fn snapshot b ref Binding, id str, collect bool -> int = {
+  if !account then return std.kvts.snapshot id collect
+  let held = b.grant
+  var space = try held
+  let result = std.kvts.selected space id collect
+  b.grant = Some space
+  result
+}
+
+fn retrylater what int = {
+  if !account then return
+  if admission.retry == 0 then {
+    var tick = arr 1 byte
+    tick[0] = 1
+    emit tick
+  }
+  if admission.retry < what then admission.retry = what
+}
+
+fn retryround what int = {
+  if !stores[0].live then return
+  let r = refresh 0 false
+  if temporary r then retrylater what
+  if r < 0 || !stores[0].tree || !heard || !admission.said then return
+  if what == PULL_AGAIN then {
+    stores[0].want = true
+    stores[0].absent = false
+  }
+  hint 0 true
+  wanted = true
+}
+
+fn endpair = {
+  std.kvts.cancel ()
+  std.replica.unwatch 0
+  handles.peer = None
+  binding.peerreader = None
+  stores[0] = Store { }
+  admission.generation = 0
+  admission.stale = admission.stale || waiting
+  admission.retry = 0
+  admission.full = false
+  admission.said = false
+  waiting = false
+  pending = 0
+  work = Free
+  deferred = 0
+  declined = false
+  failed = false
+  heard = false
+  wanted = false
+  lead = false
+  turn = Idle
+}
+
+fn endselection = {
+  if admission.generation <= admission.selected then endpair ()
+  binding.grant = None
+  binding.ownerreader = None
+  owners[0] = Owner { }
+  handles.batch = None
+  admission.stale = false
+}
+
+fn ready = {
+  if admission.generation == 0 || !owners[0].live || admission.said then return
+  if admission.generation < admission.selected then {
+    endpair ()
+    return
+  }
+  if admission.generation != admission.selected then return
+  add admission.logical
+  if !stores[0].tree then {
+    endpair ()
+    return
+  }
+  sayhello 2
+  admission.said = true
+  if heard then rounds admission.remote
+}
+
+-- Each reader forwards closure too. Handoff is unbuffered, so dropping
+-- an old reader retires any undelivered message with it.
+type Event = rec
+  selection bool,
+  control std.replica.Control,
+  closed bool,
+  peer bool,
+  data std.mailbox.Packet,
+  input bool
+
+fn controls input rchan std.replica.Control, selection bool, tx wchan Event -> int = {
+  for msg in input { if !send tx Event { selection = selection, control = msg } then return 0 }
+  let _ = send tx Event { selection = selection, closed = true }
+  0
+}
+
+fn packets port rchan std.mailbox.Packet, peerdata bool, tx wchan Event -> int = {
+  var input = port
+  if std.mailbox.valid input then {
+    for msg in input {
+      if !send tx Event { input = true, peer = peerdata, data = msg } then return 0
+    }
+  }
+  let _ = send tx Event { input = true, peer = peerdata, closed = true }
+  0
+}
+
+fn selectowner control std.replica.Control, generation u64, events wchan Event = {
+  var msg = control
+  if msg.kind == RETRY then {
+    if generation == admission.selected && owners[0].live then retryround PULL_AGAIN
+    return
+  }
+  if msg.kind != SELECT || generation < admission.selected then return
+  let id = msg.body[8..24]
+  if generation == admission.selected && !same id admission.logical then return
+  if owners[0].live then endselection ()
+  admission.selected = generation
+  copybytes admission.logical id
+  let grant = msg.grant
+  let port = msg.port
+  if let space = std.replica.restrict (try grant) then {
+    binding.grant = Some space
+    let tx, rx = std.mailbox.packets (try port)
+    owners[0] = Owner { live = true, tx = Some tx }
+    binding.ownerreader = Some (spawn coro packets rx false events)
+    ready ()
+  } else endselection ()
+}
+
+fn pair control std.replica.Control, number u64, events wchan Event = {
+  var msg = control
+  if msg.kind == END then {
+    if number == admission.pair then endpair ()
+    return
+  }
+  if msg.kind != PAIR || number <= admission.pair || admission.selectionclosed then return
+  let generation = load u64 msg.body 8
+  if generation == 0 || generation < admission.selected then return
+  endpair ()
+  admission.pair = number
+  let zero = arr 16 byte
+  let local = msg.body[16..32]
+  let remote = msg.body[32..48]
+  if same local remote || same local zero || same remote zero then return
+  copybytes identity local
+  copybytes admission.remote remote
+  admission.generation = generation
+  let port = msg.port
+  let tx, rx = std.mailbox.packets (try port)
+  handles.peer = Some tx
+  binding.peerreader = Some (spawn coro packets rx true events)
+  ready ()
+}
+
+fn controlmessage event Event, events wchan Event = {
+  var e = event
+  if !e.closed then {
+    let generation = load u64 e.control.body 0
+    if e.control.reserved != 0 || generation == 0 then return
+    let msg = std.replica.Control { kind = e.control.kind, body = e.control.body, grant = e.control.grant, port = e.control.port }
+    if e.selection then selectowner msg generation events else pair msg generation events
+  } else {
+    if e.selection then {
+      admission.selectionclosed = true
+      endselection ()
+    } else admission.controlclosed = true
+    endpair ()
+  }
+}
+
+fn ownerpacket msg std.mailbox.Packet = {
+  if msg.size != 32 || load u32 msg.bytes 0 != 3 || !waiting && !admission.stale then {
+    endselection ()
+    return
+  }
+  if msg.gift then {
+    endselection ()
+    return
+  }
+  if admission.stale then {
+    admission.stale = false
+    if work == Pulling && pending > 0 then drain ()
+    return
+  }
+  if load u32 msg.bytes 4 != 0 then {
+    admission.full = true
+    applied = -5
+  }
+  let n = load int msg.bytes 16
+  if n < 0 then {
+    if n != -5 && n != -67 then {
+      endpair ()
+      return
+    }
+    admission.full = true
+    retrylater PULL_AGAIN
+  }
+  ack msg.bytes[0..32]
+}
+
+fn receivepacket packet std.mailbox.Packet -> bool = {
+  var msg = packet
+  var n = msg.size
+  if let gift = msg.gift then {
+    if n != 4 then return false
+    n = int (load u32 msg.bytes 0)
+    if n <= 4000 || n > incoming.len then return false
+    var pos = 0
+    while pos < n {
+      let end = if n - pos > 65536 then pos + 65536 else n
+      if !memread gift pos incoming[pos..end] then return false
+      pos = end
+    }
+  } else {
+    if n == 1 && msg.bytes[0] == 1 && admission.retry != 0 then {
+      let what = admission.retry
+      admission.retry = 0
+      retryround what
+      return true
+    }
+    copybytes incoming msg.bytes[0..n]
+  }
+  if n < 8 || int (load u32 incoming 0) != n then return false
+  let kind = load u16 incoming 4
+  let flags = load u16 incoming 6
+  if kind == 6 && n != 8 || kind == 7 && n != 10 then return false
+  if flags != 0 && (flags != 1 || kind != 4 && kind != 5) then return false
+  frame incoming[0..n]
+  true
+}
+
+fn dispatch event Event, events wchan Event = {
+  var e = event
+  if !e.input then controlmessage e events else if e.closed then {
+    if e.peer then endpair () else endselection ()
+  } else {
+    let msg = std.mailbox.Packet { size = e.data.size, gift = e.data.gift, bytes = e.data.bytes }
+    if !e.peer then ownerpacket msg else if !receivepacket msg then refuse "invalid paired frame"
+  }
+}
+
+fn paired selection rchan std.replica.Control, control rchan std.replica.Control = {
+  account = true
+  let revisions = std.replica.revisions ()
+  let tx, rx = channel Event
+  let _ = spawn coro controls selection true (clone tx)
+  let _ = spawn coro controls control false (clone tx)
+  while !admission.controlclosed || !admission.selectionclosed {
+    select {
+      recv rx event => dispatch event (clone tx)
+      recv revisions mask => revision mask
+    }
+    advance ()
+    if failed then endpair ()
+  }
+}
+
 fn main = {
-  let _, boots = endpoint Boot
+  let boots = std.replica.bootstrap ()
   var first = try recv boots
+  if first.kind == 0 then {
+    let selection = first.selection
+    let control = first.pairs
+    paired (try selection) (try control)
+    return
+  }
   if first.kind != PEER then return
   myself = first.cell
   let port = first.port
@@ -665,10 +1030,7 @@ fn main = {
   let revisions = std.replica.revisions ()
   spaces true
   identity = std.instance.identity ()
-  var hello = arr 18 byte
-  store hello 0 identity
-  hello[16] = 1
-  sendframe HELLO hello
+  sayhello 1
   let _, quiet = channel arr byte
   while !failed {
     var reply = clone quiet

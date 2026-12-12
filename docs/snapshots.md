@@ -203,7 +203,7 @@ that has the page and nothing else, which the replicator's watch is.
   through the writer at commit, the version. `lib/kvt.c`: `kvt_commit`
   writes it; `kvt_verify` checks it. `lib/test/kv_test.c` and
   `lib/test/kvt_test.c` model the entry.
-- `apps/replicator`: section 4. `docs/store.md`: the meta page.
+- `sys.replicator`: section 4. `docs/store.md`: the meta page.
 
 ## 6) Programs
 
@@ -235,7 +235,7 @@ that has the page and nothing else, which the replicator's watch is.
 2. `_build/kvtest` and `_build/kvttest` pass with the entry's checks;
    `tests/kv`, `tests/kvt`, `tests/kvsync` and the replicator apps run on a
    fresh image as before; a version 1 meta page is refused.
-3. Two Gardens linked with `apps/replicator` and `tests/journal`, then
+3. Two Gardens linked with `sys.replicator` and `tests/journal`, then
    `tests/kvrbench`, as docs/kvr.md 8: the same convergence; Bedrock's store
    report and the replicator's lines show no store opened at a
    `REVISION`.
