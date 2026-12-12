@@ -11,7 +11,7 @@ requests for the publisher’s own promised representations. A write-only
 publisher receives those requests on its session channel. A holder with
 `DUPLICATE` may clone any subset of its access rights, including `WRITE`.
 A grant without `DUPLICATE` opens one session at a time, and moving,
-lending or dropping that grant closes its session. The supervisor enforces
+lending or dropping that grant closes its session. Bedrock enforces
 the grant on outgoing requests, and the Mac matches replies to the session,
 offer and representation it requested.
 
@@ -34,7 +34,7 @@ sequenceDiagram
 
 ## Mac transport
 
-The fixed fields, limits and operation numbers are in [cell/clipboard.h](../cell/clipboard.h). One frame is at most 4,000 bytes. It begins with a big-endian 16-bit count of all following bytes and a little-endian 64-bit session chosen by the supervisor. The supervisor removes the session before delivering a packet to a cell. On session close it sends the session alone. Every clipboard packet begins with an operation byte, a 32-bit request, a 64-bit offer, and 16-bit item and format indices, all little endian. The format index is relative to its item.
+The fixed fields, limits and operation numbers are in [cell/clipboard.h](../cell/clipboard.h). One frame is at most 4,000 bytes. It begins with a big-endian 16-bit count of all following bytes and a little-endian 64-bit session chosen by Bedrock. Bedrock removes the session before delivering a packet to a cell. On session close it sends the session alone. Every clipboard packet begins with an operation byte, a 32-bit request, a 64-bit offer, and 16-bit item and format indices, all little endian. The format index is relative to its item.
 
 - **Import.** A physical, non-repeating Command-V in the key Garden window arms a random nonzero 32-bit ticket for one second and records the pasteboard generation. The native input report carries the ticket in the resolved key record, alongside physical code and logical v. The input port accepts this field and `INPUT_WRITE` requires it to be zero. The focused target supplies the ticket as a little-endian 64-bit body in `IMPORT`, with offer zero. The host consumes it once and checks the key window and generation. A successful import returns the manifest with the request ID and a new offer ID. Its representations are promises, including types unknown to Garden. The adapter checks the original item’s generation at every read. [AppKit pasteboard items](https://developer.apple.com/documentation/appkit/nspasteboarditem)
 - **Publish a manifest.** A nonzero request and offer identify a staged publication. `BEGIN` carries the 16-bit item count. Each `FORMAT` carries a mode byte (0 eager, 1 promised) and the exact type bytes. Eager formats immediately follow their declaration with zero or more nonempty `DATA` chunks and one `END_DATA`. `PUBLISH` commits a fully formed offer. The host answers a Garden publication with `DONE` and a one-byte status. For native publication it registers AppKit data providers in the item's original format order. Destination-based file promises require a separate destination/fulfillment operation and are a follow-up.
@@ -100,7 +100,7 @@ sequenceDiagram
 
 ## Acceptance on macOS
 
-`gmake test-clipboard-macos` drives the production bridge with a native source and reader in separate processes and a unique private pasteboard. The fixture uses two items with different ordered type lists, embedded zeros and a 262,147-byte promised value that crosses the supervisor’s output ring four times. It checks callback counts after enumeration and after a selective read, repopulates the pasteboard from the imported bytes with promises, and verifies a native reader obtains every original byte. It also checks a replaced generation, focus loss and an unarmed Paste. Eight consecutive native requests time out after partial data. The test checks each cancellation, sends late replies, then reads an external replacement through the same session.
+`gmake test-clipboard-macos` drives the production bridge with a native source and reader in separate processes and a unique private pasteboard. The fixture uses two items with different ordered type lists, embedded zeros and a 262,147-byte promised value that crosses Bedrock’s output ring four times. It checks callback counts after enumeration and after a selective read, repopulates the pasteboard from the imported bytes with promises, and verifies a native reader obtains every original byte. It also checks a replaced generation, focus loss and an unarmed Paste. Eight consecutive native requests time out after partial data. The test checks each cancellation, sends late replies, then reads an external replacement through the same session.
 
 `python3 tools/test-clipboard-roundtrip.py` drives the same fixture through the running Garden desktop. It builds an isolated `ClipboardTest.app` using the production VM runner, window and bridge. Its test-only keyboard driver supplies key-window state inside the fixture, dispatches synthetic AppKit events to the background window’s responder and acknowledges delivery. This test needs an unlocked macOS session. The test selects a private pasteboard with a UUID in `GARDEN_TEST_PASTEBOARD`. The regular Garden.app always uses the system pasteboard. The driver simulates focus loss with the window’s resign-key notification and replaces the source in a separate test. Both invalidate an outstanding read.
 
@@ -114,7 +114,7 @@ sequenceDiagram
 
 `./run.sh _build/tests/clipboard_receipts.g.bin` pauses an old reader during both local and native publication, reads a promise from the accepted native offer, and checks receipt order for a publisher whose own queue is full. It also closes and reuses a slot while its former writer is runnable, with the replacement writer starting in both possible orders.
 
-The supervisor rights test boots a small root cell on a private named
+The Bedrock rights test boots a small root cell on a private named
 pasteboard. It exercises READ, WRITE and combined device clones, denied
 operations in each direction, and closure when an attenuated grant is
 dropped with a full queue of deferred sends. It checks the close event for

@@ -43,7 +43,7 @@ def render(number, page):
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
         log = (cell/"guest.log").read_text(errors="replace")
         match = re.search(rf"noto: {count} base glyphs at 32 and 128 px/em, (\d+) pieces, (\d+) atlas bytes, (\d+) paint bytes, last frame (\d+)", log)
-        if not match or "sv: cell 0: exit 0:" not in log or "sv: all cells exited" not in log:
+        if not match or "bedrock: cell 0: exit 0:" not in log or "bedrock: all cells exited" not in log:
             raise RuntimeError(f"page {number}: see {cell/'guest.log'}")
         for frame, (first, n, em, cols) in enumerate(views, 1):
             w = cols*em*25//16

@@ -9,7 +9,7 @@
  *
  * __ram_blocks is the binary's word, at byte SYS_BINARY_RAM (cell/start.S):
  * the blocks from RAM's base that the binary, .bss and SYS_POOL_MIN of the
- * pool take, which sv commits at the start, and which cell_stack_init
+ * pool take, which Bedrock commits at the start, and which cell_stack_init
  * checks against the same sum made from cell/sys.h. __binary_shared is the
  * shared word, at byte SYS_BINARY_SHARED: the end of .rodata.
  *
@@ -19,14 +19,14 @@ SECTIONS {
   . = 0x40000000;
   __binary_start = .;
   .text : {
-    KEEP(*(.text._start))   /* first byte of the binary */
+    *(.text._start)   /* ENTRY keeps the selected start first */
     *(.text .text.*)
   }
   .rodata : {
     *(.rodata .rodata.*)
   }
   /* The binary's shared word, at byte SYS_BINARY_SHARED (cell/start.S):
-   * the bytes up to here, which sv may map read-execute from the binary's
+   * the bytes up to here, which Bedrock may map read-execute from the binary's
    * object into every cell that runs it rather than copy them. Nothing
    * above writes: .got is empty, and .data starts the writable part. */
   __binary_shared = . - 0x40000000;
@@ -35,7 +35,7 @@ SECTIONS {
   .assets : { KEEP(*(.garden.assets)) } /* ordered Blob IDs, no payload */
   .program : { KEEP(*(.garden.program)) } /* optional G interface at the end of the flat bytes */
   __binary_end = .;
-  /* In no binary and zeroed by no one: zero because sv's RAM is
+  /* In no binary and zeroed by no one: zero because Bedrock's RAM is
    * (cell/sys.h, SYS_CELL_RAM_SIZE), and so not backed by the host until
    * it is touched, however large. */
   .bss (NOLOAD) : {

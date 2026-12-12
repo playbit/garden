@@ -114,7 +114,8 @@ fn request kind u32, b str -> Request = {
 
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
-  let size = b.len
+  let link = kind == u32 gateway.MsgStart && out.homeGeneration == 0 && b.len == 272 + source.HEADER
+  let size = if link then 272 else b.len
   let ok = if kind == u32 gateway.MsgStart then size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
     PUSH => size > 16
     PIN => size == 280
@@ -132,7 +133,14 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     bad out kind (u32 size) gateway.ErrorSize
     return true
   }
-  let q = request kind b
+  var q = request kind b[0..size]
+  if link then {
+    let status = source.link state out b[size..b.len] (ref q)
+    if status != 0 then {
+      done out kind status
+      return true
+    }
+  }
   if q.kind == 0 then {
     done out kind INVALID
     return true

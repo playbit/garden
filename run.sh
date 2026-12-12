@@ -17,17 +17,17 @@ elif [ $# -eq 0 ]; then
     _build/apps/fs.g.bin _build/apps/llm.g.bin
 fi
 
-# name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
+# name=value words are Bedrock's options (fork=<cell>, docs/m2.md 5) and go
 # before the --, except display=, which is vzrun's: a window of that size
 # in points, which shows what a cell draws on its WebGPU surface and so
 # needs gpu=<cell> (docs/vzrun.md 2), and agent=1, also vzrun's: the
 # agent port on the socket _build/garden.sock (docs/m6.md 2); peer=<cell> is
-# sv's cell holding the peer Channel. A raw peer uses _build/garden.peer.sock
+# Bedrock's cell holding the peer Channel. A raw peer uses _build/garden.peer.sock
 # (docs/kvts.md 5), as does replicator=<cell>, which syncs stores through that port on raw-link boots
 # (docs/kvr.md 3). With AP, the replicator is an ordinary selected-store cell
 # and storeowner=<cell> can select its fixture tree (docs/kvr.md 9).
 # vault=<cell> holds the vault port on _build/garden.vault (docs/vault.md);
-# gpu=<cell> likewise: sv's, naming the cell that holds
+# gpu=<cell> likewise: Bedrock's, naming the cell that holds
 # the GPU ring, and vzrun's gpu=1, the GPU port and the device through
 # which it maps the ring (docs/m7.md 3), and wgpu=null, vzrun's alone:
 # every stream of the ring on Dawn's Null backend, whatever it asks for
@@ -41,7 +41,7 @@ fi
 # without it: what a cell may hold of RAM is the machine's to say and a
 # half of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). A line without init gets
-# cellshare=2, unless it names its own: sv boots those cells itself and holds
+# cellshare=2, unless it names its own: Bedrock boots those cells itself and holds
 # no fraction, so the line gives each the half init gives a start that
 # names none (apps/init.c, START_SHARE_PART). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
@@ -98,7 +98,7 @@ for arg; do
     mem="${arg#mem=}"
     case "$mem" in '' | *[!0-9]*) _err "$arg: the VM's memory is a number of MiB" ;; esac ;;
   pause=* | fullscreen=* | background=*) vzrun_opts="$vzrun_opts $arg" ;;
-  frames=*) # sv writes the first frames here (docs/m4.md 2)
+  frames=*) # Bedrock writes the first frames here (docs/m4.md 2)
     mkdir -p _build/frames && rm -f _build/frames/*.png
     options="$options $arg" ;;
   *=*) options="$options $arg" ;;
@@ -136,7 +136,7 @@ esac
 # driver_async_probe=virtio-pci: the kernel probes the virtio devices side
 # by side, where one after another they are most of the boot
 # (docs/measurements/virtio-probe.md); init
-# then has no console from the kernel, and sv opens its own (sv/main.c,
+# then has no console from the kernel, and Bedrock opens its own (bedrock/main.c,
 # console_open).
 cmdline="console=hvc0 share=garden driver_async_probe=virtio-pci$options --$binaries"
 
@@ -145,6 +145,6 @@ for f in $args _build/store.img; do
     [ -f "$f" ] || _err "$f: no such file"
 done
 
-# 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
+# 2 GiB: Bedrock's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
 exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"}

@@ -79,9 +79,9 @@ def cell_notices(private):
                             str(private.relative_to(ROOT) / "init.bin")], cwd=ROOT, check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True)
     assert "released Cell with READY and ENDED" in guest.stdout, guest.stdout
-    root = re.search(r"^sv: cell (\d+): /garden/[^\n]+/init\.bin,", guest.stdout, re.M)
+    root = re.search(r"^bedrock: cell (\d+): /garden/[^\n]+/init\.bin,", guest.stdout, re.M)
     assert root and "counter: " in guest.stdout, guest.stdout
-    assert f"sv: cell {root[1]}: exit 0:" in guest.stdout, guest.stdout
+    assert f"bedrock: cell {root[1]}: exit 0:" in guest.stdout, guest.stdout
     assert "init: FAILED" not in guest.stdout, guest.stdout
     print("Init consumed both notices after dropping the Cell and exited successfully.", flush=True)
 
@@ -104,7 +104,7 @@ def exercise(private, name, direct, mode):
             tree = cli("tree")
         except subprocess.CalledProcessError as error:
             # The gateway returns SYS_E_FULL if publication overtakes its three reads.
-            if error.output.strip() == "garden: sv refused: -5":
+            if error.output.strip() == "garden: Bedrock refused: -5":
                 return []
             raise
         return re.findall(rf'cell/{cell}/node/\d+ (?:text|glyph-run) at .*?visible (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) \S+ .*?"{word}"',
@@ -170,7 +170,7 @@ def exercise(private, name, direct, mode):
         wait(lambda: all(k in cell_records(name) for k in (app, home)), "desktop after replication")
         after = cell_records(name)
         assert display(after[init][0]) == (slot, device)
-        assert f"sv: cell {before[comp][0]}: fault: BRK instruction" in logs()
+        assert f"bedrock: cell {before[comp][0]}: fault: BRK instruction" in logs()
         assert re.search(r"init: Display loan returned on handle \d+", logs())
         assert all(before[k] != after[k] for k in (comp, home, app))
         assert all(before[k] == after[k] for k in before if k not in (comp, home, app))

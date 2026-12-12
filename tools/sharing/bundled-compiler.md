@@ -18,7 +18,7 @@ Open a focused PR following AGENTS.md. The Home agent can work in parallel.
    compiler and linker functionality that path uses for the freestanding
    AArch64 target. Ship the matching Clang builtin headers and licenses.
    Resolve everything relative to the installed bundle. Keep the guest boot
-   and supervisor unchanged. A clean installation must build offline.
+   and Bedrock unchanged. A clean installation must build offline.
    [Pinned build](../../host/macos/cli/mcp.swift) · [Build script](../build-app.sh) · [Linker script](../../cell/cell.ld)
 3. Use the pinned backend and the same flags for release reference builds and
    the packaged SDK. Preserve the entry-address check and flat-binary layout,

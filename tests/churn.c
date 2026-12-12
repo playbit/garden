@@ -1,4 +1,4 @@
-/* tests/churn: what a cell gives back is its to have again (sv/cap.h): an
+/* tests/churn: what a cell gives back is its to have again (bedrock/cap.h): an
  * object is freed when its last capability is destroyed, its memory and
  * its entry of the table the next object's, and a slot's share
  * (cell/sys.h, SYS_MEMORY_SIZE_MAX) counts only what is not freed. Passes
@@ -6,7 +6,7 @@
  * a machine of 2,048:
  *   1. 2,000 objects of 64 KiB, each mapped, found zero, written and
  *      dropped: a freed object's bytes are not the next one's;
- *   2. 16 of 4 MiB the same way, each a mapping of sv's own that goes
+ *   2. 16 of 4 MiB the same way, each a mapping of Bedrock's own that goes
  *      back to the host;
  *   3. 2,000 of 1 MiB, 2 GiB through a share of 880 MiB, timed;
  *   4. 8,000 Channels, 1,062 MiB of queues through it, timed;
@@ -15,7 +15,7 @@
  *      each while it lives, 1,000 MiB through it;
  *   6. 120 cells at entry 2, each of which makes two Channels, parks the
  *      RECV end of each in the other's queue with an object of 4 MiB
- *      beside it, and ends: nothing can take either queue, and sv
+ *      beside it, and ends: nothing can take either queue, and Bedrock
  *      discards both where the cell ends (docs/mailbox.md 5), or the
  *      share these cells are charged to would hold more than 8 MiB for
  *      each, 960 MiB for the 120, and refuse one before the last.

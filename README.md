@@ -12,8 +12,8 @@ they made to each other by a hash.
   to other programs. An early experiment replaced the compositor with a Mac OS
   9-style desktop. [Historical PR 89](https://playbit.garden/historical/pr89.md)
 - **Programs run in cells.** A cell is an isolated, single-threaded aarch64 process.
-  The supervisor, `sv`, controls its memory mappings. Capabilities let cells
-  exchange messages, share memory and use devices. The supervisor and cell runtime
+  Bedrock, Garden’s kernel, controls its memory mappings. Capabilities let cells
+  exchange messages, share memory and use devices. Bedrock and the cell runtime
   are written in freestanding C and assembly.
 - **Source is part of a running Garden.** An instance keeps G definitions in a
   versioned source graph. You can browse and edit a function by name. Its source

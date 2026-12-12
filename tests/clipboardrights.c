@@ -1,5 +1,5 @@
 /* Run as the root of a windowed test instance on a private named board.
- * The test sends no valid publish or import. It exercises sv's rights
+ * The test sends no valid publish or import. It exercises Bedrock's rights
  * checks ahead of the Mac adapter's offer and gesture checks. */
 #include "cell/cell.h"
 #include "cell/clipboard.h"

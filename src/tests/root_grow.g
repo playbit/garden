@@ -2,7 +2,7 @@
 -- object of its own (docs/lang_plan.md A8b), timed with the counter: the
 -- root is emptied and filled to the end of its block 0, then 1 MiB is
 -- pushed into the blocks after it, first where the space has none yet, so
--- that each block is a fault, a grow, a map and sv's first load of a zero
+-- that each block is a fault, a grow, a map and Bedrock's first load of a zero
 -- block; committed with SYNC, block 0 with it; then emptied and pushed
 -- over the same blocks, mapped, loaded and clean since the commit, so that
 -- the first write to each page is the host's to track; then once more,

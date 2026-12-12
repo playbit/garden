@@ -88,7 +88,7 @@ static int knock(int out_fd) {
 // stopped: the ring's thread serves what the cell left in the queue, then
 // ends every stream and serves no more, and a frame toward the cell that
 // finds no room is dropped. serving says where that thread is: SERVE_NOT_YET until
-// it serves, which it never does when sv names no cell for the ring,
+// it serves, which it never does when Bedrock names no cell for the ring,
 // SERVE_OVER when it has ended every stream.
 #define SERVE_NOT_YET 0
 #define SERVE_NOW     1
@@ -96,7 +96,7 @@ static int knock(int out_fd) {
 #define FINISH_NS     1000000000ull
 static uint32_t ending;
 static uint32_t serving;
-// sv's restart (gpuring_release): set by the thread that reads the ring
+// Bedrock's restart (gpuring_release): set by the thread that reads the ring
 // port, and the ring's thread ends every stream at its next look, frames
 // left in the queue or not, since the cell may still run; a frame toward
 // the cell that finds no room is dropped, as at the run's end. Cleared by
@@ -273,7 +273,7 @@ static int tick_due(const struct serve* s) {
 // with the frame, GPU_BAD when the cell's index or frame is not one,
 // PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
 // file comes: the thread that waits here ends when vzrun does, or with
-// ENDED at the run's end, once the queue is empty, and at sv's release
+// ENDED at the run's end, once the queue is empty, and at Bedrock's release
 // at once. SIZE when the
 // surface's size or the screen's scale changed, or the display went to
 // sleep or woke. LOOK when Metal said work is done, or when nothing came
@@ -603,7 +603,8 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
     struct gpu_ring*    ring = (struct gpu_ring*)piece[0];
     static struct serve s;
-    memset(&s, 0, sizeof s); // no stream waits for a tick: a ring of sv's life before had its own
+    memset(
+        &s, 0, sizeof s); // no stream waits for a tick: a ring of Bedrock's life before had its own
     s.ring = ring;
     s.to_cell = piece[2];
     s.out_fd = out_fd;

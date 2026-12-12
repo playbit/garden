@@ -27,7 +27,7 @@
 //
 // A disk is the app's to boot when its version is the bundle's. The
 // version is the hash of the root the bundle's disk holds (package.sh):
-// its sv, its init and the binaries of its roles. A disk an earlier app
+// its Bedrock, its init and the binaries of its roles. A disk an earlier app
 // unpacked holds that app's, and nothing brings a disk's root to a newer
 // one yet, so what an app brings, its kernel, its loader, vzrun, garden,
 // lang and the SDK, is only known to go with the root it was made beside,
@@ -39,7 +39,7 @@ import AppKit
 import Foundation
 
 // The kernel's words: run.sh's, which says what each is for. No share and
-// no binary: sv boots the root the disk's boot space holds as current.
+// no binary: Bedrock boots the root the disk's boot space holds as current.
 let standaloneLine = "console=hvc0 driver_async_probe=virtio-pci"
 
 // What cannot go on, said where a person who double-clicked sees it: they
@@ -63,23 +63,23 @@ func standaloneAlert(_ title: String, _ message: String) {
 // What the alert for a run the guest ended quotes of its console: its
 // last thirteen lines, without what stands in the way of reading them.
 //
-// A run that sv ends in order, at a halt, at init's end or when its cells
-// have all ended, ends in sv's counts of the run, a dozen lines or more,
-// and then sv's last word. The counts end with the count of objects,
-// always (sv/main.c, reports), and are sv's and of no cell: the lines
+// A run that Bedrock ends in order, at a halt, at init's end or when its cells
+// have all ended, ends in Bedrock's counts of the run, a dozen lines or more,
+// and then Bedrock's last word. The counts end with the count of objects,
+// always (bedrock/main.c, reports), and are Bedrock's and of no cell: the lines
 // that are so and end at the last line of that count are taken out. A
-// line of sv's own directly before its counts, as a commit's, goes with
+// line of Bedrock's own directly before its counts, as a commit's, goes with
 // them. Only the last counts in the console are taken out: after a
 // restart those are the last life's, with an earlier life's far above
 // unless the last life was a few lines, or the earlier life's when the
-// last printed none. A line that is not sv's among the counts keeps
+// last printed none. A line that is not Bedrock's among the counts keeps
 // those above it. A console with no count of objects, as of a run that
-// sv ends in words of its own for why, has no counts taken out. The
+// Bedrock ends in words of its own for why, has no counts taken out. The
 // registers of a fault record, indented lines of names and their values,
 // are left out of any.
 //
-// What is left ends in sv's last word, with before it what the cells and
-// sv said as the run ended, in their order and whatever their form: the
+// What is left ends in Bedrock's last word, with before it what the cells and
+// Bedrock said as the run ended, in their order and whatever their form: the
 // failure that ended the run with what followed from it, and what was
 // printed before it when that is less. The lines are quoted, not judged:
 // nothing here knows which of them is the cause, and when more followed
@@ -87,9 +87,9 @@ func standaloneAlert(_ title: String, _ message: String) {
 let consoleQuoted = 13
 func consoleEnd(_ lines: [Substring]) -> [Substring] {
     var end = lines
-    if let objects = lines.lastIndex(where: { $0.hasPrefix("sv: objects: ") }) {
-        var counts = objects // where sv's counts begin
-        while counts > 0 && lines[counts - 1].hasPrefix("sv: ") && !lines[counts - 1].hasPrefix("sv: cell ") {
+    if let objects = lines.lastIndex(where: { $0.hasPrefix("bedrock: objects: ") }) {
+        var counts = objects // where Bedrock's counts begin
+        while counts > 0 && lines[counts - 1].hasPrefix("bedrock: ") && !lines[counts - 1].hasPrefix("bedrock: cell ") {
             counts -= 1
         }
         end.removeSubrange(counts...objects)
@@ -107,10 +107,10 @@ func consoleEnd(_ lines: [Substring]) -> [Substring] {
 // vzrun's lines are taken out first, each from its "vzrun: " to the end
 // of its line, wherever it begins. The file has two writers: vzrun, a
 // whole line at a write, and the framework, which writes the guest's
-// bytes in the pieces sv printed them in. As a run ends both have much
+// bytes in the pieces Bedrock printed them in. As a run ends both have much
 // to say, the one of the stream that closed and the other its counts, so
-// a line of vzrun's lands inside a line of sv's, and taken out by where
-// it begins and ends, it leaves sv's line whole. No cell and no sv
+// a line of vzrun's lands inside a line of Bedrock's, and taken out by where
+// it begins and ends, it leaves Bedrock's line whole. No cell and no Bedrock
 // prints "vzrun: ".
 //
 // A line is quoted to its 120th character: thirteen lines of 200 made an

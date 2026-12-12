@@ -246,7 +246,7 @@ def main():
     def render(binary, label):
         boot(renderer=binary)
         wait_log("gpu_gradient: ok")
-        log = wait_log("sv: cell 4: exit 0:")
+        log = wait_log("bedrock: cell 4: exit 0:")
         assert "the surface configured" in log and "gpu_gradient: FAILED" not in log, log[-6000:]
         assert "then 1200 frames in" in log, log[-4000:]
         garden("halt")
@@ -454,7 +454,7 @@ def main():
             success("load", parent)
             wait_log("parent: named child read @")
             success("start", cached, "cold-hit")
-            root = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
+            root = garden("stage", "bedrock=_build/bedrock", "init=_build/apps/init.bin",
                           "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin",
                           "fs=_build/apps/fs.g.bin", "fsclient=" + str(app.relative_to(ROOT)))
             root = re.search(r"staged the root ([0-9a-f]{64})", root)[1]
@@ -484,8 +484,8 @@ def main():
                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=130, check=True)
             log = (solo.stdout + solo.stderr).replace("\r", "")
-            init = re.search(r"sv: cell (\d+) is init:", log)
-            assert init and f"sv: cell {init[1]}: exit 1:" in log, log[-4000:]
+            init = re.search(r"bedrock: cell (\d+) is init:", log)
+            assert init and f"bedrock: cell {init[1]}: exit 1:" in log, log[-4000:]
             assert "required resources unavailable" in log and MARK not in log, log[-4000:]
 
             boot(compiler=True)

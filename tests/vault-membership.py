@@ -31,10 +31,10 @@ def run(driver, child, markers):
                 f"-- /garden/tests/{driver}.g.bin",
                 str(ram_mib), "4", f"share={BUILD}", f"disk={disk}",
             ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
-            if result.returncode or marker not in result.stdout or "sv: cell 0: exit 0:" not in result.stdout:
+            if result.returncode or marker not in result.stdout or "bedrock: cell 0: exit 0:" not in result.stdout:
                 raise RuntimeError(result.stdout)
             print(marker, flush=True)
-            print(next(line for line in result.stdout.splitlines() if line.startswith("sv: cell 0: exit 0:")), flush=True)
+            print(next(line for line in result.stdout.splitlines() if line.startswith("bedrock: cell 0: exit 0:")), flush=True)
 
 
 if __name__ == "__main__":

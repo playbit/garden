@@ -54,7 +54,7 @@ def main():
         result = subprocess.run(args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=130)
         console = result.stdout + result.stderr
-        assert result.returncode == 0 and "sv: cell 0: exit 0:" in console, console
+        assert result.returncode == 0 and "bedrock: cell 0: exit 0:" in console, console
         assert (" is init: every root capability" in console) == needs_init, console
 
     try:
@@ -157,16 +157,16 @@ def main():
                 with console.open("rb") as log:
                     log.seek(offset)
                     data = log.read()
-                # The supervisor can write a line in pieces; only completed records are evidence.
+                # Bedrock can write a line in pieces; only completed records are evidence.
                 trace = data[:data.rfind(b"\n") + 1].decode(errors="replace")
-                began = re.search(rf"^sv: cell {slot}: during-exits,.*started by cell", trace, re.M)
-                ended = re.search(rf"^sv: cell {slot}: ([^\r\n]+)", trace[began.end():], re.M) if began else None
+                began = re.search(rf"^bedrock: cell {slot}: during-exits,.*started by cell", trace, re.M)
+                ended = re.search(rf"^bedrock: cell {slot}: ([^\r\n]+)", trace[began.end():], re.M) if began else None
                 if ended:
                     assert ended[1].startswith("exit 1:"), ended[1]
                     lifetime = trace[began.end():began.end() + ended.start()]
                     assert "tag revision one" in lifetime
                     # Only churn spawns other children in this interval.
-                    assert any(m[1] != slot for m in re.finditer(r"^sv: cell (\d+): exit 0:", lifetime, re.M)), lifetime
+                    assert any(m[1] != slot for m in re.finditer(r"^bedrock: cell (\d+): exit 0:", lifetime, re.M)), lifetime
                     assert "churn finished " not in trace[:began.start()]
                     if "churn finished " in trace:
                         break

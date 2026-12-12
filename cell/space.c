@@ -1,11 +1,11 @@
-/* The cell chooses VAs for its spaces. sv validates every request and
+/* The cell chooses VAs for its spaces. Bedrock validates every request and
  * installs its own mappings at those addresses. */
 #include "cell/cell.h"
 #include "cell/task.h"
 
 #define IPA(p) ((uint64_t)(uintptr_t)(p))
 
-/* sv writes SPACE_MAP's report into RAM. A fault copying the report to
+/* Bedrock writes SPACE_MAP's report into RAM. A fault copying the report to
  * its caller can itself map a growing run, so it needs a separate report. */
 static struct sys_space_info map_info[2];
 
@@ -13,7 +13,7 @@ static struct sys_space_info map_info[2];
 static int64_t slot_handle[SYS_SPACE_SLOTS];
 static uint8_t slot_mapped[SYS_SPACE_SLOTS];
 
-/* A run reserves address space and asks sv for each block at its first
+/* A run reserves address space and asks Bedrock for each block at its first
  * touch. Guard slots stay unassigned. */
 struct grow_run {
     int64_t     handle;
@@ -102,10 +102,10 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count) {
 }
 
 /* Blocks [first, first + count) of the handle's space at va, inside a run
- * reserved for the handle, with the handle's rights: 0, or sv's error,
- * with nothing mapped. info, when not NULL, receives sv's report. */
+ * reserved for the handle, with the handle's rights: 0, or Bedrock's error,
+ * with nothing mapped. info, when not NULL, receives Bedrock's report. */
 /* The map, live (flags 0) or a snapshot (SYS_SPACE_MAP_SNAPSHOT), whose
- * entries are read-only whatever the rights, as sv's windows are. */
+ * entries are read-only whatever the rights, as Bedrock's windows are. */
 static int64_t map_at(
     int64_t                handle,
     uint64_t               first,
@@ -213,7 +213,7 @@ void cell_space_unmap(int64_t handle) {
 
 int64_t cell_space_close(int64_t handle) {
     release_slots(handle);
-    return cell_cap_drop(handle); /* sv revokes every grant from this handle */
+    return cell_cap_drop(handle); /* Bedrock revokes every grant from this handle */
 }
 
 /* ---- Runs that grow (docs/lang.md 3, "Persistent roots"; lang/croot.c) ---- */
@@ -294,13 +294,13 @@ static void say_run(const struct grow_run* g, const char* why, uint64_t v, const
     cell_write(line, n);
 }
 
-/* sv refused the map of block b of the run: the line, then the record
+/* Bedrock refused the map of block b of the run: the line, then the record
  * path (cell_space_fault's 1). */
 static int64_t run_refused(const struct grow_run* g, uint64_t b, int64_t r) {
     if (r == SYS_E_FULL) {
         say_run(g, ": the cell has no window left for its block ", b, "");
     } else {
-        say_run(g, ": sv refused the map of its block ", b, "");
+        say_run(g, ": Bedrock refused the map of its block ", b, "");
     }
     return 1;
 }
@@ -311,7 +311,7 @@ static int64_t run_refused(const struct grow_run* g, uint64_t b, int64_t r) {
  * calls grows it further, past the run even when both grow it at the
  * run's end: the blocks past the run are never mapped, and the root's open
  * takes such a space while its value fits the run (lang/croot.c).
- * The new size, or sv's error. */
+ * The new size, or Bedrock's error. */
 static int64_t grow_to(struct grow_run* g, uint64_t count) {
     int64_t r = cell_space_grow(g->handle, 1);
     if (r >= 0 && (uint64_t)r < count) {
@@ -324,7 +324,7 @@ static int64_t grow_to(struct grow_run* g, uint64_t count) {
     return r;
 }
 
-/* An assigned slot is demand loaded or reopened after commit by sv.
+/* An assigned slot is demand loaded or reopened after commit by Bedrock.
  * An unassigned slot can belong to a growing run, which must first
  * request the backing block and its address. */
 int64_t cell_space_fault(uint64_t far, uint32_t write) {
@@ -351,7 +351,7 @@ int64_t cell_space_fault(uint64_t far, uint32_t write) {
     }
     if (b >= g->blocks) {
         /* Past the count this cell last saw, which another cell that maps
-         * the space may have grown since: sv's map says whether the block
+         * the space may have grown since: Bedrock's map says whether the block
          * is in the space now, and the space is grown only when it is not,
          * to the touched block: a cell that reads what another grew grows
          * nothing. */
@@ -479,14 +479,14 @@ bool cell_space_extent_shed(void) {
     return true;
 }
 
-/* Extent index of run r open and its blocks mapped: 0, or sv's error with
- * nothing of it kept. sv's SYS_E_FULL, no object for the space or no
+/* Extent index of run r open and its blocks mapped: 0, or Bedrock's error with
+ * nothing of it kept. Bedrock's SYS_E_FULL, no object for the space or no
  * window for its blocks, closes the oldest and asks again, while that
  * leaves another open: an access that lies across two extents needs both
  * at once, and a cell with room for one would open each in turn for
  * ever. */
 static int64_t extent_open(const struct extent_run* r, uint64_t run, uint64_t index) {
-    static struct sys_space_info info; /* sv writes the report into RAM */
+    static struct sys_space_info info; /* Bedrock writes the report into RAM */
     if (extent_count == CELL_EXTENTS_OPEN_MAX) {
         extent_close_oldest();
     }
@@ -527,14 +527,14 @@ static int64_t extent_open(const struct extent_run* r, uint64_t run, uint64_t in
     return 0;
 }
 
-/* sv did not open or map extent index of a body: the line, before the
+/* Bedrock did not open or map extent index of a body: the line, before the
  * fault record. */
 static void extent_refused(uint64_t index, int64_t r) {
     static const char name[] = "cell: a mapped body";
     const char*       text =
         r == SYS_E_FULL
             ? ": the cell has no object or window left for its extent "
-            : ": sv refused its extent ";
+            : ": Bedrock refused its extent ";
     char     line[80];
     uint64_t n = 0;
     for (const char* s = text; *s != 0; s++) { /* Bound: the text */
@@ -580,7 +580,7 @@ static int extent_is_open(uint64_t run, uint64_t index) {
 
 /* A fault in the extent range. In a run, at an extent that is not open:
  * the extent opened, or the line and the record path (1). Then, as for a
- * slot, sv gives the window its block, or denies an address in no run and
+ * slot, Bedrock gives the window its block, or denies an address in no run and
  * a store. */
 int64_t cell_extent_fault(uint64_t far, uint32_t write) {
     uint64_t block = (far - SYS_EXTENT_VA) / SYS_BLOCK_SIZE;
@@ -605,7 +605,7 @@ int64_t cell_extent_fault(uint64_t far, uint32_t write) {
             }
         }
         /* Linux arm64 UAPI asm/sigcontext.h: sigreturn restores the saved
-         * PC. Retry only after sv has installed the verified read mapping. */
+         * PC. Retry only after Bedrock has installed the verified read mapping. */
         if (r->range_id) {
             int64_t loaded = hcall(
                 SYS_OP_SPACE_PREPARE, far & ~(SYS_BLOCK_SIZE - 1), SYS_RIGHT_READ, 0, 0, 0, 0);

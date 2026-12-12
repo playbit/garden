@@ -5,7 +5,7 @@
 -- expect: E013 p:1 Discarded opt cap Memory
 -- expect: E013 q:1 Discarded opt cap Memory
 -- expect: E013 r:1 Discarded opt cap Memory
--- memcreate and map are opt (lang.md 2, "The ABI, generated"): sv's
+-- memcreate and map are opt (lang.md 2, "The ABI, generated"): Bedrock's
 -- refusal is a value the program meets, so the result is no capability
 -- and no view until try, if let or match has looked at it, and it cannot
 -- be discarded, nor only tested when it holds a handle and lies nowhere:

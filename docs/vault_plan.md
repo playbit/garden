@@ -18,7 +18,7 @@ flowchart LR
     C --> E["5 · Account tier and sync · built"]
 ```
 
-`sv`, init, the kernel and the host stay in the trust set.
+Bedrock, init, the Linux kernel and the host stay in the trust set.
 
 ## Owed by what is built
 
@@ -67,7 +67,7 @@ is handing it a narrower Channel, which waits for a caller.
 [Apple Platform Security](https://support.apple.com/guide/security/welcome/web)
 
 For large data a cell derives a key and seals in its own store.
-Encrypting whole spaces in `sv` waits for a caller that needs it, since
+Encrypting whole spaces in Bedrock waits for a caller that needs it, since
 the plaintext would sit in the cell's memory either way.
 
 ## 2. Mac Keychain (built)

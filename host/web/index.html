@@ -20,7 +20,7 @@
 <canvas id="screen"></canvas>
 <pre id="out"></pre>
 <script type="module">
-// host/web/index.html: Garden in this tab. Boots garden.cpio (sv as /init,
+// host/web/index.html: Garden in this tab. Boots garden.cpio (Bedrock as /init,
 // the launcher, the tests; host/web/mkcpio.sh) on unkernel's kernel with
 // Garden's shmem hook (host/web/build.sh), through unkernel's SDK, and shows
 // the console, each line stamped with the milliseconds since the page
@@ -28,12 +28,12 @@
 //
 //   ?run=a,b       the binaries: a name is a test, apps/<name> a system
 //                  cell (hello without it)
-//   ?words=...     sv's words, space separated; with a role word (gpu=1)
+//   ?words=...     Bedrock's words, space separated; with a role word (gpu=1)
 //                  init goes last and first= names it, as run.sh has it
 //   ?display=WxH   a window of that size in CSS pixels: a canvas, the
 //                  surface of the GPU ring (host/web/gpu.js), whose
-//                  keyboard and pointer are sv's (host/web/input.js);
-//                  window=1 goes on sv's line, as vzrun puts it
+//                  keyboard and pointer are Bedrock's (host/web/input.js);
+//                  window=1 goes on Bedrock's line, as vzrun puts it
 //   ?mem=<MiB>     the guest's memory, 2048 without it
 //   ?compiler=1   boot the image built by gmake TARGET=web web-compiler
 import { createKernel, checkSupport, VsockHost, decodeVsockHeader, VSOCK_HEADER_SIZE } from "./sdk/web.js";
@@ -93,7 +93,7 @@ let pending = "";
 let first = null;
 const decoder = new TextDecoder();
 function line(text, host) {
-	if (first === null && text.startsWith("sv: ")) first = performance.now() - t0;
+	if (first === null && text.startsWith("bedrock: ")) first = performance.now() - t0;
 	const row = document.createElement("div");
 	if (host) row.className = "host";
 	row.textContent = `${ms()} ${text}`;
@@ -156,11 +156,11 @@ try {
 	if (canvas) new InputHost({ vsock, canvas });
 	vsock.listen(PORT_VSOCK + 10, (conn) => serveBlobs(conn, base).catch(() => conn.close()));
 	// The agent port, port 1 (docs/m6.md 2): no agent speaks to this page,
-	// and sv starts no gateway without the port. What the gateway says is dropped.
+	// and Bedrock starts no gateway without the port. What the gateway says is dropped.
 	vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));
 	const { code, kind } = await vm.exited;
 	vsock.shutdown(); // every stream ends with an error, which is how the hosts hear of the exit (gpu.js, #port)
-	status.textContent += `\ncmdline: ${cmdline}\nexited: ${kind} (code ${code}); first sv line at ${first?.toFixed(0)} ms, the end at ${ms().trim()} ms`;
+	status.textContent += `\ncmdline: ${cmdline}\nexited: ${kind} (code ${code}); first Bedrock line at ${first?.toFixed(0)} ms, the end at ${ms().trim()} ms`;
 	document.title = `done: ${kind} ${code}`;
 } catch (e) {
 	status.textContent += `\nfailed: ${e && e.stack ? e.stack : e}`;

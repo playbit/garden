@@ -99,7 +99,7 @@ static void put_round(uint64_t r) {
 }
 
 static struct kv own;      /* the store through a handle of its own, closed between rounds */
-static uint64_t  store[2]; /* its id, in RAM, where sv reads it */
+static uint64_t  store[2]; /* its id, in RAM, where Bedrock reads it */
 
 struct record {
     uint64_t id[2]; /* the store's */

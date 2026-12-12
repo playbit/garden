@@ -124,19 +124,19 @@ def exercise(tmp, name, packaged):
 
     def report(log):
         print("\n".join(line for line in log.splitlines() if any(marker in line for marker in (
-            "G4 ", "G root", "home: on screen", "compositor: frame 1 ", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
+            "G4 ", "G root", "home: on screen", "compositor: frame 1 ", "bedrock: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
 
     try:
         hash_only_activation(name + "-legacy", env)
         tree = tmp / "src"
         shutil.copytree(ROOT / "tests/fixtures/g4", tree)
-        sv = sha256((BUILD / "sv").read_bytes()).hexdigest()
-        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
+        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
         manage()
         gateway = packaged / "apps/gateway.g.bin"
         if not gateway.exists():
             gateway = packaged / "apps/gateway.bin"
-        parts = (f"sv={packaged}/sv", f"init={packaged}/apps/init.bin",
+        parts = (f"bedrock={packaged}/bedrock", f"init={packaged}/apps/init.bin",
                  f"gateway={gateway}")
         legacy = garden("stage", *parts)
         old = re.search(r"trial: root (" + HEX + ")", legacy)[1]
@@ -151,7 +151,7 @@ def exercise(tmp, name, packaged):
         garden("try", "offscreen=1", "buildport=0", old)
         other = name + "-try"
         subprocess.run([BUILD / "garden", "halt", "-n", other], cwd=ROOT, env=env, check=True)
-        # A stored supervisor carries the runtime its init and gateway
+        # A stored Bedrock carries the runtime its init and gateway
         # were linked against. Promote that complete root offline.
         garden("halt")
         garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + old)
@@ -239,14 +239,14 @@ def exercise(tmp, name, packaged):
         assert "public boot catalog" in garden("stage", needs_blob, ok=False)
         assert garden("roots") == slots
         child.write_text(child_text)
-        (tree / "platform.g").write_text('const SV str = "' + "ee" * 32 + '"\n')
+        (tree / "platform.g").write_text('const BEDROCK str = "' + "ee" * 32 + '"\n')
         garden("src", "import", tree)
-        wrong_sv, wrong_code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
+        wrong_bedrock, wrong_code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
         for label in ("cold", "warm"):
-            assert "different supervisor" in garden("start", wrong_code, label, ok=False)
-        assert "supervisor" in garden("stage", wrong_sv, ok=False)
+            assert "different Bedrock" in garden("start", wrong_code, label, ok=False)
+        assert "Bedrock" in garden("stage", wrong_bedrock, ok=False)
         assert garden("roots") == slots
-        (tree / "platform.g").write_text(f'const SV str = "{sv}"\n')
+        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
         root_text = (ROOT / "tests/fixtures/g4/system.g").read_text()
         root.write_text("persist witness int in shared\n" + root_text.replace(
             "  try send ready 1", "  try send ready witness"))
@@ -261,7 +261,7 @@ def exercise(tmp, name, packaged):
             "  let report", "  assert witness == 0\n  witness = 7\n  commit witness\n  let report"
         ).replace("child.main report", 'child.main "reader" report in shared') + """
 fn app = {
-  supervisor platform.SV
+  bedrock platform.BEDROCK
   if witness == 0 then {
     witness = 41
     commit witness
@@ -302,7 +302,7 @@ fn app = {
         assert garden("roots") == slots
 
         # An old packaged current cannot promote a replacement it hasn't booted.
-        packaged_slot = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin",
+        packaged_slot = garden("stage", "bedrock=_build/bedrock", "init=_build/apps/init.bin",
                                "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin")
         packaged_hash = re.search(r"trial: root (" + HEX + ")", packaged_slot)[1]
         garden("activate", packaged_hash)
@@ -349,7 +349,7 @@ fn app = {
         shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("tests", "c", ".base"))
         root.write_text("""fn main = {
-  supervisor platform.SV
+  bedrock platform.BEDROCK
   let _ = spawn coro finish ()
   sys.desktop.root.run ()
 }

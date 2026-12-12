@@ -280,9 +280,63 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
             co,
             emit_hasher(em),
             name != NULL ? name : u->paths + u->files[0].path,
+            NULL,
             out);
     }
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
+}
+
+/* Same checked G as an app, with three fixed entry signatures. No raw
+ * syntax, storage, scheduler or program dependencies on this page. */
+int run_runtime(struct checker* ck, char* after, struct out* out) {
+    static const char* const names[] = {
+        "sys.runtime.memcmp", "sys.runtime.memcpy", "sys.runtime.memset"
+    };
+    uint32_t exports[3];
+    for (uint32_t i = 0; i < 3; i++) {
+        if (!roots(ck, names[i]))
+            return 2;
+        exports[i] = ck->root;
+    }
+    ck->root = 0;
+    if (program_reach(ck) || check_program_types(ck, 0))
+        return 1;
+    uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+    uint32_t str = type_new(ck, TY_SLICE, TY_BYTE, 0);
+    for (uint32_t i = 0; i < 3; i++) {
+        const struct def* d = &ck->defs[exports[i]];
+        uint32_t          params[] = { i ? view : str, i == 2 ? TY_BYTE : str };
+        if (d->kind != D_FN || d->nvars || !ck->u->nodes[d->node].c
+            || ck->types[d->type].a != type_list(ck, params, 2)
+            || type_results(ck, ck->types[d->type].b) != (i ? TY_UNIT : TY_INT))
+        {
+            out_printf(ck->u->err, "lang: wrong runtime signature for %s\n", names[i]);
+            return 1;
+        }
+    }
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        const struct def* d = &ck->defs[ck->prog[i]];
+        if (d->kind == D_GLOBAL || d->kind == D_PERSIST || d->builtin || d->named || d->bedrock
+            || (d->kind == D_FN && !ck->u->nodes[d->node].c))
+        {
+            out_put(ck->u->err, "lang: runtime must be freestanding and stateless\n");
+            return 1;
+        }
+    }
+    struct stacks*  st = (struct stacks*)(void*)after;
+    struct co*      co = (struct co*)(void*)(st + 1);
+    struct emitter* em = (struct emitter*)(void*)(co + 1);
+    if (co_mark(co, ck) || stacks(st, ck, co, NULL) || coroutines(co, ck, st, NULL))
+        return 1;
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        if (co->root[g] || co->suspends[g]) {
+            out_put(ck->u->err, "lang: runtime cannot spawn or suspend\n");
+            return 1;
+        }
+    }
+    /* Handle types in prelude signatures alone do not need the scheduler. */
+    co->conc = 0;
+    return emit(em, ck, st, co, emit_hasher(em), "sys.runtime", exports, out) != 0;
 }
 
 /* One root's checks from a fresh check_begin: it and what it reaches
@@ -316,7 +370,7 @@ static uint32_t root_checks(
         errors = coroutines(co, ck, st, NULL);
     }
     if (errors == 0 && program) {
-        errors = emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL);
+        errors = emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL, NULL);
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         covered[ck->prog[i]] = 1;
@@ -363,7 +417,7 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    /* The deadline check may cross into the supervisor. Check before each
+    /* The deadline check may cross into Bedrock. Check before each
      * candidate's expensive work and every 64 definitions through the scan. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
         const struct node* f = &ck->u->nodes[ck->defs[d].node];

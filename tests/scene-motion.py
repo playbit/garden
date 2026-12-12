@@ -6,7 +6,7 @@ From the repository root after gmake:
 
 Boots a disposable offscreen instance with the standalone compositor and
 tests.motion_rest as its client, which starts a spring of half a second
-and then only waits. sv prints a line for every frame the Display shows.
+and then only waits. Bedrock prints a line for every frame the Display shows.
 The frames must stop, which is the motion at rest, and none may follow in
 the second after: a scene at rest draws nothing. Then the pointer is
 moved over the client, which says how many frames it heard of since it
@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
-FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
+FRAME = re.compile(r"bedrock: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 HEARD = re.compile(r"motion_rest: the pointer came: (\d+) frames heard")
 
 

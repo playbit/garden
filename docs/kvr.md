@@ -13,8 +13,8 @@ verified batches between turns. Private spaces are excluded.
 flowchart LR
   subgraph A["Garden a"]
     O["owner cell: a program<br/>its store live, WRITE"] -- "APPLY batches in a Memory object#59; ACK<br/>(the sync Channel)" --- R["replicator cell<br/>a snapshot of each eligible space's block 0<br/>kvts puller and server"]
-    O -. "COMMIT" .-> SV["sv: the store"]
-    SV -. "REVISION to snapshot holders" .-> R
+    O -. "COMMIT" .-> BEDROCK["Bedrock: the store"]
+    BEDROCK -. "REVISION to snapshot holders" .-> R
     R -- "peer Channel, rounds" --> P["console port 2"]
   end
   P <-- "garden link a b" --> PB["console port 2"]
@@ -62,7 +62,7 @@ flowchart LR
 
 - **The mapping.** `SPACE_MAP`'s `e` takes
   `SYS_SPACE_MAP_SNAPSHOT`: blocks `[first, first + count)` of the space
-  at their committed revision at the moment of the call, under `sv`'s
+  at their committed revision at the moment of the call, under Bedrock's
   lock, so that one call is one consistent revision of the range. The
   windows are read-only whatever the capability's rights, READ suffices,
   and a store through one is a data abort: the fault record of
@@ -84,7 +84,7 @@ flowchart LR
   handle's pending event goes with the handle when it leaves the cell,
   dropped, sent on or ended with the cell, so a cell holds at most one
   pending event per live handle whatever it does with its queue, and
-  cannot fill `sv`'s table. To see the new revision
+  cannot fill Bedrock's table. To see the new revision
   the holder
   closes the handle, which releases its windows and units, takes a new
   handle of the space, opened by its id through its owner or a clone of
@@ -93,7 +93,7 @@ flowchart LR
 - **Exclusion.** A WRITE mapping by the replicator of a space any other
   live cell holds a capability to is refused with `SYS_E_BUSY` (-7); a
   `SPACE_OPEN` by any other cell of a space the replicator maps with
-  WRITE is refused with it too, and `sv_cell_spawn` refuses a cell whose
+  WRITE is refused with it too, and `bedrock_cell_spawn` refuses a cell whose
   heap or default store the replicator so maps, which `garden load`
   reports. The replicator cannot stage whole-block discards.
   The replicator's direct pulls are short, a few ms, and a cell
@@ -101,7 +101,7 @@ flowchart LR
   it" a fact rather than a race. Two cells of one binary sharing a store
   under the single-writer convention (docs/m2.md 1) are untouched: the
   rule is about the replicator only. For a program that requests one
-  writer, `sv` counts WRITE grants to the selected store in tables and
+  writer, Bedrock counts WRITE grants to the selected store in tables and
   queued messages. It discounts the incoming WRITE on a direct start and
   the replicator’s other WRITE grants. Any remaining WRITE gives
   `SYS_E_BUSY` (docs/kv.md 5).
@@ -122,7 +122,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   cell with the cell's index, its binary path and its end of a Channel to
   that cell (section 5), at boot and at every later root's `CELL_SPAWN`; EXITED
   (5) when such a cell ends. The replicator never exits on its own; the
-  run ends by HALT or when `sv` has nothing else, as with the gateway.
+  run ends by HALT or when Bedrock has nothing else, as with the gateway.
 - **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
   6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
@@ -147,7 +147,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   replicator asks whether a live cell other than itself holds it, and
   which: an owner (section 5), through whose runtime the pull then
   goes, or a holder without a sync Channel, for which the pull waits.
-  `sv` does not say which cells hold a space, since that is a walk of
+  Bedrock does not say which cells hold a space, since that is a walk of
   every cell's table; it says how many capabilities name the space's
   object (`holds`), and of a cell's table what each capability names
   (docs/m6.md 6). So the replicator joins: the spaces' records, a page
@@ -163,7 +163,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   spaces and a page of the replicator's table and the empty one that
   ends each a step while no other cell holds a store wanted, and the
   pages of every owner's table when one does. The exclusion rule (section 2)
-  is `sv`'s own and is what makes the answer safe to act on: a holder
+  is Bedrock's own and is what makes the answer safe to act on: a holder
   that came after the look meets `SYS_E_BUSY`, or the replicator does.
   The join's two looks are of two moments too, so the count can come
   out wrong, and then it picks the wrong way for that step and no more:
@@ -276,7 +276,7 @@ frame give `KVTS_E_STATE`.
   and store together still does, and finds the sync's revisions in the
   store's history as it finds its own.
 
-## 6) In `sv` and the tools
+## 6) In Bedrock and the tools
 
 - `replicator=<cell>`: as `gateway=`, read by init; `run.sh` adds
   `vzrun`'s peer socket for it as it does for `peer=`, and `garden boot`
@@ -336,7 +336,7 @@ frame give `KVTS_E_STATE`.
    owner pull of 10 and 1,000 entries, in frames, bytes, round trips and
    time; the time from a journal's commit on `a` to the notice on `b`;
    an idle round's frames.
-7. Tiger style: every table in `sv`, `cell/` and `lib/kvts.c` fixed, every
+7. Tiger style: every table in Bedrock, `cell/` and `lib/kvts.c` fixed, every
    loop bounded, no recursion; nothing a peer or a program sends can
    fault the replicator or another program's runtime.
 
@@ -353,7 +353,7 @@ The proposed [same-account protocol](sharing.md#account-sync-for-one-selected-st
 uses the KVR handoff below to bind a conversation to one local grant. The owner
 supplies a committed, cell-created `PRIVATE` child containing only the selected KVT at root 0.
 This gives the owner a whole replica it can retire. The existing general
-scan skips it and `sv` refuses id-only opens of private spaces.
+scan skips it and Bedrock refuses id-only opens of private spaces.
 
 The owner keeps WRITE. A Space holder with READ and DUPLICATE can
 substitute SNAPSHOT for READ on `CAP_CLONE`. SNAPSHOT is the clone's
@@ -365,7 +365,7 @@ The existing map check requires a snapshot on every such handle. Test
 that both clones see the last commit while the owner has an uncommitted
 edit, that a live map returns `SYS_E_RIGHTS`, and that aborting the edit
 leaves the exported root intact. [Space rights](../cell/sys.h) ·
-[Clone rules](../sv/cell.c) · [Space maps](../sv/space.c) ·
+[Clone rules](../bedrock/cell.c) · [Space maps](../bedrock/space.c) ·
 [Local retirement contract](store.md#object-0-the-records)
 
 Bind the local account generation, logical store ID, snapshot grant and
@@ -514,7 +514,7 @@ replicator and optional fixture owner in the lowest free slots. Stage
 refuses a line exceeding the eleven boot binaries. Stored AP-only and
 raw-link manifests retain their bytes, hashes and role slots.
 
-When upgrading an older AP root, stage the new init and sv with the old
+When upgrading an older AP root, stage the new init and Bedrock with the old
 role line, then activate it. From that good root, stage and activate the
 line with `replicator=` added. The packager runs both activations.
 [Boot wiring](../apps/init.c) · [Packaged root](../host/macos/package.sh) ·
@@ -582,14 +582,14 @@ What else was considered is in parentheses.
    to poll.)
 6. **Exclusion by capability, with `SYS_E_BUSY`.** The replicator maps a
    store with WRITE only while no other cell can, and no cell gets a
-   capability to it meanwhile, so "no holder" is a fact `sv` keeps.
+   capability to it meanwhile, so "no holder" is a fact Bedrock keeps.
    (The lease: the right shape eventually, docs/concurrency.md 9, and more
    than this needs. Abort on a late holder: a race the holder's first
    write could win.)
 7. **Stores pair by space id; a store one side alone has is skipped.**
    Init opens the same default-store id for a given label on both instances.
    (Creating a space with a given id on the other side: the directory's question,
-   and `sv` makes ids, docs/m2.md 1.)
+   and Bedrock makes ids, docs/m2.md 1.)
 8. **The replicator reassembles frames and hands the engine whole
    ones.** One framing, one parser, and the stream's level is never in
    doubt. (The engine returning the bytes after the frame that ended a

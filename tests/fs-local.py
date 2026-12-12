@@ -77,13 +77,13 @@ def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bi
                     vm.kill()
                     assert vm.wait(10) == -signal.SIGKILL, log[-6000:]
                     return Path(console.name).read_text(errors="replace")
-                if "assert failed" in log or re.search(r"sv: cell [01]: fault:", log):
+                if "assert failed" in log or re.search(r"bedrock: cell [01]: fault:", log):
                     raise RuntimeError(log[-6000:])
                 if vm.poll() is not None:
                     if cut is not None or restart:
                         raise RuntimeError(f"guest exited before power cut {cut or 'power cut ready'}\n{log[-6000:]}")
                     log = Path(console.name).read_text(errors="replace")
-                    if vm.returncode or "sv: cell 1: exit 0:" not in log:
+                    if vm.returncode or "bedrock: cell 1: exit 0:" not in log:
                         raise RuntimeError(log[-6000:])
                     return log
                 if "panic:" in log or "init: FAILED" in log:
@@ -123,7 +123,7 @@ def staged_roots(disk):
                     phase_log = Path(console.name).read_bytes()[offset:]
                     assert b"the build port" in phase_log, phase_log[-4000:]
                 if phase < 2:
-                    roles = ["sv=_build/sv", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin"]
+                    roles = ["bedrock=_build/bedrock", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin"]
                     if phase == 1:
                         roles.append("fs=_build/apps/fs.g.bin")
                     root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", *roles))[1]

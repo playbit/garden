@@ -71,7 +71,7 @@ def run(host, native, first_action):
         while time.monotonic() < end:
             snapshot = pong.garden("tree", instance, check=False)
             # The compositor can present during all three snapshot attempts.
-            if snapshot.returncode and "sv refused: -5" not in snapshot.stderr:
+            if snapshot.returncode and "Bedrock refused: -5" not in snapshot.stderr:
                 raise RuntimeError(snapshot.stderr)
             matches = re.findall(pattern, snapshot.stdout) if snapshot.returncode == 0 else []
             if matches:

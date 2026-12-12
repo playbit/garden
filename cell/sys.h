@@ -1,11 +1,11 @@
-/* cell/sys.h: the ABI between sv and cells. The single source of truth: sv and
+/* cell/sys.h: the ABI between Bedrock and cells. The single source of truth: Bedrock and
  * the cell runtime both include it and neither redefines anything in it.
  *
  * Usable from C11 and from assembly. Assembly sees the constants; structs and layout assertions are
  * C only.
  *
  * Pointers that cross the cell boundary are IPAs carried as uint64_t, never
- * as C pointers. sv bounds-checks every one against the cell's committed
+ * as C pointers. Bedrock bounds-checks every one against the cell's committed
  * RAM before use (SYS_CELL_RAM_SIZE) and treats every byte it reads from a
  * cell as untrusted input.
  */
@@ -35,9 +35,9 @@
  * binaries. No cell buffer, stack, window or space can name this range. */
 #define SYS_RUNTIME_IPA (SYS_CELL_RAM_IPA - 2 * SYS_MAP_ALIGN)
 
-/* 511 GiB of address space. At start sv maps the initial blocks named
+/* 511 GiB of address space. At start Bedrock maps the initial blocks named
  * by the binary, then the boot state. Everything outside the binary and
- * boot records reads as zero. On a first read or write sv grants only the
+ * boot records reads as zero. On a first read or write Bedrock grants only the
  * next RAM unit in order, skipping the boot block. All blocks beyond the
  * first count against the cell's slot and the machine's room. A
  * refused start returns SYS_E_FULL; a refused first touch ends the cell.
@@ -63,7 +63,7 @@
 #define SYS_FAULT_SLOT_IPA (SYS_RING_IPA - SYS_SLOT_SIZE)
 
 /* The completion queue (CQ): the 64 KiB below the boot info, SYS_CQ_ENTRIES
- * events of one page each (struct sys_event), written by sv as messages
+ * events of one page each (struct sys_event), written by Bedrock as messages
  * arrive for the cell and read by the cell in place. The counters are in
  * the ring header. */
 #define SYS_CQ_IPA     (SYS_BOOT_END - SYS_U64(0x30000)) /* 0x7FFD0000 */
@@ -80,14 +80,14 @@
 #define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x7FED0000 */
 
 /* The last block of RAM's first GiB: the native stack's guard, 832 KiB
- * that sv never maps, then the boot state from SYS_STACK_BOTTOM,
+ * that Bedrock never maps, then the boot state from SYS_STACK_BOTTOM,
  * committed at the start as a mapping of its own. The blocks below it are
  * the ones a start may commit, SYS_RAM_BLOCKS_MAX of them, and the page
  * pool steps over this one. */
 #define SYS_BOOT_BLOCK_IPA (SYS_BOOT_END - SYS_BLOCK_SIZE) /* 0x7FE00000 */
 #define SYS_RAM_BLOCKS_MAX 511
 
-/* The unit sv commits at a first touch, by its offset from RAM's base
+/* The unit Bedrock commits at a first touch, by its offset from RAM's base
  * (sys_ram_unit_of, below): a block, 2 MiB, in the first 2 GiB, unit i
  * being block i; and from there a size that doubles each time the offset
  * does, 512 units to a doubling: 4 MiB from 2 GiB, 8 MiB from 4 GiB, and
@@ -113,7 +113,7 @@
 /* The binary's word at this byte, which cell/start.S branches over: the
  * blocks of RAM from its base that its runtime touches before main, the
  * binary, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
- * (cell/cell.ld computes it). sv reads it from the binary at every start,
+ * (cell/cell.ld computes it). Bedrock reads it from the binary at every start,
  * refuses a binary whose word is below its own blocks or past
  * SYS_RAM_BLOCKS_MAX, and commits those blocks, at least
  * SYS_RAM_START_LEAST, before the cell runs. */
@@ -125,7 +125,7 @@
  * UAPI, asm/hwcap.h) for the instruction sets its build's target lets the
  * compiler use (Makefile, CELL_MARCH and CELL_ISA; cell/start.S). A build
  * target compiles for its host, the Mac's for more than the web's, so a
- * binary may meet a host that lacks what it was compiled for: sv reads
+ * binary may meet a host that lacks what it was compiled for: Bedrock reads
  * the word with the others at every start and refuses a binary that names
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
@@ -142,32 +142,32 @@
 /* The binary's shared word, 64 bits after the runtime digest: the
  * bytes from its start to the end of its .rodata (cell/cell.ld), which the
  * program never writes. When the binary's Memory object has no writer and
- * so never will again (sv/cap.h, writers), sv maps the whole host pages of
+ * so never will again (bedrock/cap.h, writers), Bedrock maps the whole host pages of
  * those bytes into every cell that runs it straight from the object, read
  * and execute only, and copies only the rest: floor(min(word, size) /
  * host page) * host page bytes. A cell's store into them ends the cell
- * with its fault record (sv/cell.c, ram_access): a cell cannot write its
+ * with its fault record (bedrock/cell.c, ram_access): a cell cannot write its
  * own code. A binary whose object has a writer is copied whole, as is one
  * whose word is less than a host page, or every binary on a host whose
  * instruction cache is not PIPT (CTR_EL0.L1Ip), and its RAM is all
- * writable. sv
+ * writable. Bedrock
  * refuses a binary whose word is past its end, as one built before the
  * word has. */
 #define SYS_BINARY_SHARED 56
 /* The least a start commits from RAM's base, and what of it a start is
- * counted as without asking (sv/main.c, start_memory): the block that
+ * counted as without asking (bedrock/main.c, start_memory): the block that
  * holds the binary's first byte. Every block past it is charged to the
  * slot's share and promised to the machine's room, the start's and a
  * first touch's alike. One, since a cell's touch of RAM outside its
- * mappings is a fault sv hears and grants in order (sv/cell.c,
+ * mappings is a fault Bedrock hears and grants in order (bedrock/cell.c,
  * ram_access): the binary's word is the least the cell needs. */
 #define SYS_RAM_START_LEAST 1
 
 /* The binary's flags, 32 bits at this byte, before its word, which
  * cell/start.S branches over too: what the program says of itself that
- * sv holds a start to. The value of the absolute symbol cell_binary_flags
+ * Bedrock holds a start to. The value of the absolute symbol cell_binary_flags
  * when the program defines one, which lang does, and 0 when it does not,
- * the value a weak reference to it takes. sv reads them with the word at
+ * the value a weak reference to it takes. Bedrock reads them with the word at
  * every start. Zero declares no namespaces, SYS_BINARY_ONE_WRITER just
  * the writable default table. Otherwise the word is the aligned link
  * address of a sys_namespace_header in the binary. Its access rows are
@@ -177,7 +177,7 @@
 #define SYS_BINARY_FLAGS 4
 /* The program keeps persistent roots, which it writes in its default
  * store's table at its start and at its commits (docs/lang.md 3): the
- * store has one writer. sv counts WRITE grants to the selected store
+ * store has one writer. Bedrock counts WRITE grants to the selected store
  * in tables and queued messages. It discounts the incoming grant on a
  * direct start and the replicator's other grants. Any remaining WRITE
  * gives SYS_E_BUSY (docs/kv.md 5). An unnamed worker gets the store
@@ -192,44 +192,44 @@
 #define SYS_NAMESPACE_SLOTS 32 /* one bit per name in CELL_FORK flags */
 #define SYS_NAMESPACE_NAME  65 /* a G identifier of up to 64 bytes and its NUL */
 
-/* Allocation granularity of sv's backing ranges and Memory windows. */
+/* Allocation granularity of Bedrock's backing ranges and Memory windows. */
 #define SYS_MAP_ALIGN SYS_U64(0x10000)
 
 /* ---- Cells and scheduling (docs/m1.md 2.4) ---------------------------- */
 
 /* A cell's index, the slot it runs in, is below this: what every op,
  * message and record that names a cell carries, in 32 bits. How many cells
- * run at once is no constant: sv's table of slots grows as cells start, and
- * sv asks the machine's memory at each start whether it holds one more
- * (sv/main.c, "The cells' limit"); this bounds the table's directory.
+ * run at once is no constant: Bedrock's table of slots grows as cells start, and
+ * Bedrock asks the machine's memory at each start whether it holds one more
+ * (bedrock/main.c, "The cells' limit"); this bounds the table's directory.
  * 131,072: a small cell is 0.40 to 0.44 MiB of the host's memory
  * (docs/measurements/gc-sections.md), so the index space is 51 to
  * 56 GiB of them, more than a host this runs on has; its three
  * descriptors a cell are three eighths of the kernel's default ceiling
  * for a process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
- * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
+ * 64 slots, is 16 KiB of Bedrock. Not more, since nothing could use it, and a
  * larger number is this line and nothing else. What a host reaches first
  * on the way there is the kernel's count of a process's mappings, 65,530
  * by default (vm.max_map_count): a slot was five of them when that was
  * counted, some 13,000 slots, two of the five the small-page ends its
  * RAM no longer has, and one more while its cell shares its binary
- * (SYS_BINARY_SHARED: sv's view of those pages is a mapping of its own),
+ * (SYS_BINARY_SHARED: Bedrock's view of those pages is a mapping of its own),
  * and the count has not been taken again; the start
  * past it is one the host refuses (docs/m6.md 5). A cell that ends
  * leaves its slot to the next start (docs/m6.md 5). */
 #define SYS_CELL_INDEX_LIMIT 131072
 
 /* The latest a flush begins after a COMMIT without SYNC, or once the flush
- * being written then has ended (docs/m2.md 3): sv's one-shot tick. The
- * host's scheduler preempts cells; nothing of sv's does (docs/m3.md 3). */
+ * being written then has ended (docs/m2.md 3): Bedrock's one-shot tick. The
+ * host's scheduler preempts cells; nothing of Bedrock's does (docs/m3.md 3). */
 #define SYS_FLUSH_NS 10000000 /* 10 ms */
 
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
-/* The slots a cell's table grows to, and the indices sv's objects have. A
+/* The slots a cell's table grows to, and the indices Bedrock's objects have. A
  * table starts with a step of slots and grows a step at a time as its
  * cell takes capabilities, each step charged to its slot's share of RAM
- * (sv/cap.h, CAP_STEP), and gives them back at the cell's end: 65,536,
+ * (bedrock/cap.h, CAP_STEP), and gives them back at the cell's end: 65,536,
  * every index a handle has (SYS_HANDLE), so 65,535 capabilities at once,
  * slot 0 being none, where the share has room; a network server holds a
  * handle a connection. A slot is
@@ -237,23 +237,23 @@
  * (SYS_HANDLE); an object lives while a capability names it, in a table or
  * in a queued message, and its entry is the next object's after that.
  *
- * How many objects there are at once is no constant: sv's table of them
+ * How many objects there are at once is no constant: Bedrock's table of them
  * grows a step at a time as objects are made, the machine's memory asked
  * at each step and at a Channel for its two queues, and an op that would
- * make an object the machine has no memory for is SYS_E_FULL (sv/cap.c,
+ * make an object the machine has no memory for is SYS_E_FULL (bedrock/cap.c,
  * "The objects"). An object's index is below SYS_OBJECT_INDEX_LIMIT, which
- * bounds the address space sv reserves for the table and the queues.
+ * bounds the address space Bedrock reserves for the table and the queues.
  * 1,048,576: an entry is 168 bytes and a Channel's two queues 136 KiB of
  * the host's memory, so the index space is more Channels than a host this
  * runs on holds, and the reserve, 128 KiB an index for a queue, is
- * 128 GiB of sv's addresses that no page backs until a Channel is made
+ * 128 GiB of Bedrock's addresses that no page backs until a Channel is made
  * there. */
 #define SYS_CAP_SLOTS          65536
 #define SYS_OBJECT_INDEX_LIMIT 1048576
 /* What an object costs the slot that made it: no count of objects bounds a slot. The objects
  * its cells' ops made (MEM_CREATE one, CHANNEL_CREATE two, CELL_FORK one and a named spawn's
  * table one) that are not freed yet, and the Space capabilities its cells hold, below, are
- * charged to the slot's share of memory (SYS_MEMORY_SIZE_MAX) for the bytes sv keeps for each:
+ * charged to the slot's share of memory (SYS_MEMORY_SIZE_MAX) for the bytes Bedrock keeps for each:
  * an entry of its table and the entry's rows of the tables it keeps by object, 430 bytes, and
  * for a Channel endpoint its queue besides, 68 KiB on a host of 4 KiB pages, so 137 KiB a
  * Channel. An op whose object the share has no room for is SYS_E_FULL, as a MEM_CREATE past the
@@ -261,22 +261,22 @@
  * has no share of its own: what it makes is
  * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
  * every cell spawned under it have one share between them, and a program gains nothing by spawning
- * into the slots that are free. A quota and no reservation. What sv makes for itself (a cell's
+ * into the slots that are free. A quota and no reservation. What Bedrock makes for itself (a cell's
  * binary, its heap's and its binary's store's Space objects, the ports) is charged to no slot; a
  * named spawn's table is the spawner's to have, one a word.
- * A Space's object is sv's, and what pays for it follows the capabilities to it, not the cell
+ * A Space's object is Bedrock's, and what pays for it follows the capabilities to it, not the cell
  * that first opened it, so that a cell that hands spaces out to be mapped (sys.fs,
  * docs/file_system.md) is not charged for what its clients hold. Each capability to a space that
  * a cell's op made (SPACE_CREATE, SPACE_OPEN, CAP_CLONE) or that a cell's message brought is one
  * object of the share of the cell that holds it, two handles to one space two; one inside a
  * message is one of the sender's until a cell takes it, so that MSG_SEND and CELL_FORK are
- * SYS_E_FULL for a share with no room for one that is lent, or that sv gave the cell and that cost
- * it nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one takes
- * its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share that
- * takes the table, with it: a root's slot's at CELL_SPAWN, the catalog owner's at PROGRAM_ASSETS
- * and PROGRAM_PUBLISH; sv lends the room while the binder writes it, for one table's. A cell
- * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
- * capability released (struct sys_event). */
+ * SYS_E_FULL for a share with no room for one that is lent, or that Bedrock gave the cell and that
+ * cost it nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one
+ * takes its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share
+ * that takes the table, with it: a root's slot's at CELL_SPAWN, the catalog owner's at
+ * PROGRAM_ASSETS and PROGRAM_PUBLISH; Bedrock lends the room while the binder writes it, for one
+ * table's. A cell whose share has no room takes such a capability as SYS_E_FULL in the handle's
+ * place, the capability released (struct sys_event). */
 
 /* A handle names a slot of the cell's table: the index in bits 0..15, the
  * slot's generation in bits 16..62, bit 63 zero so that a handle is a
@@ -344,10 +344,10 @@
 
 /* The slots of an endpoint's queue: one page of payload each. A send into
  * a queue with all 16 used is SYS_E_FULL, or SYS_E_AGAIN for a send that
- * asks to be told of room (SYS_MSG_ROOM); nothing in sv ever waits for
+ * asks to be told of room (SYS_MSG_ROOM); nothing in Bedrock ever waits for
  * room. The depth CHANNEL_CREATE sets, 0 to SYS_CHANNEL_DEPTH, is how many
  * of them are the buffer a send completes into at once (docs/mailbox.md
- * 3); a Channel sv makes has depth 16. */
+ * 3); a Channel Bedrock makes has depth 16. */
 #define SYS_CHANNEL_DEPTH 16
 
 /* Each pending send holds a slot until its TAKEN or CLOSED reaches the CQ.
@@ -404,26 +404,26 @@
 
 /* A Memory object is as large as its maker asks, to SYS_MEMORY_SIZE_MAX,
  * the window region a cell maps it in (SYS_WINDOW_SIZE, below): what
- * bounds it is the machine's room and its slot's share, and no pool. sv
+ * bounds it is the machine's room and its slot's share, and no pool. Bedrock
  * keeps one of a block or more in a mapping of its own, and gives that
  * back to the host when the
  * object's last capability is destroyed; the smaller ones it cuts from a
  * pool of its own in units of SYS_MAP_ALIGN, so that each can be a
  * separately mapped range, and clears when they are freed. The
- * pool is address space of sv's, twice what the objects of its table
+ * pool is address space of Bedrock's, twice what the objects of its table
  * hold at the most, so that it is not what refuses a small object before
- * the table, the share or the room does (sv/cap.c, POOL_SIZE).
+ * the table, the share or the room does (bedrock/cap.c, POOL_SIZE).
  *
  * An object is promised whole when it is made: the machine is asked for
- * all of it then (sv/room.h), whatever a cell touches of it later, which
- * sv is not told of; one of a block or more as whole blocks, since the
+ * all of it then (bedrock/room.h), whatever a cell touches of it later, which
+ * Bedrock is not told of; one of a block or more as whole blocks, since the
  * host backs a block at the touch of a byte. And it is charged whole to
  * its slot's share of memory, the one RAM is charged to
  * (SYS_CELL_RAM_SIZE): a megabyte for each of a slot's live cells, what
  * they hold of RAM past their first
  * blocks, what the Memory objects they made hold, their data stack aliases,
  * their capability tables past the first step of each (SYS_CAP_SLOTS), and what
- * sv keeps for the objects they made (SYS_CAP_SLOTS, above) stay within the
+ * Bedrock keeps for the objects they made (SYS_CAP_SLOTS, above) stay within the
  * share together, what the start named or its starter's own limit: init
  * gives a start that names none a half of the machine. A
  * MEM_CREATE that would pass it is SYS_E_FULL, as a start is and an op
@@ -440,14 +440,14 @@
  * The slot is the cell's own, or for a spawned cell the one its spawner
  * is charged to, as SYS_CAP_SLOTS says. A quota and no reservation. */
 #define SYS_MEMORY_SIZE_MAX SYS_WINDOW_SIZE
-/* The most shares on one chain, the top one included (sv/cap.h, struct
+/* The most shares on one chain, the top one included (bedrock/cap.h, struct
  * share, parent): what a share holds counts in each share up its chain,
  * each within its own limit. A root's share is a top. 8: a program such
  * as Home, then parts of parts; small, because every charge and every
- * refund walks the chain under sv's lock on the cell-to-sv path. */
+ * refund walks the chain under Bedrock's lock on the cell-to-Bedrock path. */
 #define SYS_SHARE_DEPTH_MAX 8
 
-/* Memory object and display mappings. sv chooses each address here and
+/* Memory object and display mappings. Bedrock chooses each address here and
  * returns it ready to use. It never reuses a window address in a cell. */
 #define SYS_WINDOW_IPA  SYS_U64(0x8000000000)
 #define SYS_WINDOW_SIZE SYS_U64(0x4000000000)
@@ -470,7 +470,7 @@
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
-/* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
+/* A space is an array of blocks with an id Bedrock assigns (docs/m2.md 1). The
  * SYNCED flag at SPACE_CREATE is reserved for sync. PRIVATE excludes a
  * space from general replication by id. The two flags are exclusive. An inspection says two more of
  * a space (SYS_INSPECT_SPACES), which SPACE_CREATE refuses: new, made by SPACE_CREATE and not yet
@@ -492,16 +492,16 @@
 #define SYS_SPACE_WINDOWS 2048
 /* Host memory for blocks, the least of it: 1 GiB in units of one block,
  * a cache of what cells touch (docs/project.md 10).
- * sv sizes it at startup, half of what the machine holds then and never
+ * Bedrock sizes it at startup, half of what the machine holds then and never
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
- * (sv/space.c, space_init). A block is loaded into a unit at the first
+ * (bedrock/space.c, space_init). A block is loaded into a unit at the first
  * access through a window that maps it, not at the map, and stays while a
  * window maps it, until a load finds no free unit and evicts it: a block
  * with writes not yet committed, or that a snapshot window maps, is not
- * evicted. Block 0 of every space is not in it: sv holds it in a unit of
+ * evicted. Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
- * which takes what the block holds and no more (sv/space.c), so that a
+ * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
 /* A slot's share of the block pool's units that hold writes not yet
@@ -515,7 +515,7 @@
  * A dirty unit is charged to the slot of the cell whose store found it
  * clean, as a Memory object is charged, until a commit or a range discard
  * releases the dirty unit, or its
- * space's last live capability outside the replicator goes (sv/space.c,
+ * space's last live capability outside the replicator goes (bedrock/space.c,
  * space_cap_gone), which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
  * holder can still commit it. Half of the least pool, whatever the
@@ -527,7 +527,7 @@
  * pool a program at its share leaves the other half to every other cell.
  * A quota and no reservation: two programs at theirs fill the least
  * pool. A space's dirty blocks and staged discards together must fit one
- * COMMIT (sv/space.c, SPACE_DIRTY_MAX). One slot can reach this bound
+ * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). One slot can reach this bound
  * with discards, which have no dirty-memory charge. A store that adds a
  * block past it ends the cell. A commit naming more blocks across several
  * spaces returns SYS_E_FULL. Evicting uncommitted writes is future work
@@ -573,7 +573,7 @@
 
 /* ---- Data stacks and the page pool ----------------------------------- */
 
-/* Each stack gets 2 GiB followed by a 2 GiB guard. sv maps ranges
+/* Each stack gets 2 GiB followed by a 2 GiB guard. Bedrock maps ranges
  * backed by cell RAM. Linux faults in the pages as they are accessed.
  * An element as large as the whole stack cannot skip its guard. */
 #define SYS_DATA_STACK_VA     SYS_U64(0x10000000000)
@@ -585,12 +585,12 @@
  * end, except the boot state's block (SYS_BOOT_BLOCK_IPA), handed out
  * by the stack fault handler and taken back by trim, and in runs that
  * are never given back for coroutine frames (cell/stack.c,
- * cell_pool_run); sv commits a unit of it at the cell's first touch
+ * cell_pool_run); Bedrock commits a unit of it at the cell's first touch
  * (SYS_CELL_RAM_SIZE). The least the binary and .bss must leave for it
  * below that block (cell/cell.ld): 128 pages, what 64 stacks need for a
  * directory page and a data page each. Not more, since the binary's word
  * counts it: at twice this, the runtime's own .bss took every binary past
- * one block. A pool that runs past it asks sv for its next unit at the
+ * one block. A pool that runs past it asks Bedrock for its next unit at the
  * first touch. */
 #define SYS_POOL_MIN SYS_U64(0x80000)
 
@@ -603,7 +603,7 @@
 
 /* stack_offer[k] is zero for no offer, or one plus the number of prefix
  * pages the cell keeps (one offers the whole stack). While the cell is
- * stopped sv can revoke the suffix and tag that boundary before resume. */
+ * stopped Bedrock can revoke the suffix and tag that boundary before resume. */
 #define SYS_STACK_EVICTED (1U << 31)
 
 #define SYS_FAULT_SIZE 288
@@ -617,11 +617,11 @@
  * Two queues share the ring header. The submission queue is the slots: head
  * and tail are slot positions in [0, SYS_RING_SLOT_COUNT), the pending slots
  * are [tail, head) modulo the slot count, so at most 1018 can be pending at
- * once; head is written only by the cell, tail only by sv. The completion
+ * once; head is written only by the cell, tail only by Bedrock. The completion
  * queue is the SYS_CQ_ENTRIES pages at SYS_CQ_IPA: cq_head and cq_tail are
  * free-running counters, entry i lives at page i % SYS_CQ_ENTRIES, the
  * unread events are [cq_tail, cq_head), and cq_head - cq_tail never exceeds
- * SYS_CQ_ENTRIES; cq_head is written only by sv, cq_tail only by the cell.
+ * SYS_CQ_ENTRIES; cq_head is written only by Bedrock, cq_tail only by the cell.
  *
  * An endpoint's queue is a mailbox (docs/mailbox.md): a message sent on
  * the peer endpoint lands in it, and goes to one cell holding RECV on the
@@ -662,31 +662,29 @@
  * completes once the CQ is not empty, or once its head moves past the
  * caller's observation if given, with the number of unread events;
  * the cell reads them in place and releases each by advancing cq_tail,
- * oldest first. The unread entries are the cell's, which sv does not
+ * oldest first. The unread entries are the cell's, which Bedrock does not
  * write: to release one behind the oldest, the cell moves those before
  * it one entry toward the newest, in their order, and then advances
  * cq_tail (cell/hcall.c, cell_event_remove).
  *
- * sv may append while the cell runs (docs/m3.md 2): it writes the entries,
+ * Bedrock may append while the cell runs (docs/m3.md 2): it writes the entries,
  * executes "dmb ish", then writes cq_head; the cell executes "dmb ishld"
  * after it reads cq_head and before it reads an entry, and "dmb ish"
  * before it advances cq_tail, so that an entry is complete when the
  * counter says so and released when the counter says so.
  *
  * The cell writes its slots, advances head, executes "dmb ish", rings
- * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
- * slot before replying. The cell then reads the results from the slots
- * it wrote. A fault leaves those slots pending. The fault handler can
- * map or unmap a stack range, OPEN a Space by its id under an owner
- * (a != 0, d = 0), MAP or GROW a Space, drop a Space capability and no
- * other (CAP_DROP), WRITE or PANIC through
- * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
- * stack uses that same slot to unmap its tail without flushing a batch.
- * A doorbell with nothing pending is a protocol error and terminates the cell.
+ * with its call to Bedrock (cell/task.h) and waits in it for Bedrock's reply. Bedrock drains every
+ * pending slot before replying. The cell then reads the results from the slots it wrote. A fault
+ * leaves those slots pending. The fault handler can map or unmap a stack range, OPEN a Space by its
+ * id under an owner (a != 0, d = 0), MAP or GROW a Space, drop a Space capability and no other
+ * (CAP_DROP), WRITE or PANIC through SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The
+ * first use of a retired stack uses that same slot to unmap its tail without flushing a batch. A
+ * doorbell with nothing pending is a protocol error and terminates the cell.
  *
  * Every field of a submitted slot that the op does not define must be zero;
- * sv returns SYS_E_INVALID otherwise. Slots outside [tail, head) are never
- * read by sv.
+ * Bedrock returns SYS_E_INVALID otherwise. Slots outside [tail, head) are never
+ * read by Bedrock.
  */
 
 /* ---- Operations ------------------------------------------------------- */
@@ -698,11 +696,11 @@
 
 #define SYS_OP_NOP   0 /* no args. result 0. The round-trip benchmark. */
 #define SYS_OP_WRITE 1 /* a = IPA of bytes, b = length up to SYS_WRITE_MAX. */
-                       /* Result = bytes written to sv's stdout, or a negative */
+                       /* Result = bytes written to Bedrock's stdout, or a negative */
                        /* error. A line goes out whole, at its newline. */
 #define SYS_OP_EXIT  2 /* a = exit code. Does not return. */
 #define SYS_OP_CLOCK 3 /* no args. result = host CLOCK_MONOTONIC in ns. */
-#define SYS_OP_PANIC 4 /* a = IPA of a struct sys_fault. sv prints the */
+#define SYS_OP_PANIC 4 /* a = IPA of a struct sys_fault. Bedrock prints the */
                        /* record and terminates the cell. Does not return. */
 
 #define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE, at     */
@@ -716,12 +714,12 @@
 /* Copy between a Memory capability and cell RAM without consuming a window.
  * a = handle, b = byte offset in the object, c = cell buffer IPA, d = bytes,
  * e = SYS_RIGHT_READ (object to RAM) or SYS_RIGHT_WRITE, f = 0.
- * Bound one copy under the supervisor lock to a filesystem transfer chunk. */
+ * Bound one copy under the Bedrock lock to a filesystem transfer chunk. */
 #define SYS_OP_MEM_COPY  39
 #define SYS_MEM_COPY_MAX 65536
 #define SYS_MAP_FROZEN   1 /* MEM_MAP c: require every writable capability to have been released */
 #define SYS_OP_MEM_MAP   6 /* a = Memory handle, b = IPA of a struct        */
-                           /* sys_mem_info that sv fills. result = IPA of   */
+                           /* sys_mem_info that Bedrock fills. result = IPA of   */
                            /* the window the object is now visible at, with */
                            /* the handle's rights. Mapping a handle again   */
                            /* returns the same IPA. With b = 0, return the  */
@@ -757,7 +755,7 @@
                                 /* since that observation. result = unread   */
                                 /* events in the CQ. A cell waiting stops    */
                                 /* with its submission tail                  */
-                                /* at this slot, and when sv appends an      */
+                                /* at this slot, and when Bedrock appends an      */
                                 /* event it sets the result, serves the      */
                                 /* slots after this one and resumes the      */
                                 /* cell. 0 when the clock reaches the        */
@@ -789,7 +787,7 @@
                                 /* freed, its slot's share charged no longer. */
 #define SYS_OP_SPACE_CREATE 11  /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
                                 /* SYNCED, PRIVATE or 0; c = IPA of a        */
-                                /* uint64_t id[2] that sv fills; d = a handle */
+                                /* uint64_t id[2] that Bedrock fills; d = a handle */
                                 /* of the owner, a space, with WRITE         */
                                 /* (docs/store_plan.md 13). result = a handle */
                                 /* with READ and WRITE to a new space, every */
@@ -820,7 +818,7 @@
                                 /* pays for (SYS_MEMORY_SIZE_MAX).           */
 #define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
                                 /* d = IPA of a struct sys_space_info that   */
-                                /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
+                                /* Bedrock fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
                                 /* f = requested aligned VA in the heap, the */
                                 /* space slots or the extent range           */
                                 /* (SYS_EXTENT_VA). On success, result = f:  */
@@ -874,10 +872,10 @@
  * COMMITTED announces it at or past the returned generation. */
 #define SYS_OP_COMMIT       15
 #define SYS_OP_DISPLAY_INFO 16     /* a = Display handle, b = IPA of a struct    */
-                                   /* sys_display_info that sv fills. result = 0 */
+                                   /* sys_display_info that Bedrock fills. result = 0 */
 #define SYS_OP_DISPLAY_MAP 17      /* a = Display handle (WRITE), b = buffer, 0  */
                                    /* or 1, c = IPA of a struct sys_mem_info     */
-                                   /* that sv fills. result = IPA of the buffer  */
+                                   /* that Bedrock fills. result = IPA of the buffer  */
                                    /* in the Memory window region, writable; the */
                                    /* same IPA again for a buffer already mapped.*/
 #define SYS_OP_DISPLAY_PRESENT 18  /* a = Display handle (WRITE), b = buffer,  */
@@ -890,7 +888,7 @@
                                    /* SYS_HALT_RESTART. The run ends as when     */
                                    /* every cell has exited: the reports, a due  */
                                    /* flush, the power off (docs/m6.md 2); with  */
-                                   /* RESTART, sv executes itself with no binary */
+                                   /* RESTART, Bedrock executes itself with no binary */
                                    /* instead and boots the boot space           */
                                    /* (docs/store.md, "The boot space"). Does    */
                                    /* not return.                                */
@@ -899,7 +897,7 @@
                                    /* sys_input records with time_ns 0, c = their */
                                    /* count, 1..SYS_INPUT_WRITE_MAX. Each is what */
                                    /* a device would have said (docs/m6.md 4):   */
-                                   /* sv stamps the time, a move sets the pointer*/
+                                   /* Bedrock stamps the time, a move sets the pointer*/
                                    /* and the rest carry it, and the holder gets */
                                    /* them in order. result = c; a record with a */
                                    /* bad kind, code, value, pointer or time     */
@@ -951,7 +949,7 @@
                                    /* do not fit.                                 */
 #define SYS_INSPECT_LOG 5          /* sys_log_header and stdout chunks below     */
 #define SYS_OP_TIME     24         /* a = 0, or the IPA of a struct sys_zone that  */
-                                   /* sv fills with the time zone in force then.   */
+                                   /* Bedrock fills with the time zone in force then.   */
                                    /* result = the wall clock in ns since          */
                                    /* 1970-01-01 UTC (docs/time.md): the kernel's  */
                                    /* CLOCK_REALTIME, which a time source keeps    */
@@ -1026,7 +1024,7 @@
                                    /* CELL_READY and SYS_EVENT_ENDED when it ends. */
 #define SYS_OP_CELL_READY 28       /* a .. f = 0: the cell's start is done and its */
                                    /* program's entry runs next; the runtime rings */
-                                   /* it alone, so that it reaches sv before the   */
+                                   /* it alone, so that it reaches Bedrock before the   */
                                    /* program runs (docs/mailbox.md 6). The holder */
                                    /* of its Cell capability gets                  */
                                    /* SYS_EVENT_READY, and its EXITED does not     */
@@ -1068,7 +1066,7 @@
  * inherits only the Clipboard's delegation rights. */
 #define SYS_OP_CLIPBOARD_OPEN 34
 /* A new cell of another program. a = IPA of a struct sys_cell_spawn in
- * RAM, which sv reads once and writes its two out fields to, b =
+ * RAM, which Bedrock reads once and writes its two out fields to, b =
  * sizeof(struct sys_cell_spawn), e = f = 0. Only init starting a root
  * may set c = READ handle to frozen Memory holding a runtime artifact,
  * d = artifact bytes. Both zero selects the boot runtime. No transfer.
@@ -1096,7 +1094,7 @@
  * thread, its RAM or a task. SYS_E_BUSY when the replicator writes the
  * heap or store, a live named cell holds the child's table, or for
  * SYS_BINARY_ONE_WRITER a store WRITE remains in a table or a message
- * after discounting the incoming grant and the replicator's; sv reports
+ * after discounting the incoming grant and the replicator's; Bedrock reports
  * the reason. SYS_E_INVALID for any other argument: a size that is not
  * the struct's, a field of the other kind that is not 0, a program not in
  * the catalog or of another boot type, bad handles, names or flags, an
@@ -1138,27 +1136,25 @@
  * written, WRITE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space or the image's catalog with
  * READ, or a buffered pager endpoint with SEND charged to the binder; e = f = 0) binds the objects
- * to the Memory after those bound to it already, in that order: 0, and sv holds each for as long as
- * the Memory lives, so that a binder can drop each handle as it binds it and hold one at a time.
- * The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its objects are
- * fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until then none
- * does, and sv lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables being written.
- * SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside RAM or one
- * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
- * without WRITE, with another capability or sv's own, or a handle without
- * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room
- * sv lends.
- * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
- * = a handle with READ alone to that object, the caller's from here on;
+ * to the Memory after those bound to it already, in that order: 0, and Bedrock holds each for as
+ * long as the Memory lives, so that a binder can drop each handle as it binds it and hold one at a
+ * time. The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its
+ * objects are fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until
+ * then none does, and Bedrock lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables
+ * being written. SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside RAM or
+ * one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory without WRITE, with
+ * another capability or Bedrock's own, or a handle without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX
+ * bound tables or past the room Bedrock lends. ASSET_OPEN(a = a blob table's Memory, READ, b =
+ * which object, c .. f = 0) = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
  * handle without READ or a pager endpoint, SYS_E_FULL with no room for a capability. A cell
  * opens what its start needs of boot->assets, each once. */
 #define SYS_OP_ASSETS_BIND 42
 #define SYS_OP_ASSET_OPEN  43
 /* Fault slot only. a indexes a bound SEND endpoint scoped to one asset,
- * b is its block-aligned byte offset. sv sends a sys_asset_page with a
+ * b is its block-aligned byte offset. Bedrock sends a sys_asset_page with a
  * fresh reply capability and parks this cell for at most 30 seconds.
- * Result: a read-only Space, an sv error, or -(256 + filesystem status).
+ * Result: a read-only Space, a Bedrock error, or -(256 + filesystem status).
  * The reply never enters the interrupted program's completion queue. */
 #define SYS_OP_ASSET_PAGE     44
 #define SYS_ASSET_PAGE_STATUS 256
@@ -1170,7 +1166,7 @@
 #define SYS_ASSET_PAGE_FULL        (-SYS_ASSET_PAGE_STATUS - 4)
 #define SYS_ASSET_PAGE_DAMAGED     (-SYS_ASSET_PAGE_STATUS - 7)
 #define SYS_ASSET_PAGE_WAIT_NS     SYS_U64(30000000000)
-#define SYS_PROGRAM_SIZE_MAX       SYS_BLOCK_SIZE /* one block hashed under sv's lock */
+#define SYS_PROGRAM_SIZE_MAX       SYS_BLOCK_SIZE /* one block hashed under Bedrock's lock */
 #define SYS_BOOT_PROGRAM_REQUEST   25             /* path: sys_program_key; one SEND-only reply */
 #define SYS_PROGRAMS_MAX           32 /* resource admission uses a 32-bit catalog mask */
 #define SYS_BOOT_PROGRAMS_MAX      8
@@ -1191,7 +1187,7 @@
  * a doorbell would leave the rest of that doorbell served for a cell that
  * runs no instruction.
  *
- * sv can stop a running cell with SIGSTOP even in a loop that makes
+ * Bedrock can stop a running cell with SIGSTOP even in a loop that makes
  * no calls. A pause requests the stop; it does not promise the target
  * is already at rest. A caller that would inspect shared Memory must
  * wait for separate confirmation before assuming the cell is at rest;
@@ -1218,7 +1214,7 @@
  * on, the cell it lent to running there until it waits, since the lender
  * waits either way; a paused cell that runs on a borrowed thread is given
  * back to its own, where it sleeps. A paused cell does not run: a run in
- * which every other live cell waits for ever is a deadlock, which sv
+ * which every other live cell waits for ever is a deadlock, which Bedrock
  * reports as such, the paused cells named "paused". The inspector's state
  * of a paused cell is SYS_CELL_STATE_PAUSED, whether it was running or in
  * WAIT. */
@@ -1230,7 +1226,7 @@
 #define SYS_DISPLAY_XRGB8888 1
 /* The boot messages (docs/source.md 8): a struct sys_boot_message each,
  * with one capability at most, but for CLIENT's and GPU_CELL's two, each
- * in the slot of its kind (struct sys_cap_slot). sv sends them on the boot endpoint of init,
+ * in the slot of its kind (struct sys_cap_slot). Bedrock sends them on the boot endpoint of init,
  * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
  * INSTANCE, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
@@ -1252,7 +1248,7 @@
 #define SYS_BOOT_GONE    3
 /* The binary path in a CLIENT, EXITED, OWNER or BINARY message, a test
  * run's words in WORDS, a root's name and a child's (CELL_SPAWN), with
- * its NUL: sv refuses a longer one. */
+ * its NUL: Bedrock refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 232
 /* A spawn's word, with its NUL: 1 to 63 bytes of ASCII letters, digits,
  * "-" and "_", so that no word holds a ".", "/", "#" or NUL and a named
@@ -1270,7 +1266,7 @@
  * saying which, how and what it ran, and its flags whether it faulted and
  * whether it ended in its start, before it rang CELL_READY (SYS_OP_CELL_READY),
  * as a CELL_SPAWN whose binary is refused at its start does; init hears
- * every cell's from sv and tells the gateway and the replicator. */
+ * every cell's from Bedrock and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
  * is the agent port, with SEND and RECV; INSTANCE, the Instance with READ.
@@ -1299,7 +1295,7 @@
  * RECV; the cell holds the other end as its boot info's sync word. One
  * per other cell, at boot and at every start. */
 #define SYS_BOOT_OWNER 10
-/* WORDS, to init: in a test run path holds the role words of sv's line
+/* WORDS, to init: in a test run path holds the role words of Bedrock's line
  * (compositor=, gateway=, peer=, replicator=, gpu=), each followed by one
  * space, NUL-terminated, and code is how many BINARY messages follow; in a
  * boot from the boot space flags includes SYS_BOOT_WORDS_ROOT, cell is the
@@ -1307,17 +1303,17 @@
  * selected slot. Its capability is the boot space, READ and WRITE
  * (docs/store.md, "The boot space"), in a test run too, where the first
  * root is staged: what init boots and what it may boot next in one
- * message, since sv's queue of boot messages has no slot for another
+ * message, since Bedrock's queue of boot messages has no slot for another
  * kind. */
 #define SYS_BOOT_WORDS 11
-/* BINARY, to init, one per other binary of sv's line in line order: cell
+/* BINARY, to init, one per other binary of Bedrock's line in line order: cell
  * its place on the line, code its size in bytes, path its path, and a
  * Memory object holding it, READ, for CELL_SPAWN. */
 #define SYS_BOOT_BINARY 12
-/* Init takes its root grants into its CQ before sv queues the binary
+/* Init takes its root grants into its CQ before Bedrock queues the binary
  * messages. 11 slots hold the packaged AP desktop, its selected replicator
  * and an explicit fixture owner. STAGE refuses roots exceeding this table.
- * Init's own slot comes next (sv/main.c, SV_INIT_SLOT). */
+ * Init's own slot comes next (bedrock/main.c, BEDROCK_INIT_SLOT). */
 #define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
@@ -1326,7 +1322,7 @@
  * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
  * maps from the Mac; GPU, its end of the Channel whose peer is the GPU
  * port, SEND and RECV, on which a message of one byte wakes vzrun and
- * vzrun's knock arrives as one. Init gets both from sv and moves them on,
+ * vzrun's knock arrives as one. Init gets both from Bedrock and moves them on,
  * GPU with the number of the cell's clients as its code; a CLIENT message
  * for each follows, as the compositor's, the Channel of depth 0 and its
  * messages cell/gpu.h's notes, and a GONE when one has ended. */
@@ -1348,7 +1344,8 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD 19 /* build Channel; path to init contains Source, init and sv digests */
+#define SYS_BOOT_BUILD \
+    19 /* build Channel; path to init contains Source, init and Bedrock digests */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
@@ -1405,43 +1402,43 @@
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
- * A raw space of SYS_BOOT_SLOTS blocks whose id sv derives as a heap's,
- * under the salt "garden boot"; sv creates it when it is missing, gives it
+ * A raw space of SYS_BOOT_SLOTS blocks whose id Bedrock derives as a heap's,
+ * under the salt "garden boot"; Bedrock creates it when it is missing, gives it
  * to init, and refuses SPACE_OPEN of its id but the replicator's, which is
  * READ alone. Block k
- * is slot k. A slot is a struct sys_boot_slot, zero to 4 KiB, the sv
- * binary at SYS_BOOT_SLOT_SV, init's binary at SYS_BOOT_SLOT_INIT, each zero
+ * is slot k. A slot is a struct sys_boot_slot, zero to 4 KiB, the Bedrock
+ * binary at SYS_BOOT_SLOT_BEDROCK, init's binary at SYS_BOOT_SLOT_INIT, each zero
  * after its size. Init writes it (STAGE, ACTIVATE, GOOD of cell/init.h);
- * sv reads it at a boot with no binary, checks every field, looks in the
+ * Bedrock reads it at a boot with no binary, checks every field, looks in the
  * line for the role words whose ports and grants it gives init (gpu=,
- * vault= and the like; sv/main.c, give_init) and no further, and
+ * vault= and the like; bedrock/main.c, give_init) and no further, and
  * writes the
  * attempts of current until good holds its build. A v3 root is its source hash
  * and cell/boot.h binds it to its build. A v2 root's hash is SHA-256 over the 8
- * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv binary's hash, init's, the line's length as
- * a uint32_t and the line, little-endian. */
-#define SYS_BOOT_SLOTS         3
-#define SYS_BOOT_SLOT_CURRENT  0 /* what a boot with no binary boots */
-#define SYS_BOOT_SLOT_GOOD     1 /* what it falls back to after two attempts */
-#define SYS_BOOT_SLOT_TRIAL    2 /* what STAGE writes */
-#define SYS_BOOT_SLOT_MAGIC    SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
-#define SYS_BOOT_SLOT_SOURCE   3 /* source-selected slot, with a checked program list */
-#define SYS_BOOT_SLOT_VERSION  2 /* packaged slot, with a role line */
-#define SYS_BOOT_SLOT_EMPTY    0 /* state: no root */
-#define SYS_BOOT_SLOT_ROOT     1 /* state: a root */
-#define SYS_BOOT_SLOT_SV       SYS_U64(0x1000)   /* the sv binary's offset in a slot */
-#define SYS_BOOT_SLOT_SV_MAX   SYS_U64(0xFF000)  /* its region: 1,044,480 bytes */
-#define SYS_BOOT_SLOT_INIT     SYS_U64(0x100000) /* init's binary's offset */
-#define SYS_BOOT_SLOT_INIT_MAX SYS_U64(0x100000) /* its region: 1 MiB, the rest of the block */
-#define SYS_ROOT_MAGIC         SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
-#define SYS_ROOT_VERSION       1
+ * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the Bedrock binary's hash, init's, the line's
+ * length as a uint32_t and the line, little-endian. */
+#define SYS_BOOT_SLOTS            3
+#define SYS_BOOT_SLOT_CURRENT     0 /* what a boot with no binary boots */
+#define SYS_BOOT_SLOT_GOOD        1 /* what it falls back to after two attempts */
+#define SYS_BOOT_SLOT_TRIAL       2 /* what STAGE writes */
+#define SYS_BOOT_SLOT_MAGIC       SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
+#define SYS_BOOT_SLOT_SOURCE      3 /* source-selected slot, with a checked program list */
+#define SYS_BOOT_SLOT_VERSION     2 /* packaged slot, with a role line */
+#define SYS_BOOT_SLOT_EMPTY       0 /* state: no root */
+#define SYS_BOOT_SLOT_ROOT        1 /* state: a root */
+#define SYS_BOOT_SLOT_BEDROCK     SYS_U64(0x1000)   /* the Bedrock binary's offset in a slot */
+#define SYS_BOOT_SLOT_BEDROCK_MAX SYS_U64(0xFF000)  /* its region: 1,044,480 bytes */
+#define SYS_BOOT_SLOT_INIT        SYS_U64(0x100000) /* init's binary's offset */
+#define SYS_BOOT_SLOT_INIT_MAX    SYS_U64(0x100000) /* its region: 1 MiB, the rest of the block */
+#define SYS_ROOT_MAGIC            SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
+#define SYS_ROOT_VERSION          1
 /* A root's line with its NUL, the slot's field: a word per role, at most
  * SYS_BOOT_BINARIES_MAX of them, each of the longest role, 11 bytes, a
  * hash in 64 hex digits and a space, 836 bytes, where five roles take 365
  * bytes, so that the line holds every role init gains while a root is
  * init and a line (docs/source.md 8). */
 #define SYS_BOOT_LINE_MAX 1024
-/* How many boots of current without a GOOD sv makes before it boots good. */
+/* How many boots of current without a GOOD Bedrock makes before it boots good. */
 #define SYS_BOOT_ATTEMPTS_MAX 2
 /* The code in an EXITED message when the cell did not choose it. */
 #define SYS_EXIT_STOPPED (-1) /* CELL_STOP */
@@ -1450,14 +1447,14 @@
 /* ---- Input (docs/m5.md 3) ---------------------------------------------------
  *
  * The Input's holder gets what a person does as SYS_EVENT_INPUT events,
- * each a struct sys_input. Moves are coalesced: sv keeps the latest and
+ * each a struct sys_input. Moves are coalesced: Bedrock keeps the latest and
  * delivers it when the queue has room; buttons, wheels and keys are
  * queued in order, SYS_INPUT_QUEUE of them, then the oldest is dropped
  * and counted. The pointer is in the display's pixels, with every record;
  * a wheel's value is the distance the content is to move, in pixels of
  * the screen the hand is on (docs/m5.md 3); a key's code is the kernel's
  * KEY_* number. */
-#define SYS_INPUT_QUEUE      256   /* records sv holds for a slow holder, besides the latest move */
+#define SYS_INPUT_QUEUE 256 /* records Bedrock holds for a slow holder, besides the latest move */
 #define SYS_INPUT_WRITE_MAX  64    /* records one INPUT_WRITE may carry (docs/m6.md 4) */
 #define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
 
@@ -1496,7 +1493,7 @@
                                /* a capability table has no free slot and      */
                                /* cannot grow by a step: at every index, past  */
                                /* its slot's share or the machine's room       */
-                               /* (SYS_CAP_SLOTS; docs/m6.md 5); sv never      */
+                               /* (SYS_CAP_SLOTS; docs/m6.md 5); Bedrock never      */
                                /* waits for one                                */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
@@ -1567,7 +1564,7 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
     /* The blob tables with objects bound at once: one for each cell init
      * wires (apps/init.c, INIT_CELLS_MAX) and each program of the catalog
      * (SYS_PROGRAMS_MAX), since a table lives as long as the cells started
-     * with it. sv keeps 248 bytes a table, 23 KiB in all. */
+     * with it. Bedrock keeps 248 bytes a table, 23 KiB in all. */
     #define SYS_ASSET_TABLES_MAX 96
 struct sys_asset_slot {
     uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
@@ -1606,15 +1603,15 @@ _Static_assert(
     sizeof(struct sys_namespace_header) == 8 && sizeof(struct sys_namespace_access) == 8,
     "two 32-bit words per namespace header and entry");
 
-/* Written by sv at SYS_BOOT_INFO_IPA before the cell boots; x0 at entry. */
+/* Written by Bedrock at SYS_BOOT_INFO_IPA before the cell boots; x0 at entry. */
 struct sys_boot_info {
     uint64_t magic; /* SYS_BOOT_MAGIC */
     uint64_t ram_ipa, ram_size;
     uint64_t ring_ipa, ring_size;
-    uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
-    uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
-    uint64_t store;       /* the supplied default store or a named child's table; */
-                          /* READ alone for an unnamed worker of a one-writer binary */
+    uint64_t boot_cap; /* the Channel endpoint Bedrock or the starter gave this cell, 0 if none */
+    uint64_t heap;     /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
+    uint64_t store;    /* the supplied default store or a named child's table; */
+                       /* READ alone for an unnamed worker of a one-writer binary */
     uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
                           /* the same for every cell of a run: what tells this     */
                           /* Garden's copy of a tree from another Garden's, in the */
@@ -1679,25 +1676,25 @@ struct sys_slot { /* 64 bytes */
 };
 
 struct sys_ring {               /* 64-byte header, then slots */
-    uint32_t        magic;      /* SYS_RING_MAGIC, written by sv before boot */
-    uint32_t        slot_count; /* SYS_RING_SLOT_COUNT, written by sv before boot */
+    uint32_t        magic;      /* SYS_RING_MAGIC, written by Bedrock before boot */
+    uint32_t        slot_count; /* SYS_RING_SLOT_COUNT, written by Bedrock before boot */
     uint32_t        head;       /* written by the cell: slots [tail, head) are pending */
-    uint32_t        tail;       /* written by sv after processing */
-    uint32_t        cq_head;    /* written by sv: events [cq_tail, cq_head) are unread */
+    uint32_t        tail;       /* written by Bedrock after processing */
+    uint32_t        cq_head;    /* written by Bedrock: events [cq_tail, cq_head) are unread */
     uint32_t        cq_tail;    /* written by the cell after reading an event */
     uint8_t         pad[40];
     struct sys_slot slots[SYS_RING_SLOT_COUNT];
     uint32_t        stack_offer[SYS_DATA_STACKS_MAX]; /* eviction is input at resume */
 };
 
-/* Written by the cell's exception handler, handed to sv with SYS_OP_PANIC. */
+/* Written by the cell's exception handler, handed to Bedrock with SYS_OP_PANIC. */
 struct sys_fault {
     uint64_t esr, elr, far, spsr;
     uint64_t x[31];
     uint64_t sp;
 };
 
-/* Written by sv at the IPA SYS_OP_MEM_MAP's b names: what the cell runtime
+/* Written by Bedrock at the IPA SYS_OP_MEM_MAP's b names: what the cell runtime
  * needs to install the pages. */
 struct sys_mem_info {
     uint64_t size;   /* bytes, a multiple of SYS_PAGE_SIZE */
@@ -1710,7 +1707,7 @@ struct sys_block_range {
 };
 _Static_assert(sizeof(struct sys_block_range) == 8, "block range ABI");
 
-/* Written by sv at the IPA SYS_OP_SPACE_MAP's d names. */
+/* Written by Bedrock at the IPA SYS_OP_SPACE_MAP's d names. */
 struct sys_space_info {
     uint64_t id[2];
     uint64_t blocks;     /* the space's size */
@@ -1719,7 +1716,7 @@ struct sys_space_info {
     uint64_t flags;      /* SYS_SPACE_* state at the map, including DELETING */
 };
 
-/* Written by sv at the IPA SYS_OP_TIME's a names: the time zone of the
+/* Written by Bedrock at the IPA SYS_OP_TIME's a names: the time zone of the
  * person at the machine, as the time source last said it (docs/time.md).
  * Local time is the op's result plus utc_offset_s. */
 struct sys_zone {
@@ -1729,7 +1726,7 @@ struct sys_zone {
                            /* "UTC" with offset 0 when no source has said one    */
 };
 
-/* Written by sv at the IPA SYS_OP_DISPLAY_INFO's b names. */
+/* Written by Bedrock at the IPA SYS_OP_DISPLAY_INFO's b names. */
 struct sys_display_info {
     uint32_t w, h;      /* the mode */
     uint32_t pitch;     /* bytes per row of a buffer, at least w * 4 */
@@ -1768,7 +1765,7 @@ struct sys_cap_slot {
     uint64_t handle;
 };
 
-/* The payload of a boot message, which sv sends on init's boot endpoint
+/* The payload of a boot message, which Bedrock sends on init's boot endpoint
  * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
     uint32_t kind;        /* SYS_BOOT_* */
@@ -1849,20 +1846,20 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
 }
 
 /* The first 1,280 bytes of a slot of the boot space (docs/store.md, "The
- * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_SV. */
+ * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_BEDROCK. */
 struct sys_boot_slot {
-    uint64_t magic;         /* SYS_BOOT_SLOT_MAGIC */
-    uint32_t version;       /* SYS_BOOT_SLOT_VERSION or SYS_BOOT_SLOT_SOURCE */
-    uint32_t state;         /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
-    uint32_t attempts;      /* boots as current while good held another root */
-    uint32_t line_len;      /* the line's bytes, below SYS_BOOT_LINE_MAX */
-    uint64_t sv_size;       /* the sv binary's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
-    uint64_t init_size;     /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
-    uint8_t  root[32];      /* source hash (v3) or packaged root hash (v2) */
-    uint8_t  sv_hash[32];   /* SHA-256 of the sv binary */
-    uint8_t  init_hash[32]; /* SHA-256 of init's binary */
-    uint32_t program_count; /* v3: root followed by its local program closure */
-    uint8_t  binding[32];   /* v3: checksum of source and staged build identities */
+    uint64_t magic;            /* SYS_BOOT_SLOT_MAGIC */
+    uint32_t version;          /* SYS_BOOT_SLOT_VERSION or SYS_BOOT_SLOT_SOURCE */
+    uint32_t state;            /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
+    uint32_t attempts;         /* boots as current while good held another root */
+    uint32_t line_len;         /* the line's bytes, below SYS_BOOT_LINE_MAX */
+    uint64_t bedrock_size;     /* the Bedrock binary's bytes, 1 to SYS_BOOT_SLOT_BEDROCK_MAX */
+    uint64_t init_size;        /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
+    uint8_t  root[32];         /* source hash (v3) or packaged root hash (v2) */
+    uint8_t  bedrock_hash[32]; /* SHA-256 of the Bedrock binary */
+    uint8_t  init_hash[32];    /* SHA-256 of init's binary */
+    uint32_t program_count;    /* v3: root followed by its local program closure */
+    uint8_t  binding[32];      /* v3: checksum of source and staged build identities */
     uint8_t  zero[84];
     union {
         char line[SYS_BOOT_LINE_MAX]; /* v2: NUL-padded role words */
@@ -1899,7 +1896,7 @@ struct sys_boot_slot {
      * development start, whose runtime reads a persistent root whose
      * stored value is of another form as its zero value and says so in the
      * log; damage still ends the cell (docs/lang.md 3, "A type that
-     * changed"); sv's discard=<cell> for a cell of the line; a child has
+     * changed"); Bedrock's discard=<cell> for a cell of the line; a child has
      * its spawner's. GRANTS: boot is a service envelope, which only booted
      * init marks, given with RECV alone. 8 and 16 are init's own
      * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
@@ -1913,25 +1910,25 @@ struct sys_boot_slot {
     #define SYS_CELL_DISCARD    4
     #define SYS_CELL_GRANTS     32
     #define SYS_CELL_CHECK      64
-struct sys_cell_spawn {                /* 448 bytes */
-    uint64_t instance;                 /* 0 for a child, under the caller; the Instance handle */
-                                       /* with WRITE for a root, under the instance            */
-    uint64_t               flags;      /* R: SYS_CELL_* */
-    struct sys_program_key key;        /* C: the catalog's program by its code hash, and the */
-                                       /* boot type its trailer must have                    */
-    uint64_t binary;                   /* R: a Memory handle, READ, holding the binary */
-    uint64_t size;                     /* R: its bytes */
-    uint64_t assets;                   /* R: 0, the image's blob catalog with READ, which is */
-                                       /* sv's and charged to no slot, or the sole capability */
-                                       /* to a frozen blob table, READ and DUPLICATE          */
-                                       /* (cell/assets.h), whose allocation, and one object   */
-                                       /* for each object bound to it (ASSETS_BIND), are      */
-                                       /* charged to the new slot after admission; the cell   */
-                                       /* gets READ and the caller keeps the handle           */
-    struct sys_attachment boot;        /* the endpoint that becomes the cell's boot_cap. C: */
-                                       /* required, with exactly one of SEND and RECV. R: or */
-                                       /* handle 0                                           */
-    struct sys_attachment sync;        /* R: one that becomes its sync word, or handle 0 */
+struct sys_cell_spawn {           /* 448 bytes */
+    uint64_t instance;            /* 0 for a child, under the caller; the Instance handle */
+                                  /* with WRITE for a root, under the instance            */
+    uint64_t               flags; /* R: SYS_CELL_* */
+    struct sys_program_key key;   /* C: the catalog's program by its code hash, and the */
+                                  /* boot type its trailer must have                    */
+    uint64_t binary;              /* R: a Memory handle, READ, holding the binary */
+    uint64_t size;                /* R: its bytes */
+    uint64_t assets;              /* R: 0, the image's blob catalog with READ, which is */
+                                  /* Bedrock's and charged to no slot, or the sole capability */
+                                  /* to a frozen blob table, READ and DUPLICATE          */
+                                  /* (cell/assets.h), whose allocation, and one object   */
+                                  /* for each object bound to it (ASSETS_BIND), are      */
+                                  /* charged to the new slot after admission; the cell   */
+                                  /* gets READ and the caller keeps the handle           */
+    struct sys_attachment boot;   /* the endpoint that becomes the cell's boot_cap. C: */
+                                  /* required, with exactly one of SEND and RECV. R: or */
+                                  /* handle 0                                           */
+    struct sys_attachment sync;   /* R: one that becomes its sync word, or handle 0 */
     uint64_t              heap, store; /* R: distinct Space handles with READ, WRITE and */
                                        /* DELEGATE, moved                                */
     uint64_t spawn_root[2];            /* R: the parent key for descendants' table ids */
@@ -1944,17 +1941,17 @@ struct sys_cell_spawn {                /* 448 bytes */
                                        /* for the cell and every cell spawned under it: a       */
                                        /* megabyte a cell, their RAM, their Memory objects,     */
                                        /* stack aliases, capability tables and objects; 0 for   */
-                                       /* the caller's own share's limit: sv holds no default,  */
-                                       /* and init decides what a start that names none gets    */
-                                       /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). A child is  */
-                                       /* on its caller's share                                 */
-    uint64_t index;                    /* out: 0 on entry; the new cell's slot */
-    uint64_t incarnation;              /* out: 0 on entry; the new cell's incarnation, which */
-                                       /* its EXITED carries (low 32 bits)                   */
-    char name[SYS_BOOT_PATH_MAX];      /* NUL-terminated. R: its whole name, not empty: the */
-                                       /* console, inspector and EXITED label. C: its word    */
-                                       /* under the caller's name (SYS_SPAWN_WORD_MAX), or    */
-                                       /* empty for the program's own word, or none           */
+    /* the caller's own share's limit: Bedrock holds no default,  */
+    /* and init decides what a start that names none gets    */
+    /* (SYS_CELL_RAM_SIZE, SYS_MEMORY_SIZE_MAX). A child is  */
+    /* on its caller's share                                 */
+    uint64_t index;               /* out: 0 on entry; the new cell's slot */
+    uint64_t incarnation;         /* out: 0 on entry; the new cell's incarnation, which */
+                                  /* its EXITED carries (low 32 bits)                   */
+    char name[SYS_BOOT_PATH_MAX]; /* NUL-terminated. R: its whole name, not empty: the */
+                                  /* console, inspector and EXITED label. C: its word    */
+                                  /* under the caller's name (SYS_SPAWN_WORD_MAX), or    */
+                                  /* empty for the program's own word, or none           */
 };
 
     /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
@@ -1969,7 +1966,7 @@ struct sys_input {                     /* 240 bytes */
         uint32_t paste_ticket;    /* one physical Paste, from the input port only */
         uint32_t mark_generation; /* composition: 0 for scripts, otherwise the holder's session */
     };
-    uint64_t time_ns; /* when sv read it, CLOCK_MONOTONIC */
+    uint64_t time_ns; /* when Bedrock read it, CLOCK_MONOTONIC */
     union {
         uint32_t logical; /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
         uint32_t before;  /* composition: whole graphemes before the caret */
@@ -2009,7 +2006,7 @@ struct sys_input_caret {
     #define SYS_INSPECT_REPLICATOR     16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
     #define SYS_INSPECT_NO_OBJECT 0xffffffffu /* a space's object: none, no capability names it */
 
-/* A cell's record. Its incarnation is the whole of sv's count of the
+/* A cell's record. Its incarnation is the whole of Bedrock's count of the
  * starts in the slot (docs/mailbox.md 6), from 1, which CELL_STOP and
  * CELL_PAUSE by the Instance take back, so that what is asked of a cell
  * from a record reaches no other that started in the slot since. Its name
@@ -2051,7 +2048,7 @@ struct sys_log_chunk {
     uint64_t time_ns; /* wall clock when flushed */
     uint32_t size;
     uint8_t  text[SYS_LOG_TEXT_MAX];
-    uint32_t diagnostic; /* 1 for a complete supervisor message, 0 for stdout */
+    uint32_t diagnostic; /* 1 for a complete Bedrock message, 0 for stdout */
 };
 _Static_assert(
     sizeof(struct sys_log_header) == 16 && sizeof(struct sys_log_chunk) == 272,
@@ -2061,15 +2058,15 @@ struct sys_inspect_cap { /* 48 bytes */
     uint32_t slot;
     uint32_t kind;   /* SYS_OBJ_* */
     uint32_t rights; /* SYS_RIGHT_* */
-    uint32_t object; /* sv's index of the object: two capabilities to one object share it */
+    uint32_t object; /* Bedrock's index of the object: two capabilities to one object share it */
     uint64_t size; /* Memory: bytes; Space: blocks; Channel: messages waiting at this end; Cell: its
                       index */
     uint64_t mapped_ipa; /* Memory: where MEM_MAP put it, 0 if not */
-    int64_t  peer;       /* Channel: sv's index of the other endpoint's object, which a */
+    int64_t  peer;       /* Channel: Bedrock's index of the other endpoint's object, which a */
                          /* capability to the other end has as its object, in whatever */
                          /* table; -1 for a capability that is not a Channel's */
     uint32_t holds;      /* the capabilities naming the object: in every cell's table, in */
-                         /* transit inside messages, and sv's own, one of which is the  */
+                         /* transit inside messages, and Bedrock's own, one of which is the  */
                          /* binary's for every cell that runs from a Memory object      */
     uint32_t loan;       /* SYS_INSPECT_LENT, SYS_INSPECT_BORROWED, or 0 */
 };
@@ -2088,16 +2085,16 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t blocks;
     uint64_t generation; /* the transaction that last changed it; 0 for none */
     uint32_t flags;      /* SYS_SPACE_* state including PRIVATE */
-    uint32_t index;      /* the store's number of the space, which sv's lines name it by */
-    uint32_t object;     /* sv's index of its object, which a capability to the space has as */
+    uint32_t index;      /* the store's number of the space, which Bedrock's lines name it by */
+    uint32_t object;     /* Bedrock's index of its object, which a capability to the space has as */
                          /* its object; SYS_INSPECT_NO_OBJECT while no capability names it */
     uint32_t holds;      /* the capabilities naming it: in every cell's table and in transit */
                          /* inside messages; 0 with no object */
-    uint64_t owner[2];   /* the owner's id; zero for none: what sv made, and one being deleted */
+    uint64_t owner[2]; /* the owner's id; zero for none: what Bedrock made, and one being deleted */
 };
 
 /* One CQ entry: a message that arrived for the cell, or an event of the
- * cell's own, written by sv at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
+ * cell's own, written by Bedrock at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
  * SYS_PAGE_SIZE for event number i. The cell reads it in place, and writes
  * it only to move an unread entry one place toward the newest ("Protocol").
  * The header is 96 bytes (docs/mailbox.md 7). */
@@ -2200,9 +2197,10 @@ _Static_assert(
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
-_Static_assert(sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_SV, "a slot's header before its sv");
 _Static_assert(
-    SYS_BOOT_SLOT_SV + SYS_BOOT_SLOT_SV_MAX == SYS_BOOT_SLOT_INIT
+    sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_BEDROCK, "a slot's header before its Bedrock");
+_Static_assert(
+    SYS_BOOT_SLOT_BEDROCK + SYS_BOOT_SLOT_BEDROCK_MAX == SYS_BOOT_SLOT_INIT
         && SYS_BOOT_SLOT_INIT + SYS_BOOT_SLOT_INIT_MAX == SYS_BLOCK_SIZE,
     "a slot's regions fill its block");
 _Static_assert(sizeof(struct sys_cell_spawn) == 448, "a CELL_SPAWN's arguments are 448 bytes");

@@ -200,7 +200,8 @@ struct emitter {
     uint32_t rwork[GNODES_MAX]; /* roots whose coroutine function waits to be emitted */
     uint32_t rwork_head;
     uint32_t rwork_tail;
-    uint8_t  spawned[GNODES_MAX];  /* a root spawn starts: an entry of the binary (lang/crtsv.c) */
+    uint8_t
+        spawned[GNODES_MAX]; /* a root spawn starts: an entry of the binary (lang/crtbedrock.c) */
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
     uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
     uint32_t boot_type;
@@ -223,7 +224,7 @@ struct emitter {
     uint8_t  has_assets;        /* the binary requires read-only startup slots */
     uint32_t blob_count;        /* its blob slots, their ids in order (lang/run.c) */
     uint8_t  blobs[BLOBS_MAX][32];
-    uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtsv.c) */
+    uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtbedrock.c) */
     uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
     uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
     uint32_t reach_stack[GNODES_MAX]; /* the open nodes */
@@ -247,6 +248,7 @@ uint32_t emit(
     struct co*      co,
     struct hasher*  hs,
     const char*     path,
+    const uint32_t  runtime[3],
     struct out*     out);
 
 void ebuf_printf(struct ebuf* b, const char* fmt, ...); /* into one output region */
@@ -555,19 +557,19 @@ void try_fail(struct emitter* em, uint32_t v);
 /* The tag of a message type in the generated table (lang.md 3: the T of a
  * wchan T, an rchan T, decode T, encode or store), from 1; 0 for none. */
 uint32_t msg_tag(struct emitter* em, uint32_t t);
-/* Whether a value of t crosses a Channel of sv: fixed-size and flat, its
+/* Whether a value of t crosses a Channel of Bedrock: fixed-size and flat, its
  * handles a wchan, an rchan, a Memory capability or a cell, or an arr of
  * fixed-size elements with no handle, whose length is the message's size.
  * elem gets the element's C size expression for an arr, "" otherwise. When
  * report is set a type that cannot is refused (lang.md 5). */
-int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report);
+int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report);
 /* g_check_<tname>(p, n): whether n bytes at p are a value of t (lang.md 3:
  * framing, every tag, every length, every link); emitted once into the
  * declarations; the name into buf. */
 const char* check_fn(struct emitter* em, uint32_t t, char* buf);
 void        out_check(struct emitter* em, uint32_t t, const char* p, const char* what);
 /* The message table, the descriptors and g_msg_ok into the declarations
- * (lang/crt.c, lang/crtsv.c). */
+ * (lang/crt.c, lang/crtbedrock.c). */
 void emit_msg_table(struct emitter* em);
 /* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
 void xendpoint(struct emitter* em, uint32_t n, char* out);
@@ -624,9 +626,9 @@ int      roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word
  * the run queue and the scheduler. */
 void emit_runtime(struct emitter* em);
 
-/* ---- lang/crtsv.c --------------------------------------------------------- */
+/* ---- lang/crtbedrock.c --------------------------------------------------------- */
 
-/* The runtime's side toward sv: channels across cells, the events of the
+/* The runtime's side toward Bedrock: channels across cells, the events of the
  * completion queue and spawn, after the channel operations of lang/crt.c;
  * and g_enter, what a spawned cell runs, after the scheduler. */
 void emit_runtime_cells(struct emitter* em);

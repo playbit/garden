@@ -18,7 +18,7 @@
 #
 # The configuration is what `make tinyconfig` gives plus linux/garden.config,
 # applied with the kernel's KCONFIG_ALLCONFIG mechanism (see "configure"
-# below). The two-line shmem hook exposes mapping grants to sv.
+# below). The two-line shmem hook exposes mapping grants to Bedrock.
 # macOS only (hdiutil).
 #
 # Build dependencies beyond the toolchain, until we build them ourselves

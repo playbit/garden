@@ -5,7 +5,7 @@
 -- a message, held for as long as the cell is to hear what a person does,
 -- and the records from std.input.events, each a struct sys_input.
 -- Its run needs the Input in a slot of a message, as init's boot message
--- carries it to tests.framebuffer, and a script on sv's line.
+-- carries it to tests.framebuffer, and a script on Bedrock's line.
 type Record = rec
   kind u32,
   code u32,

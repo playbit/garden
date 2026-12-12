@@ -1,11 +1,11 @@
 /* tests/spacedirt: one space written by cells of several slots past what
- * one COMMIT writes (sv/space.c, SPACE_DIRTY_MAX; cell/sys.h,
+ * one COMMIT writes (bedrock/space.c, SPACE_DIRTY_MAX; cell/sys.h,
  * SYS_DIRTY_SHARE and SYS_OP_COMMIT). Four of it on one line are four
  * slots, each with its own share of 256 huge units dirty, and they share
  * the binary's default store. They take numbers from a word of the
  * store's block 0; the first grows the store to 1,025 blocks; then in
  * turn the first three store a byte into 256 blocks each, block 0 and
- * 768 dirty, and the fourth into 256 of its own, which sv ends at its
+ * 768 dirty, and the fourth into 256 of its own, which Bedrock ends at its
  * 256th: the store holds 1,024 dirty blocks, every slot's together, and
  * one more would make a COMMIT of it more than the store takes. The third
  * then checks COMMIT: a COMMIT of the store and a space of its own with
@@ -88,7 +88,7 @@ static void check(int64_t store, struct shared* s) {
     /* The last cell's 256th store, refused, before the store is committed:
      * a margin and not a handshake, since a cell sees no other slot's end
      * without a capability to it. Its attempt was written right before the
-     * store, so the store has only to reach sv's lock within two seconds;
+     * store, so the store has only to reach Bedrock's lock within two seconds;
      * one that came after the commit would find the store clean, go
      * through, and the last cell would say so and exit 1. */
     uint64_t end = cell_ticks() + 2 * cell_ticks_per_second();
@@ -125,7 +125,7 @@ void cell_main(const struct sys_boot_info* boot) {
     wait_for(&s->turn, t, "its turn");
     if (t == CELLS - 1) {
         SAY("spacedirt: the last cell, the store at 769 dirty blocks: a byte into each of its "
-            "256, which sv ends at the 256th\n");
+            "256, which Bedrock ends at the 256th\n");
         for (uint64_t b = 0; b < RANGE; b++) {
             __atomic_store_n(&s->attempt, b + 1, __ATOMIC_SEQ_CST);
             p[b * SYS_BLOCK_SIZE] = 1;

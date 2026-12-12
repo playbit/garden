@@ -24,8 +24,9 @@ for path in map(Path, deps):
 order = listing.with_suffix(".objects")
 order.write_text("".join(f"{o}\n" for o in objects))
 files["/cc/objects"] = order
-for path in [*objects, "cell/cell.ld"]:
-    files["/cc/" + path] = sdk / path
+for path in objects:
+    files["/cc/" + path] = listing.parent / "guest-start.o" if path.endswith("/cell/start.o") else sdk / path
+files["/cc/cell/cell.ld"] = listing.parent / "guest.ld"
 identity = hashlib.sha256(b"garden-linux-worker-v1\0")
 dirs = {Path("/cc/job")}
 for name in files:

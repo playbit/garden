@@ -286,13 +286,13 @@ fn main = {{
         cli("pause", paused)
         expired = start("late", "deadline")
         parked(expired, "deadline")
-        ap.wait_log(name, f"sv: cell {expired}: fault: data abort".encode(), seconds=45)
+        ap.wait_log(name, f"bedrock: cell {expired}: fault: data abort".encode(), seconds=45)
         assert (tmp / "hold-done").read_text() != otherkeys[3]
         release()
         start("late", "healthy")
         wait("late complete")
         cli("resume", paused)
-        wait(f"sv: cell {paused}: fault: data abort")
+        wait(f"bedrock: cell {paused}: fault: data abort")
         otherhex = hashlib.sha256((public / otherid).read_bytes()).hexdigest()
         wait(f"remote blob {otherhex} offset {3 * CHUNK + 8} Unavailable", 2)
         assert console.read_text().count("late complete") == 1
@@ -316,7 +316,7 @@ fn main = {{
         wait("edges complete", before + 1)
         slot = start("missing", "offline")
         wait(f"{failing} Unavailable")
-        wait(f"sv: cell {slot}: fault: data abort")
+        wait(f"bedrock: cell {slot}: fault: data abort")
         assert "missing complete" not in console.read_text()
         ping()
         traffic([])
@@ -384,11 +384,11 @@ fn main = {{
         release()
         wait(f"{failing} Damaged", len(accepted))
         for slot in accepted:
-            wait(f"sv: cell {slot}: fault: data abort")
+            wait(f"bedrock: cell {slot}: fault: data abort")
         assert "missing complete" not in console.read_text()
         traffic([keys[3]])
         ping()
-    # The worker granted a cache Space before sv checked the stored block.
+    # The worker granted a cache Space before Bedrock checked the stored block.
     # Alter just this known payload on the stopped fixture's disposable disk.
     marker = parts[0][:64]
     with (tmp / "disk").open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as image:
@@ -401,11 +401,11 @@ fn main = {{
         count = ap.count_log(name, f"{failing} Unavailable".encode())
         slot = start("missing", "unverified")
         wait(f"{failing} Unavailable", count + 1)
-        wait(f"sv: cell {slot}: fault: data abort")
+        wait(f"bedrock: cell {slot}: fault: data abort")
         assert "missing complete" not in console.read_text()
         damaged = start("edges", "diskfault")
         wait(f"remote blob {raw_id} offset 7 Damaged")
-        wait(f"sv: cell {damaged}: fault: data abort")
+        wait(f"bedrock: cell {damaged}: fault: data abort")
         assert "edges byte 7 " not in console.read_text()
         ping()
         traffic([])

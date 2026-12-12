@@ -1,8 +1,8 @@
 /* cell/scene.h: the protocol between a cell and the compositor cell
- * (docs/m4.md 3, 5.2). The runtime's domain, not sv's: sv carries these
+ * (docs/m4.md 3, 5.2). The runtime's domain, not Bedrock's: Bedrock carries these
  * messages and rings and never reads them. Node records travel through a
  * ring in a Memory object the client shares with the compositor, the
- * cell-to-sv ring one level up; everything that carries a capability or
+ * cell-to-Bedrock ring one level up; everything that carries a capability or
  * needs an answer is a message on the Channel between them. Every record
  * and message is self-contained: no pointer into anyone's RAM.
  *
@@ -25,7 +25,7 @@
 
 /* ---- The limits, each with its reason ----------------------------------- */
 
-/* The compositor's clients at once, its own number and not sv's count of
+/* The compositor's clients at once, its own number and not Bedrock's count of
  * cells: a client is a tile, a column of the display beside the others
  * (src/std/scene/host.g), and seven of a display 1280 wide are 182 pixels
  * each, which a narrower one is of no use as; and each is a table of
@@ -855,7 +855,7 @@ struct scene_msg_pointer { /* 40 bytes */
     float    x, y;         /* the pointer, from the node's origin, in units */
     float    value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
     uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
-    uint64_t time_ns;      /* sv's time of the record */
+    uint64_t time_ns;      /* Bedrock's time of the record */
 };
 
 #define SCENE_MOD_SHIFT 1 /* held, as the compositor counts them from the keys */

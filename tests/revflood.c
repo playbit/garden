@@ -1,10 +1,10 @@
-/* tests/revflood: a cell cannot fill sv's table of pending REVISION events
+/* tests/revflood: a cell cannot fill Bedrock's table of pending REVISION events
  * (docs/kvr.md 2). A space of its own, committed once; then five rounds
  * of a hundred handles to it, each with a snapshot of block 0, a byte
  * stored and committed, the hundred handles closed, and the completion
  * queue never drained between: every commit raises a REVISION per
  * handle, and a handle's goes with it when it closes, so the table holds
- * at most the live handles' and sv lives. At the end the queue is drained
+ * at most the live handles' and Bedrock lives. At the end the queue is drained
  * and the events counted. */
 #include "cell/cell.h"
 
@@ -73,7 +73,7 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(ROUNDS);
     SAY(" rounds of ");
     put_u64(HANDLES);
-    SAY(" snapshot handles and a commit, the queue never drained between: sv lives, ");
+    SAY(" snapshot handles and a commit, the queue never drained between: Bedrock lives, ");
     put_u64(events);
     SAY(" REVISION events in the queue at the end\n");
     SAY("revflood: ok\n");

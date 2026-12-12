@@ -37,7 +37,7 @@ def inspect(disk):
             if "cannot start the VM" not in str(error) or "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
                 raise
             time.sleep(.1)
-    assert "fspeer: inspected" in log and "sv: cell 1: exit 0:" in log, log[-5000:]
+    assert "fspeer: inspected" in log and "bedrock: cell 1: exit 0:" in log, log[-5000:]
     summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
     assert summary, log[-5000:]
     rows = sorted(line for line in log.splitlines() if line.startswith(("ROW ", "HEAD ")))
@@ -104,7 +104,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
         until = time.monotonic() + 45
         while time.monotonic() < until:
             logs = [console.read_text(errors="replace") for _, _, console in peers]
-            if any(re.search(r"assert failed|sv: cell \d+: fault:|init: FAILED|panic:", log) for log in logs):
+            if any(re.search(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:", log) for log in logs):
                 break
             at_cut = len(queued) >= ready_size + 88 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
             if cut is not None and recovered is None and at_cut:
@@ -124,11 +124,11 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 continue
             if all(vm.poll() is not None for vm, _, _ in peers):
                 if deny and "fspeer: refused group" in logs[1] and all(
-                        vm.returncode == 0 and "sv: cell 1: exit 1:" in log
+                        vm.returncode == 0 and "bedrock: cell 1: exit 1:" in log
                         for (vm, _, _), log in zip(peers, logs)):
                     return
                 if not deny and all(vm.returncode == 0 and "fspeer: sync complete" in log
-                                    and "sv: cell 1: exit 0:" in log
+                                    and "bedrock: cell 1: exit 0:" in log
                                     for (vm, _, _), log in zip(peers, logs)):
                     if cut is not None:
                         assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
@@ -169,7 +169,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
 
     log = boot("peer=0 first=1", "/apps/fspeer.bin")
     assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
-    assert "holds the peer Channel" not in log and "sv: cell 11: exit 1:" in log, log[-4000:]
+    assert "holds the peer Channel" not in log and "bedrock: cell 11: exit 1:" in log, log[-4000:]
     # The cross-mount fixture used request (17, 1) in both filesystems.
     # Damage the seeded filesystem's record, including any older disk copies.
     record = b"GRDNFIL7" + struct.pack("<QQ", 17, 1) + filesystem
@@ -180,9 +180,9 @@ def check_boot_options(tmp, disk, epochs, filesystem):
             pages[offset] ^= 1
             offset = pages.find(record, offset + len(record))
     log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fspeer.bin /tests/fs_client.g.bin")
-    assert "fs: damaged archive refused admission" in log and "sv: cell 2: exit 0:" in log, log[-4000:]
-    assert "fspeer: refused" in log and "sv: cell 1: exit 1:" in log, log[-4000:]
-    assert not re.search(r"assert failed|sv: cell \d+: fault:|panic:", log), log[-4000:]
+    assert "fs: damaged archive refused admission" in log and "bedrock: cell 2: exit 0:" in log, log[-4000:]
+    assert "fspeer: refused" in log and "bedrock: cell 1: exit 1:" in log, log[-4000:]
+    assert not re.search(r"assert failed|bedrock: cell \d+: fault:|panic:", log), log[-4000:]
     print("fspeer: full-width grants, missing filesystem role and local mount error verified")
 
 

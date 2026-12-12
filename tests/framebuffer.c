@@ -7,7 +7,7 @@
  * other way, over a dim gradient, so that a dropped or late frame shows as
  * a jump. The first three frames are reported one by one, the rest as a
  * summary of the intervals between frames, the paints and the presents.
- * With frames=<n>, sv writes the first n as PNG files and prints their
+ * With frames=<n>, Bedrock writes the first n as PNG files and prints their
  * hashes. */
 #include "cell/cell.h"
 

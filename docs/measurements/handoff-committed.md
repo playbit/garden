@@ -6,7 +6,7 @@ device writes and syncs must finish before the supervisor can publish the
 event and the lender can resume. In the 100 pairs with timestamps, four
 boots on each build exceeded 50 ms. Seven of those eight had already spent
 50 ms before the flush write returned. The eighth spent 49.05 ms up to that
-point on the PR and read its event at 50.86 ms. [Handoff fixture](../../tests/handoff.c) · [Flush thread](../../sv/main.c)
+point on the PR and read its event at 50.86 ms. [Handoff fixture](../../tests/handoff.c) · [Flush thread](../../bedrock/main.c)
 
 ## Unmodified fixture
 

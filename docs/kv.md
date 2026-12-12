@@ -19,7 +19,7 @@ flowchart TB
   L --> P["pages of 4 KiB, numbered from the space's start#59; page 0 is the meta page"]
   P --> BL["blocks of 2 MiB, 512 pages each#59; the frontier block takes every new page"]
   BL --> SP["one space, mapped whole by the cell at a reserved run of slots"]
-  SP --> ST["sv: a revision per dirty block at COMMIT (docs/store.md)"]
+  SP --> ST["Bedrock: a revision per dirty block at COMMIT (docs/store.md)"]
 ```
 
 - **A store** is a space of at most `KV_BLOCKS_MAX` blocks, mapped whole
@@ -82,7 +82,7 @@ In `lib/kv.h`, each with its reason there as here.
 | name | value | why |
 |---|---|---|
 | `KV_PAGE_SIZE` | 4,096 | LMDB's page and the smallest host page; 512 to a block; two entries of the largest key and inline value fit a leaf |
-| `KV_BLOCKS_MAX` | 256 | 512 MiB, chosen when a store was mapped eagerly so that a store, a heap and a photo fit the 1 GiB block pool together; `sv` loads a block at its first access now (docs/project.md 10), and the number stays: 131,072 pages, so a page number is a `uint32_t`; the free bitmap is 256 bits |
+| `KV_BLOCKS_MAX` | 256 | 512 MiB, chosen when a store was mapped eagerly so that a store, a heap and a photo fit the 1 GiB block pool together; Bedrock loads a block at its first access now (docs/project.md 10), and the number stays: 131,072 pages, so a page number is a `uint32_t`; the free bitmap is 256 bits |
 | `KV_PAGES_MAX` | 131,072 | `KV_BLOCKS_MAX` × 512: the move table's size |
 | `KV_KEY_MAX` | 511 | LMDB's and kvdb's limit, so that K2's encoding fits unchanged, and two maximal entries fit a leaf |
 | `KV_INLINE_MAX` | 1,024 | with `KV_KEY_MAX`, two entries fit a leaf (section 2, nodes), so a leaf is never underfull by construction |
@@ -198,7 +198,7 @@ an abort on the Mac.
 sequenceDiagram
   participant A as app
   participant K as lib/kv, in the cell
-  participant S as sv
+  participant S as Bedrock
   A->>K: kv_begin_write(root 0): the base root, the frontier remembered
   A->>K: kv_put: the path copied to fresh pages at the frontier, the rest in place
   A->>K: kv_commit: the root entry and the frontier into the meta page
@@ -374,7 +374,7 @@ flowchart LR
 - **`cell/space.c`** has `cell_space_reserve(handle, count)`, a run
   of `count` slots marked as the handle's with no block in them yet, its
   address, and `cell_space_map_at(handle, first, count, va, info)`, which
-  asks `sv` to grant the blocks at that address. The caller can receive
+  asks Bedrock to grant the blocks at that address. The caller can receive
   the space's size, generation and rights in `info`.
   `cell_space_map` is the two in a row, and `cell_space_unmap`
   releases every slot of a handle whether or not a block sits in it, the
@@ -387,10 +387,10 @@ flowchart LR
   growing the Space by one if the block is outside its extent. A retry
   after a refused map can reuse the block already grown. `kv_host_fail`
   uses the runtime's fault path (`cell_assert`). `cell_kv_close(&store)`
-  releases the view. The default KV lives until exit. `sv` loads each block
+  releases the view. The default KV lives until exit. Bedrock loads each block
   at its first access (docs/project.md 10), so an open costs the blocks the
   open reads, and a scan the blocks it reaches
-  (docs/measurements/demand-loading.md); that is `sv`'s, not the
+  (docs/measurements/demand-loading.md); that is Bedrock's, not the
   store's.
 - **The default store.** The starter moves its chosen Space handle into
   the new cell's boot info. Init uses the path or role label to open both
@@ -421,7 +421,7 @@ flowchart LR
   grant a reader a clone.
 
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
-  `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
+  `lib/sha256.c`, leaves it out of Bedrock's, since Bedrock never reads a store
   (the `Makefile` names the files it takes from `lib/` per program), and
   compiles it once more with the host clang, ASan and UBSan, with
   `lib/test/kv_test.c`, into `_build/kvtest`, which it runs on every
@@ -466,7 +466,7 @@ flowchart LR
   its rollback, a fork that diverges and is dropped, `kv_root_set`,
   `kv_verify`, `kv_compact`, then `cell_commit` of store and heap with
   `SYNC`; the next boot checks every entry. Every refusal; a line with the
-  store's blocks, free blocks and frontier. `sv`'s commit line says how
+  store's blocks, free blocks and frontier. Bedrock's commit line says how
   many blocks each store transaction had.
 - **`tests/notes`**, the small real program: each boot a note, `note/<n>`
   with its text and the id of a photo space of 8 blocks filled with a
@@ -523,16 +523,16 @@ flowchart LR
 
 What else was considered is in parentheses.
 
-1. **A library in the cell runtime, not an object in `sv`.** Every read
-   and write is memory and `sv` stays small, which is LMDB's reason for
-   being a library over `mmap`. (An object in `sv` with `KV_GET` and
+1. **A library in the cell runtime, not an object in Bedrock.** Every read
+   and write is memory and Bedrock stays small, which is LMDB's reason for
+   being a library over `mmap`. (An object in Bedrock with `KV_GET` and
    `KV_PUT` ops: one exit per operation, or an asynchronous ring protocol,
-   and `sv` parsing keys. It buys sync while the app does not run and a
+   and Bedrock parsing keys. It buys sync while the app does not run and a
    store shared between cells, which a replicator cell and the
    committed-revision mapping give back later.)
 2. **Over one space, in the existing format, with no new op.** The space
    already is the memory map, the dirty tracking, the atomic transaction
-   and the fork. (A page-granular revision format in `sv`, docs/m2.md
+   and the fork. (A page-granular revision format in Bedrock, docs/m2.md
    decision 7: the fallback if two blocks per small transaction measure
    too high, which came with K5, docs/revisions.md.)
 3. **Copy-on-write pages of 4 KiB, allocated at a frontier; no free list,
@@ -576,12 +576,12 @@ What else was considered is in parentheses.
 12. **kvdb's layering kept: the Merkle tree as entries in the ordered map.**
     Hashing stays off the read path and kvdb's tests port. (The prolly tree
     as the primary index, Dolt's way: a hash lookup per page.)
-13. **A default store per cell, from `sv` at spawn, mapped on first use.**
+13. **A default store per cell, from Bedrock at spawn, mapped on first use.**
     Without it, a program spends a dozen lines keeping a 16-byte id in
-    the heap and has to know which RAM can receive an id from `sv`.
+    the heap and has to know which RAM can receive an id from Bedrock.
     The starter supplies both heap and store. On the bare line `fork=` gives the cell a copy-on-write pair.
     (The runtime creating the store on first
-    use and keeping its id in the heap header: no `sv` change, but a fork
+    use and keeping its id in the heap header: no Bedrock change, but a fork
     of the heap would then name the parent's store, not a fork of it. A
     store created eagerly and mapped at init: a `SPACE_MAP` and a first
     write in every cell's boot, for programs that never use it.)

@@ -1,6 +1,6 @@
 /* Clipboard messages, shared with Garden's session clipboard and
  * garden-clipboard. A cell sends one packet per message. A port frame prefixes
- * the packet with a big-endian u16 (following bytes), then the supervisor's
+ * the packet with a big-endian u16 (following bytes), then Bedrock's
  * little-endian u64 session. A frame containing only a session retires it in
  * the host. */
 #ifndef GARDEN_CELL_CLIPBOARD_H

@@ -4,21 +4,21 @@
  * fills stack 0 to its whole 2 GiB, a word a page, then stack 1 to its
  * 2 GiB and stack 2 to 1 GiB: 5 GiB of RAM, every page of it from the
  * pool, which walks up RAM over the boot state's block at the first GiB's
- * end, past 2 GiB, where the unit sv commits becomes 4 MiB, and past
- * 4 GiB, where it becomes 8, into three extents of sv's memory beyond the
+ * end, past 2 GiB, where the unit Bedrock commits becomes 4 MiB, and past
+ * 4 GiB, where it becomes 8, into three extents of Bedrock's memory beyond the
  * slot's own. It says where the pool's next page is after each stack and
  * reads every word back. Then it trims stack 1, which gives 2 GiB of pages
  * back to the pool, fills stack 3 with 1 GiB of them, which takes no RAM
  * the cell did not have, reads stacks 0, 2 and 3 back, and exits 0. The
  * second of it is charged to the same share as the first, entry 0's, and
  * a share holds the 5 GiB once: it runs because the first one's end gave
- * its units back, and its extents, which sv maps anew.
+ * its units back, and its extents, which Bedrock maps anew.
  *
  * Give the cell a share that holds 5 GiB of backing, its directories and
  * 20 GiB of stack alias charges. In separate terminals, run:
  *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.g.bin
  *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
- * sv's last lines then say how far a cell's RAM went: 1,664 units at
+ * Bedrock's last lines then say how far a cell's RAM went: 1,664 units at
  * first touches, where blocks of 2 MiB would be 2,566, in 3 extents. On
  * the usual 2,048 MiB guest init's half runs out on stack 0,
  * entry 1 prints its fault record and entry 0 exits 1. */

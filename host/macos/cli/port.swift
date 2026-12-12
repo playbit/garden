@@ -426,7 +426,8 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
+        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+             AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected START record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
@@ -527,7 +528,7 @@ func alive(_ pid: pid_t) -> Bool {
 
 func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
     guard let s = try? String(contentsOfFile: instance.consolePath, encoding: .utf8) else { return [] }
-    // The kernel's lines end in a return and a newline, sv's in a newline.
+    // The Linux kernel's lines end in a return and a newline, Bedrock's in a newline.
     let all = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
     return Array(all.suffix(n))
@@ -581,13 +582,13 @@ struct BootResult {
 }
 
 // What garden boot starts (docs/m6.md 7): the binaries as cells in order,
-// the name=value options, sv's but for the two vzrun's that boot sends to
+// the name=value options, Bedrock's but for the two vzrun's that boot sends to
 // vzrun, and the window: in the foreground by default,
 // shown without the keyboard with background, none with offscreen, where
-// the compositor's frames go to sv's Display, in memory, as in the tests.
+// the compositor's frames go to Bedrock's Display, in memory, as in the tests.
 struct BootSpec {
     var binaries: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
-    var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
+    var options: [String] = [] // Bedrock's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
     var console = false // a foreground VM with its console on this terminal
     var offscreen = false
@@ -615,7 +616,7 @@ struct BootSpec {
 // environment open does not otherwise carry, and vzrun to the service.
 let harnessVariable = "GARDEN_AGENT_HARNESS"
 
-// run.sh's job without the build: sv's options before the --, the binaries
+// run.sh's job without the build: Bedrock's options before the --, the binaries
 // after it as paths on the share, display=, background=, incognito=,
 // wgpu=null and pause= as vzrun's own, and its gpu=1 always.
 // vzrun is launched through LaunchServices, by open, as the person would
@@ -671,7 +672,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
         throw Failure("system= chooses a root of the boot space, which a line of binaries never boots")
     }
     var options = ""
-    // vzrun's words, which sv never sees: wgpu=null, every stream on a
+    // vzrun's words, which Bedrock never sees: wgpu=null, every stream on a
     // WebGPU that runs nothing (docs/m7.md 6), and pause=<seconds>, the VM
     // paused that long three seconds after vzrun starts (docs/time.md 7),
     // which a boot slow to answer has inside its wait for the gateway. Each
@@ -708,11 +709,11 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
         binaries += " /garden/" + initBinary
         options += " first=\(spec.binaries.count)"
     } else if !spec.binaries.isEmpty && !options.contains(" first=") && !options.contains(" cellshare=") {
-        // A line of binaries without init: sv boots its cells itself and
+        // A line of binaries without init: Bedrock boots its cells itself and
         // holds no fraction, so the line gives each the half init gives a
         // start that names none, as run.sh does (apps/init.c,
         // START_SHARE_PART). No binaries is a root of the boot space,
-        // whose init gives the shares, and sv refuses the word there.
+        // whose init gives the shares, and Bedrock refuses the word there.
         options += " cellshare=2"
     }
     for f in ["_build/Garden.app/Contents/MacOS/GardenVM", "_build/linux/Image", "_build/initramfs.cpio"]
@@ -724,7 +725,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     if spec.store != nil && !FileManager.default.isReadableFile(atPath: storePath) { throw Failure("\(storePath): no such store image") }
     if !FileManager.default.isReadableFile(atPath: storePath) {
         // A named instance's own store, sparse, 1 TiB, as the Makefile makes
-        // _build/store.img: the largest volume sv grows the store to, of which
+        // _build/store.img: the largest volume Bedrock grows the store to, of which
         // the Mac's disk holds what is written (docs/store.md, "The device");
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
@@ -760,7 +761,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
     // root's line, which may name a replicator or a GPU cell, is not known here, a test run
     // may restart into such a root, and vzrun's devices are the same across a restart. Init
-    // refuses a role without its port; sv makes the GPU ring for a source
+    // refuses a role without its port. Bedrock makes the GPU ring for a source
     // root or a line naming a GPU cell.
     vm.append("peer=" + instance.peerSocketPath)
     vm.append("vault=" + instance.vaultSocketPath)
@@ -777,7 +778,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
 }
 
 // The VM writes cell output directly to our stdout. Forward complete
-// supervisor records to the same console and observe only that stream.
+// Bedrock records to the same console and observe only that stream.
 private func runWithBootReport(_ proc: Process, observe: (String) -> Void) throws {
     var pair = [Int32](repeating: -1, count: 2)
     guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure("cannot create boot report socket") }
@@ -832,20 +833,20 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
             try proc.run()
         } else {
             try runWithBootReport(proc) { line in
-                if let root, line == "sv: boot: system=\(root): no slot holds that root" { missing = true }
-                if line.hasPrefix("sv: boot: the root ") {
-                    selected = root.map { line.hasPrefix("sv: boot: the root \($0) in slot ") } ?? true
+                if let root, line == "bedrock: boot: system=\(root): no slot holds that root" { missing = true }
+                if line.hasPrefix("bedrock: boot: the root ") {
+                    selected = root.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
                     started = false
                     succeeded = false
                     initCell = nil
                 }
-                if selected && line.hasPrefix("sv: boot: G root code ") { started = true }
-                if started && initCell == nil && line.hasPrefix("sv: cell ") && line.hasSuffix(" is init: every root capability") {
+                if selected && line.hasPrefix("bedrock: boot: G root code ") { started = true }
+                if started && initCell == nil && line.hasPrefix("bedrock: cell ") && line.hasSuffix(" is init: every root capability") {
                     initCell = line.split(separator: " ")[2]
                 }
                 // G4 init exits with zero only after readiness and a clean
-                // root exit. A stored supervisor can predate the final ack.
-                if let initCell, line.hasPrefix("sv: cell \(initCell): exit 0: exits=") { succeeded = true }
+                // root exit. A stored Bedrock can predate the final ack.
+                if let initCell, line.hasPrefix("bedrock: cell \(initCell): exit 0: exits=") { succeeded = true }
             }
         }
         proc.waitUntilExit()
@@ -965,7 +966,7 @@ func halt(_ c: Connection) throws {
 
 // ---- Input (docs/m6.md 4) ---------------------------------------------------
 
-// One event in the words of an input= script (sv/input_script.c): "move X
+// One event in the words of an input= script (bedrock/input_script.c): "move X
 // Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
 // them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 240-byte sys_input
 // with time 0.
@@ -1062,7 +1063,7 @@ func sendInput(_ c: Connection, _ records: [[UInt8]]) throws -> UInt64 {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_INPUT, records.flatMap { $0 })
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the input within 5 s", lost: true) }
-    if result < 0 { throw Failure("sv refused the input: \(result) (a pointer outside the display, or a bad event?)") }
+    if result < 0 { throw Failure("Bedrock refused the input: \(result) (a pointer outside the display, or a bad event?)") }
     return (DispatchTime.now().uptimeNanoseconds - start) / 1000
 }
 
@@ -1158,7 +1159,7 @@ struct CellInfo { // struct sys_inspect_cell
 
 func cells(_ c: Connection) throws -> [CellInfo] {
     let (records, result) = try request(c, AGENT_CELLS, [])
-    if result < 0 { throw Failure("sv refused: \(result)") }
+    if result < 0 { throw Failure("Bedrock refused: \(result)") }
     var out: [CellInfo] = []
     for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
         let p = r.payload
@@ -1180,7 +1181,7 @@ struct CapInfo { // struct sys_inspect_cap
     let mapped: UInt64
     let peer: Int64 // a Channel's: the other endpoint's object, which a capability to that end has as its object
     let loan: UInt32
-    let holds: UInt32 // the capabilities naming the object: every table's, those inside messages, sv's own
+    let holds: UInt32 // the capabilities naming the object: every table's, those inside messages, Bedrock's own
     var kindName: String { Int(kind) < capKinds.count ? capKinds[Int(kind)] : "kind \(kind)" }
     var line: String {
         var line = "slot \(slot): \(kindName) \(rightsName(rights)), object \(object), \(holds) " + (holds == 1 ? "capability" : "capabilities")
@@ -1199,7 +1200,7 @@ struct CapInfo { // struct sys_inspect_cap
 
 func caps(_ c: Connection, _ cell: UInt32) throws -> [CapInfo] {
     let (records, result) = try request(c, AGENT_CAPS, le32(cell))
-    if result < 0 { throw Failure("sv refused: \(result) (no such cell?)") }
+    if result < 0 { throw Failure("Bedrock refused: \(result) (no such cell?)") }
     var out: [CapInfo] = []
     for r in records where r.type == AGENT_CAP && r.payload.count == 48 {
         let p = r.payload
@@ -1210,14 +1211,14 @@ func caps(_ c: Connection, _ cell: UInt32) throws -> [CapInfo] {
 }
 
 struct SpaceInfo { // struct sys_inspect_space
-    let index: Int // the store's number of the space, which sv's lines name it by
+    let index: Int // the store's number of the space, which Bedrock's lines name it by
     let id: String // 32 hex digits
     let blocks: UInt64
     let generation: UInt64
     let flags: UInt32 // SYS_SPACE_*: 1 synced, 2 new, 4 being deleted
-    let object: UInt32? // sv's object of it, which a capability to it has as its object; nil while none names it
+    let object: UInt32? // Bedrock's object of it, which a capability to it has as its object; nil while none names it
     let holds: UInt32 // the capabilities naming it, in every cell's table and inside messages
-    let owner: String? // the owner's id; nil for none: what sv made, and one being deleted
+    let owner: String? // the owner's id; nil for none: what Bedrock made, and one being deleted
     var new: Bool { flags & 2 != 0 }
     var deleting: Bool { flags & 4 != 0 }
     var line: String {
@@ -1229,7 +1230,7 @@ struct SpaceInfo { // struct sys_inspect_space
 
 func spaces(_ c: Connection) throws -> [SpaceInfo] {
     let (records, result) = try request(c, AGENT_SPACES, [])
-    if result < 0 { throw Failure("sv refused: \(result)") }
+    if result < 0 { throw Failure("Bedrock refused: \(result)") }
     var out: [SpaceInfo] = []
     for r in records where r.type == AGENT_SPACE && r.payload.count == 64 {
         let p = r.payload
@@ -1449,7 +1450,7 @@ func tree(_ c: Connection) throws -> Tree {
     }
     if result == -1 { throw Failure("no compositor: the tree object needs a display owner and gateway=") }
     if result == SYS_E_FULL { throw Failure("the compositor's tree was being written each time it was asked for, for half a second (-5): the compositor is stuck in a write or writing without rest") }
-    if result < 0 { throw Failure("sv refused: \(result)") }
+    if result < 0 { throw Failure("Bedrock refused: \(result)") }
     guard let h = records.first(where: { $0.type == AGENT_TREE_HEADER })?.payload, h.count == 128 else { throw Failure("no tree header") }
     let header = TreeHeader(frame: u64(h[0..<8]), count: u32(h[8..<12]), truncated: u32(h[12..<16]) != 0, w: u32(h[16..<20]), h: u32(h[20..<24]),
                             tiles: u32(h[24..<28]), clients: u32(h[28..<32]), pointerX: f32(h[32..<36]), pointerY: f32(h[36..<40]),
@@ -1470,10 +1471,10 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let slot: Int
     let booted: Bool // this run was booted from it
     let isRoot: Bool // its header says it holds a root
-    let otherVersion: UInt32? // a slot of another version than this sv's, which it does not boot
+    let otherVersion: UInt32? // a slot of another version than this Bedrock's, which it does not boot
     let attempts: UInt32
-    let root: String, sv: String, initBinary: String // hashes
-    let svSize: UInt64, initSize: UInt64
+    let root: String, bedrock: String, initBinary: String // hashes
+    let bedrockSize: UInt64, initSize: UInt64
     let sourceRoot: Bool
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
@@ -1482,7 +1483,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
         if let v = otherVersion { return ["\(name): version \(v), not a root" + mark] }
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
-                "  sv \(sv), \(svSize) bytes; init \(initBinary), \(initSize) bytes",
+                "  bedrock \(bedrock), \(bedrockSize) bytes; init \(initBinary), \(initSize) bytes",
                 sourceRoot ? "  G root code and binary: \(words)" : "  line: \(words)"]
     }
 }
@@ -1498,8 +1499,8 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
                     isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
                     otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,
                     attempts: u32(h[24..<28]),
-                    root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
-                    svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
+                    root: hashHex(h[48..<80]), bedrock: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
+                    bedrockSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
                     sourceRoot: sourceRoot,
                     words: sourceRoot ? hashHex(h[264..<296]) + " " + hashHex(h[296..<328]) : String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
@@ -1515,23 +1516,23 @@ struct StageResult {
     let us: UInt64
 }
 
-// A root into the trial slot: the sv's and init's binaries and the roles'
+// A root into the trial slot: Bedrock's and init's binaries and the roles'
 // (compositor, gateway, replicator, source, gpu, home; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
 // order, apps/init.c's root_keys.
-func stage(_ c: Connection, sv: String, initBinary: String, roles: [(key: String, binary: String)]) throws -> StageResult {
-    let svHash = try parseHash(try hashOrPush(c, sv))
+func stage(_ c: Connection, bedrock: String, initBinary: String, roles: [(key: String, binary: String)]) throws -> StageResult {
+    let bedrockHash = try parseHash(try hashOrPush(c, bedrock))
     let initHash = try parseHash(try hashOrPush(c, initBinary))
     var words: [String] = []
     for r in roles { words.append("\(r.key)=" + (try hashOrPush(c, r.binary))) }
     let line = Array(words.joined(separator: " ").utf8)
     if line.count >= BOOT_LINE_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_LINE_MAX - 1)") }
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_STAGE, svHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
+    let (records, result) = try request(c, AGENT_STAGE, bedrockHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache lacks a binary the root names: push it first")
-    case INIT_E_TOOBIG: throw Failure("a binary is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
+    case INIT_E_TOOBIG: throw Failure("a binary is larger than its region of a slot: 1,044,480 bytes for Bedrock, 1 MiB for init")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for a binary the root names is not that binary, and was deleted: push it again")
     case SYS_E_INVALID:
         throw Failure("the stage was refused (-1): a bad line, no gateway, a display owner without gpu=<x>")
@@ -1584,12 +1585,12 @@ struct ActivateResult {
     let fellBack: Bool // good's root runs, the activated one still in current
     let ms: UInt64 // ACTIVATE to the restarted instance's roots
 
-    // What happened when it fell back: current had its attempts, or sv could
+    // What happened when it fell back: current had its attempts, or Bedrock could
     // not count one (no room in the store) and never booted it.
     func fellBackLine(_ name: String, _ want: String) -> String {
         let why = roots[0].attempts >= 2
             ? "the root \(want) failed twice"
-            : "the root \(want) was not booted (sv's console says why)"
+            : "the root \(want) was not booted (Bedrock's console says why)"
         return "\(why), and \(name) runs good's root \(roots[1].root) after \(ms) ms"
     }
 }
@@ -1651,7 +1652,7 @@ private func activateSource(_ c: Connection, hash: [UInt8], digest: String) thro
 // an answer may come from the life before, which never answers ROOTS once
 // init has asked to halt: so every step retries, for 60 seconds, unless
 // vzrun ended meanwhile. Then GOOD when it came up from current. A root
-// good holds already is not on trial: sv counts no attempt for it and
+// good holds already is not on trial: Bedrock counts no attempt for it and
 // there is nothing to declare. A Failure that is not lost leaves c open
 // and the caller's; a lost one leaves none.
 private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) throws -> ActivateResult {
@@ -1671,9 +1672,9 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
     var conn: Connection? = c
     var made = false // conn is one made here, c closed: a descriptor's number says nothing, being reused
     while DispatchTime.now().uptimeNanoseconds - start < 60_000_000_000 {
-        // vzrun ended: a VM that powered off where it would restart, as sv
+        // vzrun ended: a VM that powered off where it would restart, as Bedrock
         // does when vzrun did not give the GPU ring back in time (docs/m7.md
-        // 4), comes up from nothing; sv's lines say why.
+        // 4), comes up from nothing; Bedrock's lines say why.
         // By itself vzrun removes its pid file as it exits: no file is no vzrun.
         if conn == nil, readPid(c.instance).map({ !alive($0) }) ?? standalone {
             throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want); the console:\n  "
@@ -1840,6 +1841,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
 
 struct StartResult {
     let cell: UInt32
+    let linked: String?
     let incarnation: UInt64
     let label: String
     let us: UInt64
@@ -1848,7 +1850,7 @@ struct StartResult {
 
 // A slot's share of memory as a start names it, of its cells' RAM, their
 // Memory objects and their capability tables together: whole blocks of
-// 2 MiB, up to RAM's 511 GiB (cell/sys.h, SYS_CELL_RAM_SIZE), which sv
+// 2 MiB, up to RAM's 511 GiB (cell/sys.h, SYS_CELL_RAM_SIZE), which Bedrock
 // checks too.
 let ramShareRule = "a share of memory is a number of MiB, a multiple of 2 from 2 to 523264"
 func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 523264 }
@@ -1872,15 +1874,17 @@ func startHash(_ c: Connection, _ program: String) throws -> [UInt8] {
 }
 
 // Init replaces the cell at label and pins the requested identity after wiring.
-func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
-    let h = try startHash(c, program)
-    let hash = hashHex(h[...])
+func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil) throws -> StartResult {
+    let h = selection == nil ? try startHash(c, program) : [UInt8](repeating: 0, count: 32)
+    let hash = selection == nil ? hashHex(h[...]) : program
+    var linked: String?
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
     let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0) | (vault ? 16 : 0)
-    let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    var payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    if let selection { payload += try sourcePayload(selection) }
     let start = DispatchTime.now().uptimeNanoseconds
     c.started = nil
     c.startEnd = nil
@@ -1890,8 +1894,11 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var reason = ""
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
-        if type == AGENT_SOURCE_ERR {
-            reason = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if type == AGENT_SOURCE_OUT {
+            guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
+            linked = hashHex(bytes[...])
+        } else if type == AGENT_SOURCE_ERR {
+            reason += String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             guard c.started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
@@ -1905,7 +1912,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
-    case -2: throw Failure("\(hash): the program requires a different supervisor")
+    case -2: throw Failure("\(hash): the program requires a different Bedrock binary")
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
@@ -1913,12 +1920,14 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
+    case SYS_E_BUSY where selection != nil && linked == nil: throw Failure("a source build is already in progress")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with incompatible flags, ISA or runtime digest, is -1)")
     default:
         guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
-        return StartResult(cell: started.cell, incarnation: started.incarnation, label: label, us: us)
+        guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
+        return StartResult(cell: started.cell, linked: linked, incarnation: started.incarnation, label: label, us: us)
     }
 }
 
@@ -2058,7 +2067,7 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UIn
 // A STOP's, a PAUSE's or a RESUME's payload (cell/agent.h): the slot alone,
 // whichever cell runs there, which is what a person at a shell names; or
 // with an incarnation, struct agent_target, the cell a record showed, which
-// sv refuses when another has started in the slot since. An agent's tools
+// Bedrock refuses when another has started in the slot since. An agent's tools
 // send the second: its turn is seconds to minutes after what it read.
 func target(_ cell: UInt32, _ incarnation: UInt64) -> [UInt8] {
     incarnation == 0 ? le32(cell) : le32(cell) + le32(0) + le64(incarnation)
@@ -2119,6 +2128,7 @@ let SOURCE_ON_DEMAND: UInt32 = 33, SOURCE_EXPORT_RANGE: UInt32 = 34
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20, SOURCE_BUILD_PINNED: UInt32 = 0x200
+let SOURCE_RUNTIME: UInt32 = 0x400, SOURCE_LINK: UInt32 = 0x800
 let SOURCE_CONTINUE: Int64 = 4
 let SOURCE_BLOB_RANGE = 2 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
 let SOURCE_IMPORT_MAX = 16 << 20 // lang/mirror_format.h: the complete framed file stream

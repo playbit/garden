@@ -1,4 +1,4 @@
-"""Bind the entry object and supervisor to one target's linked runtime."""
+"""Bind the entry object and Bedrock to one target's linked runtime."""
 import hashlib
 from pathlib import Path
 import subprocess
@@ -19,11 +19,22 @@ if exports.keys() != {"memcpy", "memset", "memcmp"}:
 # Hash the address contract as well as the bytes. The SDK already hashes
 # start.o, including these absolute symbols and the binary header.
 artifact = b"garden-runtime-v1\0" + int(isa, 0).to_bytes(4, "little")
-print("#ifdef __ASSEMBLER__")
+link = output == ["--link"]
+if not link:
+    print("#ifdef __ASSEMBLER__")
 for name, address in sorted(exports.items()):
     artifact += name.encode() + b"\0" + address.to_bytes(8, "little")
-    print(f".global {name}\n.set {name}, 0x{address:x}")
+    if link:
+        print(f"PROVIDE({name} = DEFINED(garden_{name}) ? garden_{name} : 0x{address:x});")
+    else:
+        print(f".global {name}\n.set {name}, 0x{address:x}")
 artifact += code
+if link:
+    digest = hashlib.sha256(artifact).digest()
+    for i in range(4):
+        word = int.from_bytes(digest[8*i:8*i+8], "little")
+        print(f"PROVIDE(garden_digest{i} = 0x{word:x});")
+    sys.exit(0)
 if output:
     Path(output[0]).write_bytes(artifact)
 digest = ", ".join(map(str, hashlib.sha256(artifact).digest()))

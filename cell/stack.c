@@ -1,5 +1,5 @@
 /* Sparse data stacks. Each stack page aliases one page of cell-owned RAM.
- * sv installs and revokes those aliases in the Linux task. */
+ * Bedrock installs and revokes those aliases in the Linux task. */
 #include "cell/cell.h"
 #include "cell/task.h"
 
@@ -12,19 +12,19 @@ extern uint8_t __bss_end[];
 __attribute__((weak)) const uint32_t cell_stack_count = 0;
 
 /* One page of RAM holds the 512 backing addresses for each populated
- * 2 MiB range of a stack. Zero denotes a hole. sv owns the actual PTEs. */
+ * 2 MiB range of a stack. Zero denotes a hole. Bedrock owns the actual PTEs. */
 #define PAGES_PER_STACK  (SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE)
 #define PAGES_PER_GROUP  (SYS_PAGE_SIZE / sizeof(uint64_t))
 #define GROUPS_PER_STACK (PAGES_PER_STACK / PAGES_PER_GROUP)
 _Static_assert(PAGES_PER_GROUP % SYS_STACK_GRANT_PAGES == 0, "a grant fits one directory");
 static uint64_t* groups[SYS_DATA_STACKS_MAX][GROUPS_PER_STACK];
-static uint64_t  ram_end; /* end of the last RAM unit known mapped by sv */
+static uint64_t  ram_end; /* end of the last RAM unit known mapped by Bedrock */
 /* The pool: the pages never handed out, [pool_next, pool_end), handed
  * out upward; and the pages given back, a stack, the last given back the
  * next out. Page numbers are the page's index in RAM, in
  * [pool_first, pool_end), and never one of the boot state's block,
  * [POOL_BOOT_FIRST, POOL_BOOT_END), which the bump steps over (cell/sys.h,
- * SYS_BOOT_END). Upward, and no other way: sv commits RAM past the
+ * SYS_BOOT_END). Upward, and no other way: Bedrock commits RAM past the
  * binary's word a unit at its first touch and only the next unit, so a
  * page handed out of order would be refused as a stray store (cell/sys.h,
  * SYS_CELL_RAM_SIZE).
@@ -127,12 +127,12 @@ static void pool_give(uint32_t page) {
 }
 
 /* The page pool starts after the app's .bss. The binary header counts the
- * initial blocks that sv committed before it let the launcher run the app. */
+ * initial blocks that Bedrock committed before it let the launcher run the app. */
 void cell_stack_init(void) {
     cell_assert(cell_stack_count <= SYS_DATA_STACKS_MAX);
     uint64_t bss_end = (uint64_t)(uintptr_t)__bss_end;
     cell_assert(bss_end > SYS_CELL_RAM_IPA && bss_end + SYS_POOL_MIN <= SYS_BOOT_BLOCK_IPA);
-    /* The binary's word, the blocks sv committed at the start (cell/sys.h,
+    /* The binary's word, the blocks Bedrock committed at the start (cell/sys.h,
      * SYS_BINARY_RAM), which cell/cell.ld computes from numbers it mirrors:
      * the blocks the binary, .bss and SYS_POOL_MIN of the pool take. One
      * too small would leave part of .bss outside the initial mapping. */
@@ -140,7 +140,7 @@ void cell_stack_init(void) {
     uint64_t taken =
         (bss_end + SYS_POOL_MIN - SYS_CELL_RAM_IPA + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     cell_assert(word == taken && word <= SYS_RAM_BLOCKS_MAX);
-    /* Zero as .bss is, which no code here made it: sv's RAM for a cell is
+    /* Zero as .bss is, which no code here made it: Bedrock's RAM for a cell is
      * zero outside the binary (cell/sys.h). RAM that held a last cell's
      * runtime would have its counts here. */
     cell_assert(pool_next == 0 && pool_backs == 0 && pool_chunk == 0);
@@ -205,7 +205,7 @@ static uint32_t take_neighbors(uint32_t* first_page, uint32_t limit) {
 
 enum map_result { MAPPED, POOL_EMPTY, REFUSED };
 
-/* Use idle backing before asking sv to commit another RAM unit. A stack
+/* Use idle backing before asking Bedrock to commit another RAM unit. A stack
  * evicted while the cell slept already has its aliases revoked. */
 static void make_pool_room(uint32_t need) {
     uint32_t next = pool_next == POOL_BOOT_FIRST ? POOL_BOOT_END : pool_next;
@@ -218,7 +218,7 @@ static void make_pool_room(uint32_t need) {
         for (uint32_t k = 0; k < cell_stack_count; k++) {
             uint32_t offer = stack_offer(k);
             if (offer & SYS_STACK_EVICTED) {
-                victim = k; /* already revoked: no supervisor call */
+                victim = k; /* already revoked: no Bedrock call */
                 break;
             }
             if (offer && victim == cell_stack_count) {
@@ -309,7 +309,8 @@ static void say_refused(uint32_t k, uint64_t byte, enum map_result why) {
     uint64_t n = put_str(line, "cell: stack ");
     n += put_u64(line + n, k);
     n += put_str(
-        line + n, why == POOL_EMPTY ? ": the pool is empty at byte " : ": sv has no RAM for byte ");
+        line + n,
+        why == POOL_EMPTY ? ": the pool is empty at byte " : ": Bedrock has no RAM for byte ");
     n += put_u64(line + n, byte);
     n += put_str(line + n, "\n");
     cell_write(line, n);
@@ -348,7 +349,7 @@ uint64_t cell_pool_free(void) {
 /* Fresh pages from the pool's frontier, never ones given back, which lie
  * apart: zero, as RAM no one has handed out is (cell/sys.h,
  * SYS_CELL_RAM_SIZE), and committed before they are returned, every unit
- * up to the run's end asked of sv in order. A run that would reach the
+ * up to the run's end asked of Bedrock in order. A run that would reach the
  * boot state's block begins after it, and the pages it steps over below
  * the block are no one's: at most a run's, once a cell. Unlike a stack's
  * page, a run takes nothing given back, which lies apart: at its slot's
@@ -390,7 +391,7 @@ static int table_empty(const uint64_t* table) {
     return 1;
 }
 
-/* Recycle backing only after sv has revoked the aliases. Skip holes in
+/* Recycle backing only after Bedrock has revoked the aliases. Skip holes in
  * the cell's own directory. Data pages keep their same-cell contents. */
 static void recycle(uint32_t k, uint32_t first) {
     uint32_t high = stack_high[k];
@@ -415,7 +416,7 @@ static void recycle(uint32_t k, uint32_t first) {
 }
 
 /* Publish the new boundary before the first write it protects. The only
- * competing transition is sv tagging the previous word while we are stopped.
+ * competing transition is Bedrock tagging the previous word while we are stopped.
  * On that race, consume the exact cut before offering any surviving tail. */
 static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
     cell_assert(k < cell_stack_count && first <= PAGES_PER_STACK);
