@@ -2389,6 +2389,14 @@ static struct pong_link       to_author, to_recipient;
 static struct share_inventory closure;
 static FILE*                  transcript;
 
+static void* pong_reserve(void* arg, enum share_buffer which, uint32_t size) {
+    static void* buffers[2][SHARE_RECORD + 1];
+    void**       buffer = &buffers[arg == &to_author][which];
+    free(*buffer);
+    *buffer = malloc(size);
+    return *buffer;
+}
+
 static int pong_send(void* arg, const uint8_t* frame, uint32_t size) {
     struct pong_link* link = arg;
     uint8_t           wire[SHARE_WIRE_MAX];
@@ -2487,8 +2495,12 @@ static void pong_case(void) {
     uint8_t key[32] = { 42 };
     garden_new(&kv_a, buf_a, &ga, key, 1);
     garden_new(&kv_b, buf_b, &gb, key, 2);
-    author = (struct share_peer){ .g = &ga, .send = pong_send, .arg = &to_recipient };
-    recipient = (struct share_peer){ .g = &gb, .send = pong_send, .arg = &to_author };
+    author = (struct share_peer){
+        .g = &ga, .send = pong_send, .reserve = pong_reserve, .arg = &to_recipient
+    };
+    recipient = (struct share_peer){
+        .g = &gb, .send = pong_send, .reserve = pong_reserve, .arg = &to_author
+    };
     to_recipient.to = &recipient;
     to_author.to = &author;
     expect(graph_open(&gb, "main", "mine"), 0, "recipient session");
@@ -2660,10 +2672,13 @@ static void pong_case(void) {
     /* A valid, unrelated object can satisfy its own advertised hash.
      * The pending set still has to equal the closure of the requested root. */
     struct share_inventory offered;
+    struct share_entry     saved[11];
     need(
-        graph_begin(&gb)
-            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }) == SHARE_OK,
+        graph_begin(&gb) && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }) == SHARE_OK
+            && offered.count == 10,
         "old graph");
+    memcpy(saved, offered.entries, offered.count * sizeof *saved);
+    offered.entries = saved;
     graph_end(&gb, 0);
     memcpy(recipient.root, main[0], 32);
     recipient.receive.assets.count = 1;
@@ -2734,6 +2749,71 @@ static void pong_case(void) {
         expect(share_list_installed(&gb, &closure), 2, "refuse invalid installed-pin flags");
     }
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
+}
+
+/* An untrusted inventory can choose the same hash prefix for every entry.
+ * Exercise both bounds without coupling them to the compiler's tree limits. */
+static void inventory_case(void) {
+    uint8_t key[32] = { 51 }, root[32] = { 1 };
+    garden_new(&kv_b, buf_b, &gb, key, 2);
+    recipient = (struct share_peer){
+        .g = &gb, .send = pong_send, .reserve = pong_reserve, .arg = &to_author
+    };
+    to_author.size = 0;
+    /* An older sender left the pending hashes in offer order. Protect a
+     * cached object in the unsorted tail until the next offer replaces it. */
+    uint8_t pending = 'f', old[96] = { 1 }, text[] = { KIND_DEF, 'x', '\n' };
+    memset(old + 32, 255, 32);
+    sha256(text, sizeof text, old + 64);
+    uint32_t removed;
+    need(
+        share_cache(&gb, old + 64, text, sizeof text) && kv_begin_write(gb.s, 1) >= 0
+            && kv_put(gb.s, KV_WRITER, &pending, 1, old, sizeof old) == 0
+            && kv_commit(gb.s, KV_WRITER) >= 0 && share_collect(&gb, &closure, &removed)
+            && !removed,
+        "collect with a version 1 pending inventory");
+    uint8_t  frame[SHARE_HEADER + 8 + SHARE_BATCH * 36] = { 2, SHARE_OFFER };
+    uint8_t* body = frame + SHARE_HEADER;
+    for (uint32_t attempt = 1; attempt <= 4; attempt++) {
+        need(share_fetch(&recipient, attempt, root), "begin inventory");
+        to_author.size = 0;
+        put64(frame + 2, attempt);
+        put32(body, SHARE_OBJECTS + (attempt == 1));
+        for (uint32_t at = 0; at < SHARE_OBJECTS; at += SHARE_BATCH) {
+            put32(body + 4, at);
+            for (uint32_t j = 0; j < SHARE_BATCH; j++) {
+                uint8_t* entry = body + 8 + 36 * j;
+                memcpy(entry, root, 32);
+                uint32_t index = at + j;
+                int      last = index == SHARE_OBJECTS - 1;
+                put32(entry + 28, last && attempt == 2 ? 1 : index);
+                put32(entry + 32, SHARE_BYTES / SHARE_OBJECTS + (last && attempt == 3));
+            }
+            int reject = attempt == 1 || (attempt < 4 && at + SHARE_BATCH == SHARE_OBJECTS);
+            need(
+                share_frame(&recipient, frame, sizeof frame)
+                    == (reject ? SHARE_INVALID : SHARE_RECEIVED),
+                "inventory batch");
+            if (reject)
+                break;
+        }
+        if (attempt < 4)
+            need(!recipient.fetching && !to_author.size, "no WANT for invalid inventory");
+    }
+    need(
+        recipient.receive.bytes == SHARE_BYTES && recipient.receive.count == SHARE_OBJECTS
+            && to_author.size && recipient.missing[sizeof recipient.missing - 1] == 255,
+        "one WANT reaches the last bit at both limits");
+    const uint8_t* value;
+    need(
+        graph_begin(&gb) && kv_get(gb.s, gb.r1, &pending, 1, &value) == SHARE_OBJECTS * 32 + 1
+            && !memcmp(value, root, 32) && value[SHARE_OBJECTS * 32] == 2
+            && share_lookup(&gb, old + 64, &value) == 0,
+        "large inventory version");
+    graph_end(&gb, 0);
+    need(
+        share_collect(&gb, &closure, &removed) && !removed && share_drop(&recipient, root),
+        "collect and cancel a full pending inventory");
 }
 
 /* A recursive pair uses one group. Its member identities are stable across
@@ -3032,6 +3112,7 @@ int main(void) {
     deleted_case();
     meet_case();
     pong_case();
+    inventory_case();
     recursive_source_case();
     clock_source_case();
     import_base_case();

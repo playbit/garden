@@ -70,6 +70,11 @@ static struct share_stream    stream;
 static struct share_inventory closure;
 static uint64_t               started, elapsed;
 static int                    credit, fetch_failed;
+/* Add returns before the inventory arrives. Keep a bounded diagnostic for
+ * status so the caller can distinguish a capacity refusal from a lost link. */
+static char     fetch_error[256];
+static uint32_t fetch_error_size;
+static int      receiving;
 /* A multipart gateway reply may begin while the initial standing backlog
  * is draining, or later with one pull outstanding. Keep those bytes in
  * order until the graph readers close. */
@@ -216,6 +221,13 @@ static struct build_error_reply build_failure;
 static uint32_t                 diagnostic_size;
 static void                     sink_write(void* arg, const char* bytes, uint32_t len) {
     uint32_t type = (uint32_t)(uintptr_t)arg;
+    if (receiving && type == AGENT_SOURCE_ERR) {
+        uint32_t n = sizeof fetch_error - fetch_error_size;
+        if (n > len)
+            n = len;
+        memcpy(fetch_error + fetch_error_size, bytes, n);
+        fetch_error_size += n;
+    }
     if (private_build && type == AGENT_SOURCE_ERR) {
         uint32_t n = sizeof build_failure.diagnostic - diagnostic_size;
         if (n > len)
@@ -947,6 +959,29 @@ static int send_ap(uint8_t op, const uint8_t* bytes, uint32_t n) {
     return 0;
 }
 
+/* Ordered entries must survive unrelated graph requests between frames.
+ * Each direction owns only its inventory, plus one record on receive. */
+static int64_t share_mem[SHARE_RECORD + 1];
+
+static void release_buffer(enum share_buffer which) {
+    if (share_mem[which] > 0 && cell_cap_drop(share_mem[which]) != 0)
+        fail("drop source transfer buffer");
+    share_mem[which] = 0;
+}
+
+static void* reserve_buffer(void* arg, enum share_buffer which, uint32_t size) {
+    (void)arg;
+    release_buffer(which);
+    int64_t h = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    share_mem[which] = h;
+    void* data = h < 0 ? NULL : cell_mem_map(h, NULL);
+    if (!data) {
+        release_buffer(which);
+        out_printf(&sink_err, "source: no room for %u transfer bytes\n", size);
+    }
+    return data;
+}
+
 static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
     (void)arg;
     if (ap_link)
@@ -1018,9 +1053,12 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     struct kv*     s = graph.s;
     struct kv_stat before;
     kv_stat(s, &before);
-    uint64_t                fetching = peer.fetching;
-    uint32_t                previous = peer.objects;
-    uint32_t                bytes = peer.bytes;
+    uint64_t fetching = peer.fetching;
+    uint32_t previous = peer.objects;
+    uint32_t bytes = peer.bytes;
+    receiving = fetching != 0;
+    if (receiving)
+        fetch_error_size = 0;
     enum share_frame_result result = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
         peer.fetching = 0;
@@ -1028,6 +1066,7 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
         peer.bytes = bytes;
         result = SHARE_INVALID;
     }
+    receiving = 0;
     int ok = result != SHARE_INVALID;
     if (result == SHARE_RECEIVED)
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
@@ -1504,6 +1543,7 @@ static int shared_source(const struct source_request* q) {
         peer.on_demand = on_demand;
         peer.objects = peer.bytes = 0;
         elapsed = 0;
+        fetch_error_size = 0;
         fetch_failed = 0;
         memcpy(peer.root, root, 32);
         if (result == SHARE_OK) {
@@ -1566,6 +1606,8 @@ static int shared_source(const struct source_request* q) {
             last ? peer.objects : 0,
             last ? peer.bytes : 0,
             (unsigned long long)(last ? elapsed : 0));
+        if (last && fetch_failed && !peer.fetching && !ap_pending && fetch_error_size)
+            out_bytes(g->out, fetch_error, fetch_error_size);
         if (publication != PUB_NONE && !memcmp(root, publish_root, 32))
             out_put(
                 g->out,
@@ -1913,6 +1955,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     peer.g = &graph;
     peer.send = send_peer;
+    peer.reserve = reserve_buffer;
     store_open();
     struct kv_stat at_open;
     kv_stat(graph.s, &at_open);
@@ -1923,6 +1966,12 @@ void cell_main(const struct sys_boot_info* boot) {
     graph.verify_local_assets = verify_local_assets;
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
+        if (!peer.offering)
+            release_buffer(SHARE_OUTGOING);
+        if (!peer.fetching) {
+            release_buffer(SHARE_INCOMING);
+            release_buffer(SHARE_RECORD);
+        }
         if (notice) {
             meet();
         }

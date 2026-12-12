@@ -1,4 +1,5 @@
 /* Immutable closures and replica-local retention (docs/store.md). */
+#include <stdlib.h>
 #include <string.h>
 #include "lang/graph_in.h"
 #include "lang/share.h"
@@ -29,25 +30,49 @@ int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes)
     return memcmp(actual, hash, 32) ? -1 : (int)n;
 }
 
+/* The app index is idle throughout a closure operation, including the
+ * binding and program checks that reuse the compiler passes. No part of
+ * this scratch survives another graph operation. */
 struct walk {
+    struct share_entry   entries[SHARE_OBJECTS];
+    uint16_t             slots[2 * SHARE_OBJECTS]; /* entry index + 1, zero empty */
     const uint8_t*       objects[SHARE_OBJECTS];
     struct source_member members[SHARE_OBJECTS];
     int                  missing;
 };
+_Static_assert(sizeof(struct walk) <= sizeof(struct apps), "closure fits the app index workspace");
+_Static_assert(SHARE_OBJECTS <= UINT16_MAX, "one-based inventory index");
 
 static int visit(struct graph* g, struct share_inventory* inv, const uint8_t hash[32]) {
-    struct walk* w = (void*)g->passes;
-    for (uint32_t i = 0; i < inv->count; i++)
+    struct walk* w = (void*)g->apps;
+    /* At most half full. Only verified hashes enter this table. */
+    uint32_t slot = get32(hash) % (2 * SHARE_OBJECTS);
+    while (w->slots[slot]) {
+        uint32_t i = w->slots[slot] - 1;
         if (!memcmp(inv->entries[i].hash, hash, 32))
             return (int)i;
-    if (inv->count == SHARE_OBJECTS)
+        slot = (slot + 1) % (2 * SHARE_OBJECTS);
+    }
+    if (inv->count == SHARE_OBJECTS) {
+        out_printf(
+            g->err,
+            "source: closure exceeds %u distinct objects (%u bytes so far)\n",
+            SHARE_OBJECTS,
+            inv->bytes);
         return -1;
+    }
     uint32_t i = inv->count;
     int      n = share_lookup(g, hash, &w->objects[i]);
     if (n == 0)
         w->missing = 1;
-    if (n <= 0 || (uint32_t)n > SHARE_BYTES - inv->bytes)
+    if (n <= 0)
         return -1;
+    if ((uint32_t)n > SHARE_BYTES - inv->bytes) {
+        out_printf(
+            g->err, "source: closure exceeds %u encoded bytes at object %u\n", SHARE_BYTES, i + 1);
+        return -1;
+    }
+    w->slots[slot] = (uint16_t)(i + 1);
     memcpy(inv->entries[i].hash, hash, 32);
     inv->entries[i].size = (uint32_t)n;
     inv->bytes += (uint32_t)n;
@@ -65,13 +90,17 @@ static int group(
     int                     root_group,
     uint32_t                index,
     char                    name[DEF_STR_MAX]) {
-    struct walk*   w = (void*)g->passes;
+    struct walk*   w = (void*)g->apps;
     const uint8_t* b = w->objects[i];
     uint32_t       len = inv->entries[i].size;
     if (len < 5)
         return 0;
     uint32_t count = get32(b + 1);
-    if (!count || count > SHARE_OBJECTS || (root_group && index >= count)
+    if (count > SHARE_OBJECTS) {
+        out_printf(g->err, "source: group has %u members, limit %u\n", count, SHARE_OBJECTS);
+        return 0;
+    }
+    if (!count || (root_group && index >= count)
         || !graph_group_read(b + 5, len - 5, count, w->members))
         return 0;
     if (root_group)
@@ -104,8 +133,10 @@ static int group(
 
 static int read_closure(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
-    struct walk* w = (void*)g->passes;
+    struct walk* w = (void*)g->apps;
     w->missing = 0;
+    memset(w->slots, 0, sizeof w->slots);
+    inv->entries = w->entries;
     inv->count = inv->bytes = 0;
     graph_model_clear(g->m);
     if (visit(g, inv, root) < 0)
@@ -146,7 +177,7 @@ static int read_closure(
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
     if (!read_closure(g, root, inv, name))
-        return ((struct walk*)g->passes)->missing ? SHARE_MISSING : SHARE_ERROR;
+        return ((struct walk*)g->apps)->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
     uint32_t d = names_full(g->ck, name);
@@ -279,7 +310,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name))
                 count++;
             else {
-                if ((count < SHARE_PINS_MAX && !((struct walk*)g->passes)->missing)
+                if ((count < SHARE_PINS_MAX && !((struct walk*)g->apps)->missing)
                     || dropped == SHARE_PINS_MAX)
                     return graph_end(g, 2);
                 memcpy(stale[dropped++], c.key, 33);
@@ -335,21 +366,46 @@ int share_pending_root(struct graph* g, const uint8_t root[32]) {
     return kv_get(g->s, g->r1, &key, 1, &hashes) >= 32 && !memcmp(hashes, root, 32);
 }
 
-/* The pending hashes remain in the read snapshot while the local walk
- * rebuilds its own inventory. Order may differ; both sets are unique. */
-static int matches_pending(struct graph* g, const struct share_inventory* inv) {
-    const uint8_t* hashes;
-    uint8_t        key = PENDING;
-    if (kv_get(g->s, g->r1, &key, 1, &hashes) != (int64_t)inv->count * 32)
+/* Keep the original f value through 1,024 objects. The larger format
+ * appends a version byte so old collectors refuse it before sweeping.
+ * Both keep the root first for lookup and cancellation. */
+#define PENDING_V1_MAX 1024u
+#define PENDING_V2     2u
+_Static_assert(SHARE_OBJECTS * 32 + 1 <= GRAPH_OBJECT_MAX + 1, "pending fits g->obj");
+
+static uint32_t pending_count(const uint8_t* value, int64_t len) {
+    if (len <= 0 || len > SHARE_OBJECTS * 32 + 1)
         return 0;
-    for (uint32_t i = 0; i < inv->count; i++) {
-        uint32_t j = 0;
-        while (j < inv->count && memcmp(inv->entries[i].hash, hashes + 32 * j, 32))
-            j++;
-        if (j == inv->count)
+    if (len > PENDING_V1_MAX * 32) {
+        if (len == PENDING_V1_MAX * 32 + 1 || value[len - 1] != PENDING_V2)
             return 0;
+        len--;
     }
-    return 1;
+    return len % 32 ? 0 : (uint32_t)len / 32;
+}
+
+static int hash_order(const void* a, const void* b) {
+    return memcmp(a, b, 32);
+}
+
+/* Sort a private copy, never the order used by WANT. Bound the cost of
+ * duplicate detection even for hashes chosen by a peer. */
+static void ordered_hashes(struct graph* g, const struct share_inventory* inv) {
+    for (uint32_t i = 0; i < inv->count; i++)
+        memcpy(g->obj + 32 * i, inv->entries[i].hash, 32);
+    qsort(g->obj + 32, inv->count - 1, 32, hash_order);
+}
+
+/* END always compares against this attempt's freshly written inventory.
+ * A retry after reopening starts with GET, even for an older unsorted f. */
+static int matches_pending(struct graph* g, const struct share_inventory* inv) {
+    const uint8_t* hashes = NULL;
+    uint8_t        key = PENDING;
+    int64_t        len = kv_get(g->s, g->r1, &key, 1, &hashes);
+    if (pending_count(hashes, len) != inv->count)
+        return 0;
+    ordered_hashes(g, inv);
+    return !memcmp(g->obj, hashes, inv->count * 32);
 }
 
 static enum share_result pin(
@@ -459,17 +515,29 @@ int share_drop(struct share_peer* p, const uint8_t root[32]) {
 
 int share_pending(struct graph* g, const struct share_inventory* inv) {
     uint8_t key = PENDING;
-    if (!inv->count || inv->count > SHARE_OBJECTS || kv_begin_write(g->s, 1) < 0)
+    if (!inv->count || inv->count > SHARE_OBJECTS)
         return 0;
-    for (uint32_t i = 0; i < inv->count; i++)
-        memcpy(g->obj + 32 * i, inv->entries[i].hash, 32);
+    ordered_hashes(g, inv);
+    for (uint32_t i = 1; i < inv->count; i++) {
+        const uint8_t* hash = g->obj + i * 32;
+        if (!memcmp(hash, g->obj, 32) || !memcmp(hash, hash - 32, 32))
+            return 0;
+    }
+    uint32_t len = inv->count * 32;
+    if (inv->count > PENDING_V1_MAX)
+        g->obj[len++] = PENDING_V2;
+    if (kv_begin_write(g->s, 1) < 0)
+        return 0;
     const uint8_t* old;
     int64_t        previous = kv_get(g->s, KV_WRITER, &key, 1, &old);
     if (!finish(
             g,
             (previous >= 0 || previous == KV_E_NOTFOUND)
-                && kv_put(g->s, KV_WRITER, &key, 1, g->obj, inv->count * 32) == 0))
+                && kv_put(g->s, KV_WRITER, &key, 1, g->obj, len) == 0))
+    {
+        out_printf(g->err, "source: cannot store %u pending hashes\n", inv->count);
         return 0;
+    }
     if (previous >= 0) {
         /* Replacing a failed peer's inventory must also release objects
          * it advertised outside the new set, before accepting more bytes. */
@@ -498,7 +566,7 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
                 return 0;
             uint32_t count = get32(bytes + 1);
             if (!count || count > SHARE_OBJECTS
-                || !graph_group_read(bytes + 5, size - 5, count, (void*)g->passes))
+                || !graph_group_read(bytes + 5, size - 5, count, ((struct walk*)g->apps)->members))
                 return 0;
             break;
         }
@@ -508,7 +576,11 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
     if (memcmp(hash, actual, 32) || kv_begin_write(g->s, 1) < 0)
         return 0;
     local_key(key, KEY_OBJECT, hash);
-    return finish(g, kv_put(g->s, KV_WRITER, key, sizeof key, bytes, size) == 0);
+    if (!finish(g, kv_put(g->s, KV_WRITER, key, sizeof key, bytes, size) == 0)) {
+        out_printf(g->err, "source: cannot cache a %u byte object, check store space\n", size);
+        return 0;
+    }
+    return 1;
 }
 
 /* Marks are private to the collector's uncommitted writer. A failed walk
@@ -527,13 +599,14 @@ static int mark(struct graph* g, const uint8_t hash[32]) {
 static int collect(struct graph* g, struct share_inventory* inv, uint32_t* removed) {
     struct kv_cursor c;
     uint8_t          key = PENDING;
-    const uint8_t*   pending;
+    const uint8_t*   pending = NULL;
     int64_t          n = kv_get(g->s, g->r1, &key, 1, &pending);
     if (n != KV_E_NOTFOUND) {
-        if (n <= 0 || n % 32 || n > SHARE_OBJECTS * 32)
+        uint32_t count = pending_count(pending, n);
+        if (!count)
             return 0;
-        for (int64_t i = 0; i < n; i += 32)
-            if (!mark(g, pending + i))
+        for (uint32_t i = 0; i < count; i++)
+            if (!mark(g, pending + 32 * i))
                 return 0;
     }
     struct share_roots roots;

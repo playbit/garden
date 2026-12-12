@@ -59,10 +59,24 @@ nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 
 Offers start at index zero with the requested root and cover the inventory
 in order, without gaps or duplicate hashes. Providers send all batches
-before waiting. The order after the root is provider-local. Limits are 1024
-objects and 4 MiB per inventory. An object's maximum is 1,048,535 bytes,
+before waiting. The order after the root is provider-local. Limits are
+16,384 distinct objects and 8 MiB of encoded object bytes per inventory,
+including objects the recipient already has. WANT fits in one frame at
+2,048 bytes. A peer with the old 1,024-object or 4 MiB limit rejects a
+larger offer. The frame shapes and the Pong vectors are unchanged.
+An object's maximum is 1,048,535 bytes,
 including its kind. Only canonical definition text, source groups and
 selectors participate. An invalid exchange fails the attempt. Reconcile
 again with a fresh GET after connection loss. The only persistent transfer
 state is the verified local cache, pending inventory and pins described in
 [the store format](store.md#the-source-graph).
+
+The provider indexes verified hashes in the graph's idle app index
+workspace. Each direction keeps its own ordered entries between frames,
+36 bytes per object. The recipient sorts a copy of the offered hashes
+after the root in graph scratch, rejects duplicates before WANT and
+saves that order for comparison with its own walk at END. It buffers
+one record, sized for the largest missing object, across PACK boundaries.
+The compiler's whole-tree limits and the boot slot's binary limits apply
+separately. A failed `src status` can include a diagnostic after the
+counters, including the limit hit on the receiving Garden.

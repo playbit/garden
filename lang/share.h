@@ -3,8 +3,10 @@
 #define LANG_SHARE_H
 #include "lang/graph.h"
 
-#define SHARE_OBJECTS 1024u
-#define SHARE_BYTES   (4u << 20)
+/* A desktop including the services reaches over 10,000 objects and
+ * nearly 4 MiB. Leave room to grow within one v2 WANT and one KV value. */
+#define SHARE_OBJECTS 16384u
+#define SHARE_BYTES   (8u << 20)
 #define SHARE_BATCH   32u
 #define SHARE_FRAME   4096u
 #define SHARE_HEADER  10u
@@ -27,13 +29,14 @@ struct share_assets {
 };
 struct share_inventory {
     struct share_assets assets;
-    struct share_entry  entries[SHARE_OBJECTS];
+    struct share_entry* entries;
     uint32_t            count, bytes;
 };
 
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
- * verified private tree in g->u. Only a missing object warrants a fetch. */
+ * verified private tree in g->u. Its inventory borrows g->apps until the
+ * next graph operation. Only a missing object warrants a fetch. */
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
@@ -64,16 +67,20 @@ enum share_type {
     SHARE_ASSETS
 };
 typedef int (*share_send)(void* arg, const uint8_t* frame, uint32_t size);
+/* The embedder replaces a buffer on request, keeping it until the
+ * corresponding offer or fetch ends. Each direction can be active. */
+enum share_buffer { SHARE_OUTGOING, SHARE_INCOMING, SHARE_RECORD };
 struct share_peer {
-    struct graph*          g;
-    share_send             send;
+    struct graph* g;
+    share_send    send;
+    void* (*reserve)(void* arg, enum share_buffer which, uint32_t size);
     void*                  arg;
     struct share_inventory offer, receive;
     uint64_t               offering, fetching;
     int                    on_demand; /* selected locally for this fetch */
     uint32_t               total, next, used, objects, bytes;
     uint8_t                root[32], missing[(SHARE_OBJECTS + 7) / 8];
-    uint8_t                object[4 + GRAPH_OBJECT_MAX + 1];
+    uint8_t*               object;
 };
 /* A nonzero conversation id is fresh at each request. A retry discards all
  * partial wire state. Accepted objects are in the local store. */

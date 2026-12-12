@@ -2112,7 +2112,18 @@ Root 1, a plain map:
 | `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
-| `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
+| `f` | the single pending inventory, version 1 or 2 below |
+
+Pending inventory version 1 is the original value of 1–1,024 consecutive
+32-byte hashes, requested root first. Keep writing it through 1,024 objects.
+Version 2 has 1,025–16,384 such hashes, root first and the rest sorted
+bytewise, followed by one version byte `02`. Both use the same key and
+store format 7. Read version 1 in its stored order, including unsorted
+inventories. Collection marks all its hashes. A retry writes a new
+inventory before WANT, so END always compares this attempt's two sorted
+tails. Older readers can still identify, drop or replace the pending root.
+Their collector refuses a version 2 value or a pin beyond their walk
+limits before sweeping.
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
