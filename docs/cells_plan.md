@@ -46,7 +46,7 @@ Garden, which are sections 3 to 5:
 | A program that does this | Is held back today by | Step |
 |---|---|---|
 | Hands many small jobs to a pool: a build, a search, a server's requests | 100 µs for each hand-off | C1 |
-| Works in place on shared numbers: pixels, samples, an index | `load` and `store` by byte offset, one value at a time | C2 |
+| Works in place on shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access. | C2b |
 | Passes a large buffer to a worker and gets it back: a tile, a frame, a file | a copy, or a move with no promise of return | C3 |
 
 ## 2) One word to start things: `spawn coro`, `spawn cell`, `spawn prog`

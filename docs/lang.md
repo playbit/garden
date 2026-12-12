@@ -734,7 +734,10 @@ A **place** is addressable storage. A **root** is the binding, definition,
 static data or temporary that bounds a reference’s lifetime. `let`, `var`
 and value parameters copy ordinary values, alias reference values and move
 owned handles. Field access and indexing automatically follow references.
-`copy r` reads the whole `T` through a `ref T`. Arithmetic requires the value.
+`copy r` reads the whole `T` through a `ref T` when used as a value.
+Arithmetic requires the value. An immediate view conversion or range of
+a fixed array can still borrow the referent. Bind the array first to
+make an [independent copy](#typed-mappings).
 
 | Operation | Requirement |
 |---|---|
@@ -1020,8 +1023,26 @@ when the value supplies an index, shift count or divisor. A second expression
 can see a later write. Bind the value once to check and use it across
 expressions. A borrow keeps following the original storage.
 
-A whole record or fixed array read produces a local copy that can mix
-parts of different writes. Neither a composite assignment nor a bulk copy
+A whole record or fixed array copied by value can mix parts of different
+writes. A view of `copy r` or a range such as `(copy r)[0..4]` still
+borrows the original fixed array. Bind the value before lending a view
+of a private copy.
+
+```
+fn fill a view byte = { a[0] = 5 }
+fn main = {
+  let m = try memcreate 4096
+  let rows = try map arr 8 byte m
+  let r = ref rows[0]
+  let local = copy r
+  fill local
+  assert local[0] == 5 && rows[0][0] == 0
+  fill (copy r)
+  assert rows[0][0] == 5
+}
+```
+
+Neither a composite assignment nor a bulk copy
 is atomic. Overlapping accesses of different widths have no whole-value
 guarantee. All these accesses are unordered. Use [`std.atomic`](#atomics)
 on a byte mapping for publication, fences and read-modify-write. Keep
