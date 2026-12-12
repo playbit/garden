@@ -238,5 +238,8 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
         if (r < 0)
             return r;
     }
-    return mark_runtime(s, t, draft_runtime);
+    uint32_t stored = mark_count;
+    r = mark_runtime(s, t, draft_runtime);
+    draft_kept_runtime = mark_count > stored;
+    return r;
 }

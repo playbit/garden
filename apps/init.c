@@ -3530,6 +3530,7 @@ static int rooted(const uint8_t hash[SHA256_SIZE]) {
 static int64_t object_holding(const uint8_t hash[SHA256_SIZE]);
 /* A complete draft may need a collection before its own entry exists. */
 static const uint8_t* draft_runtime;
+static bool           draft_kept_runtime; /* this draft alone marked its runtime */
 
 #include "apps/init_build.h"
 
@@ -4320,12 +4321,13 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     }
     if (r == INIT_E_NOBINARY) {
         draft_runtime = runtime_digest(d->base, d->size);
+        draft_kept_runtime = false;
         r = room(d->size);
         if (r == 0)
             r = draft_commit(d, hash);
         /* A refused draft never installs the edge that just protected
          * this runtime. Let the next write reclaim it under pressure. */
-        if (r < 0 && collected_held && draft_runtime && cache_keyed(draft_runtime))
+        if (r < 0 && draft_kept_runtime)
             garbage = 1;
         draft_runtime = NULL;
     }
