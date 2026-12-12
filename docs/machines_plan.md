@@ -210,8 +210,10 @@ building and `tests/hello` running.
    `tests.ping` and the C pair also share Memory with a live writer,
    which cannot cross (2.3).
 
-   The first Channel carries a fixed, handle-free value and optionally
-   one sending and one receiving end for values of that type. Export each
+   The first Channel carries a fixed value of at most 3,952 bytes and
+   optionally one sending and one receiving end for values of that type.
+   The value must be free of handles and [relative links](lang.md#links).
+   G cannot copy a field containing links out of the offer. Export each
    direction once. Move the last local reader and clone a shared writer
    at the destination. The link has eight slots for these directions and
    one unacknowledged frame per direction. A last writer's close follows

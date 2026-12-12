@@ -1,9 +1,10 @@
 -- Two instances of run, one at each end of a fresh byte path. The
 -- spawner gives near a reader and far a writer for the first Channel.
 -- Each message can bring another Channel in either direction. T is a
--- fixed, handle-free value of at most 3952 bytes (4000 less the three
--- optional handles in the offer). Export each direction once. Move the
--- last local reader and clone a shared writer only at its destination.
+-- fixed value without handles or relative links, at most 3952 bytes
+-- (4000 less the three optional handles in the offer). Export each
+-- direction once. Move the last local reader and clone a shared writer
+-- only at its destination.
 --
 -- A local writer hears of a closed reader only when it sends. Pair each
 -- sink with the opposite direction of a second Channel so dropping an
