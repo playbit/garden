@@ -55,6 +55,10 @@ int64_t cell_space_open(int64_t owner, const uint64_t id[2]) {
 }
 
 int64_t cell_space_grow(int64_t handle, uint64_t blocks) {
+    /* A growing run can fault with a batch pending. Leave both that batch
+     * and the interrupted record operation's disk report alone. */
+    if (cell_handling_fault)
+        return hcall_fault(SYS_OP_SPACE_GROW, (uint64_t)handle, blocks, 0, 0, 0, 0);
     int64_t r = hcall_flags(SYS_OP_SPACE_GROW, disk_report, (uint64_t)handle, blocks, 0, 0, 0, 0);
     refused_grow = r == SYS_E_DISK_FULL;
     return r;

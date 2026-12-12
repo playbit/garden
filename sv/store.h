@@ -1,6 +1,6 @@
 /* sv/store.h: the store, sv's own layout on a block device: format
- * version 6 (docs/store.md), kept by the core, lib/ostore.c, which
- * sv/store.c embeds with the device, sv's lock and sv's lines.
+ * version 7 (docs/store.md), kept by the core, lib/ostore.c, which
+ * sv/store.c embeds over a host device, under sv's lock.
  * docs/store_plan.md and docs/revisions.md are the reasons. A space is an
  * object of the store, named here by its index, its record's number less
  * the two of the store's own, stable while sv holds the space: a record

@@ -26,6 +26,20 @@ int64_t host_reserve(uint64_t size) {
         -1);
 }
 
+/* A mapping of size bytes, whole host pages, of private memory that reads
+ * as zero; NULL when the host refuses. */
+uint8_t* host_map_zero(uint64_t size) {
+    int64_t p = linux_mmap(
+        size, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS, -1);
+    return p < 0 ? NULL : (uint8_t*)(uintptr_t)p;
+}
+
+void host_wait(volatile uint32_t* word, uint32_t value) {
+    int64_t r = linux_futex_wait(word, value);
+    if (r != 0 && r != -LINUX_EAGAIN && r != -LINUX_EINTR)
+        sv_die("futex wait failed");
+}
+
 int64_t host_discard(void* addr, uint64_t size) {
     return linux_madvise(addr, size, LINUX_MADV_DONTNEED);
 }

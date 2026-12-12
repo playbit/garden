@@ -1,9 +1,9 @@
 # A small supervisor: a checked core, and what leaves `sv`
 
-The capability table and the ring's ops are the core. They make no Linux
-call and run on the Mac over a model host, in seeded tests that gate the
-build and under a fuzzer (A0–A3). Init supplies starts with data grants
-(B1). A4 covers volatile grants so far. Space windows are next.
+The core runs the capability table, ring operations, Space windows and
+store without Linux calls. Seeded tests on a Mac model host gate the
+build and also run under a fuzzer (A0–A4). Init supplies starts with
+data grants (B1). A4 still has work on RAM and scheduling.
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -37,10 +37,10 @@ delivery of a message. Run `gmake sv-reachable` for the count by file.
 
 A supervisor lock serializes the core between calls that release the
 lock. The Linux shell implements the host interface used by the core.
-The Mac model links the same capability and ring code and checks its
+The Mac model links the same core and checks its
 invariants under ASan and UBSan before `sv` links. The mailbox trace
 checks delivery order and send completions.
-The grant trace checks volatile mappings through revocation and task exit.
+The grant traces check volatile and persistent mappings through revocation and task exit.
 [Capability test](../sv/test/cap_test.c) · [Ring test](../sv/test/ring_test.c) · [Reachability baseline](measurements/sv-host-seam.md#reachability-baseline) · [Reachable lines with A2](measurements/sv-a2-ring-bytes.md#reachable-lines)
 
 Both the Mac VM and the browser host run the Linux supervisor. It opens
@@ -78,12 +78,12 @@ files, `SV_CORE`, and three checks hold them to the seam:
 
 The build lists the core's unresolved symbols in `_build/sv-core.names`.
 They cover the host interface, the shell's tables, states, starts and lock,
-spaces, tasks, devices, storage, memory and printing.
+tasks, devices, block I/O, memory and printing.
 
 Named debt: `SV_SEAM` lists whole headers, so the second check admits
 more than the core uses. The exact list is what the model defines.
 Moving the remaining declarations into `sv/host.h` would make the header
-the list. A4 will bring the spaces' mapping mechanism into the core.
+the list.
 
 ## Track A: the core under test
 
@@ -93,8 +93,9 @@ before and after, turn and turn about (AGENTS.md 2.5). Record the host and guest
 **A0. Host interface and reachability count.** Run `gmake sv-reachable`
 for the count by file. The build checks every unresolved symbol of the
 core against the seam, [the host interface](../sv/host.h) first. The
-core includes [capabilities](../sv/cap.c), [ring and cell lifecycle](../sv/cell.c)
-and [mailbox delivery](../sv/mailbox.c).
+core includes [capabilities](../sv/cap.c), [ring and cell lifecycle](../sv/cell.c),
+[mailbox delivery](../sv/mailbox.c), [Space windows](../sv/space.c)
+and [the store](../sv/store.c).
 
 **A1. Capabilities and objects.** The [seeded host test](../sv/test/cap_test.c)
 compiles the same core under ASan and UBSan. After every operation it
@@ -126,8 +127,9 @@ flowchart LR
   `cell_in_ram` admits is a fault in the test.
 - **A failure** is `sv_die` or one of the core's own checks, a
   sanitizer's report, or a check of the test's: each object's counts
-  against the capabilities in the tables and the queues, one writer an
-  object, whole receiver lists, a cell ended for a ring out of protocol,
+  against the capabilities in the tables and the queues, at most one
+  active writer except for Spaces, the Instance and Clipboard, whole
+  receiver lists, a cell ended for a ring out of protocol,
   no wake lost and no pause uncounted, a parked WAIT served before its
   cell runs, and at a run's end no object, promise or charge left.
   No bytes of a cell's may reach a core invariant failure.
@@ -144,7 +146,7 @@ flowchart LR
   while other threads step. So in the test no other thread steps between
   a cell's doorbell and what its own thread makes of it. The mixed
   stream leaves the interleavings inside a large revoke and a task's
-  reap to the grant trace (A4).
+  reap to the grant traces (A4).
 
 Sixteen bugs planted in `cell.c` one at a time, among them a dropped
 bounds check, a hold not taken, a clone that gives WRITE, an unchecked
@@ -154,8 +156,8 @@ failure in the core.
 [Coverage, the planted bugs and hello](measurements/sv-a2-ring-bytes.md)
 
 Named debt, each a part the model stands in for, so no run reaches the
-code behind it: the spaces' ops and windows (A4), the ports, UDP and the
-clipboard, the inspector's records, the program catalog, init and its
+code behind it: the background flush and reclamation threads, ports,
+UDP, the clipboard, the inspector's records, the program catalog, init and its
 `EXITED` messages, RAM past the first GiB, and other interleavings within
 a step. The model's starts and spawns are a second, smaller
 `sv_cell_spawn`, and can differ from `main.c`'s. A
@@ -228,12 +230,50 @@ sequenceDiagram
   S-->>A: SYS_E_CLOSED
 ```
 
-Still open are RAM beyond the first GiB and the Space mechanism in
-`sv/space.c`, with [the store](../lib/ostore.c) on a buffer behind
-`sv/store.h`. Check live windows and pinned snapshot revisions through
-write faults, commit, eviction and close, including changes deferred
-while a task is busy. Generalize the two directed interleavings to
-schedulable begin and end steps, including `sv_flush_wait` and hand-off.
+The Space trace runs the same `sv/space.c`, `sv/store.c` and
+[`lib/ostore.c`](../lib/ostore.c) as the guest. Linux supplies the block
+device in [`sv/store_device.c`](../sv/store_device.c). The test supplies
+a fresh 256 MiB buffer per run. The [store test](../lib/test/ostore_test.c)
+continues to cover power cuts and recovery.
+
+For each window the model checks the cell's active handle, block,
+address and rights. A live window can lack a grant before a fault or
+after eviction. A snapshot has a read-only grant from the map until
+release. The model compares each grant with the pool's backing pages.
+While a task is stopped in a large revoke, another cell can change which
+pages its windows should map. The task must settle those changes before
+resuming.
+
+```mermaid
+sequenceDiagram
+    participant A as Writer
+    participant S as Space pool
+    participant B as Reader
+    A->>S: Commit block with byte 11 and unmap
+    B->>S: Map a snapshot and read the live block
+    S-->>B: Two read-only grants to the same pages
+    B->>S: Drop large Memory, stop with lock released
+    A->>S: Prepare block for writing
+    S-->>B: Replace snapshot grant with shadow before resume
+    A->>S: Write 22 and commit
+    S-->>A: Live grant read-only again
+    S-->>B: REVISION, live byte 22 and snapshot byte 11
+    B->>S: Drop another large Memory
+    A->>S: Discard live block
+    S-->>B: Revoke live grant before resume, snapshot still 11
+```
+
+Two opens through a writable owner can grant WRITE to the same block.
+The trace checks that commit closes both writable grants and that dropping
+one handle keeps the other mapped. Under memory pressure the pool must
+refuse a competing load while the only candidate is pinned. A clean
+unpinned block can be evicted and reloaded. The trace also checks rollback
+of a partial snapshot map, the last live close and slot reuse. The mixed stream submits
+Space operations and faults. [Paired hello measurements](measurements/sv-a4-space.md)
+
+Still open are RAM beyond the first GiB and scheduling peers at arbitrary
+begin and end steps, including `sv_flush_wait` and hand-off. The model
+runs synchronous flushes to completion and injects asynchronous events.
 
 **A5. What runs when.** One harness turns a byte string into ops on the
 core over the model host. The fuzz target and the planned verification
@@ -242,7 +282,7 @@ builds and boots Garden, and a target that lacks its tool says so.
 
 | Run | When | Needs |
 |---|---|---|
-| The invariant tests, `captest` and `ringtest`: fixed seeds, capabilities, ring, mailbox delivery and volatile grants under ASan and UBSan | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
+| The invariant tests, `captest` and `ringtest`: fixed seeds, capabilities, ring, mailbox delivery, volatile grants and Space windows under ASan and UBSan | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
 | `gmake fuzz`: the ring test's harness under libFuzzer, for `FUZZ_SECONDS`, 300 unless given. [Recipes](running.md#tests-by-subsystem) | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
 | `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
 | `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
