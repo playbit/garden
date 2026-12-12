@@ -3288,7 +3288,7 @@ static void counted_alias(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
 }
 
-/* A one-shot read through an alias leaves all earlier credits and their
+/* A bounded poll through an alias leaves all earlier credits and their
  * delivery handle intact. A full CQ defers even a ready message until a
  * fresh poll. Draining the closed endpoint yields no unsolicited CLOSED. */
 static void poll_alias(void) {
@@ -3297,16 +3297,20 @@ static void poll_alias(void) {
     a->ring->cq_tail = a->cq_head;
     b->ring->cq_tail = b->cq_head;
     uint32_t left, right;
-    object_create_channel(2, 0, &a->share, &left, &right);
+    object_create_channel(3, 0, &a->share, &left, &right);
     uint64_t        original = give(a, left, SYS_RIGHT_RECV), alias = give(a, left, SYS_RIGHT_RECV);
     uint64_t        sender = give(b, right, SYS_RIGHT_SEND);
     struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = original, .b = SYS_CQ_ENTRIES };
-    struct sys_slot poll = { .op = SYS_OP_MSG_RECV, .a = alias, .flags = SYS_RECV_NOW };
+    struct sys_slot poll = {
+        .op = SYS_OP_MSG_RECV, .a = alias, .flags = SYS_RECV_NOW, .b = SYS_CQ_ENTRIES
+    };
     struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = sender };
     struct sys_slot invalid = poll;
-    invalid.b = 1;
-    CHECK(mail_op(0, invalid) == SYS_E_INVALID);
     invalid.b = 0;
+    CHECK(mail_op(0, invalid) == SYS_E_INVALID);
+    invalid.b = SYS_CQ_ENTRIES + 1;
+    CHECK(mail_op(0, invalid) == SYS_E_INVALID);
+    invalid = poll;
     invalid.flags |= SYS_RECV_COUNTED;
     CHECK(mail_op(0, invalid) == SYS_E_INVALID);
     invalid = poll;
@@ -3314,27 +3318,31 @@ static void poll_alias(void) {
     CHECK(mail_op(1, invalid) == SYS_E_RIGHTS);
 
     uint32_t first = a->cq_head;
-    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES && mail_op(0, poll) == 0);
+    CHECK(mail_op(0, poll) == 0);
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES && mail_op(0, poll) == SYS_E_BUSY);
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
         CHECK(mail_op(1, send) == 0 && a->cq_head == first + i + 1);
         const struct sys_event* e = mail_event(a, first + i);
         CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == original);
     }
     uint32_t full = a->cq_head;
-    CHECK(mail_op(1, send) == 0 && mail_op(1, send) == 0);
+    CHECK(mail_op(1, send) == 0 && mail_op(1, send) == 0 && mail_op(1, send) == 0);
     CHECK(mail_op(0, poll) == 0 && a->cq_head == full);
     a->ring->cq_tail = full;
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full);
-    CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 1);
+    poll.b = 2;
+    CHECK(mail_op(0, poll) == 2 && a->cq_head == full + 2);
     const struct sys_event* first_polled = mail_event(a, full);
     CHECK(first_polled->kind == SYS_EVENT_MESSAGE && first_polled->endpoint == alias);
+    const struct sys_event* second = mail_event(a, full + 1);
+    CHECK(second->kind == SYS_EVENT_MESSAGE && second->endpoint == alias && second->seq > first_polled->seq);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = sender }) == 0);
-    CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 2);
-    const struct sys_event* last = mail_event(a, full + 1);
+    CHECK(mail_op(0, poll) == 1 && a->cq_head == full + 3);
+    const struct sys_event* last = mail_event(a, full + 2);
     CHECK(
         last->kind == SYS_EVENT_MESSAGE && last->endpoint == alias
-        && last->seq > first_polled->seq);
-    CHECK(mail_op(0, poll) == SYS_E_CLOSED && a->cq_head == full + 2);
+        && last->seq > second->seq);
+    CHECK(mail_op(0, poll) == SYS_E_CLOSED && a->cq_head == full + 3);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = original }) == 0);
 }

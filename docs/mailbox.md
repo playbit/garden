@@ -336,11 +336,12 @@ sequenceDiagram
   `SYS_RECV_COUNTED` with b = 0 makes the cell counted and returns 0.
   It preserves the outstanding credits and the handle their events name.
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
-  `SYS_RECV_NOW` with b = 0 polls once. Outstanding credits receive first
-  on their existing handle. If the poll delivers a further MESSAGE, it names
-  the polling handle and the result is 1. Otherwise the result is 0,
-  including when the CQ is full, or `SYS_E_CLOSED` when the direction is
-  closed and drained. The poll leaves no credit and posts no CLOSED of its own.
+  `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
+  Outstanding credits receive first on their existing handle. The result
+  counts the further MESSAGE events delivered on the polling handle. With
+  none, it returns `SYS_E_CLOSED` if drained and closed, `SYS_E_BUSY`
+  if another handle still owns credit, and 0 otherwise. CQ space bounds
+  each poll. It leaves no credit and posts no CLOSED of its own.
   `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
   before it in the same doorbell that no such `MSG_RECV` followed yet:
   the pull is made now when that send completed at once (or has

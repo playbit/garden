@@ -19,35 +19,53 @@ static const struct sys_event* message(int64_t h) {
     }
 }
 
-/* Give three aliases to a reader that has already pulled. The peer drops one,
- * polls one, and uses the third as a writer before this side sends byte 73. */
-static void duplicate(int64_t control) {
+/* Give three aliases to a reader that has already pulled and a separate
+ * mailbox for a full prefetch. The peer signals after testing both. */
+static void duplicate(int64_t control, int64_t signal) {
     const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
     int64_t        first;
-    int64_t        port = cell_channel_create(1, rights, rights | SYS_RIGHT_DUPLICATE, &first);
+    int64_t        port = cell_channel_create(2, rights, rights | SYS_RIGHT_DUPLICATE, &first);
     cell_assert(port > 0 && first > 0);
-    int64_t aliases[3];
+    /* The aliases held here until P must leave the earlier bytes for the peer. */
+    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, first, 0, 0, 0, 0, 0) == 0);
+    int64_t grants[4];
     for (uint32_t i = 0; i < 3; i++) {
-        aliases[i] = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
-        cell_assert(aliases[i] > 0);
+        grants[i] = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
+        cell_assert(grants[i] > 0);
     }
-    static const struct sys_cap_slot stream[6] = { [5] = { .tag = 1 } };
-    cell_assert(cell_msg_send(control, stream, sizeof stream, &first, 1, 0) >= 0);
+    int64_t independent = mailbox(&grants[3]);
+    int64_t pair[] = { hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0), first };
+    cell_assert(pair[0] > 0);
+    static const struct sys_cap_slot stream[6] = { [1] = { .tag = 1 }, [5] = { .tag = 1 } };
+    cell_assert(cell_msg_send(control, stream, sizeof stream, pair, 2, 0) >= 0);
+    static const uint8_t    bytes[] = { 70, 71, 72, 73, 74 };
+    static const int64_t    ready = 42;
     const struct sys_event* e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'E');
+    cell_event_done();
+    cell_assert(cell_msg_send(port, bytes, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(port, bytes + 1, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
+    e = message(control);
+    cell_assert(e->size == 1 && e->payload[0] == 'F');
+    cell_event_done();
+    cell_assert(cell_msg_send(port, bytes + 2, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
+    e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'P');
     cell_event_done();
     static const struct sys_cap_slot slots[6] = {
-        [0] = { .tag = 1 }, [1] = { .tag = 1 }, [2] = { .tag = 1 }
+        [0] = { .tag = 1 }, [1] = { .tag = 1 }, [2] = { .tag = 1 }, [5] = { .tag = 1 }
     };
-    cell_assert(cell_msg_send(control, slots, sizeof slots, aliases, 3, 0) >= 0);
+    cell_assert(cell_msg_send(control, slots, sizeof slots, grants, 4, 0) >= 0);
     e = message(port);
     cell_assert(e->size == 1 && e->payload[0] == 'W');
     cell_event_done();
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'Q');
     cell_event_done();
-    static const uint8_t byte = 73;
-    cell_assert(cell_msg_send(port, &byte, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(port, bytes + 3, 1, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(independent, bytes + 4, 1, NULL, 0, 0) == 0);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -99,7 +117,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     for (uint32_t i = 0; i < 3; i++)
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
-    duplicate(control);
+    duplicate(control, signal);
     static const char ok[] =
         "mail_grants peer: moved mailbox works, discarded attachments closed\n";
     cell_write(ok, sizeof ok - 1);

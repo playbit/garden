@@ -372,14 +372,10 @@ G_COLD int g_sv_dispatch(void) {
     return 2;
 }
 
-/* A recv case of a select on a record that crosses: 1 with the first
- * stashed value in dst, else 0. In a select with default, poll, nothing
- * else would ask sv for a message or read the queue, since the coroutine
- * does not park: so the queue is read here, and when the record has no
- * request out one is made, and a request of the record's not yet rung is
- * rung at once, which sv answers in the doorbell with a message it holds.
- * A request a coroutine parked on the record left would otherwise wait
- * for the next WAIT, which a cell that polls makes only when it parks. */
+/* A select with default never parks. Read queued events and ring any
+ * pending pull for this record. With no pull of its own, poll once:
+ * earlier credits, including those on another handle for this endpoint,
+ * receive first. Only a MESSAGE actually posted counts toward the stash. */
 G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
     if (g_sv_stashed(ch, dst)) {
         return 1;
@@ -388,16 +384,30 @@ G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
         return 0;
     }
     (void)g_sv_dispatch();
-    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !g_recv_dead(ch) && !ch->settling) {
-        g_pull_push(ch->sv_r, 1);
-        ch->credits = 1;
-        ch->asked = g_rings;
+    if (g_sv_stashed(ch, dst)) {
+        return 1;
     }
-    if (ch->credits != 0 && ch->asked == g_rings) {
+    if (ch->sv_r == 0 || g_recv_dead(ch) || ch->settling) {
+        return 0;
+    }
+    int64_t result = 0;
+    if (ch->credits == 0) {
+        result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, 1, 0, 0, 0, 0);
+        if (result == 1)
+            ch->credits = 1;
+        else if (result != 0 && result != SYS_E_BUSY && result != SYS_E_CLOSED)
+            G_FAIL("select: sv refused a receive poll\n");
+    } else if (ch->asked == g_rings) {
         hcall_flush();
-        g_pulls = 0;
-        g_rings++;
-        (void)g_sv_dispatch();
+    } else {
+        return 0;
+    }
+    g_pulls = 0;
+    g_rings++;
+    if (g_sv_dispatch() == 0 && result == SYS_E_CLOSED) {
+        /* A completion or message owed by an earlier pull is read first. */
+        ch->closed_r = 1;
+        ch->then_seq = 0;
     }
     return g_sv_stashed(ch, dst);
 }

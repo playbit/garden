@@ -1139,12 +1139,12 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
     return h;
 }
 
-/* One MSG_RECV with SYS_RECV_NOW. It may take a single message after any
- * outstanding credits. Only the first delivery pass of the syscall sees
- * this request. Clearing receiver records that the poll took its message. */
+/* One MSG_RECV with SYS_RECV_NOW. Only the syscall's first delivery pass
+ * can use the requested slots, after outstanding credits have received. */
 struct receive_poll {
     struct receiver* receiver;
     uint64_t         handle;
+    uint32_t         remaining;
 };
 
 /* The oldest message the cell may take: its capabilities into the table
@@ -1157,7 +1157,7 @@ struct receive_poll {
 static int deliver_message(struct cell* c, struct sys_event* e, struct receive_poll* poll) {
     struct receiver* r;
     struct receiver* closed;
-    struct message*  m = oldest_takeable(c, poll ? poll->receiver : NULL, &r, &closed);
+    struct message*  m = oldest_takeable(c, poll && poll->remaining ? poll->receiver : NULL, &r, &closed);
     if (m == NULL) {
         if (closed == NULL) {
             return 0;
@@ -1178,7 +1178,7 @@ static int deliver_message(struct cell* c, struct sys_event* e, struct receive_p
      * the take owes (queue_take) is delivered after this delivery, not
      * inside it (mailbox_deliver). The poll takes its turn after this
      * record's credits have received on their own handle. */
-    bool        polled = poll && poll->receiver == r && r->credit == 0;
+    bool        polled = poll && poll->remaining && poll->receiver == r && r->credit == 0;
     uint64_t    endpoint = polled ? poll->handle : r->pull_handle;
     struct cap* named = cap_lookup(&c->caps, endpoint, SYS_OBJ_CHANNEL);
     if (named == NULL || named->object != r->object || (named->rights & SYS_RIGHT_RECV) == 0) {
@@ -1193,7 +1193,7 @@ static int deliver_message(struct cell* c, struct sys_event* e, struct receive_p
         memcpy(e->payload, m->payload, m->size);
     }
     if (polled) {
-        poll->receiver = NULL;
+        poll->remaining--;
     } else if (r->counted) {
         if (r->credit == 0) {
             sv_die("bug: a counted cell took a message without a credit");
@@ -1741,7 +1741,7 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(ep->object);
     struct receiver*     r = cap_receiver(&c->caps, ep); /* the handle's slot's own: no search */
-    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL || s->flags == SYS_RECV_NOW) {
+    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL) {
         if (s->b != 0) {
             return SYS_E_INVALID;
         }
@@ -1749,19 +1749,21 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
         if (s->flags == SYS_RECV_CANCEL) {
             r->credit = 0;
             r->pull_handle = s->a;
-        } else if (s->flags == SYS_RECV_NOW) {
-            struct receive_poll poll = { .receiver = r, .handle = s->a };
-            run_delivery(c, UINT32_MAX, &poll);
-            if (!poll.receiver)
-                return 1;
-            if (object_queue(r->object)->count == 0
-                && object_at(object_at(r->object)->peer)->senders == 0)
-                return SYS_E_CLOSED;
         }
         return 0;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID;
+    }
+    if (s->flags == SYS_RECV_NOW) {
+        struct receive_poll poll = { .receiver = r, .handle = s->a, .remaining = (uint32_t)s->b };
+        r->counted = 1;
+        run_delivery(c, UINT32_MAX, &poll);
+        if (poll.remaining < s->b)
+            return (int64_t)(s->b - poll.remaining);
+        if (object_queue(r->object)->count == 0 && object_at(object_at(r->object)->peer)->senders == 0)
+            return SYS_E_CLOSED;
+        return r->credit && r->pull_handle != s->a ? SYS_E_BUSY : 0;
     }
     if (r->credit + s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID; /* a cell cannot hold more events than its CQ */

@@ -185,21 +185,29 @@ G_RT int g_sv_prefetch(struct g_chan* ch, int64_t count) {
     if (ch->credits || ch->count || ch->then_seq || (ch->duplex && g_mail_waiting(ch->sv_r)))
         return 1;
     uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
+    uint32_t off = ch->off;
     if (ch->room < room) {
         /* A full byte batch must leave all ordinary channel storage available.
          * This stash is empty, so it can reuse its own extent when growing. */
         uint32_t start = G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES;
-        uint32_t off = g_arena_find(start, start + G_PREFETCH_BYTES, room, ch);
+        off = g_arena_find(start, start + G_PREFETCH_BYTES, room, ch);
         if (off == UINT32_MAX)
             return 0;
+    }
+    /* Keep only messages posted in this doorbell. An empty poll must leave
+     * the endpoint's credits and delivery handle available to a parked reader. */
+    int64_t n = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->sv_r, count, 0, 0, 0, 0);
+    g_pulls = 0;
+    g_rings++;
+    if (n < 0)
+        return 0;
+    if (ch->room < room) {
         ch->off = off;
         ch->room = room;
         ch->cap = SYS_CQ_ENTRIES;
         ch->head = ch->tail = 0;
     }
-    g_pull_push(ch->sv_r, (uint32_t)count);
-    ch->credits = (uint32_t)count;
-    ch->asked = g_rings;
+    ch->credits = (uint32_t)n;
     return 1;
 }
 

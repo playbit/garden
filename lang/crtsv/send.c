@@ -559,8 +559,8 @@ G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gif
     int64_t result = mail_read_queued(port, out, capacity, gift);
     if (result != SYS_E_BUSY)
         return result;
-    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 0, 0, 0, 0, 0);
-    if (poll < 0 && poll != SYS_E_CLOSED)
+    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 1, 0, 0, 0, 0);
+    if (poll < 0 && poll != SYS_E_CLOSED && poll != SYS_E_BUSY)
         return poll;
     /* An older pull can also have delivered to this handle. */
     result = mail_read_queued(port, out, capacity, gift);

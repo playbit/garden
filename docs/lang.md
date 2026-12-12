@@ -925,7 +925,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
 | `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with the supervisor. The value moves on success and is dropped on refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
-| `std.mailbox.prefetch input count` | `bool` | Ask for up to `count` byte messages (1–16) on a cross-cell reader. When the channel already has queued messages or outstanding reads, those finish first. A drained reader reserves the whole batch before issuing credits. Programs using prefetch have a separate 64 KiB pool for these reservations. Returns false for an invalid request, a closed or local reader, insufficient space, or a newly imported reader whose standing traffic is still settling. After yielding to the runtime the caller can retry. |
+| `std.mailbox.prefetch input count` | `bool` | Poll for up to `count` queued byte messages (1–16) on a cross-cell reader. Reads already in progress on this reader finish first. A poll requires space for the whole batch and can find zero messages. The runtime uses a separate 64 KiB pool when it needs to grow the reader’s stash. Future arrivals still need a receive. Returns false for an invalid request, a closed or local reader, insufficient space, a newly imported reader whose standing traffic is still settling, or a poll that yielded nothing while another handle had outstanding credit. |
 | `std.mailbox.submit writer bytes` | `int` | Submit bytes to a cross-cell writer and return the supervisor’s send sequence or error. A positive sequence identifies a pending send. |
 | `std.mailbox.submit_many writer bytes width results` | `bool` | Submit consecutive messages in order. The writable result view has one entry per message (1–16), each message is 1–4,000 bytes, and the input length must equal `width * results.len`. Each entry gets the same sequence or error as a single submit, including entries after a refused send. A local writer, a writer already marked closed, or an invalid shape returns false and leaves results untouched. A closure reported by the supervisor appears in the corresponding result. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
@@ -1548,7 +1548,7 @@ send still receives its completion after the capability moves.
   A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver
   requests one message per parked coroutine. A byte-stream reader may also
-  request a bounded batch with `std.mailbox.prefetch`. Messages can arrive
+  take a bounded batch of queued messages with `std.mailbox.prefetch`. Messages can arrive
   before the first request, or on credit left by a canceled receive or
   `select` that took another case. They wait locally for a reader. When a raw
   `cap Mailbox` arrives, the runtime switches it to counted delivery and
@@ -1577,8 +1577,10 @@ send still receives its completion after the capability moves.
 - **Select.** A cross-cell send case tries `SYS_MSG_NOW` immediately. There
   is no wakeup when sending becomes possible: room in a queue is not a
   receiver that is ready. A blocking select waits on its other cases. A
-  receive case with `default` polls the completion queue and issues a
-  receive request if needed.
+  receive case with `default` checks the completion queue and polls the
+  supervisor once if it needs a message. An empty poll leaves earlier
+  receive requests in place, including requests on another handle for the
+  same endpoint.
 - **A send and the receive after it.** A send whose next step is a
   `recv` on a local `rchan` of fixed-size values rides with that receive:
   the statement after the send begins with the `recv`, reading only

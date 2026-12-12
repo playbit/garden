@@ -90,12 +90,33 @@ fn read_byte reader rchan arr byte, result wchan int = {
   try send result (int bytes[0])
 }
 
--- Each duplicate names the endpoint of a parked reader. Drop one unopened,
--- poll one with no byte available, and keep just the writer of the third.
-fn duplicate control wchan Grants, grants rchan Grants = {
+-- The peer queues two bytes before prefetch and one after. The eager reader
+-- holds the first two in order and leaves the later byte for the other handle.
+fn eager_alias port cap Mailbox, reader rchan arr byte, control wchan Grants, ready rchan int = {
+  let _, bytes = std.mailbox.open port
+  var eager = bytes
+  yield ()
+  try sendraw control "E" None
+  assert try recv ready == 42
+  assert std.mailbox.prefetch eager 16
+  try sendraw control "F" None
+  assert try recv ready == 42
+  select {
+    recv reader later => assert later.len == 1 && later[0] == 72
+    default => panic "prefetch consumed a later byte"
+  }
+  for i in 70..72 { assert int (try recv eager)[0] == i }
+}
+
+-- A parked reader owns the next byte. Empty polls and a competing prefetch
+-- through aliases must leave that byte and the independent prefetch window free.
+fn duplicate control wchan Grants, grants rchan Grants, ready rchan int = {
   var first = try recv grants
   if let port = first.stream then {
-    let _, reader = std.mailbox.open port
+    use std.mailbox
+    let _, reader = mailbox.open port
+    let eager_port = first.direct
+    eager_alias (try eager_port) (clone reader) (clone control) ready
     select {
       recv reader _ => panic "unexpected early data on original handle"
       default => { }
@@ -106,25 +127,39 @@ fn duplicate control wchan Grants, grants rchan Grants = {
     try sendraw control "P" None
     var second = try recv grants
     if let alias = second.discard then drop alias else panic "missing unused duplicate"
-    if let alias = second.direct then {
-      var rawport = alias
-      var buf = arr 1 byte
-      let n, gift = std.mailbox.read rawport buf
-      assert n == -7
-      if gift then panic "attachment on empty raw poll"
-    } else panic "missing raw duplicate"
-    if let alias = second.port then {
-      let output, unused = std.mailbox.packets alias
-      drop unused
-      var writer = output
-      assert std.mailbox.submit writer "W" >= 0
-    } else panic "missing packet duplicate"
+    let direct = second.direct
+    var rawport = try direct
+    var buf = arr 1 byte
+    let n, gift = mailbox.read rawport buf
+    assert n == -7
+    if gift then panic "attachment on empty raw poll"
+    let _, duplicate_bytes = mailbox.open rawport
+    let other = second.stream
+    let _, independent_bytes = mailbox.open (try other)
+    var competing = duplicate_bytes
+    var independent = independent_bytes
+    yield ()
+    assert !mailbox.prefetch competing 16
+    assert !mailbox.prefetch competing 15
+    assert mailbox.prefetch independent 16
+    drop competing
+    let packet_port = second.port
+    let output, packets = mailbox.packets (try packet_port)
+    select {
+      recv packets _ => panic "unexpected byte on duplicate"
+      default => { }
+    }
+    drop packets
+    var writer = output
+    assert mailbox.submit writer "W" >= 0
     try sendraw control "Q" None
     select {
       recv result value => assert value == 73
       until (monotime () + 1sec) => panic "duplicate canceled original reader"
     }
     assert await task
+    assert (try recv independent)[0] == 74
+    drop writer
   } else panic "missing original"
 }
 
@@ -139,9 +174,9 @@ fn main = {
   try sendraw control "A" signal
   assert try recv ready == 42
   select {
-    recv grants grant => take grant (clone control) ready
+    recv grants grant => take grant (clone control) (clone ready)
     default => panic "missing queued Mailboxes"
   }
-  duplicate control grants
+  duplicate control grants ready
   print "mail_grants: unrelated select ready, standing packets and attachments retained\n"
 }

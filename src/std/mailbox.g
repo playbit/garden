@@ -45,7 +45,7 @@ fn submit writer ref wchan arr byte, bytes str -> int
 -- Each result is the send sequence or error for its message.
 fn submit_many writer ref wchan arr byte, bytes str, width int, results view int -> bool
 
--- Start a batch of up to 16 reads on a drained cross-cell byte channel.
+-- Poll a drained cross-cell byte channel for up to 16 queued messages.
 -- A newly imported reader can retry after yielding while its traffic settles.
 -- False if the reader cannot issue the batch; recv still works.
 fn prefetch input ref rchan arr byte, count int -> bool
