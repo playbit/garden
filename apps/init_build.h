@@ -125,15 +125,8 @@ static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
  * is the byte count of the whole artifact. */
 static int64_t cache_prefix(
     struct kv* s, int64_t t, const uint8_t key[BINARY_KEY], uint8_t prefix[CACHE_PREFIX]) {
-    int64_t slot = object_holding(key + 1);
-    if (slot >= 0) {
-        const struct object* o = &objects[slot];
-        if (o->size < CACHE_PREFIX)
-            return 0;
-        if (!cell_mem_copy(o->mem, 0, prefix, CACHE_PREFIX, SYS_RIGHT_READ))
-            fail("bug: cannot read a cached binary header");
-        return (int64_t)o->size;
-    }
+    /* An unused object may outlive its entry after a sweep. Only a
+     * stored artifact counts as something the next sweep can free. */
     const uint8_t* value;
     int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
     if (n < 0)
@@ -141,6 +134,15 @@ static int64_t cache_prefix(
     struct binary_entry e;
     if (entry_read(value, n, &e) < (int64_t)CACHE_PREFIX)
         return 0;
+    int64_t slot = object_holding(key + 1);
+    if (slot >= 0) {
+        const struct object* o = &objects[slot];
+        if (o->size != e.size)
+            return 0;
+        if (!cell_mem_copy(o->mem, 0, prefix, CACHE_PREFIX, SYS_RIGHT_READ))
+            fail("bug: cannot read a cached binary header");
+        return (int64_t)o->size;
+    }
     int64_t h = cell_space_open(cell_store_handle(), e.space);
     if (h < 0)
         return h == SYS_E_INVALID ? 0 : h;
