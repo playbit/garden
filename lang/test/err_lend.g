@@ -16,7 +16,9 @@
 -- expect: E027 chosen:1 Moved lend belongs in the value of send
 -- expect: E027 later:2 Moved m is lent
 -- expect: E027 capture:2 Moved m is lent
--- expect: E027 duringview:1 Moved m, which its form uses as a handle after this
+-- expect: E022 duringview:1 Shrunk m under a reference into it held elsewhere
+-- expect: E022 beforeowner:1 Shrunk m under a reference into it held elsewhere
+-- expect: E022 replace:2 Shrunk m under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -82,11 +84,19 @@ fn later tx wchan cap Memory, m cap Memory = {
   let _ = Report { note = { await m; copy "ready" }, size = memsize m }
 }
 
-type Mapped = rec m cap Memory, bytes view byte in m
+type Mapped = rec m cap Memory, bytes view byte in m, n int
 fn capture tx wchan cap Memory, m cap Memory = {
   try send tx (lend m)
-  let _ = Mapped { m, { await m; try map m } }
+  let _ = Mapped { m, { await m; try map m }, 1 }
 }
 fn duringview tx wchan cap Memory, m cap Memory = {
-  let _ = Mapped { m, { try send tx (lend m); await m; try map m } }
+  let _ = Mapped { m, { try send tx (lend m); await m; try map m }, 1 }
+}
+fn beforeowner tx wchan cap Memory, m cap Memory = {
+  let _ = Mapped { bytes = try map m, n = { try send tx (lend m); await m; 1 }, m = m }
+}
+fn setm p ref cap Memory = { p = try memcreate 4096 }
+fn replace = {
+  var m = try memcreate 4096
+  let _ = Mapped { m, { setm m; try map m }, 1 }
 }

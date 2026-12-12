@@ -1672,8 +1672,11 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
             return;
         }
     }
-    /* after the bindings, so that a shrink under a live one names it */
-    if (r.kind == R_BIND && (lent_get(st, r.id) || held_get(st, r.id))) {
+    /* A handle captured by an in field must survive a write through
+     * a callee's reference too. Its borrow lasts until the deferred move. */
+    if (r.kind == R_BIND
+        && (lent_get(st, r.id) || held_get(st, r.id) || bit_get(st->borrowed, r.id)))
+    {
         shrunk_text(st, n, r, x);
         check_error(st->ck, E_SHRUNK, "Shrunk", "%s under a reference into it held elsewhere", x);
         return;
@@ -3011,7 +3014,6 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 return;
             }
             shrunk_check(st, &m, e->b, 0);
-            borrowed_check(st, owner, 0);
             if (st->offers->count == CAPS_MAX) {
                 check_error(st->ck, 4, "Limit", "too many Memory loans in a message");
                 return;
@@ -3169,6 +3171,9 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             }
             if (p != 0 && at(st, p)->b != 0) {
                 uint32_t b = cons_binding(st, e->a, fields, at(st, p)->b);
+                /* A named view can precede the handle it belongs to. */
+                if (b)
+                    bit_set(st->borrowed, b, 1);
                 if (v.type != TY_ERR && (b == 0 || !root_eq(v.root, root_of(R_BIND, b)))) {
                     uint32_t rec = st->ck->defs[d].tok;
                     uint32_t f = at(st, p)->tok;
