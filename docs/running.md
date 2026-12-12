@@ -1123,11 +1123,13 @@ under pressure. Each case verifies the stopped store and the surviving bytes
 after reboot. Omit `--cache` for the complete retained-transfer suite.
 Run `python3 tests/resource-start.py` to check two simultaneous CLI blob
 streams, including release of one reader’s grant on disconnect. To check an
-existing packaged root, build the pre-streaming revision in a separate checkout
-and pass its build directory to the mixed-version fixture:
+existing packaged root, build the earlier C gateway in a separate checkout
+and pass its build directory to the mixed-version fixture. The stored init
+must read both images' public resource catalogs. This revision and the
+current image both use `GRNSYS3`.
 
 ```sh
-git worktree add --detach ../garden-blob-base dfa35877
+git worktree add --detach ../garden-blob-base 01458c29
 gmake -C ../garden-blob-base -j12
 python3 tests/blob-read-versions.py ../garden-blob-base/_build
 ```

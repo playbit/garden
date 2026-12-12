@@ -30,6 +30,9 @@ def exercise(previous, tmp):
                                        cwd=build.parent, env=env, timeout=90)
 
     boot = ["offscreen=1", "service=0", "network=0", "buildport=0"]
+    gateway = previous / "apps/gateway.g.bin"
+    if not gateway.is_file():
+        gateway = previous / "apps/gateway.bin"
     blobs = {}
     with ExitStack() as cleanup:
         for build in [previous, current]:
@@ -39,7 +42,7 @@ def exercise(previous, tmp):
             cleanup.callback(subprocess.run, [build / "garden", "halt", "-n", name],
                              cwd=build.parent, env=env, capture_output=True, timeout=60)
         garden(previous, "boot", *boot, "gateway=0", "source=1", "fs=2",
-               "_build/apps/gateway.g.bin", "_build/apps/source.bin", "_build/apps/fs.g.bin")
+               gateway, "_build/apps/source.bin", "_build/apps/fs.g.bin")
         payload = tmp / "payload"
         for data in [bytes(range(39)), b"a" * (2 << 20) + bytes(range(17))]:
             payload.write_bytes(data)
@@ -47,7 +50,7 @@ def exercise(previous, tmp):
             assert blob == base58(blob_id(data)), blob
             blobs[blob] = data
         staged = garden(previous, "stage", "sv=_build/sv", "init=_build/apps/init.bin",
-                        "gateway=_build/apps/gateway.g.bin", "source=_build/apps/source.bin",
+                        f"gateway={gateway}", "source=_build/apps/source.bin",
                         "fs=_build/apps/fs.g.bin").decode()
         root = re.search(r"staged the root ([0-9a-f]{64})", staged)[1]
         garden(previous, "halt")
