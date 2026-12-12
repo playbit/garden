@@ -346,9 +346,11 @@ $(RUNTIME).elf: $(RUNTIME).o $(RUNTIME).ld
 	@$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -T $(RUNTIME).ld $< -o $@
 $(RUNTIME).bin: $(RUNTIME).elf
 	@$(OBJCOPY) -O binary $< $@
+# The one-app build compares this header's time to the supervisor and
+# image. A relink with identical code and exports keeps them current.
 $(RUNTIME).h: $(RUNTIME).bin $(RUNTIME).elf tools/cell-runtime.py Makefile
 	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $< > $@.tmp
-	@mv $@.tmp $@
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 $(B)/obj/cell/start.o: $(RUNTIME).h
 $(B)/obj/cell/start.o: private CELL_FLAGS += $(CELL_ISA_FLAG) -I$(B)
 $(B)/obj/sv/task.o: $(RUNTIME).h

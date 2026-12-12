@@ -77,8 +77,9 @@ guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build. If the shared
-runtime was rebuilt, run a full `gmake` for the target to update the
-supervisor in an existing image before building one app. After a file of
+runtime's code or exports change, run a full `gmake` for the target to
+update the supervisor in an existing image. Rebuilding an identical
+runtime keeps one-app builds working. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
 constant in `src/` holds its id and built the image again.
