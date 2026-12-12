@@ -11,7 +11,8 @@
  * say: a step serves the exit of the task the thread was inside and goes
  * on, as the real loop does in that hold of the lock, until the thread
  * sleeps or is at a task's door, and the task runs while other threads
- * step (thread_step).
+ * step (thread_step). When the core drops the lock within a step,
+ * schedule_peer can run another thread before the caller continues.
  *
  * In a separate boot, mailbox_trace reads the same bytes as sends, pulls
  * and CQ releases. It submits one slot at a time and checks the result,
@@ -35,7 +36,8 @@
  *            they share with sv while the step runs (other_tasks); at 61,
  *            and when every thread is asleep, the step is the main
  *            thread's and the next byte an event no cell's op made
- *            (device_event)
+ *            (device_event). At 60 take one step of the flush worker,
+ *            beginning a flush or completing the one in flight.
  *   then     nothing more for a thread that was not inside a task (one
  *            woken, which goes on to a task's door or back to sleep);
  *            for a task on a thread lent by a cell whose WAIT has a
@@ -55,6 +57,10 @@
  *            cell's table by kind, buffers lie in a scratch area of its
  *            RAM; a last byte below 40 replaces one field by a hostile
  *            value (hostile)
+ *   unlock   at a revoke, reap, output drain, flush wait or borrowed
+ *            task: one byte. Bit 2 schedules a peer, bits 0..1 select
+ *            its thread or the next eligible one. The peer reads its
+ *            task bytes as above. No further peer inside its step.
  *
  * After every step: each object's counts of holders, senders, receivers,
  * writers and snapshot holders are those of the capabilities in the
@@ -79,17 +85,16 @@
  * fuzzer's first corpus (gmake fuzz).
  *
  * What the model leaves out, so no run reaches the code behind it: the
- * background flush and walk threads, ports, UDP, clipboard, the inspector's
+ * flush timer, reclamation thread, ports, UDP, clipboard, the inspector's
  * records, the program catalog (CELL_SPAWN, PROGRAM_ASSETS), init and its
- * EXITED messages and RAM past the first GiB. Only the dedicated traces
- * step another thread within an operation. A thread
- * here always steps again, so a kick that is not sent to a thread in its
- * task goes unseen (cell_wake of a lender, cell_kick). A named cell's
+ * EXITED messages and RAM past the first GiB. Outside the directed
+ * recalls, a missing kick may go unseen because a thread here always
+ * steps again. A named cell's
  * table and the one-writer rule are the spaces' and the shell's, and not
  * modelled. The model's starts and spawns are its own, smaller than
  * sv/main.c's.
  *
- * A run's answer is a hash, FNV-1a-64, of every result sv wrote into a
+ * A run's answer is a hash, FNV-1a-64, of the scheduled peers, results in each
  * slot, a pending send's seq relative to the run's first, and of each
  * cell's state and count of events after each mixed step. The mailbox
  * trace checks the contents directly. A build runs SEEDS streams of
@@ -178,7 +183,12 @@ static struct {
     uint64_t       clock;
     uint64_t       promised; /* room_ram_promise less room_ram_release */
     jmp_buf        halted;
-    uint32_t       binary; /* the fixture's image, sv's own */
+    jmp_buf        peer_halted;
+    bool           peer, halt;
+    uint32_t       scheduled; /* 1 + a prepared peer in the flush trace */
+    uint32_t       flush_count;
+    uint64_t       flushing; /* generation taken by the flush in progress */
+    uint32_t       binary;   /* the fixture's image, sv's own */
     uint64_t       binary_size;
     struct object* objects; /* the core's table, from an entry's address */
     uint64_t       next_id; /* deterministic store and Space identities */
@@ -290,6 +300,9 @@ void sv_init_dead(void) {
 /* INSTANCE_HALT ends the run from inside an op: back to run, which ends the world. */
 _Noreturn void sv_halt(int again) {
     (void)again;
+    cell_handoff_off();
+    if (m.peer)
+        longjmp(m.peer_halted, 1); /* finish the interrupted call before teardown */
     longjmp(m.halted, 1);
 }
 
@@ -953,6 +966,7 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
 }
 
 static void     task_runs(struct cell* c, struct vm_exit* e);
+static void     schedule_peer(void);
 static uint64_t wake_by(const struct cell* c);
 
 /* until is the deadline of the WAIT of the cell that lent its thread to
@@ -964,6 +978,8 @@ void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
     CHECK(!sv_locked());
     const struct cell* lender = cell_of(vm)->borrower;
     CHECK(until == (lender != NULL ? wake_by(lender) : 0));
+    if (lender && host_unlocked)
+        schedule_peer(); /* after reading the deadline, before observing a recall */
     *e = (struct vm_exit){ .kind = VM_EXIT_FAILED };
     if (vm->reaped)
         return;
@@ -1394,28 +1410,52 @@ void room_present(const uint8_t* at, uint64_t size, uint64_t* present) {
     memset(present, 0xff, (size / room_page() + 63) / 64 * sizeof *present);
 }
 
+/* One worker. Schedule its begin first, then let another cell run
+ * during the write. A second waiter can finish the first flush before
+ * its caller sleeps, then wait again for its own generation. */
+uint32_t sv_flush_request(void) {
+    CHECK(sv_locked());
+    if (!m.flushing) {
+        m.flushing = store_flush_begin();
+        CHECK(m.flushing > store_flushed());
+        cell_flush_took();
+    }
+    return m.flush_count;
+}
+
+void sv_flush_sleep(uint32_t seen) {
+    CHECK(!sv_locked());
+    if (seen != m.flush_count)
+        return;
+    CHECK(m.flushing);
+    uint32_t caller = m.thread;
+    m.thread = NO_THREAD; /* the worker's wake can recall even the waiting thread */
+    store_flush_write();
+    sv_lock();
+    CHECK(store_flush_end() == m.flushing);
+    cell_flush_ended(m.flushing, CELL_TX_FLUSH);
+    m.flushing = 0;
+    m.flush_count++;
+    sv_unlock();
+    m.thread = caller;
+}
+
+/* A caller of store_flush under the lock can wait for the worker's
+ * write and take over its end (sv/store.c). */
 void host_wait(volatile uint32_t* word, uint32_t value) {
-    (void)word;
-    (void)value;
-    CHECK(false); /* a sequential flush never waits for another writer */
+    CHECK(sv_locked() && m.flushing && *word == value);
+    store_flush_write();
+    CHECK(*word != value);
 }
 
 uint64_t sv_flush(void) {
-    return store_flush();
+    uint64_t generation = store_flush();
+    cell_flush_ended(generation, CELL_TX_NEXT | CELL_TX_FLUSH);
+    m.flushing = 0;
+    m.flush_count++;
+    return generation;
 }
 
-uint64_t sv_flush_wait(void) {
-    if (store_flush_begin()) {
-        cell_handoff_off();
-        sv_unlock();
-        store_flush_write();
-        sv_lock();
-        return store_flush_end();
-    }
-    return store_flushed();
-}
-
-/* The model supplies asynchronous notifications as device events. */
 void sv_flush_later(struct cell* c) {
     c->tx_unflushed |= CELL_TX_NEXT;
 }
@@ -2447,7 +2487,9 @@ static void world_end(void) {
     host_refuse = 0;
     m.writes = 0;
     m.thread = NO_THREAD;
-    m.entering = false; /* an INSTANCE_HALT may have come in a turn that went on to a task */
+    if (m.flushing)
+        (void)sv_flush(); /* finish even a write interrupted by INSTANCE_HALT */
+    m.entering = false;   /* an INSTANCE_HALT may have come in a turn that went on to a task */
     memset(m.task, 0, sizeof m.task);
     for (uint32_t i = 0; i < CELLS; i++)
         (void)sv_cell_stop(i);
@@ -2546,10 +2588,18 @@ static void threads_check(void) {
         parked += c->pause_parked;
         CHECK(!c->pause_parked || (c->paused && c->state == CELL_RUNNABLE));
         CHECK(c->has_thread == m.threads[i]);
+        CHECK(!m.task[i] || (live(c) && !m.asleep[i]));
         if (!live(c))
             continue;
         CHECK(c->has_thread);
         CHECK(c->lent == NULL || c->borrower == NULL);
+        CHECK(!c->lent || (live(c->lent) && c->lent->borrower == c));
+        CHECK(!c->borrower || (live(c->borrower) && c->borrower->lent == c));
+        if (m.task[i]) {
+            const struct cell* task = c->lent ? c->lent : c;
+            CHECK(!c->borrower && m.task[i] == task->index + 1);
+            CHECK(!task->vm_busy && !task->windows_unsettled && !task->vm.stopped);
+        }
         if (c->borrower != NULL)
             continue;
         /* Parked at a WAIT with a deadline on a thread it borrowed, its own
@@ -2565,7 +2615,7 @@ static void threads_check(void) {
 
 /* The main thread's part: an event for a cell that no cell's op made. An
  * input record for the Input's holder, a frame for the Display's, or a
- * flush's end for the cell the byte picks, which wakes it from a WAIT. */
+ * synthetic COMMITTED or REVISION. The flush worker steps separately. */
 static void device_event(uint8_t b) {
     switch (b % 4) {
         case 0:
@@ -2619,8 +2669,8 @@ static void waits_note(void) {
  * parked. The step ends where the thread sleeps or is at a task's door,
  * its own cell's or the one it lends itself to; that task runs from there
  * while other threads step, and its exit is the thread's next step. So no
- * other thread steps between a cell's doorbell and what its own thread
- * makes of it. Only the grant traces schedule a peer during a revoke or reap.
+ * other thread steps within a doorbell except where the core drops
+ * the lock (on_unlock).
  * Bound: turns without a sleep or a task go round at most three at a
  * time: the lender's parked drain, which parks again and lends; the lent
  * cell's parked drain; and the lend's end. A round takes at least two of
@@ -2651,6 +2701,77 @@ static void thread_step(uint32_t i) {
     m.seen[i] = c->wake;
     m.until[i] = wake_by(c);
     m.thread = NO_THREAD;
+}
+
+static bool mixed_peer; /* the fixed seeds must exercise the byte-driven path too */
+
+/* The core's call stack holds the interrupted operation. A peer
+ * takes a normal step, including a task exit if it was running. Its
+ * own unlocked calls complete without a further peer. Keep the outer
+ * step's protocol check and injections local to that step. */
+static void schedule_peer(void) {
+    if (m.peer || m.halt)
+        return;
+    uint32_t caller = m.thread;
+    CHECK(!sv_locked() && caller < CELLS);
+    uint32_t i;
+    if (m.mailbox) {
+        if (!m.scheduled)
+            return;
+        i = m.scheduled - 1;
+        m.scheduled = 0;
+        CHECK(i != caller && awake(i) && !sv_cell(i)->borrower);
+    } else {
+        uint8_t pick = next();
+        if (!(pick & 4))
+            return;
+        i = pick % CELLS;
+        uint32_t n = 0;
+        while (n < CELLS && (i == caller || !awake(i) || sv_cell(i)->borrower)) {
+            i = (i + 1) % CELLS;
+            n++;
+        }
+        if (n == CELLS)
+            return;
+        mixed_peer = true;
+    }
+
+    struct cell* rang = m.rang;
+    bool         entering = m.entering;
+    uint32_t     writes = m.writes, refusal = host_refuse;
+    m.rang = NULL;
+    m.writes = host_refuse = 0;
+    m.peer = true;
+    sv_lock();
+    host_check_grants();
+    hash_word(i);
+    if (setjmp(m.peer_halted) == 0) {
+        thread_step(i);
+        ring_check();
+        threads_check();
+        audit();
+    } else {
+        m.halt = true;
+    }
+    sv_unlock();
+    m.peer = false;
+    m.thread = caller;
+    m.entering = entering;
+    m.rang = rang;
+    host_refuse = refusal;
+    m.writes = writes;
+    if (writes)
+        shared_gather();
+}
+
+static void on_unlock(void) {
+    if (m.thread == NO_THREAD || m.peer)
+        return;
+    struct cell* c = sv_cell(m.thread);
+    /* Ordinary task execution already spans steps. A borrowed task
+     * has a scheduling point just inside vm_run instead. */
+    if (!(c->lent ? c->lent : c)->in_task)
+        schedule_peer();
 }
 
 /* ---- Mailbox traces (A3, docs/mailbox.md 2–4) --------------------------- */
@@ -4818,6 +4939,144 @@ static void while_reader_busy(struct sys_slot op) {
     CHECK(!m.unmap_at && !sv_cell(1)->windows_unsettled);
 }
 
+/* A writable block and the slot that publishes it. */
+static struct sys_slot dirty_block(uint32_t slot) {
+    struct cell*    c = sv_cell(slot);
+    int64_t         h = space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)h,
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(slot, map) == (int64_t)map.f);
+    space_fault(slot, map.f, true, false);
+    ((uint8_t*)mapped_block(slot, map.f, 3))[0] = 11;
+    return (struct sys_slot){ .op = SYS_OP_COMMIT, .a = put(c, &h, sizeof h), .b = 1 };
+}
+
+static uint64_t committed(struct cell* c, uint32_t pos) {
+    const struct sys_event* e = mail_event(c, pos);
+    uint64_t                generation;
+    CHECK(e->kind == SYS_EVENT_COMMITTED && e->size == sizeof generation);
+    memcpy(&generation, e->payload, sizeof generation);
+    return generation;
+}
+
+/* B commits once on either side of a flush begin. A's send wakes it,
+ * but A's SYNC before WAIT must give up the hand-off and let B finish
+ * its drain on its own thread. If B waits too, it has to finish both
+ * flushes before A even sleeps. A still gets its original target. */
+static void flush_trace(void) {
+    struct cell*    a = sv_cell(0);
+    struct cell*    b = sv_cell(1);
+    struct sys_slot first = dirty_block(0), second = dirty_block(1);
+    int64_t         prior = mail_op(1, second);
+    CHECK(prior > 0 && b->tx_unflushed == CELL_TX_NEXT);
+    space_fault(1, SYS_SPACE_VA, true, false);
+    ((uint8_t*)mapped_block(1, SYS_SPACE_VA, 3))[0] = 22;
+    second.flags = next() < 128 ? SYS_COMMIT_SYNC : 0;
+    first.flags = SYS_COMMIT_SYNC;
+    struct sys_slot wait = { .op = SYS_OP_WAIT };
+    struct sys_slot resume[] = { wait, second };
+    uint32_t        pos = b->ring_tail;
+    mail_ring(1, 1, resume, 2);
+    thread_step(1);
+    CHECK(b->parked && !awake(1));
+    struct sys_slot batch[] = {
+        { .op = SYS_OP_MSG_SEND, .a = handle(a, SYS_OBJ_CHANNEL) }, first, wait
+    };
+    uint32_t start = a->ring_tail;
+    m.scheduled = 1 + b->index;
+    host_unlocked = on_unlock;
+    mail_ring(0, 0, batch, 3);
+    host_unlocked = NULL;
+    CHECK(!m.scheduled && m.task[1] == 1 + b->index && !a->lent && !b->borrower && a->parked);
+    CHECK(b->ring_tail == b->ring->head && b->ring->slots[pos].result == 1);
+    int64_t g = a->ring->slots[start + 1].result, later = b->ring->slots[pos + 1].result;
+    CHECK(g > prior && later > g && store_flush_target() == (uint64_t)later);
+    CHECK(mapped_block(0, SYS_SPACE_VA, 1)[0] == 11 && mapped_block(1, SYS_SPACE_VA, 1)[0] == 22);
+    CHECK(!a->cq_head && b->cq_head == 2 && committed(b, 1) == (uint64_t)g);
+    if (second.flags) {
+        CHECK(m.flush_count == 2 && !b->tx_unflushed);
+    } else {
+        CHECK(m.flush_count == 1 && store_flushed() == (uint64_t)g);
+        CHECK(b->tx_unflushed == CELL_TX_NEXT);
+        CHECK(sv_flush_wait() == (uint64_t)later);
+        CHECK(b->cq_head == 3 && committed(b, 2) == (uint64_t)later);
+    }
+    CHECK(!b->tx_unflushed && store_flushed() == (uint64_t)later);
+    threads_check();
+}
+
+/* A lends to B. While B runs, C either makes A's commit durable or
+ * gives B the Display. Both kick A's thread out of B's task. Only
+ * the flush wakes A. B has yet to ring in either case. */
+static void handoff_recall(void) {
+    if (sv_display_holder)
+        return; /* the holder cannot lend */
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    struct cell* c = boot_cell(2);
+    cell_wake(c);
+    bool            display = next() & 32;
+    struct sys_slot op;
+    if (display) {
+        uint32_t tx, rx;
+        object_create_channel(1, c->index, &c->share, &tx, &rx);
+        give(b, rx, SYS_RIGHT_RECV);
+        uint64_t h = (uint64_t)give(
+            c,
+            made(object_create_display()),
+            SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+        struct sys_attachment cap = { h, SYS_RIGHT_SAME, SYS_CAP_LEND };
+        op = (struct sys_slot){
+            .op = SYS_OP_MSG_SEND,
+            .a = (uint64_t)give(c, tx, SYS_RIGHT_SEND),
+            .d = put(c, &cap, sizeof cap),
+            .e = 1
+        };
+    } else {
+        struct sys_slot publish = dirty_block(0);
+        CHECK(mail_op(0, publish) > 0);
+        op = dirty_block(2);
+        op.flags = SYS_COMMIT_SYNC;
+    }
+    thread_step(2);
+    CHECK(m.task[2] == 1 + c->index);
+    uint32_t pos = c->ring_tail;
+    c->ring->slots[pos] = op;
+    c->ring->head = pos + 1;
+    struct sys_slot wait = { .op = SYS_OP_WAIT };
+    struct sys_slot send[] = { { .op = SYS_OP_MSG_SEND, .a = handle(a, SYS_OBJ_CHANNEL) }, wait };
+    mail_ring(1, 1, &wait, 1);
+    thread_step(1);
+    mail_ring(0, 0, send, 2);
+    CHECK(a->lent == b && b->borrower == a && !awake(1));
+    CHECK(!mail_step(0) && !b->parked);
+    uint32_t tail = b->ring_tail;
+    b->ring->slots[tail] = (struct sys_slot){ .op = SYS_OP_NOP, .result = -1 };
+    b->ring->head = tail + 1; /* pushed, but the kick precedes the doorbell */
+    m.scheduled = 1 + c->index;
+    host_unlocked = on_unlock;
+    CHECK(!mail_step(0));
+    host_unlocked = NULL;
+    CHECK(!m.scheduled && b->vm.kicked && !b->stopping && a->lent == b);
+    CHECK(b->ring_tail == tail && b->ring->slots[tail].result == -1);
+    CHECK(!mail_step(0) && !a->lent && !b->borrower && !b->vm.kicked && awake(1));
+    CHECK(!mail_step(1) && b->ring_tail == tail + 1 && b->ring->slots[tail].result == 0);
+    if (display) {
+        CHECK(c->ring->slots[pos].result == 0 && sv_display_holder == b);
+        CHECK(a->state == CELL_WAITING && a->parked && !a->cq_head);
+    } else {
+        CHECK(a->state == CELL_RUNNABLE && a->cq_head == 1 && committed(a, 0) == store_flushed());
+        CHECK(c->ring->slots[pos].result == (int64_t)store_flushed() && !a->tx_unflushed);
+        CHECK(!mail_step(0) && !a->parked && a->ring_tail == a->ring->head);
+    }
+    threads_check();
+}
+
 static void space_trace(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
@@ -5262,6 +5521,12 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
 #endif
+    flush_trace();
+    world_end();
+    run_start(bytes, size, seed);
+    handoff_recall();
+    world_end();
+    run_start(bytes, size, seed);
     space_trace();
     world_end();
     run_start(bytes, size, seed);
@@ -5305,6 +5570,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {
+        host_unlocked = on_unlock;
         for (uint32_t steps = 0; steps < STEPS && m.at < m.size; steps++) {
             uint8_t  b = next();
             uint32_t i = b % CELLS, asleep = 0;
@@ -5321,19 +5587,35 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             if (asleep == CELLS && time_passes()) {
                 CHECK(any_awake()); /* the WAIT's deadline: its thread steps next */
             } else if (asleep == CELLS || b >> 2 == 61) {
-                /* With every thread asleep, the flush's end for a cell that
-                 * waits, so that the run goes on while one can. */
+                /* Try real completions first. Keep the external events
+                 * for exercising waiters even on a clean store. */
                 uint8_t event = next();
-                for (uint32_t k = 0; asleep == CELLS && k < CELLS; k++)
-                    if (sv_cell(k)->state == CELL_WAITING && !sv_cell(k)->paused)
-                        event = (uint8_t)(k << 2 | 2);
-                device_event(event);
+                if (asleep == CELLS) {
+                    (void)sv_flush_wait();
+                    for (uint32_t k = 0; k < CELLS; k++)
+                        if (sv_cell(k)->state == CELL_WAITING && !sv_cell(k)->paused)
+                            event = (uint8_t)(k << 2 | 2);
+                }
+                if (asleep != CELLS || !any_awake())
+                    device_event(event);
                 if (asleep == CELLS && !any_awake())
-                    break; /* every cell that lives is paused in its WAIT */
+                    break;
+            } else if (b >> 2 == 60) {
+                /* One worker step. Any number of later cell steps may
+                 * come between the snapshot and its publication. */
+                if (m.flushing) {
+                    sv_unlock();
+                    sv_flush_sleep(m.flush_count);
+                    sv_lock();
+                } else if (store_flush_target() > store_flushed()) {
+                    (void)sv_flush_request();
+                }
             } else {
                 host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
                 m.writes = b >> 2 == 62 ? next() % 8u : 0;
                 thread_step(i);
+                if (m.halt)
+                    break;
                 host_refuse = 0;
                 m.writes = 0;
             }
@@ -5365,6 +5647,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             }
         }
     }
+    host_unlocked = NULL;
     world_end();
     return m.hash;
 }
@@ -5518,6 +5801,7 @@ int main(int argc, char** argv) {
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
+    CHECK(mixed_peer);
     /* wait_deadline_handoff lent, in every pass: where boot gave slot 0 no
      * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
     CHECK(

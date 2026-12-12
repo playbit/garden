@@ -1192,6 +1192,56 @@ void cell_handoff_off(void) {
     handoff_from = NULL;
 }
 
+/* ---- The flush and its waiters (docs/m3.md 3) --------------------------- */
+
+/* A flush began: the transactions without SYNC so far are its own. No
+ * cell has CELL_TX_FLUSH here: the flush before this one has ended. A
+ * walk of every slot, as cell_flush_ended's is: twice 7 us of a flush beside
+ * 500 slots (cells_count_check has the measure), where a flush is two
+ * syncs of the drive, a millisecond and more. */
+void cell_flush_took(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = sv_cell(i);
+        if (c->tx_unflushed == CELL_TX_NEXT) {
+            c->tx_unflushed = CELL_TX_FLUSH;
+        } else if (c->tx_unflushed != 0) {
+            sv_die("bug: a flush began before the one before it told its cells");
+        }
+    }
+}
+
+/* A flush ended with generation on the drive: every cell with a
+ * transaction without SYNC of the kinds in which (CELL_TX_*) gets one
+ * COMMITTED event, and the commits that wait for the drive look again
+ * (sv_flush_wait). A cell that also committed after the flush began
+ * hears of that at the end of the next one. */
+void cell_flush_ended(uint64_t generation, uint32_t which) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = sv_cell(i);
+        if ((c->tx_unflushed & which) != 0) {
+            c->tx_unflushed &= ~which;
+            cell_committed(c, generation);
+        }
+    }
+}
+
+uint64_t sv_flush_wait(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a wait for the drive without the lock");
+    }
+    uint64_t target = store_flush_target();
+    /* Bound: each turn is one sleep that a flush's end ends, and the flush
+     * after the one in flight holds everything committed by now. */
+    while (store_flushed() < target) {
+        uint32_t seen = sv_flush_request();
+        cell_handoff_off(); /* the doorbell is not served in one hold of the lock */
+        sv_unlock();
+        sv_flush_sleep(seen);
+        sv_lock();
+    }
+    return target;
+}
+
 /* The message at the head of a queue carries more capabilities than the
  * cell's table has free and the table cannot grow by a step for them, at
  * every index or at its share or the machine's room (cell_cap_reserve):

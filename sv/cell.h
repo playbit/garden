@@ -516,6 +516,11 @@ uint64_t cell_wake_by(const struct cell* c);
  * sv_cell_stopped). Under the lock. */
 bool cell_timed_any(void);
 
+/* A flush takes the outstanding asynchronous transactions, then
+ * announces just those it made durable. Both calls under the lock. */
+void cell_flush_took(void);
+void cell_flush_ended(uint64_t generation, uint32_t which);
+
 /* A flush made the cell's transactions durable up to generation: the
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT
  * becomes runnable (docs/m2.md 3). Nothing for a cell that has exited. */
