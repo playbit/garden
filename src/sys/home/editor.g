@@ -113,6 +113,7 @@ fn answer result int, text str, err str = {
     return
   }
   if phase == Opening then {
+    data.touched session
     ask Reading
   } else if phase == Reading then {
     let n = branch.len
