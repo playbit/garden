@@ -6399,11 +6399,16 @@ static int64_t store_runtime(const struct build_export* x) {
 static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
     struct binary_entry e;
     int64_t             r = entry_get(id, &e);
-    if (r < 0 || e.size < SYS_RUNTIME_HEADER + 4 || e.size > SYS_RUNTIME_MAX)
-        return SYS_E_INVALID;
-    int64_t frozen = frozen_copy(id, &e, -1);
-    if (frozen < 0)
-        return frozen;
+    if (!r) {
+        if (e.size < SYS_RUNTIME_HEADER + 4 || e.size > SYS_RUNTIME_MAX)
+            return SYS_E_INVALID;
+        r = frozen_copy(id, &e, -1);
+    }
+    if (r == KV_E_CORRUPT)
+        (void)entry_drop(id);
+    if (r < 0)
+        return r == INIT_E_NOBINARY ? SYS_E_INVALID : r;
+    int64_t frozen = r;
     uint8_t header[SYS_RUNTIME_HEADER];
     int     ok = cell_mem_copy(frozen, 0, header, sizeof header, SYS_RIGHT_READ);
     drop(frozen);
