@@ -393,11 +393,12 @@ cell/gpu.h.
   `GPU_GONE` with `GPU_GONE_WIRE`, and the other streams go on. A
   `GPU_WIRE` for a stream that is not open is answered `GPU_GONE` with
   `GPU_GONE_NO_STREAM`.
-- **A guest that never asks.** With `gpu=1` and no GPU cell, neither
-  `gpu=<cell>` on Bedrock's line nor `gpu=<hash>` on a root's (docs/m7.md
-  4), no setup record comes, and the ring port's thread waits in its
-  read until `vzrun` ends. `garden boot` gives `gpu=1` always, for a
-  root that may name one; with a window the surface stays hidden until
+- **A guest that never asks.** With `gpu=1`, a test run or packaged
+  root without `gpu=` sends no setup record. The ring port's thread
+  waits in its read until `vzrun` ends. A source root with this port
+  always sets up the ring, even if G leaves it with init. Managed boots
+  offer the port, as do foreground systems with an explicit display.
+  With a window the surface stays hidden until
   a stream takes it, and the window is black meanwhile. Its display
   link runs at the screen's rate all the same.
 

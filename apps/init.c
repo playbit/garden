@@ -47,6 +47,7 @@
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
+#include "cell/agent.h"
 #include "cell/gpu.h"
 #include "cell/llm.h"
 #include "cell/quic.h"
@@ -6586,6 +6587,95 @@ static void lifecycle(const struct sys_event* e) {
     }
 }
 
+/* The selected root may request the graphical devices once, before
+ * readiness. Move them together, with TRANSFER for the next hop but no
+ * DUPLICATE. Input injection and the Instance stay here. The four slots
+ * match Devices in sys.desktop.root. Never wait for a supplied reader. */
+static void source_devices(int64_t reply) {
+    if (!gpu || !gpu_ring)
+        fail("source root needs a GPU port (display=1 or offscreen=1)");
+    const struct sys_cap_slot slots[4] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    const uint32_t            rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER;
+    const struct sys_attachment devices[] = {
+        { (uint64_t)display, rw, SYS_CAP_MOVE },
+        { (uint64_t)input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)gpu_ring, rw, SYS_CAP_MOVE },
+        { (uint64_t)gpu, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+    };
+    if (cell_msg_send_attached(reply, slots, sizeof slots, devices, 4, SYS_MSG_NOW) < 0)
+        fail("cannot deliver source root devices");
+    display = input_read = gpu_ring = gpu = 0;
+    drop(reply);
+}
+
+/* A managed VM retains its agent port across activation. Until G starts
+ * a gateway, init answers only the bridge's synchronization PING and
+ * HALT. The byte stream may split or combine records. Consume refused
+ * payloads without interpreting them or reserving space for them. */
+static void source_agent(const struct sys_event* e) {
+    static struct agent_header header;
+    static uint64_t            have;
+    static uint64_t            nonce;
+    const uint8_t*             bytes = e->payload;
+    uint32_t                   left = e->size;
+    while (left) {
+        if (have < sizeof header) {
+            uint32_t n = (uint32_t)(sizeof header - have);
+            if (n > left)
+                n = left;
+            memcpy((uint8_t*)&header + have, bytes, n);
+            have += n;
+            bytes += n;
+            left -= n;
+            if (have < sizeof header)
+                break;
+        }
+        uint32_t offset = (uint32_t)(have - sizeof header);
+        uint32_t n = header.size - offset;
+        if (n > left)
+            n = left;
+        int ping = header.type == AGENT_PING && header.size == sizeof nonce;
+        if (ping)
+            memcpy((uint8_t*)&nonce + offset, bytes, n);
+        have += n;
+        bytes += n;
+        left -= n;
+        if (offset + n < header.size)
+            break;
+        have = 0;
+        if (ping) {
+            struct {
+                struct agent_header h;
+                uint64_t            nonce;
+            } pong = { { AGENT_PONG, sizeof nonce }, nonce };
+            if (cell_msg_send(agent, &pong, sizeof pong, NULL, 0, 0) < 0)
+                fail("cannot answer agent ping");
+        } else if (header.type == AGENT_HALT && !header.size) {
+            struct {
+                struct agent_header h;
+                struct agent_done   done;
+            } reply = { { AGENT_DONE, sizeof(struct agent_done) }, { AGENT_HALT, 0, 0 } };
+            if (cell_msg_send(agent, &reply, sizeof reply, NULL, 0, 0) < 0)
+                fail("cannot acknowledge agent halt");
+            hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
+            fail("INSTANCE_HALT returned");
+        } else {
+            uint32_t reason =
+                header.type == AGENT_HALT || header.type == AGENT_PING
+                        || header.size > AGENT_RECORD_MAX
+                    ? AGENT_E_SIZE
+                    : AGENT_E_TYPE;
+            struct {
+                struct agent_header h;
+                struct agent_error  error;
+            } reply = { { AGENT_ERROR, sizeof(struct agent_error) }, { header, reason, 0 } };
+            if (cell_msg_send(agent, &reply, sizeof reply, NULL, 0, 0) < 0)
+                fail("cannot refuse agent request");
+        }
+    }
+    cell_msg_recv(agent, 1);
+}
+
 /* The slot's build closure is a catalog, not a list of starts. Only G
  * chooses a child and moves grants. No compiler or source cell is needed. */
 static _Noreturn void source_boot(const struct sys_boot_slot* s) {
@@ -6628,15 +6718,24 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
     if (index < 0)
         fail("cannot start the G system root");
     SAY("init: started G root\n");
+    if (agent)
+        cell_msg_recv(agent, 1);
     bool confirmed = false;
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
+        if (e->kind == SYS_EVENT_MESSAGE && agent && e->endpoint == (uint64_t)agent) {
+            source_agent(e);
+        } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
             int64_t signal = 0;
-            if (!e->ncaps && e->size == sizeof signal)
+            if (e->size == sizeof signal)
                 memcpy(&signal, e->payload, sizeof signal);
-            if (signal != 1 || confirmed)
-                fail("invalid source root readiness message");
+            if (!confirmed && signal == 2 && e->ncaps == 1 && display) {
+                source_devices((int64_t)e->caps[0]);
+                cell_event_done();
+                continue;
+            }
+            if (signal != 1 || e->ncaps || confirmed)
+                fail("invalid source root message");
             if (promote_source && good() < 0)
                 fail("cannot commit good source root");
             SAY("init: G root ready");

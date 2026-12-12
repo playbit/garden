@@ -369,9 +369,13 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming `sys.home.main`, collects the binary cache, checks the surviving
-image over 1 MiB and boots again without the network or compiler.
-Only the test child starts. Home is in the catalog for the root to spawn.
+root naming Home and the GPU relay, collects the binary cache, checks
+the surviving Home image over 1 MiB and boots again without the network
+or compiler. In a copy of Home it changes a sidebar label and checks
+that a pointer click opens Source and typing reaches the composer. A
+relay fault before presentation and a root fault before readiness each
+test fallback to good. The test also halts the activated desktop from
+the CLI after the management gateway has exited.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
@@ -425,6 +429,45 @@ These console boots have no network device, compiler or gateway. Expect
 automated test also faults a candidate before readiness. An explicit
 `try` on a clone ends after that fault. Activating it on the original
 disk boots current twice, then boots good and prints the first edition.
+
+### Boot Home from a local G root
+
+After `gmake`, put the Bedrock digest and a root function beside a
+copy of the libraries. A management boot imports them. The hash names
+the whole desktop, including Home and the GPU relay.
+
+```sh
+name=g4-home-$(date +%s)
+export GARDEN_PROFILE=$(mktemp -d)
+tree=$(mktemp -d)
+cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
+bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
+printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
+cat > "$tree/system.g" <<'G'
+fn main = {
+  bedrock platform.BEDROCK
+  sys.desktop.root.run ()
+}
+G
+garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
+garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
+garden src import "$tree"
+desktop=$(garden src hash main system.main | cut -d' ' -f1)
+garden halt
+garden boot background=1 network=0 "$desktop"
+```
+
+The CLI stages a missing selection on this disk and streams the console
+until interrupted. Click the disclosure beside Source, click the
+composer at bottom right and type. Closing the window interrupts this
+gateway-free run like Ctrl-C. Home uses sample data without a
+gateway. Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
+to require the stored build. Use `display=1` to take focus or `offscreen=1`
+for a memory display. A bare hash runs headless.
+
+When `garden activate "$desktop"` restarts a managed instance into the
+desktop, use `garden halt` on that instance to stop it. The trusted
+bootstrap answers ping and halt even while the display sleeps.
 
 ### Boot a shared G system
 

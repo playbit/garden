@@ -867,12 +867,12 @@ sequenceDiagram
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
   the Instance with READ and WRITE, the agent port's Channel, the peer
-  port's, the build port's, with `gpu=` the GPU port's and the GPU
-  ring, a Memory object (docs/m7.md 3), and the boot space with READ
-  and WRITE (section 9), which is the authority over what the next boot
-  runs, Bedrock included. That list is all the authority there is.
+  port's, the build port's, and for `gpu=` or a source root with a GPU
+  port, that port and the GPU ring (docs/m7.md 3). The boot space has READ
+  and WRITE (section 9), the authority over what the next boot runs,
+  Bedrock included. That list is all the authority there is.
   Init can keep a handle, move it, lend it, or duplicate a subset of its
-  rights. Input comes as separate read and write grants. The compositor
+  rights. Input comes as separate read and write grants. The packaged compositor
   receives a nontransferable read clone. The gateway receives the input
   injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
 - **Recovering the desktop.** Init lends the compositor the Display and the
@@ -953,20 +953,56 @@ sequenceDiagram
   of the Bedrock executable, written as a lowercase hex string literal
   or a G string constant. It is part of the checked function and its source
   closure. At startup the function takes `endpoint int`. Its SEND end
-  authorizes one readiness message, the integer 1. The root sends it after
-  its own startup checks. It creates channels and starts children with
-  `spawn prog`, choosing the program, the direction of each boot grant and
-  any namespace bindings in G.
+  authorizes one readiness message, the integer 1. Before declaring
+  readiness the root can send 2 once with a reply writer for a buffered
+  channel. Init moves Display (read and write), Input (read), GPU ring
+  (read and write) and GPU port (send and receive) in one reply, each
+  transferable without duplication. A missing GPU port or failed
+  nonblocking reply ends the attempt. The root creates channels and
+  starts children with `spawn prog`, choosing the program, the direction
+  of each boot grant and any namespace bindings in G.
 - **The C bootstrap.** In a source slot, init admits the staged
   executables to the ordinary program catalog and directly starts the G
   root under the reserved label `#system`. Ordinary app starts and retirement
   exclude `#`, so the heap, default store and descendant table of an app
   labelled `system` remain its own. Init gives the root the readiness endpoint
-  and keeps the Instance, device and boot-space capabilities. Init copies
+  and keeps the Instance, input injection and boot-space capabilities. Init copies
   current to good on readiness only when Bedrock selected current
   automatically for confirmation. The G root's exit ends init, so the
   existing attempt and fallback policy applies. Packaged systems retain
   their own init's role parser and service wiring.
+
+The minimal desktop uses the same GPU relay and Home as the packaged
+desktop. The relay makes a client stream when the root supplies a reply
+writer. Home runs its own compositor without a gateway. The root waits
+until a shown frame includes Home’s own presentation. An earlier cursor
+frame cannot confirm the boot. A second coroutine waits for the relay’s
+grant channel to close. Losing the relay ends the root even when Home
+is waiting for a display tick. A sleeping display leaves both channels
+open and the attempt pending. The names below are ordinary program
+references in [the G function](../src/sys/desktop/root.g).
+
+```mermaid
+sequenceDiagram
+    Init->>Root: Start #system with bootstrap writer
+    Root->>Init: 2 and reply writer
+    Init->>Root: Display, Input reader, GPU ring and port
+    Root->>GPU: Spawn sys.gpu.main and send ring, port and reply writer
+    GPU->>Root: Client stream, keep grant writer open
+    Root->>Home: Spawn sys.home.main with control and presentation channels
+    Root->>Home: Display, Input reader and client stream
+    Home->>GPU: Present
+    Home->>Root: First frame shown
+    Root->>Init: 1
+    opt Automatic current
+        Init->>Init: Copy current to good
+    end
+    opt Managed VM
+        CLI->>Init: PING then HALT over the agent port
+        Init->>CLI: PONG then DONE
+        Init->>Init: Halt the instance
+    end
+```
 
 - **C programs are leaves.** `make` writes an entry of kind
   `binary` per C program into `src/c/`, which git ignores, since the
@@ -1153,7 +1189,8 @@ sequenceDiagram
   serves a new root, a new Bedrock binary and the way back. A restart gives the
   new Bedrock no binaries and drops the test line's program catalog, so an
   instance booted from a line installs its first root this way. A run
-  that made a GPU ring (`gpu=`, or a root whose line names a GPU cell) has `vzrun` give the ring back first,
+  that made a GPU ring (`gpu=` or a source root with a GPU port) has
+  `vzrun` give the ring back first,
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.

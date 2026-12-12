@@ -1658,7 +1658,8 @@ string constant containing the 64 lowercase hexadecimal digits of the
 Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
-startup complete. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
+on the same endpoint. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
 
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
