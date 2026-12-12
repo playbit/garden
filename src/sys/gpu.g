@@ -239,14 +239,6 @@ fn client relay wchan Boot -> std.wgpu.Grant = {
   try recv reply
 }
 
-fn offer caps ref Caps, k int, cell u32, voucher int, name u32, reply wchan Grant -> bool = {
-  let requests, inbox = channel Ask
-  let out, replies = channel std.wgpu.Note
-  if !std.mailbox.post reply Grant { tx = Some requests, rx = Some replies } then return false
-  attach caps k cell voucher name out inbox
-  true
-}
-
 fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
   var k = -1
   var count = 0
@@ -261,7 +253,10 @@ fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
     print "gpu: a stream for a vouched cell refused: no place but the one kept for a client init names\n"
     return
   }
-  if offer caps k 0 (voucher + 1) name (clone reply) then {
+  let requests, inbox = channel Ask
+  let out, replies = channel std.wgpu.Note
+  if std.mailbox.post reply Grant { tx = Some requests, rx = Some replies } then {
+    attach caps k 0 (voucher + 1) name out inbox
     minted = minted + 1
     print "gpu: stream " (k + 1) ": made for a cell its client vouches for\n"
   } else {
@@ -334,7 +329,11 @@ fn boot caps ref Caps, b ref Boot = {
   }
   if b.kind == u32 BootClient && old < 0 then {
     if let answer = b.answer then {
-      if free < 0 || !offer caps free b.cell 0 0 answer then ringfailed caps "cannot grant the requested client stream"
+      if free < 0 then ringfailed caps "no space for the requested client stream"
+      let requests, inbox = channel Ask
+      let out, replies = channel std.wgpu.Note
+      if !std.mailbox.post answer Grant { tx = Some requests, rx = Some replies } then ringfailed caps "cannot grant the requested client stream"
+      attach caps free b.cell 0 0 out inbox
       seen = seen + 1
       return
     }
