@@ -202,7 +202,9 @@ static void parent(void) {
     /* Already reached. */
     EXPECT(cell_wait_until(1) == 0, "a deadline long past");
     EXPECT(cell_wait_until(now()) == 0, "a deadline of now");
-    EXPECT(hcall(SYS_OP_WAIT, now() + MS, 1, 0, 0, 0, 0) == SYS_E_INVALID, "a nonzero b");
+    EXPECT(
+        hcall(SYS_OP_WAIT, now() + MS, UINT64_C(0x100000001), 0, 0, 0, 0) == SYS_E_INVALID,
+        "a CQ head argument out of range");
     SAY("waituntil: a deadline already reached is 0 at once\n");
 
     /* Alone, asleep: no deadlock. */

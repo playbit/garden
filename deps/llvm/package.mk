@@ -4,8 +4,6 @@ LLVM_SHA256 := d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da
 LLVM_ARCHIVE := llvm-project-$(LLVM_RELEASE).src.tar.xz
 LLVM_SOURCE_URL := https://github.com/llvm/llvm-project/releases/download/llvmorg-$(LLVM_RELEASE)/$(LLVM_ARCHIVE)
 LLVM_SOURCE := _build/deps/llvm-$(LLVM_SHA256)/src
-LLVM_BUILD := _build/deps/llvm-$(LLVM_SHA256)/build
-LLVM_HELPER := $(LLVM_BUILD)/bin/garden-llvm
 
 $(LLVM_SOURCE)/source.ok: deps/llvm/aarch64-elf.patch
 	@mkdir -p $(@D)
@@ -18,6 +16,10 @@ $(LLVM_SOURCE)/source.ok: deps/llvm/aarch64-elf.patch
 	  tar -mxJf "$$archive" -C $(@D) --strip-components=1; \
 	  patch -s -F 0 -d $(@D) -p1 < $<
 	@touch $@
+
+ifeq ($(TARGET),macos)
+LLVM_BUILD := _build/deps/llvm-$(LLVM_SHA256)/build
+LLVM_HELPER := $(LLVM_BUILD)/bin/garden-llvm
 
 # Reconfigure only when the flags baked into cc1 actually change, including
 # an override on the make command line.
@@ -60,3 +62,4 @@ $(LLVM_DIST): $(LLVM_BUILD)/compiler.ok deps/llvm/package.sh
 	@awk 'NR > 1 && $$1 != "/usr/lib/libSystem.B.dylib" && $$1 != "/usr/lib/libc++.1.dylib" { print; bad=1 } \
 	  END { exit bad }' $(LLVM_BUILD)/helper.dylibs
 	@deps/llvm/package.sh "$(LLVM_SOURCE)" "$(LLVM_BUILD)" "$@"
+endif

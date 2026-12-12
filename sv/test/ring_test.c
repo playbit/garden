@@ -2955,7 +2955,9 @@ static void wait_deadline(void) {
     a->ring->cq_tail = a->cq_head;
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1 }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = m.clock + 1000 }) == 0);
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1, .b = 1 }) == SYS_E_INVALID);
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .a = 1, .b = UINT64_C(0x100000001) })
+        == SYS_E_INVALID);
     for (uint32_t event = 0; event < 2; event++) {
         uint64_t until = event ? UINT64_MAX : m.clock + 20000;
         uint32_t pos = a->ring_tail;
@@ -2983,6 +2985,48 @@ static void wait_deadline(void) {
         CHECK(a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT].result >= (int64_t)m.clock - 1000);
         a->ring->cq_tail = a->cq_head;
     }
+}
+
+static void wait_after_head(void) {
+    struct cell* a = sv_cell(0);
+    /* The second wait observes UINT32_MAX and wakes when the head wraps. */
+    a->cq_head = UINT32_MAX - 2;
+    a->ring->cq_head = a->cq_head;
+    a->ring->cq_tail = a->cq_head;
+    for (uint32_t arrives = 0; arrives < 2; arrives++) {
+        uint32_t tail = a->ring->cq_tail;
+        cell_committed(a, 7);
+        uint64_t head = (uint64_t)a->cq_head + 1;
+        uint64_t until = m.clock + 20000;
+        uint32_t pos = a->ring_tail;
+        a->ring->slots[pos] = (struct sys_slot){ .op = SYS_OP_WAIT, .a = until, .b = head };
+        a->ring->head = (pos + 1) % SYS_RING_SLOT_COUNT;
+        CHECK(!mail_step(0));
+        CHECK(a->state == CELL_WAITING && a->ring_tail == pos);
+        cell_deliver(a); /* a delivery with no new entry leaves it asleep */
+        CHECK(mail_step(0) && a->state == CELL_WAITING);
+        if (arrives) {
+            cell_committed(a, 8);
+            CHECK(a->state == CELL_RUNNABLE);
+        } else {
+            m.clock = until;
+        }
+        CHECK(!mail_step(0) && a->ring_tail == a->ring->head);
+        CHECK(a->ring->slots[pos].result == (arrives ? 2 : 0));
+        CHECK(a->ring->cq_tail == tail && a->cq_head - tail == 1 + arrives);
+        if (arrives) {
+            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .b = head }) == 2);
+        }
+        a->ring->cq_tail = a->cq_head;
+    }
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        cell_committed(a, 1 + i);
+    }
+    uint64_t head = (uint64_t)a->cq_head + 1;
+    CHECK(a->cq_head - a->ring->cq_tail == SYS_CQ_ENTRIES);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_WAIT, .b = head }) == SYS_E_FULL);
+    CHECK(a->cq_head - a->ring->cq_tail == SYS_CQ_ENTRIES);
+    a->ring->cq_tail = a->cq_head;
 }
 
 /* slot's cell rings n slots, having read its events, and its thread, or
@@ -3378,6 +3422,7 @@ static void pull_if_sent(void) {
     pull_made_now();
     pull_after_parked_wait();
     wait_deadline();
+    wait_after_head();
     wait_deadline_handoff();
 }
 

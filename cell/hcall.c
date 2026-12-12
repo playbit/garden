@@ -417,6 +417,16 @@ int64_t cell_wait_until(uint64_t deadline) {
     return n;
 }
 
+uint32_t cell_event_head(void) {
+    return ring->cq_head;
+}
+
+int64_t cell_wait_after(uint32_t head, uint64_t deadline) {
+    int64_t n = hcall(SYS_OP_WAIT, deadline, (uint64_t)head + 1, 0, 0, 0, 0);
+    cell_assert(n >= 0 || n == SYS_E_FULL);
+    return n;
+}
+
 const struct sys_event* cell_event_wait(void) {
     /* Bound: a WAIT completes with an event, which the runtime may take,
      * or once with 0 behind a refused send the program pushed, after which
