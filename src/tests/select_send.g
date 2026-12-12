@@ -58,15 +58,15 @@ fn counted calls ref int, v int -> int = {
   v
 }
 
--- Both cases share one wake. Only the first may send, even on retry.
+-- A competing sender can take the opportunity first. Retrying must
+-- reuse the value even when it takes more than one wake.
 fn offer tx wchan int, v int -> int = {
   var calls = 0
   let which = select {
     until (monotime () + 2sec) => panic "send timed out"
     send tx (counted calls v) => v
-    send tx (counted calls 100) => panic "later case"
   }
-  assert calls == 2
+  assert calls == 1
   which
 }
 
@@ -112,6 +112,8 @@ fn handles = {
 -- select parks. This reader then pulls through the supervisor.
 fn read rx rchan int -> int = try recv rx
 
+-- Both cases share one wake, with no competitor to take the credit.
+-- The first offer wins on retry and the other handle must drop.
 fn choose tx wchan wchan int, win wchan int, other wchan int = {
   select {
     send tx win => { }
