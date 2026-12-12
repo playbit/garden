@@ -1324,15 +1324,20 @@ all parts. A namespace must fit in one Source request (1,047,200 bytes).
 Home refuses a larger text without applying a prefix. If the draft
 changed under the editor, copy your edits and reopen the draft.
 
-The editor resumes the session named in its header. For `main` this
+The editor resumes the session named in its header. A clean session
+follows the latest branch commit on open. A draft with saved edits
+keeps its own tree and base. For `main` this
 is `home-main`, with `home-runtime` for the runtime so you can try
 that separately. For `stable` it is `home-stable`. A thread with its
 own ref uses its ordinary work session. While the browser shows
 `main` before that ref exists, the editor also uses the main draft.
 
-**Commit draft...** reviews changes across the session. **Commit**
-checks the graph and commits the saved changes together to the branch
-shown. Closing the editor leaves saved work in the session.
+**Commit draft...** reviews changes across the session against the
+commit the draft started from. **Commit** checks the graph and commits
+the saved changes together to the branch shown. If a concurrent commit
+requires a merge, Source keeps the merge in that session. Inspect it
+with `garden src conflicts <session>` and finish the merge before
+reopening the editor. Closing the editor leaves saved work in the session.
 **Discard edits** discards just the changes since the last save.
 
 ### Editing the shared runtime

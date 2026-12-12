@@ -63,7 +63,7 @@ fn open c int, name str, t int = {
   if origin == data.MAIN then session = look.words (if runtime () then "home-runtime" else "home-main")
   if origin == data.STABLE then session = look.words "home-stable"
   trim digest
-  ask Reading
+  ask Opening
 }
 
 fn close = {
@@ -77,10 +77,10 @@ fn sendone g ref std.gateway.Gateway -> bool = {
   let check = sha256 (encode draft)
   match phase {
     Reading => gateway.source g gateway.SourceSessions 0 session "" "" "" ""
-    Opening => gateway.source g gateway.SourceOpen 0 session branch "" "" ""
+    Opening => gateway.source g gateway.SourceOpen gateway.SOURCE_RESUME session branch "" "" ""
     Loading => gateway.sourceat g gateway.SourceShow (gateway.SOURCE_IF_SESSION | gateway.SOURCE_NAMESPACE) session branch namespace "" "" 0 check
     Saving => gateway.sourceat g gateway.SourceReplaceAll gateway.SOURCE_IF_SESSION session branch namespace "" document[0..length] 0 check
-    Reviewing => gateway.diff g branch session
+    Reviewing => gateway.sourceat g gateway.SourceDiff gateway.SOURCE_IF_SESSION session branch "" "" "" 0 check
     Committing => gateway.sourceat g gateway.SourceCommit gateway.SOURCE_IF_SESSION session branch "" "" "Edit source in Home" 0 check
     Building => gateway.sourceat g gateway.SourceBuild (gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT) "" session "" "" "" 0 draft.root
     Starting => gateway.restart g target.program target.follows digest (u64 target.id) target.incarnation
@@ -93,9 +93,19 @@ fn started id int, inc u64 = if phase == Starting then {
   newinc = inc
 }
 
+-- A conflicting commit has already saved a merge session. It no
+-- longer accepts ordinary edits, even after closing and reopening.
+fn pending = {
+  phase = Failed
+  note "Source saved a pending merge. Check it with garden src conflicts "
+  data.addtext (ref message) session
+  data.addtext (ref message) ". Resolve the draft and commit it before reopening."
+}
+
 fn answer result int, text str, err str = {
-  if phase == Reading && result == std.gateway.SOURCE_CHANGED then {
-    ask Opening
+  if phase == Committing && result == 3 then {
+    data.touched session
+    pending ()
     return
   }
   if result < 0 || phase != Starting && result != 0 then {
@@ -106,8 +116,12 @@ fn answer result int, text str, err str = {
     ask Reading
   } else if phase == Reading then {
     let n = branch.len
-    if text.len != n + 196 || !data.same text[0..n] branch || !look.ishex text[n + 1..n + 65] || !look.ishex text[n + 66..n + 130] || !data.same text[n + 131..n + 195] real.ZERO_HASH then {
-      fail "This session belongs to a different branch or has a pending merge."
+    if text.len != n + 196 || !data.same text[0..n] branch || !look.ishex text[n + 1..n + 65] || !look.ishex text[n + 66..n + 130] || !look.ishex text[n + 131..n + 195] then {
+      fail "This session does not match the selected branch."
+      return
+    }
+    if !data.same text[n + 131..n + 195] real.ZERO_HASH then {
+      pending ()
       return
     }
     draft = real.Draft { look.unhex text[n + 1..n + 65], look.unhex text[n + 66..n + 130] }
@@ -328,7 +342,7 @@ fn view = {
         ui.box { w = ui.FILL } {
           ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.BLACK ui.Start
         }
-        if digest.len > 0 then ui.text (look.short digest) source.PROSE else ui.text session source.PROSE
+        if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) source.PROSE else ui.text session source.PROSE
       }
       if phase == Editing then edit () else if phase == Choosing then choose () else if phase == Confirm then {
         ui.text "Commit all saved changes in this draft?" look.BLACK

@@ -75,6 +75,8 @@ def exercise(profile):
                "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin",
                "_build/apps/source.bin", "_build/apps/home.g.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
+        # A draft opened before the first import has no base commit.
+        garden("src", "open", "main", "home-main")
         garden("src", "import", tree)
         for app in ("probe.main", "witness.main"):
             garden("start", garden("src", "hash", "main", app).split()[1], app + "@main")
@@ -138,6 +140,25 @@ def exercise(profile):
         wait(lambda: "no longer matches" in garden("tree"), "stale draft refusal")
         assert garden("src", "diff", "main", "home-main").strip() == "+ probe.FRESH"
         print("Stale prelude edit refused, concurrent edit retained", flush=True)
+        click("Discard edits")
+
+        # Another draft moves the branch and edits the same definition.
+        # The preview must show the work in home-main alone.
+        garden("src", "open", "main", "peer")
+        garden("src", "put", "peer", "probe", stdin="const PEER int = 12\nconst FRESH int = 13\n")
+        garden("src", "commit", "peer", "Concurrent change")
+        click("Edit prelude...")
+        click("Commit draft...")
+        wait(lambda: locate("Commit"), "review against draft base")
+        preview = garden("tree")
+        assert "+ probe.FRESH" in preview and "probe.PEER" not in preview
+        click("Commit")
+        wait(lambda: "pending merge" in garden("tree"), "saved merge session")
+        assert "probe.FRESH" in garden("src", "conflicts", "home-main")
+        click("Close")
+        click("Edit prelude...")
+        wait(lambda: "pending merge" in garden("tree"), "reopened merge session")
+        print("Review excluded peer edits and Home reported the saved merge", flush=True)
     finally:
         try:
             if (BUILD / (name + ".pid")).exists():

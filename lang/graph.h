@@ -154,6 +154,7 @@ int graph_valid(struct graph* g);
 /* The operations of docs/source.md 6. where is a session's name, a ref's
  * name or 64 hexadecimal digits of a commit. */
 int graph_open(struct graph* g, const char* ref, const char* session);
+int graph_resume(struct graph* g, const char* ref, const char* session);
 int graph_sessions(struct graph* g);
 int graph_abort(struct graph* g, const char* session);
 /* A put changes the definitions of the text that exist where they stand
@@ -213,6 +214,7 @@ int graph_find(struct graph* g, const char* where, const char* name);
 int graph_check(struct graph* g, const char* where);
 int graph_hash(struct graph* g, const char* where, const char* name);
 int graph_log(struct graph* g, const char* where);
+/* A NULL left side means the empty tree of a draft with no base commit. */
 int graph_diff(struct graph* g, const char* a, const char* b);
 /* The apps at the ref's head on out, a line each in the order of their
  * full names (lang/apps.c, apps_print), from the ref's app index, which a

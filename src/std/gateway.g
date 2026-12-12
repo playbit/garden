@@ -271,6 +271,7 @@ type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | Sourc
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
+const SOURCE_RESUME u32 = 4096
 const SOURCE_IF_ROOT u32 = 16
 const SOURCE_RUNTIME u32 = 1024
 const SOURCE_LINK u32 = 2048

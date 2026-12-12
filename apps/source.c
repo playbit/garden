@@ -1430,6 +1430,12 @@ static int request_fields(const struct source_request* q) {
         flags |= SOURCE_NAMESPACE;
         u = F_WHERE | F_NAME0;
     }
+    if (q->kind == SOURCE_OPEN)
+        flags = SOURCE_RESUME;
+    if (q->kind == SOURCE_DIFF && (q->flags & SOURCE_IF_SESSION)) {
+        flags = SOURCE_IF_SESSION;
+        u = F_SESSION | F_WHERE;
+    }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
     {
@@ -1893,6 +1899,12 @@ static int64_t run(const struct source_request* q) {
                 "The source session no longer matches the expected ref, base and draft tree.\n");
             return SOURCE_CHANGED;
         }
+        if (q->kind == SOURCE_DIFF) {
+            /* A concurrent commit can move the ref without changing the draft. */
+            char base[65];
+            graph_hex(s.base, base);
+            return graph_diff(g, zero(s.base, 32) ? NULL : base, q->session);
+        }
     }
     if (q->kind != SOURCE_COMMIT && (q->flags & SOURCE_IF_ROOT)) {
         struct where w;
@@ -1905,7 +1917,10 @@ static int64_t run(const struct source_request* q) {
     }
     const char* read_at = q->flags & SOURCE_IF_SESSION ? q->session : q->where;
     switch (q->kind) {
-        case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
+        case SOURCE_OPEN:
+            return q->flags & SOURCE_RESUME
+                     ? graph_resume(g, q->where, q->session)
+                     : graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
         case SOURCE_ABORT:    return graph_abort(g, q->session);
         case SOURCE_PUT:      return graph_put(g, q->session, q->name, transfer, q->text, after);
