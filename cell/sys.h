@@ -630,7 +630,8 @@
  * READY and ENDED events of the cells whose Cell capabilities it holds
  * (docs/mailbox.md 6); INPUT events; then the cell's TAKEN and CLOSED
  * events in the order they arose; then messages, oldest first. WAIT
- * completes once the CQ is not empty, with the number of unread events;
+ * completes once the CQ is not empty, or once its head moves past the
+ * caller's observation if given, with the number of unread events;
  * the cell reads them in place and releases each by advancing cq_tail,
  * oldest first. The unread entries are the cell's, which sv does not
  * write: to release one behind the oldest, the cell moves those before
@@ -715,26 +716,29 @@
                                 /* SYS_E_AGAIN with SYS_MSG_ROOM,            */
                                 /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
 #define SYS_OP_WAIT 9           /* a = a deadline, a reading of SYS_OP_CLOCK, */
-                                /* or 0 for none. result = the number of     */
-                                /* unread events on the CQ, at least 1 but   */
-                                /* for the cases below. The one op that does */
-                                /* not complete inside the doorbell: with    */
-                                /* the CQ empty the cell stops with its tail */
+                                /* or 0 for none. b = 0 to wait for an unread */
+                                /* event, or the observed uint32_t cq_head   */
+                                /* plus 1 as a uint64_t to wait for arrivals */
+                                /* since that observation. result = unread   */
+                                /* events in the CQ. A cell waiting stops    */
+                                /* with its submission tail                  */
                                 /* at this slot, and when sv appends an      */
                                 /* event it sets the result, serves the      */
                                 /* slots after this one and resumes the      */
                                 /* cell. 0 when the clock reaches the        */
-                                /* deadline with the CQ still empty, at once */
+                                /* deadline with no qualifying event, at once */
                                 /* for a deadline already reached: a cell's  */
                                 /* timer, which its runtime shares out among */
                                 /* its program's (docs/m3.md 2).             */
+                                /* SYS_E_FULL when waiting for arrivals and  */
+                                /* the unchanged CQ has no room.             */
                                 /* SYS_E_INVALID, at once, when a MSG_RECV   */
                                 /* of the same doorbell was refused with     */
-                                /* other than SYS_E_CLOSED and the CQ is     */
-                                /* empty: a pushed pull's refusal            */
+                                /* other than SYS_E_CLOSED and there is no   */
+                                /* qualifying event: a pushed pull's refusal */
                                 /* (docs/mailbox.md 4). 0, at once, when the */
                                 /* latest MSG_SEND before it in the same     */
-                                /* doorbell was refused and the CQ is empty: */
+                                /* doorbell was refused and no event qualifies: */
                                 /* nothing was sent, so the cell does not    */
                                 /* wait for its answer (docs/mailbox.md 3).  */
                                 /* The same doorbell, in both: the slots     */

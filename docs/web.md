@@ -13,6 +13,8 @@ flowchart LR
   subgraph tab["a browser tab"]
     subgraph wasm["unkernel: Linux as WebAssembly"]
       sv["sv (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
+      cells -- "Source sends emitted C" --> cc["optional guest Clang and LLD"]
+      cc -- "flat cell binary" --> cells
     end
     page["the page: host/web"]
     cells -- "GPU ring, shared pages (kwshm)" --- page
@@ -56,6 +58,27 @@ then `run=programs/<namespace>/<name>.g`. The packer also writes
 manifest entries to start init when a cell or catalog program has blob slots.
 Run `node tests/web-boot.mjs` to check init selection and blob read-base validation.
 
+## Compiling in the browser
+
+Build the optional compiler image with `gmake TARGET=web web-compiler`.
+It uses the [guest compiler build dependencies](running.md#build-dependencies)
+and packs Clang, LLD and the web SDK into `_build/web/garden-compiler.cpio`.
+The archive carries the compiler and runtime notices under `/cc/licenses`.
+With `compiler=1` the page selects this image and its resource manifest,
+then enables the compiler.
+The compiler service generates a fresh cache key inside the guest for the
+tab's in-memory store. Compiled binaries can be reused until the tab reloads.
+
+With the local server above running, verify Hello from source in Chromium:
+
+```sh
+node tests/web-compiler.mjs /path/to/chromium
+```
+
+The test imports `tests.hello.main` and its prelude, times a cold Source build,
+and starts Hello by program hash. It checks that Clang and LLD each ran
+once and that the cell printed its greeting and exited successfully.
+
 ## The target
 
 `TARGET=web` builds in `_build/web`, beside the default target's
@@ -65,10 +88,8 @@ the Mac's are compiled for more (docs/m1.md 2.6), and `sv` here refuses
 to start one of those: a binary says what it needs of the CPU
 (cell/sys.h, `SYS_BINARY_ISA`). A binary is named by
 the hash of its bytes, so the two targets' binaries of one program are
-two binaries. A build's identity for the build port is the hash of the
-SDK it was made with, the compiler's flags among it
-(host/macos/compilerboot.swift), and that is the key a cache of compiled
-code has to carry beside the program's hash: none is kept yet.
+two binaries. The [compiler cache identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
+includes the SDK and the compiler's flags as well as the Source cell's identity.
 
 ## What sv does on this host
 

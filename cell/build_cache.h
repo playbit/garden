@@ -35,10 +35,11 @@ struct build_identity {
 /* On the same private endpoint a source hash asks for the root code hash
  * of that exact local closure. Both hashes are 32 bytes, an error is int64_t. */
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
+#define BUILD_REQUEST_NS      UINT64_C(90000000000)
 struct build_request {
     struct build_identity identity;
     uint8_t               source[32]; /* for staging: restrict lookup to this checked closure */
-    uint64_t              deadline;   /* absolute guest counter ticks from init */
+    uint64_t              deadline;   /* absolute SYS_OP_CLOCK nanoseconds from init */
 };
 
 /* Counted edges follow the fixed header in the cache. Only these bytes,

@@ -1074,7 +1074,11 @@ static bool lend_kick(struct cell* c) {
  * finds runnable again at its next turn (lend_turn). A paused cell stays
  * in WAIT, its events on its queue, until it is resumed (cell_pause). */
 void cell_wake_if_waiting(struct cell* k) {
-    if (k->state != CELL_WAITING || k->paused || k->page_reply || k->cq_head == k->ring->cq_tail) {
+    if (k->state != CELL_WAITING || k->paused || k->page_reply) {
+        return;
+    }
+    uint32_t before = k->wait_after ? (uint32_t)(k->wait_after - 1) : k->ring->cq_tail;
+    if (k->cq_head == before) {
         return;
     }
     sv_cell_state_set(k, CELL_RUNNABLE);
@@ -1385,34 +1389,37 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     return handle;
 }
 
-/* WAIT: completes with the number of unread events when the CQ is not
- * empty: 1, with the result set. Otherwise the cell waits: 0, the slot
+/* WAIT: completes with the number of unread events once the queue meets
+ * the caller's condition: nonempty, or a head different from its reading.
+ * Otherwise the cell waits: 0, the slot
  * stays pending; unless a MSG_RECV of this doorbell was refused with
- * other than SYS_E_CLOSED, after which a WAIT on an empty CQ completes
+ * other than SYS_E_CLOSED, after which a WAIT completes
  * with SYS_E_INVALID instead (docs/mailbox.md 4, Decision 17 of
  * docs/mailbox.md 13): the pull was pushed with the WAIT and nobody read
  * its result, and a cell parked on a pull it never made would never
  * wake; back in the cell, the runtime's check of its pushed pulls' results
  * at the doorbell's return, or of the WAIT's own result, ends the cell
  * with a fault record. And unless the latest MSG_SEND of this doorbell was
- * refused, after which a WAIT on an empty CQ completes with 0
+ * refused, after which a WAIT completes with 0
  * (docs/mailbox.md 3, Decision 19 of docs/mailbox.md 13): a cell that
  * sends and waits for the answer in one doorbell sent nothing, and would
  * wait for an answer nobody owes it; the refusal is in the send's slot. A refused pull comes
  * first: it is a bug in the program, a refused send is not. And unless
- * the clock has reached the deadline in a, after which a WAIT on an empty
- * CQ completes with 0 as well: at once for a deadline already reached,
+ * the clock has reached the deadline in a, after which a WAIT completes
+ * with 0 as well: at once for a deadline already reached,
  * and for one reached while the cell was parked when its thread, which
  * slept or ran the cell it lent itself to no later (cell_step,
  * cell_wake_by, lend_turn), has the drain served again from this slot
  * (cell_turn). The clock is read only for a WAIT that has
  * a deadline and no event. A bad argument: the error. */
 static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
-    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
+    if (s->b > (uint64_t)UINT32_MAX + 1 || (s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    uint32_t unread = c->cq_head - c->ring->cq_tail;
-    if (unread == 0) {
+    uint32_t tail = c->ring->cq_tail;
+    uint32_t unread = c->cq_head - tail;
+    uint32_t before = s->b ? (uint32_t)(s->b - 1) : tail;
+    if (c->cq_head == before) {
         if (c->pull_refused) {
             slot->result = SYS_E_INVALID;
             return 1;
@@ -1421,9 +1428,13 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             slot->result = 0;
             return 1;
         }
+        if (unread == SYS_CQ_ENTRIES) {
+            return SYS_E_FULL;
+        }
         sv_cell_state_set(c, CELL_WAITING);
         c->parked = 1; /* the rest of this drain is the next turn's to finish (cell_turn) */
         c->wait_until = s->a;
+        c->wait_after = s->b;
         return 0;
     }
     slot->result = (int64_t)unread;
@@ -2526,8 +2537,8 @@ static uint32_t ring_next(uint32_t pos) {
 
 /* Serves the pending slots in order and publishes the tail. The task is
  * stopped while this runs, so the ring cannot change under us; each slot is
- * still copied out before validation. Serving stops at a WAIT with an empty
- * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
+ * still copied out before validation. Serving stops at a WAIT whose event
+ * condition is unmet (the cell waits, tail at that slot) and after an EXIT (the cell is
  * done). Two callers: the doorbell message (cell_drain), which starts a
  * doorbell and clears what pull_refused, send_refused, send_done and
  * send_waits say of the one before, and the thread that runs a cell
