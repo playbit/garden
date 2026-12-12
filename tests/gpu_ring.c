@@ -14,7 +14,7 @@
  * vzrun closes the ring with no room to say so in a frame, and the cell,
  * its answers taken, reads in the ring's header that it is closed where
  * it would have slept.
- * The cell's exit count in sv's summary shows that the ring's traffic
+ * The cell's exit count in Bedrock's summary shows that the ring's traffic
  * leaves the cell only for a knock. */
 #include "cell/cell.h"
 #include "cell/gpu.h"

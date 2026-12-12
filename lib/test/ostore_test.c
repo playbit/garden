@@ -888,7 +888,7 @@ static void m_commit(uint32_t np) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
         /* Half the writes say which pages may have changed, the pages that
-         * did and a few more, as sv's diff against a shadow does; a page
+         * did and a few more, as Bedrock's diff against a shadow does; a page
          * of zeros before and after without its bit is garbage in src,
          * which the core must not read. */
         /* Submit half the all-zero revisions as whole-block discards,

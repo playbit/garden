@@ -1,4 +1,4 @@
-/* Preprocessed with the same cell addresses as the supervisor. */
+/* Preprocessed with the same cell addresses as Bedrock. */
 #include "cell/sys.h"
 ENTRY(memcpy)
 SECTIONS {

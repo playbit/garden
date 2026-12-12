@@ -1,7 +1,7 @@
 /* cell/sync.h: the sync Channel between the replicator and a cell whose
  * store it fills while the cell runs (docs/kvr.md 5): what the replicator
  * sends on the cell's end, the boot info's sync word, and what the cell's
- * runtime (cell/kv.c) answers. sv copies these and parses none. */
+ * runtime (cell/kv.c) answers. Bedrock copies these and parses none. */
 #ifndef CELL_SYNC_H
 #define CELL_SYNC_H
 

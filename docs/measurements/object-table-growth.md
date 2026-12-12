@@ -8,7 +8,7 @@ kept with no object goes back to the host where the machine's room is
 short. This entry times `tests/hello` before and after, and counts
 `sv`'s static data, its startup estimate and the cells that live at
 once.
-[How many cells](../m6.md#5-cells-at-run-time) · [sv/cap.c](../../sv/cap.c) · [tests/cells](../../tests/cells.c)
+[How many cells](../m6.md#5-cells-at-run-time) · [bedrock/cap.c](../../bedrock/cap.c) · [tests/cells](../../tests/cells.c)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB unless said, `incognito=1`. Other

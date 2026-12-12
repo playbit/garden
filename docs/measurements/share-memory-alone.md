@@ -6,7 +6,7 @@ object is bytes of its owner's share of memory, 430 for its entry and
 its rows and 68 KiB more for a Channel endpoint's queue, and a live cell
 is a megabyte of the share it is charged to. This entry times
 `tests/hello` before and after and counts the cells that live at once.
-[How many cells](../m6.md#5-cells-at-run-time) · [sv/cap.h](../../sv/cap.h) · [tests/cells](../../tests/cells.c)
+[How many cells](../m6.md#5-cells-at-run-time) · [bedrock/cap.h](../../bedrock/cap.h) · [tests/cells](../../tests/cells.c)
 
 The [usual machine](README.md#the-usual-machine): M5 Max host, Garden VM
 with EL0 cells, four vCPUs, 2,048 MiB unless said, `incognito=1`. Other

@@ -1,8 +1,8 @@
-// host/web/input.js: the window's keyboard and pointer, for sv
-// (docs/vzrun.md 1; sv/input.c). What vzrun's view sends on the input
-// port the page sends on the same port, a vsock stream here (sv/port.c):
+// host/web/input.js: the window's keyboard and pointer, for Bedrock
+// (docs/vzrun.md 1; bedrock/input.c). What vzrun's view sends on the input
+// port the page sends on the same port, a vsock stream here (bedrock/port.c):
 // an 8-byte evdev header, plus the layout and text on a key record.
-// EV_SYN ends a report. sv
+// EV_SYN ends a report. Bedrock
 // looks for the port when its line has window=1.
 import { PORT_VSOCK } from "./gpu.js";
 
@@ -114,7 +114,7 @@ export class InputHost {
 	#chord = new Set(); // those of them pressed while a Meta key was held
 	#buttons = 0; // the buttons the guest has down, as a pointer event's `buttons`
 	#pressed = false; // a press began on the canvas and a button, any one, is still down
-	#presser = 0; // the pointerId of that press: sv has one pointer
+	#presser = 0; // the pointerId of that press: Bedrock has one pointer
 	#wheel = [0, 0]; // what is less than a pixel, kept for the next event
 
 	constructor({ vsock, canvas }) {
@@ -205,8 +205,8 @@ export class InputHost {
 	// The distance the content is to move, in the screen's pixels, on both
 	// axes as vzrun's view sends it (host/macos/main.swift): the opposite of
 	// the browser's delta, which is how far the view is to move over the
-	// content. A delta in lines is 40 CSS pixels a line, sv's notch
-	// (sv/input.c), and one in pages the canvas's height; the screen's
+	// content. A delta in lines is 40 CSS pixels a line, Bedrock's notch
+	// (bedrock/input.c), and one in pages the canvas's height; the screen's
 	// pixels to a CSS pixel are the surface's (host/web/gpu.js, Surface.now).
 	#scroll(e) {
 		e.preventDefault();

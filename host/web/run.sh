@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # host/web/run.sh, in the VM: host/web/vm.sh run.sh <log name> <timeout s>
-# <sv words and test names...>. Boots _build/web/garden.cpio (mkcpio.sh) on
+# <Bedrock words and test names...>. Boots _build/web/garden.cpio (mkcpio.sh) on
 # Garden's unkernel kernel under Node, with a 1 GiB store on unkernel's block
-# device, /dev/wda, which store= tells sv. A name is a test of the
+# device, /dev/wda, which store= tells Bedrock. A name is a test of the
 # initramfs: hello is /garden/_build/tests/hello.bin, hello.g its G twin.
 # Each console line is stamped with the host's milliseconds since the start
 # and kept in _build/web/run-<log name>.log.
@@ -12,7 +12,7 @@
 #   NOJIT=1        kwemu's interpreter only
 #   MEM=<MiB>      the guest's memory, 2048 without it
 #
-# unkernel's CLI exits 0 whenever the guest powers off, which is how sv
+# unkernel's CLI exits 0 whenever the guest powers off, which is how Bedrock
 # ends every run: the result is what was printed.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

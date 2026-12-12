@@ -24,9 +24,9 @@ def boot(directory, disk, words, *markers, fault_slot=None):
     result = subprocess.run(command(directory, disk, words), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=55, check=True)
     log = result.stdout
-    faults = re.findall(r"^sv: cell ([0-9]+): fault:", log, re.MULTILINE)
+    faults = re.findall(r"^bedrock: cell ([0-9]+): fault:", log, re.MULTILINE)
     expected_faults = [] if fault_slot is None else [str(fault_slot)]
-    if any(s not in log for s in (*markers, "sv: all cells exited")) or faults != expected_faults or "FAILED" in log:
+    if any(s not in log for s in (*markers, "bedrock: all cells exited")) or faults != expected_faults or "FAILED" in log:
         raise RuntimeError(log)
     print(words, *markers, sep=" | ", flush=True)
     return log
@@ -57,7 +57,7 @@ def run(directory, args):
 
     def starter(binary, *markers, options="", drive=disk):
         return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
-                    "sv: cell 11: exit 0:", *markers)
+                    "bedrock: cell 11: exit 0:", *markers)
 
     starter("/garden/worker.bin", "four grants moved on retry",
             "a root ended at the drop of its Cell handle")
@@ -70,7 +70,7 @@ def run(directory, args):
             "both named spawns retried after writer exit, inherited heap alias refused",
             "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
     boot(directory, admission, "first=1 -- /tests/spawn_count.g.bin /garden/init.bin",
-         "sv: cell 11: exit 0:", '"fred": sv refused the spawn arguments or data spaces (SYS_E_INVALID)',
+         "bedrock: cell 11: exit 0:", '"fred": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)',
          fault_slot=0)
     starter("/tests/spawnbinding.bin", "parent WRITE retained")
     starter("/tests/snap_roots.g.bin", "first child sees 1, second child sees 2")

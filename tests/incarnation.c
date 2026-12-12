@@ -79,7 +79,7 @@ static void counter(void) {
 
 /* A boot message's capability is the Instance's: kept; any other dropped. */
 static void boot_message(const struct sys_event* e, struct sys_boot_message* m) {
-    EXPECT(e->size == sizeof *m, "a boot message that is not sv's");
+    EXPECT(e->size == sizeof *m, "a boot message that is not Bedrock's");
     memcpy(m, e->payload, sizeof *m);
     for (uint32_t i = 0; i < e->ncaps; i++) {
         if (m->kind == SYS_BOOT_INSTANCE && i == 0) {
@@ -90,7 +90,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
     }
 }
 
-/* The boot messages up to WORDS, sv's last for a line with no binary but
+/* The boot messages up to WORDS, Bedrock's last for a line with no binary but
  * init's, the Instance among them. */
 static void boot_messages(void) {
     for (;;) {
@@ -153,7 +153,7 @@ static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int6
 
 /* Both records name this cell's slot's share (cell/sys.h, struct
  * sys_inspect_cell): it holds the two live cells at a megabyte each
- * (sv/cap.h, SV_CELL_RAM) and the counter's page, within a limit of whole
+ * (bedrock/cap.h, BEDROCK_CELL_RAM) and the counter's page, within a limit of whole
  * blocks. */
 static void same_share(
     const struct sys_inspect_cell* self, const struct sys_inspect_cell* counter) {

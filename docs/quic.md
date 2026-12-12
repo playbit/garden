@@ -20,7 +20,7 @@ sequenceDiagram
     participant I as Init
     participant A as Client cell
     participant Q as QUIC cell
-    participant S as Supervisor
+    participant S as Bedrock
     participant P as Host peer
     S->>I: UDP Channel
     I->>Q: UDP Channel and service endpoint
@@ -57,20 +57,20 @@ otherwise when the task's lease arrives. A datagram sent with no route is
 still lost, as on the wire, and the transport retransmits it: that is what
 a lease lost later costs. Timers continue to run.
 
-The task owns the NIC across supervisor restarts. Time spent paused counts
+The task owns the NIC across Bedrock restarts. Time spent paused counts
 toward finite leases. If the VM resumes after expiry, it reacquires the
 address. Routine clock corrections preserve the remaining lease.
-Before executing a different stored supervisor, the loader wakes the task
+Before executing a different stored Bedrock, the loader wakes the task
 so earlier system versions can use networking too. When an older worker
 supplies only the route, the provider can still connect to explicit IP
 addresses. A Home-only boot with
-the bundled supervisor leaves the NIC unconfigured.
+the bundled Bedrock leaves the NIC unconfigured.
 
 ```mermaid
 flowchart LR
     Loader[Initial Linux image] --> Init --> Home
     Loader --> DHCP[Sleeping DHCP task]
-    Grant[QUIC role or stored supervisor handoff] -->|Wake| DHCP
+    Grant[QUIC role or stored Bedrock handoff] -->|Wake| DHCP
     DHCP -->|Address and default route| NIC[NAT NIC]
     DHCP -->|Holds a lease| UDP[UDP device]
     Provider[QUIC provider] -->|Asks for the route| UDP
@@ -101,7 +101,7 @@ load cannot occupy its queue or its place on the provider's UDP timer.
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
 address octets. Up to 1,452 bytes follow, including zero for an empty
-datagram. Oversized incoming packets are discarded whole. A full supervisor
+datagram. Oversized incoming packets are discarded whole. A full Bedrock
 mailbox pauses reception. A full mailbox or Linux send buffer returns `SYS_E_FULL`.
 The IPv4 socket sets Don't Fragment. If Linux rejects a send of at most
 1,200 bytes with EMSGSIZE, the device returns a header-only

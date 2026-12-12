@@ -1,4 +1,4 @@
-/* No libc. The one call to sv (cell/task.h, TASK_CALL), exit and
+/* No libc. The one call to Bedrock (cell/task.h, TASK_CALL), exit and
  * rt_sigreturn are the whole Linux interface of a sealed app, with the
  * launcher's close and seal write (linux/cell/launcher.c). The syscall
  * numbers are arm64 UAPI asm-generic/unistd.h. Linux preserves x1..x30

@@ -35,7 +35,7 @@
 //   - ACTIVATE restarts the run, which may end it before its DONE: two
 //     seconds, then the resync PING as above, which the next life's gateway
 //     answers; one is also sent after its DONE;
-//   - any other request is the gateway's, init's or sv's to answer, which
+//   - any other request is the gateway's, init's or Bedrock's to answer, which
 //     they do within a few: 30 seconds between two records.
 // A resync PING that the guest does not answer in five seconds, as when the
 // run restarted under it, is sent again with a new number, until one is.

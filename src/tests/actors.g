@@ -7,10 +7,10 @@
 -- and three results received, in whatever order two cells make them, so
 -- their sum is what is checked. Then drop jobs, the last wchan int, ends
 -- both workers' loops and their cells, and the drop of the third cell's
--- handle ends it where it waits, which sv reports; the results channel
+-- handle ends it where it waits, which Bedrock reports; the results channel
 -- closes with its last sender, which ends main's loop over it. Exit 0.
 -- run: actors: 3 results, sum 60
--- run: sv: cell <n>: stopped ...
+-- run: bedrock: cell <n>: stopped ...
 -- run: actors: the workers ended
 
 fn main = {

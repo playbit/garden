@@ -2,7 +2,7 @@
  * transactions are made durable (docs/m2.md 3). Two seconds of NOP round
  * trips, timed one by one with CNTVCT_EL0: how many, their mean, the
  * longest, and how many took 1 ms or more and 5 ms or more: a commit's
- * own work under sv's lock is about the first, a wait for the drive would
+ * own work under Bedrock's lock is about the first, a wait for the drive would
  * be the second. Three times: beside a cell that commits one page with
  * SYNC in a loop; beside one that commits without SYNC and waits for each
  * COMMITTED event; and alone. The two committers are entries 1 and 2 of

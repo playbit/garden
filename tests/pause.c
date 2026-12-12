@@ -9,13 +9,13 @@
  * holder's, by index and incarnation, are tests/incarnation's); three
  * messages sent to a cell paused in WAIT wait and come in order once it is
  * resumed; a cell paused while it runs on a borrowed thread (the hand-off,
- * docs/m3.md 2), which sv's line says, "paused while running on cell
+ * docs/m3.md 2), which Bedrock's line says, "paused while running on cell
  * <the lender>'s thread", answers once resumed; a paused cell that lent
  * its thread, "paused in WAIT, lent to cell <the worker>", lends on, and
  * the answer it gets meanwhile waits for its resume;
  * a paused cell, running or in WAIT, is ended by the drop of its handle.
  * Then "pause: ok", and the last case, which ends the run: the parent
- * pauses a cell and waits for its answer, which cannot come, and sv
+ * pauses a cell and waits for its answer, which cannot come, and Bedrock
  * reports the deadlock with that cell "paused".
  *   ./run.sh incognito=1 _build/tests/pause.bin */
 #include "cell/cell.h"

@@ -58,7 +58,7 @@ service owns handles, publication, snapshots, conflict resolution and
 indexes. It uses the underlying space and KV facilities for local storage.
 A cell crash drops uncommitted writers. After a service restart, clients
 reopen through a fresh session. Old session tokens cannot designate new
-handles. The supervisor supplies isolation, capabilities, memory, channels
+handles. Bedrock supplies isolation, capabilities, memory, channels
 and durable commits. File operations are requests to the service. Passing
 a file capability to another cell can delegate at most the original
 rights and scope. Filename parsing and file policy live in G.
@@ -554,7 +554,7 @@ windows, or than the guest's memory, maps whole.
 sequenceDiagram
     participant C as Client cell
     participant F as sys.fs
-    participant S as sv
+    participant S as Bedrock
     C->>F: MAP, the whole body
     F->>S: open the record's Space, clone it with READ and TRANSFER
     F-->>C: reply with the capability and the record's size
@@ -568,7 +568,7 @@ sequenceDiagram
     Note over C,S: a second cell that maps the body reads the same unit
 ```
 
-sv loads a 2 MiB block the first time a cell reads it and keeps it in the
+Bedrock loads a 2 MiB block the first time a cell reads it and keeps it in the
 block pool, where every cell that maps the body reads the same unit. The
 units are charged to no cell. A clean unit can be evicted when the pool is
 full and is loaded again at the next read. A mapping copies and reads
@@ -584,7 +584,7 @@ maps. Its runtime opens an extent under the body's capability at a first
 touch and drops the extent's capability to close it, which gives the
 object back. A body of two or more extents takes one small Memory object
 of the mapping cell's too, where the fault handler reads the extents'
-ids. A Space object is `sv`'s, and what pays for it is each capability to
+ids. A Space object is Bedrock's, and what pays for it is each capability to
 it, one object of the share of the cell that holds it, so a cell pays for
 the extents it has open and for none that another cell opened. The
 filesystem pays for the record's handles while it makes the grant, and
@@ -598,7 +598,7 @@ charged for none of it.
 sequenceDiagram
     participant C as Client cell
     participant F as sys.fs
-    participant S as sv
+    participant S as Bedrock
     C->>F: MAP
     F->>S: open the record's Space, clone it
     Note over F,S: sys.fs's slot pays for both handles
@@ -623,7 +623,7 @@ for a transfer, and neither hashes the body.
 The addresses stay the body's until the cell ends, and the runtime holds
 the body's capability for that long. Cache retirement atomically checks for other capabilities to the Space,
 including queued grants and installed mapping tables. A mapped read ends the cell where a block fails its hash or
-the pool has no unit to load it into, and where sv will not open or map
+the pool has no unit to load it into, and where Bedrock will not open or map
 the extent it touches: the cell has no object or no window left for it
 with fewer than two extents open, or the Space is not an extent of
 16 MiB. The cell's log then says which extent, before its fault record.
@@ -741,7 +741,7 @@ An empty range needs neither addresses nor a live session.
 sequenceDiagram
     participant I as Init
     participant C as G cell
-    participant V as Supervisor
+    participant V as Bedrock
     participant F as sys.fs
     participant O as HTTP/3 origin
     I->>F: Look up declared ID
@@ -761,7 +761,7 @@ sequenceDiagram
 ```
 
 A fault requests one aligned 2 MiB chunk, including the short final chunk.
-The supervisor selects the endpoint from the running executable's own
+Bedrock selects the endpoint from the running executable's own
 table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
@@ -792,7 +792,7 @@ sequenceDiagram
     participant C as G cell
     I->>F: Attach scoped inbox, installed ID and length
     I->>C: Start with frozen table
-    C->>F: First use requests offset zero through the supervisor
+    C->>F: First use requests offset zero through Bedrock
     F->>F: Verify descriptor, manifest and first chunk
     F-->>C: Verified Space or error
     C->>C: Map first chunk and bind range, or keep empty slice if unavailable
@@ -817,7 +817,7 @@ transfer completion. One transfer runs and one job can wait in the worker's inbo
 A further distinct miss returns `Full` when that inbox is occupied. The
 session keeps serving hits and joining existing transfers, including for
 children that share the same table. Every fault owns a fresh reply channel. The privileged binder pays for it while either end
-lives. The supervisor parks only that cell, releases its lock and waits up
+lives. Bedrock parks only that cell, releases its lock and waits up
 to 30 seconds. Exit closes the receive end. At expiry the reader releases
 any queued grant and faults. A paused reader makes this check on resume.
 A late grant is dropped even if another reader occupies the old slot. A surviving
@@ -863,7 +863,7 @@ repeated put of the same bytes gives the same id.
 `garden blob read <id>` writes a blob's bytes to standard output. Source
 finds a blob by id in the system image's public catalog, else among the
 filesystem's public blobs, and answers at most 2 MiB from the offset the
-command asks at, one range of `SHARE_MAP`, which fits what the supervisor
+command asks at, one range of `SHARE_MAP`, which fits what Bedrock
 keeps for the port while the Mac is not reading. The command asks on until an
 answer is short, so it reads at the pace it writes, and checks that the
 bytes make the id. Before the first range the broker asks Source to release an
@@ -907,7 +907,7 @@ Enrollment in the permanent named program catalog uses `SHARE_GRANT` (39)
 on one transient session and requires a complete local grant for each such slot.
 
 Init binds each Space or pager to the blob table with `SYS_OP_ASSETS_BIND`,
-drops its own handle and freezes the completed table. The supervisor holds
+drops its own handle and freezes the completed table. Bedrock holds
 the bound objects while the table lives. The cell opens a local Space with
 `SYS_OP_ASSET_OPEN` and maps its blocks read-only. The store checks them
 at first read. A remote reader requests a verified chunk with
@@ -924,7 +924,7 @@ flowchart LR
     I["init"] -->|ordinary launch: Attach for one ID| F
     I -->|catalog enrollment: SHARE_GRANT| F
     F -->|local Space and record size, or v2 descriptor on Attach| I
-    I -->|ASSETS_BIND: Space or scoped pager| V["sv"]
+    I -->|ASSETS_BIND: Space or scoped pager| V["Bedrock"]
     I -->|CELL_SPAWN with the table| C["G cell"]
     C -->|ASSET_OPEN for a local Space or ASSET_PAGE for a remote chunk| V
 ```
@@ -946,8 +946,8 @@ until init has bound it and dropped it, one grant at a time
 object of the share that takes the table, with it: the started cell's
 slot, until the table goes or, once that cell has ended, a later start or
 the catalog takes it, or init's for a boot-line or published program, for
-the boot. While init writes a table, no share pays for its objects; the
-supervisor lends the room for one table's, 60. A cell maps a blob through
+the boot. While init writes a table, no share pays for its objects;
+Bedrock lends the room for one table's, 60. A cell maps a blob through
 its extents, one Space for each 16 MiB, each an object of its slot while
 the cell has it open, so a store blob costs the slot a program starts in
 one object, and one more while a cell reads it. A blob past 16 MiB takes
@@ -969,8 +969,8 @@ one outside the catalog, so a cell that spawns programs with many store
 blobs can leave init's share without the memory a role restart's Channel
 pair needs, 137 KiB on a host of 4 KiB pages, and init then ends the
 run. This is a debt. The handle a
-cell opens to a bound Space is no slot's, as its heap's is not. And the
-supervisor binds at most 96 blob tables at a time
+cell opens to a bound Space is no slot's, as its heap's is not. And
+Bedrock binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
 program with a blob outside the catalog.
 
@@ -1232,7 +1232,7 @@ binding, mode and request. Under current authority the source exports its
 physical rows and one payload per distinct Blob ID into a read-only Memory
 gift. Its HMAC-SHA256 tag covers the SHA-256 digest of the packet, including
 the destination handle and mode. Init supplies trusted local mounts with a
-boot-private copy key derived from the supervisor's mount nonce using mount
+boot-private copy key derived from Bedrock's mount nonce using mount
 counter zero. Public mount epochs start at one. A fresh boot generates a
 fresh key. A receiver takes a private copy, verifies the tag and token,
 rechecks its grant, alias path and leaf, and verifies every supplied body

@@ -1,5 +1,5 @@
 /* first= test starter. Use init's ordinary boot-message reader and the
- * binaries that the supervisor gave it. See tests/start/check.py. */
+ * binaries that Bedrock gave it. See tests/start/check.py. */
 #define cell_main normal_init
 #include "apps/init.c"
 #undef cell_main
@@ -23,7 +23,7 @@ static int64_t spawn(struct sys_cell_spawn* a) {
     return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)a, sizeof *a, 0, 0, 0, 0);
 }
 
-/* A root from a: its index, with its handle kept, or sv's error with both
+/* A root from a: its index, with its handle kept, or Bedrock's error with both
  * out fields as they were. */
 static int64_t start(struct sys_cell_spawn* a) {
     int64_t r = spawn(a);

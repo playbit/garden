@@ -1,5 +1,5 @@
 /* tests/neighbour: the cell beside tests/hog. It waits for the hog's knock
- * on the boot Channel, which comes once sv has refused the hog, then
+ * on the boot Channel, which comes once Bedrock has refused the hog, then
  * creates a Memory object of 1 MiB, maps it and writes it, and answers
  * whether it could: what one cell took must not be what another needed. */
 #include "cell/cell.h"

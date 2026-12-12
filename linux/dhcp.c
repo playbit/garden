@@ -1,11 +1,11 @@
 /* IPv4 by DHCP for eth0, on a boot whose line has dhcp=1. The Mac runner
  * puts the word there for its NAT NIC. A Linux task in the initial image
- * owns the interface until power off, including supervisor execs.
+ * owns the interface until power off, including Bedrock execs.
  * RFC 2131 sections 3.1 and 4.4, RFC 2132 sections 3 and 9. */
 #include "linux/dhcp.h"
-#include "sv/linux.h"
-#include "sv/mem.h"
-#include "sv/sv.h"
+#include "bedrock/linux.h"
+#include "bedrock/mem.h"
+#include "bedrock/bedrock.h"
 
 #define SECOND      UINT64_C(1000000000)
 #define BROADCAST   UINT32_MAX
@@ -137,11 +137,13 @@ static int transmit(int kind, const struct lease* lease, int selecting, uint32_t
  * greater elapsed time on the two clocks: a pause counts toward the lease,
  * and setting the date back cannot extend it.
  *
- * The kernel has no clock device and starts the wall clock at 1970. A
- * supervisor sets it from the host (sv/time.c), and after a handoff that
+ * The kernel has no clock device and starts the wall clock at 1970.
+ * Bedrock sets it from the host (bedrock/time.c), and after a handoff that
  * is later than this task's wake. Setting a clock that had no date is no
  * elapsed time. */
-#define WALL_SET_NS UINT64_C(1767225600000000000) /* 2026-01-01: sv/time.c, TIME_WALL_MIN_NS */
+#define WALL_SET_NS                                                               \
+    UINT64_C(1767225600000000000) /* 2026-01-01: bedrock/time.c, TIME_WALL_MIN_NS \
+                                   */
 static struct {
     uint64_t elapsed, wall, mono;
 } anchor;
@@ -153,14 +155,14 @@ static uint64_t lease_time(uint64_t wall, uint64_t mono) {
 }
 
 static void clock_anchor(void) {
-    uint64_t wall = sv_wall_ns(), mono = sv_now_ns();
+    uint64_t wall = bedrock_wall_ns(), mono = bedrock_now_ns();
     anchor.elapsed = lease_time(wall, mono);
     anchor.wall = wall;
     anchor.mono = mono;
 }
 
 static uint64_t lease_now(void) {
-    return lease_time(sv_wall_ns(), sv_now_ns());
+    return lease_time(bedrock_wall_ns(), bedrock_now_ns());
 }
 
 static int wait_until(uint64_t deadline, int packets) {
@@ -171,9 +173,9 @@ static int wait_until(uint64_t deadline, int packets) {
         /* The timer reports a set clock only once it has been armed
          * (timerfd_settime(2), TFD_TIMER_CANCEL_ON_SET). A first setting
          * before that is seen here, so that later pauses count. */
-        if (anchor.wall < WALL_SET_NS && sv_wall_ns() >= WALL_SET_NS)
+        if (anchor.wall < WALL_SET_NS && bedrock_wall_ns() >= WALL_SET_NS)
             clock_anchor();
-        uint64_t wall = sv_wall_ns(), now = lease_time(wall, sv_now_ns());
+        uint64_t wall = bedrock_wall_ns(), now = lease_time(wall, bedrock_now_ns());
         if (now >= deadline)
             return 0;
         uint64_t                wake = wall + (deadline - now);
@@ -188,15 +190,15 @@ static int wait_until(uint64_t deadline, int packets) {
             continue;
         }
         if (r < 0)
-            sv_die("could not arm the DHCP clock");
+            bedrock_die("could not arm the DHCP clock");
         do {
             r = linux_ppoll(fds, packets ? 2 : 1, NULL);
         } while (r == -LINUX_EINTR);
         if (r < 0)
-            sv_die("DHCP poll failed");
+            bedrock_die("DHCP poll failed");
         if (!(fds[0].revents & LINUX_POLLIN)) {
             if (!packets || !(fds[1].revents & LINUX_POLLIN))
-                sv_die("unexpected DHCP poll events");
+                bedrock_die("unexpected DHCP poll events");
             return lease_now() < deadline;
         }
         uint64_t count;
@@ -204,7 +206,7 @@ static int wait_until(uint64_t deadline, int packets) {
         if (r == sizeof count)
             continue;
         if (r != -LINUX_ECANCELED)
-            sv_die("DHCP clock read failed");
+            bedrock_die("DHCP clock read failed");
         clock_anchor(); /* Linux timerfd(2): a discontinuous clock change. */
     }
 }
@@ -302,7 +304,7 @@ static int open_client(void) {
 
 static void transaction(void) {
     if (linux_getrandom(&xid, sizeof xid) != sizeof xid)
-        sv_die("DHCP transaction ID failed");
+        bedrock_die("DHCP transaction ID failed");
 }
 
 /* Renew with the granting server at T1 and broadcast to any server at T2.
@@ -376,19 +378,19 @@ static void run_client(void) {
             {
                 uint8_t signal = 1;
                 if (linux_pwrite64(resolver_file, &ack.resolver, 4, 0) != 4)
-                    sv_die("could not publish the DHCP resolver");
+                    bedrock_die("could not publish the DHCP resolver");
                 if (linux_write(acquired, &signal, 1) != 1)
-                    sv_die("could not signal the DHCP lease");
-                print_str(SV_STDERR, "sv: DHCP: eth0 address and route ready\n");
+                    bedrock_die("could not signal the DHCP lease");
+                print_str(BEDROCK_STDERR, "bedrock: DHCP: eth0 address and route ready\n");
                 do {
                     uint32_t previous = ack.resolver;
                     began = renew_lease(&ack, began);
                     if (began && previous != ack.resolver
                         && linux_pwrite64(resolver_file, &ack.resolver, 4, 0) != 4)
-                        sv_die("could not renew the DHCP resolver");
+                        bedrock_die("could not renew the DHCP resolver");
                 } while (began);
                 if (linux_read(acquired, &signal, 1) != 1)
-                    sv_die("could not withdraw the DHCP lease");
+                    bedrock_die("could not withdraw the DHCP lease");
                 backoff = 1;
                 deadline = lease_now();
             }
@@ -409,25 +411,25 @@ static void worker(void* unused) {
         n = linux_ppoll(&wake, 1, NULL);
     } while (n == -LINUX_EINTR);
     if (n != 1 || !(wake.revents & LINUX_POLLIN))
-        sv_die("DHCP request pipe failed");
-    anchor.wall = sv_wall_ns();
-    anchor.mono = sv_now_ns();
+        bedrock_die("DHCP request pipe failed");
+    anchor.wall = bedrock_wall_ns();
+    anchor.mono = bedrock_now_ns();
     alarm_fd = linux_timerfd_create(LINUX_CLOCK_REALTIME, LINUX_TFD_CLOEXEC);
     if (alarm_fd < 0)
-        sv_die("could not open the DHCP clock");
+        bedrock_die("could not open the DHCP clock");
     for (;;) { /* Device discovery, loss and reacquisition are independent of boot. */
         if (open_client())
             run_client();
         if (fd >= 0 && linux_close(fd) < 0)
-            sv_die("could not close the DHCP socket");
+            bedrock_die("could not close the DHCP socket");
         wait_until(lease_now() + SECOND, 0);
     }
 }
 
 /* Both FIFOs live on the initramfs. Keeping both ends open in the worker
- * lets supervisors come and go. Only the worker takes the acquired byte
+ * lets Bedrock processes come and go. Only the worker takes the acquired byte
  * back: that pipe is readable exactly while the lease is held, which is
- * how the UDP device answers a SYS_UDP_ROUTE question (sv/udp.c).
+ * how the UDP device answers a SYS_UDP_ROUTE question (bedrock/udp.c).
  * Linux fifo(7), mknodat(2), and wait(2), __WCLONE: a clone with exit
  * signal zero is outside the wait4(-1, 0) set of init's cell processes.
  * Fork before opening the store, mapping cells or starting any threads. */
@@ -435,7 +437,7 @@ void dhcp_boot(void) {
     const int64_t mode = 0010000 | 0600; /* S_IFIFO, owner-only */
     if (linux_call6(33 /* mknodat */, LINUX_AT_FDCWD, (intptr_t)DHCP_DEMAND, mode, 0, 0, 0) < 0
         || linux_call6(33, LINUX_AT_FDCWD, (intptr_t)DHCP_ACQUIRED, mode, 0, 0, 0) < 0)
-        sv_die("could not create the DHCP pipes");
+        bedrock_die("could not create the DHCP pipes");
     demand = linux_openat(
         LINUX_AT_FDCWD, DHCP_DEMAND, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
     acquired = linux_openat(
@@ -444,16 +446,16 @@ void dhcp_boot(void) {
     static uint8_t stack[16384] __attribute__((aligned(16)));
     if (demand < 0 || acquired < 0 || resolver_file < 0
         || linux_clone_thread(0, stack + sizeof stack, 0, worker, NULL) < 0)
-        sv_die("could not start the DHCP task");
+        bedrock_die("could not start the DHCP task");
     if (linux_close(demand) < 0 || linux_close(acquired) < 0 || linux_close(resolver_file) < 0)
-        sv_die("could not release the DHCP pipes");
+        bedrock_die("could not release the DHCP pipes");
 }
 
 /* Linux fifo(7) and pipe(7): with no process holding the FIFO open for
  * reading, a nonblocking open for writing fails with ENXIO, and a write
  * after the last reader went fails with EPIPE. kill(2): PID 1 gets no
  * signal it installed no handler for, SIGPIPE included. The task keeps
- * its read end for life, so it has ended, and said why. The supervisor
+ * its read end for life, so it has ended, and said why. Bedrock
  * goes on without an address. */
 void dhcp_request(void) {
     int64_t out = linux_openat(
@@ -461,11 +463,12 @@ void dhcp_request(void) {
     uint8_t signal = 1;
     int64_t n = out < 0 ? out : linux_write(out, &signal, 1);
     if (out >= 0 && linux_close(out) < 0)
-        sv_die("could not close the DHCP pipe");
+        bedrock_die("could not close the DHCP pipe");
     if (n == -LINUX_ENXIO || n == -LINUX_EPIPE) {
-        print_str(SV_STDERR, "sv: DHCP: the task has ended: no address will be acquired\n");
+        print_str(
+            BEDROCK_STDERR, "bedrock: DHCP: the task has ended: no address will be acquired\n");
         return;
     }
     if (n != 1 && n != -LINUX_EAGAIN)
-        sv_die("could not wake the DHCP task");
+        bedrock_die("could not wake the DHCP task");
 }

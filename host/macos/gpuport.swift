@@ -2,11 +2,11 @@
 // behind them (docs/m7.md 3; cell/gpu.h). With gpu=1, vzrun attaches ports
 // 3 and 5 of the console device and a virtio device of its own that the
 // guest has no driver for. The device is there for one call,
-// guestMemoryMapping: sv writes where the ring's three pieces are in the
-// guest's physical memory on the ring port, which only sv holds, vzrun maps
+// guestMemoryMapping: Bedrock writes where the ring's three pieces are in the
+// guest's physical memory on the ring port, which only Bedrock holds, vzrun maps
 // them, and from then on the cell that holds the ring and
 // host/macos/gpuring.c pass frames through that memory, the GPU port
-// carrying only the bytes that wake a sleeping side. Before sv executes
+// carrying only the bytes that wake a sleeping side. Before Bedrock executes
 // itself it asks for the ring back on the ring port, and its next life
 // makes a ring of its own.
 
@@ -18,7 +18,7 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
     var device: VZCustomVirtioDevice?
     let toGuest = Pipe() // the GPU port: knocks, the cell's and vzrun's
     let fromGuest = Pipe()
-    let ringToGuest = Pipe() // the ring port: sv's records and vzrun's answer
+    let ringToGuest = Pipe() // the ring port: Bedrock's records and vzrun's answer
     let ringFromGuest = Pipe()
     var mappings: [VZGuestMemoryMapping] = [] // kept: a mapping lives as long as it is held
     private let backend = NSCondition()
@@ -82,8 +82,8 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
         return port
     }
 
-    // The pieces at sv's addresses, mapped through the device and kept in
-    // mappings until sv takes the ring back.
+    // The pieces at Bedrock's addresses, mapped through the device and kept in
+    // mappings until Bedrock takes the ring back.
     func map(_ address: [UInt64]) -> [UnsafeMutablePointer<UInt8>?] {
         var pieces: [UnsafeMutablePointer<UInt8>?] = []
         queue.sync {
@@ -99,13 +99,13 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
         return pieces
     }
 
-    // The thread that reads sv's records on the ring port. A setup maps the
+    // The thread that reads Bedrock's records on the ring port. A setup maps the
     // pieces and starts a thread that serves the ring. A release has that
     // thread end every stream and return, unmaps the pieces and answers:
-    // the next life of sv, whose pool is on the memory this one gives back,
+    // the next life of Bedrock, whose pool is on the memory this one gives back,
     // comes once vzrun touches none of it (docs/m7.md 4). The two come in
     // that order, a release only for a ring set up; anything else is a
-    // bug of sv's, and vzrun ends. A guest that never names gpu=<cell>
+    // bug of Bedrock's, and vzrun ends. A guest that never names gpu=<cell>
     // writes no record and the thread waits in its read until vzrun ends.
     func start() {
         let t = Thread { [self] in
@@ -142,11 +142,11 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
                     serving = nil
                     let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
                     FileHandle.standardError.write(
-                        String(format: "vzrun: gpu: the ring given back for sv's restart in %.1f ms\n", ms)
+                        String(format: "vzrun: gpu: the ring given back for Bedrock's restart in %.1f ms\n", ms)
                             .data(using: .utf8)!)
                     if gpuring_released(ringOut) != 0 { fail("gpu: the ring port's pipe failed") }
                 } else {
-                    fail("gpu: the ring port's bytes are not sv's setup and release, in that order")
+                    fail("gpu: the ring port's bytes are not Bedrock's setup and release, in that order")
                 }
             }
         }

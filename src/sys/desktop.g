@@ -74,7 +74,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- drawn every other refresh while the pointer moves or beside another
 -- such client (docs/m7.md 7). The Display is held and nothing
 -- is presented on it. The first frame says how long after the cell's
--- start it was presented: a cell's counter starts when sv makes its
+-- start it was presented: a cell's counter starts when Bedrock makes its
 -- vCPU (KVM sets the virtual counter's offset then: Linux,
 -- arch/arm64/kvm/arch_timer.c, kvm_timer_vcpu_init), so cpuTicks () is the
 -- time since. It is drawn at the first tick that says a drawable, with
@@ -437,7 +437,7 @@ type Stat = rec
   sum int,
   n int
 
--- The Display's own size, which sv scales the pointer to, whatever the
+-- The Display's own size, which Bedrock scales the pointer to, whatever the
 -- size of the display the compositor lays its tiles out on is: mode's,
 -- which on a window's surface is the surface's (rungpu).
 global displayw int = 1
@@ -453,7 +453,7 @@ global cursorshown bool = false
 global pointerx f32 = 0
 global pointery f32 = 0
 
--- The pointer as sv last said it, in the Display's pixels: pointerx and
+-- The pointer as Bedrock last said it, in the Display's pixels: pointerx and
 -- pointery are it in units, anew when the scale changes.
 global rawx int = 0
 
@@ -601,7 +601,7 @@ fn publishcopies grant rchan std.clipboard.Grant, requests rchan bool -> int = {
 -- its end with RECV, and the slot's generation tells its messages from a
 -- successor's.
 -- A GONE makes each of the cell's clients leaving and stops its
--- forwarder, which hands on what sv still holds of the client and then
+-- forwarder, which hands on what Bedrock still holds of the client and then
 -- its end; at the end the client is gone, after its last message.
 -- Nothing waits for the end, and the forwarder's drain is bounded
 -- (forward).
@@ -1021,7 +1021,7 @@ fn rescale c ref Caps, to int = {
   }
 }
 
--- The pointer in units of the frame on screen: sv says it in the
+-- The pointer in units of the frame on screen: Bedrock says it in the
 -- Display's pixels, and a frame says how many of its units one is.
 fn mapinput = {
   let f = ref std.scene.host.snapshots[std.scene.host.visible]
@@ -1329,7 +1329,7 @@ fn hiddenroutes previous ref std.scene.host.Snapshot, displayed ref std.scene.ho
 
 -- When the Display last showed a frame, 0 before it has shown one, and
 -- what the clock and the cell's counter said when that was heard: the
--- counter, a register, then tells the time since without a call to sv.
+-- counter, a register, then tells the time since without a call to Bedrock.
 global lastshown u64 = 0
 
 global heardns u64 = 0

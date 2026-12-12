@@ -1,6 +1,6 @@
 -- tests.map_bench: what a map of a Memory capability costs in the language,
 -- the first of a handle and again (docs/lang.md 2, "The ABI, generated"):
--- each asks sv and installs the object's pages, which is why a program
+-- each asks Bedrock and installs the object's pages, which is why a program
 -- that uses an object again keeps its view. For objects of one page,
 -- 64 KiB, 1 MiB, a client's ring, and 4 MiB: the first map of a new
 -- handle, then ROUNDS maps of the same handle, timed with the counter.

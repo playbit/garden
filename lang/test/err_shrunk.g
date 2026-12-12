@@ -25,7 +25,7 @@
 -- invalidates references into the value, as a scope's exit does, so a
 -- reference rooted in it may not be live at the trim; dropping a Memory
 -- capability likewise under a view mapped through it, and moving one,
--- since its next holder may drop it, and sv unmaps it where it leaves the
+-- since its next holder may drop it, and Bedrock unmaps it where it leaves the
 -- cell; a growable var given a whole new value is reset, so that is a
 -- shrink too, and so is a var holding a Memory capability given a new
 -- one, whole, inside an opt or in a record's field (u, w, x), since the one it held is dropped

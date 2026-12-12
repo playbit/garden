@@ -445,7 +445,7 @@ static enum share_result pin(
     if (result == SHARE_OK && !received && flag == SHARE_ON_DEMAND && !f
         && share_pending_root(g, root))
         result = SHARE_MISSING; /* Finish the peer's inventory comparison at END. */
-    if (result == SHARE_OK && flag == SHARE_ON_DEMAND && g->ck->defs[g->ck->root].supervisor) {
+    if (result == SHARE_OK && flag == SHARE_ON_DEMAND && g->ck->defs[g->ck->root].bedrock) {
         out_put(g->err, "source: a system root requires boot by hash\n");
         result = SHARE_ERROR;
     }

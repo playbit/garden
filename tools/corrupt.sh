@@ -10,7 +10,7 @@
 #                                                 front copy, or of both
 #
 # One byte, the first of the page or the copy, XOR 0xFF: the hash or the
-# check over it fails on the next read. sv's commit line names where the
+# check over it fails on the next read. Bedrock's commit line names where the
 # first block that stored something went: "node at page <n> and <m>,
 # pages from <p>", the two copies of its level 1 node and the first of
 # the pages it wrote, or "whole at page <w>". A data page has no second
@@ -23,7 +23,7 @@
 # at the device's end serves when its front copy is broken, and with both
 # broken the next boot takes the other, if what it names is still whole.
 # The image is _build/store.img, or <image>: a named instance's,
-# _build/<name>.store.img. Run on the Mac between boots, never while sv
+# _build/<name>.store.img. Run on the Mac between boots, never while Bedrock
 # runs, and never on an image that holds what you keep.
 set -eu
 cd "$(dirname "$0")/.."

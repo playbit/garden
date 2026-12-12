@@ -1,6 +1,6 @@
 -- A counted duplex byte Channel for interoperation with a C peer.
 -- The remote end gets SEND and RECV. Zero means success. A negative
--- result is the supervisor error.
+-- result is the Bedrock error.
 fn offer control ref wchan arr byte, header str -> int, opt cap Mailbox
 
 -- Poll one message without parking or leaving a receive credit. The result
@@ -38,7 +38,7 @@ fn valid input ref rchan T -> bool
 fn post output wchan T, message T -> bool
 
 -- Post bytes on a cross-cell writer. Returns the send sequence (0 if
--- buffered or delivered) or the supervisor error.
+-- buffered or delivered) or the Bedrock error.
 fn submit writer ref wchan arr byte, bytes str -> int
 
 -- Post 1–16 equal-size messages from consecutive bytes in one doorbell.

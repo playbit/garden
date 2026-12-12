@@ -1,4 +1,4 @@
-/* apps/init: the cell first=<cell> names (docs/source.md 8). sv gives it
+/* apps/init: the cell first=<cell> names (docs/source.md 8). Bedrock gives it
  * every root capability on its boot endpoint, the Display, the Input to
  * read and to write, the Instance, the ports' Channels and the GPU ring,
  * then the role words of the line and the line's other binaries, and it
@@ -9,12 +9,12 @@
  * clients, with a GPU's cell and no compositor they are that cell's, with both the compositor is
  * the GPU's cell's one client (docs/m7.md 7), and under a replicator
  * every cell is an owner; the home, home=, gets a Channel to the gateway, the one cell beside it
- * that does (start_home). Then it hears every cell's end from sv and tells the compositor, the
+ * that does (start_home). Then it hears every cell's end from Bedrock and tells the compositor, the
  * gateway, the replicator and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the binary cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The binary cache"), with
  * its pushes, starts by hash, pins, listing and collection, and the boot
- * space of docs/store.md, from sv's WORDS message, which it stages a root
+ * space of docs/store.md, from Bedrock's WORDS message, which it stages a root
  * into, activates one from, declares one good in and lists. In a boot
  * from the boot space its words are the line of the slot WORDS names,
  * read from the boot space, and it starts the roles from the binary cache
@@ -30,11 +30,11 @@
  * slot and incarnation, so that one that comes after the slot was reused
  * is not taken for the new cell's; a START that gets a slot whose last
  * cell init has not heard end yet is wired once it has. Two tables, and
- * neither is sv's count of cells: what belongs to a binary of the line
+ * neither is Bedrock's count of cells: what belongs to a binary of the line
  * is found by the binary's place on it, SYS_BOOT_BINARIES_MAX at most; what
  * belongs to a cell init started is a record found by the cell's index,
  * which is a key and no place, INIT_CELLS_MAX of them. While wiring the
- * line a failure ends the run, as sv's did; while serving the gateway,
+ * line a failure ends the run, as Bedrock's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
  * _build/apps/gpu.g.bin
@@ -70,10 +70,10 @@ struct binary {
 };
 
 /* A cell init started and has not heard end, found by its index (cell_of):
- * sv gives a START any index, and the cells other cells spawn have
+ * Bedrock gives a START any index, and the cells other cells spawn have
  * indices too, of which init keeps nothing. 64, as the replicator's table
  * of owners is: a Channel init makes for a cell it wires, a client's or
- * an owner's, is 137 KiB of the share of memory sv gives init's slot
+ * an owner's, is 137 KiB of the share of memory Bedrock gives init's slot
  * (cell/sys.h, SYS_CAP_SLOTS), 9 MiB for 64 of them. A START with no
  * record free is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
@@ -122,7 +122,7 @@ static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, pe
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
-static uint8_t       source_digest[32], bootstrap_digest[32], supervisor_digest[32];
+static uint8_t       source_digest[32], bootstrap_digest[32], bedrock_digest[32];
 static bool          promote_source;
 static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
@@ -149,7 +149,7 @@ static int64_t ap_setup_reader, vault_open_reader;
 static int64_t store_owner = NONE;
 static int64_t owner_select, owner_admit; /* SEND, held by init until an owner starts */
 static int64_t ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
-/* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
+/* The vault (docs/vault.md): its cell, the unlock source's Channel from Bedrock,
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
 static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
@@ -328,7 +328,7 @@ static int cell_room(void) {
     return 0;
 }
 
-/* A record for the cell that sv just started under index k, where init
+/* A record for the cell that Bedrock just started under index k, where init
  * has none, with its Cell handle: NULL with the table full. */
 static struct cell* cell_add(int64_t k, const struct started* made) {
     if (k < 0 || k > UINT32_MAX || cell_of(k) != NULL) {
@@ -479,7 +479,7 @@ static void pair_or_fail(int64_t* e0, int64_t* e1) {
 }
 
 /* A cell's boot Channel: init's end SEND only, so that what the cell sends
- * on it is refused, as on an end sv keeps; the cell's in *child. At boot. */
+ * on it is refused, as on an end Bedrock keeps; the cell's in *child. At boot. */
 static int64_t try_boot_channel(int64_t* child) {
     return cell_channel_create(
         SYS_CHANNEL_DEPTH,
@@ -661,10 +661,10 @@ static int64_t grant_blob(int64_t session, const uint8_t id[32], int64_t* record
 }
 
 /* object bound to table, the blob table being written, after the objects
- * bound to it already, and dropped: the supervisor holds it from here on,
+ * bound to it already, and dropped: Bedrock holds it from here on,
  * so that init holds one grant at a time, and not a program's every one. */
 static int64_t bind_object(int64_t table, int64_t object) {
-    static int64_t handle; /* outside the stack: sv reads the list from RAM */
+    static int64_t handle; /* outside the stack: Bedrock reads the list from RAM */
     handle = object;
     int64_t r = hcall(
         SYS_OP_ASSETS_BIND, (uint64_t)instance_, (uint64_t)table, (uintptr_t)&handle, 1, 0, 0);
@@ -844,13 +844,13 @@ static void catalog_assets(uint32_t entries) {
 
 /* A start's share of memory when it names none, in bytes (cell_start): a
  * half of init's own limit, which is the machine's room at startup
- * (sv/main.c, boot_limits_set), in whole blocks. A half, so that a program
+ * (bedrock/main.c, boot_limits_set), in whole blocks. A half, so that a program
  * may hold most of a GiB on a machine of 2 GiB with no start that names a
  * share, and one whose RAM runs away, or that makes objects or cells
  * without end, leaves the other half to the cells beside it, less what the
- * block pool holds, which keeps up to a half of the machine too (sv/space.c,
+ * block pool holds, which keeps up to a half of the machine too (bedrock/space.c,
  * space_init). Two that run away at once, or one beside a full pool, take
- * all of it. sv holds no fraction; this is the one, and a start that names
+ * all of it. Bedrock holds no fraction; this is the one, and a start that names
  * its share is given that instead. */
 #define START_SHARE_PART 2
 static uint64_t start_share;
@@ -860,7 +860,7 @@ static int64_t runtime_for(int64_t binary, uint64_t size, uint64_t* bytes);
 /* CELL_SPAWN of a root from a binary in slot (or SYS_CELL_ANY), boot and
  * sync moved on success, its slot's share of RAM ram_share bytes or 0 for
  * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
- * handle, or sv's error. */
+ * handle, or Bedrock's error. */
 static int64_t cell_start(
     uint64_t              slot,
     uint32_t              flags,
@@ -924,7 +924,7 @@ static int64_t cell_start(
         return assets;
     }
     /* Hold the exact same frozen artifact across CHECK and retirement.
-     * Slot and catalog boots still use the supervisor's bootstrap page. */
+     * Slot and catalog boots still use Bedrock's bootstrap page. */
     uint64_t runtime_bytes = 0;
     int64_t  runtime = replace_hash || reusable ? runtime_for(mem, size, &runtime_bytes) : 0;
     if (runtime < 0) {
@@ -986,7 +986,7 @@ static int64_t cell_start(
                 memcpy(v->label, a.name, n + 1);
             }
             *offer = (struct program_offer){ 0 };
-            break; /* sv moved the two roots and the boot channel. */
+            break; /* Bedrock moved the two roots and the boot channel. */
         }
         if (!reusable) {
             drop(offer->boot);
@@ -1035,7 +1035,7 @@ static int64_t finish(
     drop(o1); /* not sent, or no replicator left to send it to */
     if (r < 0) {
         /* The cell just started, by its own handle: one that ended already
-         * left its slot to whoever sv started there next, a spawned cell
+         * left its slot to whoever Bedrock started there next, a spawned cell
          * among them, which is not init's to stop, and the drop is inert. */
         drop(c->handle);
         c->handle = 0;
@@ -1052,7 +1052,7 @@ static void tell_or_say(
     int64_t endpoint, uint32_t kind, int64_t cell, const struct sys_boot_message* m);
 
 /* A binary of the line in its slot, at boot, an owner under a replicator.
- * A plain one that sv refuses with SYS_E_BUSY is said and left: sv's line
+ * A plain one that Bedrock refuses with SYS_E_BUSY is said and left: Bedrock's line
  * before reports a counted WRITE to the store (SYS_BINARY_ONE_WRITER)
  * or a writable replicator window on the heap or store. A plain program
  * missing its resources also skips launch and sets a failing exit status.
@@ -1097,7 +1097,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
             k,
             resource_refused
                 ? "is not started: required resources unavailable"
-                : "is not started: sv refused it, busy, as sv's line above says why");
+                : "is not started: Bedrock refused it, busy, as Bedrock's line above says why");
         drop(boot); /* left in this table, as every handle of a refused start */
         drop(o0);
         drop(o1);
@@ -1132,7 +1132,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
 
 static void boot_message(const struct sys_event* e, struct sys_boot_message* m) {
     if (e->size != sizeof *m) {
-        fail("a message on the boot endpoint that is not sv's: run with first=<this cell>");
+        fail("a message on the boot endpoint that is not Bedrock's: run with first=<this cell>");
     }
     memcpy(m, e->payload, sizeof *m);
     int64_t cap = e->ncaps == 0 ? 0 : (int64_t)e->caps[0];
@@ -1156,7 +1156,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             build_port = cap;
             memcpy(source_digest, m->path, sizeof source_digest);
             memcpy(bootstrap_digest, m->path + 32, 32);
-            memcpy(supervisor_digest, m->path + 64, 32);
+            memcpy(bedrock_digest, m->path + 64, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -1219,7 +1219,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             memcpy(words, m->path, sizeof words);
             words[sizeof words - 1] = 0;
             if (cap == 0) {
-                fail("a WORDS message without the boot space: an sv older than this init");
+                fail("a WORDS message without the boot space: a Bedrock older than this init");
             }
             boot_space = cap;
             binaries_wanted = m->code;
@@ -1327,7 +1327,7 @@ static void roles(void) {
     fs = role("fs=");
     fs_client = role("fsclient=");
     if (fs != NONE && !(fs_nonce[0] | fs_nonce[1]))
-        fail("fs needs a supervisor mount nonce");
+        fail("fs needs a Bedrock mount nonce");
     if (fs_pinned && fs_client == NONE)
         fail("fspayload= needs fsclient=");
     if (fs_client != NONE && fs == NONE)
@@ -1433,7 +1433,7 @@ static uint32_t                self_index; /* init's own, from that record */
 static int                     self_known; /* self_look ran: self_index is init's */
 
 /* Init's own index and name, from INSTANCE_INSPECT while it is the only cell:
- * before anything asks sv about init's own table (objects_held), which a
+ * before anything asks Bedrock about init's own table (objects_held), which a
  * root's binaries do before the roles are known (root_binaries). */
 static void self_look(void) {
     int64_t n = hcall(
@@ -1497,7 +1497,7 @@ static int system_label(const char* name) {
     return 0;
 }
 
-/* Every message sv queued before init ran: the root capabilities, the boot
+/* Every message Bedrock queued before init ran: the root capabilities, the boot
  * space, the words, and as many binaries as the words say. */
 static void read_boot(void) {
     while (binaries_wanted < 0 || binary_count < (uint64_t)binaries_wanted || instance_ == 0
@@ -1677,8 +1677,8 @@ static void start_display(void) {
 /* The source cell (docs/source.md 6): its boot capability is its end of a
  * Channel whose other end the gateway gets in SOURCE, SEND and RECV each.
  * It runs under the label source whatever its binary's path, in a test
- * run as in a root's boot: the graph is its default store, whose id sv
- * derives from the cell's name (sv/space.c, boot_space_id), so that one
+ * run as in a root's boot: the graph is its default store, whose id Bedrock
+ * derives from the cell's name (bedrock/space.c, boot_space_id), so that one
  * name keeps one graph from boot to boot and makes it the same tree in
  * every Garden, which is what the replicator pairs (cell_store_tree_key).
  * Under a replicator it is an owner, as every cell is: its sync Channel is
@@ -2053,9 +2053,10 @@ static void start_clipboard(void) {
  * the vault's control channel and the llm cell's channel.
  * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
- * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
- * the home finds them there at its first instruction, and a cell that finds none is no home
- * (gateway.open). A start sv refuses drops the end with them, and the capabilities they hold. */
+ * no credit so that it never takes them, as Bedrock gives init a port's end (bedrock/main.c,
+ * give_port): the home finds them there at its first instruction, and a cell that finds none is no
+ * home (gateway.open). A start Bedrock refuses drops the end with them, and the capabilities they
+ * hold. */
 static int64_t make_home_boot(int64_t end, int direct) {
     int64_t child;
     int64_t mine = boot_channel(&child);
@@ -2105,7 +2106,7 @@ static void start_home(void) {
     int64_t child = make_home_boot(client_boot[home_cell], 0);
     client_boot[home_cell] = 0;
     start_binary(home_cell, SYS_CELL_CLIENT, child);
-    if (cell_of(home_cell) == NULL) { /* sv refused it, busy, as start_binary said */
+    if (cell_of(home_cell) == NULL) { /* Bedrock refused it, busy, as start_binary said */
         return;
     }
     say_cell(
@@ -2200,7 +2201,7 @@ static void end_vault_client(int slot) {
     memset(&vault_clients[slot], 0, sizeof vault_clients[slot]);
 }
 
-/* Publish only after sv has started the exact incarnation. finish stops a
+/* Publish only after Bedrock has started the exact incarnation. finish stops a
  * cell whose wiring fails. An earlier EXITED can only discard a held end. */
 static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
     for (int i = 0; i < VAULT_CLIENTS; i++) {
@@ -2383,7 +2384,7 @@ static void llm_client(void) {
  * (start_gpu), and with a home Home's Channel, each a struct llm_grant on
  * its boot Channel, before Home starts. Its model is a blob constant, which
  * the start places as any program's (place_blobs): a store without the
- * blob, or a start sv refuses as busy, starts no cell, as start_binary
+ * blob, or a start Bedrock refuses as busy, starts no cell, as start_binary
  * says, and the role is gone, as after role_ended: Home starts with no
  * Channel to it, and the outside agent answers its threads. wire forgets
  * the role's slot once the plain binaries have started. */
@@ -2743,7 +2744,7 @@ static void wire(void) {
     /* The boot Channel of docs/m1.md 2.1: without a compositor and without
      * a GPU's cell, whose clients the plain binaries then are, binaries 0 and
      * 1, when neither has a role, each hold one end as their boot endpoint,
-     * as sv gave them in the bare form. */
+     * as Bedrock gave them in the bare form. */
     if (display_owner == NONE && gpu_cell == NONE && plain(0) && plain(1)) {
         pair_or_fail(&client_boot[0], &client_boot[1]);
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
@@ -2820,7 +2821,7 @@ _Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
  * stored (cell/init.h, INIT_DIRTY_RESERVE): the store at its cap with the
  * block a write may add, as much again for a compaction's copy, and the
  * boot space's slots under a STAGE. A built binary's draft is one block,
- * the first of its Space, which sv counts apart from these. */
+ * the first of its Space, which Bedrock counts apart from these. */
 _Static_assert(
     2 * (BINARY_CACHE_BLOCKS + 1) + SYS_BOOT_SLOTS <= INIT_DIRTY_RESERVE,
     "init's own writes fit the reserve a binary leaves of the dirty share");
@@ -2830,15 +2831,15 @@ _Static_assert(
 /* The binary objects: a pool of frozen Memory objects keyed by the hash
  * of the binary each holds. A binary is filled into a new object of its
  * own size, a READ capability cloned and the WRITE one dropped, so that
- * the object has no writer and sv maps its code into every cell that
- * runs it instead of copying it (sv/cell.c, cell_binary_shared). sv
+ * the object has no writer and Bedrock maps its code into every cell that
+ * runs it instead of copying it (bedrock/cell.c, cell_binary_shared). Bedrock
  * names the object for each cell's life, because a CELL_FORK starts from it
  * again, and gives a spawned cell its parent's object, which the spawned
  * cell may outlive. So an object is dropped only when no cell runs from
- * it, and sv says so exactly: it holds the object once for every such
+ * it, and Bedrock says so exactly: it holds the object once for every such
  * cell, started or spawned, from where the cell is made to where it ends,
  * so the object's count of capabilities is more than init's own to it
- * (objects_held). A dropped object is freed by sv with its last
+ * (objects_held). A dropped object is freed by Bedrock with its last
  * capability; a slot whose object is dropped takes the next binary. */
 #define OBJECTS_MAX 16
 /* A bound on any walk of the store: an entry takes 64 bytes of a leaf at
@@ -2878,7 +2879,7 @@ static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE])
  * first COMMIT that names it (draft_commit). A pin and an unpin change the
  * store in memory and set dirty, and are committed with the next binary
  * stored, at the end of a COLLECT (a write at a cap runs one), or at a
- * HALT when dirty, before sv is asked to halt. The cache is derived from
+ * HALT when dirty, before Bedrock is asked to halt. The cache is derived from
  * binaries that exist elsewhere, so a crash or a killed VM losing what was
  * pinned since costs a pin again. STAGE, ACTIVATE and GOOD commit it with
  * the boot space, with SYNC (slots_commit): a root's binaries are the
@@ -3821,7 +3822,7 @@ static void adopt_transfer(int64_t cap) {
  * whether anyone but init holds it. */
 static struct sys_inspect_cap inspect_caps[256];
 static struct {
-    uint32_t object; /* sv's index; SYS_INSPECT_NO_OBJECT until its record is found */
+    uint32_t object; /* Bedrock's index; SYS_INSPECT_NO_OBJECT until its record is found */
     uint32_t holds;
     uint32_t own;
 } binary_caps[OBJECTS_MAX];
@@ -3829,7 +3830,7 @@ static struct {
 /* One walk of init's own table, a page of INSTANCE_INSPECT at a time: each binary
  * object's own record noted, its object and how many hold it, or with
  * count_own each record that names such an object counted as init's. 0,
- * or sv's error. */
+ * or Bedrock's error. */
 static int64_t own_walk(bool count_own) {
     uint64_t from = 0;
     while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
@@ -3865,13 +3866,13 @@ static int64_t own_walk(bool count_own) {
     return 0;
 }
 
-/* object_held filled, by two walks of init's own table: 0, or sv's
+/* object_held filled, by two walks of init's own table: 0, or Bedrock's
  * error. A binary object is held by another exactly while a cell runs
- * from it: sv's own capability to a cell's binary, taken where the cell is
+ * from it: Bedrock's own capability to a cell's binary, taken where the cell is
  * made, by CELL_SPAWN or by CELL_FORK from its parent's, and released where it
- * ends (sv/cell.c, cell_prepare and cell_finish). That is the object's
+ * ends (bedrock/cell.c, cell_prepare and cell_finish). That is the object's
  * count of capabilities past init's own. The count is read with the
- * object's own record, under sv's lock, so of one moment; a cell spawned
+ * object's own record, under Bedrock's lock, so of one moment; a cell spawned
  * after it has a parent that ran then, from the same object. Init's own
  * capabilities to a binary object change only by init's ops, none of
  * which runs between the pages, so the second walk counts them as they
@@ -3928,7 +3929,7 @@ static bool root_object(uint32_t o) {
 
 /* Whether object o may be dropped, after objects_held: no cell runs from
  * it, and none init started from it is live or waiting in init's own
- * tables (object_users). The second is init's, not sv's: a cell that has
+ * tables (object_users). The second is init's, not Bedrock's: a cell that has
  * ended and whose EXITED init has not handled yet still has its record,
  * which names the object for the binary it ran (cells_running), so the
  * object keeps that binary until the record is gone. And it is no root's
@@ -3952,7 +3953,7 @@ static int64_t object_oldest(int64_t keep) {
     return best;
 }
 
-/* Object o dropped and its slot empty: sv frees the object with this, its
+/* Object o dropped and its slot empty: Bedrock frees the object with this, its
  * last capability. */
 static void object_drop(int64_t o) {
     drop(objects[o].mem);
@@ -3981,7 +3982,7 @@ static int64_t object_take(void) {
 }
 
 /* A Memory object for a binary of size bytes, with WRITE. The pool's
- * objects are charged to init's slot, so when sv has no room for this one,
+ * objects are charged to init's slot, so when Bedrock has no room for this one,
  * the objects no cell runs from are dropped, the oldest first and never
  * keep, until it has. The handle, SYS_E_FULL when none is left to drop,
  * or the error. */
@@ -4222,7 +4223,7 @@ static void draft_drop(struct draft* d) {
 
 /* Draft d of size bytes begun, the one before it dropped: 0, SYS_E_INVALID
  * for no byte, INIT_E_TOOBIG past INIT_BINARY_MAX, SYS_E_FULL when init
- * has no run of slots that long, or sv's error. The caps are met where
+ * has no run of slots that long, or Bedrock's error. The caps are met where
  * the draft is stored (draft_store), once its hash says whether the cache
  * holds it already. */
 static int64_t draft_begin(struct draft* d, uint64_t size) {
@@ -4249,8 +4250,8 @@ static int64_t draft_begin(struct draft* d, uint64_t size) {
 
 /* n more bytes of draft d, from src. Each block is made ready before its
  * first byte (cell/sys.h, SPACE_PREPARE), where having no room is a
- * result: a store into a block sv has no room for would end init. 0,
- * SYS_E_INVALID with no draft or past its size, or sv's refusal. */
+ * result: a store into a block Bedrock has no room for would end init. 0,
+ * SYS_E_INVALID with no draft or past its size, or Bedrock's refusal. */
 static int64_t draft_write(struct draft* d, const uint8_t* src, uint64_t n) {
     if (d->space == 0 || n == 0 || n > d->size - d->at) {
         return SYS_E_INVALID;
@@ -4593,8 +4594,8 @@ static int64_t resolve_code(const uint8_t hash[32], struct build_result* result)
         int64_t r = build_on_miss(key);
         o = r < 0 ? r : compiled_object(key, result);
     }
-    if (o >= 0 && memcmp(result->meta.supervisor, no_supervisor, 32)
-        && memcmp(result->meta.supervisor, supervisor_digest, 32))
+    if (o >= 0 && memcmp(result->meta.bedrock, no_bedrock, 32)
+        && memcmp(result->meta.bedrock, bedrock_digest, 32))
         return SYS_E_UNSUPPORTED;
     return o;
 }
@@ -4826,14 +4827,14 @@ static struct sys_boot_slot* slot_at(uint32_t k) {
     return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
 }
 
-/* Whether slot k holds nothing, as sv reads one (sv/boot.c, slot_check): a
+/* Whether slot k holds nothing, as Bedrock reads one (bedrock/boot.c, slot_check): a
  * slot never written, or emptied, is zero there. */
 static int slot_empty(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
     return s->magic == 0 && s->state == SYS_BOOT_SLOT_EMPTY;
 }
 
-/* Whether slot k's header says it holds a root; sv checks the rest. */
+/* Whether slot k's header says it holds a root; Bedrock checks the rest. */
 static int slot_root(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
     if (s->magic != SYS_BOOT_SLOT_MAGIC || s->state != SYS_BOOT_SLOT_ROOT)
@@ -4848,8 +4849,8 @@ static int slot_root(uint32_t k) {
     return s->version == SYS_BOOT_SLOT_VERSION && s->line_len < SYS_BOOT_LINE_MAX;
 }
 
-/* A boot from the boot space: the line of the slot sv booted, read from
- * the boot space, which nothing has written since sv checked the slot and
+/* A boot from the boot space: the line of the slot Bedrock booted, read from
+ * the boot space, which nothing has written since Bedrock checked the slot and
  * counted its attempt; the line's binaries from the cache, each in an object
  * of its own; the words of a test run made from it, a role and a slot
  * each, so that the roles are wired as a test run's are. The pool is
@@ -4865,7 +4866,7 @@ static const uint8_t root_slot_for_role[ROOT_ROLES] = {
 _Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
-        fail("the slot sv booted is not a root in the boot space");
+        fail("the slot Bedrock booted is not a root in the boot space");
     }
     const struct sys_boot_slot* s = slot_at(root_slot);
     struct root_line            r;
@@ -4961,7 +4962,7 @@ static int64_t slot_hashes_load(void) {
         }
         const struct sys_boot_slot* s = slot_at(k);
         struct root_line            r;
-        memcpy(slot_hashes[slot_hash_count++], s->sv_hash, SHA256_SIZE);
+        memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
         if (s->version == SYS_BOOT_SLOT_SOURCE) {
             for (uint32_t i = 0; i < s->program_count; i++)
@@ -4982,7 +4983,7 @@ static int64_t slot_hashes_load(void) {
 
 static int slot_named(const uint8_t hash[SHA256_SIZE]) {
     if (staging) {
-        if (!memcmp(hash, staging->init_hash, 32) || !memcmp(hash, staging->sv_hash, 32))
+        if (!memcmp(hash, staging->init_hash, 32) || !memcmp(hash, staging->bedrock_hash, 32))
             return 1;
         for (uint32_t i = 0; i < staging->program_count; i++)
             if (!memcmp(hash, staging->programs[i].binary, 32))
@@ -5005,7 +5006,7 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     sha256_init(&h);
     sha256_update(&h, &magic, sizeof magic);
     sha256_update(&h, &version, sizeof version);
-    sha256_update(&h, s->sv_hash, SHA256_SIZE);
+    sha256_update(&h, s->bedrock_hash, SHA256_SIZE);
     sha256_update(&h, s->init_hash, SHA256_SIZE);
     sha256_update(&h, &s->line_len, sizeof s->line_len);
     sha256_update(&h, s->line, s->line_len);
@@ -5036,11 +5037,11 @@ static int64_t stage_write(struct sys_boot_slot* h) {
     uint8_t*       b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
     memset(b, 0, SYS_BLOCK_SIZE);
-    int64_t sv_size = stage_binary(
-        h->sv_hash, SYS_BOOT_SLOT_SV_MAX, b + SYS_BOOT_SLOT_SV, &corrupt);
+    int64_t bedrock_size = stage_binary(
+        h->bedrock_hash, SYS_BOOT_SLOT_BEDROCK_MAX, b + SYS_BOOT_SLOT_BEDROCK, &corrupt);
     int64_t init_size =
-        sv_size < 0
-            ? sv_size
+        bedrock_size < 0
+            ? bedrock_size
             : stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, &corrupt);
     if (init_size < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
@@ -5048,7 +5049,7 @@ static int64_t stage_write(struct sys_boot_slot* h) {
             (void)entry_drop(corrupt);
         return init_size;
     }
-    h->sv_size = (uint64_t)sv_size;
+    h->bedrock_size = (uint64_t)bedrock_size;
     h->init_size = (uint64_t)init_size;
     memcpy(b, h, sizeof *h);
     int64_t r = slots_commit();
@@ -5111,7 +5112,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         return answer.error;
     if (r != sizeof answer.program)
         return r < 0 ? r : INIT_E_BUILD;
-    memcpy(h->sv_hash, supervisor_digest, 32);
+    memcpy(h->bedrock_hash, bedrock_digest, 32);
     memcpy(h->init_hash, bootstrap_digest, 32);
     memcpy(h->programs[0].code, answer.program, 32);
     h->program_count = 1;
@@ -5120,7 +5121,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         int64_t             o = resolve_code(h->programs[i].code, &build);
         if (o < 0)
             return o;
-        if (!i && !memcmp(build.meta.supervisor, no_supervisor, 32))
+        if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
             return SYS_E_UNSUPPORTED;
         r = stage_program_image(o, h->programs[i].code, i == 0);
         if (r < 0)
@@ -5174,7 +5175,7 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
             }
         }
         h.version = SYS_BOOT_SLOT_VERSION;
-        memcpy(h.sv_hash, q->hash, 32);
+        memcpy(h.bedrock_hash, q->hash, 32);
         memcpy(h.init_hash, q->init_hash, 32);
         h.line_len = (uint32_t)len;
         memcpy(h.line, q->name, len);
@@ -5449,7 +5450,7 @@ static void cell_forget(struct cell* c) {
 
 /* A cell ended. The agent hears of every end; one of a cell init has a
  * record of (its index and incarnation) also means GONE to the compositor
- * for a client and EXITED to the replicator, as sv told them before init;
+ * for a client and EXITED to the replicator, as Bedrock told them before init;
  * then a start that waited for this slot is wired and answered. An index
  * init has no record of is some other cell's, which cells spawn too. */
 /* Whether an EXITED is of a cell spawned with a word (docs/mailbox.md 6),
@@ -6039,7 +6040,7 @@ static int64_t retire_data(const char* name) {
  * named spawned cell's name, its spawner's, '.' and a word, is not
  * refused: the two print one name and reach no space of each other, since
  * a named cell's table is chained from its start's name and its words
- * (sv/space.c, space_table_id); a
+ * (bedrock/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
  * system's. */
 static int64_t start_prepare(const struct init_request* q) {
@@ -6300,7 +6301,7 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     struct object* obj = &objects[o];
     if (obj->size < sizeof(struct sys_program))
         return SYS_E_INVALID;
-    /* A copy of its own: sv keeps what is published, and a pool object it
+    /* A copy of its own: Bedrock keeps what is published, and a pool object it
      * kept could never be dropped (object_free). */
     struct sys_program trailer;
     object_trailer(o, &trailer);
@@ -6331,7 +6332,7 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     if (slot < 0)
         return slot;
     if ((uint64_t)slot >= SYS_PROGRAMS_MAX)
-        fail("supervisor returned an invalid program index");
+        fail("Bedrock returned an invalid program index");
     if (!catalog_names(key->code)) {
         if (published_count == SYS_PROGRAMS_MAX)
             fail("more published identities than catalog slots");
@@ -6354,7 +6355,7 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     if (m.kind != SYS_BOOT_PROGRAM_REQUEST)
         return 0;
     if (e->ncaps != 1)
-        fail("invalid program lookup from supervisor");
+        fail("invalid program lookup from Bedrock");
     int64_t reply = (int64_t)e->caps[0];
     cell_event_remove(index);
     struct sys_program_key key;
@@ -6395,7 +6396,7 @@ static int64_t store_runtime(const struct build_export* x) {
 }
 
 /* Read the exact dependency, even for a cache hit. A push may have
- * stored arbitrary bytes. sv independently verifies the pair at start. */
+ * stored arbitrary bytes. Bedrock independently verifies the pair at start. */
 static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
     struct binary_entry e;
     int64_t             r = entry_get(id, &e);
@@ -6576,7 +6577,7 @@ static void lifecycle(const struct sys_event* e) {
             case SYS_EVENT_COMMITTED: break;
             /* Init holds the Cell handle of every root it starts, and a
              * received Cell can put a notice behind its attachment on the
-             * CQ. Init tracks its roots through EXITED from sv, so a notice
+             * CQ. Init tracks its roots through EXITED from Bedrock, so a notice
              * needs no action, on a handle it keeps or one it discarded. */
             case SYS_EVENT_READY:
             case SYS_EVENT_ENDED: break;

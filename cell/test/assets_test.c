@@ -32,7 +32,7 @@ const void*           cell_mem_frozen(int64_t handle, struct sys_mem_info* info)
     return frozen;
 }
 
-/* What cell_blobs asks of the cell and of sv: the Memory of a handle, the
+/* What cell_blobs asks of the cell and of Bedrock: the Memory of a handle, the
  * objects bound to the table, a record's bytes, and the cell's exit. */
 enum { TABLE = 1, OBJECT = 10, RECORD_HEAD = 64 };
 static struct {
@@ -284,7 +284,7 @@ static void placed(void) {
     CHECK(!cell_asset_places(table, least - 1, ENTRIES) && !cell_asset_places(table, least, 2));
     CHECK(!cell_asset_places(table, 15, 0) && !cell_asset_places(catalog, catalog_size, ENTRIES));
 
-    /* What the cell exits with: sv's refusal of an object, at the start
+    /* What the cell exits with: Bedrock's refusal of an object, at the start
      * for the bound catalog and at the read for the record, the record's
      * map, which the start does not try, a catalog without the slot, a
      * table of another count, a size that does not hold the places. */

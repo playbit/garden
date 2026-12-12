@@ -1,7 +1,7 @@
 #!/bin/sh
-# host/web/native.sh <log name> <sv words and test names...>, on the Mac: the
+# host/web/native.sh <log name> <Bedrock words and test names...>, on the Mac: the
 # web host's initramfs on Garden's own kernel under vzrun, the control for a
-# run under unkernel: the same sv and the same binaries. VZRUN names the
+# run under unkernel: the same Bedrock and the same binaries. VZRUN names the
 # runner, _build/vzrun without it, and VZRUN_OPTS its own words, as gpu=1
 # for a line with gpu=<cell>. The store is _build/web/store-native.img,
 # on a clone the run throws away unless KEEP=1. Each console line is stamped

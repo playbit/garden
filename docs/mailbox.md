@@ -41,22 +41,22 @@ flowchart LR
   in E's queue, and E's queue is a mailbox, one queue with any number of
   holders on each side. A **direction** is one queue: F→E is the messages
   sent on F, queued at E, taken by the cells holding RECV on E.
-- **`sv` counts the holders.** Per endpoint object, the capabilities with
+- **Bedrock counts the holders.** Per endpoint object, the capabilities with
   SEND on it and the capabilities with RECV on it, across every cell,
-  including capabilities in transit inside queued messages. `sv` makes
+  including capabilities in transit inside queued messages. Bedrock makes
   every capability (`CHANNEL_CREATE`, `CAP_CLONE`, its own boot messages)
   and sees every one go (`CAP_DROP`, a cell's end, a discarded message),
-  so the counts are exact. The endpoints `sv` keeps for itself, the far
-  end of init's boot endpoint and a port's end, count `sv` as one holder of SEND for the run and never
-  of RECV: `sv`
+  so the counts are exact. The endpoints Bedrock keeps for itself, the far
+  end of init's boot endpoint and a port's end, count Bedrock as one holder of SEND for the run and never
+  of RECV: Bedrock
   sends on them, never drops them and reads no queue of its own, so
-  nothing closes under a cell `sv` talks to, and a cell's send toward one
+  nothing closes under a cell Bedrock talks to, and a cell's send toward one
   is `SYS_E_CLOSED`, as nothing could ever take it (a port's end while its
   port is bound excepted: the bytes go to the port, section 3).
 - **The queue's slots are 16** (`SYS_CHANNEL_DEPTH`), one page of payload
   each; the **depth** is a number 0 to 16 set at `CHANNEL_CREATE`, the
   same for both directions, saying how many of the slots are the buffer
-  Go's semantics name (section 3). A Channel `sv` makes has depth 16: its
+  Go's semantics name (section 3). A Channel Bedrock makes has depth 16: its
   sends complete at once or refuse.
 - **A message is taken when it is on a receiving cell's completion
   queue.** Not when a coroutine in that cell reads it: a rendezvous across
@@ -116,7 +116,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   the clone has), `MSG_SEND` of a capability (no change: in transit counts
   as held), delivery into a table (no change), a discard (one fewer for
   each right), `CAP_DROP` and a cell's end (one fewer for each right).
-  `sv` asserts a count is nonzero before every decrement.
+  Bedrock asserts a count is nonzero before every decrement.
 - **What this means for the cells that run.** Two cells on the boot
   Channel: when one exits, the other's sends return `SYS_E_CLOSED`, and
   its queued messages still arrive; `tests/pong` reads `tests/ping`'s last
@@ -124,7 +124,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   closes the compositor's end of its Channel: the compositor hears GONE
   and a late frame message to it is refused with `SYS_E_CLOSED`.
   `tests/wait` beside `tests/hello` holds the boot Channel's endpoint 1, is
-  standing, and waits; `hello` exits, nothing pends, and `sv` reports the
+  standing, and waits; `hello` exits, nothing pends, and Bedrock reports the
   deadlock.
 
 ## 3) Sending: depth, pending sends, TAKEN
@@ -132,7 +132,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
 ```mermaid
 sequenceDiagram
   participant A as cell A (SEND on F)
-  participant S as sv, under the lock
+  participant S as Bedrock, under the lock
   participant B as cell B (RECV on E, counted)
   A->>S: MSG_SEND on F, depth 0#59; B has no credit
   S-->>A: result = seq 17: nobody could take it now, the send is pending
@@ -152,7 +152,7 @@ sequenceDiagram
   IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `sys_attachment[e]` array or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
   slot may set either or both of `SYS_MSG_NOW` and `SYS_MSG_ROOM`. The payload is copied at once.
 - **A send completes at once or is pending.** The message is queued at E
-  and `sv` offers it to E's takers (section 4) before the op returns. It
+  and Bedrock offers it to E's takers (section 4) before the op returns. It
   completes at once, result 0, when a taker took it during the send, or
   when it lands at a position in E's queue below E's depth, the buffer.
   Otherwise the send is **pending**: result = the message's seq,
@@ -201,13 +201,13 @@ sequenceDiagram
   A wait is one of the cell's pending sends until its event
   is on the CQ. A request on a handle already waiting still returns
   `SYS_E_AGAIN`. Per-handle ROOM, TAKEN and CLOSED notes are posted in the order
-  they arose. An end `sv` keeps for a device, the clipboard's, a
+  they arose. An end Bedrock keeps for a device, the clipboard's, a
   port's or the network's, sends no ROOM event, and its refusal stays
   `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
   until the send completes (lang.md 4).
 - **At the pending limit.** An ordinary send needing a new wait returns
   `SYS_E_FULL`. With NOW and ROOM the result is `SYS_E_AGAIN`. Instead
-  of adding a waiter to that queue, `sv` remembers one request for
+  of adding a waiter to that queue, Bedrock remembers one request for
   the cell. After posting the queued notes, if a pending slot is free,
   it posts a single ROOM with endpoint 0 and clears the request. A
   completion on another Channel or a waiting handle leaving the table
@@ -218,7 +218,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant A as cell A (SEND on F)
-  participant S as sv, under the lock
+  participant S as Bedrock, under the lock
   participant B as cell B (RECV on E, counted)
   Note over S: E's queue holds 16 messages
   A->>S: MSG_SEND on F with SYS_MSG_ROOM
@@ -239,7 +239,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant A as AP
-  participant S as sv
+  participant S as Bedrock
   participant B as Source
   A->>S: Fragment 17, NOW + ROOM
   S-->>A: AGAIN, all 16 slots full
@@ -258,11 +258,11 @@ sequenceDiagram
 - **A send and the `WAIT` for its answer share a doorbell.** A cell that
   sends and then waits rings twice, for its `MSG_SEND` and for its
   `WAIT`. Pushed as two slots and rung once (`cell_msg_send_wait`,
-  section 9) they are one exit, with no new op: `sv` serves the slots in
+  section 9) they are one exit, with no new op: Bedrock serves the slots in
   order under its lock, so the message is sent before the cell waits.
   Two cells that answer each other this way make a round trip in two
   exits, the fewest there are, since every transfer between cells leaves
-  through `sv`. One answer of `WAIT` makes it safe: a `WAIT` whose
+  through Bedrock. One answer of `WAIT` makes it safe: a `WAIT` whose
   doorbell's latest `MSG_SEND` before it was refused, with the CQ empty,
   completes at once with 0 instead of parking, since the cell sent
   nothing and would wait for an answer nobody owes it; the refusal is
@@ -271,7 +271,7 @@ sequenceDiagram
   send was taken from waiting. A pending send is not a refusal: its
   `WAIT` waits, for the TAKEN or for whatever comes first. The runtime's
   `cell_wait` returns that 0 to a program that pushed the send itself.
-  A doorbell's slots are those pending at the store to it: `sv` drains
+  A doorbell's slots are those pending at the store to it: Bedrock drains
   the ring then and when a `WAIT` that parked resumes, never when a cell
   leaves for another reason, a first store to a space window among them,
   so a send or a pull pushed long before its `WAIT` is still the
@@ -282,7 +282,7 @@ sequenceDiagram
   asks for its answer in the same exit, and its credit is out from when
   it would have reached its receive, not before. What it saves is in
   docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
-  of a round trip halve, and `sv` hands the thread of a cell that ends a
+  of a round trip halve, and Bedrock hands the thread of a cell that ends a
   doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
   hand-off), which takes the two wakes off the path and leaves the round
   trip its two exits. No cell can tell: the cell waits as the diagram
@@ -291,7 +291,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant A as cell A
-  participant S as sv, under the lock
+  participant S as Bedrock, under the lock
   participant B as cell B
   A->>S: MSG_SEND on F#59; WAIT, one doorbell
   S->>B: the message into B's CQ#59; B's WAIT completes
@@ -319,14 +319,14 @@ sequenceDiagram
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
   is in the sender's table; once it has left, by a drop, a move or the
-  cell's end, the event names 0 (`sv/mailbox.c`, `sends_forget`), since a
+  cell's end, the event names 0 (`bedrock/mailbox.c`, `sends_forget`), since a
   later capability of the table may have its value after the table has
   gone round its generations (cell/sys.h, `SYS_HANDLE`), and the seq alone
   says which send it was. An event already on the CQ when the handle
   leaves keeps the handle it was written with, as a message's and a
-  REVISION's do. `sv` records the sender's slot and its
+  REVISION's do. Bedrock records the sender's slot and its
   incarnation (section 6) in the message; a sender that has ended, or
-  whose slot runs another cell by then, is told nothing. A message `sv`
+  whose slot runs another cell by then, is told nothing. A message Bedrock
   itself queues, a boot message, has no sender and never pends.
 - **Attachment handles must be distinct.** Attaching the handle used to
   send, or any handle to the peer endpoint where the message lands,
@@ -343,7 +343,7 @@ sequenceDiagram
   `SYS_SENDS_PENDING_MAX` refuses more; and every capability queued
   behind the cycle, a Cell's or a Space's, is held, and so are the two
   Channels, charged as they were when they were made (docs/m6.md decision
-  5). Until a cell ends: there `sv` marks the endpoints that a RECV in
+  5). Until a cell ends: there Bedrock marks the endpoints that a RECV in
   some cell's table reaches, those tables' own and from them the ones
   inside the queues of the marked, and discards every endpoint that
   counts a receiver and was not reached, as if its last RECV had been
@@ -355,7 +355,7 @@ sequenceDiagram
   the VM is ended from outside. A message to a port's end (the agent's,
   the peer's) carries no handles and is never empty: its bytes go out to
   the Mac and nothing is queued; once the port has unbound, a send there
-  is `SYS_E_CLOSED`, as toward any end `sv` keeps (section 1), since
+  is `SYS_E_CLOSED`, as toward any end Bedrock keeps (section 1), since
   nothing could take it.
 
 ## 4) Receiving: standing by default, a pull by opt-in
@@ -363,7 +363,7 @@ sequenceDiagram
 - **Standing.** Every cell holding RECV on an endpoint starts standing on
   it: messages flow to its CQ as the CQ has room, oldest first. The
   order of one endpoint's messages is promised. Across the endpoints a
-  cell holds they come in the order `sv` served their sends, which a
+  cell holds they come in the order Bedrock served their sends, which a
   program must not rely on: two Channels may take two paths.
   [Channels between machines](concurrency.md#61-channels-between-machines)
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
@@ -374,7 +374,7 @@ sequenceDiagram
   RECV slot for that endpoint. The number can be reused after the last
   slot leaves. Bit zero certifies the sole, nondelegable reader of a bound
   device port and no credit exists. The receive count includes grants in
-  transit and dormant lenders. The supervisor creates the port’s cell-side
+  transit and dormant lenders. Bedrock creates the port’s cell-side
   grant once, and this handle cannot be cloned or passed on, so its holder
   can reserve future arrivals on the port. When a handle that issued
   `SYS_RECV_COUNTED` leaves the table, unused credits naming that handle
@@ -418,7 +418,7 @@ sequenceDiagram
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
   credit is a byte and the bound is the CQ's. CANCEL returns 0.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
-  flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
+  flushed by the next `cell_wait` is one doorbell with the `WAIT`: Bedrock
   serves the pull, delivers what it can take, and the `WAIT` after it
   finds the event. `WAIT` parks but for two answers, section 3's after a
   refused send and this one: a `WAIT` in the same doorbell as a `MSG_RECV`
@@ -443,7 +443,7 @@ sequenceDiagram
   takers release several entries without ringing, a subsequent send
   rotates between them for each queued message.
 - **A record for a cell and an endpoint**, `struct receiver` in
-  `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
+  `bedrock/cap.h`: how many of the cell's slots hold RECV on the endpoint,
   whether the cell is counted there, its credits, and the handle the
   event names, the latest pull's for a counted cell, and for a standing
   cell its first slot for the endpoint; when that slot leaves the table,
@@ -500,7 +500,7 @@ flowchart LR
   for the send it answers. The unread entries are the cell's: it may
   release one behind the oldest by moving those before it one entry
   toward the newest, which keeps their order (cell/sys.h, "Protocol";
-  the language's spawn does, lang/crtsv.c).
+  the language's spawn does, lang/crtbedrock.c).
 
 ## 5) Handle rights, moves and loans
 
@@ -516,7 +516,7 @@ single-writer convention in [M2](m2.md).
 
 `TRANSFER` authorizes each attachment of `MSG_SEND` or `CELL_FORK`. A
 `sys_attachment` names the handle, a delivered-rights mask (or
-`SYS_RIGHT_SAME`), and MOVE or LEND. The supervisor checks every
+`SYS_RIGHT_SAME`), and MOVE or LEND. Bedrock checks every
 attachment before accepting any of them. An invalid handle, repeated
 handle, invalid disposition or excess rights refuse the entire operation.
 Accepted moves retire the sender's slot. The receiver gets a new handle
@@ -535,14 +535,14 @@ stateDiagram-v2
 
 The borrower can use the delivered access rights. It receives neither
 DUPLICATE nor TRANSFER. While reserved, the original handle accepts
-only `CAP_DROP` to abandon the return claim. The supervisor identifies
+only `CAP_DROP` to abandon the return claim. Bedrock identifies
 the claim by lender incarnation, slot and generation. On return it removes
 the borrower's mappings, cancels any pending Display presentation, enables
 the original handle, and posts one `SYS_EVENT_RETURNED` with that handle in
 `endpoint`. The lender maps the object again if it needs an address.
 An abandoned claim generates no event. Each cell has room for
 `SYS_LOANS_MAX` (32) active loans and outstanding return notices together.
-The supervisor keeps the slot reserved until room on the completion queue
+Bedrock keeps the slot reserved until room on the completion queue
 allows it to activate the handle and post its notice together. The lender
 can still abandon a pending return by dropping the reserved handle.
 A live reservation for RECV keeps that endpoint's queue reachable. If a
@@ -558,7 +558,7 @@ remains available to another taker or is discarded on close.
 A Space capability is one object's entry of its holder's share of memory
 (cell/sys.h, `SYS_MEMORY_SIZE_MAX`), the sender's while a message carries
 it. A clone of
-one, and an attachment that is lent or that `sv` gave the sender at no
+one, and an attachment that is lent or that Bedrock gave the sender at no
 charge, its heap's or its store's, are `SYS_E_FULL` past the share; a moved
 one takes its charge along. A receiving cell whose share has no room takes
 the message with `SYS_E_FULL` in that capability's place in `caps`, and
@@ -581,9 +581,9 @@ the sender's share pays for it nor the receiver ends.
   7).
 - **The event and the message.** `struct sys_event` carries `uint32_t
   ncaps` and `uint64_t caps[SYS_MSG_CAPS]`, the handles the receiver now
-  holds, in the sender's order; `struct message` in `sv` carries the
+  holds, in the sender's order; `struct message` in Bedrock carries the
   capabilities the same way, as object and rights each, plus the sender's
-  slot, incarnation and handle for TAKEN. The capabilities `sv` itself
+  slot, incarnation and handle for TAKEN. The capabilities Bedrock itself
   puts in messages to init (DISPLAY, INPUT, INSTANCE, AGENT, PEER, GPU_RING,
   GPU, WORDS, BINARY) use the array, one each.
 - **`SYS_MSG_CAPS` is 8.** A message of the language carries a few
@@ -596,7 +596,7 @@ the sender's share pays for it nor the receiver ends.
 ```mermaid
 sequenceDiagram
   participant P as parent cell
-  participant S as sv
+  participant S as Bedrock
   participant K as the new cell
   participant I as init
   P->>S: CELL_FORK entry 1, a payload, two handles
@@ -607,7 +607,7 @@ sequenceDiagram
   K->>S: CELL_READY, a doorbell of its own
   S-->>P: SYS_EVENT_READY on the Cell handle
   Note over K: runs its entry, boot->entry = 1
-  alt K ends: EXIT, a fault, or sv ends it
+  alt K ends: EXIT, a fault, or Bedrock ends it
     S-->>P: SYS_EVENT_ENDED on the Cell handle: its code, and whether it had started
     S->>I: EXITED, the cell's name "parent#1"
   else P drops the Cell capability (or P ends, or the message holding it is discarded)
@@ -621,7 +621,7 @@ sequenceDiagram
   `MSG_SEND`'s message; f = 0, or the IPA of the cell's word,
   `SYS_SPAWN_WORD_MAX` 64 bytes that hold it and its NUL, in RAM's first
   GiB below `SYS_BOOT_END` as an op's buffer is, which
-  `sv` copies whole: 1 to 63 ASCII letters, digits, `-` and `_`. Any
+  Bedrock copies whole: 1 to 63 ASCII letters, digits, `-` and `_`. Any
   cell may call it: no Instance handle,
   since a cell starting a cell of its own binary is the language's
   `spawn cell`, not the agent's `START`. Result = a handle to a new Cell object
@@ -662,7 +662,7 @@ sequenceDiagram
   of SEND and RECV and optionally DUPLICATE and TRANSFER. The caller must
   hold TRANSFER and every right it grants. `name` holds the child's word
   under its caller's name, or is empty for the program's own word or
-  none. Flags are zero. Under the lock the supervisor resolves the
+  none. Flags are zero. Under the lock Bedrock resolves the
   code hash to a trusted binary, checks the
   expected boot message type against its trailer, matches the
   supplied names against main's reads and writes, and checks the spawner's
@@ -671,13 +671,13 @@ sequenceDiagram
   `boot_rights`. Its heap key covers the parent chain, word and program
   hash. A named table uses the existing parent-chain and word rule.
   Its Cell object, startup notification and resource share follow the
-  function-spawn path, and `sv` writes the child's slot and incarnation
+  function-spawn path, and Bedrock writes the child's slot and incarnation
   to `index` and `incarnation`. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
-  object of `sv`'s, kept in `struct cell` with its size: `cell_create`
+  object of Bedrock's, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and a root's `CELL_SPAWN` has one
   already (its caller's). A function-spawned cell shares its parent's binary object,
-  through `sv_cell_spawn` and `cell_prepare`: a free slot, its RAM
+  through `bedrock_cell_spawn` and `cell_prepare`: a free slot, its RAM
   cleared, and the binary in it. While the object has no writer, its
   `.text` and `.rodata` are the object's own pages, mapped read and
   execute only into every cell that runs it, and only the rest is copied
@@ -694,13 +694,13 @@ sequenceDiagram
   booted or loaded cell, the index `CELL_FORK` was given for a spawned one,
   which `cell_main` reads to choose what to run; `boot_cap` is 0 for a
   function-spawned cell, and its `flags` its spawner's `SYS_CELL_DISCARD`, which
-  `sv` keeps in the spawner's slot (`struct cell`, `discard`), since the
+  Bedrock keeps in the spawner's slot (`struct cell`, `discard`), since the
   boot info is the cell's to write. Its first message is event 0 of its CQ before it runs, a
   `SYS_EVENT_MESSAGE` with endpoint 0, the payload and the capabilities,
   which `cell_init`'s check of `cq_head` allows (a peer could always send
   before a cell's first instruction).
 - **The Cell object**, `SYS_OBJ_CELL` 7, records the slot and its
-  **incarnation**, a counter `sv` bumps every time a cell starts in the
+  **incarnation**, a counter Bedrock bumps every time a cell starts in the
   slot, so that a drop after the slot was reused is a no-op. Every cell
   made at run time has one: its spawner holds a spawned cell's, init a
   root's (docs/m6.md 5). The
@@ -711,7 +711,7 @@ sequenceDiagram
   last release of ownership ends the cell.
 - **Dropping it ends the cell.** `CAP_DROP` of the capability, the end of
   the cell holding it, or the discard of a message carrying it ends the
-  spawned cell as `CELL_STOP` does: `sv` marks it stopping and kicks its
+  spawned cell as `CELL_STOP` does: Bedrock marks it stopping and kicks its
   thread, which ends it under the lock with `SYS_EXIT_STOPPED`, reported
   on the console and to init as `EXITED`. The drop returns before the
   cell has ended: what the cell made is charged to its spawner's share
@@ -749,7 +749,7 @@ sequenceDiagram
   finds them there. Init hears the same of every cell in its `EXITED`,
   whose `SYS_BOOT_EXITED_START` says the cell never rang `CELL_READY`
   (docs/m6.md 5).
-- **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
+- **The name** of a spawned cell, in Bedrock's lines, in `EXITED` and in the
   inspector, is its parent's name, `.` and the word for a spawn with
   one, e.g. `/garden/_build/tests/spawn_count.g.bin.fred`. An unnamed
   child appends `#` and its entry index. The store of an unnamed worker
@@ -758,7 +758,7 @@ sequenceDiagram
   only a named cell gives a word, so that no name of a table holds an
   entry index, which a recompile may renumber.
 - **The limit.** Live cells are bounded by the machine's memory, which
-  `sv` asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
+  Bedrock asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
   many cells"), their indices by `SYS_CELL_INDEX_LIMIT`, and the
   cells that a started cell and those spawned under it are at once by
   their one share of memory, of which a live cell is a megabyte and its
@@ -842,7 +842,7 @@ flowchart TB
   endpoint, which a capability to that end has as its `object`
   (docs/m6.md 6).
 
-## 8) In `sv`
+## 8) In Bedrock
 
 - **Everything under the one lock** (docs/m3.md 1). TAKEN and CLOSED go
   through `deliver_and_wake` like every event, from the thread that took
@@ -853,7 +853,7 @@ flowchart TB
   no credit and a sender pending to it is. A cell flagged to stop counts
   as one that can act, whatever it was doing: the stop makes a waiting
   cell runnable (section 6).
-- **`sv/cap.h`, `sv/cap.c`.** `struct object` holds, for an endpoint, the
+- **`bedrock/cap.h`, `bedrock/cap.c`.** `struct object` holds, for an endpoint, the
   two counts, the depth, the list of its receivers' records with their
   count (section 4) and the round-robin cursor; for a Cell, the slot and
   the incarnation. `struct cap_table` holds a cell's slots and its
@@ -865,10 +865,10 @@ flowchart TB
   counts; a helper decrements an endpoint's counts for a capability's
   rights and returns which directions closed, and `object_create_channel`
   takes the depth.
-- **`sv/mailbox.c`.** `op_channel_create`, `op_msg_send` (the validation of
+- **`bedrock/mailbox.c`.** `op_channel_create`, `op_msg_send` (the validation of
   every handle before the move, the array, NOW, position against depth,
   the pending count, the port's end) and `op_msg_recv`. Clones, spawns, drops
-  and cell exit in `sv/cell.c` use the same holder and close rules.
+  and cell exit in `bedrock/cell.c` use the same holder and close rules.
   `mailbox_deliver` takes, for
   the cell, the oldest message among the endpoints it is a taker of with
   room, consumes a credit, records the completion (the message now at
@@ -893,21 +893,21 @@ flowchart TB
   after it, each with its peer once that has none either. A Cell capability released this way, or dropped, or
   held by an ending cell, flags and kicks its cell; that cell's own
   `cell_finish` runs on its thread, so no drop runs inside another.
-- **`sv/main.c`.** The boot Channel, init's boot endpoint and the ports
-  on `object_create_channel`, `sv`'s boot messages on `queue_push`;
-  `sv` counts as a holder of SEND, never RECV, on the ends it keeps. The
-  binaries into Memory objects at `cell_create`; `sv_cell_spawn` starts
+- **`bedrock/main.c`.** The boot Channel, init's boot endpoint and the ports
+  on `object_create_channel`, Bedrock's boot messages on `queue_push`;
+  Bedrock counts as a holder of SEND, never RECV, on the ends it keeps. The
+  binaries into Memory objects at `cell_create`; `bedrock_cell_spawn` starts
   every cell made at run time, a root or a spawn: the binary object, the
-  entry, the first message, the name, no client, no fork. `sv/inspect.c` names the Cell kind.
+  entry, the first message, the name, no client, no fork. `bedrock/inspect.c` names the Cell kind.
 - **Fixed limits, static allocation.** The counts, the lists' heads and
   the cursors are in the object table; the receivers' records, with the
   credits and pull handles, in each cell's capability table, as many as
   its slots and three more, for the ports' ends that init is counted on
-  before it holds them (`sv/main.c`, `give_port`); the notes in
+  before it holds them (`bedrock/main.c`, `give_port`); the notes in
   `struct cell`; the
   binary objects, one per booted binary, each from the pool of the
   objects under 2 MiB, or a mapping of its own for a binary of 2 MiB or
-  more. Nothing allocates on the cell-to-`sv` path.
+  more. Nothing allocates on the cell-to-Bedrock path.
 
 ## 9) The runtime and the language
 
@@ -925,7 +925,7 @@ flowchart TB
   kept with its mapping; the tail from the last frame message; a resource
   sent as a READ clone and the client's handle dropped, so the compositor
   holds READ.
-- **The language** (docs/lang.md 4, `lang/crtsv.c`): a channel
+- **The language** (docs/lang.md 4, `lang/crtbedrock.c`): a channel
   whose handle leaves a cell becomes a Channel of this note, `SEND` on
   one endpoint and `RECV` on the other, the depth its buffer's count; a
   `wchan T` across cells is the cell's one capability with SEND counted
@@ -944,7 +944,7 @@ flowchart TB
   G retries deferred readers when it has drained the CQ. On a channel
   without aliases,
   a send whose next step is a `recv` (lang.md 4) goes out with that
-  receive's credit, made by sv when the send completes, now or as its
+  receive's credit, made by Bedrock when the send completes, now or as its
   TAKEN or CLOSED is owed (the record counts a pending one's only once
   that event comes, so that another receiver that parks meanwhile asks
   for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
@@ -1011,7 +1011,7 @@ docs/measurements/lang-b2-mailbox.md:
    endpoint for itself and a SEND-only one, spawns two cells of entry 1
    with a clone of the SEND end each, and prints the two identical lines
    they send back, in either order; then spawns an entry 2 that only
-   waits, drops its Cell handle, and the console shows `sv` stopping it
+   waits, drops its Cell handle, and the console shows Bedrock stopping it
    and the parent's line after. With `gateway=`, `EXITED` names
    `spawn.bin#2`.
 5. **`tests/wait`** still reports its deadlock, alone and beside
@@ -1031,7 +1031,7 @@ Each is a `Decision:` comment at the place in the code.
 
 1. **A Channel is a pair of endpoints; each direction is a mailbox.**
    `endpoint T` is two handles over one capability (section 1).
-2. **Close by count, drain then CLOSED, no close op.** `sv` makes every
+2. **Close by count, drain then CLOSED, no close op.** Bedrock makes every
    capability, so the counts are exact, and a close op would be a second
    way to say what a drop says (section 2).
 3. **A send completes at once when a taker takes it during the send or
@@ -1045,7 +1045,7 @@ Each is a `Decision:` comment at the place in the code.
    completes with result 0 and no event, which is what NOW needs to ever
    succeed on a rendezvous (section 3).
 4. **Taken means on the receiving cell's CQ**, not read by a coroutine in
-   it: `sv` cannot see the cell's scheduler, and a rendezvous that waited
+   it: Bedrock cannot see the cell's scheduler, and a rendezvous that waited
    for a coroutine would make a cell's progress depend on another cell's
    program (section 1).
 5. **Standing by default, counted by opt-in, for good.** A receiver
@@ -1074,7 +1074,7 @@ Each is a `Decision:` comment at the place in the code.
 13. **`SYS_SENDS_PENDING_MAX` is 128**, the language's coroutine table
     (section 3).
 14. **A full queue is a refusal, and a sender may ask to be told of
-    room.** `sv` keeps nothing of a refused send but which handles wait,
+    room.** Bedrock keeps nothing of a refused send but which handles wait,
     and tells all of them to retry on room or close. One told
     alone that did not send would leave the rest waiting beside a free
     slot. Many senders at one full queue are all woken for one slot; a
@@ -1091,7 +1091,7 @@ Each is a `Decision:` comment at the place in the code.
 17. **A pull on a closed, drained direction gets its CLOSED as an event**
     beside `SYS_E_CLOSED`, since the runtime's pull is pushed and its
     result unread (sections 2 and 4); a pushed pull's other refusals are a
-    bug in the program, which the runtime turns into a fault: `sv` answers
+    bug in the program, which the runtime turns into a fault: Bedrock answers
     the `WAIT` of the same doorbell with `SYS_E_INVALID` instead of parking
     the cell, and the runtime checks its pushed pulls' results at the
     doorbell's return and asserts a `WAIT`'s result.
@@ -1106,7 +1106,7 @@ Each is a `Decision:` comment at the place in the code.
     exclusion rule of docs/kvr.md 2 counts a Space capability in transit
     as held; a port lives as
     long as a capability with RECV on its endpoint does, in a table or in
-    transit, and unbinds with the last one's release; `sv` holds SEND and
+    transit, and unbinds with the last one's release; Bedrock holds SEND and
     never RECV on the ends it keeps, so that a send toward one, a boot
     endpoint's far end or a port's end once unbound, is `SYS_E_CLOSED`
     instead of a message queued where nothing reads; a cell that takes
@@ -1125,7 +1125,7 @@ Each is a `Decision:` comment at the place in the code.
     another cell, which docs/concurrency.md 1 rules out. A `WAIT` that
     parks after a refused send would need every caller to ring two
     doorbells whenever a send can be refused, which is always.)
-20. **What `sv` keeps per receiving cell lives in that cell**, a record
+20. **What Bedrock keeps per receiving cell lives in that cell**, a record
     for each endpoint it holds RECV on, in its capability table, and the
     endpoint lists the records in the order of the cells. A table by
     cell in every object is objects times cells, and every endpoint pays

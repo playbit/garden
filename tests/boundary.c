@@ -1,6 +1,6 @@
 /* tests/boundary: a store across the boundary of two space windows lands
  * where the cell made it (docs/m3.md 4). The store leaves the cell when a
- * window it reaches is closed, and sv is told where it faulted, which is
+ * window it reaches is closed, and Bedrock is told where it faulted, which is
  * the second window's first byte when only that one is closed, not where
  * it starts. A single register's store at the boundary of two blocks with
  * both windows closed, only the first and only the second, the two blocks

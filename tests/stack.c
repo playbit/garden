@@ -256,7 +256,7 @@ void cell_main(const struct sys_boot_info* boot) {
     test(s0, s1);
     measure((volatile uint8_t*)s1);
     /* Leave a hole above the retained MiB. Only the far page and its
-     * directory return to the pool; sv must release just one alias. */
+     * directory return to the pool; Bedrock must release just one alias. */
     uint64_t free0 = cell_pool_free();
     s0[8 * MIB / sizeof *s0] = 1;
     cell_stack_trim(0, MIB);

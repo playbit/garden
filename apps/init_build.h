@@ -5,7 +5,7 @@
  * following any edge. */
 #define COMPILED_KEY   65u
 #define BUILD_TAG_SIZE 32u
-static const uint8_t no_supervisor[32];
+static const uint8_t no_bedrock[32];
 
 static void compiled_key(
     uint8_t key[COMPILED_KEY], const uint8_t program[32], const uint8_t toolchain[32]) {
@@ -103,9 +103,9 @@ static int mark_key(const uint8_t* key, uint32_t len) {
     return 1;
 }
 
-/* The cache also holds supervisors, arbitrary PUSH bytes and runtime
+/* The cache also holds Bedrock processes, arbitrary PUSH bytes and runtime
  * artifacts. Only a possible flat binary has a runtime dependency. Use
- * the size words sv checks, independent of the current target and ISA. */
+ * the size words Bedrock checks, independent of the current target and ISA. */
 static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
     if (size < SYS_BINARY_SHARED + sizeof(uint64_t))
         return NULL;
@@ -157,7 +157,7 @@ static int64_t cache_prefix(
 /* One terminal edge per reachable executable. A digest can name bytes
  * absent from the cache (in particular the embedded runtime). Check the
  * tag before retaining anything. A start still hashes the complete pair
- * and sv validates the ABI. */
+ * and Bedrock validates the ABI. */
 static int64_t mark_runtime(struct kv* s, int64_t t, const uint8_t* id) {
     if (!id)
         return 0;

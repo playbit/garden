@@ -41,7 +41,7 @@ const CHUNK_MAX = FRAME_MAX - 40
 // The most bytes of commands kept while a requestAdapter or requestDevice
 // holds the stream back: four queues of the ring (GPU_QUEUE, 2 MiB), eight
 // frames. A client that sends more is refused, since the page that keeps
-// them hosts sv and every other cell.
+// them hosts Bedrock and every other cell.
 const HELD_MAX = 8 * 1024 * 1024
 // What a frame that is no command counts as there (inOrder): a GPU_SHARE's
 // bytes with its header.

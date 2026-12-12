@@ -1,6 +1,6 @@
 -- tests.ride_two: a second send that would ride on the same rchan while
 -- an earlier ride's send is pending must not sleep without its receive's
--- request (lang/crtsv/send.c g_sv_then, then_seq; docs/lang.md 4, "A
+-- request (lang/crtbedrock/send.c g_bedrock_then, then_seq; docs/lang.md 4, "A
 -- send and the receive after it"). asker sends 1 on x, which peer takes
 -- only at the end, and receives from r next: it rides, its request left
 -- for when the send completes. second, woken by peer's 0 on s, sends 2 on

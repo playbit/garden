@@ -147,7 +147,7 @@ a `kv_begin_read`, the tree writer is the one `kv_begin_write`, and
   entry with a zero clock. `KV_E_INVALID` when the root has entries or is
   a tree already; `KV_E_BUSY` when the writer is open. The embedder
   derives a hash key for the default store from the store's space id,
-  which `sv` made random, and a replica id from the id and the store's
+  which Bedrock made random, and a replica id from the id and the store's
   identity (decision 12).
 - **`kvt_info(t, txn, &info)`**: the meta fields and the root hash of
   the tree the transaction reads; `KV_E_INVALID` for a root that is not a
@@ -270,7 +270,7 @@ sequenceDiagram
 
 - **`SYS_OP_TIME`** (24): the result is the wall clock in nanoseconds
   since 1970-01-01T00:00:00 UTC, the kernel's `CLOCK_REALTIME`, which a
-  time source keeps right: on the Mac `sv` sets it from `vzrun`'s
+  time source keeps right: on the Mac Bedrock sets it from `vzrun`'s
   answers on the time port, at boot and whenever the Mac's clock may
   have moved against the guest's (docs/time.md). Time enters a cell
   through the ring, as docs/concurrency.md 5.2 requires. `cell_time()`
@@ -287,7 +287,7 @@ sequenceDiagram
   and attaches it to a store with `kvt_attach(t, s)`.
 - **The `Makefile`**: `lib/kvt.c` joins `lib/kv.c` in the cell runtime and in
   a second Mac test, `_build/kvttest` from `lib/test/kvt_test.c`, run on
-  every build; `sv` takes neither.
+  every build; Bedrock takes neither.
 
 ## 6) Programs
 
@@ -383,7 +383,7 @@ What else was considered is in parentheses.
     not know which is which, and `kvt_verify` tells. (A flag in the K1
     root entry and a refusal in `kv_put`: K1 learning about K2.)
 12. **The hash key and the replica id come from the embedder; the cell
-    derives both from its store's space id.** `sv` made the id random
+    derives both from its store's space id.** Bedrock made the id random
     and unguessable, there is no randomness op yet, and a fork copies the
     key with the meta entry, so forks agree without one. (A randomness
     op: docs/concurrency.md 5.2 wants one eventually; not for this.) Two

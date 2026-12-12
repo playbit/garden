@@ -12,7 +12,7 @@ eligible stores. [Protocol implementation](../lib/kvts.c) · [Model tests](../li
 ```mermaid
 flowchart LR
   subgraph A["Garden A"]
-    CA["cell: tests/kvsync<br/>the tree in its store<br/>lib/kvts: puller and server"] -- "messages" --> SA["sv: the peer Channel"]
+    CA["cell: tests/kvsync<br/>the tree in its store<br/>lib/kvts: puller and server"] -- "messages" --> SA["Bedrock: the peer Channel"]
     SA -- "bytes" --> PA["console port 2"]
   end
   subgraph mac["the Mac"]
@@ -21,12 +21,12 @@ flowchart LR
   end
   subgraph B["Garden B"]
     VB --> PB["console port 2"]
-    PB -- "bytes" --> SB["sv: the peer Channel"]
+    PB -- "bytes" --> SB["Bedrock: the peer Channel"]
     SB -- "messages" --> CB["cell: tests/kvsync<br/>the same tree, by key"]
   end
 ```
 
-- **The peer Channel.** `sv` finds console port 2, "garden-peer", as it
+- **The peer Channel.** Bedrock finds console port 2, "garden-peer", as it
   finds the agent port, and gives init one end of a Channel, SEND and
   RECV, which init moves to the cell `peer=<cell>` names as its boot
   capability, the way two cells hold the boot Channel; the other end is
@@ -35,8 +35,8 @@ flowchart LR
   message before giving the gateway its source channel.
   Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
   message sent is written to the port whole; the port's buffer is the
-  back-pressure. `sv` copies bytes and knows no frame. This is
-  docs/m6.md 2 with a second port; sv/port.c is the code for both.
+  back-pressure. Bedrock copies bytes and knows no frame. This is
+  docs/m6.md 2 with a second port; bedrock/port.c is the code for both.
 - **The link.** `vzrun peer=<socket>` listens on a Unix socket for the
   port, one connection at a time, a thread each way, and holds the
   guest's bytes until a connection comes: what a cell sends its peer must reach it. `garden link <a>
@@ -46,7 +46,7 @@ flowchart LR
   60 s without it). Two Gardens on one Mac
   are two `vzrun`s and one link; two Macs are a link whose far end is a
   TCP connection, later; a Pi is a port its host's TCP feeds, in its
-  milestone. The cells and `sv` are the same in every case.
+  milestone. The cells and Bedrock are the same in every case.
 - **A session** is a pull: the puller asks for the sender's root, then for
   the members of every node whose subtree it cannot prove equal to its
   own, level by level, and looks up every leaf it receives in its own
@@ -204,12 +204,12 @@ end, since one session at a time is the rule.
   between two alike. The next boot does it again on top. With
   `tools/corrupt.sh` nothing new: a pull is a transaction of the store
   like any other.
-- **`sv`**: `peer=<cell>` as `gateway=`, read by init; sv/port.c, a port
+- **Bedrock**: `peer=<cell>` as `gateway=`, read by init; bedrock/port.c, a port
   per purpose, the agent's and the peer's, each a Channel; a port whose
   endpoint's last RECV capability has gone reads no further
   (docs/mailbox.md 13, decision 18). `vzrun peer=<socket>`: port 2 and its
   socket. `garden link <a> <b>`: the copy loop; `garden boot` passes
-  `peer=<cell>` to `sv`, asks `vzrun` for the port at every boot (a root
+  `peer=<cell>` to Bedrock, asks `vzrun` for the port at every boot (a root
   of the boot space may name a replicator, and a restart keeps `vzrun`'s
   devices), and gives a named instance a store image of its own,
   `_build/<name>.store.img`, since two Gardens cannot share one. The
@@ -330,10 +330,10 @@ What else was considered is in parentheses.
 
 1. **A Channel is the stream, a console port carries it, `vzrun` bridges
    it to a socket, `garden` joins two.** It is docs/m6.md 2's port a
-   second time: the cell and `sv` know bytes and messages, and the Mac
+   second time: the cell and Bedrock know bytes and messages, and the Mac
    already has the network. (A virtio network device and TCP in the
-   Garden kernel: a network stack in a kernel built from tinyconfig, and
-   sockets in `sv`, for a first version that runs on one Mac; it may yet
+   Linux kernel: a network stack in a kernel built from tinyconfig, and
+   sockets in Bedrock, for a first version that runs on one Mac; it may yet
    come for the Pi, which has a host with TCP to feed a port the same
    way. The agent port itself, with `garden` relaying sync frames between
    instances: the gateway is the agent's body and sync is not the agent's
@@ -344,7 +344,7 @@ What else was considered is in parentheses.
    mechanism; the pull alone converges and is the one that handles a
    fresh Garden.)
 3. **The engine runs in the owning cell.** The cell has the tree, the
-   Channel and the clock; `sv` stays bytes. (In `sv`: it would parse the
+   Channel and the clock; Bedrock stays bytes. (In Bedrock: it would parse the
    tree. A replicator cell: it needs a reader in another cell, which came
    with K4, docs/kvr.md 2; section 8.)
 4. **One session at a time on a Channel; both ways is two sessions.**
@@ -370,7 +370,7 @@ What else was considered is in parentheses.
 9. **`SYS_SPACE_SYNCED` stays unread.** It was stored for raw spaces'
    whole-object sync under a lease, which is not this; it is not deleted,
    since the store's format is the contract. (Reading it to mean "this
-   store's root 0 syncs": a policy `sv` would then have to carry out.)
+   store's root 0 syncs": a policy Bedrock would then have to carry out.)
 
 10. **A plain sync cell receives the peer Channel as its boot capability.**
     A cell that syncs over the boot Channel to another cell can run unchanged.

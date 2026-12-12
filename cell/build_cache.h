@@ -75,7 +75,7 @@ struct build_edge {
 };
 struct build_metadata {
     uint32_t version, size, count;
-    uint8_t  binary[32], supervisor[32];
+    uint8_t  binary[32], bedrock[32];
 };
 struct build_error_reply {
     int64_t status;

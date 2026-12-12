@@ -32,7 +32,7 @@ a page first read after publication. Today a **shadow** can hold both
 a reader's committed bytes and the comparison copy for a later commit.
 Once pins can reload their own bytes, every shadow can be disposable.
 
-[First write and discard](../sv/space.c) now mark the same bit.
+[First write and discard](../bedrock/space.c) now mark the same bit.
 Commit enumerates just the named Spaces, once each. Last close visits
 the same bits for one Space. Discards already work without a frame.
 To extend this to data, keep a replacement pending across changes of
@@ -82,7 +82,7 @@ flowchart LR
    the preceding fault's frame for an instruction spanning two blocks
    (`cell_keep`). Revoke *all* live grants on the victim, including
    read-only ones. A stopped busy task must settle its stale grants
-   before running. Retain the backing until the kernel can no longer
+   before running. Retain the backing until the host kernel can no longer
    use it. Never sample a frame while a running task can write it.
 3. Early in the edit, page 3 alone has changed in block 17. Assume
    a dense leaf with no fold. Evict it while the other blocks fill the pool.
@@ -170,11 +170,11 @@ None of those results belongs to eviction.
   view bindings and pins. Revalidate capabilities and incarnation
   after any wait that drops the lock. A device can be full of promises
   even when its raw free count is high. Use the unpromised count in
-  the growth decision in `sv/store.c`.
+  the growth decision in `bedrock/store.c`.
 - Block admission wastes capacity near a full device. Bound that loss
   by staging other work first. Measure sparse and dense writes before
   choosing smaller write grants. Page-sized grants would require a
-  separate mapping experiment including fault counts, kernel mapping
+  separate mapping experiment including fault counts, host kernel mapping
   cost and sparse block zero. Retain 2 MiB identity and the v7 hash
   even if grant size changes. Keep the 20 KiB decoded node only with
   a cached frame or in bounded scratch, never per spilled block.
@@ -262,7 +262,7 @@ the clean unit. Revoke the snapshot grants on the first write and
 let readers reload from their pins. Keep a disposable diff buffer
 only if the measured hash savings justify it.
 
-The current 1,024-block bound pays for two things, the supervisor's
+The current 1,024-block bound pays for two things, Bedrock's
 transaction array and the core's worst-case node range array. Both
 are still needed after introducing spill. Stage leaves incrementally. Reserve upper nodes by
 distinct path while admitting changes. Stream sorted leaves through
@@ -290,14 +290,14 @@ bound the final walk. Keep the limit until this is demonstrated.
 A checked write must be able to fail before it mutates data. Use
 `SYS_E_DISK_FULL` for exhausted device pages or fragmented node ranges,
 `SYS_E_FULL` for RAM, descriptor or transaction limits, and `SYS_E_IO`
-for a failed verified read. Extend [disk_admission](../sv/cell.c) and
+for a failed verified read. Extend [disk_admission](../bedrock/cell.c) and
 [cell_space_prepare](../cell/space.c) together. A successful prepare
 must cover the promised write across eviction until commit or discard.
 Do not return its credits early if the caller relies on that guarantee.
 Reserve separate room for retirement so making room never requires
 another full data reservation. A sparse host image can still run out
-of host storage. Today [device write failures](../sv/store_device.c)
-stop the supervisor. Logical admission cannot guarantee host disk space.
+of host storage. Today [device write failures](../bedrock/store_device.c)
+stop Bedrock. Logical admission cannot guarantee host disk space.
 
 Try local growth, an owed flush and bounded reclamation. Reuse the
 existing limit of 16 batches of up to 64 walk steps, stop on no
@@ -342,7 +342,7 @@ history and the stored-data contract.
    `commit_sort`. Keep `commit_blocks` for admission retry, the dirty
    share and all ABI limits. Check the bound before indexing the row,
    clear it before object reuse, and assert the walk matches both counts.
-   A4's [Space trace](../sv/test/ring_test.c) covers out-of-order
+   A4's [Space trace](../bedrock/test/ring_test.c) covers out-of-order
    blocks, mixed zeros and data, aliases, unmap, a commit naming only
    the child and last live close with a pin. The guest checks blocks
    63, 64 and 2,047 across reopen, discard and overwrite in
@@ -380,7 +380,7 @@ history and the stored-data contract.
    blocks of each kind and 512 huge frames with dirty data intact.
    Delete `SYS_DIRTY_SHARE`, `SHARE_DIRTY_HUGE/SMALL`, `share.dirty`,
    `unit.charged`, `dirty_count_of`, share checks in `dirt_refused`,
-   the dirty condition on slot reuse in `sv/main.c`, charge reports
+   the dirty condition on slot reuse in `bedrock/main.c`, charge reports
    and the associated A4 teardown checks. Delete `INIT_DIRTY_RESERVE`
    and the share-based `INIT_BINARY_MAX` calculation in `cell/init.h`,
    plus the assertion in `apps/init.c`. Size the binary cache by its
@@ -400,7 +400,7 @@ history and the stored-data contract.
    `SPACE_DIRTY_MAX`, the combined refusal in `commit_check`,
    `OSTORE_TX_BLOCKS_MAX`, `TX_RANGES` and the 8,192-entry
    `tx_range` allocation. Replace the maximum-transaction growth
-   assertion in `sv/store.c`. Convert boot and RAM snapshot callers
+   assertion in `bedrock/store.c`. Convert boot and RAM snapshot callers
    to the same bounded path. Keep the independent 64 publish and
    16 delete handle bounds. Exercise 1,025 blocks in one Space and
    across Spaces, a coupled birth and retirement, and the full editor
@@ -410,7 +410,7 @@ history and the stored-data contract.
    bind guarded views on open, switch KV, G roots and extent callers
    together, and retire `SYS_OP_SPACE_MAP`, `SYS_OP_SPACE_UNMAP`,
    `SYS_SPACE_MAP_SNAPSHOT`, `slot_handle`, `slot_mapped`, `windows_run`
-   and the all-block array in `sv/sv.h`. Replace the 2,048-window,
+   and the all-block array in `bedrock/bedrock.h`. Replace the 2,048-window,
    2,048-block and 512-heap-block coupling with sparse range checks.
    Remove the fixed bitmap as that limit goes. Audit G's slot division
    in `lang/croot.c` and persisted offset widths before raising a

@@ -25,7 +25,7 @@
 -- run: timer: stopped and missed
 -- run: timer: the loop, <n> ticks and <n> values in 100 ms
 -- run: timer: across cells, heard at <ms> ms and given up at <ms> ms
--- run: sv: cell <n>: stopped
+-- run: bedrock: cell <n>: stopped
 -- run: timer: a sleeper woke under a send and its recv
 -- run: timer: slept on a full queue
 -- run: fatal: every coroutine is asleep
@@ -145,7 +145,7 @@ fn nudge d Duration, ask wchan int = {
 }
 
 -- main's send and the recv after it are one doorbell that ends in a WAIT
--- (lang/crtsv/send.c g_sv_then) when nothing else of the cell would run
+-- (lang/crtbedrock/send.c g_bedrock_then) when nothing else of the cell would run
 -- first, as nothing would with nudge asleep.
 fn rides = {
   let ask, asked = channel int

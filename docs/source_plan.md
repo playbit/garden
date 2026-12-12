@@ -32,7 +32,7 @@ app under its label (G3). A small system boots by G root source hash (G4), inclu
    available. Resolve it once for Add, and compare its head on a later pull.
 4. **Boot by root hash (implemented) or symbol (planned).** The CLI selects a staged
    hash or prepares its verified closure on the target disk, using the compatible
-   local supervisor and trusted local builds. [Two-Garden acceptance](running.md#boot-a-shared-g-system)
+   local Bedrock and trusted local builds. [Two-Garden acceptance](running.md#boot-a-shared-g-system)
    Once published names exist, resolve the selected name once and use its hash. Boot a root
    naming Home without supplying individual role arguments. Change Home,
    advance the symbol and show that the earlier root still boots by hash.
@@ -71,9 +71,9 @@ compositor. [Launch contract](source.md#9-the-binary-cache-boot-and-the-way-back
 The packaged desktop still boots `apps/init.c` and its line of role
 hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
-selects its supervisor and starts a child with `spawn prog`. Its readiness
+selects its Bedrock and starts a child with `spawn prog`. Its readiness
 grant confirms an activated current. [Run the local acceptance](running.md#boot-a-local-g-system)
-· [Supervisor measurements](measurements/g4-local-boot.md)
+· [Local G boot measurements](measurements/g4-local-boot.md)
 
 Remaining desktop work:
 

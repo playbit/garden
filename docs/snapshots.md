@@ -72,7 +72,7 @@ The meaning of the fields after K6:
 | its shadow, the committed content | the block's unit | 0 | no | snapshot windows |
 | an old revision | NONE | 1 | no | snapshot windows, until the last goes |
 
-The operations, each under `sv`'s lock:
+The operations, each under Bedrock's lock:
 
 - **`SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`** of block *b*: `U` is the
   block's unit, loaded if absent. With a pending discard, snapshot-only windows can share the original
@@ -194,11 +194,11 @@ that has the page and nothing else, which the replicator's watch is.
 - Nothing in the frames, the rounds, the collect mode or the owner path
   changes.
 
-## 5) In `sv`, `lib` and the tools
+## 5) In Bedrock, `lib` and the tools
 
-- `sv/space.c`: the snapshot map's choice of unit, the split at a
+- `bedrock/space.c`: the snapshot map's choice of unit, the split at a
   writable map, the shadow kept while mapped, the release and eviction
-  rules (section 2). `sv/store.c`: untouched. `cell/sys.h`: untouched.
+  rules (section 2). `bedrock/store.c`: untouched. `cell/sys.h`: untouched.
 - `lib/kv.c`, `lib/kv.h`: the root entry, `kv_root_hash`, the hash
   through the writer at commit, the version. `lib/kvt.c`: `kvt_commit`
   writes it; `kvt_verify` checks it. `lib/test/kv_test.c` and
@@ -236,7 +236,7 @@ that has the page and nothing else, which the replicator's watch is.
    `tests/kv`, `tests/kvt`, `tests/kvsync` and the replicator apps run on a
    fresh image as before; a version 1 meta page is refused.
 3. Two Gardens linked with `apps/replicator` and `tests/journal`, then
-   `tests/kvrbench`, as docs/kvr.md 8: the same convergence; `sv`'s store
+   `tests/kvrbench`, as docs/kvr.md 8: the same convergence; Bedrock's store
    report and the replicator's lines show no store opened at a
    `REVISION`.
 4. docs/measurements/ has, before and after: a snapshot mapping of 1
@@ -293,7 +293,7 @@ What else was considered is in parentheses.
    a store's root reads a field. The flag says tree, since an empty
    tree's hash is zero. (`kvt_info` over a snapshot of the whole store
    at every `REVISION`: a store opened, a reader begun and the top
-   sought, for one hash. A hash kept by `sv`: `sv` knows no trees.)
+   sought, for one hash. A hash kept by Bedrock: Bedrock knows no trees.)
 6. **The meta page is version 2 and version 1 is refused.** Garden is
    unreleased (docs/revisions.md decision 6). (Reading both: a second
    shape of the entry kept for data no one has.)

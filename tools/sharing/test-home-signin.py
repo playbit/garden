@@ -310,7 +310,7 @@ def run(host, native, network, public_account, dual):
         assert "installed locally" in pong.src(name, "add", root)
         label("Sign in")
         paste()  # a Command-V outside an account field never requests the clipboard
-        saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
+        saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "bedrock=_build/bedrock",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",

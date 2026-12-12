@@ -77,7 +77,7 @@ flowchart TB
 - Built for AI tools: the entire desktop environment is inspectable as a graph
   or tree of typed information, not just pixels.
 - Apps are native aarch64 code. Each cell runs as a single Linux task at EL0.
-  Linux enforces its page permissions, and only the supervisor can grant mappings.
+  Linux enforces its page permissions, and only Bedrock can grant mappings.
 - Minimal or zero third-party code at the foundation. No GNU userland, no
   libc. Small, focused, auditable.
 - Capability-based kernel, like Playbit's runtime (handle tables, rights masks,
@@ -90,12 +90,17 @@ flowchart TB
 
 ## 2) Architecture
 
+**Bedrock is Garden's kernel.** It owns every cell, capability table,
+memory object and channel. On Linux, Bedrock runs as a single freestanding
+userspace process. The Linux kernel schedules the tasks and enforces the
+page permissions that Bedrock grants.
+
 ```mermaid
 flowchart TB
-  subgraph host["Linux kernel and userspace supervisor"]
-    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
+  subgraph host["Linux host"]
+    BEDROCK["Bedrock — Garden's kernel, running in userspace<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
     STORE["the store: persistent spaces on a block device"]
-    GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside sv on the Pi (M7)"]
+    GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside Bedrock on the Pi (M7)"]
   end
   subgraph cells["Cells — one confined EL0 task and one address space per app"]
     A["app A<br/>cell runtime + app code"]
@@ -104,22 +109,22 @@ flowchart TB
     G["gpu cell (M7)"]
     T["toolchain cell (later)"]
   end
-  A -- "rings + doorbell" --> SV
-  B -- "rings + doorbell" --> SV
-  C -- "rings + doorbell" --> SV
-  T -- "rings + doorbell" --> SV
+  A -- "rings + doorbell" --> BEDROCK
+  B -- "rings + doorbell" --> BEDROCK
+  C -- "rings + doorbell" --> BEDROCK
+  T -- "rings + doorbell" --> BEDROCK
   A -- "scene records: a ring in a Memory object" --> C
   B -- "scene records" --> C
   A -. "WebGPU's wire" .-> G
   C -- "WebGPU's wire" --> G
   G -- "the GPU ring" --> GPU
-  SV --> STORE
+  BEDROCK --> STORE
   A <-. "shared Memory object (capability)" .-> B
 ```
 
 ### Vocabulary
 
-- **Instance**: one running Garden, virtualized or on hardware: one `sv`,
+- **Instance**: one running Garden, virtualized or on hardware: one Bedrock process,
   the store it opened and the tree of cells it runs. The diagram above is
   one instance.
 - **Account**: what a person's index of the source graph and their data
@@ -140,21 +145,19 @@ flowchart TB
   and commits, each an immutable object named by the hash of its
   content ([docs/source.md](source.md) 4). In the vision it is one
   graph for all users; today each instance holds its own in a store.
-- **Supervisor (`sv`)**: the host program that owns all cells. It is the kernel
-  from the app's point of view: it holds every capability table, every memory
-  object, every channel. On Linux it is a single static no-libc process that
-  starts and controls single-threaded children. It parses memory written by cells, so everything it reads from a
-  cell is untrusted input.
+- **Bedrock** runs as `/init` on the Linux image. It starts and controls
+  single-threaded children and treats everything it reads from a cell as
+  untrusted input.
 - **Capability**: a slot in a cell's handle table that names an object with a
   rights mask. A handle is an opaque positive 63-bit integer: slot index in
   bits 0..15, reuse generation in bits 16..62, bit 63 zero, index zero and
   generation zero invalid. The [shared ABI](../cell/sys.h) defines
   object kinds, rights and handle encoding.
 
-- **Memory object**: pages owned by the supervisor. A capability grants access to
+- **Memory object**: pages owned by Bedrock. A capability grants access to
   them. Two tasks can map the same pages with different permissions.
 - **Ring + doorbell**: a cell writes operation slots into shared RAM and makes
-  one system call that its seccomp filter hands to `sv`, waiting in it for
+  one system call that its seccomp filter hands to Bedrock, waiting in it for
   the reply. One doorbell can carry many operations.
 - **Scene graph**: clients publish retained nodes and resources to the display
   owner. Home and the standalone compositor render these trees through
@@ -170,22 +173,22 @@ flowchart TB
 
 1. **One address space per cell.** Linux owns the EL0 page tables. On the
    Mac, Virtualization.framework runs the whole Garden instance in one VM.
-2. **A userspace supervisor.** Only `sv` holds the backing file for cell
+2. **Bedrock runs in userspace.** Only Bedrock holds the backing file for cell
    memory. Two ioctls on that file install a grant in a confined direct child
    or revoke one. Linux completes the target's TLB invalidation before a
-   revoke returns. Capability checks and storage policy live in `sv`.
+   revoke returns. Capability checks and storage policy live in Bedrock.
 3. **Batch operations on the ring.** One doorbell serves a batch of
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
    just the pipe end of its seal, installs its fault handler and a seccomp
-   filter, whose listener `sv` takes from it. Linux then allows exit, signal return, close and a write to that pipe,
-   and hands one more call to `sv`'s listener for the filter (seccomp user
+   filter, whose listener Bedrock takes from it. Linux then allows exit, signal return, close and a write to that pipe,
+   and hands one more call to Bedrock's listener for the filter (seccomp user
    notification): the doorbell. Strict seccomp allowed read and any write
-   besides; it gave `sv` no way to answer a cell on the cell's CPU, and the
+   besides; it gave Bedrock no way to answer a cell on the cell's CPU, and the
    wake of a thread asleep on another CPU was most of a doorbell's cost
    ([sync doorbell](measurements/sync-doorbell.md)). The launcher
-   acknowledges confinement before `sv` grants application memory, and
-   closes its copy of the listener once `sv` answers. A cell
+   acknowledges confinement before Bedrock grants application memory, and
+   closes its copy of the listener once Bedrock answers. A cell
    can execute arbitrary native instructions with its EL0 permissions.
 5. **Scene graph, not pixels.** See vocabulary. A canvas shows a
    texture its app renders. [Shared textures](m7.md#6-vzruns-side)
@@ -197,13 +200,13 @@ flowchart TB
    boundary toward an untrusted cell, and it compiles WGSL at run time. On
    the Mac it runs on Metal inside `vzrun`, since the Linux host there has
    no Vulkan; on the Pi 5 it will run on V3DV (Vulkan 1.3, Mesa 24.3+) in
-   a process beside `sv`. A cell reaches it through the `gpu` cell, which
+   a process beside Bedrock. A cell reaches it through the `gpu` cell, which
    holds the ring to it and relays (docs/m7.md decisions 2 and 7). The
    compositor is such a cell, and draws everything that is on screen this
    way: there is no software renderer, and on the Mac no display device
    in the guest, the window showing what the compositor draws on its
    WebGPU surface. Dawn and Mesa are the third-party code that
-   cannot be avoided; they stay behind the wire, outside `sv` and outside
+   cannot be avoided; they stay behind the wire, outside Bedrock and outside
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** Init can start a new binary with the same
@@ -217,11 +220,11 @@ flowchart TB
    ([docs/lang.md](lang.md) 3, "A type that changed").
 8. **Two halves of the address space: volatile and persistent.** See section 5
    and docs/m2.md.
-9. **Current language for the core.** `sv/` and `cell/` build with strict
+9. **Current language for the core.** `bedrock/` and `cell/` build with strict
    C11, assembly, clang and lld. The ABI is expressed as C structs.
    Seeded Mac tests exercise capabilities, ring parsing, mailbox delivery,
    volatile and persistent grants, and cell operations interleaved at
-   lock releases under ASan and UBSan. [Supervisor plan](sv_plan.md#track-a-the-core-under-test)
+   lock releases under ASan and UBSan. [Bedrock plan](bedrock_plan.md#track-a-the-core-under-test)
 10. **Third-party code policy.** Garden owns the foundation.
     The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
@@ -235,7 +238,7 @@ flowchart TB
 ## 4) M0 — the smallest piece that proves the bet
 
 M0 measures the cost of one operation through the shared ring and of a
-batch. The same runtime and supervisor run ordinary apps and the benchmark.
+batch. The same runtime and Bedrock run ordinary apps and the benchmark.
 `cell/sys.h` defines the binary layout, the boot record and every operation.
 
 The [repository guide](../AGENTS.md#1-project-overview) maps subsystems to
@@ -255,7 +258,7 @@ source files.
 
 The runtime enters the flat binary at its RAM base with the boot-info address
 in `x0`. Pointers passed to ring operations must name committed cell RAM.
-The supervisor checks each range. The cell's trusted launcher text, signal
+Bedrock checks each range. The cell's trusted launcher text, signal
 stack and the seal's pipe end exist before any app code runs.
 
 The [ring ABI](../cell/sys.h) defines operations, argument ranges and
@@ -267,30 +270,30 @@ error codes. [Every operation, by area](syscalls.md)
 sequenceDiagram
   participant C as EL0 cell
   participant K as Linux
-  participant S as Userspace sv
+  participant S as Bedrock
   C->>K: Publish ring, then the doorbell call
-  K->>S: Notification on the listener, sv woken on the cell's CPU
+  K->>S: Notification on the listener, Bedrock woken on the cell's CPU
   Note over C: Held in the call
   S->>S: Validate and drain ring
   S->>K: Answer the call
-  K-->>C: Reply as the call's return, cell woken on sv's CPU
+  K-->>C: Reply as the call's return, cell woken on Bedrock's CPU
 ```
 
 The cell cannot execute while its call waits for the answer, which gives
-the supervisor a stable submission ring: once `sv` has received the call,
+Bedrock a stable submission ring: once Bedrock has received the call,
 only a fatal signal ends the wait
 (`SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV`). A kick that must interrupt a
 cell that runs stops it with SIGSTOP instead. The completion queue also accepts
 asynchronous deliveries with release/acquire ordering. A WAIT with no
 deliverable event parks the cell, held in its call, until it has work.
 
-### Supervisor and runtime
+### Bedrock and runtime
 
-`sv/task.c` starts the fixed `/cell` executable, grants the binary's initial
+`bedrock/task.c` starts the fixed `/cell` executable, grants the binary's initial
 RAM and boot state, handles doorbells and faults, and reaps the child at
 exit. A binary no one can write has its code and constants granted read
 and execute only from its Memory object, one copy for all of its cells
-(cell/sys.h, `SYS_BINARY_SHARED`); a cell cannot write its own code. The kernel's mapping interface checks the caller's relationship to
+(cell/sys.h, `SYS_BINARY_SHARED`); a cell cannot write its own code. The Linux kernel's mapping interface checks the caller's relationship to
 the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
 
@@ -304,7 +307,7 @@ go directly to those addresses. Every task maps its page RX at
 page table on 4 KiB Linux. A guard separates them from app RAM.
 All mutable state belongs to the calling cell.
 
-The [supervisor](../sv/task.c) embeds the bootstrap runtime. Boot and
+[Bedrock](../bedrock/task.c) embeds the bootstrap runtime. Boot and
 catalog starts use it, so rolling back a system root restores its runtime
 offline. A [direct app start](running.md#replace-one-cells-runtime) can
 select a different runtime by the digest at `SYS_BINARY_RUNTIME`. Init
@@ -313,8 +316,8 @@ the check, retirement of the old cell and start of the new one.
 
 ```mermaid
 flowchart LR
-    S[Stored supervisor] --> A[Bootstrap page A]
-    I[Init] -->|Frozen runtime B and app linked to B| V[sv checks digest and exports]
+    S[Stored Bedrock] --> A[Bootstrap page A]
+    I[Init] -->|Frozen runtime B and app linked to B| V[Bedrock checks digest and exports]
     V --> B[Page B]
     A -->|RX| W[Witness]
     A -->|RX| G[Gateway]
@@ -322,9 +325,9 @@ flowchart LR
     B -->|RX| F[Editor fork]
 ```
 
-The supervisor checks the ISA and digest against the binary, including
+Bedrock checks the ISA and digest against the binary, including
 the private copy if the binary has a writer. Each additional runtime gets
-a fresh backing page with a read-only supervisor view. Up to 64 additional
+a fresh backing page with a read-only Bedrock view. Up to 64 additional
 versions can be live together. A fork keeps its parent's version. The last
 task using an additional version releases its page when reaped. Validation
 establishes identity and layout. The code runs with the cell's authority.
@@ -333,17 +336,17 @@ establishes identity and layout. The code runs with the cell's authority.
 Linux delivers synchronous faults on a separate signal stack. The launcher
 passes the fault address, syndrome and registers to the flat binary's fault
 entry. The runtime requests the appropriate RAM, stack or space grant from
-`sv`. The supervisor validates every request against its own records even
+Bedrock, which validates every request against its own records even
 when a cell fabricates a fault. An unhandled fault ends that cell.
 
 The [cell runtime](../cell/cell.h) provides synchronous calls and batched
 submissions. [Hello](../tests/hello.c) prints a greeting, times one million
-NOPs individually and in batches of 1,000, checks elapsed time against the
-supervisor's monotonic clock and exits zero. [Measurement procedure](measurements/README.md)
+NOPs individually and in batches of 1,000, checks elapsed time against
+Bedrock's monotonic clock and exits zero. [Measurement procedure](measurements/README.md)
 
 ### Build
 
-The [Makefile](../Makefile) builds the freestanding supervisor, launcher,
+The [Makefile](../Makefile) builds Bedrock, the launcher,
 runtime and flat cell binaries. The [build guide](running.md#build-and-boot)
 lists dependencies, target selection and boot commands.
 
@@ -355,7 +358,7 @@ lists dependencies, target selection and boot commands.
    (native) waits for the Pi's milestone.
 3. A deliberate fault in the app (load from address 0) prints a fault record
    with a sensible `ELR` and exits non-zero.
-4. `sv` is static with no undefined symbols and no interpreter.
+4. `_build/bedrock` is static with no undefined symbols and no interpreter.
 5. The numbers are recorded under `docs/measurements/` with machine, kernel,
    host page size, and whether nested.
 
@@ -377,9 +380,9 @@ access those kernel pages. The Garden upper range remains inside TTBR0.
 The design:
 
 - Everything persistent is a **space**: an array of 2 MiB blocks with a
-  128-bit id that `sv` assigns and a cell never makes up, so that `sv` owns
+  128-bit id that Bedrock assigns and a cell never makes up, so that Bedrock owns
   the namespace and can renumber a space and tell its holders if two stores
-  ever meet with the same id. A cell maps a space by capability: `sv` maps
+  ever meet with the same id. A cell maps a space by capability: Bedrock maps
   the backing pages directly at the virtual addresses of its windows.
 - A cell's **heap** is the space mapped at the fixed base of its high half,
   block i at the base plus i times 2 MiB, the same in every cell and every
@@ -395,16 +398,16 @@ The design:
   share the admitted heap. Named workers receive their own durable table.
   A bare development start can fork the heap and store together.
   [Starts and spawns](mailbox.md#6-cell_fork-and-the-cell-object)
-- Spaces live in `sv`'s own layout on a block device (a virtio-blk image on the Mac),
+- Spaces live in Bedrock's own layout on a block device (a virtio-blk image on the Mac),
   in [format version 7](store.md#the-device), whose volume grows as it fills: a space
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A
   block is loaded at the first access to it and evicted when clean.
 - **Commit, not msync.** Persistence is explicit: `COMMIT(spaces)` on
-  request, on quiesce, before hot reload. `sv` knows the dirty blocks by
+  request, on quiesce, before hot reload. Bedrock knows the dirty blocks by
   write protection. A commit revokes writable mappings. The next store faults
-  and `sv` establishes a writable grant and accounts for its block
+  and Bedrock establishes a writable grant and accounts for its block
   (docs/m2.md 3). It writes the pages of each dirty block and the nodes
   above them, then flips the
   superblock. Any set of spaces is a transaction: after a crash
@@ -427,7 +430,7 @@ The design:
   on it for diff and merge ([docs/kvt.md](kvt.md)); and sync between
   Gardens ([docs/kvts.md](kvts.md), [docs/kvr.md](kvr.md)).
 
-The supervisor bounds each cell's simultaneous space windows. Its heap
+Bedrock bounds each cell's simultaneous space windows. Its heap
 reserves 1 TiB of address space. The store records changed 4 KiB pages.
 
 ## 6) Milestones after M0
@@ -441,7 +444,7 @@ and global graph beyond today's linked instances.
    capabilities and sleep until an event arrives. [Boot and IPC](m1.md)
 2. **M2.** An atomic commit on persistent spaces survives reboot.
    [Persistent blocks](m2.md) · [Stored-data contract](store.md)
-3. **M3.** Linux schedules cells across cores. A supervisor thread serves
+3. **M3.** Linux schedules cells across cores. A Bedrock thread serves
    each cell. [Concurrency and acceptance](m3.md)
 4. **M4.** Clients submit retained scene nodes and resources to the cell
    holding the Display. [Scene protocol](m4.md)
@@ -491,7 +494,7 @@ and global graph beyond today's linked instances.
     [On-disk contract](store.md)
 
 11. **EL0 process cells.** Each app runs as a confined, single-threaded
-    Linux process. Only the supervisor can map or revoke pages in it.
+    Linux process. Only Bedrock can map or revoke pages in it.
     [Task mappings](m1.md#14-task-mappings)
 12. **The source graph and boot by hash.** The graph stores programs,
     sessions, commits and merges. Init can stage a root, activate it and
@@ -551,7 +554,7 @@ and global graph beyond today's linked instances.
   apps stay beside their twins until it is stable. Open: when the
   language is stable enough for the C apps to go.
 - **Guest implementation in G.** The intended destination for Garden's C
-  code running in the guest, including `sv` and the cell library, is G.
+  code running in the guest, including Bedrock and the cell library, is G.
   Which language and tooling milestones make each conversion practical is
   open. The [QUIC release qualification](sharing_plan.md#quic-release-qualification)
   exercises one such conversion against an independent peer.
@@ -574,7 +577,7 @@ and global graph beyond today's linked instances.
   the definition goes. They belong in an account's data, and the tools
   that write source have to keep them out of it.
 - Agent-written C silently corrupting persistent data. Debug-build commit
-  checks, sanitizers in process mode, fuzzing of everything `sv` parses.
+  checks, sanitizers in process mode, fuzzing of everything Bedrock parses.
 - Pi 5 support in mainline Linux is incomplete (RP1, PCIe, display), so the
   Pi kernel is built from the Raspberry Pi tree. Still Linux, so the
   third-party policy is unchanged, but it is a second kernel config to keep
@@ -582,10 +585,10 @@ and global graph beyond today's linked instances.
 
 ## 9) Dev environment
 
-- **Mac on Apple silicon (macOS 27 or later):** our kernel and initramfs
-  run under Virtualization.framework. The store is a disk image. The
-  supervisor and the launcher are static arm64 Linux executables.
-- **Raspberry Pi 5, later:** our kernel + initramfs on the SD card, named
+- **Mac on Apple silicon (macOS 27 or later):** the Linux kernel and initramfs
+  run under Virtualization.framework. The store is a disk image.
+  Bedrock and the launcher are static arm64 Linux executables.
+- **Raspberry Pi 5, later:** the Linux kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
   the Raspberry Pi kernel tree with a Pi-specific config.
 - **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)
@@ -601,7 +604,7 @@ and global graph beyond today's linked instances.
   across a privilege boundary.
 - Chrome's `dawn_wire`: WebGPU as a remote protocol.
 - Solo5 (`hvt` tender on KVM, MMIO hypercalls on aarch64, unikernels as
-  guests): the closest existing analog to `sv` plus the cell runtime, and what
+  guests): the closest existing analog to Bedrock plus the cell runtime, and what
   MirageOS uses to run OCaml without an OS underneath.
 - Twizzler (UC Santa Cruz): objects with 128-bit IDs, invariant pointers,
   persistent memory as the primary abstraction.
@@ -614,5 +617,5 @@ and global graph beyond today's linked instances.
 - Playbit runtime: `docs/runtime-capabilities.md` and
   `docs/internal/native-syscall-abi.md` in `~/playbit/archipelago` for the
   capability table and the scalar syscall contract this design reuses.
-- TigerBeetle TIGER_STYLE and NASA/JPL "The Power of Ten" for how the
-  supervisor and cell runtime are written (see AGENTS.md).
+- TigerBeetle TIGER_STYLE and NASA/JPL "The Power of Ten" for how
+  Bedrock and the cell runtime are written (see AGENTS.md).

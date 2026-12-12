@@ -61,7 +61,7 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-/* SPACE_OPEN of an id kept in the heap, which crosses to sv from RAM. */
+/* SPACE_OPEN of an id kept in the heap, which crosses to Bedrock from RAM. */
 static int64_t open_id(int64_t owner, const uint64_t kept[2]) {
     uint64_t id[2];
     memcpy(id, kept, sizeof id);

@@ -36,7 +36,7 @@ int64_t record_owner(void) {
 
 int64_t cell_record_mount(int64_t handle) {
     if (handle < 0)
-        return handle; /* sv refused it the cell: SYS_E_FULL in its place, nothing to close */
+        return handle; /* Bedrock refused it the cell: SYS_E_FULL in its place, nothing to close */
     /* Lookup clones a read snapshot of the index. Check that grant before
      * opening or formatting the archive, so a refused mount can be retried. */
     int64_t r = used || mounted ? KV_E_BUSY : cell_cap_clone(handle, SYS_RIGHT_READ);
@@ -414,7 +414,7 @@ static int64_t map_flat(int64_t space, int64_t size, const uint8_t** bytes) {
 
 /* The extents' ids, two words each, where a fault may read them
  * (cell_space_extents): at *ids, in a Memory object of the cell's own,
- * mapped, which lasts as the mapping does. Its handle, or sv's error. */
+ * mapped, which lasts as the mapping does. Its handle, or Bedrock's error. */
 static int64_t ids_kept(const struct record_manifest* m, uint64_t extents, const uint64_t** ids) {
     uint64_t bytes = extents * sizeof m->ids[0];
     uint64_t size = (bytes + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1);
@@ -477,7 +477,7 @@ static int64_t map_extents(int64_t space, int64_t size, const uint8_t** bytes) {
 
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes) {
     if (space < 0)
-        return space; /* sv refused it the cell: SYS_E_FULL in its place, nothing to close */
+        return space; /* Bedrock refused it the cell: SYS_E_FULL in its place, nothing to close */
     if (space == 0)
         return SYS_E_INVALID;
     int64_t r = SYS_E_BOUNDS;

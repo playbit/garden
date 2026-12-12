@@ -37,7 +37,7 @@ same supervisor bytes as the comparison. All paired boots completed.
 ## Bookkeeping
 
 The minimum pool has 512 small and 512 huge units. From
-[`tables_init`](../../sv/space.c), with 2,048 hash entries, 128 bytes
+[`tables_init`](../../bedrock/space.c), with 2,048 hash entries, 128 bytes
 of free bits and rounding the mapping to 4 KiB, its promised table
 falls from **76 KiB to 68 KiB**. Removing one 32-bit list position
 and one 32-bit list entry saves eight bytes per unit before rounding.
@@ -51,7 +51,7 @@ dirty unit in the pool. With 200 unrelated dirty units this meant
 201 entries. The new walk reads 32 bitmap words and looks up the one
 set bit. These are operation counts from the code. The tradeoff for
 a mostly idle pool is scanning 32 words even for one pending block.
-The [store timer](../../sv/store.c) starts after enumeration and
+The [store timer](../../bedrock/store.c) starts after enumeration and
 reservation and ends before the durability flush. Its timings below
 cannot quantify the removed scan and heapsort.
 

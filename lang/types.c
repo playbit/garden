@@ -251,7 +251,7 @@ int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
 }
 
 /* A handle (lang.md 4, "Handles are single-owner"): what a holder has is a
- * right, counted by the runtime or by sv, so a value of this type moves
+ * right, counted by the runtime or by Bedrock, so a value of this type moves
  * rather than copies and drops at its binding's scope exit. */
 int type_is_handle(const struct checker* ck, uint32_t t) {
     switch (ck->types[t].kind) {
