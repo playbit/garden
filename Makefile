@@ -684,6 +684,27 @@ fuzz: $(B)/ringfuzz $(B)/ringtest
 	@$(B)/ringtest seeds $(B)/fuzz/ring
 	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) -artifact_prefix=$(B)/fuzz/ $(B)/fuzz/ring
 
+# A5: the first Lean rule covers the rights check inside CAP_CLONE.
+# Keep the optional toolchain and source check off the normal build path.
+LEAN ?= lean
+.PHONY: prove conform sv-spec-check
+sv-spec-check:
+	@mkdir -p $(B)
+	@shasum -a 256 $(SV_CORE) $(SV_TEST_H) sv/test/ring_test.c > $(B)/sv-spec.sha256
+	@diff -u sv/spec/sources.sha256 $(B)/sv-spec.sha256 || { \
+	  echo "Makefile: stale supervisor specification (see docs/running.md)" >&2; exit 1; }
+	@cd sv/spec && version=$$(sed 's/^leanprover\/lean4:v//' lean-toolchain) && \
+	  $(LEAN) --version 2>/dev/null | grep -F "Lean (version $$version," >/dev/null || { \
+	  echo "Makefile: prove and conform need Lean $$version (see sv/spec/lean-toolchain)" >&2; exit 1; }
+
+prove: sv-spec-check
+	@cd sv/spec && $(LEAN) -DwarningAsError=true Clone.lean
+	@echo "prove: CAP_CLONE attenuation and transitivity checked"
+
+conform: sv-spec-check $(B)/ringtest
+	@$(B)/ringtest --clones $(if $(INPUT),"$(INPUT)") > $(B)/clone.trace
+	@cd sv/spec && $(LEAN) -DwarningAsError=true --run Clone.lean < ../../$(B)/clone.trace
+
 $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
 $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile

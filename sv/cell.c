@@ -1315,18 +1315,10 @@ int64_t cell_cap_grow(struct cell* c, uint32_t n) {
     return 0;
 }
 
-/* CAP_CLONE (docs/mailbox.md 5; Decision 6 of docs/mailbox.md 13): a
- * duplicate access without duplicating a writer (except a Clipboard).
- * On a Space, committed snapshot access is weaker than live READ. */
-static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
-        return SYS_E_INVALID;
-    }
-    struct cap* k = cap_lookup(&c->caps, s->a, 0);
-    if (k == NULL) {
-        return SYS_E_INVALID;
-    }
-    uint32_t kind = object_at(k->object)->kind;
+/* CAP_CLONE (docs/mailbox.md 5): check the full 64-bit request before
+ * narrowing to the rights of a capability. A Space's live READ may be
+ * weakened to SNAPSHOT. Only a Clipboard may duplicate WRITE. */
+static int64_t clone_rights(uint32_t kind, const struct cap* k, const struct sys_slot* s) {
     uint32_t allowed = k->rights;
     if (kind == SYS_OBJ_SPACE && ((allowed | s->b) & SYS_RIGHT_SNAPSHOT)) {
         if (!(allowed & (SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT)))
@@ -1339,7 +1331,26 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     {
         return SYS_E_RIGHTS;
     }
-    int64_t r = cell_cap_reserve(c, 1); /* k stays where it is: the table never moves */
+    return 0;
+}
+
+static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* k = cap_lookup(&c->caps, s->a, 0);
+    if (k == NULL) {
+        return SYS_E_INVALID;
+    }
+    uint32_t kind = object_at(k->object)->kind;
+    int64_t  r = clone_rights(kind, k, s);
+#ifdef SV_RING_TEST
+    host_clone_decision(kind, k->rights, s->b, r == 0);
+#endif
+    if (r != 0) {
+        return r;
+    }
+    r = cell_cap_reserve(c, 1); /* k stays where it is: the table never moves */
     if (r < 0) {
         return r;
     }
