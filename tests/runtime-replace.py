@@ -59,11 +59,13 @@ def exercise(tmp):
     src = ROOT / "cell/runtime/mem.c"
     changed = tmp / "seven.c"
     # Both comparisons obey the C contract. Only the positive result differs.
-    changed.write_text(src.read_text().replace("? -1 : 1;", "? -1 : 7;"))
+    # The linker also accepts byte-sized read-only constants after .text.
+    changed.write_text(src.read_text().replace("? -1 : 1;", "? -1 : 7;") +
+                       "\nstatic const char tail __attribute__((used)) = 7;\n")
     probe = "tests/fixtures/runtime-watch.c"
     a, boot = pair(probe, src)
     b, other = pair(probe, changed)
-    assert boot != other
+    assert boot != other and (len(other) - 67) % 4 == 1
     try:
         garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
                "incognito=1", "gateway=0", "_build/apps/gateway.g.bin")

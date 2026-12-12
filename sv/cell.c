@@ -2095,7 +2095,9 @@ static int64_t runtime_read(
     const struct object* o = object_at(cap->object);
     if (!(cap->rights & SYS_RIGHT_READ) || o->writers)
         return SYS_E_RIGHTS;
-    if (size > o->size || (size - SYS_RUNTIME_HEADER) % 4)
+    /* A complete Arm instruction at each export. Trailing read-only
+     * data may end on any byte (cell/runtime/runtime.ld.S). */
+    if (size > o->size || size < SYS_RUNTIME_HEADER + 4)
         return SYS_E_INVALID;
     static const char names[3][7] = { "memcmp", "memcpy", "memset" };
     uint64_t          addresses[3];
@@ -2118,7 +2120,7 @@ static int64_t runtime_read(
         p += sizeof names[i];
         memcpy(&addresses[i], p, sizeof addresses[i]);
         p += sizeof addresses[i];
-        if (addresses[i] % 4 || addresses[i] - SYS_RUNTIME_IPA >= out->size)
+        if (addresses[i] % 4 || addresses[i] - SYS_RUNTIME_IPA > out->size - 4)
             return SYS_E_INVALID;
         for (uint32_t j = 0; j < i; j++)
             if (addresses[j] == addresses[i])
