@@ -118,23 +118,19 @@ fn fragments = {
   assert send tx (copy small[0..3])
   let next = ap.incoming source true
   assert next.len == 1 && next[0] == 5
-  let sender, queue = channel arr byte
-  let check = spawn coro emitted queue
+  -- Both fragments and their length prefixes need just over 4 KiB.
+  let sender, queue = channel arr byte 5
   var peer = ap.Source { out = sender, inbox = other }
   var data = arr 4096 byte
   for i in 0..4096 { data[i] = byte (i % 251) }
   assert ap.notify peer 3 data
-  assert try await check
-}
 
-fn emitted queue rchan arr byte -> bool = {
   let prefix = try recv queue
   let suffix = try recv queue
   assert prefix.len == 4000 && prefix[0] == 16 && prefix[1] == 1 && prefix[2] == 3
   assert suffix.len == 100 && suffix[0] == 255
   for i in 0..3997 { assert prefix[3 + i] == byte (i % 251) }
   for i in 0..99 { assert suffix[1 + i] == byte ((3997 + i) % 251) }
-  true
 }
 
 -- The final acknowledgement can be lost both after confirm and after sign-out.
