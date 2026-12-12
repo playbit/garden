@@ -451,6 +451,7 @@ fn threadpage t int = {
   }
   ui.rect { w = ui.FILL, h = 1, color = look.RULE }
   look.pane 0 {
+    if data.live && look.button 753 "Edit prelude..." false then editor.open (-1) "" t
     if t == data.MAIN then landed () else if th.state != data.Branch then changelist t n
     ui.rect { h = 16 }
     var k = 0
@@ -702,6 +703,17 @@ fn inspector e int = {
   use std.ui
   let entry = data.entries[e]
   let isfn = entry.kind == data.Function && entry.program.len > 0
+  if data.live then {
+    var name = buffer 592 byte
+    let count = if isns e then depth else depth - 1
+    for i in 0..count {
+      if i > 0 then push name 46
+      for b in data.entries[path[i]].name { push name b }
+    }
+    ui.box { padx = 8, pady = 8 } {
+      if look.button 753 (if data.same name "sys.runtime" then "Edit runtime..." else "Edit namespace...") false then editor.open (-1) name current
+    }
+  }
   if entry.source.len > 0 || isfn then {
     ui.box { w = ui.FILL, padx = 16, pady = 16 } {
       if data.live && look.ishex entry.source then {

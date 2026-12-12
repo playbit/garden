@@ -44,6 +44,7 @@ type Cell = rec
   screen ScreenState,
   follows buffer 64 byte,
   program buffer 128 byte,
+  named bool,
   client bool,
   role bool,
   home bool

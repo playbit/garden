@@ -658,8 +658,8 @@ flowchart LR
 
 The source cell serves these over a Channel from the gateway, which
 forwards them from the agent port; `garden src <operation>` speaks them
-from a shell and `garden mcp` offers them as one tool, `garden_src`. An
-editor in Garden will speak the same. A request is one `struct
+from a shell and `garden mcp` offers them as one tool, `garden_src`. The
+[Home namespace editor](home.md#editing-a-namespace) uses the same operations. A request is one `struct
 source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
 agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an

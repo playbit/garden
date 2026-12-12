@@ -6,7 +6,7 @@ const PIECE int = 3992
 const OUT_SIZE int = 2097152
 
 -- Header plus source_request and the largest text Home sends.
-const LONG_MAX int = 8 + 1376 + std.gateway.LONG_TEXT_MAX
+const LONG_MAX int = 8 + 1376 + std.gateway.NAMESPACE_MAX
 
 const STASH int = 16
 const ANSWER_MAX u32 = 4096
@@ -149,6 +149,7 @@ fn close port ref Output = {
 
 -- Source operations that transfer files, blobs, executable bytes or
 -- export a published closure belong to the operator port.
+-- Home may build a runtime by hash. Linking is part of a targeted START.
 fn allowed kind u32, p str -> bool = {
   use std.gateway
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
@@ -157,7 +158,8 @@ fn allowed kind u32, p str -> bool = {
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {
-        20 | 30 | 31 | 32 | 34 => false
+        20 | 31 | 32 | 34 => false
+        30 => p.len >= 8 && load u32 p 4 == gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT
         22 => p.len < 8 || load u32 p 4 & 0x100 == 0
         _ => true
       }
@@ -293,6 +295,7 @@ fn record port ref Output, homeout ref Output, msg str -> opt arr byte = {
 }
 
 fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
+  use std.gateway
   assert msg.len <= 4000
   if (want == 0 || relaying () || owed > 0) && answer port msg then return None
   if relaying () then {
@@ -301,7 +304,7 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
     saved[slot].size = msg.len
     count = count + 1
     if count == STASH then {
-      bad port relaykind relaysize std.gateway.ErrorNoHome
+      bad port relaykind relaysize gateway.ErrorNoHome
       cancel ()
     }
     return None
@@ -309,20 +312,22 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
   overflow = false
   if want == 0 then {
     if msg.len < 8 then {
-      bad homeout 0 0 std.gateway.ErrorSize
+      bad homeout 0 0 gateway.ErrorSize
       return None
     }
     let n = int (load u32 msg 4) + 8
     if n == msg.len then return record port homeout msg
-    if n < msg.len || n > LONG_MAX then {
-      bad homeout (load u32 msg 0) (load u32 msg 4) std.gateway.ErrorSize
+    let namespace = msg.len >= 12 && load u32 msg 0 == u32 gateway.MsgSource && load u32 msg 8 == u32 gateway.SourceReplaceAll
+    let limit = if namespace then LONG_MAX else 8 + 1376 + gateway.LONG_TEXT_MAX
+    if n < msg.len || n > limit then {
+      bad homeout (load u32 msg 0) (load u32 msg 4) gateway.ErrorSize
       return None
     }
     want = n
     have = 0
   }
   if msg.len > want - have then {
-    bad homeout (load u32 assembly 0) (load u32 assembly 4) std.gateway.ErrorSize
+    bad homeout (load u32 assembly 0) (load u32 assembly 4) gateway.ErrorSize
     want = 0
     return None
   }

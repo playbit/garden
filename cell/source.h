@@ -107,7 +107,10 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
-/* SHOW, LIST, PUT, CHECK, COMMIT: session must still be an ordinary draft on ref where
+/* SHOW: return the namespace's own editable G text, including comments.
+ * Empty name selects the root. Child namespaces have their own text. */
+#define SOURCE_NAMESPACE 0x80
+/* SHOW, LIST, PUT, REPLACE_ALL, CHECK, COMMIT: session must still be an ordinary draft on ref where
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40

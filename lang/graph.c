@@ -2728,6 +2728,22 @@ int graph_find(struct graph* g, const char* where, const char* name) {
     return graph_end(g, status != 0 ? status : write_out(g));
 }
 
+/* The same editable text as a mirror export, for one namespace. A
+ * directory with only child namespaces starts with an empty file. */
+int graph_namespace(struct graph* g, const char* where, const char* path) {
+    int status = read_begin(g, where, 1);
+    if (status != 0)
+        return graph_end(g, status);
+    uint32_t n = model_ns_path(g, path, 0);
+    if (!n)
+        return graph_end(g, 2);
+    uint32_t file = g->m->ns[n].file;
+    if (!file)
+        return graph_end(g, 0);
+    fmt_file(&g->u, file - 1, FMT_SHORT);
+    return graph_end(g, write_out(g));
+}
+
 int graph_list(struct graph* g, const char* where, const char* path) {
     static uint8_t hashes[NS_ENTRIES_MAX][32];
     int            status = read_begin(g, where, 1);

@@ -4,12 +4,17 @@
 -- Serve thread requests and notifications even between parts of a reply.
 -- The queue bounds (pump) leave room in the channel for that traffic.
 
+-- The session digest covers these two hashes in wire order.
+type Draft = rec base arr 32 byte, root arr 32 byte
+
+const ZERO_HASH str = "0000000000000000000000000000000000000000000000000000000000000000"
+
 -- A request: its kind, the cell or the thread it is about, the full name
 -- it is about, a namespace's, empty for the root; where it reads, a ref,
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24
 
 type Ask = rec
   kind RequestKind,
@@ -126,9 +131,12 @@ fn queuecell kind RequestKind, cell int, inc u64 -> bool = {
 }
 
 -- The requests that wait, sent while fewer than OUT are out.
+-- A namespace can span more messages than the inbox holds. Drain
+-- earlier replies before sending its text, and finish its reply first.
 fn pump g ref std.gateway.Gateway = {
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
   while nsent < nasks && nsent < OUT {
+    if nsent > 0 && (asks[nsent].kind == AskEditor || asks[0].kind == AskEditor) then return
     if !sendone g nsent then {
       if !unsent then print "home: a request to the gateway was not sent: asked again later\n"
       unsent = true
@@ -163,6 +171,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskRun then return gateway.run g name where
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
+  if kind == AskEditor then return editor.sendone g
   if kind == AskOp then return llm.sendop g asks[i].cell
   gateway.source g gateway.SourceHash 0 "" where name "" ""
 }
@@ -215,8 +224,10 @@ fn take g ref std.gateway.Gateway, m str = {
     if sized p 256 then { if let c = decode gateway.Cell p then cell c }
   } else if kind == u32 gateway.MsgCap && asks[0].kind == AskCaps then {
     if sized p 48 then { if let c = decode gateway.Cap p then capability c }
+  } else if kind == u32 gateway.MsgStarted && asks[0].kind == AskEditor then {
+    if sized p 16 then editor.started (int (load u32 p 0)) (load u64 p 8)
   } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
-    if asks[0].kind == AskMains then mainbytes p else {
+    if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
   } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
@@ -285,6 +296,7 @@ fn finish result int = {
   if a.kind == AskMerge then merged a.cell result
   if a.kind == AskRun then running name result
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
+  if a.kind == AskEditor then editor.answer result text err
   sharing.answer a result text err
   if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
@@ -385,6 +397,7 @@ fn runlabel row ref data.Cell, whole str = {
   data.add (ref row.label) (if ends program ".main" then program[0..program.len - 5] else program)
   row.follows = buffer 64 byte
   data.add (ref row.follows) whole[mark + 1..whole.len]
+  row.named = program.len <= 128 && whole.len - mark - 1 <= 64 && row.follows.len > 0
 }
 
 -- struct sys_inspect_cell's flags: the cell holds the Display.

@@ -6083,15 +6083,42 @@ static int64_t start_prepare(const struct init_request* q) {
     }
     int64_t             o = object_for(q->hash);
     struct build_result result;
-    return o == INIT_E_NOBINARY ? resolve_code(q->hash, &result) : o;
+    return o == INIT_E_NOBINARY && !q->incarnation ? resolve_code(q->hash, &result) : o;
+}
+
+/* Whether cell holds a role of the root's that the gateway may neither
+ * stop nor pause: the compositor, the gateway, the replicator, the GPU's
+ * cell, the source cell, the home or another system cell. */
+static int holds_role(uint64_t cell) {
+    int64_t c = (int64_t)cell;
+    return c >= 0
+        && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
+            || c == source_cell || c == home_cell || c == quic || c == quic_client || c == clipboard
+            || c == vault || c == llm_cell);
 }
 
 /* START: a cell from the cached binary hash, wired as at boot. The result,
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
-static int64_t start_request(const struct init_request* q, int* later, uint64_t* incarnation) {
+static int64_t start_request(struct init_request* q, int* later, uint64_t* incarnation) {
     if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
         return SYS_E_BUSY;
+    if (q->incarnation) {
+        /* A build can outlive the app selected in Home. Never follow a
+         * reused slot, replay DISCARD, or transfer service grants. */
+        if (q->cell > UINT32_MAX || q->size || q->flags || q->name[0])
+            return SYS_E_INVALID;
+        struct cell* c = cell_of((int64_t)q->cell);
+        if (!c || !c->live || c->replacing || c->incarnation != q->incarnation
+            || c->latest != q->incarnation)
+            return SYS_E_CLOSED;
+        if (!c->from || holds_role(q->cell)
+            || (c->launch.flags & ~(uint32_t)(SYS_CELL_CLIENT | SYS_CELL_DISCARD)))
+            return INIT_E_ROLE;
+        memcpy(q->name, c->launch.name, sizeof c->launch.name);
+        q->flags = c->launch.flags & SYS_CELL_CLIENT;
+        q->size = c->launch.ram_share;
+    }
     int64_t o = start_prepare(q);
     if (o < 0) {
         return o;
@@ -6147,17 +6174,6 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
         c, q->flags, made.incarnation, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
 }
 
-/* Whether cell holds a role of the root's that the gateway may neither
- * stop nor pause: the compositor, the gateway, the replicator, the GPU's
- * cell, the source cell, the home or another system cell. */
-static int holds_role(uint64_t cell) {
-    int64_t c = (int64_t)cell;
-    return c >= 0
-        && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
-            || c == source_cell || c == home_cell || c == quic || c == quic_client || c == clipboard
-            || c == vault || c == llm_cell);
-}
-
 /* Whether the fields the request's kind does not use are zero, and a used
  * name's bytes after its NUL (cell/init.h). */
 static int request_fields(const struct init_request* q) {
@@ -6171,7 +6187,7 @@ static int request_fields(const struct init_request* q) {
     return (k == INIT_START || q->flags == 0 || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
             || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
-            || (q->cell | q->incarnation) == 0)
+            || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
         && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)

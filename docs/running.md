@@ -155,6 +155,13 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ### Edit and build in Garden
 
+From [Home’s editor](home.md#editing-the-shared-runtime), select a
+running app, open **Edit runtime...**, edit the G source and press
+**Build runtime**. Confirm the target and press **Restart cell**.
+Run `python3 tests/home-editor.py` to check this path with the Mac
+agent service disabled, editing across pages, committing a namespace
+and refusing a stale edit.
+
 Use a running instance with Source, its trusted build port and the current
 `src` tree imported at `main`. The example edits just one definition in a
 draft. The original [three G functions](../src/sys/runtime.g) remain at
