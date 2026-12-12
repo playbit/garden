@@ -308,7 +308,7 @@ func replaceDisk(home: String, have: String?, want: String) {
 // file is the last run's still.
 func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unlock: Bool)? {
     let args = CommandLine.arguments
-    let selecting = args.count == 3 && args[1] == "--boot-source"
+    let selecting = args.count >= 3 && args[1] == "--boot-source"
     let preparing = args.count == 3 && args[1] == "--prepare-source"
     guard args.count == 1 || selecting || preparing else { return nil }
     guard let resources = Bundle.main.resourcePath, FileManager.default.fileExists(atPath: resources + "/disk.tar.xz") else {
@@ -368,7 +368,11 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
         guard hash.utf8.count == 64 && hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             standaloneFail("expected a full lowercase source hash")
         }
-        return (vm + [standaloneLine + " system=" + hash] + machine, nil, false)
+        let graphics = args.dropFirst(3)
+        guard graphics.allSatisfy({ $0 == "gpu=1" || $0 == "background=1" || $0.hasPrefix("display=") }) else {
+            standaloneFail("invalid source display options")
+        }
+        return (vm + [standaloneLine + " system=" + hash] + machine + graphics, nil, false)
     }
     if preparing {
         // Only these embedded binaries can receive this profile's device

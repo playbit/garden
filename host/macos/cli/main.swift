@@ -5,7 +5,7 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
-//   garden boot [-n <name>] <source-hash>
+//   garden boot [-n <name>] [display=1|background=1|offscreen=1] <source-hash>
 //   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
@@ -152,7 +152,6 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
         case "offscreen=1": spec.offscreen = true
         case "background=1": spec.background = true
         case "incognito=1": spec.incognito = true
-        case "display=1": break // the default
         case "service=0": spec.service = false
         case "buildport=0": spec.buildPort = false
         case "network=0": spec.network = false
@@ -178,11 +177,12 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
 }
 
 func bootCommand(_ instance: Instance) throws {
-    let spec = try bootSpec(rest)
+    var spec = try bootSpec(rest)
     if spec.binaries.count == 1, let word = spec.binaries.first, let hash = bootSourceHash(word) {
         try bootSource(instance, hash, spec)
         return
     }
+    if spec.size == "1" && !spec.console { spec.size = nil } // already the default
     let r = try boot(instance, spec, didSpawnOpen: { failureExitStatus = 1 })
     close(r.connection.fd)
     if let path = r.created { say("garden: created \(path) (sparse, 1 TiB)") }

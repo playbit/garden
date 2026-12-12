@@ -6499,6 +6499,27 @@ static void lifecycle(const struct sys_event* e) {
     }
 }
 
+/* The selected root may request the graphical devices once, before
+ * readiness. Move them together, with TRANSFER for the next hop but no
+ * DUPLICATE. Input injection and the Instance stay here. The four slots
+ * match Devices in sys.desktop.root. Never wait for a supplied reader. */
+static void source_devices(int64_t reply) {
+    if (!gpu || !gpu_ring)
+        fail("source root needs a GPU port (display=1 or offscreen=1)");
+    const struct sys_cap_slot slots[4] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    const uint32_t            rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER;
+    const struct sys_attachment devices[] = {
+        { (uint64_t)display, rw, SYS_CAP_MOVE },
+        { (uint64_t)input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)gpu_ring, rw, SYS_CAP_MOVE },
+        { (uint64_t)gpu, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+    };
+    if (cell_msg_send_attached(reply, slots, sizeof slots, devices, 4, SYS_MSG_NOW) < 0)
+        fail("cannot deliver source root devices");
+    display = input_read = gpu_ring = gpu = 0;
+    drop(reply);
+}
+
 /* The slot's build closure is a catalog, not a list of starts. Only G
  * chooses a child and moves grants. No compiler or source cell is needed. */
 static _Noreturn void source_boot(const struct sys_boot_slot* s) {
@@ -6546,10 +6567,15 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
             int64_t signal = 0;
-            if (!e->ncaps && e->size == sizeof signal)
+            if (e->size == sizeof signal)
                 memcpy(&signal, e->payload, sizeof signal);
-            if (signal != 1 || confirmed)
-                fail("invalid source root readiness message");
+            if (!confirmed && signal == 2 && e->ncaps == 1 && display) {
+                source_devices((int64_t)e->caps[0]);
+                cell_event_done();
+                continue;
+            }
+            if (signal != 1 || e->ncaps || confirmed)
+                fail("invalid source root message");
             if (promote_source && good() < 0)
                 fail("cannot commit good source root");
             SAY("init: G root ready");

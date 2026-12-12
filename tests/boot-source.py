@@ -124,7 +124,7 @@ def exercise(tmp, name, packaged):
 
     def report(log):
         print("\n".join(line for line in log.splitlines() if any(marker in line for marker in (
-            "G4 ", "G root", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
+            "G4 ", "G root", "home: on screen", "compositor: frame 1 ", "sv: boot: the root", "no slot holds", "fault: BRK"))), flush=True)
 
     try:
         hash_only_activation(name + "-legacy", env)
@@ -341,33 +341,90 @@ fn app = {
         assert "G4 child: first edition" in restarted and "current copied to good" in restarted, restarted
         report(restarted)
 
-        # Publish Home in the root's catalog. Only the test child needs to
-        # run. Home needs display and gateway grants to start a desktop.
+        # The timer belongs to this test alone. A normal desktop runs until
+        # its window closes. Only the display owner's first present can
+        # release the root's readiness send.
         for part in tree.glob("part*.g"):
             part.unlink()
         shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("tests", "c", ".base"))
-        root.write_text(root_text.replace("  let report", "  let _ = prog sys.home.main\n  let report"))
+        root.write_text("""fn main = {
+  supervisor platform.SV
+  let _ = spawn coro finish ()
+  sys.desktop.root.run ()
+}
+
+fn finish = {
+  select { until (monotime () + 6000000000) => exit 0 }
+}
+""")
         child.write_text(child_text)
         manage()
         garden("src", "import", tree)
-        digest = garden("src", "hash", "main", "system.main").split()[0]
+        desktop = garden("src", "hash", "main", "system.main").split()[0]
         garden("halt")
-        cold = garden("boot", "network=0", digest)
-        assert f"system={digest}: no slot holds" in cold and "init: G root ready" in cold, cold
+        cold = garden("boot", "network=0", "offscreen=1", desktop)
+        assert f"system={desktop}: no slot holds" in cold and "init: G root ready" in cold, cold
+        assert "home: on screen" in cold and "compositor: frame 1 composited" in cold, cold
         report(cold)
+
         manage()
         garden("collect")
         listing = garden("binaries")
-        # Only Home in these slots exceeds the former publication limit.
         images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
         large = [(h, int(size)) for h, size in images if int(size) > 1 << 20]
         assert len(large) == 1 and large[0][1] <= 2 << 20, listing
         print("Home after collection", *large[0], flush=True)
         garden("halt")
-        warm = garden("boot", "network=0", "buildport=0", digest)
-        assert "G4 child: second edition" in warm and "init: G root ready" in warm, warm
-        report(warm)
+        headless = garden("boot", "network=0", "buildport=0", desktop, ok=False)
+        assert "needs a GPU port" in headless and "G root ready" not in headless, headless
+        warm = garden("boot", "network=0", "offscreen=1", "buildport=0", desktop)
+        assert "home: on screen" in warm and "init: G root ready" in warm, warm
+        assert "cc-service:" not in warm and "no slot holds" not in warm, warm
+
+        def activate_offline(digest):
+            garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
+                   "gateway=0", "_build/apps/gateway.g.bin")
+            assert f"committed {digest} to current" in garden("activate", digest)
+            return wait_off()
+
+        activated = activate_offline(desktop)
+        assert "home: on screen" in activated and "current copied to good" in activated, activated
+
+        # Only Home changes. Observe both the pointer's effect on the
+        # disclosure and the keyboard's text inside the actual composer.
+        # Home draws the sidebar before the composer consumes a key, so
+        # the final Left redraws the field with the complete draft.
+        sidebar = tree / "sys/home/sidebar.g"
+        sidebar.write_text(sidebar.read_text().replace('    ui.text "Source" look.ONCHROME',
+            '''    ui.text "Garden source" look.ONCHROME
+    if !isclosed SOURCEROW && data.same drafttext[0..draft.len] "garden" then print "G4 Home: expanded Source and typed garden\\n"'''))
+        manage()
+        changed = stage()
+        assert changed != desktop
+        garden("halt")
+        log = garden("boot", "console=1", "network=0", "buildport=0", "offscreen=1",
+                     "input=tests/boot-home.input", "system=" + changed)
+        assert "G4 Home: expanded Source and typed garden" in log, log
+        assert "compositor: frame 1 composited" in log and "init: G root ready" in log, log
+        report(log)
+
+        # Fail between the first presentation and confirmation. Both
+        # attempts and the return to good use the same VM without Source.
+        program = tree / "sys/desktop/root.g"
+        program.write_text(program.read_text().replace("  try send ready 1",
+            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try send ready 1'))
+        manage()
+        broken = stage()
+        assert broken != changed
+        garden("halt")
+        fallback = activate_offline(broken)
+        report(fallback)
+        for marker in (f"{broken} in slot current, attempt 1", "home: on screen", "fault: BRK",
+                       f"{broken} in slot current, attempt 2", "home: on screen", "fault: BRK",
+                       "booting good", f"{desktop} in slot good", "home: on screen", "init: G root ready"):
+            assert marker in fallback, marker + "\n" + fallback
+            fallback = fallback.split(marker, 1)[1]
     finally:
         for n in (name, name + "-try"):
             subprocess.run([BUILD / "garden", "halt", "-n", n], cwd=ROOT, env=env,

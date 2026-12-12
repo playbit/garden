@@ -1,7 +1,9 @@
 # Implementing the source graph and boot by hash
 
 Garden builds graph revisions on a cache miss (G2) and replaces a running
-app under its label (G3). A small system boots by G root source hash (G4), including on a recipient that fetches its source. Desktop conversion remains.
+app under its label (G3). A small system boots by G root source hash
+(G4), including on a recipient that fetches its source. A local root
+can start Home and its GPU relay. Packaged desktop conversion remains.
 
 ## Where it stands
 
@@ -71,15 +73,17 @@ compositor. [Launch contract](source.md#9-the-binary-cache-boot-and-the-way-back
 The packaged desktop still boots `apps/init.c` and its line of role
 hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
-selects its supervisor and starts a child with `spawn prog`. Its readiness
-grant confirms an activated current. [Run the local acceptance](running.md#boot-a-local-g-system)
+selects its supervisor and starts children with `spawn prog`. The
+[minimal desktop](../src/sys/desktop/root.g) passes device grants to
+the GPU relay and Home. It confirms an activated current after Home
+presents. The boot runtime remains pinned to the selected supervisor.
+[Run the local acceptance](running.md#boot-a-local-g-system)
 · [Supervisor measurements](measurements/g4-local-boot.md)
 
 Remaining desktop work:
 
-- **Builds:** Boot the desktop's G function in `src/`. Extend the
-  local root's grants and `prog` support to the C binaries it must start.
-  Keep the packaged desktop as its transcript twin during conversion.
+- **Builds:** Extend the local root's grants and `prog` support to the C binaries
+  it must start. Keep the packaged desktop as its transcript twin during conversion.
 - **Observable:** a boot from a function's hash. A root that names
   another program: the root's hash changed with it, the new root tried
   and activated.

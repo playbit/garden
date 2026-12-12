@@ -41,7 +41,8 @@ type Boot = rec
   flags u32,
   incarnation u32,
   path arr 232 byte,
-  unused arr 32 byte,
+  answer opt wchan Grant,
+  unused arr 16 byte,
   ring opt cap Memory,
   tx opt wchan std.wgpu.Note,
   rx opt rchan Ask,
@@ -226,6 +227,26 @@ fn makequeues caps ref Caps, k int -> bool = {
   false
 }
 
+-- The two sides of the stream speak different types over the same
+-- wire. The relay reads Ask, the client writes Note, as for NoteMint.
+-- BootClient with a reply writer in the first capability slot.
+fn client relay wchan Boot -> std.wgpu.Grant = {
+  let answer, reply = channel std.wgpu.Grant 1
+  var request = arr 384 byte
+  store request[0..4] 0 (u32 BootClient)
+  request[256] = 1
+  try sendraw relay request[0..384] answer
+  try recv reply
+}
+
+fn offer caps ref Caps, k int, cell u32, voucher int, name u32, reply wchan Grant -> bool = {
+  let requests, inbox = channel Ask
+  let out, replies = channel std.wgpu.Note
+  if !std.mailbox.post reply Grant { tx = Some requests, rx = Some replies } then return false
+  attach caps k cell voucher name out inbox
+  true
+}
+
 fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
   var k = -1
   var count = 0
@@ -240,10 +261,7 @@ fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
     print "gpu: a stream for a vouched cell refused: no place but the one kept for a client init names\n"
     return
   }
-  let requests, inbox = channel Ask
-  let out, replies = channel std.wgpu.Note
-  if std.mailbox.post reply Grant { tx = Some requests, rx = Some replies } then {
-    attach caps k 0 (voucher + 1) name out inbox
+  if offer caps k 0 (voucher + 1) name (clone reply) then {
     minted = minted + 1
     print "gpu: stream " (k + 1) ": made for a cell its client vouches for\n"
   } else {
@@ -315,6 +333,11 @@ fn boot caps ref Caps, b ref Boot = {
     if !c.used && (free < 0 || u32 k == b.cell) then free = k
   }
   if b.kind == u32 BootClient && old < 0 then {
+    if let answer = b.answer then {
+      if free < 0 || !offer caps free b.cell 0 0 answer then ringfailed caps "cannot grant the requested client stream"
+      seen = seen + 1
+      return
+    }
     if let tx = b.tx then if let rx = b.rx then {
       seen = seen + 1
       if free < 0 then {
