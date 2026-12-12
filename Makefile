@@ -861,6 +861,9 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 	  tar -xOJf "$(LINUX_ARCHIVE)" "$*" > "$$tmp"; \
 	  test -s "$$tmp"; chmod 755 "$$tmp"; mv "$$tmp" "$@"
 
+# A direct archive build must also install a kernel that can unpack it.
+$(B)/initramfs.cpio $(B)/loader.cpio: | _build/linux/Image
+
 # /init is sv; the binaries are under /apps and /tests, as under _build;
 # /garden is where sv mounts the virtio-fs share. /dev/console is static
 # because init's console is opened
