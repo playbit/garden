@@ -185,7 +185,8 @@ static struct {
     jmp_buf        halted;
     jmp_buf        peer_halted;
     bool           peer, halt;
-    uint32_t       scheduled; /* 1 + a prepared peer in the flush trace */
+    uint32_t       mixed_peers; /* peer steps chosen by the input */
+    uint32_t       scheduled;   /* 1 + a prepared peer in the flush trace */
     uint32_t       flush_count;
     uint64_t       flushing; /* generation taken by the flush in progress */
     uint32_t       binary;   /* the fixture's image, sv's own */
@@ -2703,8 +2704,6 @@ static void thread_step(uint32_t i) {
     m.thread = NO_THREAD;
 }
 
-static bool mixed_peer; /* the fixed seeds must exercise the byte-driven path too */
-
 /* The core's call stack holds the interrupted operation. A peer
  * takes a normal step, including a task exit if it was running. Its
  * own unlocked calls complete without a further peer. Keep the outer
@@ -2733,7 +2732,7 @@ static void schedule_peer(void) {
         }
         if (n == CELLS)
             return;
-        mixed_peer = true;
+        m.mixed_peers++;
     }
 
     struct cell* rang = m.rang;
@@ -5794,14 +5793,16 @@ int main(int argc, char** argv) {
     CHECK(!input_mark_valid(&mark));
     host_quiet = true;
     uint64_t all = UINT64_C(14695981039346656037);
+    uint32_t peers = 0;
     for (uint32_t seed = 1; seed <= SEEDS; seed++) {
         stream(seed, seeded, sizeof seeded);
         uint64_t answer = run(seeded, sizeof seeded, seed);
+        peers += m.mixed_peers;
         /* The world a run leaves is the one it found: the same again. */
         CHECK(run(seeded, sizeof seeded, seed) == answer);
         all = (all ^ answer) * UINT64_C(1099511628211);
     }
-    CHECK(mixed_peer);
+    CHECK(peers != 0); /* the fixed seeds must exercise the byte-driven path too */
     /* wait_deadline_handoff lent, in every pass: where boot gave slot 0 no
      * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
     CHECK(

@@ -14,14 +14,15 @@ doorbell, and checked its counter against the supervisor clock.
 
 | Pair | Before, synchronous µs / batched ns | After, synchronous µs / batched ns |
 |---:|---:|---:|
-| 1 | 1.122 / 5 | 1.107 / 5 |
-| 2 | 1.122 / 5 | 1.107 / 5 |
-| 3 | 1.113 / 5 | 1.108 / 5 |
-| 4 | 1.124 / 5 | 1.118 / 5 |
-| 5 | 1.126 / 5 | 1.120 / 5 |
-| Median | 1.122 / 5 | 1.108 / 5 |
+| 1 | 1.154 / 5 | 1.160 / 5 |
+| 2 | 1.170 / 6 | 1.156 / 6 |
+| 3 | 1.184 / 5 | 1.169 / 6 |
+| 4 | 1.165 / 6 | 1.161 / 5 |
+| 5 | 1.164 / 5 | 1.174 / 6 |
+| Median | 1.165 / 5 | 1.161 / 6 |
 
-All ten cells exited zero. Synchronous timings ranged from 1.113 to
-1.126 µs before and 1.107 to 1.120 µs after. The median fell by 14 ns.
-The ranges overlap. Hello measures the common doorbell path and does
-not exercise a flush wait or a hand-off.
+All ten cells exited zero. Synchronous timings ranged from 1.154 to
+1.184 µs before and 1.156 to 1.174 µs after. The median fell by 4 ns.
+The ranges overlap. Batched results were 5–6 ns in both builds, with
+medians of 5 ns before and 6 ns after. Hello measures the common
+doorbell path and does not exercise a flush wait or a hand-off.

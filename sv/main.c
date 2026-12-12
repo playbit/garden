@@ -2295,7 +2295,7 @@ uint32_t sv_flush_request(void) {
 }
 
 void sv_flush_sleep(uint32_t seen) {
-    (void)linux_futex_wait(&flush_count, seen); /* 0, -EAGAIN or -EINTR: look again */
+    host_wait(&flush_count, seen);
 }
 
 /* The tick fired: its count read, so that the descriptor is quiet again,
