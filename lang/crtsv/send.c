@@ -140,7 +140,7 @@ static int64_t g_sv_ride(
  * (the copy goes with the handle fields zeroed), its handles as the
  * message's capabilities. 1 sent, *seq 0 when it completed at once, else
  * the seq its TAKEN or CLOSED names; 0 not sent, g_refused saying why when
- * no close did it; 2 every slot of the queue is used and, asked with
+ * no close did it; 2 refused but, asked with
  * SYS_MSG_ROOM, sv says when to send again (SYS_EVENT_ROOM, g_sv_resend);
  * 3 not now, with SYS_MSG_NOW. Decision: nothing a peer can bring about
  * ends the cell here. A full queue is a wait, since its depth and fill
@@ -240,7 +240,8 @@ G_COLD int g_sv_msg(
 }
 
 /* The senders parked on the record for room (their wait's seq is
- * G_SEQ_ROOM), each sent again in the order they parked: woken to true,
+ * G_SEQ_ROOM). A select wakes to retry all its cases in order. Ordinary
+ * sends are retried in the order they parked: woken to true,
  * or to false with the reason kept (g_send_resume) when sv refuses the
  * value or the direction has closed, or left parked on the seq of a send
  * that is pending now; until one finds every slot used still, which sv
@@ -258,10 +259,18 @@ static void g_sv_resend(struct g_chan* ch) {
     int32_t next = 0;
     for (int32_t n = ch->sendq; n != 0; n = next) {
         struct g_wait* wn = g_node(n);
-        if (wn->seq != G_SEQ_ROOM || g_cos[n / (int32_t)G_WAIT_MAX].canceled) {
-            next = wn->next;
-            continue; /* parked on a send sv holds pending, or canceled and yet to leave */
+        struct g_co*   co = &g_cos[n / (int32_t)G_WAIT_MAX];
+        next = wn->next;
+        if (wn->seq != G_SEQ_ROOM)
+            continue;
+        if (co->status == G_WAIT_SELECT) {
+            /* Retry the whole select, even in a canceled task. Its other
+             * cases leave too, including any on this same queue. */
+            g_fire(n, -2);
+            continue;
         }
+        if (co->status != G_WAIT_CHAN || co->canceled)
+            continue; /* already woken, or canceled and yet to leave */
         wn->seq = 0;
         int sent = g_sv_msg(ch, wn->data, wn->size, SYS_MSG_ROOM, &seq, 0);
         next = wn->next; /* before a fire takes the node off the queue */
@@ -270,7 +279,7 @@ static void g_sv_resend(struct g_chan* ch) {
             return;
         }
         if (sent != 1) {
-            g_cos[n / (int32_t)G_WAIT_MAX].refused = g_refused;
+            co->refused = g_refused;
             g_fire(n, -3);
         } else if (seq == 0) {
             g_fire(n, n % (int32_t)G_WAIT_MAX);
@@ -393,8 +402,7 @@ G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int6
         return 1;
     }
     me->nwait = 0;
-    g_register(h, src, size, 1);
-    me->w[0].seq = seq;
+    g_register(h, src, size, 1)->seq = seq;
     g_park(G_WAIT_CHAN, 1);
     return 2;
 }

@@ -210,9 +210,9 @@ struct cell {
     uint64_t             log_past;
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
-    /* Pending sends (docs/mailbox.md 3): how many, counting the TAKEN and
-     * CLOSED notes they produced that are not on the CQ yet, and those
-     * notes in the order they arose. */
+    /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED
+     * and per-handle ROOM notes (docs/mailbox.md 3). The cell-wide retry
+     * uses needs_send_slot alone. */
     uint32_t pending;
     uint32_t pull_refused; /* a MSG_RECV of this doorbell was refused: a WAIT after it */
                            /* does not park (docs/mailbox.md 4) */
@@ -224,10 +224,13 @@ struct cell {
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
                            /* again, the one drain no doorbell starts (cell_turn) */
-    uint64_t wait_until;   /* the deadline of the WAIT the cell is parked at, 0 for */
-                           /* none: written at every park (op_wait), so it says */
-                           /* something only while the state is CELL_WAITING */
-    uint64_t wait_after;   /* the observed CQ head plus 1, or 0 for any unread event */
+
+    bool needs_send_slot; /* NOW with ROOM at the limit: one ROOM for the cell */
+
+    uint64_t wait_until; /* the deadline of the WAIT the cell is parked at, 0 for */
+                         /* none: written at every park (op_wait), so it says */
+                         /* something only while the state is CELL_WAITING */
+    uint64_t wait_after; /* the observed CQ head plus 1, or 0 for any unread event */
     /* The message the latest MSG_SEND of this doorbell left pending, and
      * its seq; NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
      * leaves its pull there, made when the send completes (op_msg_recv). */
@@ -319,7 +322,7 @@ void cell_create(
  * does not fit a cell: not within the Memory object, a word that does not
  * hold the binary and SYS_POOL_MIN past it or is past SYS_RAM_BLOCKS_MAX,
  * a shared word past the binary's end (SYS_BINARY_SHARED), a namespace declaration
- * invalid for a direct start, or an ISA word the host does not meet
+ * invalid for a direct start, a different runtime digest, or an ISA word the host does not meet
  * (cell_host_isa). The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
  * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell
