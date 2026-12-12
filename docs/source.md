@@ -1020,7 +1020,9 @@ the executable code hash for the existing toolchain-specific build cache.
 Its authenticated metadata supplies the supervisor requirement. This slice
 accepts the supervisor in the local build manifest. Init follows the checked
 build edges, verifies each binary and program trailer, and commits the build identities
-to trial. Each published program must fit 1 MiB. The root entry must run
+to trial. Each published program must fit one 2 MiB block. The slot holds
+only its code and binary hashes. The separate 1 MiB region for init in
+the [boot space](store.md#the-boot-space) is unchanged. The root entry must run
 without external namespace bindings. Ordinary code-hash starts and catalog
 lookups also check a declared supervisor against the running one. Staging
 checks that the image's public asset catalog covers each program's blob manifest. Each later boot uses that catalog, the
