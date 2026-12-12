@@ -445,7 +445,7 @@ APP_START := 0000000040000000
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok). It also refuses after a change of one of
 # SYSTEM_ASSETS, until make has built the image with its catalog again.
-APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
+APP_WATCH := Makefile tools/app-backend.c tools/cell-runtime.py cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
 # When this make began, for the record to say: a source saved while the

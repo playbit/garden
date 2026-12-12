@@ -160,6 +160,14 @@ newer="$(find "$APP_BACKEND" "$APP_LANG" $APP_OBJS -newer "$record" 2> /dev/null
 [ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
 newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
 [ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
+# A partial app.env build relinks start.o without replacing the supervisor
+# in an existing image. The two must agree before a direct start.
+for image in "$b/initramfs.cpio" "$b/garden.cpio"; do
+  [ -f "$image" ] || continue
+  if [ "$b/cell-runtime.h" -nt "$image" ] || [ "$b/cell-runtime.h" -nt "$b/sv" ]; then
+    die "shared runtime rebuilt since $image or its supervisor: run the full make for this target"
+  fi
+done
 # Init starts a program only with the bytes of the blob ids it names, from
 # the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
 # files changed, a program that names the new id starts only on an image

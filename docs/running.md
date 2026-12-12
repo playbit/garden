@@ -76,7 +76,9 @@ Run `gmake test-lang-docs` locally to check the G examples in
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build. After a file of
+one-app builds even if another app prevents a full build. If the shared
+runtime was rebuilt, run a full `gmake` for the target to update the
+supervisor in an existing image before building one app. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
 constant in `src/` holds its id and built the image again.
@@ -270,9 +272,11 @@ The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's supervisor, init and gateway. Its supervisor must
-support the disk's store format. Keep the three binaries from that
-build together. The supervisor supplies the runtime that its init and
-gateway require, even with the build port off.
+support the disk's store format and its init must understand the image's
+public asset catalog. Keep the three binaries from that build together.
+A supervisor with a shared runtime supplies the version its init and
+gateway require, even with the build port off. The current management
+boot activates the source slot because a version 2 init cannot read it.
 
 For a manual run, choose a new instance name. Only the management boot
 needs a gateway, Source and the local compiler.

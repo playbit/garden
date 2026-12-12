@@ -361,8 +361,8 @@ flowchart LR
   `kv_host_fail` ends the program on a broken invariant. The library
   uses `memcmp`, `memcpy` and `memset` and nothing else of a libc; it
   shifts slots with its own loop and rebuilds a fragmented page through a
-  scratch page in `struct kv`, so it needs no `memmove`. `memcmp` is in
-  `cell/mem.c` with `memset`, `memcpy` and `memmove`. `lib/kv.c` is Tier A: it is
+  scratch page in `struct kv`, so it needs no `memmove`. Cells call the three
+  shared functions in `cell/runtime/mem.c`. `lib/kv.c` is Tier A. It is
   what stands between an app and its data.
 - **Errors** are negative `int64_t` values distinct from `SYS_E_*`:
   `KV_E_INVALID` (a key of 0 or more than `KV_KEY_MAX` bytes, a value over
