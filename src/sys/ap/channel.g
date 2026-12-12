@@ -96,6 +96,18 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
   false
 }
 
+-- Probe on the existing stream. A silent AP cannot acknowledge a
+-- reset and free the slot for another Join. Any new frame (normally
+-- Left) proves the AP is still responsive. Drop the stream either way.
+fn leave s ref std.quic.Stream, r ref std.ap.Reader, room arr 32 byte, serial int = {
+  r.deadline = monotime () + 5sec
+  if std.ap.writeframeuntil s std.ap.LEAVE room r.deadline then {
+    let n, _ = std.ap.prefix r s
+    if n > 0 then return
+  }
+  if monotime () >= r.deadline then link.closed serial
+}
+
 -- The stream has one caller. Drain each ordered AP event, and give
 -- local work a turn between reads. A full destination can refuse a
 -- transmission. Only the link cell's Taken releases a lane's credit.
@@ -103,7 +115,6 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
 -- transmission wakes it immediately, even at the longest wait.
 -- Even an idle link exchanges renewals every two seconds. Near
 -- may have no receipt outstanding when the relay disappears.
--- Probe with a fresh Join before declaring the connection lost.
 fn membership p ref Path, stream std.quic.Stream, serial int = {
   use std.ap
   var s = stream
@@ -125,7 +136,10 @@ fn membership p ref Path, stream std.quic.Stream, serial int = {
       link.closed serial
       return
     }
-    if p.started && state.seq == state.ack && monotime () >= quiet then return
+    if p.started && state.seq == state.ack && r.begin == r.end && monotime () >= quiet then {
+      leave s r state.room serial
+      return
+    }
     if !ap.equal peer zero && state.seq - state.ack < 4 then {
       var payload = copy ""
       if phase == HelloPending then {

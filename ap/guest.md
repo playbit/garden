@@ -246,8 +246,9 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 [`sys.ap.channel.serve`](../src/sys/ap/channel.g) takes a vault link,
 a shared 32-byte rendezvous name and one local link port. Use a
 buffered Channel of depth one for the near port's ready writer. It uses
-`sys.ap.link.openstream` on the confirmed account. It consumes one
-of the four local streams alongside stream 0. There is no new relay
+`sys.ap.link.borrow` for a stream and its connection generation on the
+confirmed account. The link occupies one of the four local streams.
+Stream 0 remains with the control reader. There is no new relay
 operation. The first caller is the two-instance test. Home does not
 open a link on sign-in.
 
@@ -280,8 +281,10 @@ If the AP fails to answer a Join or acknowledge a Send within five
 seconds, the connection owner can retire the connection that issued
 the stream. Reports about an older connection cannot close a newer
 one. After six quiet seconds on an established link with no receipt
-due, try a fresh Join. This also detects a silent AP restart when Near
-has nothing to send. Reconnecting does not extend the Channel lease.
+due, send Leave on the existing stream and allow five seconds for
+a response before reporting a stall. This detects a silent AP restart
+even when Near has nothing to send and no free stream for a new Join.
+Reconnecting does not extend the Channel lease.
 
 This has the selected store's trust model. The relay supplies unique
 membership IDs, account attribution and routing. It sees sizes and
