@@ -526,6 +526,57 @@ fn parts = {
   print "link: 4000 byte records after a lost prefix\n"
 }
 
+-- Only drain on command. Cross the cell boundary so that flush sees
+-- the same four slots and nonblocking sends as the AP path.
+fn drainframes frames rchan arr byte, commands rchan int, back wchan int = {
+  for limit in commands {
+    for _ in 0..limit {
+      select {
+        recv frames bytes => {
+          let f = try decode sys.link.Frame bytes
+          if f.kind == sys.link.Tail then try send back f.id
+        }
+        default => break
+      }
+    }
+    try send back 0
+  }
+}
+
+-- Either free just one slot per turn or offset the last lane by
+-- one tick so it competes with the first four on every retry.
+fn pressure port sys.link.Port int (arr byte), slow bool = {
+  use sys.link
+  var p = port
+  let done, _ = channel int
+  let out, frames = channel arr byte 4
+  let advance, commands = channel int
+  let back, responses = channel int
+  let consumer = try spawn cell drainframes frames commands back
+  var s = link.State { output = p.output, done = done, out = out, realtime = true, retry = (if slow then 1 else 5) }
+  let end = if slow then 2 else 6
+  let big = arr 4000 byte
+  for i in 1..end {
+    s.lanes[i] = link.Lane { live = true, reader = true, id = i * 2, seq = 1 }
+    link.retain s i { kind = link.Data, id = i * 2, seq = 1, body = encode (copy big[0..4000]) }
+  }
+  if slow then { for i in 1..4 { link.reply s link.Taken i 1 } } else s.lanes[5].next = 1
+  var tails = arr 6 int
+  for i in 0..40 {
+    s.now = i
+    if slow && i % 4 == 3 then link.reply s link.Ask 0 i
+    link.flush s
+    try send advance (if slow then 1 else 4)
+    loop {
+      let id = try recv responses
+      if id == 0 then break
+      tails[id / 2] = tails[id / 2] + 1
+    }
+  }
+  for i in 1..end { assert tails[i] >= 2 }
+  drop consumer
+}
+
 -- A paused guest sees only a millisecond pass before the runner
 -- corrects its wall time. A subsequent correction cannot undo sleep.
 -- Three two-second stalls inside the read must not eat the margin.
@@ -550,6 +601,9 @@ fn main = {
   assert link.sample rollback (start + 1sec) (int 9sec) late == int 9sec
   assert link.sample rollback late (int 36sec) late == int 36sec
   parts ()
+  pressure { } true
+  pressure { } false
+  print "link: every lane delivered tails under queue pressure\n"
   prefilled ()
   let trace = replay 17
   assert trace == replay 17

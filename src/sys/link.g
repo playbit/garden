@@ -64,6 +64,7 @@ type Lane = rec
   id int,
   seq int,
   next int,
+  taildue bool,
   pending buffer 4000 byte,
   prefix buffer 128 byte,
   first buffer 64 byte
@@ -265,17 +266,19 @@ fn deliver s ref State H T, i int, f Frame, v H = {
 
 -- An AP path can stall independently of the lease. A missed transmission
 -- costs a retry, never the one copy retained against the lane's credit.
-fn emit s ref State H T, bytes str = {
+fn emit s ref State H T, bytes str -> bool = {
   if s.realtime then {
     select {
-      send s.out (copy bytes) => { }
-      default => { }
+      send s.out (copy bytes) => return true
+      default => return false
     }
-  } else try send s.out (copy bytes)
+  }
+  try send s.out (copy bytes)
+  true
 }
 
 fn reply s ref State H T, kind Kind, id int, seq int = {
-  emit s (encode Frame { kind = kind, id = id, seq = seq })
+  let _ = emit s (encode Frame { kind = kind, id = id, seq = seq })
 }
 
 fn findlane s ref State H T, id int -> int = {
@@ -295,6 +298,7 @@ fn retain s ref State H T, i int, f Frame = {
   } else {
     for b in encode f { push s.lanes[i].pending b }
   }
+  s.lanes[i].taildue = false
   s.lanes[i].next = s.now
 }
 
@@ -446,16 +450,26 @@ fn start s ref State H T, readyout opt wchan wchan Offer H T, lifetime opt rchan
 }
 
 -- The live path's queue may hold fewer frames than one retry pass.
--- Rotate the first attempt so parked consumers cannot monopolize it.
+-- Resume at the first part that did not fit. Only a complete attempt
+-- starts the retry timer. On wire loss retry both parts together.
 fn flush s ref State H T = {
   let first = s.cursor
   for j in 0..SLOTS {
     let i = (first + j) % SLOTS
     if s.lanes[i].live && s.lanes[i].pending.len > 0 && s.now >= s.lanes[i].next then {
       if i == 0 && !room s s.needed then continue
-      if s.realtime && s.cursor == first then s.cursor = (i + 1) % SLOTS
-      if s.lanes[i].prefix.len > 0 then emit s s.lanes[i].prefix
-      emit s s.lanes[i].pending
+      if s.lanes[i].prefix.len > 0 && !s.lanes[i].taildue then {
+        if !emit s s.lanes[i].prefix then {
+          s.cursor = i
+          return
+        }
+        s.lanes[i].taildue = true
+      }
+      if !emit s s.lanes[i].pending then {
+        s.cursor = i
+        return
+      }
+      s.lanes[i].taildue = false
       s.lanes[i].next = s.now + s.retry
     }
   }

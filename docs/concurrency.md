@@ -347,8 +347,10 @@ fixed part. For more than 3,960 encoded bytes, send the first 64 as
 Prefix and the rest as Tail. Both have the same direction and number.
 A receiver saves at most one prefix per direction. A missing prefix
 leaves the tail unanswered. Both pieces use one credit, one ordered
-delivery and one Taken. The sender retries after 500 ms. A stalled AP
-can lose a transmission attempt while the link keeps the value.
+delivery and one Taken. When the local AP queue fills, the next pass
+starts with the first part that did not fit, even if that is a Tail.
+After queuing both parts the sender retries the whole record every
+500 ms until acknowledged. The link retains the value across retries.
 
 The far side asks every two seconds. Its 30-second term runs from
 sending the last answered ask. The near side waits 35 seconds from
