@@ -49,8 +49,33 @@ fn exercise first bool = {
   assert try recv progress == 3
 }
 
+fn send_window out wchan arr byte, next wchan arr byte = {
+  for _ in 0..16 { try send out (copy "a") }
+  try send next (copy "b")
+}
+
+-- A reader clone retains its window. Once the last reader drops, the
+-- other channel can use it even while the first writer is still live.
+fn release_window = {
+  let out, a = channel arr byte 1
+  let next, b = channel arr byte 1
+  var first = a
+  var second = b
+  let _ = try spawn cell send_window (clone out) next
+  assert std.mailbox.prefetch first 16
+  for _ in 0..16 { assert (try recv first)[0] == 97 }
+  let held = clone first
+  drop first
+  assert !std.mailbox.prefetch second 16
+  drop held
+  assert std.mailbox.prefetch second 16
+  assert (try recv second)[0] == 98
+  drop out
+}
+
 fn main = {
   exercise true
   exercise false
+  release_window ()
   print "mail_prefetch: maximum byte window and queued reply with Memory, in both orders\n"
 }

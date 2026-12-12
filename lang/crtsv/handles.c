@@ -226,6 +226,8 @@ G_COLD void g_sv_last_w(struct g_chan* ch) {
 
 G_COLD void g_sv_last_r(struct g_chan* ch) {
     g_stash_drop(ch);
+    ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
+    ch->cap = 0;
     g_settled(ch);
     ch->credits = 0;
     ch->then_seq = 0;
