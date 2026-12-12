@@ -1575,7 +1575,9 @@ that owns a `cap Memory`. It can be the message itself, as in
 `send tx (lend m)`, or a field of the message being constructed,
 including inside `Some`. It cannot be saved, passed to a function,
 sent by `select` or given to a spawn. Other handles in the same message
-move as usual.
+move as usual. Even on a local channel the entire message must meet
+the [cross-cell rules](#messages-are-flat) and the channel depth must
+fit Bedrock's limit of 16.
 
 ```
 type Job = rec pixels cap Memory, lo int, hi int

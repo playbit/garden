@@ -999,6 +999,9 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     xemit(em, v, val);
     bool loans = em->lending;
     em->lending = outer;
+    /* A loan promotes even a local channel. Its entire message must cross. */
+    if (loans && !msg_bedrock_ok(em, elem, sz, 1))
+        return;
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
         send_slot(em, n, elem, val, slot, sz, why);

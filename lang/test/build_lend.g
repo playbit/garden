@@ -3,10 +3,12 @@
 -- suspends: fn worker need 0
 -- suspends: fn main
 -- run: lend ok
+type Report = rec size int, note arr byte
 type Job = rec lo int, hi int, pixels cap Memory
 fn call tx wchan Job, m cap Memory, lo int, hi int -> cap Memory = {
   try send tx Job { pixels: lend m, lo, hi }
-  await m
+  let r = Report { note = { assert memsize m == 4096; copy "ready" }, size = { await m; memsize m } }
+  assert r.size == 4096
   m
 }
 fn worker rx rchan Job = {

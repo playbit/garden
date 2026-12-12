@@ -14,6 +14,7 @@
 -- expect: E027 repeat:1 Moved m changes loan state in a loop
 -- expect: E027 leave:1 Moved m changes loan state in a loop
 -- expect: E027 chosen:1 Moved lend belongs in the value of send
+-- expect: E027 later:2 Moved m is lent
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -71,4 +72,10 @@ fn leave tx wchan cap Memory, m cap Memory = {
 }
 fn chosen tx wchan cap Memory, m cap Memory = {
   select { send tx (lend m) => 1; default => 0 }
+}
+
+type Report = rec size int, note arr byte
+fn later tx wchan cap Memory, m cap Memory = {
+  try send tx (lend m)
+  let _ = Report { note = { await m; copy "ready" }, size = memsize m }
 }

@@ -3083,10 +3083,11 @@ static uint32_t cons_binding(
  * moves into the handle's field, or it is E021, and is the record's own,
  * so it carries no root (lang.md 2, "Binding and references"). A
  * reference into a global that can shrink goes into no field but a link
- * (global_shrinks). Decision: the handle fields in fields name are
- * walked after the rest, so that the
- * views given to them are read before the handles' moves take every view
- * rooted in them along (P_ALONG). A field's reference holds its root while
+ * (global_shrinks). Walk fixed operands before fields built in place,
+ * even when named out of order (cexpr.c cons_values, cons_store). An
+ * await in the latter cannot release a binding for the former. Among
+ * fixed operands walk handles named by in fields last, so their views
+ * are read before the move (P_ALONG). A field's reference holds its root while
  * the value is built (held_get, global_hold), so that a later field's
  * shrink of it is refused: a slice's elements and a link's target are read
  * at the store, after every field's value; after, the value carries the
@@ -3106,7 +3107,8 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     } else if (d != 0) {
         fields = at(st, at(st, st->ck->defs[d].node)->a)->a;
     }
-    for (uint32_t pass = 0; pass < 2; pass++) {
+    uint32_t passes = is_varsize(st, ntype(st, n)) ? 3 : 2;
+    for (uint32_t pass = 0; pass < passes; pass++) {
         uint32_t next = fields;
         for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
             uint32_t  value = at(st, a)->kind == N_NAMED ? at(st, a)->a : a;
@@ -3114,7 +3116,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             uint32_t  ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
             int       handle = p != 0 && is_in_handle(st, fields, p);
             struct xr v;
-            if (handle != (pass == 1)) {
+            if (pass != (is_varsize(st, ft) ? 2u : (uint32_t)handle)) {
                 continue;
             }
             /* a field's value goes where the construction goes: a function's
