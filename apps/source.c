@@ -467,12 +467,29 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
     return at == job.meta.size || sent < 0 ? sent : SYS_E_CLOSED;
 }
 
-static int build_result(void) {
+static int build_result(const struct build_export* x) {
     if (build_reply.kind == BUILD_BINARY) {
         uint8_t  digest[32];
         uint32_t n = build_reply.size - sizeof digest;
         sha256(build_buffer + sizeof digest, n, digest);
         if (!memcmp(digest, build_buffer, sizeof digest)) {
+            job.meta.size = n;
+            memcpy(job.meta.binary, digest, 32);
+            job_binary = build_buffer + sizeof digest;
+            if (x && x->kind == EXPORT_RUNTIME) {
+                if (n >= SYS_RUNTIME_HEADER + 4 && n <= SYS_RUNTIME_MAX
+                    && !memcmp(job_binary, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
+                    return 0;
+                out_put(&sink_err, "source: invalid runtime build\n");
+                return 2;
+            }
+            if (x && x->kind == EXPORT_LINK
+                && (n < SYS_BINARY_SHARED
+                    || memcmp(job_binary + SYS_BINARY_RUNTIME, x->runtime, 32)))
+            {
+                out_put(&sink_err, "source: wrong runtime in linked app\n");
+                return 2;
+            }
             if (graph.ck->defs[graph.ck->root].boot != TY_ERR) {
                 struct sys_program trailer;
                 if (n < sizeof trailer)
@@ -498,9 +515,6 @@ static int build_result(void) {
                     "source: executable blob manifest differs from the checked program\n");
                 return 2;
             }
-            job.meta.size = n;
-            memcpy(job.meta.binary, digest, 32);
-            job_binary = build_buffer + sizeof digest;
             return 0;
         }
         out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
@@ -637,7 +651,8 @@ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
 
 /* One credit per cache response. Competing init builds get the ordinary
  * busy reply while this graph snapshot is in use. */
-static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) {
+static int64_t cache_reply(
+    int64_t channel, uint64_t deadline, int64_t* memory, struct build_link* link) {
     while (build_now() < deadline) {
         uint32_t head = cell_event_head();
         bool     handled = false;
@@ -655,6 +670,16 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
             }
             int64_t r = SYS_E_CLOSED;
             if (e->kind == SYS_EVENT_MESSAGE) {
+                if (link && e->size == sizeof job.meta.binary && !e->ncaps) {
+                    memcpy(job.meta.binary, e->payload, sizeof job.meta.binary);
+                    cell_event_remove(i);
+                    return 0;
+                }
+                if (link && e->size == sizeof *link && !e->ncaps) {
+                    memcpy(link, e->payload, sizeof *link);
+                    cell_event_remove(i);
+                    return INIT_E_NOBINARY;
+                }
                 if (e->size == sizeof r)
                     memcpy(&r, e->payload, sizeof r);
                 if (e->size != sizeof r || r > BUILD_BINARY_MAX || e->ncaps != (r > 0 ? 1u : 0u)
@@ -675,7 +700,34 @@ static int64_t cache_reply(int64_t channel, uint64_t deadline, int64_t* memory) 
     return INIT_E_BUILD;
 }
 
-static int compile_program(struct graph* g, const char* name) {
+/* Never interpolate graph text into the assembler. Only fixed symbol
+ * names and numeric values from init's checked, frozen artifact. */
+static void emit_link(struct out* sink, const uint8_t runtime[32], const struct build_link* link) {
+    static const char* const names[3] = { "memcmp", "memcpy", "memset" };
+    for (uint32_t i = 0; i < 3; i++)
+        out_printf(
+            sink,
+            "__asm__(\".global garden_%s\\n.set garden_%s, 0x%llx\");\n",
+            names[i],
+            names[i],
+            (unsigned long long)link->address[i]);
+    for (uint32_t i = 0; i < 4; i++) {
+        uint64_t word;
+        memcpy(&word, runtime + 8 * i, 8);
+        out_printf(
+            sink,
+            "__asm__(\".global garden_digest%u\\n.set garden_digest%u, 0x%llx\");\n",
+            i,
+            i,
+            (unsigned long long)word);
+    }
+}
+
+static int compile_program(
+    struct graph*              g,
+    const char*                name,
+    const struct build_export* x,
+    const struct build_link*   link) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
         return 2;
@@ -693,6 +745,17 @@ static int compile_program(struct graph* g, const char* name) {
         return status;
     struct out sink = { emit_bytes, NULL };
     unit_size = 0;
+    if (x && x->kind == EXPORT_RUNTIME) {
+        uint32_t isa;
+        memcpy(&isa, (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_ISA), 4);
+        out_printf(&sink, "#define CELL_ISA 0x%x\n", isa);
+        status = run_runtime(g->ck, g->passes, &sink);
+        if (status)
+            return status;
+        goto submit;
+    }
+    if (link)
+        emit_link(&sink, x->runtime, link);
     /* build-app.sh's Home size preference belongs to both emitters. */
     int home = !strcmp(name, "sys.home.main");
     if (home)
@@ -704,14 +767,16 @@ static int compile_program(struct graph* g, const char* name) {
     if (status)
         return status;
     uint8_t  actual[32];
-    uint32_t declaration = g->ck->defs[g->ck->root].supervisor;
+    uint32_t declaration = g->ck->defs[g->ck->root].bedrock;
     if (declaration) {
         char digest[65] = { 0 };
         if (str_decode(g->ck, declaration, (uint8_t*)digest, 64) != 64
-            || !graph_unhex(digest, job.meta.supervisor))
+            || !graph_unhex(digest, job.meta.bedrock))
             return 2;
     }
     build_toolchain(frontend, sdk_digest, actual);
+    if (link)
+        link_toolchain(actual, x->runtime, actual);
     if (memcmp(actual, job.identity.toolchain, 32)
         || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
     {
@@ -736,6 +801,14 @@ static int compile_program(struct graph* g, const char* name) {
         memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
         job.meta.count++;
     }
+    if (link && (job.meta.count || declaration)) {
+        out_put(
+            g->err,
+            "source: selected runtimes require a direct app without program dependencies or a "
+            "bedrock declaration\n");
+        return 2;
+    }
+submit:
     if (!unit_size || unit_size > BUILD_C_MAX) {
         out_put(g->err, "source: emitted C exceeds build port bounds\n");
         return 2;
@@ -756,7 +829,7 @@ static int compile_program(struct graph* g, const char* name) {
         failure = "build port send failed or deadline expired";
     if (!failure) {
         awaiting_binary = 0;
-        status = build_result();
+        status = build_result(x);
         complete = 0;
     } else {
         /* An interrupted job can still have reply bytes in the stream.
@@ -772,7 +845,18 @@ expired:
     return 2;
 }
 
-static int export_cached(struct graph* g, int64_t* channel, uint64_t deadline) {
+static void answer_hash(const uint8_t digest[32]) {
+    char hex[65];
+    graph_hex(digest, hex);
+    out_printf(&sink_out, "%s\n", hex);
+}
+
+static int export_cached(
+    struct graph*              g,
+    int64_t*                   channel,
+    uint64_t                   deadline,
+    const struct build_export* x,
+    struct build_link*         link) {
     int64_t memory = 0;
     int64_t peer;
     *channel = cell_channel_create(
@@ -783,11 +867,22 @@ static int export_cached(struct graph* g, int64_t* channel, uint64_t deadline) {
     int64_t r = *channel;
     if (r >= 0) {
         cell_msg_recv(*channel, 1); /* switch from standing before handing init the peer */
-        r = cell_msg_send(build_jobs, job.identity.program, 32, &peer, 1, SYS_MSG_NOW);
+        r = cell_msg_send(build_jobs, x, sizeof *x, &peer, 1, SYS_MSG_NOW);
         if (r < 0)
             cell_cap_drop(peer);
         else
-            r = cache_reply(*channel, deadline, &memory);
+            r = cache_reply(*channel, deadline, &memory, link);
+    }
+    if (x->kind == EXPORT_RUNTIME) {
+        if (r == 0)
+            answer_hash(x->runtime);
+        else
+            out_printf(g->err, "source: runtime cache refused the build (%lld)\n", (long long)r);
+        return r == 0 ? 0 : 2;
+    }
+    if (link && r == 0) {
+        answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
+        return 0;
     }
     if (r != INIT_E_NOBINARY) {
         if (r > 0 && r <= BUILD_BINARY_MAX && memory > 0) {
@@ -840,11 +935,22 @@ static int source_build(struct graph* g, const struct source_request* q) {
     if (status)
         return graph_end(g, status);
     if (private_build)
-        return graph_end(g, compile_program(g, name));
+        return graph_end(g, compile_program(g, name, NULL, NULL));
 
     memset(&job, 0, sizeof job);
     job.meta.version = 2;
-    if (pinned)
+    struct build_export x = { 0 };
+    struct build_link   addresses = { 0 };
+    struct build_link*  link = NULL;
+    if (q->flags & SOURCE_RUNTIME) {
+        x.kind = EXPORT_RUNTIME;
+        status = compile_program(g, NULL, &x, NULL);
+        if (status)
+            return graph_end(g, status);
+        x.size = job.meta.size;
+        memcpy(x.runtime, job.meta.binary, 32);
+        memcpy(job_bytes, job_binary, x.size);
+    } else if (pinned)
         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
         return graph_end(g, 2);
@@ -856,23 +962,35 @@ static int source_build(struct graph* g, const struct source_request* q) {
         }
     }
     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
+    if (q->flags & SOURCE_LINK) {
+        if (!graph_unhex(q->other, x.runtime)) {
+            out_put(g->err, "source: expected a runtime byte hash\n");
+            return graph_end(g, 2);
+        }
+        x.kind = EXPORT_LINK;
+        link = &addresses;
+        link_toolchain(job.identity.toolchain, x.runtime, job.identity.toolchain);
+    }
+    memcpy(x.program, job.identity.program, 32);
     int64_t  channel = 0;
     uint64_t deadline = build_now() + BUILD_REQUEST_NS;
-    status = export_cached(g, &channel, deadline);
+    status = export_cached(g, &channel, deadline, &x, link);
     if (status == INIT_E_NOBINARY) {
         status = graph_read_loaded(g, 1);
         if (!status)
-            status = compile_program(g, name);
+            status = compile_program(g, name, &x, link);
         if (!status) {
             int64_t r = job_answer(channel, deadline);
             if (!r) {
                 cell_msg_recv(channel, 1);
-                r = cache_reply(channel, deadline, NULL);
+                r = cache_reply(channel, deadline, NULL, NULL);
             }
             if (r < 0) {
                 out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
                 status = 2;
-            } else
+            } else if (link)
+                answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
+            else
                 answer_bytes(AGENT_SOURCE_OUT, (const char*)job_binary, job.meta.size);
         }
     }
@@ -1300,6 +1418,12 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
+    if (q->kind == SOURCE_BUILD && (q->flags & (SOURCE_RUNTIME | SOURCE_LINK))) {
+        if ((q->flags & SOURCE_RUNTIME) && (q->flags & SOURCE_LINK))
+            return 0;
+        flags = SOURCE_RUNTIME | SOURCE_LINK | SOURCE_IF_ROOT;
+        u = q->flags & SOURCE_RUNTIME ? F_WHERE : F_WHERE | F_NAME | F_OTHER;
+    }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
     {
@@ -1343,7 +1467,7 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
         return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
     struct checker*   ck = g->ck;
     const struct def* f = &ck->defs[ck->root];
-    if (!f->supervisor || f->boot != TY_INT)
+    if (!f->bedrock || f->boot != TY_INT)
         return graph_end(g, INIT_E_BUILD);
     memcpy(program, ck->program_hash[ck->root], 32);
     int pending = share_pending_root(g, source);

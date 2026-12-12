@@ -2,7 +2,7 @@
  * the app runs before its seccomp filter, including during signal setup. */
 #include "cell/sys.h"
 #include "cell/task.h"
-#include "sv/linux.h"
+#include "bedrock/linux.h"
 
 extern void linux_sigreturn(void);
 
@@ -76,9 +76,9 @@ static int install_signals(void) {
 
 /* Linux UAPI linux/filter.h (classic BPF) and linux/seccomp.h. The filter
  * allows exit, rt_sigreturn, close, a write to the seal's pipe, and the
- * cell's one call to sv, which it sends to the listener
+ * cell's one call to Bedrock, which it sends to the listener
  * (SECCOMP_RET_USER_NOTIF) instead of to Linux. Any other call ends the
- * process. close lets the launcher drop its copy of the listener once sv
+ * process. close lets the launcher drop its copy of the listener once Bedrock
  * holds one; a cell can close only what it holds, and after that it holds
  * nothing but the seal's pipe. struct seccomp_data: nr at 0, arch at 4,
  * args[0] at 16 (its low word, an fd, on little-endian arm64). */
@@ -107,11 +107,11 @@ static const struct sock_filter cell_filter[] = {
 };
 
 /* Every descriptor but the seal's pipe is closed, so the listener the
- * filter makes is TASK_LISTENER_FD, where sv takes it (pidfd_getfd). With
- * WAIT_KILLABLE_RECV, a call sv has received is held until sv answers it:
+ * filter makes is TASK_LISTENER_FD, where Bedrock takes it (pidfd_getfd). With
+ * WAIT_KILLABLE_RECV, a call Bedrock has received is held until Bedrock answers it:
  * only a fatal signal ends the wait (Linux 5.19). Without it, any signal
- * with a handler, or a stop, would take the call back while sv drains the
- * ring. A call sv has not received yet is still taken back by a kick's
+ * with a handler, or a stop, would take the call back while Bedrock drains the
+ * ring. A call Bedrock has not received yet is still taken back by a kick's
  * SIGSTOP and made again after SIGCONT. */
 static int seal(void) {
     const struct {
@@ -150,8 +150,8 @@ _Noreturn void launch(uintptr_t linux_sp) {
     {
         linux_exit_thread(1);
     }
-    /* sv takes the listener once the byte is read, then answers this call
-     * when the app's RAM is in place. The answer means sv holds its own
+    /* Bedrock takes the listener once the byte is read, then answers this call
+     * when the app's RAM is in place. The answer means Bedrock holds its own
      * copy of the listener, so the cell's copy can go. */
     const uint8_t msg = TASK_SEALED;
     if (linux_write(TASK_SEAL_FD, &msg, 1) != 1

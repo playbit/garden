@@ -99,7 +99,7 @@ static void check(const uint8_t* p, uint64_t last, const char* where) {
  * then the whole store, read and checked. */
 static void snapshot_check(uint64_t last) {
     int64_t h = cell_cap_clone(
-        cell_store_handle(), SYS_RIGHT_READ | SYS_RIGHT_DELEGATE); /* no owner: sv's */
+        cell_store_handle(), SYS_RIGHT_READ | SYS_RIGHT_DELEGATE); /* no owner: Bedrock's */
     EXPECT(h > 0, "a handle of the store of its own");
     uint64_t va = cell_space_reserve(h, BLOCKS);
     uint64_t t0 = cell_ticks();

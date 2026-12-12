@@ -57,21 +57,21 @@ enum shape {
 enum tuple_storage { TUPLE_INLINE, TUPLE_DIRECT, TUPLE_INDIRECT };
 
 struct tinfo {
-    uint8_t  state;         /* 0 new, 1 being computed, 2 done */
-    uint8_t  shape;         /* enum shape */
-    uint8_t  mapped;        /* a map in this program can expose this type */
-    uint8_t  plain;         /* a number, or a nonempty record or fixed array of them */
-    uint8_t  has_ref;       /* a ref or view at any depth: not flat */
-    uint8_t  has_root;      /* has_ref, an in field's view aside: rooted outside the value */
-    uint8_t  has_link;      /* a link not under a buffer or arr: only valid in place */
-    uint8_t  any_link;      /* a link at any depth, under a buffer or arr too */
-    uint8_t  has_cap;       /* a cap, wchan or rchan at any depth: what sv moves in a message */
-    uint8_t  has_chan;      /* a wchan or rchan at any depth: the channel runtime is needed */
-    uint8_t  has_handle;    /* a handle at any depth (lang.md 4): moves, drops at scope exit */
-    uint8_t  has_obj;       /* owns an object field at any depth */
-    uint8_t  has_mapping;   /* holds a capability or open child handle that lends a mapping */
-    uint8_t  has_slice;     /* a slice at any depth: a holder keeps its elements (lang.md 3) */
-    uint8_t  tuple_parts;   /* stacks owned by sized fields in a tuple or optional tuple */
+    uint8_t  state;       /* 0 new, 1 being computed, 2 done */
+    uint8_t  shape;       /* enum shape */
+    uint8_t  mapped;      /* a map in this program can expose this type */
+    uint8_t  plain;       /* a number, or a nonempty record or fixed array of them */
+    uint8_t  has_ref;     /* a ref or view at any depth: not flat */
+    uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
+    uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */
+    uint8_t  any_link;    /* a link at any depth, under a buffer or arr too */
+    uint8_t  has_cap;     /* a cap, wchan or rchan at any depth: what Bedrock moves in a message */
+    uint8_t  has_chan;    /* a wchan or rchan at any depth: the channel runtime is needed */
+    uint8_t  has_handle;  /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint8_t  has_obj;     /* owns an object field at any depth */
+    uint8_t  has_mapping; /* holds a capability or open child handle that lends a mapping */
+    uint8_t  has_slice;   /* a slice at any depth: a holder keeps its elements (lang.md 3) */
+    uint8_t  tuple_parts; /* stacks owned by sized fields in a tuple or optional tuple */
     uint8_t  tuple_storage; /* enum tuple_storage: only pointers carried by a tuple */
     uint32_t size;          /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
@@ -174,7 +174,7 @@ struct ginfo {
 };
 
 /* The descriptor of a message type: where its capabilities are, in bytes
- * from the start of the value, for sv to move them (lang.md 3, "Messages
+ * from the start of the value, for Bedrock to move them (lang.md 3, "Messages
  * are flat"). */
 struct msg {
     uint32_t type;

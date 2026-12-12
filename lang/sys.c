@@ -24,7 +24,7 @@ static const struct builtin builtins[] = {
     { "cpuTicks", "-> int", SB_NONE },
     { "std.start.envelope", "-> opt rchan T", SB_ENVELOPE },
     { "cpuHz", "-> int", SB_NONE },
-    /* Decision: opt, None for any refusal of sv's: another cell's use of sv's
+    /* Decision: opt, None for any refusal of Bedrock's: another cell's use of Bedrock's
      * pool, or the size of an object another cell sent, must not end this
      * one; try is the fatal form (lang.md 4, "Failure is explicit") */
     { "memcreate", "int -> opt cap Memory", SB_NONE },
@@ -35,7 +35,7 @@ static const struct builtin builtins[] = {
     { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
     { "sendraw", "cap Channel, str, opt cap Any -> bool", SB_NONE },
     /* the Display (cell/sys.h DISPLAY_INFO, DISPLAY_MAP, DISPLAY_PRESENT;
-     * docs/m4.md 2). Decision: opt, None for sv's refusal, as map's: a
+     * docs/m4.md 2). Decision: opt, None for Bedrock's refusal, as map's: a
      * capability that arrived is the sender's word, and a present before
      * the last is on screen is the program's pacing to meet */
     { "std.display.info",
@@ -136,7 +136,7 @@ static const struct builtin builtins[] = {
     { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */
     { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */
     /* programs (docs/source.md 8, 11) */
-    { "supervisor", "", SB_SUPERVISOR },
+    { "bedrock", "", SB_BEDROCK },
     { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
 };
 

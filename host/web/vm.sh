@@ -1,7 +1,7 @@
 #!/bin/sh
 # host/web/vm.sh: the Linux machine that builds unkernel for the web host.
 # unkernel (https://github.com/pithings/unkernel) is Linux compiled to
-# WebAssembly, with a CPU emulator that runs aarch64 user space: sv, the
+# WebAssembly, with a CPU emulator that runs aarch64 user space: Bedrock, the
 # launcher and cells run on it in a browser tab. Its build is Linux only, so
 # it runs in a Lima VM (brew install lima) that sees three directories of
 # the repository and nothing else of the Mac: host/web and linux, read-only,
@@ -15,7 +15,7 @@
 #   host/web/vm.sh setup.sh           build tools, unkernel at its pinned commit
 #   host/web/vm.sh build.sh           kwemu, the kernel with Garden's hook, the SDK
 #   gmake                             once, for the kernel build's cpio writer
-#   gmake TARGET=web                  sv, the launcher and the cells for the
+#   gmake TARGET=web                  Bedrock, the launcher and the cells for the
 #                                     web host, and _build/web/garden.cpio
 #   host/web/vm.sh run.sh hello 600 hello      under Node, in the VM
 #   node host/web/serve.mjs 8099 host/web _build/web/site _build/web

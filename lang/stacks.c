@@ -206,7 +206,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_INT:
         case TY_FLOAT:
         case TY_U64:   tinfo_scalar(info, 8); break;
-        case TY_CELL:  /* a Cell capability: sv moves it in a message as any other */
+        case TY_CELL:  /* a Cell capability: Bedrock moves it in a message as any other */
             tinfo_scalar(info, 8);
             info->has_cap = 1;
             info->has_handle = 1;
@@ -618,7 +618,7 @@ static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
  * a fixed offset: in a rec, a counted arr, an opt cap, before any
  * variable-size field. Decision: one inside an enum, an arr without a
  * count, a buffer or a packed is
- * refused, since sv reads the descriptor without reading the value. */
+ * refused, since Bedrock reads the descriptor without reading the value. */
 static void desc_walk(
     struct stacks* st, struct msg* m, uint32_t msgt, uint32_t t, uint32_t base, uint32_t depth) {
     const struct type*  x = ty(st, t);

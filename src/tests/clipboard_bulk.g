@@ -1,4 +1,4 @@
--- An eager representation and a provider both exceed a full supervisor
+-- An eager representation and a provider both exceed a full Bedrock
 -- message queue. The other thirty representations exercise manifest streaming.
 const SIZE int = 100001
 

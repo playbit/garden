@@ -6,7 +6,7 @@
 -- is a permission fault inside the cell: a fault record with FAR in the
 -- window region, and the run ends. A fault test like tests/fault.
 -- run: read_only: read 42 through the read-only mapping; now writing to it
--- run: sv: cell 0: fault ...
+-- run: bedrock: cell 0: fault ...
 
 fn main = {
   let mem = try memcreate 4096

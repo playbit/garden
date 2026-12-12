@@ -9,13 +9,13 @@
 # (AGENTS.md section 4), which runs none of this and builds with what the
 # whole build wrote for it in _build/app.env.
 #
-#   _build/sv                host supervisor, a static aarch64 Linux binary
-#                            (_build/ because sv/ is the source directory)
+#   _build/bedrock           Garden's kernel, a static aarch64 Linux binary
+#                            (_build/ because bedrock/ is the source directory)
 #   _build/apps/<name>.bin   flat cell binaries: the cells the system runs
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
-#   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
+#   _build/initramfs.cpio    Bedrock as /init plus the binaries: the Garden image's
 #                            root file system (macOS only, see below)
-#   _build/loader.cpio       sv and the source preparation programs for a
+#   _build/loader.cpio       Bedrock and the source preparation programs for a
 #                            Garden.app that runs by itself
 #   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
@@ -23,8 +23,8 @@
 #                            and the garden CLI;
 #                            _build/vzrun and _build/garden link to two
 #
-# sv and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
-# LLVM on macOS): sv includes no host headers. The kernel they boot on is
+# Bedrock and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
+# LLVM on macOS): Bedrock includes no host headers. The Linux kernel they boot on is
 # fetched from the pin in linux/package. Intermediates go to _build/.
 #
 # Every object lists the headers it read (-MMD) and this file, so that a
@@ -53,13 +53,13 @@ Q = $(if $(filter 1,$(V)),,@)
 
 # ---- the target ------------------------------------------------------------
 # TARGET names the host Garden is built for: what its cells' machine code
-# may use, and what is built beside sv and the cells.
+# may use, and what is built beside Bedrock and the cells.
 #
 #   macos  the Garden image under vzrun on an Apple silicon Mac: the kernel,
 #          the initramfs and Garden.app. Cells for ARMv8.2 with half-precision
 #          floats, the dot product, RCpc and crypto, which the Mac has and
 #          the Pi 5's Cortex-A76 too. Built in _build.
-#   web    a browser tab, on unkernel (host/web): sv, the launcher, the
+#   web    a browser tab, on unkernel (host/web): Bedrock, the launcher, the
 #          cells and the initramfs the page boots. Cells for ARMv8.0 with
 #          crypto, CRC32 and LSE, which is what unkernel's CPU runs. Built
 #          in _build/web.
@@ -68,12 +68,12 @@ Q = $(if $(filter 1,$(V)),,@)
 # both and a build of one leaves the other's objects as they were. The
 # default target's is _build itself, the path run.sh, the tools and the
 # documents name. The scripts make runs take the directory from
-# GARDEN_BUILD. sv is one source for every host: it finds what a host
-# offers when it runs (sv/port.c, sv/gpu.c).
+# GARDEN_BUILD. Bedrock is one source for every host: it finds what a host
+# offers when it runs (bedrock/port.c, bedrock/gpu.c).
 #
 # CELL_ISA says CELL_MARCH again as the bits of AT_HWCAP (Linux arm64 UAPI,
 # asm/hwcap.h) a host must have for it, the word every binary carries and
-# sv holds a start to (cell/sys.h, SYS_BINARY_ISA): the two change together.
+# Bedrock holds a start to (cell/sys.h, SYS_BINARY_ISA): the two change together.
 #   0x1fb     FP 0, ASIMD 1, AES 3, PMULL 4, SHA1 5, SHA2 6, CRC32 7,
 #             ATOMICS 8 (LSE)
 #   0x1097fb  and FPHP 9, ASIMDHP 10 (fp16), ASIMDRDM 12 (ARMv8.1's, which
@@ -134,7 +134,7 @@ MACOS :=
 endif
 
 # Flags from docs/project.md section 4 "Build". -fno-pic: the binaries are linked at a
-# fixed address and sv is a static non-PIE executable; no GOT anywhere.
+# fixed address and Bedrock is a static non-PIE executable; no GOT anywhere.
 # -nostdlibinc: no host headers; only the compiler's own freestanding
 # <stdint.h> and <stddef.h> are reachable.
 COMMON := -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I.
@@ -142,13 +142,13 @@ COMMON := -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack
 # CELL_MARCH above. No fused multiply-add the compiler did not write, for
 # the same result everywhere.
 CELL_TARGET := --target=aarch64-unknown-none-elf -march=$(CELL_MARCH) -ffp-contract=off
-SV_TARGET := --target=aarch64-linux-gnu
+BEDROCK_TARGET := --target=aarch64-linux-gnu
 # A function or a variable of a cell's object in a section of its own, so
 # that the link (APP_LD, --gc-sections) drops each one nothing reached from
 # _start refers to: a binary holds the part of the runtime it uses, not
 # every object whole (docs/measurements/gc-sections.md).
 CELL_FLAGS := $(CELL_TARGET) $(COMMON) -ffunction-sections -fdata-sections
-SV_FLAGS := $(SV_TARGET) $(COMMON)
+BEDROCK_FLAGS := $(BEDROCK_TARGET) $(COMMON)
 # Keep ASan and UBSan for the native C tests. The frequently launched G
 # compiler uses trapping UBSan so each launch needs only the system runtime.
 HOST_COMMON := -std=c11 -O1 -g -Wall -Wextra -Werror -I.
@@ -213,13 +213,13 @@ endif
 # lib/civil.c is a day as a date, for the source graph's log.
 LANG_LIB := lib/sha256.c lib/kv.c lib/kv_memory.c lib/kvt.c lib/schema.c lib/civil.c
 LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
-# lang/crtsv/ is the generated runtime's C toward sv, plain source that
-# lang/crtsv.c reads with #embed and writes into a program's C: read when
+# lang/crtbedrock/ is the generated runtime's C toward Bedrock, plain source that
+# lang/crtbedrock.c reads with #embed and writes into a program's C: read when
 # the compiler is built and compiled with each program, never here. So it
-# is a prerequisite of whatever compiles lang/crtsv.c and no source of it
+# is a prerequisite of whatever compiles lang/crtbedrock.c and no source of it
 # (LANG_C). The cell's objects of lang (SOURCE_OBJS) learn of it from the
 # compiler's dependency file.
-LANG_EMBEDS := $(sort $(wildcard lang/crtsv/*.c))
+LANG_EMBEDS := $(sort $(wildcard lang/crtbedrock/*.c))
 LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS)
 LANG_C = $(filter-out $(LANG_EMBEDS),$(filter %.c,$^))
 _build/lang: $(LANG_SOURCES) Makefile
@@ -294,9 +294,9 @@ $(LIB_TESTS_OK): %.ok: %
 	@touch $@
 
 # ---- the object store's test ---------------------------------------------
-# lib/ostore.c is the store of format version 7 (lib/ostore.h), which sv
-# keeps its store with (sv/store.c embeds it). Its model test runs under
-# ASan and UBSan, and a core that fails it builds no sv.
+# lib/ostore.c is the store of format version 7 (lib/ostore.h), which Bedrock
+# keeps its store with (bedrock/store.c embeds it). Its model test runs under
+# ASan and UBSan, and a core that fails it builds no Bedrock.
 $(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
@@ -334,7 +334,7 @@ $(CELL_S_OBJS): $(B)/obj/cell/%.o: cell/%.S Makefile
 CELL_ISA_FLAG := -DCELL_ISA=$(CELL_ISA)
 
 # The same target image supplies the addresses in every start.o and the
-# executable bytes in sv. Keep its ELF for symbolizing faults.
+# executable bytes in Bedrock. Keep its ELF for symbolizing faults.
 RUNTIME := $(B)/cell-runtime
 $(RUNTIME).o: cell/runtime/mem.c Makefile
 	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
@@ -346,15 +346,15 @@ $(RUNTIME).elf: $(RUNTIME).o $(RUNTIME).ld
 	@$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -T $(RUNTIME).ld $< -o $@
 $(RUNTIME).bin: $(RUNTIME).elf
 	@$(OBJCOPY) -O binary $< $@
-# The one-app build compares this header's time to the supervisor and
+# The one-app build compares this header's time to Bedrock and
 # image. A relink with identical code and exports keeps them current.
 $(RUNTIME).h: $(RUNTIME).bin $(RUNTIME).elf tools/cell-runtime.py Makefile
 	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $< > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 $(B)/obj/cell/start.o: $(RUNTIME).h
 $(B)/obj/cell/start.o: private CELL_FLAGS += $(CELL_ISA_FLAG) -I$(B)
-$(B)/obj/sv/task.o: $(RUNTIME).h
-$(B)/obj/sv/task.o: private SV_FLAGS += -I$(B)
+$(B)/obj/bedrock/task.o: $(RUNTIME).h
+$(B)/obj/bedrock/task.o: private BEDROCK_FLAGS += -I$(B)
 
 $(CELL_LIB_OBJS): $(B)/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
@@ -646,80 +646,80 @@ $(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_
 	@cp -p $(B)/app.began $(B)/app.since
 	@mv $@.tmp $@
 
-# ---- sv ------------------------------------------------------------------
-# sv takes from lib/ what it uses: the content address and the object
+# ---- Bedrock ------------------------------------------------------------------
+# Bedrock takes from lib/ what it uses: the content address and the object
 # store's core. The key-value store, lib/kv.c, is the cells' and the Mac
-# test's; sv never reads a store a cell keeps (docs/kv.md 5).
-SV_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard sv/*.c) linux/dhcp.c))
-SV_S_OBJS := $(patsubst %.S,$(B)/obj/%.o,$(sort $(wildcard sv/*.S)))
-SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
+# test's; Bedrock never reads a store a cell keeps (docs/kv.md 5).
+BEDROCK_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard bedrock/*.c) linux/dhcp.c))
+BEDROCK_S_OBJS := $(patsubst %.S,$(B)/obj/%.o,$(sort $(wildcard bedrock/*.S)))
+BEDROCK_OBJS := $(BEDROCK_C_OBJS) $(BEDROCK_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 
-# The core (docs/sv_plan.md, Track A): the files that decide, which make no
+# The core (docs/bedrock_plan.md, Track A): the files that decide, which make no
 # Linux call and are compiled a second time for the Mac's tests. The seam
-# is sv/host.h and the headers of the shell's modules the core calls, each
-# named here though sv/sv.h reads some of them itself.
+# is bedrock/host.h and the headers of the shell's modules the core calls, each
+# named here though bedrock/bedrock.h reads some of them itself.
 # Resolve calls within the core first. For each remaining symbol, ask the
 # guest compiler whether its address is declared with only the seam in
-# scope. And no core file reads sv/linux.h, whose calls are inline and
+# scope. And no core file reads bedrock/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-SV_CORE := sv/cap.c sv/cell.c sv/mailbox.c sv/keymap.c sv/space.c sv/store.c lib/ostore.c lib/sha256.c
-SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/boot.h sv/store.h sv/display.h sv/input.h \
-    sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
-SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
+BEDROCK_CORE := bedrock/cap.c bedrock/cell.c bedrock/mailbox.c bedrock/keymap.c bedrock/space.c bedrock/store.c lib/ostore.c lib/sha256.c
+BEDROCK_SEAM := bedrock/host.h bedrock/bedrock.h bedrock/vm.h bedrock/boot.h bedrock/store.h bedrock/display.h bedrock/input.h \
+    bedrock/inspect.h bedrock/port.h bedrock/udp.h bedrock/clipboard.h bedrock/time.h bedrock/print.h bedrock/mem.h bedrock/room.h
+BEDROCK_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(BEDROCK_CORE))
 
-$(B)/sv-core.ok: $(SV_CORE_OBJS) $(SV_SEAM) Makefile
-	@if grep -l 'sv/linux\.h' $(SV_CORE_OBJS:.o=.d); then \
-	  echo "Makefile: a file of sv's core reads sv/linux.h: its host calls go through sv/host.h" >&2; \
+$(B)/bedrock-core.ok: $(BEDROCK_CORE_OBJS) $(BEDROCK_SEAM) Makefile
+	@if grep -l 'bedrock/linux\.h' $(BEDROCK_CORE_OBJS:.o=.d); then \
+	  echo "Makefile: a file of Bedrock's core reads bedrock/linux.h: its host calls go through bedrock/host.h" >&2; \
 	  exit 1; \
 	fi
-	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,-r $(SV_CORE_OBJS) -o $(B)/sv-core.o
-	@$(NM) --undefined-only --just-symbol-name $(B)/sv-core.o > $(B)/sv-core.names
-	@sed 's/.*/_Static_assert(sizeof(\&(&)) > 0, "host symbol");/' $(B)/sv-core.names > $(B)/sv-core.c
-	@$(CC) $(SV_FLAGS) $(SV_SEAM:%=-include %) -fsyntax-only $(B)/sv-core.c
+	@$(CC) $(BEDROCK_TARGET) -nostdlib -static -fuse-ld=lld -Wl,-r $(BEDROCK_CORE_OBJS) -o $(B)/bedrock-core.o
+	@$(NM) --undefined-only --just-symbol-name $(B)/bedrock-core.o > $(B)/bedrock-core.names
+	@sed 's/.*/_Static_assert(sizeof(\&(&)) > 0, "host symbol");/' $(B)/bedrock-core.names > $(B)/bedrock-core.c
+	@$(CC) $(BEDROCK_FLAGS) $(BEDROCK_SEAM:%=-include %) -fsyntax-only $(B)/bedrock-core.c
 	@touch $@
 
-$(B)/sv: $(B)/sv-core.ok
+$(B)/bedrock: $(B)/bedrock-core.ok
 
 # The core, linked to the sequential test host under ASan and UBSan: the
 # capability table alone, and the ring's ops over a model of the shell.
-SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h sv/test/stdout.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
-$(B)/captest: sv/cap.c sv/test/host.c sv/test/cap_test.c $(SV_TEST_H) Makefile
+BEDROCK_TEST_H := $(wildcard bedrock/*.h) bedrock/test/host.h bedrock/test/stdout.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
+$(B)/captest: bedrock/cap.c bedrock/test/host.c bedrock/test/cap_test.c $(BEDROCK_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-$(B)/ringtest: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+$(B)/ringtest: $(BEDROCK_CORE) bedrock/stdout.c bedrock/test/host.c bedrock/test/ring_test.c $(BEDROCK_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -DSV_RING_TEST -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -DBEDROCK_RING_TEST -DBEDROCK_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
-$(B)/printtest: sv/print.c sv/stdout.c sv/test/print_test.c $(SV_TEST_H) sv/test/print.h Makefile
+$(B)/printtest: bedrock/print.c bedrock/stdout.c bedrock/test/print_test.c $(BEDROCK_TEST_H) bedrock/test/print.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -DSV_PRINT_TEST -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -DBEDROCK_PRINT_TEST -DBEDROCK_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
 $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok: $(B)/%.ok: $(B)/%
 	@echo "test $<"
 	@$<
 	@touch $@
 
-$(B)/sv: $(B)/captest.ok $(B)/ringtest.ok
+$(B)/bedrock: $(B)/captest.ok $(B)/ringtest.ok
 
-# On occasion (docs/sv_plan.md, A5): the ring test's harness under
+# On occasion (docs/bedrock_plan.md, A5): the ring test's harness under
 # libFuzzer, which Homebrew LLVM has and Apple's clang has not, for
 # FUZZ_SECONDS. The corpus starts as the build's own streams, of which the
 # fuzzer reads the first 4 KiB, some 300 steps, and stays in
 # $(B)/fuzz/ring from run to run. A failing input is written as
 # $(B)/fuzz/crash-<hash>: replay it with $(B)/ringtest <file>.
 FUZZ_SECONDS ?= 300
-$(B)/ringfuzz: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+$(B)/ringfuzz: $(BEDROCK_CORE) bedrock/stdout.c bedrock/test/host.c bedrock/test/ring_test.c $(BEDROCK_TEST_H) Makefile
 	@echo "build $@"
 	@mkdir -p $(@D)
 	@$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined \
-	    -fno-sanitize-recover=all -DRING_FUZZ -DSV_RING_TEST -DSV_STDOUT_TEST -I. $(filter %.c,$^) -o $@ || { \
+	    -fno-sanitize-recover=all -DRING_FUZZ -DBEDROCK_RING_TEST -DBEDROCK_STDOUT_TEST -I. $(filter %.c,$^) -o $@ || { \
 	  echo "Makefile: $(CC) built no fuzzer: libFuzzer comes with LLVM (brew install llvm)" >&2; \
 	  exit 1; \
 	}
@@ -730,43 +730,64 @@ fuzz: $(B)/ringfuzz $(B)/ringtest
 	@$(B)/ringtest seeds $(B)/fuzz/ring
 	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) -artifact_prefix=$(B)/fuzz/ $(B)/fuzz/ring
 
-$(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
-	$(call compile,$(SV_FLAGS))
-$(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile
-	$(call compile,$(SV_FLAGS))
+# A5: the first Lean rule covers the rights check inside CAP_CLONE.
+# Keep the optional toolchain and source check off the normal build path.
+LEAN ?= lean
+.PHONY: prove conform bedrock-spec-check
+bedrock-spec-check:
+	@mkdir -p $(B)
+	@shasum -a 256 $(BEDROCK_CORE) $(BEDROCK_TEST_H) bedrock/test/ring_test.c > $(B)/bedrock-spec.sha256
+	@diff -u bedrock/spec/sources.sha256 $(B)/bedrock-spec.sha256 || { \
+	  echo "Makefile: stale Bedrock specification (see docs/running.md)" >&2; exit 1; }
+	@cd bedrock/spec && version=$$(sed 's/^leanprover\/lean4:v//' lean-toolchain) && \
+	  $(LEAN) --version 2>/dev/null | grep -F "Lean (version $$version," >/dev/null || { \
+	  echo "Makefile: prove and conform need Lean $$version (see bedrock/spec/lean-toolchain)" >&2; exit 1; }
+
+prove: bedrock-spec-check
+	@cd bedrock/spec && $(LEAN) -DwarningAsError=true Clone.lean
+	@echo "prove: CAP_CLONE attenuation and transitivity checked"
+
+conform: bedrock-spec-check $(B)/ringtest
+	@$(B)/ringtest --clones $(if $(INPUT),"$(INPUT)") > $(B)/clone.trace
+	@cd bedrock/spec && $(LEAN) -DwarningAsError=true --run Clone.lean < ../../$(B)/clone.trace
+
+$(BEDROCK_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
+	$(call compile,$(BEDROCK_FLAGS))
+$(BEDROCK_S_OBJS): $(B)/obj/%.o: %.S Makefile
+	$(call compile,$(BEDROCK_FLAGS))
 
 # The offline sign-in test releases the normal DHCP client after Home opens.
-$(B)/offline-network.cpio: tests/network/hold-link.c $(SV_OBJS) $(B)/initramfs.cpio
-	@$(CC) $(SV_FLAGS) -nostdlib -static -fuse-ld=lld -Wl,--no-pie,--wrap=dhcp_request \
-	  $< $(SV_OBJS) -o $(B)/sv-offline-network
-	@sed 's|^file /init $(B)/sv |file /init $(B)/sv-offline-network |' $(B)/initramfs.list > $(B)/offline-network.list
+$(B)/offline-network.cpio: tests/network/hold-link.c $(BEDROCK_OBJS) $(B)/initramfs.cpio
+	@$(CC) $(BEDROCK_FLAGS) -nostdlib -static -fuse-ld=lld -Wl,--no-pie,--wrap=dhcp_request \
+	  $< $(BEDROCK_OBJS) -o $(B)/bedrock-offline-network
+	@sed 's|^file /init $(B)/bedrock |file /init $(B)/bedrock-offline-network |' $(B)/initramfs.list > $(B)/offline-network.list
 	@$(B)/linux/gen_init_cpio $(B)/offline-network.list > $@
 
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # Acceptance 4: static, no undefined symbols, no interpreter.
-$(B)/sv: $(SV_OBJS) $(B)/ostoretest.ok
+$(B)/bedrock: $(BEDROCK_OBJS) $(B)/ostoretest.ok
 	@echo "link $@"
-	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
+	@$(CC) $(BEDROCK_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(BEDROCK_OBJS) -o $@
 	@printf 'GRDNSV01\007\000\000\000\007\000\000\000' >> $@
 	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
-	  echo "Makefile: sv has an interpreter or dynamic section" >&2; \
+	  echo "Makefile: Bedrock has an interpreter or dynamic section" >&2; \
 	  exit 1; \
 	fi
 	@undef="$$($(NM) -u $@)"; \
 	if [ -n "$$undef" ]; then \
-	  echo "Makefile: sv has undefined symbols:" >&2; \
+	  echo "Makefile: Bedrock has undefined symbols:" >&2; \
 	  echo "$$undef" >&2; \
 	  exit 1; \
 	fi
 
--include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=$(B)/obj/%.o) $(SOURCE_OBJS))
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(BEDROCK_OBJS) $(APPS:%=$(B)/obj/%.o) $(SOURCE_OBJS))
 
-# Count source lines reachable in sv (docs/sv_plan.md, A0).
-.PHONY: sv-reachable
-sv-reachable: $(RUNTIME).h
-	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
-	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS) -I$(B)
+# Count source lines reachable in Bedrock (docs/bedrock_plan.md, A0).
+.PHONY: bedrock-reachable
+bedrock-reachable: $(RUNTIME).h
+	@python3 tools/bedrock-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(BEDROCK_S_OBJS),$(BEDROCK_OBJS))) \
+	    $(patsubst $(B)/obj/%.o,%.S,$(BEDROCK_S_OBJS)) -- $(CC) $(BEDROCK_FLAGS) -I$(B)
 
 # Immutable, public blobs distributed with the system. The source cell serves
 # the others from the file system's public blobs. The llm cell's shader is
@@ -820,23 +841,23 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
-build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
+build: $(B)/app.env $(APP_BINS) test-host $(B)/bedrock
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.
-$(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h sv/linux.h Makefile
+$(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h bedrock/linux.h Makefile
 	@mkdir -p $(B)
 	@base=$$(echo SYS_LAUNCHER_IPA | $(CC) -E -P -x assembler-with-cpp -include cell/sys.h -) && \
-	  $(CC) $(SV_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--image-base=$$base \
+	  $(CC) $(BEDROCK_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--image-base=$$base \
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-$(B)/build-grants: $(B)/sv $(B)/apps/init.bin $(B)/apps/source.bin
+$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin
 	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@test $$(wc -c < $@.tmp) -eq 96
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
-# The initramfs the page boots (host/web/mkcpio.sh): sv, the launcher and
+# The initramfs the page boots (host/web/mkcpio.sh): Bedrock, the launcher and
 # the cells. The separate compiler image adds the guest SDK.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
@@ -845,7 +866,7 @@ repack-web:
 	  host/web/mkcpio.sh $(APPS:%=%.bin) $$(printf '%s\n' "$$programs" | cut -d ' ' -f2)
 $(B)/resource-programs: $(B)/garden.cpio
 	@test -f $@ || host/web/mkcpio.sh $(APPS:%=%.bin) > /dev/null
-$(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
+$(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/bedrock $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh $(APPS:%=%.bin) > /dev/null
 .PHONY: web-compiler
@@ -869,7 +890,7 @@ test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	if ! grep -q '^hello from cell[[:space:]]*$$' "$$log" || ! grep -q '^sync: ' "$$log" || \
-	   ! grep -q '^batched: ' "$$log" || ! grep -q '^sv: cell 0: exit 0:' "$$log"; then \
+	   ! grep -q '^batched: ' "$$log" || ! grep -q '^bedrock: cell 0: exit 0:' "$$log"; then \
 	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
 	fi
 
@@ -925,14 +946,14 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 	  tar -xOJf "$(LINUX_ARCHIVE)" "$*" > "$$tmp"; \
 	  test -s "$$tmp"; chmod 755 "$$tmp"; mv "$$tmp" "$@"
 
-# /init is sv; the binaries are under /apps and /tests, as under _build;
-# /garden is where sv mounts the virtio-fs share. /dev/console is static
+# /init is Bedrock; the binaries are under /apps and /tests, as under _build;
+# /garden is where Bedrock mounts the virtio-fs share. /dev/console is static
 # because init's console is opened
-# before anything is mounted, by the kernel or, when it had none yet, by sv
-# (sv/main.c, console_open); every other node comes from the devtmpfs
-# sv mounts on /dev, since the kernel mounts none for an initramfs
+# before anything is mounted, by the kernel or, when it had none yet, by Bedrock
+# (bedrock/main.c, console_open); every other node comes from the devtmpfs
+# Bedrock mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
+$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -944,7 +965,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv 
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
-	  echo "file /init $(B)/sv 0755 0 0"; \
+	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
 	    echo "file /$${bin#$(B)/} $$bin 0644 0 0"; \
 	  done; \
@@ -955,7 +976,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv 
 # after all three slots have been replaced. Use the normal init path so
 # preparation and the selected root open the same executable cache.
 LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
-$(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
+$(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -965,7 +986,7 @@ $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/sv $(B
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
-	  echo "file /init $(B)/sv 0755 0 0"; \
+	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
 	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
 	} > $(B)/loader.list
@@ -1129,9 +1150,9 @@ $(B)/garden: | $(B)/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/garden $@
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
-# and sv keeps its own layout on (docs/store.md): 1 TiB, the largest volume
-# the store grows to, of which the Mac's disk holds what sv has written.
-# Created empty once; sv formats a first volume of 8 GiB on the first boot
+# and Bedrock keeps its own layout on (docs/store.md): 1 TiB, the largest volume
+# the store grows to, of which the Mac's disk holds what Bedrock has written.
+# Created empty once; Bedrock formats a first volume of 8 GiB on the first boot
 # and doubles it as it fills; deleting the image wipes the store.
 $(B)/store.img:
 	@echo "create $@ (sparse, 1 TiB)"

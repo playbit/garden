@@ -61,7 +61,7 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_assert(table > 0);
             int64_t heap = cell_space_open(table, spaces.heap);
             cell_assert(heap > 0);
-            /* These are supervisor-created spaces in the ownership tree. */
+            /* These are Bedrock-created spaces in the ownership tree. */
             cell_assert(cell_commit_delete(NULL, 0, &heap, 1, 0) == SYS_E_INVALID);
             cell_assert(cell_commit_delete(NULL, 0, &table, 1, 0) == SYS_E_INVALID);
             cell_assert(cell_space_open((int64_t)boot->store, spaces.heap) == SYS_E_INVALID);

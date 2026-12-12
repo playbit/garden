@@ -4,7 +4,7 @@
  * none committed: each store loads its block and makes it dirty, the
  * first ones taking a shadow too, until its slot holds SYS_DIRTY_SHARE
  * huge units dirty, half that pool. The next store would hold one more
- * and has no result to return, so sv ends the cell there with a line that
+ * and has no result to return, so Bedrock ends the cell there with a line that
  * names the share, and the run goes on for the cells beside it, with the
  * other half of the pool. The writes go with the space, whose only capability went with the
  * cell. Run with incognito=1, beside a cell that goes on:

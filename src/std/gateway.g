@@ -114,9 +114,9 @@ type Error = rec
   reason ErrorReason,
   reserved u32
 
--- struct sys_inspect_cell: a slot of sv's table of cells, and the cell
+-- struct sys_inspect_cell: a slot of Bedrock's table of cells, and the cell
 -- that runs there, its incarnation, which a stop, a pause and a resume of
--- what the record showed name, so that sv refuses them for a cell that
+-- what the record showed name, so that Bedrock refuses them for a cell that
 -- started in the slot since; and its program's share of memory: the slot
 -- whose share the cell is charged to, its own or its spawner's, what that
 -- share holds and its limit, in bytes.

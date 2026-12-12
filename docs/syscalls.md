@@ -1,6 +1,6 @@
-# Syscalls: the operations a cell asks of `sv`
+# Syscalls: the operations a cell asks of Bedrock
 
-A cell asks `sv` for everything through its ring. This page lists every
+A cell asks Bedrock for everything through its ring. This page lists every
 operation, what it needs and where it is explained. The arguments,
 results, limits and records are defined in [cell/sys.h](../cell/sys.h),
 which both sides include. When this page and the header disagree, the
@@ -11,7 +11,7 @@ header is right.
 A call is a 64-byte `struct sys_slot`: an op number, flags and the
 scalar arguments `a` to `f`. A pointer argument is an IPA in the cell's
 first GiB of RAM. The cell writes slots, advances `head` and rings the
-doorbell. `sv` serves every pending slot in order, writes each `result`
+doorbell. Bedrock serves every pending slot in order, writes each `result`
 and replies. A result of zero or more is a value or a handle. A negative
 result is a `SYS_E_*` error. An argument or flag the op does not define
 must be zero, otherwise `SYS_E_INVALID`.
@@ -26,7 +26,7 @@ until an event arrives, or until the clock reaches the deadline the
 ```mermaid
 sequenceDiagram
   participant C as cell
-  participant S as sv
+  participant S as Bedrock
   C->>C: write slots, advance head
   C->>S: doorbell
   S->>S: serve slots [tail, head) in order
@@ -58,7 +58,7 @@ what they do.
 | 1 | `WRITE` | — | writes up to 4 KiB to the cell's log, a line whole | |
 | 2 | `EXIT` | — | ends the cell with a code | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 3 | `CLOCK` | — | the monotonic clock in ns | [The clock](time.md#1-the-clock) |
-| 4 | `PANIC` | — | hands `sv` a `sys_fault` record, ends the cell | |
+| 4 | `PANIC` | — | hands Bedrock a `sys_fault` record, ends the cell | |
 | 24 | `TIME` | — | the wall clock in ns, and the time zone if asked | [The clock](time.md#1-the-clock) |
 | 33 | `RANDOM` | — | up to 256 bytes of kernel entropy | [Boot and authority](quic.md#boot-and-authority) |
 
@@ -106,9 +106,9 @@ inspect the slot result to detect that error.
 
 | op | name | needs | does | more |
 |---|---|---|---|---|
-| 16 | `DISPLAY_INFO` | Display | the mode and buffers | [The Display](m4.md#51-sv-the-display) |
-| 17 | `DISPLAY_MAP` | Display, WRITE | maps frame buffer 0 or 1 | [The Display](m4.md#51-sv-the-display) |
-| 18 | `DISPLAY_PRESENT` | Display, WRITE | shows a buffer at the next vblank | [The Display](m4.md#51-sv-the-display) |
+| 16 | `DISPLAY_INFO` | Display | the mode and buffers | [The Display](m4.md#51-bedrock-the-display) |
+| 17 | `DISPLAY_MAP` | Display, WRITE | maps frame buffer 0 or 1 | [The Display](m4.md#51-bedrock-the-display) |
+| 18 | `DISPLAY_PRESENT` | Display, WRITE | shows a buffer at the next vblank | [The Display](m4.md#51-bedrock-the-display) |
 | 20 | `INPUT_WRITE` | Input, WRITE | injects input records as a device would | [Live input](m6.md#4-live-input) |
 | 34 | `CLIPBOARD_OPEN` | Clipboard | opens a session channel to the host clipboard | [The desktop clipboard](clipboard.md) |
 | 45 | `INPUT_CARET` | Input, current READ holder | reports field kind, generation and a normalized caret rectangle to the host | [Live input](m6.md#4-live-input) |
@@ -123,7 +123,7 @@ inspect the slot result to detect that error.
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 23 | `INSTANCE_INSPECT` | Instance, READ | inspects cells, capabilities, spaces, the display and recent cell output | [The inspector](m6.md#6-the-inspector) |
-| 19 | `INSTANCE_HALT` | Instance, WRITE | ends the run, or restarts `sv` into the boot space | [The port](m6.md#2-the-port) |
+| 19 | `INSTANCE_HALT` | Instance, WRITE | ends the run, or restarts Bedrock into the boot space | [The port](m6.md#2-the-port) |
 
 ### Programs
 
@@ -132,7 +132,7 @@ inspect the slot result to detect that error.
 | 38 | `PROGRAM_ASSETS` | Instance, WRITE | a boot catalog binary's image, or binds its blob catalog | |
 | 40 | `PROGRAM_RESOLVE` | — | asks for a program by key; a reply channel when it is not resident | |
 | 41 | `PROGRAM_PUBLISH` | init's Instance, WRITE | adds a frozen image to the catalog | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
-| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog and buffered, binder-owned pager SEND endpoints to the table, up to 60; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog and buffered, binder-owned pager SEND endpoints to the table, up to 60; Bedrock holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to a bound catalog or Space | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 44 | `ASSET_PAGE` | fault slot and a pager bound to the running cell's asset table | requests a block-aligned byte offset and parks for a verified read-only Space | [First touch](file_system.md#first-touch-of-a-public-range) |
 
@@ -157,6 +157,6 @@ C programs call through [cell/cell.h](../cell/cell.h): `hcall` for one op,
 `hcall_push` and `hcall_flush` for a batch in one doorbell, and wrappers
 such as `cell_mem_create`. It wraps the CQ as well.
 G programs reach them through the compiler's builtins.
-[The ABI, generated](lang.md#the-abi-generated) · [Data stacks](stacks.md#6-the-supervisor-boundary)
+[The ABI, generated](lang.md#the-abi-generated) · [Data stacks](stacks.md#6-the-bedrock-boundary)
 
-`sv` serves every op in `dispatch` in [sv/cell.c](../sv/cell.c).
+Bedrock serves every op in `dispatch` in [bedrock/cell.c](../bedrock/cell.c).

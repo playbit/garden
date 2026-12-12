@@ -13,7 +13,7 @@ emitter. The SDK identity covers their names, order and bytes. The runner
 verifies private copies of the kernel and initramfs against the bundle
 manifest, checks the boot options and provisions a cache key on console
 port 8. Only the 32-byte profile key travels on that device. Inside the
-guest, the supervisor starts the service with anonymous request and reply
+guest, Bedrock starts the service with anonymous request and reply
 pipes and exposes those pipes as a single private Garden endpoint.
 
 The optional [browser compiler image](web.md#compiling-in-the-browser)
@@ -22,9 +22,9 @@ for the ephemeral store. It uses the same private endpoint and worker
 filesystem confinement.
 
 While the port is attached, the bootstrap permits only a vouched-for
-supervisor to execute, including on a boot-slot restart. A root that
-requires another supervisor needs a fresh VM without the device.
-`sv` grants the Channel only to init whose executable bytes match the
+Bedrock binary to execute, including on a boot-slot restart. A root that
+requires another Bedrock binary needs a fresh VM without the device.
+Bedrock grants the Channel only to init whose executable bytes match the
 manifest. Init checks the private executable object for the selected
 source role against the manifest and starts the source cell from those
 same bytes before transferring the endpoint to it alone. This check
@@ -32,7 +32,7 @@ applies to the binary selected by `source=` on a direct boot and to
 the binary that `root_binaries()` loads on a boot from current, good or
 trial. A mismatch leaves the role without the grant and an attempted
 build reports why. End the old port session on restart or fallback and
-repeat the checks before granting a fresh one. [Boot-slot selection](../sv/boot.c)
+repeat the checks before granting a fresh one. [Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
 Apps and the gateway may ask for a program by identity. The vouched-for
@@ -103,11 +103,15 @@ or invoking a tool. They read exact lengths across splits and coalesced
 records. The source sends slices of at most `SYS_MSG_MAX`, retaining its
 offset on `SYS_E_FULL` while the worker drains the stream. Port framing
 therefore imposes no single-message or 4 MiB output-ring limit on a
-translation unit. Use a 60-second job deadline including I/O, drain
-compiler output while it runs, retaining only the diagnostic prefix,
-and reap the child and discard temporary output on failure. On timeout,
-return the service deadline error if the request is framed and the
-reply can still be written. A timeout, truncated record, disconnect or
+translation unit. The first header byte starts a single 120-second
+monotonic deadline for input, compilation and linking. Garden's Linux
+kernel omits `setitimer`, so the service polls the pipes and each child's
+pidfd with the remaining time. It kills and reaps an overdue child and
+discards the job's scratch files. The reply pipe has one extra second
+to deliver a terminal record. [Cold Home measurements](measurements/cold-home-builds.md)
+
+On timeout, the service returns a deadline error if the request is framed
+and the reply can still be written. A timeout, truncated record, disconnect or
 protocol error fails the outstanding request and retires the stream.
 A new session requires a fresh stream and INFO so remaining bytes
 cannot satisfy a later build.
@@ -155,9 +159,10 @@ a compositor client drew Clicker's first frame and exited 0.
    The static helper includes Clang, LLD, libc++ and the cc1 flags.
    The ordered object list is itself a manifest entry. The service, headers,
    runtime objects and linker script also contribute to H. In particular,
-   `start.o` carries the [shared runtime](project.md#supervisor-and-runtime)
-   digest and addresses. Changing the runtime changes the SDK identity
-   and misses the old cache row without changing the program hash.
+   the guest linker script supplies the [bootstrap runtime](project.md#bedrock-and-runtime)
+   digest and addresses for the relocations in the guest entry object
+   and its callers. Changing the bootstrap runtime changes the SDK identity
+   without changing the program hash.
    Init hashes the actual source-cell binary it launches (S) and
    takes H from the trusted port's private preface. Source computes T
    independently from S and its public INFO. The active ID is
@@ -165,13 +170,13 @@ a compositor client drew Clicker's first frame and exited 0.
    32-byte digests). A different front end, SDK or recipe selects another
    cache key. A code start requires an established T.
 2. **Hit.** Init looks up `i || P || T` in its private cache. A new,
-   versioned entry holds B, the required supervisor digest (or zero),
+   versioned entry holds B, the required Bedrock digest (or zero),
    direct statically known start edges, the binary length and an
    authentication tag. Init checks the tag against the lookup key and
    its own instance key. The executable bytes live separately in the
    content-addressed store under B. On a fill, init recomputes B on the
    very object to be executed. With A8g's trailer, also check its P
-   against the key. On a match with a compatible supervisor,
+   against the key. On a match with a compatible Bedrock,
    use the existing start and wiring path. An already verified object
    may be reused. An unauthenticated binding is a miss. If the private
    fill fails its digest or trailer check, discard that fill and delete
@@ -184,7 +189,7 @@ a compositor client drew Clicker's first frame and exited 0.
    graph snapshot. For Clicker it follows the constant's `prog` reference
    at the indexed commit. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
-   its absolute 90-second deadline. Source reserves the 60-second worker job
+   its absolute 150-second deadline. Source reserves the 120-second worker job
    and its one-second terminal reply allowance before submitting any C.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before
@@ -208,7 +213,7 @@ a compositor client drew Clicker's first frame and exited 0.
 from (P, old T) to (P, current T) preserves both its B and its program
 trailer. Init therefore stores an HMAC-SHA-256 over a fixed domain tag,
 the 65-byte lookup key and the canonical versioned metadata (including B,
-binary size, supervisor requirement and counted, typed start edges).
+binary size, Bedrock requirement and counted, typed start edges).
 Init computes it only for a checked build result. On a cold fill it
 recomputes the tag using the *requested* P and T, validates B on the
 private copy, and rejects a mismatch before using the bytes or edges.
@@ -228,16 +233,79 @@ earlier bindings miss.
 This permits a warm or persistent hit without trusting a claim of B
 read from the same mutable cache value.
 
-Ordinary PUSH continues to populate the content-hash key, logically
-`(B, zero)`, physically today's
-33-byte `i || B`. Keep v1 records readable for existing pins and boot
-slots. The implementation that adds the compiled key must version and
-document its format, key the in-memory object lookup by verified byte
-identity, and teach collection to follow the new edges. [Store contract](store.md#the-binary-cache)
+Ordinary PUSH populates the 33-byte content key `i || B`. A
+[host-linked pair](running.md#replace-one-cells-runtime) has two such
+entries, the app B and its runtime R. Changing R changes the digest in
+the app header and therefore B, while P stays the same. Collection
+follows B to R from direct pins, boot slots and the executables reached
+through authenticated build rows. Starting B by byte hash works offline
+without resolving P or choosing a toolchain. [Store contract](store.md#the-binary-cache)
+
+## Selecting a runtime
+
+[Edit and build in Garden](running.md#edit-and-build-in-garden) uses
+a runtime BUILD followed by a START with a link request. The gateway
+performs the link and the start in the same turn. Only the hashes of
+the resulting artifacts cross the agent port.
+
+```mermaid
+sequenceDiagram
+  participant C as garden
+  participant G as Gateway
+  participant S as Source
+  participant I as Init
+  participant W as Guest compiler
+  C->>G: src runtime trial
+  G->>S: Build runtime at trial
+  S->>W: Checked sys.runtime functions and ABI wrappers
+  W-->>S: Packed descriptor and one page or less of code
+  S->>I: Store by byte hash R
+  S-->>G: R
+  G-->>C: R
+  C->>G: START named program at edit with R
+  G->>S: Link named program with R
+  S->>I: Checked program P and runtime R
+  alt Hit
+    I-->>S: Verified app hash B
+  else Miss
+    I-->>S: Three checked addresses
+    S->>W: Checked app and address and digest symbols
+    W-->>S: Linked app
+    S->>I: Store B and authenticate the binding
+  end
+  S-->>G: B
+  G-->>C: B
+  G->>I: START B at edit
+  I-->>G: Cell and incarnation after wiring and pinning
+  G-->>C: STARTED and DONE
+```
+
+The runtime build checks the three signatures together. Read-only inputs
+are borrowed `str` values and destinations are `view byte`. The wrappers
+supply the byte counts and return the destination for memcpy and memset.
+Bounds checks trap locally. The guest [linker script](../linux/compiler/guest.ld.S)
+places the descriptor immediately before the runtime address. Only the
+code is mapped. The runtime supplies its own entry, so section collection
+discards the ordinary cell startup. Extra app sections, writable storage
+and implicit calls to memory primitives fail the link. For example, zeroing
+a local array in `memset` can otherwise make `memset` call itself. The
+worker still accepts only checked emitter output on its existing private
+port.
+
+For a selected app, init reads R through the frozen binary path and
+checks its ISA, export names and instruction addresses. Both sides derive
+`T' = SHA256("garden-link-v1" || T || R)` with no terminating zero.
+A miss links ordinary direct calls. Only the three verified addresses
+and four digest words enter the fixed symbol definitions. Source verifies
+the resulting header before init authenticates the row under (P, T').
+Default builds continue to use (P, T). P stays independent of R.
+The gateway starts by B before serving another request, including
+collection. The label pins that exact pair even if the compiled row is
+later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 
-A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
+A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
 copies the binary into private Memory, validates its `GRNPRG1` trailer
 and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
 code hash in its `struct sys_cell_spawn`, then checks the expected boot
@@ -248,8 +316,8 @@ Publishing a target requires the boot operator's authority.
 
 **Runtime publication.** Init looks up (P, T) under the active toolchain
 and asks the source cell to build on a miss. Init alone may supply a
-verified result to the running supervisor. Pass an immutable copy and
-the expected P, boot-type digest and B. The supervisor checks the copy
+verified result to the running Bedrock. Pass an immutable copy and
+the expected P, boot-type digest and B. Bedrock checks the copy
 against these values before making it available to spawn. A preloaded
 dependency, a cache hit and a trusted build all use A8g's admission
 checks. For a dynamic pin, resolve a miss while the spawning coroutine waits on its private reply. Sibling coroutines keep running.
@@ -263,11 +331,11 @@ bound P is a conflict. Keep the first verified executable even when
 equivalent generated C could yield another B. Report capacity exhaustion,
 pin live entries through collection and start a new catalog on toolchain
 change. A boot line may enroll eight targets. The combined catalog holds up to
-32 immutable targets until shutdown. The caller asks the supervisor to
+32 immutable targets until shutdown. The caller asks Bedrock to
 resolve a miss, waits on its own reply channel, then uses the ordinary
 `CELL_SPAWN` admission path. Init supplies the verified binary and any
 frozen blob Memory through `PROGRAM_PUBLISH`. A published image, including
-its trailer, is at most 2 MiB. This bounds the supervisor's hash and
+its trailer, is at most 2 MiB. This bounds Bedrock's hash and
 duplicate comparison under the lock. The cache and direct starts can
 handle larger images.
 
@@ -305,7 +373,7 @@ sequenceDiagram
 
 Both build paths use the order printed by `lang assets`. Each distinct Blob
 ID the program reaches contributes a 32-byte slot, `struct sys_asset_slot`,
-in bytewise order of the ids. Init, the supervisor and the Mac CLI read
+in bytewise order of the ids. Init, Bedrock and the Mac CLI read
 ids out of that order as no manifest. The 16-byte footer contains the eight-byte
 magic `GRNAS02\0`, the 32-bit slot count (1–60) and a zero reserved word.
 The executable records no length and no path. The section immediately
@@ -353,10 +421,10 @@ offset zero and binds the range and its first verified Space together.
 An unavailable first chunk leaves that cell’s slice empty. Without filesystem service, and for its bootstrap dependencies,
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
-the table, and the supervisor holds the objects while the table lives.
+the table, and Bedrock holds the objects while the table lives.
 Init reads no byte of a store blob.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
-The supervisor checks only
+Bedrock checks only
 that the Memory is the image's catalog or frozen, and at least as large as
 a table of the program's slots. The cell's
 runtime tells a table from the catalog by its magic. It opens a bound catalog or Space with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a

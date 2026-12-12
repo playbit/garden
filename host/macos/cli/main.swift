@@ -11,7 +11,7 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [runtime=<hash> [at=<where>]] [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -21,7 +21,7 @@
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
 //   garden stage [-n <name>] <source-hash>
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
+//   garden stage [-n <name>] bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -136,12 +136,12 @@ func showConsole(_ instance: Instance, _ n: Int) {
 }
 
 // garden boot: a window in the foreground, unless offscreen=1 (no window,
-// the compositor's frames on sv's Display, as the tests run) or background=1 (the window
+// the compositor's frames on Bedrock's Display, as the tests run) or background=1 (the window
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; service=0 leaves out
 // the agent service that vzrun otherwise starts beside the instance
 // (agent.swift); every other name=value
-// word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
+// word is Bedrock's, but wgpu=null and pause=<seconds>, which are vzrun's, and
 // the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
 func bootSpec(_ words: [String]) throws -> BootSpec {
@@ -160,10 +160,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             for word in ["console=", "offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
             if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the compiler") }
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
-            // vzrun's word and run.sh's, which sv would take and ignore.
+            // vzrun's word and run.sh's, which Bedrock would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
-            // sv's own store= names its device, which the boot gives it: a
-            // store=<GiB> from before the store grew would reach sv as a path.
+            // Bedrock's own store= names its device, which the boot gives it: a
+            // store=<GiB> from before the store grew would reach Bedrock as a path.
             if a.hasPrefix("store=") { throw Failure("\(a): garden boot has no store=; the store's volume grows as it fills (docs/store.md)") }
             if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
@@ -274,13 +274,28 @@ func loadCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]: a cell from the cache.
+// With an explicit runtime the gateway links the named G app and starts
+// it in the same turn, before another client can collect the new pair.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
-    let w = try startWords(rest.dropFirst(2))
-    let c = try connect(instance)
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [runtime=<hash> [at=<where>]] [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
+    var options = rest.dropFirst(2)
+    var selection: SourceRequest?
+    if let option = options.first, option.hasPrefix("runtime=") {
+        let hash = try parseHash(String(option.dropFirst(8)))
+        options = options.dropFirst()
+        var at = "main"
+        if let option = options.first, option.hasPrefix("at=") {
+            at = String(option.dropFirst(3))
+            options = options.dropFirst()
+        }
+        selection = SourceRequest(kind: SOURCE_BUILD, flags: SOURCE_LINK, at: at, name: rest[0], other: hashHex(hash[...]))
+    }
+    let w = try startWords(options)
+    let c = try connect(instance, probe: selection == nil)
     defer { close(c.fd) }
-    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
+    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard,
+                      clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection)
+    if let linked = r.linked { say("garden: linked \(linked)") }
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
@@ -325,18 +340,18 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     let hash = try parseHash(digest)
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
-    _ = try push(c, binary: bootstrap + "/sv")
+    _ = try push(c, binary: bootstrap + "/bedrock")
     _ = try push(c, binary: bootstrap + "/apps/init.bin")
     try sendRecord(c, AGENT_STAGE_SOURCE, hash)
     var trial: RootInfo?
-    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 1_590_000) { type, p in
+    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
         if type == AGENT_ROOT { trial = try parseRoot(p) }
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
     if result == -36 { throw Failure("source stage failed: trusted compiler unavailable") }
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
-    if result == -2 { throw Failure("source stage failed: incompatible supervisor or unsupported executable") }
+    if result == -2 { throw Failure("source stage failed: incompatible Bedrock or unsupported executable") }
     if result == INIT_E_TOOBIG {
         throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 2 MiB each, or a bootstrap binary too large for its region)")
     }
@@ -347,13 +362,13 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
         throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
     }
     guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
-        throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its supervisor, verified builds and both bootstrap binaries")
+        throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")
     }
     for line in t.lines { say(line) }
     return true
 }
 
-// garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]]
+// garden stage bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]]
 // [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
@@ -367,17 +382,17 @@ func stageCommand(_ instance: Instance) throws {
     let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"]
     var parts: [String: String] = [:]
     for a in rest {
-        guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
+        guard let eq = a.firstIndex(of: "="), (["bedrock", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
+        else { throw Failure("\(a): garden stage bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
-    guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {
-        throw Failure("garden stage needs sv=, init= and gateway=")
+    guard let bedrock = parts["bedrock"], let initBinary = parts["init"], parts["gateway"] != nil else {
+        throw Failure("garden stage needs bedrock=, init= and gateway=")
     }
     let roles = roleKeys.compactMap { k in parts[k].map { (key: k, binary: $0) } }
     try withConnection(instance) { c in
-        let r = try stage(c, sv: sv, initBinary: initBinary, roles: roles)
+        let r = try stage(c, bedrock: bedrock, initBinary: initBinary, roles: roles)
         for line in r.trial.lines { say(line) }
         say("garden: staged the root \(r.trial.root) in \(r.us) us")
     }
@@ -447,10 +462,10 @@ func srcCommand(_ instance: Instance) -> Never {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))
         }
-        if op == "build" {
+        if plan.isBuild {
             exitedHandler = { _, x in FileHandle.standardError.write(Data(("garden: " + x.line + "\n").utf8)) }
         }
-        let c = try connect(instance, probe: op != "build")
+        let c = try connect(instance, probe: !plan.isBuild)
         let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
         close(c.fd)
         if status < 0 { refuse(sourceRefusal(c, status)) }

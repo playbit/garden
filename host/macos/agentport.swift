@@ -30,12 +30,12 @@
 //     bytes have the gateway give the request up; every record until that
 //     PING's PONG is the given-up answer's, and dropped;
 //   - a source operation may say nothing for seconds, an import or a check
-//     of a large tree: 120 seconds between two of its records, as garden
+//     of a large tree: 120 seconds between records, 180 for a build, as garden
 //     waits for them;
 //   - ACTIVATE restarts the run, which may end it before its DONE: two
 //     seconds, then the resync PING as above, which the next life's gateway
 //     answers; one is also sent after its DONE;
-//   - any other request is the gateway's, init's or sv's to answer, which
+//   - any other request is the gateway's, init's or Bedrock's to answer, which
 //     they do within a few: 30 seconds between two records.
 // A resync PING that the guest does not answer in five seconds, as when the
 // run restarted under it, is sent again with a new number, until one is.
@@ -96,7 +96,9 @@ fileprivate func word(_ b: [UInt8], _ at: Int) -> UInt32 {
 fileprivate func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
 private func isSourceBuild(_ bytes: [UInt8]) -> Bool {
-    bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30 // SOURCE_BUILD
+    // A selected START appends a SOURCE_BUILD to the usual agent_start.
+    if word(bytes, 0) == AGENT_START { return bytes.count == 8 + 272 + 1376 }
+    return bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30
 }
 
 // The zero Blob ID fills the required where field. Source releases by owner.
@@ -398,7 +400,7 @@ final class AgentPort {
                     cutOff(c)
                 }
             } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
-                finishSource(c, refusal)
+                finishSource(c, refusal, type: type)
             } else {
                 c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
             }
@@ -460,8 +462,8 @@ final class AgentPort {
         lock.unlock()
     }
 
-    private func finishSource(_ c: AgentClient, _ status: Int64) {
-        if !c.give(record(AGENT_DONE, le32(AGENT_SOURCE) + le32(0) + le64(UInt64(bitPattern: status)))) {
+    private func finishSource(_ c: AgentClient, _ status: Int64, type: UInt32 = AGENT_SOURCE) {
+        if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64(bitPattern: status)))) {
             cutOff(c)
         }
     }
@@ -502,13 +504,14 @@ final class AgentPort {
     // ---- The turns ----
 
     // How long the answer to a request of type may take.
-    static func limits(_ type: UInt32) -> (first: UInt64, extends: UInt64) {
+    static func limits(_ type: UInt32, building: Bool) -> (first: UInt64, extends: UInt64) {
         let s: UInt64 = 1_000_000_000
         switch type {
         case AGENT_THREADS...AGENT_THREAD_SET: return (threadSeconds * s, 0)
+        case AGENT_SOURCE where building: return (180 * s, 180 * s)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
-        case AGENT_STAGE_SOURCE: return (1590 * s, otherSeconds * s) // 120 s lookup, 16 × 90 s builds, 30 s to commit
-        case AGENT_START: return (200 * s, 0) // build and up to nine resource lookups
+        case AGENT_STAGE_SOURCE: return (2550 * s, otherSeconds * s) // 120 s lookup, 16 × 150 s builds, 30 s to commit
+        case AGENT_START: return (260 * s, 0) // build and up to nine resource lookups
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)
         default: return (otherSeconds * s, otherSeconds * s)
@@ -599,7 +602,7 @@ final class AgentPort {
             }
             let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
             if refusal != 0, let c = next!.client {
-                finishSource(c, refusal)
+                finishSource(c, refusal, type: word(bytes, 0))
                 lock.broadcast()
                 lock.unlock()
                 continue
@@ -615,13 +618,14 @@ final class AgentPort {
             }
             if type == AGENT_SHOT { shotOwner = next!.client }
             let ack = type == AGENT_ACTIVATE && bytes.count == 44 && word(bytes, 40) == 1 // INIT_ACTIVATE_ACK
-            let l = AgentPort.limits(type)
+            let building = isSourceBuild(bytes)
+            let l = AgentPort.limits(type, building: building)
             // Wait for the durable commit when the client asked for its result.
             let first = ack ? AgentPort.otherSeconds * 1_000_000_000 : l.first
             turn = AgentTurn(client: next!.client, type: type, deadline: now() + first,
                              extends: l.extends, acknowledgeActivation: ack)
             turn!.blobReadAfterProbe = readAfterProbe
-            turn!.building = isSourceBuild(bytes)
+            turn!.building = building
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }

@@ -1,6 +1,6 @@
 -- expect: ok
 -- build: E008 main:2 Type std.display.frames Other: the frame events are Shown in this program
--- build: E025 main:3 Schema std.display.frames Held holds a handle, which sv's bytes cannot carry
+-- build: E025 main:3 Schema std.display.frames Held holds a handle, which Bedrock's bytes cannot carry
 -- build: E008 main:5 Type std.input.events Shown: the input events are Other in this program
 -- What std.display.frames T and std.input.events T refuse when a program is built (lang.md 2):
 -- a second type for the cell's events of a kind, and a type that holds a

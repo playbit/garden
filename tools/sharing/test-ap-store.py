@@ -106,7 +106,7 @@ def run(host):
             # B's fixture owner was spawned after its KVR endpoint. Withdrawing
             # the selection closes just that store subscription before reboot.
             console = (pong.BUILD / (b + ".console")).read_text(errors="replace")
-            children = re.findall(r"sv: cell (\d+): .*spawned by cell 3", console)
+            children = re.findall(r"bedrock: cell (\d+): .*spawned by cell 3", console)
             pong.garden("stop", b, children[-1])
             adapter.wait_log(a, b"fixture End 1")
             halt(b)

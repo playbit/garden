@@ -87,7 +87,7 @@ cannot be a child of the root. Each `.g` path must spell a valid namespace.
 Other file extensions are ignored. Constructors belong to their enum’s
 namespace. A definition and a child namespace cannot share a name (`E028`).
 
-Garden uses `sys` for system cells and the supervisor interface, `std` for
+Garden uses `sys` for system cells and the Bedrock interface, `std` for
 shared libraries, and `tests` for test programs. An author can use a username
 as a top-level namespace, for example `rsms.pong` in `src/rsms/pong.g`.
 This is a naming convention. Lookup and access follow the usual rules.
@@ -836,7 +836,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
 global attributes `align` and `section`. Emitting any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
-barriers, the call to `sv` (cell/task.h) and entry at a fixed address.
+barriers, the call to Bedrock (cell/task.h) and entry at a fixed address.
 
 ### The ABI, generated
 
@@ -914,26 +914,26 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `monotime ()` | `MonoTime` | The monotonic clock: a reading of the cell’s own clock, whose start is not said. Subtract two readings for the `Duration` between them. Add a `Duration` to one for a deadline. |
 | `cpuTicks ()`, `cpuHz ()` | `int` | Architectural counter and its frequency, both read from registers. |
 | `memcreate size` | `opt cap Memory` | Create a zeroed object. Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
-| `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative supervisor error. |
+| `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative Bedrock error. |
 | `memread m off dst` / `memwrite m off src` | `bool` | Copy up to 65,536 bytes at a byte offset using READ or WRITE rights. These calls consume no mapping addresses. A rejected copy leaves the destination intact. |
 | `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `std.start.envelope T` | `opt rchan T` | Init’s marked service-grant channel when one was supplied. The standard service openers read it as `std.gateway.Boot`. A program can also declare its own `endpoint T` for starts that use its protocol. |
-| `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
+| `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
-| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle the supervisor will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
-| `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative supervisor status identifies a refusal. |
+| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
+| `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative Bedrock status identifies a refusal. |
 | `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. The two directions cannot be forwarded. |
 | `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
 | `std.mailbox.padded input prefix fullKind` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record whose first little-endian u32 equals `fullKind` must arrive at full size. Other kinds must have exactly `prefix` bytes (4 through the record size minus one). The shorter form is zero-extended before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
-| `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with the supervisor. The value moves on success and is dropped on refusal. |
+| `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with Bedrock. The value moves on success and is dropped on refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
 | `std.mailbox.prefetch input count` | `bool` | Request up to `count` byte messages (1–16) on a cross-cell reader. Reads already in progress on this reader finish first. A batch requires room for every message. The runtime grows the reader’s stash from a separate 64 KiB pool. The sole nondelegable reader of a device port can reserve future arrivals when imported without outstanding credit. Other readers poll the messages already queued and can find zero. Returns false for an invalid request, a closed or local reader, insufficient space, a newly imported reader whose standing traffic is still settling, or a poll that yielded nothing while another handle had outstanding credit. |
-| `std.mailbox.submit writer bytes` | `int` | Submit bytes to a cross-cell writer and return the supervisor’s send sequence or error. A positive sequence identifies a pending send. |
-| `std.mailbox.submit_many writer bytes width results` | `bool` | Submit consecutive messages in order. The writable result view has one entry per message (1–16), each message is 1–4,000 bytes, and the input length must equal `width * results.len`. Each entry gets the same sequence or error as a single submit, including entries after a refused send. A local writer, a writer already marked closed, or an invalid shape returns false and leaves results untouched. A closure reported by the supervisor appears in the corresponding result. |
+| `std.mailbox.submit writer bytes` | `int` | Submit bytes to a cross-cell writer and return Bedrock’s send sequence or error. A positive sequence identifies a pending send. |
+| `std.mailbox.submit_many writer bytes width results` | `bool` | Submit consecutive messages in order. The writable result view has one entry per message (1–16), each message is 1–4,000 bytes, and the input length must equal `width * results.len`. Each entry gets the same sequence or error as a single submit, including entries after a refused send. A local writer, a writer already marked closed, or an invalid shape returns false and leaves results untouched. A closure reported by Bedrock appears in the corresponding result. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
 | `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
@@ -953,7 +953,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordretry enable` | `int` | Return the previous mode. A nonzero mode preserves a refused stage or checkpoint and reports disk admission as −9. Restore the mode before yielding. Repeat with mode zero for ordinary terminal cleanup. |
 | `recorddrop key` | `int` | Synchronously retire the selected record owner and its extent tree. A live grant returns Busy. The key reads as missing after success and can be sealed again. |
 | `recordgrant key` | `int, opt cap Space` | A capability to the Space of the retained record with the 32-byte key, for another cell to map: READ and TRANSFER alone. With it, the record's size, negative for a record kept as extents. With `None`, a negative space/KV error. |
-| `recordmap space size` | `int, str` | Map the record that `space` names, as `recordgrant` gave it with `size`: its bytes from byte 64 on, read-only, each 2 MiB block loaded at its first read and shared with every cell that maps it. Nothing is copied. The call consumes the capability and the bytes stay mapped until the cell ends. Zero and the bytes, or a negative error and none: no run of free windows that long for a record kept in one Space, or of addresses for one kept as extents, no object left for such a record's extent ids, a record with an extent never written, or a Space that is not the record `size` says. Reading a block the store cannot verify, or one of an extent the supervisor will not open, ends the cell. |
+| `recordmap space size` | `int, str` | Map the record that `space` names, as `recordgrant` gave it with `size`: its bytes from byte 64 on, read-only, each 2 MiB block loaded at its first read and shared with every cell that maps it. Nothing is copied. The call consumes the capability and the bytes stay mapped until the cell ends. Zero and the bytes, or a negative error and none: no run of free windows that long for a record kept in one Space, or of addresses for one kept as extents, no object left for such a record's extent ids, a record with an extent never written, or a Space that is not the record `size` says. Reading a block the store cannot verify, or one of an extent Bedrock will not open, ends the cell. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
 | `std.atomic.load T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |
@@ -965,8 +965,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
-| `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a supervisor error. |
-| `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a supervisor error. |
+| `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a Bedrock error. |
+| `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a Bedrock error. |
 | `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |
 
 `std.display.frames` and `std.input.events` each require one type per program and return handles to
@@ -996,7 +996,7 @@ in elements.
 
 All forms borrow the handle. Dropping, overwriting or moving it invalidates
 the mapping under the [ordinary borrow rules](#binding-and-references).
-Each call asks the supervisor, which reuses the window for that handle.
+Each call asks Bedrock, which reuses the window for that handle.
 Window or mapping-count exhaustion fails the call. A page-table allocation
 past the cell's RAM share ends the cell. Checking rights and stride can
 fail after the window is installed. The handle keeps that window.
@@ -1276,7 +1276,7 @@ intact.
 A cell’s default store contains its table in tree root 0. Init reopens
 the same store for the same label. Other starters supply their chosen
 store. Programs with persistent roots request a single writer
-(`SYS_BINARY_ONE_WRITER`). For these programs the supervisor discounts
+(`SYS_BINARY_ONE_WRITER`). For these programs Bedrock discounts
 the incoming WRITE on a direct start and the replicator’s other WRITE
 grants. A remaining WRITE in a table or queued message causes the start
 to return `SYS_E_BUSY`. A named spawn gets its own table. Each cell reads
@@ -1312,7 +1312,7 @@ After masking the executable blob flag, the binary declares its
 namespace access with zero (no roots), `SYS_BINARY_ONE_WRITER` (writable
 default table), or an aligned address of a namespace header. Each entry
 has 32-bit read and write masks. Bit zero names the default table. The
-external names follow the rows in slot order. The supervisor checks the
+external names follow the rows in slot order. Bedrock checks the
 private executable's entry before moving spawn arguments. For a binding,
 the parent's original table must grant READ, DUPLICATE and TRANSFER.
 The child receives a snapshot-only handle, separate from its message
@@ -1494,14 +1494,14 @@ the next coroutine. A local initialized directly with `buffer T` can
 reuse a mapped tail when its elements occupy one contiguous range.
 This includes records with reference fields. Buffers that own slice
 storage use the eager policy. Each append protects the pages it is
-about to write. While the cell is stopped, the supervisor can reclaim
+about to write. While the cell is stopped, Bedrock can reclaim
 the unused suffix for another allocation in the same RAM share. Once the
 buffer goes out of scope, its entire mapping can be reclaimed, including
 the header. A value or borrow carried out of the scope stays protected
 while the enclosing statement uses it. A choice of several possible
 roots can keep multiple buffers through that use. Other layouts keep
 only an immediately needed header page. Explicit `trim`
-releases the tail immediately. [Data-stack mappings](stacks.md#6-the-supervisor-boundary)
+releases the tail immediately. [Data-stack mappings](stacks.md#6-the-bedrock-boundary)
 
 `spawn coro` cannot take a block or an argument borrowing a local, parameter,
 temporary or shrinkable global (`E021`), including an implicit `ref`
@@ -1530,7 +1530,7 @@ drops the handles it held.
 |---|---|
 | `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value transfers any handles it contains. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
-| `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. The byte form faults on a write. A typed writable map returns `None` and `map slice T m` gives read-only access. If the supervisor refuses the clone, the cell ends with `clone failed`. |
+| `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. The byte form faults on a write. A typed writable map returns `None` and `map slice T m` gives read-only access. If Bedrock refuses the clone, the cell ends with `clone failed`. |
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
@@ -1596,10 +1596,10 @@ next `spawn coro`. RAM refused for a frame ends the cell.
 
 A channel stays local until a handle crosses in a message, `spawn cell` or
 `spawn prog`. The
-runtime then creates supervisor endpoints at the declared depth, transfers
+runtime then creates Bedrock endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
-through the supervisor. A cell holds one capability per side regardless of
-its local holder count. If the supervisor runs out of room transferring
+through Bedrock. A cell holds one capability per side regardless of
+its local holder count. If Bedrock runs out of room transferring
 a previously buffered value or a spawn argument, the cell ends with a
 capacity error. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
@@ -1607,7 +1607,7 @@ For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
-channel is two supervisor objects and their queues, 137 KiB of the program
+channel is two Bedrock objects and their queues, 137 KiB of the program
 group’s share of memory on a host of 4 KiB pages. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
@@ -1636,13 +1636,13 @@ send still receives its completion after the capability moves.
   first, those messages are lost even though the sender saw completion.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
   and pending sends together occupy at most 16 slots. Another send waits
-  for room: its coroutine parks, the supervisor says when a slot is free,
+  for room: its coroutine parks, Bedrock says when a slot is free,
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to create a channel for a handle in the
   message, a disallowed handle transfer (including the channel’s own
   handle), an empty payload to a port, a device’s end that has no room
-  (a port’s, the clipboard’s, the network’s), where the supervisor tells
+  (a port’s, the clipboard’s, the network’s), where Bedrock tells
   of none, or a send that needs a new pending slot when the cell has used
   all 128. A pending `sendraw` counts even after it returns. A pending send
   or a wait for room can also outlive a canceled coroutine.
@@ -1666,7 +1666,7 @@ send still receives its completion after the capability moves.
   their choices then, even if another Channel freed the slot. Until
   then the other cases and deadline still apply. With `default` a send
   asks for no wake and a receive checks the completion queue and polls
-  the supervisor once if it needs a message. An empty poll leaves earlier
+  Bedrock once if it needs a message. An empty poll leaves earlier
   receive requests in place, including requests on another handle for
   the same endpoint. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
 - **A send and the receive after it.** A send whose next step is a
@@ -1683,16 +1683,16 @@ send still receives its completion after the capability moves.
   an earlier send to complete, and the message moves no
   channel end whose release would close or drop something in this cell,
   other than the sending end of the receive's own channel), and nothing else in the cell would run or
-  reach the supervisor first (no coroutine ready, the completion queue
+  reach Bedrock first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
-  not canceled), the send, the receive's request and the `WAIT` go to the
-  supervisor together, the `WAIT` no later than the soonest deadline a
+  not canceled), the send, the receive's request and the `WAIT` go to
+  Bedrock together, the `WAIT` no later than the soonest deadline a
   `select` waits until ([Timers](#timers)), the request made when the send completes, at once
   or when its message is taken or discarded, as the receive would have
   made it then (except that, for a pending send, a request another
   receiver of the channel left unused meanwhile is not reused, so one
   more value may come and wait for the next receive). A request and its
-  reply then cost each cell one exit, and the supervisor can run the woken peer on
+  reply then cost each cell one exit, and Bedrock can run the woken peer on
   the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.
@@ -1707,7 +1707,7 @@ send still receives its completion after the capability moves.
   once, the message being unread, so the cell spins, and one that keeps a
   repeating timer and never receives the message spins for good with no
   diagnostic. Two read ends of the same
-  supervisor channel imported independently have separate local records.
+  Bedrock channel imported independently have separate local records.
   A message can wait in one while a coroutine waits on the other.
 
 See the [mailbox protocol](mailbox.md) for endpoint credits, queue events,
@@ -1724,10 +1724,10 @@ message and signals `CELL_READY` before executing `f`. Returning from `f` ends t
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
-A local system root can begin its body with `supervisor digest`. This
+A local system root can begin its body with `bedrock digest`. This
 declaration requires a parameterless function and a string literal or
-string constant containing the 64 lowercase hexadecimal digits of its
-supervisor's SHA-256. The all-zero digest is reserved for a program with
+string constant containing the 64 lowercase hexadecimal digits of the
+Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
 startup complete. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
@@ -1745,11 +1745,11 @@ It signals startup after opening its roots and running its initializers.
 
 For a function's name such as `spawn prog reader.main writer in shared`, the
 compiler checks the target’s naming and binding requirements while building
-the caller. At every program spawn the supervisor looks up the code hash,
+the caller. At every program spawn Bedrock looks up the code hash,
 checks the boot message type by structure, and matches the supplied names
 against the target’s main entry. Each external read needs one binding.
-A program spawn returns `None` and drops the moved endpoint when the
-supervisor’s final response is `SYS_E_INVALID` or `SYS_E_RIGHTS`. This includes a
+A program spawn returns `None` and drops the moved endpoint when
+Bedrock’s final response is `SYS_E_INVALID` or `SYS_E_RIGHTS`. This includes a
 repeated or unused binding, a commit to an external namespace, an
 unavailable program, a boot type mismatch, a refused name, or a new
 program heap whose supplied owner is still uncommitted.
@@ -1768,7 +1768,7 @@ spawn a program needs a name so it can start a named descendant. [Program lookup
 | Named spawn with no literal | Use the last component of `f`’s namespace. A root-namespace function needs an explicit word. An overlong implicit word or an explicit name for an unnamed worker is `E030`. |
 | No roots or named descendants reached | Unnamed worker. Multiple instances can run without table contention. Its inherited store is read-only. |
 
-The supervisor derives each named child’s table from the **chain** of
+Bedrock derives each named child’s table from the **chain** of
 names starting at the original started cell. Display names joined with `.`
 may coincide for distinct chains. The total name must fit in 231 bytes.
 Restarting under the same chain finds its roots. A live cell retains its
@@ -1813,7 +1813,7 @@ fn main = {
 
 A cell has one deadline, its `WAIT`'s
 ([Waiting and waking](m3.md#the-deadline)). A coroutine has one too, the
-`until` case of a `select`, and the scheduler gives the supervisor the
+`until` case of a `select`, and the scheduler gives Bedrock the
 soonest.
 
 ```
@@ -1829,8 +1829,8 @@ fn patient rx rchan int -> int = {
 ```mermaid
 flowchart LR
   a["select { …#59; until t => e }"] -- "not ready: t kept on the coroutine" --> s["scheduler: nothing can run"]
-  s -- "WAIT, a = the soonest t" --> sv["sv: an event, or 0 at the deadline"]
-  sv -- "the clock read: each select whose t it reached runs its until case" --> a
+  s -- "WAIT, a = the soonest t" --> bedrock["Bedrock: an event, or 0 at the deadline"]
+  bedrock -- "the clock read: each select whose t it reached runs its until case" --> a
 ```
 
 - **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
@@ -1838,7 +1838,7 @@ flowchart LR
   deadlines is one deadline.
 - **Ready.** The case is ready when the clock has reached `t`. Cases are
   tried in source order, and the clock is read where the case stands, one
-  call of the supervisor, only when no case before it was ready. Written
+  call of Bedrock, only when no case before it was ready. Written
   first, a deadline that has passed wins over a channel that is ready, and
   every evaluation reads the clock. Written last, the clock is read only
   when the coroutine would wait.
@@ -1869,7 +1869,7 @@ flowchart LR
 
 A deadline costs a cell a reading of the clock where it hands out
 events. While a coroutine waits until one, the cell's `WAIT` carries it:
-a `send` shares its doorbell with the `recv` after it, and the supervisor
+a `send` shares its doorbell with the `recv` after it, and Bedrock
 lends the cell's thread no later than the deadline
 ([the hand-off](m3.md#the-hand-off)). A request and its reply between two
 cells then take 5.9 µs where they take 2.9, with one doorbell more, the
@@ -1887,7 +1887,7 @@ spawns and issues `WAIT` if needed, no later than the soonest deadline a
 `select` waits until. Spawn completion is also checked between
 runnable coroutine turns. A cell with only unsatisfiable local waits exits
 with status 2 and a report of each sleeping coroutine and its wait. Inter-cell
-deadlock is reported by the supervisor. A `print` formats and writes after
+deadlock is reported by Bedrock. A `print` formats and writes after
 all its arguments have evaluated, without interleaving other coroutines’
 output in the same cell.
 

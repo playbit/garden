@@ -1,10 +1,15 @@
 /* The launcher enters this flat binary at EL0 with x0 pointing to boot info.
- * sv maps the binary, zeroed RAM and the fixed native stack before entry.
+ * Bedrock maps the binary, zeroed RAM and the fixed native stack before entry.
  * The branch at SYS_BINARY_FAULT is called on the launcher's signal stack.
  */
 #include "cell/sys.h"
 .section .text._start, "ax"
-.globl _start
+#ifdef CELL_RUNTIME_LINK
+  /* In the guest SDK only, a runtime build supplies its own entry. */
+  .weak _start
+#else
+  .globl _start
+#endif
 .type _start, %function
 _start:
   b 1f
@@ -31,7 +36,13 @@ _start:
   .if (. - _start) != SYS_BINARY_RUNTIME
   .error "binary runtime digest offset"
   .endif
+#ifdef CELL_RUNTIME_LINK
+  /* Four relocations and the three calls bind to the same selection.
+   * The guest linker script supplies bootstrap defaults. */
+  .quad garden_digest0, garden_digest1, garden_digest2, garden_digest3
+#else
 #include "cell-runtime.h"
+#endif
   .if (. - _start) != SYS_BINARY_SHARED
   .error "binary shared word offset"
   .endif

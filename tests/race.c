@@ -6,7 +6,7 @@
  * through it (docs/store_plan.md 13); then COMMITS commits with SYNC
  * while the writer fills the space, each printed with its generation and
  * its time, until the writer says it is done. The check, on the next
- * boot: it maps every block and reads each, whose first access sv ends
+ * boot: it maps every block and reads each, whose first access Bedrock ends
  * the cell at when no revision of it matches its hash (docs/project.md
  * 10), and says how many blocks hold one round of the writer's pattern
  * throughout: a block the writer was filling at the close holds two,
@@ -49,7 +49,7 @@ static void fail(const char* what) {
 
 /* The space the record names, through the heap that owns it. */
 static int64_t open_space(int64_t heap, const uint64_t rid[2]) {
-    uint64_t id[2]; /* the id crosses to sv, so it lives in RAM */
+    uint64_t id[2]; /* the id crosses to Bedrock, so it lives in RAM */
     memcpy(id, rid, sizeof id);
     int64_t space = cell_space_open(heap, id);
     if (space <= 0) {
@@ -58,7 +58,7 @@ static int64_t open_space(int64_t heap, const uint64_t rid[2]) {
     return space;
 }
 
-/* The check: every block read and hashed by sv at its first access,
+/* The check: every block read and hashed by Bedrock at its first access,
  * then counted. */
 static void verify(int64_t heap, const struct record* r) {
     int64_t         space = open_space(heap, r->id);
@@ -172,7 +172,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("CELL_FORK of the writer");
     }
     /* The commits, while the writer fills the space on another core, with
-     * a gap of writing between them: a commit holds sv's lock through its
+     * a gap of writing between them: a commit holds Bedrock's lock through its
      * hash and its writes, and the writer's first store to a closed window
      * waits for it; the flush that follows holds it no longer (docs/m3.md
      * 3), and the writer writes through that. Bound: COMMITS. */

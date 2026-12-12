@@ -1,9 +1,9 @@
 -- tests.ride_share: a send that rides with its recv's WAIT while pending
 -- must not keep another receiver on the same channel from asking for its
--- own message (lang/crtsv/send.c g_sv_ride, then_seq; docs/lang.md 4, "A
+-- own message (lang/crtbedrock/send.c g_bedrock_ride, then_seq; docs/lang.md 4, "A
 -- send and the receive after it"). main fills w's one-value buffer, then
 -- sends 2 on w, pending until peer receives, and receives from r next:
--- the send rides, and sv makes the receive's request only when the send
+-- the send rides, and Bedrock makes the receive's request only when the send
 -- completes. Meanwhile second, a coroutine parked on q, gets 0 and parks
 -- on its clone of r. peer, after a pause that lets main's send ride, sends
 -- 0 on q, 10 and 11 on r (one-value buffer: 11 waits for 10's take), and

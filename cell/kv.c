@@ -11,7 +11,7 @@ _Static_assert(KV_BLOCK_SIZE == SYS_BLOCK_SIZE, "a store's block is the space's"
 _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_SLOTS, "a store's run of slots fits the slot region");
 _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_BLOCKS_MAX, "a store fits a space");
 
-/* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
+/* Bedrock writes SPACE_MAP's report here: it has to be in the cell's RAM. */
 static struct sys_space_info kv_info;
 
 /* Each writable KV reserves KV_BLOCKS_MAX slots. Only writers need a
@@ -49,7 +49,7 @@ static uint64_t  identity[2];         /* the store's (docs/store.md), from the b
 
 void cell_store_init(int64_t handle, const uint64_t store_identity[2]) {
     cell_assert(handle > 0 && store_handle == 0);
-    cell_assert(store_identity[0] != 0 || store_identity[1] != 0); /* sv draws a nonzero one */
+    cell_assert(store_identity[0] != 0 || store_identity[1] != 0); /* Bedrock draws a nonzero one */
     store_handle = handle;
     identity[0] = store_identity[0];
     identity[1] = store_identity[1];
@@ -450,7 +450,7 @@ void cell_store_id(uint64_t id[2]) {
 }
 
 /* The tree's hash key and replica id (docs/kvt.md 5, decision 12): the
- * key is SHA-256 of the store's space id, which sv made random and
+ * key is SHA-256 of the store's space id, which Bedrock made random and
  * unguessable, under a salt, so that the same binary's store is one tree
  * in every Garden; the replica id is the first word of SHA-256 of the id,
  * another salt and the store's identity, so that two Gardens holding that
@@ -576,7 +576,7 @@ int64_t cell_kv_close(struct kv* s) {
 int64_t kv_host_grow(struct kv* s) {
     uint64_t va = (uint64_t)(uintptr_t)s->base + (uint64_t)s->blocks * SYS_BLOCK_SIZE;
     /* GROW can succeed while MAP has no free window. Map that existing
-     * block on retry. An out-of-range block gives INVALID before sv checks
+     * block on retry. An out-of-range block gives INVALID before Bedrock checks
      * its window quota (SYS_OP_SPACE_MAP). */
     int64_t r = cell_space_map_at(s->host, s->blocks, 1, va, NULL);
     if (r != SYS_E_INVALID)

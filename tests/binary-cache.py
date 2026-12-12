@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
         # A root with a role of more than 1 MiB, the gateway that answers here.
-        staged = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", f"gateway={gateway}")
+        staged = garden("stage", "bedrock=_build/bedrock", "init=_build/apps/init.bin", f"gateway={gateway}")
         rooted = re.search(r"staged the root ([0-9a-f]{64})", staged)[1]
         assert "it is current and good" in garden("activate", rooted)
         role = hashlib.sha256(gateway.read_bytes()).hexdigest()

@@ -25,7 +25,7 @@ block must still say it ran once, and after Change version, where that
 block says it ran twice; and States,
 where the pointer goes onto the button, onto the row and back, each
 showing its hover color as the scene's tree has it while the page's
-count of descriptions stands and its cell does not once leave for sv
+count of descriptions stands and its cell does not once leave for Bedrock
 (as it does for the press and the click after), nor when the pointer
 goes on to a page's name, a press with no look of its own, the row is
 pressed, which turns it black
@@ -89,7 +89,7 @@ Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
-its SHA-256 as sv prints it. The frames of the two boots must hash the
+its SHA-256 as Bedrock prints it. The frames of the two boots must hash the
 same, one for one, and no two scales the same. With --out the first
 boot's frames are copied there as PNGs, a pixel of the display a pixel.
 
@@ -124,10 +124,10 @@ LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 2
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
 SCALES = ["0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0"]
-FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
+FRAME = re.compile(r"bedrock: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 SCALE = re.compile(r"compositor: the scale is ([0-9.]+): the display is (\d+)x(\d+)")
 GALLERY = re.compile(r"^cell \d+: [^,\n]*ui_gallery[^,\n]*, (\w+), (\d+) exits", re.M)
-# The inspector's tree begins with the frame the display shows, by the number sv prints it with, and the header says
+# The inspector's tree begins with the frame the display shows, by the number Bedrock prints it with, and the header says
 # which buttons were held when it was composited.
 ONSCREEN = re.compile(r"frame (\d+): ")
 HELD = re.compile(r"frame \d+: [^\n]*; buttons [1-9]")
@@ -189,7 +189,7 @@ def quiet(name, before, deadline, refused=""):
 
 
 def gallery(name):
-    """The gallery's cell as sv has it: its state, and how often it has left for sv, at least once a turn it takes."""
+    """The gallery's cell as Bedrock has it: its state, and how often it has left for Bedrock, at least once a turn it takes."""
     found = GALLERY.search(garden("cells", "-n", name).stdout)
     return found.groups() if found else None
 
@@ -203,7 +203,7 @@ def rest(name, before, seconds=20.0):
     the pointer. The display rests when that was one frame, the same as the one before it; the display shows it,
     which is when the compositor tells each program of the frame it is owed; and the gallery's cell waits for a
     message and has taken no turn since before the question. A motion under way draws another frame. A click not
-    answered has the cell runnable, or brings it a turn. A frame sv is still writing out is not on the display, and
+    answered has the cell runnable, or brings it a turn. A frame Bedrock is still writing out is not on the display, and
     the gallery has not heard of it. Then the display is waited for and asked again, until the deadline, where the
     test says which of these it was at the question before.
     """
@@ -684,7 +684,7 @@ def menus(name, said, width):
 
 
 def exits(name):
-    """How often the gallery's cell has left for sv, which it does at least once a turn it takes."""
+    """How often the gallery's cell has left for Bedrock, which it does at least once a turn it takes."""
     cells = garden("cells", "-n", name).stdout
     found = GALLERY.search(cells)
     if found is None:
@@ -1053,7 +1053,7 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             if said in ("states row", "states back") and counts(name)[1] != described:
                 sys.exit(f"ui-gallery: FAILED: at {said} the page was described {counts(name)[1]} times, not the {described} before the pointer moved")
             if said in ("states row", "states back", "states tab") and exits(name) != left:
-                sys.exit(f"ui-gallery: FAILED: at {said} the gallery's cell had left for sv {exits(name) - left} times since the pointer was on the button: a hover took it a turn")
+                sys.exit(f"ui-gallery: FAILED: at {said} the gallery's cell had left for Bedrock {exits(name) - left} times since the pointer was on the button: a hover took it a turn")
             if said == "states clicked" and counts(name)[0] != "1":
                 sys.exit(f"ui-gallery: FAILED: a click on the button counted {counts(name)[0]}")
             if said in SURFACES:
@@ -1071,7 +1071,7 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             if said in DRAWN:
                 chartx = canvas(name, said, None if said == "canvas" else chartx) - DRAWN[said][1]
             if said == "states clicked" and exits(name) == left:
-                sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
+                sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for Bedrock through a press and a click: the count says nothing of a hover")
             if said is not None:
                 number, w, h, digest = FRAME.findall(text)[-1]
                 shown.append((said, digest))

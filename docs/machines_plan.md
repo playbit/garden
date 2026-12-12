@@ -44,7 +44,7 @@ as "my own machines" or "Playbit's cloud".
 
 - The place is an Instance capability. A program starts cells only on
   the instances it holds a capability to, so "my own machines" and
-  "Playbit's cloud" are sets of capabilities, not names `sv` knows.
+  "Playbit's cloud" are sets of capabilities, not names Bedrock knows.
 - The new cell is a root on that instance, not a child. A child runs on
   its spawner's slot and share of memory, which are one instance's. It is
   the root of a new hypercell, joined to its spawner by Channels alone.
@@ -58,7 +58,7 @@ as "my own machines" or "Playbit's cloud".
 ### 2.2 Choosing a machine is a service
 
 A program that wants "a GPU and 8 GiB" asks a placer, which is a cell and
-answers with an Instance capability. `sv` learns no language of
+answers with an Instance capability. Bedrock learns no language of
 constraints.
 
 - For the account's own machines the placer reads a directory of the
@@ -74,7 +74,7 @@ constraints.
 
 Each instance runs a link cell. It holds the local end of every Channel
 that crosses and relays its messages to the link cell of the other
-instance. `sv` sees local Channels on both sides and does not change.
+instance. Bedrock sees local Channels on both sides and does not change.
 [The rules a link keeps](concurrency.md#61-channels-between-machines)
 
 ```mermaid
@@ -188,7 +188,7 @@ building and `tests/hello` running.
 
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
-   with this plan. No code: `sv` already does more than is promised.
+   with this plan. No code: Bedrock already does more than is promised.
 1. **A sender waits for room.** Built. An ordinary `send` can wait for
    a queue slot (`tests.room`). A blocking `select` send can wait for
    buffer space or a receiver (`tests.select_send`). Both use

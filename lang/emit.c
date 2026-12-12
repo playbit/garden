@@ -1668,10 +1668,10 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n"
         "/* Bytes on a data stack or in a persistent root's object are at an address\n"
-        " * sv does not know (docs/stacks.md 1: a stack maps RAM a second time; an\n"
+        " * Bedrock does not know (docs/stacks.md 1: a stack maps RAM a second time; an\n"
         " * object is in the high half), so they go through RAM, a page at a time.\n"
         " * Decision: the copy is the price of writing from a stack; a literal and an\n"
-        " * arr with a count are in RAM's first GiB, where sv takes an op's buffer\n"
+        " * arr with a count are in RAM's first GiB, where Bedrock takes an op's buffer\n"
         " * from (cell/sys.h, SYS_BOOT_END), and go straight. */\n"
         "static _Alignas(8) uint8_t g_bounce[SYS_PAGE_SIZE];\n"
         "static inline __attribute__((unused)) void g_write(const void* p, int64_t n) {\n"
@@ -1697,7 +1697,7 @@ static void emit_prologue(struct emitter* em) {
         "static const struct sys_boot_info* g_boot __attribute__((unused));\n"
         "static uint64_t                    g_malformed __attribute__((unused));\n"
         "\n"
-        "/* The handles of one message between a value's fields and sv (lang/crtsv.c):\n"
+        "/* The handles of one message between a value's fields and Bedrock (lang/crtbedrock.c):\n"
         " * on the way out the capability each field gives, where the field is, what\n"
         " * it is (G_K_*) and whether the capability is a clone made for the message;\n"
         " * on the way in the event's capabilities, how many were taken and how\n"
@@ -1723,7 +1723,7 @@ static void emit_prologue(struct emitter* em) {
         " * same place or a disjoint one; a link read and stored as the offset from\n"
         " * its own field, which a link to the field itself cannot be, since 0 is\n"
         " * None; and trim, which gives a value's stack back above end, and of a\n"
-        " * persistent root's object nothing, since sv has no op that shrinks a\n"
+        " * persistent root's object nothing, since Bedrock has no op that shrinks a\n"
         " * space. */\n"
         "static inline __attribute__((unused)) void* g_stack(uint32_t k, int header) {\n"
         "    if (k >= G_STATIC_STACKS) return cell_stack_activate(k, header);\n"
@@ -1796,7 +1796,7 @@ static void emit_prologue(struct emitter* em) {
             "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX; /* %u static, the rest the "
             "coroutines' */\n"
             "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n"
-            "static void g_enter(uint64_t entry); /* a spawned cell's root: lang/crtsv.c */\n"
+            "static void g_enter(uint64_t entry); /* a spawned cell's root: lang/crtbedrock.c */\n"
             "static void g_boot_start(void);      /* the boot channel's record, before main */\n",
             em->st->count);
     } else {
@@ -1856,9 +1856,9 @@ static void emit_assets(struct emitter* em) {
  * the scheduler runs until it returns (lang.md 4, "The scheduler"); a cell
  * spawn started runs the root its entry names instead, with its own copy of
  * the globals (lang.md 4, "Cells"), and reads every root from its own
- * table when its spawn named it (g_entry_named, lang/crtsv.c), none when
+ * table when its spawn named it (g_entry_named, lang/crtbedrock.c), none when
  * not, since it has no table; its g_enter rings CELL_READY once the first
- * message is verified (lang/crtsv.c). */
+ * message is verified (lang/crtbedrock.c). */
 static uint32_t emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
@@ -1894,7 +1894,8 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
         em->entry_named = 1;
         ebuf_put(
             &em->decls,
-            "static int g_entry_named(uint64_t entry); /* its cell has a table: lang/crtsv.c */\n");
+            "static int g_entry_named(uint64_t entry); /* its cell has a table: lang/crtbedrock.c "
+            "*/\n");
         eline(em, "if (boot->entry == 0 || g_entry_named(boot->entry)) {");
         em->indent++;
         eline(em, "g_roots_load();");
@@ -1932,6 +1933,47 @@ void hash_literal(const uint8_t hash[32], char out[161]) {
         snprintf(out + i * 5, 6, "0x%02x,", hash[i]);
 }
 
+/* The wrappers are the only C ABI surface. Lend read-only slices rather
+ * than copying (a copy can itself call memcpy). The target attribute is
+ * Clang's per-function equivalent of -mgeneral-regs-only on AArch64. */
+static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
+    char names[3][CX_MAX];
+    for (uint32_t i = 0; i < 3; i++)
+        inst_need(em, inst_of_def(em, runtime[i]), names[i]);
+    ebuf_put(
+        &em->types,
+        "#include \"cell/cell.h\"\n"
+        "#define G_FAIL(msg) __builtin_trap()\n"
+        "#pragma clang attribute push(__attribute__((target(\"no-neon,no-fp\"))), "
+        "apply_to=function)\n"
+        "#pragma clang section text=\".garden.runtime\"\n");
+    ebuf_printf(
+        &em->code,
+        /* Do not name the entries after the primitives. An implicit
+         * call (e.g. zeroing a local array) would recurse. Give those
+         * symbols a separate section: any live reference keeps it and
+         * fails the standalone link in guest.ld.S. */
+        "__asm__(\".pushsection .text\\n.globl memcmp, memcpy, memset\\n\"\n"
+        "        \"memcmp:\\nmemcpy:\\nmemset:\\nbrk #0\\n.popsection\");\n"
+        "int _start(const void* x, const void* y, size_t n) {\n"
+        "    return (int)%s(g_slice_lend(x,n),g_slice_lend(y,n));\n}\n"
+        "void* rt_copy(void* dst, const void* src, size_t n) {\n"
+        "    %s((g_view_byte){dst,n},g_slice_lend(src,n)); return dst;\n}\n"
+        "void* rt_set(void* dst, int value, size_t n) {\n"
+        "    %s((g_view_byte){dst,n},(uint8_t)value); return dst;\n}\n",
+        names[0],
+        names[1],
+        names[2]);
+    ebuf_put(
+        &em->code,
+        "struct __attribute__((packed)) export { char name[7]; uintptr_t address; };\n"
+        "const struct __attribute__((packed)) { char tag[sizeof SYS_RUNTIME_TAG]; uint32_t isa; "
+        "struct export e[3]; }\n"
+        "    descriptor __attribute__((used,section(\".garden.descriptor\"))) = {\n"
+        "    SYS_RUNTIME_TAG, CELL_ISA, {{\"memcmp\",(uintptr_t)_start},\n"
+        "    {\"memcpy\",(uintptr_t)rt_copy},{\"memset\",(uintptr_t)rt_set}}};\n");
+}
+
 uint32_t emit(
     struct emitter* em,
     struct checker* ck,
@@ -1939,6 +1981,7 @@ uint32_t emit(
     struct co*      co,
     struct hasher*  hs,
     const char*     path,
+    const uint32_t  runtime[3],
     struct out*     out) {
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
@@ -1971,26 +2014,30 @@ uint32_t emit(
     /* The program's root: the function named on the command line, or the
      * main of a text (lang/run.c). */
     uint32_t d = ck->root;
-    if (d == 0) {
-        ck->def = 0;
-        check_unresolved(ck, true, "fn main");
-        return ck->errors - errors;
-    }
-    const struct node* fn = at(em, ck->defs[d].node);
-    if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
-        ck->def = d;
-        ck->stmt = 0;
-        check_error(
-            ck,
-            8,
-            "Type",
-            "a program's root is a function with no parameters, no result and a body");
-        return ck->errors - errors;
-    }
-    emit_prologue(em);
-    roots_named(em);
-    if (emit_main(em, d) == UINT32_MAX) {
-        return UINT32_MAX;
+    if (runtime) {
+        runtime_entries(em, runtime);
+    } else {
+        if (d == 0) {
+            ck->def = 0;
+            check_unresolved(ck, true, "fn main");
+            return ck->errors - errors;
+        }
+        const struct node* fn = at(em, ck->defs[d].node);
+        if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
+            ck->def = d;
+            ck->stmt = 0;
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a program's root is a function with no parameters, no result and a body");
+            return ck->errors - errors;
+        }
+        emit_prologue(em);
+        roots_named(em);
+        if (emit_main(em, d) == UINT32_MAX) {
+            return UINT32_MAX;
+        }
     }
     /* Bound: each instance is queued once as a function, once as a root. */
     while (em->work_head < em->work_tail || em->rwork_head < em->rwork_tail) {
@@ -2000,7 +2047,10 @@ uint32_t emit(
             emit_coroutine(em, em->rwork[em->rwork_head++]);
         }
     }
-    emit_namespaces(em);
+    if (runtime)
+        ebuf_put(&em->code, "#pragma clang attribute pop\n");
+    else
+        emit_namespaces(em);
     if (em->co->conc) {
         emit_runtime(em);
     }
@@ -2017,9 +2067,10 @@ uint32_t emit(
     }
     /* Whole-text builds can run extra initializers. A named root that has
      * no single concrete prog type can still be run as a standalone binary. */
-    int     catalog = !ck->whole_text && ck->defs[d].boot != TY_ERR;
+    int     catalog = !runtime && !ck->whole_text && ck->defs[d].boot != TY_ERR;
     uint8_t boot[32];
-    if (!ck->whole_text && !ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
+    if (!runtime && !ck->whole_text && !ck->executable
+        && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
         return UINT32_MAX;
     if (catalog) {
         uint32_t t = type_plain(ck, ck->defs[d].boot);
@@ -2307,10 +2358,10 @@ void need_drop_protos(struct emitter* em) {
     }
     ebuf_put(
         &em->decls,
-        "/* A Memory capability's drop: the slot retired in sv, its mappings gone\n"
+        "/* A Memory capability's drop: the slot retired in Bedrock, its mappings gone\n"
         " * (cell/sys.h, CAP_DROP); a cell's: the cell it names ends, if it still\n"
         " * runs (docs/mailbox.md 6); 0 is no handle, nor a negative one, the\n"
-        " * place of a capability sv refused the cell (cell/sys.h, SYS_EVENT_MESSAGE). */\n"
+        " * place of a capability Bedrock refused the cell (cell/sys.h, SYS_EVENT_MESSAGE). */\n"
         "static __attribute__((unused)) void g_cap_drop(int64_t h) {\n"
         "    if (h > 0 && hcall(SYS_OP_CAP_DROP, (uint64_t)h, 0, 0, 0, 0, 0) != 0) {\n"
         "        G_FAIL(\"drop failed\\n\");\n"

@@ -35,7 +35,7 @@ pipelines, which is also where it belongs on a Raspberry Pi.
 ## 2) What a cell is, so that it can move
 
 A cell has fixed Garden addresses and capabilities. Its launcher seals the
-process with a seccomp filter whose listener carries the supervisor protocol. Linux owns
+process with a seccomp filter whose listener carries Bedrock protocol. Linux owns
 the task's registers, signal context and active mappings. The following
 state would be needed to resume the cell elsewhere. Live task migration
 is unimplemented.
@@ -46,11 +46,11 @@ is unimplemented.
 | RAM and ring | Cell RAM blocks, ring and runtime bookkeeping, plus the launcher's writable process pages |
 | Capability table | Slot, generation, object id and rights |
 | Mappings | VA, backing object and offset, size and permissions, including stack aliases and open space windows |
-| Supervisor protocol | Pending request or reply and whether the cell was waiting or paused |
+| Bedrock protocol | Pending request or reply and whether the cell was waiting or paused |
 
 `CELL_PAUSE` requests that the target stop. Events and capabilities can
 still arrive afterward. A consistent snapshot would need both confirmation
-that the task is stopped and a point where supervisor deliveries are held.
+that the task is stopped and a point where Bedrock deliveries are held.
 
 **Invariant.** App resources are named Garden objects. The seccomp listener
 and the Linux task identity belong to the execution backend. A destination
@@ -62,9 +62,9 @@ that. It re-creates its pipelines and textures on the new host.
 
 ## 3) One mechanism
 
-Write protection lets the supervisor identify dirty persistent blocks.
+Write protection lets Bedrock identify dirty persistent blocks.
 Commit publishes their new revisions. A live-cell snapshot would also
-need the execution and supervisor state listed above. Saving the optional
+need the execution and Bedrock state listed above. Saving the optional
 RAM snapshot at exit does not produce a resumable task. [Commit and RAM snapshot](m2.md#5-operations)
 
 ```mermaid
@@ -88,7 +88,7 @@ own replica, and fetches missing pages on demand from any host that has them
 Fork-to-production is the same snapshot resumed somewhere else while the
 original keeps running. Capabilities to host-local things (a camera, the
 local display) are resolved by the destination's policy: deny, stub or proxy
-back to the origin. That is a policy table in `sv`, not an architecture
+back to the origin. That is a policy table in Bedrock, not an architecture
 problem.
 
 ## 4) Remote display
@@ -131,14 +131,14 @@ to another machine with its input log. This is not how Garden keeps devices in
 sync (5.1 is), but it is too useful to preclude.
 
 **Invariant: all nondeterminism enters a cell through the ring.** Time is a
-value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
+value Bedrock writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
 and a deadline is reached when a `WAIT`'s result says so.
-Randomness is an operation, input is messages. The app-facing time API goes through `sv`. Native code can also read
+Randomness is an operation, input is messages. The app-facing time API goes through Bedrock. Native code can also read
 `CNTVCT_EL0`, CPU features and concurrently modified shared memory. Replay of arbitrary native
 code is not implemented.
 
 Stack evictions are input in the per-stack offer words at the end of
-the ring. While a task is stopped, the supervisor can revoke a suffix
+the ring. While a task is stopped, Bedrock can revoke a suffix
 and tag its boundary as evicted. A recorder captures each affected stack
 and its page boundary at that stop. Replay revokes those same suffixes
 and publishes the tagged words before resuming there. A snapshot after
@@ -195,7 +195,7 @@ device the account is signed in to.
 ### 6.1 Channels between machines
 
 A Channel reaches a cell on another machine through a **link**: a cell on
-each machine holds the local end and relays what is sent. `sv` sees two
+each machine holds the local end and relays what is sent. Bedrock sees two
 local Channels, and none of its rules change ([mailbox.md](mailbox.md)).
 What a link cannot do is let a program conclude about the far program
 what it could about a neighbour. So a Channel promises the lesser thing
@@ -318,8 +318,8 @@ exits, dropping all its ends together.
   target's is less, ARMv8.0 with CRC32, LSE and AES/SHA1/SHA2, which is
   what its emulated CPU has. Linux exposes native CPU features to EL0. A
   binary says what it was compiled for in a word of its header
-  (cell/sys.h, `SYS_BINARY_ISA`), and `sv` refuses to start one on a host
-  that lacks any of it. A binary also needs the [shared runtime](project.md#supervisor-and-runtime)
+  (cell/sys.h, `SYS_BINARY_ISA`), and Bedrock refuses to start one on a host
+  that lacks any of it. A binary also needs the [shared runtime](project.md#bedrock-and-runtime)
   it was linked against. A program rebuilt for another runtime keeps its
   source identity and gets a new binary identity.
 - **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
@@ -337,9 +337,9 @@ exits, dropping all its ends together.
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
 | M1 | Compile for the build target's instruction baseline, and say it in the binary. Resource capabilities name Garden objects. |
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. Open since a cell's RAM may pass 1 GiB (cell/sys.h, `SYS_CELL_RAM_SIZE`): the snapshot is of RAM's first GiB and does not take a cell that went past it, and a space holds 4 GiB at the most, so a larger cell is not a space until a space can be as large ([m2.md](m2.md) 5). |
-| M3 | One execution thread per cell. The completion queue is written while a cell can be running, with release/acquire ordering. Supervisor scheduling state belongs to the backend. |
+| M3 | One execution thread per cell. The completion queue is written while a cell can be running, with release/acquire ordering. Bedrock scheduling state belongs to the backend. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
-| K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
+| K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; Bedrock copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
 | K4 | A cell reads another's store only at a committed revision, pinned, with a `REVISION` event when there is a newer one: the revision guarantee of hypercell.md 2 as an op's flag. The owner stays its store's one writer; the replicator's entries reach it through its runtime ([kvr.md](kvr.md) decisions 1 and 4). |
 | Later | Time and randomness through the ring; placement policy; cell-group migration. |
 
@@ -351,7 +351,7 @@ exits, dropping all its ends together.
   [kvts.md](kvts.md) decision 3.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
-  On one machine, for a program's default store, it is: `sv` refuses a
+  On one machine, for a program's default store, it is: Bedrock refuses a
   start of a program that keeps persistent roots while another live
   cell holds its store with WRITE (docs/kv.md 5). Open: every other
   space, and the lease between machines.

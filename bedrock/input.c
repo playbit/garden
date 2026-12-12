@@ -1,0 +1,588 @@
+/* bedrock/input.c: see bedrock/input.h. The Mac gives a Linux guest a USB keyboard
+ * and a USB pointing device with absolute coordinates, which the kernel's
+ * HID and evdev make /dev/input/event0 and event1; Bedrock opens what is there
+ * and reads it in the main loop. A report is a run of events ending in
+ * SYN_REPORT: the pointer's axes are gathered and become one move record
+ * at the report's end; buttons, wheels and keys are records as they come.
+ * Every record goes to the Input's holder through cell_input, which
+ * coalesces moves and queues the rest (docs/m5.md 3). */
+#include "bedrock/input.h"
+
+#include "bedrock/cell.h"
+#include "bedrock/input_abi.h"
+#include "bedrock/linux.h"
+#include "bedrock/mem.h"
+#include "bedrock/port.h"
+#include "bedrock/print.h"
+#include "bedrock/bedrock.h"
+
+#define NAME_MAX   64
+#define EVENTS_MAX 64 /* events read at a time: a report is a few */
+/* The pixels a notch of an event device's wheel moves (cell/sys.h,
+ * SYS_INPUT_WHEEL): a line of the runtime's font and its gap, as a
+ * browser's line is. vzrun's port says pixels itself. */
+#define WHEEL_NOTCH 40
+
+struct device {
+    uint8_t              partial[216]; /* longest garden-input record, including its header */
+    uint32_t             have;
+    int64_t              fd;
+    int                  has_abs; /* a pointer: ABS_X and ABS_Y */
+    int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
+    struct input_absinfo x, y;
+};
+
+struct port_event { /* a record on the port */
+    uint16_t type;
+    uint16_t code;
+    int32_t  value;
+};
+
+/* A resolved key after the common port header. The ticket travels only on
+ * the host's physical Paste press. Pointer and sync records have no tail. */
+struct port_key {
+    struct port_event event;
+    uint32_t          ticket, logical, text_size;
+    uint8_t           text[SYS_KEY_TEXT_MAX];
+};
+_Static_assert(sizeof(struct port_key) == 52, "port key size");
+struct port_mark {
+    struct port_event event; /* code = action, value bits = native generation */
+    uint32_t          start, end, before, size;
+    uint8_t           text[SYS_MARK_TEXT_MAX];
+};
+_Static_assert(sizeof(struct port_mark) == sizeof(((struct device*)0)->partial), "port mark size");
+#define PORT_MARK 0x8002u
+#define PORT_KEY  0x8001u
+
+static struct device     devices[INPUT_DEVICES_MAX];
+static uint32_t          count;
+static uint8_t           opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
+static int64_t           scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
+static uint32_t          scans;        /* looks so far */
+static int               keyboard;     /* found */
+static int               pointer;
+static uint32_t          width; /* the display's, for the scaling */
+static uint32_t          height;
+static int32_t           pointer_x; /* the pointer, in pixels */
+static int32_t           pointer_y;
+static int               moved; /* an axis changed since the last report */
+static int               said_no_holder;
+static struct input_keys held_keys; /* updated under the input lock */
+
+/* The native session is unique across transfers of the Input. The holder
+ * receives its own generation back. Only the latest geometry is needed,
+ * but a partially written record must finish before its successor starts.
+ * All these fields belong to the Bedrock lock. */
+static int64_t                caret_fd = -1;
+static struct sys_input_caret caret_latest, caret_sending;
+static uint32_t               holder_generation, caret_left;
+static int                    caret_dirty, caret_watched;
+
+static void caret_flush(void) {
+    if (caret_fd < 0)
+        return;
+    /* Finish a previous partial record, then its newest replacement. */
+    for (int i = 0; i < 2; i++) {
+        if (!caret_left) {
+            if (!caret_dirty)
+                break;
+            caret_sending = caret_latest;
+            caret_left = sizeof caret_sending;
+            caret_dirty = 0;
+        }
+        const uint8_t* p = (const uint8_t*)&caret_sending + sizeof caret_sending - caret_left;
+        int64_t        n = linux_write(caret_fd, p, caret_left);
+        if (n == -LINUX_EAGAIN || n == -LINUX_EINTR)
+            break;
+        if (n <= 0) {
+            /* A disconnected window no longer takes candidate positions. */
+            if (caret_watched)
+                bedrock_watch_set(caret_fd, LINUX_EPOLLIN);
+            caret_fd = -1;
+            caret_left = 0;
+            caret_watched = 0;
+            return;
+        }
+        if ((uint64_t)n > caret_left)
+            bedrock_die("input: caret write exceeded its record");
+        caret_left -= (uint32_t)n;
+    }
+    int pending = caret_left != 0 || caret_dirty;
+    if (pending != caret_watched) {
+        bedrock_watch_set(caret_fd, LINUX_EPOLLIN | (pending ? LINUX_EPOLLOUT : 0));
+        caret_watched = pending;
+    }
+}
+
+void input_caret(const struct sys_input_caret* report) {
+    uint32_t native = caret_latest.generation;
+    if (report->generation != holder_generation || report->field != caret_latest.field) {
+        if (++native == 0)
+            native = 1;
+    }
+    holder_generation = report->generation;
+    caret_latest = *report;
+    caret_latest.generation = native;
+    caret_dirty = 1;
+    caret_flush();
+}
+
+/* Which event types the device has, a bit per EV_*. */
+static uint32_t event_types(int64_t fd) {
+    uint32_t bits = 0;
+    if (linux_ioctl(fd, EVIOCGBIT(0, sizeof bits), &bits) < 0) {
+        bedrock_die("input: EVIOCGBIT failed");
+    }
+    return bits;
+}
+
+static void say_device(uint32_t i, const char* name, const struct device* d) {
+    print_str(BEDROCK_STDERR, "bedrock: input: event");
+    print_u64(BEDROCK_STDERR, i);
+    print_str(BEDROCK_STDERR, ": ");
+    print_str(BEDROCK_STDERR, name);
+    if (d->has_abs) {
+        print_str(BEDROCK_STDERR, ", a pointer, x ");
+        print_u64(BEDROCK_STDERR, (uint64_t)d->x.minimum);
+        print_str(BEDROCK_STDERR, "..");
+        print_u64(BEDROCK_STDERR, (uint64_t)d->x.maximum);
+        print_str(BEDROCK_STDERR, ", y ");
+        print_u64(BEDROCK_STDERR, (uint64_t)d->y.minimum);
+        print_str(BEDROCK_STDERR, "..");
+        print_u64(BEDROCK_STDERR, (uint64_t)d->y.maximum);
+        print_str(BEDROCK_STDERR, "\n");
+    } else {
+        print_str(BEDROCK_STDERR, ", a keyboard\n");
+    }
+}
+
+/* Event node i, if it is there and is something a person presses: opened,
+ * watched, said. */
+static void look(uint32_t i) {
+    char path[] = "/dev/input/event0";
+    path[sizeof path - 2] = (char)('0' + i);
+    int64_t fd = linux_openat(
+        LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+    if (fd == -LINUX_ENOENT) {
+        return;
+    }
+    if (fd < 0) {
+        bedrock_die("input: cannot open an event device");
+    }
+    opened[i] = 1;
+    uint32_t types = event_types(fd);
+    if ((types & (1u << EV_KEY)) == 0 || count == INPUT_DEVICES_MAX) {
+        if (linux_close(fd) < 0) {
+            bedrock_die("input: close failed");
+        }
+        return; /* nothing a person presses, or no room */
+    }
+    struct device* d = &devices[count];
+    memset(d, 0, sizeof *d);
+    d->fd = fd;
+    if ((types & (1u << EV_ABS)) != 0) {
+        if (linux_ioctl(fd, EVIOCGABS(ABS_X), &d->x) < 0
+            || linux_ioctl(fd, EVIOCGABS(ABS_Y), &d->y) < 0)
+        {
+            bedrock_die("input: EVIOCGABS failed");
+        }
+        if (d->x.maximum <= d->x.minimum || d->y.maximum <= d->y.minimum) {
+            bedrock_die("input: a pointer with an empty axis");
+        }
+        d->has_abs = 1;
+        pointer = 1;
+    } else {
+        keyboard = 1;
+    }
+    char name[NAME_MAX];
+    memset(name, 0, sizeof name);
+    if (linux_ioctl(fd, EVIOCGNAME(sizeof name - 1), name) < 0) {
+        bedrock_die("input: EVIOCGNAME failed");
+    }
+    say_device(i, name, d);
+    count++;
+    bedrock_watch(fd);
+}
+
+/* The port of the console device vzrun writes the Mac's events to, if
+ * there is one: port 0 (bedrock/port.h, port_node_open). It is a keyboard and
+ * a pointer in one, the pointer's axes 0..32767. */
+static void look_port(void) {
+    char path[PORT_NODE_SIZE];
+    if (count >= INPUT_DEVICES_MAX) {
+        return;
+    }
+    int64_t fd = port_node_open(0, LINUX_O_RDWR, path);
+    if (fd < 0) {
+        return;
+    }
+    struct device* d = &devices[count];
+    memset(d, 0, sizeof *d);
+    d->fd = fd;
+    d->port = 1;
+    d->has_abs = 1;
+    d->x.maximum = 32767;
+    d->y.maximum = 32767;
+    print_str(BEDROCK_STDERR, "bedrock: input: ");
+    print_str(BEDROCK_STDERR, path + 5);
+    print_str(BEDROCK_STDERR, ": the Mac's keyboard and pointer, over the console port\n");
+    keyboard = 1;
+    pointer = 1;
+    count++;
+    bedrock_watch(fd);
+    caret_fd = fd;
+    caret_flush();
+}
+
+/* Every node not looked at yet; the scan's timer is stopped once both
+ * are found or the tries are spent. */
+static void scan(void) {
+    if (!bedrock_locked())
+        bedrock_die("input: device discovery outside the Bedrock lock");
+    if (!keyboard) {
+        look_port();
+    }
+    for (uint32_t i = 0; i < INPUT_DEVICES_MAX; i++) {
+        if (!opened[i]) {
+            look(i);
+        }
+    }
+    scans++;
+    if ((keyboard && pointer) || scans > INPUT_SCAN_TRIES) {
+        struct linux_itimerspec off;
+        memset(&off, 0, sizeof off);
+        if (linux_timerfd_settime(scan_fd, &off) < 0) {
+            bedrock_die("input: timerfd_settime failed");
+        }
+        if (!keyboard || !pointer) {
+            print_str(BEDROCK_STDERR, "bedrock: input: ");
+            print_str(
+                BEDROCK_STDERR,
+                count == 0 ? "no devices"
+                : keyboard ? "no pointer"
+                           : "no keyboard");
+            print_str(BEDROCK_STDERR, " after 3 s\n");
+        }
+        scan_fd = -1;
+    }
+}
+
+void input_open(const struct display_mode* mode) {
+    width = mode->w;
+    height = mode->h;
+    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says (docs/m5.md 3) */
+    pointer_y = (int32_t)(height / 2);
+    scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
+    if (scan_fd < 0) {
+        bedrock_die("input: timerfd_create failed");
+    }
+    struct linux_itimerspec its = {
+        .interval = { .sec = 0, .nsec = INPUT_SCAN_NS },
+        .value = { .sec = 0, .nsec = INPUT_SCAN_NS },
+    };
+    if (linux_timerfd_settime(scan_fd, &its) < 0) {
+        bedrock_die("input: timerfd_settime failed");
+    }
+    bedrock_watch(scan_fd);
+    scan();
+}
+
+void input_pointer_set(int32_t x, int32_t y) {
+    pointer_x = x;
+    pointer_y = y;
+}
+
+void input_pointer(int32_t* x, int32_t* y) {
+    *x = pointer_x;
+    *y = pointer_y;
+}
+
+/* Without a holder a record has nowhere to go: the console says so once,
+ * and shows what a holder would have seen. */
+static void say_record(const struct sys_input* r) {
+    if (!said_no_holder) {
+        print_str(BEDROCK_STDERR, "bedrock: input: no holder: records go to the console\n");
+        said_no_holder = 1;
+    }
+    print_str(BEDROCK_STDERR, "bedrock: input: ");
+    switch (r->kind) {
+        case SYS_INPUT_MOVE:        print_str(BEDROCK_STDERR, "move"); break;
+        case SYS_INPUT_COMPOSITION: print_str(BEDROCK_STDERR, "composition"); break;
+        case SYS_INPUT_BUTTON:
+            print_str(BEDROCK_STDERR, r->value ? "button down " : "button up ");
+            break;
+        case SYS_INPUT_WHEEL:
+            print_str(BEDROCK_STDERR, r->code == 0 ? "wheel " : "wheel sideways ");
+            break;
+        case SYS_INPUT_KEY:
+            print_str(
+                BEDROCK_STDERR,
+                r->value == 1   ? "key down "
+                : r->value == 0 ? "key up "
+                                : "key repeat ");
+            break;
+        default: bedrock_die("bug: an input record of no kind");
+    }
+    if (r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_KEY) {
+        print_u64(BEDROCK_STDERR, r->code);
+    } else if (r->kind == SYS_INPUT_WHEEL) {
+        print_i64(BEDROCK_STDERR, r->value);
+    }
+    print_str(BEDROCK_STDERR, " at ");
+    print_i64(BEDROCK_STDERR, r->x);
+    print_str(BEDROCK_STDERR, ",");
+    print_i64(BEDROCK_STDERR, r->y);
+    print_str(BEDROCK_STDERR, "\n");
+}
+
+void input_record(struct sys_input* r) {
+    bedrock_lock(); /* the holder changes under it, with the capability */
+    input_inject(r);
+    bedrock_unlock();
+}
+
+void input_inject(struct sys_input* r) {
+    if (!bedrock_locked()) {
+        bedrock_die("bug: an injected record without the lock");
+    }
+    input_key_resolve(r, &held_keys);
+    if (bedrock_input_holder == NULL) {
+        say_record(r);
+        return;
+    }
+    cell_input(bedrock_input_holder, r);
+}
+
+static uint64_t dropped_before; /* by holders that are gone */
+
+void input_holder_gone(const struct cell* c) {
+    dropped_before += cell_input_dropped(c);
+    input_caret(&(struct sys_input_caret){ 0 });
+}
+
+void input_report(void) {
+    uint64_t dropped = dropped_before;
+    if (bedrock_input_holder != NULL) {
+        dropped += cell_input_dropped(bedrock_input_holder);
+    }
+    if (dropped != 0) {
+        print_str(BEDROCK_STDERR, "bedrock: input: ");
+        print_u64(BEDROCK_STDERR, dropped);
+        print_str(BEDROCK_STDERR, " records dropped: a holder was slow\n");
+    }
+}
+
+/* An axis value scaled from the device's range to 0..size - 1. */
+static int32_t scaled(int32_t v, const struct input_absinfo* a, uint32_t size) {
+    if (v < a->minimum) {
+        v = a->minimum;
+    }
+    if (v > a->maximum) {
+        v = a->maximum;
+    }
+    return (int32_t)((int64_t)(v - a->minimum) * (int64_t)(size - 1) / (a->maximum - a->minimum));
+}
+
+static void event(struct device* d, const struct input_event* e, uint64_t now) {
+    struct sys_input r;
+    memset(&r, 0, sizeof r);
+    r.x = pointer_x;
+    r.y = pointer_y;
+    r.time_ns = now;
+    switch (e->type) {
+        case EV_ABS:
+            if (d->has_abs && e->code == ABS_X) {
+                pointer_x = scaled(e->value, &d->x, width);
+                moved = 1;
+            } else if (d->has_abs && e->code == ABS_Y) {
+                pointer_y = scaled(e->value, &d->y, height);
+                moved = 1;
+            }
+            return;
+        case EV_SYN:
+            if (e->code == SYN_REPORT && moved) {
+                moved = 0;
+                r.kind = SYS_INPUT_MOVE;
+                r.x = pointer_x;
+                r.y = pointer_y;
+                input_record(&r);
+            }
+            return;
+        case EV_KEY:
+            if (e->code == BTN_LEFT || e->code == BTN_RIGHT || e->code == BTN_MIDDLE) {
+                r.kind = SYS_INPUT_BUTTON;
+                r.code = e->code == BTN_LEFT ? SYS_BUTTON_LEFT
+                       : e->code == BTN_RIGHT
+                           ? SYS_BUTTON_RIGHT
+                           : SYS_BUTTON_MIDDLE;
+                r.value = e->value != 0;
+            } else if (e->code <= KEY_MAX && e->value >= 0 && e->value <= 2) {
+                r.kind = SYS_INPUT_KEY;
+                r.code = e->code;
+                r.value = e->value;
+            } else {
+                return; /* a key the table does not have */
+            }
+            input_record(&r);
+            return;
+        case EV_REL:
+            if (e->code == REL_WHEEL || e->code == REL_HWHEEL) {
+                r.kind = SYS_INPUT_WHEEL;
+                r.code = e->code == REL_WHEEL ? 0 : 1;
+                if (d->port) {
+                    r.value = e->value;
+                } else {
+                    /* A device's value is not trusted: the product is taken
+                     * wide and held to what the record's field holds. */
+                    int64_t v = (int64_t)e->value * WHEEL_NOTCH;
+                    r.value = v > 2147483647 ? 2147483647
+                            : v < -2147483647 - 1
+                                ? -2147483647 - 1
+                                : (int32_t)v;
+                }
+                input_record(&r);
+            }
+            return;
+        default: return; /* misc, led, repeat settings: not input */
+    }
+}
+
+static void native_mark(const struct port_mark* m, uint64_t now) {
+    struct sys_input r = {
+        .kind = SYS_INPUT_COMPOSITION,
+        .code = m->event.code,
+        .start = m->start,
+        .end = m->end,
+        .before = m->before,
+        .text_size = m->size,
+        .time_ns = now
+    };
+    memcpy(r.mark, m->text, sizeof r.mark);
+    if (!input_mark_valid(&r) || m->event.value == 0)
+        return;
+    bedrock_lock();
+    if ((uint32_t)m->event.value == caret_latest.generation
+        && (caret_latest.field == 1 || caret_latest.field == 2))
+    {
+        input_pointer(&r.x, &r.y);
+        r.mark_generation = holder_generation;
+        input_inject(&r);
+    }
+    bedrock_unlock();
+}
+
+/* A virtio-console read can split a record anywhere. Accumulate one
+ * header and its optional key tail before delivering anything. */
+static void port_read(struct device* d, uint64_t now) {
+    uint8_t bytes[EVENTS_MAX * sizeof(struct port_event)];
+    int64_t n = linux_read(d->fd, bytes, sizeof bytes);
+    if (n == -LINUX_EAGAIN || n == -LINUX_EINTR)
+        return;
+    if (n < 0)
+        bedrock_die("input: port read failed");
+    for (uint32_t i = 0; i < (uint32_t)n; i++) { /* Bound: sizeof bytes. */
+        d->partial[d->have++] = bytes[i];
+        if (d->have < sizeof(struct port_event))
+            continue;
+        struct port_event h;
+        memcpy(&h, d->partial, sizeof h);
+        if (h.type == PORT_KEY) {
+            if (d->have != sizeof(struct port_key))
+                continue;
+            struct port_key k;
+            memcpy(&k, d->partial, sizeof k);
+            struct sys_input r = {
+                .kind = SYS_INPUT_KEY,
+                .code = h.code,
+                .value = h.value,
+                .x = pointer_x,
+                .y = pointer_y,
+                .logical = k.logical,
+                .text_size = k.text_size,
+                .time_ns = now
+            };
+            memcpy(r.text, k.text, sizeof r.text);
+            if (r.code && r.code <= KEY_MAX && r.value >= 0 && r.value <= 2 && r.logical
+                && input_key_valid(&r))
+            {
+                if (r.logical == 'v' && r.value == 1)
+                    r.paste_ticket = k.ticket;
+                input_record(&r);
+            }
+        } else if (h.type == PORT_MARK) {
+            if (d->have != sizeof(struct port_mark))
+                continue;
+            struct port_mark mark;
+            memcpy(&mark, d->partial, sizeof mark);
+            native_mark(&mark, now);
+        } else {
+            struct input_event e = { .type = h.type, .code = h.code, .value = h.value };
+            event(d, &e, now);
+        }
+        d->have = 0;
+    }
+}
+
+static void input_read(struct device* d) {
+    static struct input_event events[EVENTS_MAX];
+    uint64_t                  now = bedrock_now_ns();
+    if (d->port) {
+        port_read(d, now);
+        return;
+    }
+    int64_t n = linux_read(d->fd, events, sizeof events);
+    if (n == -LINUX_EAGAIN) {
+        return;
+    }
+    if (n < 0 || n % (int64_t)sizeof events[0] != 0) {
+        bedrock_die("input: a read of the device failed, or gave a part of an event");
+    }
+    for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
+        event(d, &events[k], now);
+    }
+}
+
+int input_script_readable(int64_t fd); /* bedrock/input_script.c */
+int input_script_pending(void);
+
+int input_pending(void) {
+    return count != 0 || input_script_pending();
+}
+
+int input_readable(int64_t fd, uint32_t signals) {
+    if (fd == scan_fd) {
+        uint64_t expiries;
+        if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries) {
+            bedrock_die("input: the scan's tick could not be read");
+        }
+        bedrock_lock();
+        scan();
+        bedrock_unlock();
+        return 1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (devices[i].fd == fd) {
+            if (devices[i].port) {
+                /* HUP/ERR: retire this watch; they fire even with a zero mask. */
+                if ((signals & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)) != 0) {
+                    bedrock_lock();
+                    caret_fd = -1;
+                    caret_left = 0;
+                    caret_watched = 0;
+                    bedrock_unlock();
+                    if (linux_close(fd) < 0)
+                        bedrock_die("input: could not close the departed native port");
+                    devices[i].fd = -1;
+                    return 1;
+                }
+                bedrock_lock();
+                caret_flush();
+                bedrock_unlock();
+            }
+            input_read(&devices[i]);
+            return 1;
+        }
+    }
+    return input_script_readable(fd);
+}

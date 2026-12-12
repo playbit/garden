@@ -1,6 +1,6 @@
 /* A two-cell request/reply, commit and unmap benchmark. The peer samples the counter
  * without a doorbell from before the drop until after it. All messages and
- * result buffers passed to sv live on the cell stack. */
+ * result buffers passed to Bedrock live on the cell stack. */
 #include "cell/cell.h"
 
 #define ROUNDS 1000

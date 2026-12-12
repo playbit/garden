@@ -28,9 +28,9 @@ Three statements carry the design:
   as a directory of text on the Mac so that a broken Garden never takes
   the source with it.
 
-From inside a Garden everything can be changed except `sv`, and under it
-the kernel and `vzrun`. A root function names the `sv` it needs, and `sv`
-replaces itself with that one when it is not it.
+From inside a Garden everything can be changed except Bedrock, and under it
+the Linux kernel and `vzrun`. A root names the Bedrock binary it needs, and Bedrock
+executes that binary if its digest differs.
 
 This is the first part of what the vision asks of the source
 ([docs/project.md](project.md), "The vision"): there the graph is one
@@ -65,7 +65,7 @@ lists what is open.
   agent's list of apps is read from (section 11).
 - [Home](home.md) covers the editor and launcher. The [sharing plan](sharing_plan.md)
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
-  and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
+  and [Bedrock](bedrock_plan.md) plans cover porting the runtime and Bedrock to G.
 - Other work outside this design includes native code generation, binary
   sync, debug information, source
   object collection, per-cell replacement on root change, line-level
@@ -81,14 +81,14 @@ flowchart TB
   end
   subgraph garden["Garden"]
     CC["guest Clang and LLD"]
-    SV["sv: reads the boot space,<br/>starts init, gives it every root capability"]
+    BEDROCK["Bedrock: reads the boot space,<br/>starts init, gives it every root capability"]
     I["init: the root function<br/>the binary cache, start by hash"]
     S["source cell: the graph,<br/>the compiler's front end, C emission"]
     C["compositor"]
     W["gateway"]
     R["replicator"]
     A["programs"]
-    SV --> I
+    BEDROCK --> I
     I --> S
     I --> C
     I --> W
@@ -102,12 +102,12 @@ flowchart TB
   S -- "private build endpoint" --> CC
 ```
 
-- **`sv`** keeps mechanism and loses policy. It reads one small space,
+- **Bedrock** keeps mechanism and loses policy. It reads one small space,
   starts one cell from the binary in it, and gives that cell every root
   capability. It decides nothing about roles.
-- **Init** is the first cell `sv` starts. Its program is the root
+- **Init** is the first cell Bedrock starts. Its program is the root
   function. It owns the
-  binary cache, starts every other cell by hash, and tells `sv` which
+  binary cache, starts every other cell by hash, and tells Bedrock which
   root to boot next time.
 - **The source cell** holds the graph and is the compiler: it parses
   and checks what is put, computes the hashes, and turns a program's
@@ -227,7 +227,9 @@ flowchart LR
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
 - The emitter rejects [raw code](lang.md#raw-code) in every package.
-  The runtime becomes a namespace when lang_plan.md A9 writes it.
+  [sys.runtime](../src/sys/runtime.g) uses ordinary G functions. The
+  [guest runtime build](source-build.md#selecting-a-runtime) gives those
+  three functions the C calling convention at the shared page boundary.
 
 ## 3) Identity: text, code and source hashes
 
@@ -352,7 +354,7 @@ A person could pin the resolved hash or follow the name for updates.
 
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
-still uses the identity of its supervisor, init and role line. Published
+still uses the identity of its Bedrock, init and role line. Published
 system names remain planned.
 
 ## 4) The graph
@@ -373,7 +375,7 @@ The graph is root 0 of the source cell's default store, a tree
 (docs/kvt.md), so the replicator keeps it in step with the other
 Garden's without knowing what it is. The source cell runs under the
 label `source` in every run. Init opens its default store under that
-label (sv/space.c, `boot_space_id`), so the graph is one
+label (bedrock/space.c, `boot_space_id`), so the graph is one
 store from boot to boot and the same tree in every Garden.
 
 - **Objects** are immutable and named by content: key `o` and the
@@ -845,13 +847,13 @@ A successful PUT returns the tree hash for the next request.
 ```mermaid
 sequenceDiagram
   participant V as Guest worker
-  participant S as sv
+  participant S as Bedrock
   participant B as the boot space
   participant I as init
   participant K as the binary cache
-  V->>S: the kernel's line, system=<hash> or nothing
-  S->>B: the slot to boot: the root's hash, sv's hash and binary, init's binary
-  S->>S: not that sv: exec it#59; the binary's SHA-256 checked
+  V->>S: the Linux kernel's line, system=<hash> or nothing
+  S->>B: the slot to boot: the root's hash, Bedrock's hash and binary, init's binary
+  S->>S: not that Bedrock: exec it#59; the binary's SHA-256 checked
   S->>I: init from the binary#59; every root capability on its boot endpoint
   I->>K: the binary for each program the root starts
   I->>S: SPACE_OPEN for the role's heap and default store
@@ -860,7 +862,7 @@ sequenceDiagram
   Note over I: runs for the life of the instance: starts on request, hears every exit
 ```
 
-- **The root capabilities.** `sv` sends init, on its boot endpoint, one
+- **The root capabilities.** Bedrock sends init, on its boot endpoint, one
   message per root capability in the shape the compositor and the
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
@@ -868,7 +870,7 @@ sequenceDiagram
   port's, the build port's, with `gpu=` the GPU port's and the GPU
   ring, a Memory object (docs/m7.md 3), and the boot space with READ
   and WRITE (section 9), which is the authority over what the next boot
-  runs, `sv` included. That list is all the authority there is.
+  runs, Bedrock included. That list is all the authority there is.
   Init can keep a handle, move it, lend it, or duplicate a subset of its
   rights. Input comes as separate read and write grants. The compositor
   receives a nontransferable read clone. The gateway receives the input
@@ -887,7 +889,7 @@ sequenceDiagram
   ```mermaid
   sequenceDiagram
     participant I as Init
-    participant S as Supervisor
+    participant S as Bedrock
     participant C as Compositor
     participant G as GPU cell
     I->>S: Lend Display and scene Memory to compositor
@@ -913,42 +915,42 @@ sequenceDiagram
   its capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
-  in place of calling `sv` itself with the Instance's WRITE: only init
+  in place of calling Bedrock itself with the Instance's WRITE: only init
   can wire what it starts. `fork=`, `snapshot=` and `discard=` stay
-  `sv`'s, for the bare form, and are refused beside an init until a run
+  Bedrock's, for the bare form, and are refused beside an init until a run
   needs both; a load's development start is the gateway's `discard`.
 - **Events follow the capability.** A frame goes to the cell that
   holds the Display, an input record to the one that holds the Input to
   read, and a port's bytes wake whoever holds RECV on its Channel.
-  `sv_display_holder` and `sv_input_holder` are what `sv` last saw a
-  capability move to; no option sets them. One role stays a fact `sv`
+  `bedrock_display_holder` and `bedrock_input_holder` are what Bedrock last saw a
+  capability move to; no option sets them. One role stays a fact Bedrock
   is told: the replicator's exclusion (docs/kvr.md decision 6,
-  `sv/space.c`) is about one cell writing other cells' stores, which no
+  `bedrock/space.c`) is about one cell writing other cells' stores, which no
   capability expresses yet, so init names that cell with the flag.
 - **Exits** reach init, which holds the Instance, and init tells whoever
   it wired to hear them: the compositor that a client is gone, the
   gateway and the replicator that a cell exited. An `EXITED` that init's
   boot queue has no room for is owed, and the cell's slot kept, until
   the queue has (docs/m6.md 5): init hears every end, in order.
-- **Not `sv`'s:** the roles that `compositor=`, `gateway=`,
+- **Not Bedrock's:** the roles that `compositor=`, `gateway=`,
   `replicator=` and `peer=` name, and the wiring behind them; those are
-  init's words. The ports stay `vzrun`'s to offer and `sv`'s to find.
-- **The bare form stays:** `sv <binary>...` with no init runs each binary
+  init's words. The ports stay `vzrun`'s to offer and Bedrock's to find.
+- **The bare form stays:** `bedrock <binary>...` with no init runs each binary
   as a cell with no role, which is what the tests of M0 to M3 and most
   of the store's need. A run that names a role or the peer names an
-  init with `first=<cell>`: `sv` loads the other binaries into Memory
+  init with `first=<cell>`: Bedrock loads the other binaries into Memory
   objects and gives them to init with the words of its line that name
   cells, and init starts them. Init is the line's last binary and runs
   in the last slot, so the other binaries run in the slots of their
   places and a load at run time takes the slot it took before: an index
   typed or printed today is the same index with init. A
   line that names binaries is a test run and never reads the boot space
-  (section 9). The kernel keeps `init=` and `root=` for itself and
+  (section 9). The Linux kernel keeps `init=` and `root=` for itself and
   hands neither to its init, so the words here are `first=` and, in
   section 9, `system=`.
-- **The local G root.** A parameterless function declares its supervisor
-  with `supervisor p` as its first statement. The operand is the SHA-256
-  of the supervisor executable, written as a lowercase hex string literal
+- **The local G root.** A parameterless function declares its Bedrock requirement
+  with `bedrock p` as its first statement. The operand is the SHA-256
+  of the Bedrock executable, written as a lowercase hex string literal
   or a G string constant. It is part of the checked function and its source
   closure. At startup the function takes `endpoint int`. Its SEND end
   authorizes one readiness message, the integer 1. The root sends it after
@@ -961,7 +963,7 @@ sequenceDiagram
   exclude `#`, so the heap, default store and descendant table of an app
   labelled `system` remain its own. Init gives the root the readiness endpoint
   and keeps the Instance, device and boot-space capabilities. Init copies
-  current to good on readiness only when the supervisor selected current
+  current to good on readiness only when Bedrock selected current
   automatically for confirmation. The G root's exit ends init, so the
   existing attempt and fallback policy applies. Packaged systems retain
   their own init's role parser and service wiring.
@@ -1017,14 +1019,14 @@ sequenceDiagram
 For a local G system, `garden stage <source-hash>` asks the trusted source
 cell to walk that immutable closure and check its root. The result names
 the executable code hash for the existing toolchain-specific build cache.
-Its authenticated metadata supplies the supervisor requirement. This slice
-accepts the supervisor in the local build manifest. Init follows the checked
+Its authenticated metadata supplies the Bedrock requirement. This slice
+accepts the Bedrock in the local build manifest. Init follows the checked
 build edges, verifies each binary and program trailer, and commits the build identities
 to trial. Each published program must fit one 2 MiB block. The slot holds
 only its code and binary hashes. The separate 1 MiB region for init in
 the [boot space](store.md#the-boot-space) is unchanged. The root entry must run
 without external namespace bindings. Ordinary code-hash starts and catalog
-lookups also check a declared supervisor against the running one. Staging
+lookups also check a declared Bedrock digest against the running binary’s digest. Staging
 checks that the image's public asset catalog covers each program's blob manifest. Each later boot uses that catalog, the
 slot and the local byte cache.
 [Local boot recipe](running.md#boot-a-local-g-system)
@@ -1037,13 +1039,13 @@ sequenceDiagram
   participant B as Boot space
   participant G as G root
   D->>I: Stage source hash
-  I->>S: Verify source closure and supervisor declaration
+  I->>S: Verify source closure and Bedrock declaration
   S-->>I: Root code hash
   I->>S: Build uncached programs from this closure
-  S-->>I: Checked builds with supervisor requirement and program edges
+  S-->>I: Checked builds with Bedrock requirement and program edges
   I->>B: Commit checked identities and bootstrap binaries to trial
   D->>B: Select by hash or activate current
-  B->>I: Supervisor boots the selected slot
+  B->>I: Bedrock boots the selected slot
   I->>G: Start root with readiness endpoint
   G->>G: Spawn chosen child with channel grant and check reply
   G-->>I: Ready
@@ -1060,7 +1062,7 @@ sequenceDiagram
   | key | value |
   |---|---|
   | `i`, a binary's content hash | the binary's size and the id of the Space that holds its bytes |
-  | `i`, a program's code hash, a toolchain id | the content hash of the binary built for it, the count and list of program hashes it starts, the `sv` hash it requires or zero |
+  | `i`, a program's code hash, a toolchain id | the content hash of the binary built for it, the count and list of program hashes it starts, the Bedrock hash it requires or zero |
   | `p`, a name | a hash retained by a named pin, including `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
   The toolchain id is section 10's.
@@ -1093,36 +1095,39 @@ sequenceDiagram
   cell, no build port, or a build that fails is an error that names the
   hash and the reason; nothing starts in its place.
 - **Collection** is mark and sweep over the cache alone. The roots are
-  the pins and the running cells; the edges are each entry's list of
-  programs it starts; what is not reached is deleted and the store
-  compacted (`kv_compact`). Init collects when asked and when a write
-  finds the store at its cap; the hashes the boot space's slots name
-  are roots too. On a boot without a trusted compiler grant, collection refuses before deleting anything if it encounters compiled rows whose edges it cannot authenticate. The cap, 64 MiB, well
+  the pins and the running cells. Init follows the programs a build
+  starts and the [runtime each binary names](store.md#the-binary-cache).
+  It deletes unreachable entries and compacts the store (`kv_compact`).
+  Init collects when asked and when a write finds the store at its cap.
+  The hashes the boot space's slots name are roots too. On a boot without
+  a trusted compiler grant, collection refuses before deleting anything
+  if it encounters compiled rows whose edges it cannot authenticate.
+  The cap, 64 MiB, well
   under the store's 512 MiB since a store is mapped whole, bounds every
   write init makes, a pin as much as a push: a store that fills to its
   last block cannot be compacted again.
-- **The boot space** is a raw space of three blocks whose id `sv`
+- **The boot space** is a raw space of three blocks whose id Bedrock
   derives as it derives a heap's. Each block is a slot: the root's
-  hash, the required `sv`'s hash and binary, init's binary and its
+  hash, the required Bedrock hash and binary, init's binary and its
   SHA-256, and a count of attempts. A packaged slot carries its role
   line. A source slot carries its checked program list and build binding.
   The slots are **current**, **good** and
-  **trial**. `sv` reads the space with the store code it has, checks
+  **trial**. Bedrock reads the space with the store code it has, checks
   every length in it as it checks anything a cell wrote, and parses no
-  key-value page. Init writes it, through a capability `sv` gives init
-  alone: a cell that could write a slot would choose the `sv` that runs
+  key-value page. Init writes it, through a capability Bedrock gives init
+  alone: a cell that could write a slot would choose the Bedrock binary that runs
   as PID 1, so no cell may open the boot space by its id. The slot's
   bytes are docs/store.md's, "The boot space".
-- **Boot.** With no binary on its line `sv` boots the boot space. While
+- **Boot.** With no binary on its line Bedrock boots the boot space. While
   good has yet to confirm the build in current, it adds one to current's
   attempts and commits; if the count was already 2 it boots good
   instead and says so, or current still when good holds no root, since
   the count only chooses between the two. A current that was declared
   good is not counted. It checks the binary's hash,
-  replaces itself when the slot names another `sv` (the slot's binary
+  replaces itself when the slot names another Bedrock binary (the slot's binary
   written to the root file system, which is the initramfs's and
   writable, and executed from there; a life that was executed for a
-  slot and is still not its `sv` powers off), and starts init. With `system=<hash>` on
+  slot and is still not running the required binary powers off), and starts init. With `system=<hash>` on
   its line it boots the slot holding that hash, whichever of the three,
   and refuses, naming the hash, when none does.
 - **When init ends**, by a fault or by exiting, a boot from a current
@@ -1130,7 +1135,7 @@ sequenceDiagram
   root, which is what makes the second attempt and the fall to good
   happen without anyone's hand. When there was nothing to fall back to
   as the slot was chosen, the root declared good or good holding no
-  root, or the slot was chosen by `system=`, `sv` says which root ended
+  root, or the slot was chosen by `system=`, Bedrock says which root ended
   and powers off. In a test run init's end ends the
   run, as the last cell's does today.
 - **For a G system**, the root reports readiness on its granted endpoint.
@@ -1141,12 +1146,12 @@ sequenceDiagram
   something it can observe; a root that boots and then hangs is not
   counted as failed until someone boots again. When the instance came
   up from good instead, the activation failed and `garden` says so.
-- **Activating a root** is init writing it to current and asking `sv`
-  to restart: `SYS_OP_INSTANCE_HALT` gains a restart, on which `sv` ends every
+- **Activating a root** is init writing it to current and asking Bedrock
+  to restart: `SYS_OP_INSTANCE_HALT` gains a restart, on which Bedrock ends every
   cell, flushes the store and executes itself, which boots as above.
   Cells come back from their committed heaps and stores. One mechanism
-  serves a new root, a new `sv` and the way back. A restart gives the
-  new `sv` no binaries and drops the test line's program catalog, so an
+  serves a new root, a new Bedrock binary and the way back. A restart gives the
+  new Bedrock no binaries and drops the test line's program catalog, so an
   instance booted from a line installs its first root this way. A run
   that made a GPU ring (`gpu=`, or a root whose line names a GPU cell) has `vzrun` give the ring back first,
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
@@ -1154,7 +1159,7 @@ sequenceDiagram
   parts; keeping the last few activated waits for a use.
 - **Replacing an app.** A label names its heap and default store.
   Init prepares the executable and its blobs. At a live label it asks
-  the supervisor to check the image for this CPU, its direct entry and its
+  Bedrock to check the image for this CPU, its direct entry and its
   RAM share before stopping the previous cell by slot and incarnation.
   Init drops its temporary heap and store grants before waiting for exit.
   The successor opens the label’s committed state after the outgoing writer
@@ -1252,7 +1257,7 @@ flowchart LR
   cannot tell a C binary that never reads its boot Channel from one that
   reads bytes on it, so `prog arr byte` says "bytes, or nothing", and a
   program ported from C keeps its type. Its starter gives it a Channel
-  that it never opens, as `sv` does today. The value is the program's
+  that it never opens, as Bedrock does today. The value is the program's
   hash and nothing more: the type
   is the checker's, which works on names, and the code hash erases
   them (section 3), so nothing in the 32 bytes tells a compositor's
@@ -1422,19 +1427,19 @@ flowchart LR
   Its namespace declaration lists
   access by main and the same-binary spawn entries.
   A caller identifies the program by code hash. After resolving it to a
-  trusted binary, the supervisor checks its boot type and namespace
+  trusted binary, Bedrock checks its boot type and namespace
   declaration before transferring the endpoint. A8g resolves the hash in
   a private catalog. The boot operator can pre-enroll a binary with
-  `run.sh prog=<binary>`. For a runtime miss the supervisor asks init.
+  `run.sh prog=<binary>`. For a runtime miss Bedrock asks init.
   Init verifies the (code hash, toolchain ID) binding or builds it, then
-  publishes frozen executable and blob Memory. The supervisor checks
+  publishes frozen executable and blob Memory. Bedrock checks
   the program identity, expected boot type and binary hash before publication.
 
   ```mermaid
   flowchart LR
     F["G target"] --> B["Separately built binary and interface"]
     F --> P["Caller embeds code hash"]
-    B --> C["Supervisor program catalog"]
+    B --> C["Bedrock program catalog"]
     P --> I["Init resolves P at the active toolchain"]
     I -->|Verified publication| C
     P --> S["CELL_SPAWN resolves the code hash"]
@@ -1482,7 +1487,7 @@ step:
    same without a Garden.
 5. Every test recipe of AGENTS.md 4 that names a role runs through init
    as it is typed today: each cell prints the lines it prints today and
-   `frames=` gives the same hashes. `sv`'s own lines change only where
+   `frames=` gives the same hashes. Bedrock's own lines change only where
    they say who started a cell, and the step lists each.
 6. A root whose init faults is tried twice and the instance comes up on
    the good root, saying so, with nobody booting it again by hand.
@@ -1492,7 +1497,7 @@ step:
    it staged and activated again by its hash.
 8. The cache after 100 edits and a collection holds the binaries the pins
    reach and no other.
-9. A root that names another `sv` boots under that `sv`.
+9. A root that names a different Bedrock binary boots under that binary.
 10. The numbers of AGENTS.md 2.5, in docs/measurements/: `tests/hello`
     before and after init; a start by hash on a hit against
     a root's `CELL_SPAWN` from bytes today; a build through the port; a restart; the import
@@ -1574,7 +1579,7 @@ Open:
 - What an app's icon is: pixels in the record, which every scan of the
   index then reads, or the hash of a constant that holds them, which
   the language cannot yet write.
-- Whether a run with a window restarts cleanly after `sv` executes
+- Whether a run with a window restarts cleanly after Bedrock executes
   itself. The console ports and the Display, which is in memory, reopen
   (docs/measurements/s3-boot-space.md); `display=1` is not tried.
 
@@ -1617,7 +1622,7 @@ Open:
    compatible Gardens later.
 9. **Source is the only compiler caller.** The Linux worker runs inside
    Garden and accepts the checked emitter output on its private endpoint.
-10. **Only `sv` is fixed from inside**, and it replaces itself with the
+10. **Only Bedrock is fixed from inside**, and it replaces itself with the
     one a root requires.
 
 Each of these is open to being overruled:
@@ -1657,13 +1662,13 @@ Each of these is open to being overruled:
     one at 160 blocks. A build's result is bounded sooner, at 16 MiB
     less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
-    flag.** `sv` stops knowing who the compositor and the gateway are.
+    flag.** Bedrock stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on
     yet.
-26. **Three boot slots, and `sv` restarts when init ends**, so that a
+26. **Three boot slots, and Bedrock restarts when init ends**, so that a
     root can be tried before it is current and the way back needs no
     hand.
-27. **The words are `first=` and `system=`.** The kernel consumes
+27. **The words are `first=` and `system=`.** The Linux kernel consumes
     `init=` and `root=` and never shows them to its init.
 28. **An app is a constant that names a program, not a keyword on a
     function.** That a function can be a cell is in its type already,

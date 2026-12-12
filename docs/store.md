@@ -1,13 +1,13 @@
 # The store on disk, format version 7
 
 This is the compatibility contract for `_build/store.img` and for any block
-device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
+device Bedrock keeps a store on. AGENTS.md's rule that superseded unreleased
 shapes are deleted stops at this file: once a person has kept data in a
 store, a change to anything below gets a new format version and a written
 way to read the old one. `lib/ostore.c` writes everything here but the
 heap header, which the cell runtime writes, the key-value store's pages,
 which `lib/kv.c` writes, the binary cache's entries, which `apps/init.c`
-writes, the boot space's slots, which `apps/init.c` writes and `sv`
+writes, the boot space's slots, which `apps/init.c` writes and Bedrock
 reads and counts the attempts of, the source graph's entries, which
 `lang/graph.c` writes, and a program's persistent roots, their entries,
 schemas and objects, which the code `lang/croot.c` emits into the
@@ -23,10 +23,10 @@ that the volume grows on a device larger than it (below, "The device").
 Its records and nodes are version 6's, every flag bit of a record
 included. The older versions are in this file's history.
 
-A supervisor carries a 16-byte trailer: ASCII `GRDNSV01`, then the
+A Bedrock binary carries a 16-byte trailer: ASCII `GRDNSV01`, then the
 lowest and highest store versions it reads as four-byte little-endian
 integers, 7 and 7. Saved root hashes include the trailer. A saved root
-whose supervisor cannot read version 7, as every one from before it, is
+whose Bedrock binary cannot read version 7, as every one from before it, is
 refused before it runs.
 
 All integers are little-endian. Sizes are bytes unless the name says
@@ -45,15 +45,15 @@ two from 65,536 pages (256 MiB) to 2^35 (128 TiB), the most the
 free-space area's bitmap and three levels of hash pages above it cover
 (below, "Free space"), and the device's
 largest volume is the largest such P within it. A volume **grows** by
-doubling where the device holds the larger one (below, "Writing"). `sv`
+doubling where the device holds the larger one (below, "Writing"). Bedrock
 formats a new store with a volume of 8 GiB, or the device's largest
 when that is smaller, and doubles it when an operation is refused for
 room with at least half of the volume in use: half of 8 GiB is more than
 the reserve and the largest transaction together, so a refusal for want
-of pages always finds it so. `sv` holds tables of about half a byte a
+of pages always finds it so. Bedrock holds tables of about half a byte a
 page of the volume: 1 MiB at 8 GiB, 8 MiB at 64 GiB, 130 MiB at 1 TiB.
 The Makefile and `garden` create images of 1 TiB, sparse: the Mac's disk
-holds what `sv` has written, and the volume grows to 1 TiB.
+holds what Bedrock has written, and the volume grows to 1 TiB.
 
 | pages | what |
 |---|---|
@@ -269,7 +269,7 @@ in a row.
 
 Object 0's table pages hold **records** of 256 bytes, sixteen a page:
 record n is at byte 256 (n mod 16) of table page n / 16. Its top node
-is what the superblock points to. The supervisor reserves virtual addresses
+is what the superblock points to. Bedrock reserves virtual addresses
 for the two metadata trees and a flush snapshot. It backs their prefixes as
 the record high-water mark grows, in increments of 1,024 records. A create
 reuses a free record first. Concurrent creates retain the addresses of every
@@ -335,7 +335,7 @@ still until the walk passes it.
   named yet. It is in the index and among its owner's, as one in use
   is. A commit that names it makes it **born**: bit 3 cleared, its owner
   born already or by the same commit, so that no born record is owned by
-  a new one. One that nothing holds before, `sv`'s capabilities in a
+  a new one. One that nothing holds before, Bedrock's capabilities in a
   cell's table or in a message (docs/mailbox.md 2), or that a store's
   open finds, is deleted.
 - A record **being deleted**, bit 2, is in neither the index nor its
@@ -416,7 +416,7 @@ records being deleted too.
    from the newest that verifies; when neither does, read the two end
    copies of each size the format takes up to the device's largest, and
    take the size of the newest of them that verifies, the smaller at one
-   generation. If every page read is zero, `sv` formats the device. If
+   generation. If every page read is zero, Bedrock formats the device. If
    none verifies, refuse: a copy whose magic is right and whose version
    is not 7 is another version's image, said so by name; anything else
    is corrupt. Then read that volume's four copies, keep those that
@@ -453,13 +453,13 @@ records being deleted too.
    and its block cannot be read: there is no older revision to read in
    its place.
 
-`sv` never repairs a store in place, and formats a device only when
+Bedrock never repairs a store in place, and formats a device only when
 every superblock page it read there is zero.
 
 ## Writing
 
 `SPACE_DISCARD` takes a writable Space handle and sorted, disjoint ranges
-of whole 2 MiB blocks. The supervisor checks the entire request before
+of whole 2 MiB blocks. Bedrock checks the entire request before
 revoking live grants. It records each backed block in the space's working
 set and refunds the charge for any dirty unit it supersedes. Discarded
 blocks count toward the space's transaction limit and consume no dirty RAM
@@ -509,15 +509,15 @@ end frees.
 A page in use by the superblock on disk is never overwritten. A page
 that is released is written again only after the flush that made its
 release durable has ended: the bitmap a flush writes has it free, and
-`sv` gives it out again once that flush's superblock is on the drive.
-A flush writes the state as it was at one moment, its begin, and `sv`
+Bedrock gives it out again once that flush's superblock is on the drive.
+A flush writes the state as it was at one moment, its begin, and Bedrock
 goes on while it is written (docs/m3.md 3): a transaction that ends
 after the begin is in the flush after it.
 
 ## The heap header
 
 The first 64 bytes of block 0 of a space used as a cell's heap are written
-by the cell runtime, not by `sv`:
+by the cell runtime, not by Bedrock:
 
 | offset | size | field | contents |
 |---|---|---|---|
@@ -803,11 +803,11 @@ operation. CREATE, GROW and COMMIT report a disk reservation refusal as
 `SYS_E_DISK_FULL` after ordinary growth and admission. Other capacity
 failures retain their original codes. A retryable edit retains its dirty
 extent, and a refused seal restores its journal slot and KV index.
-Retirement commits the unlink synchronously. If admission still fails, the
-supervisor advances up to 64 store walk steps and flushes their releases.
+Retirement commits the unlink synchronously. If admission still fails,
+Bedrock advances up to 64 store walk steps and flushes their releases.
 It rechecks the original operation after each batch. A scan past held
 records can continue in the next batch even when nothing was flushed.
-The supervisor stops on success, a full idle scan without a pending flush,
+Bedrock stops on success, a full idle scan without a pending flush,
 a blocked walk without a pending flush, or 16 batches. Background cleanup
 continues independently.
 
@@ -863,7 +863,7 @@ publishes the decoded revision. [Encoder and reader](../src/sys/fs/private_blob.
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
 value, the ID of an init-owned PRIVATE archive space. Init commits the space
 and its ID synchronously on creation. The archive ID is the filesystem ID.
-Each boot receives 16 fresh random bytes from the supervisor. Init derives
+Each boot receives 16 fresh random bytes from Bedrock. Init derives
 each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
 the little-endian uint64 mount count starting at 1. Tokens pair this epoch
 with a serial. New publications and handles on writable clones and restored
@@ -1622,7 +1622,9 @@ flowchart LR
   s["a private Space of the store:<br/>the binary's bytes, by the page"]
   e -- names --> s
   r -- "B" --> e
-  p -- "B, or P" --> e
+  p -- "B" --> e
+  p -- "P" --> r
+  s -- "Runtime digest in the binary header" --> rt["i ‖ R → runtime artifact's Space"]
 ```
 
 The bytes are checked where it matters: init hashes what it reads from
@@ -1639,7 +1641,7 @@ valid entries. After an app exits, its last successful start is still
 reachable through its label pin until the pin changes or is removed.
 
 A binary's blocks hold writes not yet committed until that one `COMMIT`,
-and `sv` ends a cell that writes more blocks than its slot's share
+and Bedrock ends a cell that writes more blocks than its slot's share
 before committing (`SYS_DIRTY_SHARE`, 256). So a binary is at most 160
 blocks, the share less the 96 kept for what else init may have written
 meanwhile: its own store through a compaction and the slots of the boot
@@ -1660,7 +1662,7 @@ The 65-byte compiled key selects this layout. Offsets are bytes.
 | 36 | 4 | Flat binary size S, positive |
 | 40 | 4 | Edge count N, at most 64 |
 | 44 | 32 | SHA-256 of the executable bytes |
-| 76 | 32 | SHA-256 required by the G root's `supervisor` declaration, zero for an ordinary program |
+| 76 | 32 | SHA-256 required by the G root's `bedrock` declaration, zero for an ordinary program |
 | 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a binary's entry by its byte hash. |
 
 The row ends with its last edge. The executable is the binary whose
@@ -1683,11 +1685,25 @@ a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, running and waiting cells, and the
-request being served. Init keeps a direct app's alternate runtime through
-its start, lifetime and desktop recovery. An app pin alone does not retain
-the runtime after exit. Published runtime targets stay live for their catalog's
-lifetime. Code edges carry their parent's T through the traversal. Init
-refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
+request being served. Published program targets stay live for their
+catalog's lifetime. Code edges carry their parent's T through the traversal.
+
+Each reachable flat binary names a runtime R at `SYS_BINARY_RUNTIME`.
+A runtime built in [Source](source-build.md#selecting-a-runtime) or uploaded
+by the host is another byte-hash entry, shared by all binaries
+that name it. Init reads the first 64 bytes of each reachable binary from
+frozen Memory or its private Space, including on a cold boot. It marks
+the matching runtime entry by size and tag before deleting anything.
+The same applies to an incoming binary if its push needs collection.
+Runtime artifacts have no outgoing edges. The embedded version needs no
+cache entry. These header checks determine retention only. Starting a cell
+still verifies the complete bytes against both hashes and checks the ABI.
+
+An app pin therefore keeps its runtime after exit, including across
+desktop recovery and reboot. Moving or removing the last pin lets
+collection reclaim both once no other root reaches them. The existing
+entry layout and hash keys are unchanged. Init refuses a traversal over
+4,096 distinct reachable keys before sweeping. A boot
 without the trusted grant also refuses the sweep when compiled rows exist,
 since it cannot authenticate their edges to other compiled or pushed binaries.
 
@@ -1711,7 +1727,7 @@ retire a Space or to write the map, which the Spaces retired may be too
 small to make. Only on that path can an entry be left whose Space is
 gone: when the run ends before the map is written, by a crash or by a
 halt on a device still full. Such an entry is listed and counted until a
-start, a stage as `sv` or init, or a push of its hash finds the Space
+start, a stage as Bedrock or init, or a push of its hash finds the Space
 gone and drops it, or a collection deletes it, which a pin on its hash
 prevents.
 
@@ -1998,7 +2014,7 @@ Version 1, with no schema and the value at 64, is not read: nothing was
 released (docs/lang_plan.md A8c); a development start gives the root a
 new object in its place, as below. The space has as many blocks as the
 value has grown into, and may have more: a block the value grew into and
-no commit wrote reads as zero, and the space keeps its count, since `sv`
+no commit wrote reads as zero, and the space keeps its count, since Bedrock
 has no op that shrinks a space. All-zero bytes after the schema are the
 type's empty value. A start that finds no entry makes the space under
 the table, the default store, which owns it, writes the header and the
@@ -2366,12 +2382,12 @@ key-value store's, which a compaction reclaims (docs/kv.md 4).
 
 A raw space of three blocks (docs/source.md 9), no key-value page in it.
 Its id is the first 16 bytes of SHA-256 of the 12 bytes `garden boot`
-and its NUL: a heap's derivation with an empty path. `sv` creates it with
+and its NUL: a heap's derivation with an empty path. Bedrock creates it with
 three blocks when the store has none, at a boot from it and at a test
 run with an init, gives init a capability to it with READ and WRITE
 (the capability of `SYS_BOOT_WORDS`, cell/sys.h), and refuses `SPACE_OPEN` of its id to
 every cell but the replicator, which watches the boot space and gets READ
-alone, since whoever writes it chooses the `sv` that runs as PID 1.
+alone, since whoever writes it chooses the Bedrock binary that runs as PID 1.
 Block *k* is slot *k*: 0 **current**, the root a boot with no binary
 boots; 1 **good**, the one it falls back to; 2 **trial**, the one a
 stage writes. A slot, `struct sys_boot_slot` and the two regions after
@@ -2382,17 +2398,17 @@ it:
 | 0 | 8 | magic | the bytes `GRDNSLOT`, the integer `0x544F4C534E445247` |
 | 8 | 4 | version | 2 |
 | 12 | 4 | state | 0 empty, 1 a root |
-| 16 | 4 | attempts | the boots of this slot as current that `sv` counted since it was written: 0 to 2, see below |
+| 16 | 4 | attempts | the boots of this slot as current that Bedrock counted since it was written: 0 to 2, see below |
 | 20 | 4 | line_len | the line's bytes, 0 to 1,023 |
-| 24 | 8 | sv_size | the `sv` binary's bytes, 1 to 1,044,480 |
+| 24 | 8 | bedrock_size | the Bedrock binary's bytes, 1 to 1,044,480 |
 | 32 | 8 | init_size | init's binary's bytes, 1 to 1,048,576 |
 | 40 | 32 | root | the root's hash, below |
-| 72 | 32 | sv_hash | SHA-256 of the `sv` binary |
+| 72 | 32 | bedrock_hash | SHA-256 of the Bedrock binary |
 | 104 | 32 | init_hash | SHA-256 of init's binary |
 | 136 | 120 | | zero |
 | 256 | 1,024 | line | the line, its bytes then NUL to the end of the field |
 | 1,280 | 2,816 | | zero |
-| 4,096 | 1,044,480 | | the `sv` binary, zero after its size |
+| 4,096 | 1,044,480 | | the Bedrock binary, zero after its size |
 | 1,048,576 | 1,048,576 | | init's binary, zero after its size |
 
 The table above is the **packaged slot, version 2**. A **local G source
@@ -2409,21 +2425,21 @@ bytes and line of version 2.
 | 256 | 1,024 | Counted pairs of 32-byte code hash and 32-byte executable SHA-256, root first, then its reachable programs. Unused pairs are zero. |
 
 The checksum is SHA-256 of the nine bytes `GRDNBOOT3`, source hash,
-supervisor digest, C init digest, little-endian program count and the
+Bedrock digest, C init digest, little-endian program count and the
 counted pairs in order. Source and the local SDK establish provenance
-at staging. The boot space protects the resulting record. The supervisor
+at staging. The boot space protects the resulting record. Bedrock
 checks the checksum and both inline binaries before executing the slot.
 Init obtains each program from the byte cache and checks its code trailer.
 Current inherits confirmation only when good holds the same build binding.
 A rebuild under the same source hash can therefore use the ordinary attempt
 budget and fall back to the earlier build.
 Collection keeps all listed executable digests. Version 2 slots keep
-their existing hash, checks and bootstrap binaries. An older supervisor
+their existing hash, checks and bootstrap binaries. An older Bedrock
 refuses a version 3 slot. Boot a disk containing a source current with a
 version 3-capable image.
 
 A slot never written reads as zero, and is empty. **The packaged root's hash** is
-SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
+SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the Bedrock
 binary's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the binary init starts for it, 64 lowercase hexadecimal
@@ -2438,7 +2454,7 @@ An AP root may also name `replicator=` to run an ordinary KVR cell on AP. It tak
 An AP root built when Mac console port 6 carried the account profile needs
 the runner from that build,
 including when selected as `good` or by `system=`. The stored root runs its
-own supervisor and init. To update a named development disk, boot that
+own Bedrock and init. To update a named development disk, boot that
 same disk with the new binaries on the command line, stage the new AP root,
 and activate it. Keep the matching earlier runner to boot an earlier AP
 root. The standalone app pairs its starter disk with its bundle version.
@@ -2449,7 +2465,7 @@ numbers and hashes. The binaries the line names live in the binary cache, above,
 collection keeps every hash a slot names, and deletes nothing when it
 cannot read a slot whole. `gpu=` came after the other
 four, with no new version: a line without it is read as before, an init
-from before it refuses a line that has it and an `sv` from before it
+from before it refuses a line that has it and a Bedrock binary from before it
 makes no ring for one, so a root that pairs either with a GPU cell ends
 at its init's start. `home=` came after it the same way: it names the
 binary that is on screen when nothing else is (sys.home), which init
@@ -2465,7 +2481,7 @@ Home client also ends the run. Init reserves the Home label and refuses
 
 A word added with no new version is a line an earlier init cannot read.
 An init from before `home=`, and one from before `gpu=`, kept such a
-slot's `sv` and init at a collection and took what its line names for
+slot's Bedrock and init at a collection and took what its line names for
 garbage: run on a store whose other slots hold a later root, by
 `system=`, an activation or an earlier checkout, its collection deletes
 that root's binaries, and the root does not boot until they are pushed
@@ -2474,17 +2490,17 @@ does one that meets a slot of another version; the earlier ones cannot
 be mended from here. Whether the next word comes with a new slot
 version is not decided.
 
-**What `sv` checks** before it trusts a packaged slot, each a refusal that says
+**What Bedrock checks** before it trusts a packaged slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and
 within their regions; the line's length below 1,024 and its bytes,
 before it no NUL and after it all NUL; SHA-256 of each binary equal to
 its hash; the root's hash equal to the hash of the three. A slot that
-fails any is not a root, and nothing of it runs. `sv` reads no other
+fails any is not a root, and nothing of it runs. Bedrock reads no other
 field of a slot, and of the line only whether a word begins `gpu=`: for
 such a root it opens the GPU port and makes the GPU ring, which it
 gives init (docs/m7.md 4), and for no other, since only a GPU cell
 uses the ring. Init parses the line, reading it from the slot that
-`sv`'s `WORDS` names.
+Bedrock's `WORDS` names.
 
 Version 2 replaced version 1, whose line was at most 231 bytes, before
 anyone kept a root that could not be staged again from the binary cache.
@@ -2499,7 +2515,7 @@ file's history, not here.
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Each commits the boot space with its
-own store, with `SYNC`. `sv` writes one field, current's attempts, and
+own store, with `SYNC`. Bedrock writes one field, current's attempts, and
 only while current is **on trial**. It compares packaged root hashes or
 source-slot build bindings to identify the build good holds.
 At a boot from a current on trial it adds one and commits with the flush
@@ -2508,10 +2524,10 @@ instead and counts nothing, and so it does when the store has no room
 to count, since an uncounted boot of a root that fails would be
 restarted for ever. The count chooses between current and good and
 nothing else: when good holds no root, never declared or a slot that
-fails its check, current is all there is and `sv` boots it, saying so,
+fails its check, current is all there is and Bedrock boots it, saying so,
 with its attempts spent or uncounted; a root that ran is not refused for
 want of another. A current whose root good holds was declared good: its
-boots are not counted. When the init of a current ends, `sv` restarts
+boots are not counted. When the init of a current ends, Bedrock restarts
 only if good held another root to reach when the slot was chosen, and
 powers off otherwise: a life in which the root was declared good
 restarts once more at its init's end, into a boot that is not counted.

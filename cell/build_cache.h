@@ -9,6 +9,7 @@
  * the object. Init's drop of its end gives the rest up. */
 #ifndef CELL_BUILD_CACHE_H
 #define CELL_BUILD_CACHE_H
+#include "cell/build.h"
 #include "cell/init.h"
 #include "cell/sys.h"
 #include "lib/sha256.h"
@@ -29,13 +30,36 @@ static inline void build_toolchain(
     sha256_final(&h, id);
 }
 
+/* Source's explicit builds on the private channel. A runtime fits in
+ * the shared transfer buffer. On a selected app miss init returns its
+ * verified link addresses instead of INIT_E_NOBINARY. A hit returns just
+ * the app's byte hash, since the caller will start it in the guest. */
+enum export_kind { EXPORT_PROGRAM, EXPORT_RUNTIME, EXPORT_LINK };
+struct build_export {
+    uint32_t kind, size;
+    uint8_t  program[32], runtime[32];
+};
+struct build_link {
+    uint64_t address[3];
+};
+
+static inline void link_toolchain(
+    const uint8_t sdk[32], const uint8_t runtime[32], uint8_t id[32]) {
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, "garden-link-v1", 14);
+    sha256_update(&h, sdk, 32);
+    sha256_update(&h, runtime, 32);
+    sha256_final(&h, id);
+}
+
 struct build_identity {
     uint8_t program[32], toolchain[32];
 };
 /* On the same private endpoint a source hash asks for the root code hash
  * of that exact local closure. Both hashes are 32 bytes, an error is int64_t. */
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
-#define BUILD_REQUEST_NS      UINT64_C(90000000000)
+#define BUILD_REQUEST_NS      ((BUILD_SECONDS + 30) * UINT64_C(1000000000))
 struct build_request {
     struct build_identity identity;
     uint8_t               source[32]; /* for staging: restrict lookup to this checked closure */
@@ -51,7 +75,7 @@ struct build_edge {
 };
 struct build_metadata {
     uint32_t version, size, count;
-    uint8_t  binary[32], supervisor[32];
+    uint8_t  binary[32], bedrock[32];
 };
 struct build_error_reply {
     int64_t status;
@@ -62,6 +86,8 @@ struct build_result {
     struct build_metadata meta;
     struct build_edge     edges[BUILD_EDGES_MAX];
 };
+_Static_assert(sizeof(struct build_export) == 72, "private cache lookup");
+_Static_assert(sizeof(struct build_link) == 24, "link addresses distinct from a hash or status");
 _Static_assert(sizeof(struct build_metadata) == 76, "cache metadata layout");
 _Static_assert(sizeof(struct build_edge) == 33, "typed cache edge");
 _Static_assert(sizeof(struct build_result) <= SYS_MSG_MAX, "one private build reply");

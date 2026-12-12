@@ -111,11 +111,15 @@ enum source_ap_op {
  * with base = SHA-256(base commit || working tree), each 32 bytes, zero for
  * an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
-#define SOURCE_EXPORT_PUBLIC                                             \
-    0x100 /* PUBLISH: export reachable bytes to the public blob provider \
-           */
+/* PUBLISH: export reachable bytes to the public blob provider. */
+#define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
+/* RUNTIME builds sys.runtime at where and returns its hex digest on OUT.
+ * LINK builds name at where with the runtime digest in other and returns
+ * its 32-byte digest on OUT for the gateway to use in START. */
+#define SOURCE_RUNTIME     0x400
+#define SOURCE_LINK        0x800
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
@@ -184,8 +188,8 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
 /* The most bytes one BLOB_READ answers: one range of the filesystem's
  * (apps/fs_wire.h, FS_WINDOW). A reader asks on from where the last
  * answer ended until one is shorter than this, so it takes a blob at its
- * own pace. An answer must fit the 4 MiB sv keeps for the agent port
- * while the Mac does not read (sv/port.h, PORT_OUT_MAX), with its record
+ * own pace. An answer must fit the 4 MiB Bedrock keeps for the agent port
+ * while the Mac does not read (bedrock/port.h, PORT_OUT_MAX), with its record
  * headers: the gateway ends on a send that buffer refuses, and the Mac
  * has read all of an answer before the next is asked for, so one that
  * fits is not refused for the Mac's reading late. Only records nobody

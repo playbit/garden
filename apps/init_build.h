@@ -5,7 +5,7 @@
  * following any edge. */
 #define COMPILED_KEY   65u
 #define BUILD_TAG_SIZE 32u
-static const uint8_t no_supervisor[32];
+static const uint8_t no_bedrock[32];
 
 static void compiled_key(
     uint8_t key[COMPILED_KEY], const uint8_t program[32], const uint8_t toolchain[32]) {
@@ -102,7 +102,79 @@ static int mark_key(const uint8_t* key, uint32_t len) {
     memcpy(m->key, key, len);
     return 1;
 }
-static int64_t mark_compiled(struct kv* s, int64_t t) {
+
+/* The cache also holds Bedrock processes, arbitrary PUSH bytes and runtime
+ * artifacts. Only a possible flat binary has a runtime dependency. Use
+ * the size words Bedrock checks, independent of the current target and ISA. */
+static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
+    if (size < SYS_BINARY_SHARED + sizeof(uint64_t))
+        return NULL;
+    uint64_t blocks, shared;
+    memcpy(&blocks, image + SYS_BINARY_RAM, sizeof blocks);
+    memcpy(&shared, image + SYS_BINARY_SHARED, sizeof shared);
+    if (blocks > SYS_RAM_BLOCKS_MAX || blocks * SYS_BLOCK_SIZE < size + SYS_POOL_MIN
+        || shared > size)
+        return NULL;
+    return image + SYS_BINARY_RUNTIME;
+}
+
+#define CACHE_PREFIX (SYS_BINARY_SHARED + sizeof(uint64_t))
+/* Read only the header. A cold collection needs neither an object pool
+ * slot nor the compiler. Keep the verified frozen copy authoritative
+ * while a live cell, fork or desktop restart holds it. A positive result
+ * is the byte count of the whole artifact. */
+static int64_t cache_prefix(
+    struct kv* s, int64_t t, const uint8_t key[BINARY_KEY], uint8_t prefix[CACHE_PREFIX]) {
+    /* An unused object may outlive its entry after a sweep. Only a
+     * stored artifact counts as something the next sweep can free. */
+    const uint8_t* value;
+    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
+    if (n < 0)
+        return n == KV_E_NOTFOUND ? 0 : n;
+    struct binary_entry e;
+    if (entry_read(value, n, &e) < (int64_t)CACHE_PREFIX)
+        return 0;
+    int64_t slot = object_holding(key + 1);
+    if (slot >= 0) {
+        const struct object* o = &objects[slot];
+        if (o->size != e.size)
+            return 0;
+        if (!cell_mem_copy(o->mem, 0, prefix, CACHE_PREFIX, SYS_RIGHT_READ))
+            fail("bug: cannot read a cached binary header");
+        return (int64_t)o->size;
+    }
+    int64_t h = cell_space_open(cell_store_handle(), e.space);
+    if (h < 0)
+        return h == SYS_E_INVALID ? 0 : h;
+    uint64_t va = cell_space_reserve(h, 1);
+    int64_t  r = va ? cell_space_snapshot_at(h, 0, 1, va, NULL) : SYS_E_FULL;
+    if (r == 0)
+        memcpy(prefix, (const uint8_t*)(uintptr_t)va, CACHE_PREFIX);
+    cell_assert(cell_space_close(h) == 0);
+    return r < 0 ? r : (int64_t)e.size;
+}
+
+/* One terminal edge per reachable executable. A digest can name bytes
+ * absent from the cache (in particular the embedded runtime). Check the
+ * tag before retaining anything. A start still hashes the complete pair
+ * and Bedrock validates the ABI. */
+static int64_t mark_runtime(struct kv* s, int64_t t, const uint8_t* id) {
+    if (!id)
+        return 0;
+    uint8_t key[BINARY_KEY], prefix[CACHE_PREFIX];
+    binary_key(key, id);
+    if (marked(key, BINARY_KEY))
+        return 0;
+    int64_t size = cache_prefix(s, t, key, prefix);
+    if (size < 0)
+        return size;
+    if (size <= SYS_RUNTIME_HEADER || (uint64_t)size > SYS_RUNTIME_MAX
+        || memcmp(prefix, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
+        return 0;
+    return mark_key(key, BINARY_KEY) ? 0 : SYS_E_FULL;
+}
+
+static int64_t mark_cache(struct kv* s, int64_t t) {
     mark_count = 0;
     struct kv_cursor c;
     uint8_t          prefix = 'i';
@@ -114,6 +186,8 @@ static int64_t mark_compiled(struct kv* s, int64_t t) {
          * Refuse before the sweep writes anything. A v1-only store still collects. */
         if (c.key_len == COMPILED_KEY && !build_jobs)
             return INIT_E_COMPILER;
+        if (c.key_len == BINARY_KEY && rooted(c.key + 1) && !mark_key(c.key, c.key_len))
+            return SYS_E_FULL;
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
             && (((rooted(c.key + 1) || catalog_names(c.key + 1))
@@ -153,5 +227,21 @@ static int64_t mark_compiled(struct kv* s, int64_t t) {
                 return SYS_E_FULL;
         }
     }
-    return 0;
+    /* Stop at the original frontier. Runtime artifacts have no children. */
+    uint32_t count = mark_count;
+    for (uint32_t i = 0; i < count; i++) {
+        if (marks[i].len != BINARY_KEY)
+            continue;
+        uint8_t prefix[CACHE_PREFIX];
+        int64_t size = cache_prefix(s, t, marks[i].key, prefix);
+        if (size < 0)
+            return size;
+        r = mark_runtime(s, t, runtime_digest(prefix, (uint64_t)size));
+        if (r < 0)
+            return r;
+    }
+    uint32_t stored = mark_count;
+    r = mark_runtime(s, t, draft_runtime);
+    draft_kept_runtime = mark_count > stored;
+    return r;
 }

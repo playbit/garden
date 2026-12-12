@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Change one live label's runtime in a disposable instance, after gmake."""
+"""Change one live runtime, collect and restart offline on a disposable disk."""
 from hashlib import sha256
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,8 @@ def exercise(tmp):
 
     def garden(op, *args, ok=True):
         cmd = [BUILD / "garden", op, "-n", name, *args]
-        r = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        r = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=60,
+                           env=dict(os.environ, GARDEN_PROFILE=str(tmp)))
         reply = r.stdout + r.stderr
         assert (r.returncode == 0) == ok, (cmd, reply)
         return reply
@@ -66,9 +68,18 @@ def exercise(tmp):
     a, boot = pair(probe, src)
     b, other = pair(probe, changed)
     assert boot != other and (len(other) - 67) % 4 == 1
-    try:
+
+    def boot_offline():
         garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
-               "incognito=1", "gateway=0", "_build/apps/gateway.g.bin")
+               "gateway=0", "_build/apps/gateway.g.bin")
+
+    disk = tmp / "disk.img"
+    with disk.open("xb") as f:
+        f.truncate(512 << 20)
+    link = BUILD / (name + ".store.img")
+    link.symlink_to(disk)
+    try:
+        boot_offline()
         first = push(a)
         garden("start", first, "witness", "discard")
         garden("start", first, "edit")
@@ -99,25 +110,67 @@ def exercise(tmp):
         assert runtime_id in garden("binaries")
         garden("start", second, "peer")
         peer = observe(7)["peer"]
+        # A failed replacement leaves the old app and its dependency pinned.
+        missing = bytearray(b)
+        missing[24:56] = b"\xaa" * 32
+        assert "refused: -1" in garden("start", push(missing), "peer", ok=False)
+        assert observe(7)["peer"] == peer
+        assert f"pin app/peer: {second}" in garden("binaries")
         garden("start", first, "edit")
         restored = observe(1)
         assert restored["edit"] != after["edit"] and restored["peer"] == peer
         assert observe(7)["peer"] == peer
         garden("stop", "-w", "5", str(peer[0]))
+        # Only app/peer retains the stopped C app. No pin names its runtime.
         garden("collect")
-        assert runtime_id not in garden("binaries")
-        push(other)
-        for app in ["tests/runtime.c", "tests.hello.main"]:
-            binary, runtime = pair(app, changed)
-            assert runtime == other
-            out = garden("start", "-w", "30", push(binary), "check")
-            assert "exited with 0" in out, out
+        listing = garden("binaries")
+        assert f"pin app/peer: {second}" in listing and runtime_id in listing, listing
+        binary, runtime = pair("tests/runtime.c", changed)
+        assert runtime == other
+        assert "exited with 0" in garden("start", "-w", "30", push(binary), "check")
+        garden("unpin", "app/check")
+        # A pinned G app that has never started shares the same dependency.
+        binary, runtime = pair("tests.hello.main", changed)
+        assert runtime == other
+        g_app = push(binary)
+        garden("pin", "saved-g", g_app)
+        (tmp / "upload.bin").write_bytes(runtime)
+        assert "held already" in garden("push", tmp / "upload.bin")
         final = observe(1)
         for label in before.keys() - {"edit"}:
             assert final[label] == before[label]
         print("restored the boot runtime, witness uninterrupted")
-    finally:
         garden("halt")
+        boot_offline()
+        # Collect with an empty object pool. Neither host uploads nor starts
+        # can teach this init which runtime the two pins need.
+        garden("collect")
+        listing = garden("binaries")
+        assert listing.count(runtime_id) == 1 and f"binary {runtime_id}:" in listing, listing
+        assert f"pin saved-g: {g_app}" in listing and f"pin app/peer: {second}" in listing
+        garden("start", first, "witness", "discard")
+        garden("start", second, "peer")
+        peer = observe(7)["peer"]
+        garden("stop", "-w", "5", str(peer[0]))
+        garden("unpin", "app/peer")
+        garden("halt")
+        boot_offline()
+        garden("collect")
+        listing = garden("binaries")
+        assert second not in listing and runtime_id in listing, listing
+        assert "exited with 0" in garden("start", "-w", "30", g_app, "offline")
+        garden("unpin", "saved-g")
+        garden("unpin", "app/offline")
+        garden("collect")
+        listing = garden("binaries")
+        assert runtime_id not in listing and g_app not in listing, listing
+        print("C and G restarted offline, last unpin released the shared runtime")
+    finally:
+        try:
+            if (BUILD / (name + ".pid")).exists():
+                garden("halt")
+        finally:
+            link.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

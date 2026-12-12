@@ -23,7 +23,7 @@ JOIN, LEAVE, SEND = 0x10, 0x14, 0x20
 
 
 def console(name):
-    return (BUILD / (name + ".console")).read_text(errors="replace").rsplit("sv: mounted share garden at /garden", 1)[-1]
+    return (BUILD / (name + ".console")).read_text(errors="replace").rsplit("bedrock: mounted share garden at /garden", 1)[-1]
 
 
 def wait(name, check, what):
@@ -123,10 +123,10 @@ def run(host):
                 boot(name)
                 current = pong.garden("roots", name).stdout.split("good:", 1)[0]
                 assert "current: root " + packaged in current
-                sv, init = re.search(r"sv ([0-9a-f]{64}), [0-9]+ bytes; init ([0-9a-f]{64}),", current).groups()
+                bedrock, init = re.search(r"bedrock ([0-9a-f]{64}), [0-9]+ bytes; init ([0-9a-f]{64}),", current).groups()
                 roles = re.search(r"^  line: (.+)$", current, re.M)[1].split()
                 assert any(role.startswith("replicator=") for role in roles)
-                staged = pong.garden("stage", name, "sv=" + sv, "init=" + init,
+                staged = pong.garden("stage", name, "bedrock=" + bedrock, "init=" + init,
                                      *roles, "storeowner=_build/tests/accountstore.bin").stdout
                 root = re.search(r"staged the root ([0-9a-f]{64})", staged)[1]
                 assert fixture_root is None or root == fixture_root

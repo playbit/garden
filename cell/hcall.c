@@ -6,7 +6,7 @@
 
 /* The ring and the doorbell are ABI constants, so nothing here needs
  * initialization: the fault path works from the first instruction of
- * _start. cell_init checks that the boot info sv wrote agrees. */
+ * _start. cell_init checks that the boot info Bedrock wrote agrees. */
 static volatile struct sys_ring* const  ring = (volatile struct sys_ring*)SYS_RING_IPA;
 static volatile struct sys_event* const cq = (volatile struct sys_event*)SYS_CQ_IPA;
 
@@ -19,7 +19,7 @@ static uint32_t ring_next(uint32_t pos) {
 /* The slots of pushed MSG_RECVs not yet served (cell_msg_recv): a refusal
  * other than SYS_E_CLOSED, which comes with its CLOSED event, is a bug in
  * the program and ends the cell, since nobody reads a pushed slot's
- * result. sv answers the WAIT of the same doorbell SYS_E_INVALID instead
+ * result. Bedrock answers the WAIT of the same doorbell SYS_E_INVALID instead
  * of parking the cell, so the doorbell returns and the check below ends
  * the cell; a pull pushed by other means than cell_msg_recv ends it at
  * cell_wait's assertion of the WAIT's result instead. At most
@@ -95,9 +95,9 @@ int64_t hcall_flags(
     uint64_t e,
     uint64_t f) {
     uint32_t pos = ring_enqueue(op, a, b, c, d, e, f);
-    ring->slots[pos].flags = flags; /* before the doorbell: sv reads the slot then */
+    ring->slots[pos].flags = flags; /* before the doorbell: Bedrock reads the slot then */
     cell_ring_doorbell();
-    cell_assert(ring->tail == ring->head); /* sv drained everything */
+    cell_assert(ring->tail == ring->head); /* Bedrock drained everything */
     return ring->slots[pos].result;
 }
 
@@ -129,7 +129,7 @@ void cell_write(const void* p, uint64_t n) {
         return;
     }
     /* The heap, a data stack or the launcher's signal stack passes through
-     * cell RAM, the only range sv accepts for WRITE. */
+     * cell RAM, the only range Bedrock accepts for WRITE. */
     static uint8_t bounce[SYS_WRITE_MAX];
     const uint8_t* src = p;
     while (n > 0) {
@@ -193,7 +193,7 @@ int64_t cell_msg_send(
     return cell_msg_send_attached(endpoint, payload, size, caps, count, flags);
 }
 
-/* Two slots and one doorbell: sv serves them in order under its lock, so
+/* Two slots and one doorbell: Bedrock serves them in order under its lock, so
  * the message is sent before the cell waits, and a WAIT after a refused
  * send completes at once with 0 (cell/sys.h, SYS_OP_WAIT). Both slots go
  * in the same doorbell or that rule would not see the send: slots pushed
@@ -228,7 +228,7 @@ int64_t cell_msg_send_pull_wait(
         count == 0 ? 0 : (uint64_t)(uintptr_t)caps,
         count,
         0);
-    ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
+    ring->slots[send].flags = flags; /* before the doorbell: Bedrock reads the slot then */
     if (pull != 0) {
         uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)pull, 1, 0, 0, 0, 0);
         ring->slots[pos].flags = SYS_RECV_IF_SENT;
@@ -236,7 +236,7 @@ int64_t cell_msg_send_pull_wait(
     }
     uint32_t wait = ring_enqueue(SYS_OP_WAIT, until, 0, 0, 0, 0, 0);
     cell_ring_doorbell();
-    cell_assert(ring->tail == ring->head); /* sv drained everything */
+    cell_assert(ring->tail == ring->head); /* Bedrock drained everything */
     int64_t sent = ring->slots[send].result;
     int64_t unread = ring->slots[wait].result;
     /* It waited for an event unless this send was refused or the deadline came first. */
@@ -244,7 +244,7 @@ int64_t cell_msg_send_pull_wait(
     /* The caller counts the credit by the send's result alone: out now
      * behind 0, and out once the send's TAKEN or CLOSED is read behind a
      * seq. The pull's own, checked as any pushed pull's
-     * (cell_ring_doorbell), does not tell whether sv made it: 0 behind a
+     * (cell_ring_doorbell), does not tell whether Bedrock made it: 0 behind a
      * refused send or one still pending as the pull is served, and 0 again
      * behind one that completed once a message that waited on the endpoint
      * used the credit. */
@@ -317,8 +317,8 @@ int64_t cell_spawn(
     uint64_t                      count,
     int64_t                       endpoint,
     uint32_t                      rights) {
-    /* Static: sv reads the struct in RAM and writes its out fields there,
-     * and a caller's stack may be a window outside it (lang/crtsv). */
+    /* Static: Bedrock reads the struct in RAM and writes its out fields there,
+     * and a caller's stack may be a window outside it (lang/crtbedrock). */
     static struct sys_cell_spawn a;
     memset(&a, 0, sizeof a);
     memcpy(&a.key, key, sizeof a.key);
@@ -326,7 +326,7 @@ int64_t cell_spawn(
     a.names = (uint64_t)(uintptr_t)names;
     a.names_count = count;
     a.slot = SYS_CELL_ANY;
-    /* A word past the limit keeps no NUL within it, which sv refuses. */
+    /* A word past the limit keeps no NUL within it, which Bedrock refuses. */
     for (uint32_t i = 0; word != NULL && word[i] != 0 && i < SYS_SPAWN_WORD_MAX; i++) {
         a.name[i] = word[i]; /* Bound: SYS_SPAWN_WORD_MAX */
     }
@@ -337,7 +337,7 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how) {
     return hcall(SYS_OP_CELL_PAUSE, (uint64_t)handle, index, how, 0, 0, 0);
 }
 
-/* sv may append an event while the cell runs (cell/sys.h, "Protocol";
+/* Bedrock may append an event while the cell runs (cell/sys.h, "Protocol";
  * docs/m3.md 2): it writes the entry, then publishes cq_head, and the load
  * barrier here keeps every read of the entry after the read of the
  * counter. */
@@ -370,7 +370,7 @@ const struct sys_event* cell_event_peek(uint32_t k) {
     return (const struct sys_event*)&cq[(tail + k) % SYS_CQ_ENTRIES];
 }
 
-/* The reads of the entry are done before sv may write its page again. */
+/* The reads of the entry are done before Bedrock may write its page again. */
 void cell_event_done(void) {
     cell_assert(ring->cq_head != ring->cq_tail);
     __asm__ volatile("dmb ish" ::: "memory");
@@ -381,7 +381,7 @@ void cell_event_done(void) {
  * newest first, so that each is read before it is written over, and the
  * oldest page is released: the k-th is gone, the rest in their order.
  * The pages moved between are the unread ones, [cq_tail, cq_head), which
- * are the cell's and which sv writes only once released (cell/sys.h,
+ * are the cell's and which Bedrock writes only once released (cell/sys.h,
  * "Protocol"); cell_event_done's barrier puts the moves before the
  * release. Only the header and the payload's size are copied. */
 void cell_event_remove(uint32_t k) {
@@ -400,7 +400,7 @@ void cell_event_remove(uint32_t k) {
     cell_event_done();
 }
 
-/* sv completes a WAIT with an event to show, or with 0 when the program
+/* Bedrock completes a WAIT with an event to show, or with 0 when the program
  * pushed a MSG_SEND into this doorbell and it was refused (cell/sys.h,
  * SYS_OP_WAIT): the caller's to tell apart. A refused pull pushed by other
  * means than cell_msg_recv is SYS_E_INVALID and ends the cell here. */
@@ -465,8 +465,8 @@ uint64_t cell_ticks_per_second(void) {
 }
 
 /* Called from cell/start.S after the launcher entered the app. .bss is zero because the
- * RAM was when sv gave it (cell/sys.h, SYS_CELL_RAM_SIZE); the checks pair
- * with what sv wrote before boot (sv/main.c). */
+ * RAM was when Bedrock gave it (cell/sys.h, SYS_CELL_RAM_SIZE); the checks pair
+ * with what Bedrock wrote before boot (bedrock/main.c). */
 void cell_init(const struct sys_boot_info* boot) {
     cell_assert((uint64_t)(uintptr_t)boot == SYS_BOOT_INFO_IPA);
     cell_assert(boot->magic == SYS_BOOT_MAGIC);
@@ -474,7 +474,7 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(boot->ram_size == SYS_CELL_RAM_SIZE);
     cell_assert(boot->ring_ipa == SYS_RING_IPA);
     cell_assert(boot->ring_size == SYS_RING_SIZE);
-    cell_assert((boot->flags & ~(uint64_t)SYS_CELL_DISCARD) == 0); /* sv's write_boot_state */
+    cell_assert((boot->flags & ~(uint64_t)SYS_CELL_DISCARD) == 0); /* Bedrock's write_boot_state */
     cell_assert(
         boot->boot_grants == 0 || (boot->boot_grants == 1 && boot->boot_rights == SYS_RIGHT_RECV));
     cell_assert(ring->magic == SYS_RING_MAGIC);
@@ -500,7 +500,7 @@ __attribute__((weak)) const uint32_t cell_starts_itself = 0;
 
 /* Called from cell/start.S once cell_init is done, or from the program's
  * cell_main once its own start is (cell_starts_itself): CELL_READY with a
- * doorbell of its own, so that sv hears it before the program's entry
+ * doorbell of its own, so that Bedrock hears it before the program's entry
  * runs, and the holder of the cell's Cell handle with it (cell/sys.h,
  * SYS_OP_CELL_READY). What ends the cell before this ends it in its start. */
 void cell_ready(void) {
@@ -516,14 +516,14 @@ void cell_ready(void) {
  * not allow, as a permission fault does: Linux sets a clear flag itself
  * where the mapping allows the access, and signals the fault where it
  * does not (arch/arm64/mm/fault.c, do_page_fault). A store into a clean
- * block's read-only grant (sv/space.c, window_update) reports one when
- * its page's entry is old, esr 0x9200004b. Garden's kernel leaves the
+ * block's read-only grant (bedrock/space.c, window_update) reports one when
+ * its page's entry is old, esr 0x9200004b. Garden's Linux kernel leaves the
  * flag to software (no ARM64_HW_AFDBM) and makes old every page that
  * compaction moves (no SWAP, so a migration entry keeps no young bit),
  * as it moves most of them during a large read of the store. A store
  * into the binary's shared code (cell/sys.h, SYS_BINARY_SHARED) reports
- * either, by whether its page is old: sv refuses both alike, by address
- * and direction (sv/cell.c, ram_access), and the cell ends with its fault
+ * either, by whether its page is old: Bedrock refuses both alike, by address
+ * and direction (bedrock/cell.c, ram_access), and the cell ends with its fault
  * record. */
 static int resolve_fault(const struct sys_fault* fault) {
     uint64_t at = fault->far;

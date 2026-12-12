@@ -5,19 +5,19 @@
  * every host call a start makes but one. A CELL_FORK that returns SYS_E_FULL
  * is said and made again with the same handle, which the refusal left in
  * this cell's table, and must then succeed. Alone the host refuses nothing
- * and every spawn succeeds at once; with refuse=<n> before the binary sv
- * refuses the n-th of those host calls in place of making it (sv/vm.h), so
+ * and every spawn succeeds at once; with refuse=<n> before the binary Bedrock
+ * refuses the n-th of those host calls in place of making it (bedrock/vm.h), so
  * the injecting call fails once. The numbers are a host's that shares the
  * binary (cell/sys.h, SYS_BINARY_SHARED); one that copies it makes no view
  * and one grant fewer. Values 1..12 cover a new slot (thread,
- * RAM, sv's view of the shared binary, the seal's pipe, clone, pidfd,
+ * RAM, Bedrock's view of the shared binary, the seal's pipe, clone, pidfd,
  * eventfd, the listener and four grants: runtime, shared binary, the rest of
  * the start's blocks and the boot state; cell/sys.h, SYS_BINARY_SHARED).
- * Values 13..22 cover a reused slot, which keeps its supervisor thread and
+ * Values 13..22 cover a reused slot, which keeps its Bedrock thread and
  * RAM backing.
  *
  * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
- * 64. Call 777 creates the next 64-slot chunk of the supervisor table:
+ * 64. Call 777 creates the next 64-slot chunk of Bedrock table:
  * 22 above, 10 for slot 1 used again, and 12 for each of the slots 2 to 63.
  * A refused spawn retries with the same capability and must succeed. On
  * machines with room for fewer than 65 cells, the test reports the skipped
@@ -38,8 +38,8 @@
 
 static const char hello[] = "hello from entry 1";
 
-/* The cells that fill the first chunk of sv's table (sv/sv.h,
- * SV_CHUNK_SLOTS, 64) beside entry 0: the slots 1 to 63. */
+/* The cells that fill the first chunk of Bedrock's table (bedrock/bedrock.h,
+ * BEDROCK_CHUNK_SLOTS, 64) beside entry 0: the slots 1 to 63. */
 #define FILLERS 63
 
 static void say(const char* text) {
@@ -79,7 +79,7 @@ static void child(void) {
 
 /* Entry 2: a cell that fills a slot until its Cell handle is dropped. */
 static void filler(void) {
-    for (;;) { /* Bound: sv ends the cell */
+    for (;;) { /* Bound: Bedrock ends the cell */
         (void)cell_event_wait();
         cell_event_done();
     }
@@ -87,7 +87,7 @@ static void filler(void) {
 
 /* The cells that fill the first chunk, each made again once when the host
  * refuses it: 1 when they are all there, or 0 when one was refused twice
- * running, which is sv's limit of cells or the machine's memory and no
+ * running, which is Bedrock's limit of cells or the machine's memory and no
  * host call's refusal. */
 static int fill(uint32_t* refused) {
     for (uint32_t i = 0; i < FILLERS; i++) {
@@ -107,7 +107,7 @@ static int fill(uint32_t* refused) {
 
 /* One spawn of entry 1 with a SEND clone of s, made again once when the
  * host refuses it; its line on r; then its exit. How many were refused.
- * With limited not NULL, a spawn refused twice running is sv with no room
+ * With limited not NULL, a spawn refused twice running is Bedrock with no room
  * for the cell, as in fill: *limited is 1, nothing was spawned and none
  * refused. */
 static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited) {
@@ -166,9 +166,10 @@ static void parent(void) {
         refused += spawn_one(r, s, "third", &limited); /* the first slot of a chunk never made */
     }
     if (limited) {
-        SAY("refuse: sv has no room for 65 cells: no start into a second chunk of its table\n");
+        SAY("refuse: Bedrock has no room for 65 cells: no start into a second chunk of its "
+            "table\n");
     }
-    EXPECT(refused <= 1, "sv refuses one host call");
+    EXPECT(refused <= 1, "Bedrock refuses one host call");
     if (refused == 0) {
         SAY("refuse: ok, no spawn refused\n");
     } else {

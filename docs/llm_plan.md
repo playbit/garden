@@ -200,7 +200,7 @@ with what of the records only the Mac read (step 12).
 flowchart LR
   H["Home's coroutines"] -- "ASK, TEXT, GO / PIECE, DONE" --> L["llm cell<br/>tokenizer, template, op graph"]
   F["sys.fs<br/>the model's public blob"] -- "MODEL's Space, at the cell's start<br/>(init's SHARE_GRANT)" --> L
-  L -- "a 2 MiB block of MODEL<br/>at its first read" --> S["sv<br/>the store's blocks"]
+  L -- "a 2 MiB block of MODEL<br/>at its first read" --> S["Bedrock<br/>the store's blocks"]
   L -- "std.wgpu: buffers, qwen4.wgsl, dispatches" --> G["gpu cell"] --> V["vzrun's Dawn"]
 ```
 

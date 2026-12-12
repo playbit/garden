@@ -26,7 +26,8 @@ $(WORKER_BUILD)/cell.flags: force-worker-flags
 $(SDK_OBJS): $(WORKER_BUILD)/cell.flags
 else
 WORKER_C_FLAGS := -Oz -DNDEBUG
-WORKER_CXX_FLAGS := -Oz -DNDEBUG -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination
+# CMake probes the C++ flags before LLVM_ENABLE_LTO takes effect.
+WORKER_CXX_FLAGS := -Oz -DNDEBUG -fvisibility=hidden -flto=full -fwhole-program-vtables -fvirtual-function-elimination
 WORKER_UNWIND := OFF
 WORKER_LTO := Full
 WORKER_EPHEMERAL_CC := OFF
@@ -77,6 +78,14 @@ $(WORKER_BUILD)/worker.ok: deps/llvm/package $(LLVM_SOURCE)/source.ok $(LLVM_PKG
 	@awk '/Machine:.*AArch64/ { arm=1 } /INTERP|NEEDED|DYNAMIC/ { dynamic=1 } END { exit !arm || dynamic }' $(WORKER_BUILD)/elf.txt
 	@touch $@
 
-$(B)/cc-files: $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
+# The worker uses the ordinary object order, with link-selectable defaults
+# in its entry object. The installed SDK and boot stay on the embedded page.
+$(B)/guest-start.o: cell/start.S cell/sys.h $(SDK_REF)/clang.ok linux/compiler/worker.mk Makefile
+	@$(SDK_CC) -mgeneral-regs-only $(CELL_ISA_FLAG) -I$(B) -DCELL_RUNTIME_LINK -c $< -o $@
+$(B)/guest.ld: linux/compiler/guest.ld.S cell/cell.ld cell/sys.h linux/compiler/worker.mk Makefile tools/cell-runtime.py $(RUNTIME).bin $(RUNTIME).elf
+	@$(CC) $(CELL_TARGET) -I. -E -P $< -o $@.tmp
+	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $(RUNTIME).bin --link >> $@.tmp
+	@mv $@.tmp $@
+$(B)/cc-files: $(B)/guest-start.o $(B)/guest.ld $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
 	@python3 linux/compiler/image.py $@ $(GUEST_CC_PACKAGE) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
 -include $(B)/cc-files.d

@@ -1144,17 +1144,14 @@ static uint32_t call_builtin(
             }
             return type_new(ck, TY_REF, elem, 0);
         }
-        case SB_SUPERVISOR: {
+        case SB_BEDROCK: {
             struct def* f = &ck->defs[ck->def];
             uint32_t    body = at(ck, f->node)->c;
             if (f->kind != D_FN || at(ck, f->node)->a || at(ck, body)->kind != N_BLOCK
                 || at(ck, body)->b != n || count_list(ck, args) != 1)
             {
                 check_error(
-                    ck,
-                    8,
-                    "Type",
-                    "supervisor takes one digest as a root function's first statement");
+                    ck, 8, "Type", "bedrock takes one digest as a root function's first statement");
                 return TY_ERR;
             }
             check_expr(ck, args, 0, 0, NULL);
@@ -1168,13 +1165,10 @@ static uint32_t call_builtin(
             }
             if (!valid || !nonzero) {
                 check_error(
-                    ck,
-                    10,
-                    "Literal",
-                    "supervisor needs a nonzero constant SHA-256 in lowercase hex");
+                    ck, 10, "Literal", "bedrock needs a nonzero constant SHA-256 in lowercase hex");
                 return TY_ERR;
             }
-            f->supervisor = lit;
+            f->bedrock = lit;
             return TY_UNIT;
         }
         case SB_ENDPOINT:    return endpoint_type(ck, n);
@@ -1537,7 +1531,7 @@ static int spawn_word_ok(struct checker* ck, uint32_t s) {
  * awaits and no block of this cell can run in (lang.md 4, "Cells"). spawn
  * cell f "word" a b names the cell by the word, a string literal no
  * argument can be, since a spawn's arguments are fixed-size. Decision:
- * every spawn of a cell is an opt cell, None when sv answers that the name
+ * every spawn of a cell is an opt cell, None when Bedrock answers that the name
  * is held, since whether a spawn names its cell is known only once the
  * program's call graph is whole (lang/croot.c, roots_named), after this
  * check has typed it. spawn prog p "word" end: p a prog, the "prog f" the

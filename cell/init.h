@@ -17,7 +17,7 @@
  * next request.
  *
  * STAGE, ACTIVATE, GOOD and ROOTS are the boot space's (docs/store.md,
- * "The boot space"): init holds it from sv's WORDS message, maps it at
+ * "The boot space"): init holds it from Bedrock's WORDS message, maps it at
  * the first of them, or at a boot from it, whose line it reads there,
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
@@ -73,12 +73,12 @@ _Static_assert(
                         /* no slot, every binary object in use, or as many cells of init's */
                         /* running as its table holds (apps/init.c, INIT_CELLS_MAX), */
                         /* SYS_E_BUSY while init reserves the desktop's records during */
-                        /* recovery, or when sv refuses a one-writer program or a space */
+                        /* recovery, or when Bedrock refuses a one-writer program or a space */
                         /* the replicator is writing (cell/sys.h, CELL_SPAWN) */
 #define INIT_STOP 2     /* CELL_STOP of cell and incarnation, unless it holds a role: the  */
                         /* compositor, the gateway, the replicator, the GPU's cell or the */
                         /* source cell, or is a root's home: INIT_E_ROLE, which tells it  */
-                        /* from sv's SYS_E_INVALID for a cell not running or not of that  */
+                        /* from Bedrock's SYS_E_INVALID for a cell not running or not of that  */
                         /* incarnation                                                    */
 #define INIT_HALT 3     /* HALT: the run ends; SYS_HALT_RESTART after a successful ACTIVATE */
 #define INIT_PUSH 4     /* a piece of a binary, the size bytes in the gateway's object: a */
@@ -105,12 +105,14 @@ _Static_assert(
                         /* when it deleted no binary and the store's device has no room */
                         /* to retire a binary's Space or to write init's store, or when */
                         /* the compiled rows reach more keys than a collection marks. */
-#define INIT_STAGE 9    /* a root into the trial slot: hash the sv's binary, init_hash init's, */
-                        /* name the line, each binary in the cache: 0 and the root's hash, the */
-                        /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
-                        /* not hold, INIT_E_TOOBIG for a binary larger than its region of the */
-                        /* slot, KV_E_CORRUPT for an entry that is not its binary (deleted), */
-                        /* SYS_E_INVALID for a bad line or a display owner without a GPU */
+#define INIT_STAGE                                                            \
+    9 /* a root into the trial slot: hash Bedrock's binary, init_hash init's, \
+       */
+      /* name the line, each binary in the cache: 0 and the root's hash, the */
+      /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
+      /* not hold, INIT_E_TOOBIG for a binary larger than its region of the */
+      /* slot, KV_E_CORRUPT for an entry that is not its binary (deleted), */
+      /* SYS_E_INVALID for a bad line or a display owner without a GPU */
 #define INIT_ACTIVATE                                                           \
     10 /* the slot holding root hash, trial, good or current, copied to current \
         */
@@ -138,7 +140,7 @@ _Static_assert(
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
-/* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+/* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
 #define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
 #define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
 #define INIT_E_RETIRING  (-38) /* retirement recorded; this label waits for completion */
@@ -158,7 +160,7 @@ _Static_assert(
 /* The largest binary the cache holds, 160 blocks. The cache keeps a
  * binary in a Space of its own (docs/store.md, "The binary cache"), whose
  * blocks hold writes not yet committed until the one COMMIT that stores
- * it. sv charges them to init's share (cell/sys.h, SYS_DIRTY_SHARE), and
+ * it. Bedrock charges them to init's share (cell/sys.h, SYS_DIRTY_SHARE), and
  * a store past the share ends the cell, so the share less
  * INIT_DIRTY_RESERVE is the most a binary takes: the reserve is for what
  * else init may have written and not committed meanwhile, its own store
@@ -193,7 +195,7 @@ struct init_request {
                                      /* START: its slot's share */
                                      /* of RAM in bytes, 0 for init's, a half of the */
                                      /* machine (apps/init.c, START_SHARE_PART) */
-    uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
+    uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: Bedrock's; ACTIVATE: the root's */
     uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's binary's */
     char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
                                      /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */

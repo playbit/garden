@@ -1,6 +1,6 @@
 /* tests/memory: the M1 step 4 test (docs/m1.md section 5). One cell creates
  * a Memory object, maps it, writes every word, reads every word back, maps
- * the same handle again and gets the same address, and checks that sv
+ * the same handle again and gets the same address, and checks that Bedrock
  * refuses what it should: an unaligned size, a stale handle, handle 0, and
  * more than the pool holds. Then an object of two blocks, which is mapped
  * on a block boundary after the smaller one (cell/sys.h, the window
@@ -142,7 +142,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("read after dropping the final writer failed");
 
     /* A mapping of a block or more is where its host memory is in a block,
-     * and such an object is a mapping of sv's own that begins on one: the
+     * and such an object is a mapping of Bedrock's own that begins on one: the
      * host can then back it with stage-2 blocks, and the runtime maps each
      * with one level-2 block entry. The cell sees the boundary. */
     int64_t            big = cell_mem_create(2 * SYS_BLOCK_SIZE);

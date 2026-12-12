@@ -11,7 +11,7 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
 | A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
-| Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtsv/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
+| Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
 | Native guest compiler | Image builds fetch the [pinned AArch64 Linux package](../deps/llvm/guest-package) with the static LLVM worker, compiler service and runtime notices. Building a new package requires CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. |
@@ -57,9 +57,9 @@ gmake
 ./run.sh _build/tests/hello.bin
 ```
 
-`gmake -j` is supported. The default build formats sources, builds the
-supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
-It fetches the kernel and creates the initramfs and a sparse 1 TiB store,
+`gmake -j` is supported. The default build formats sources, builds
+Bedrock, launcher, apps, test binaries and Mac tools, and runs host tests.
+It fetches the Linux kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
@@ -78,7 +78,7 @@ guest tests.
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build. If the bootstrap
 runtime's code or exports change, run a full `gmake` for the target to
-update the supervisor in an existing image. Rebuilding an identical
+update Bedrock in an existing image. Rebuilding an identical
 runtime keeps one-app builds working. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
@@ -111,9 +111,10 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
-Run `gmake test-compiler-parity` on Apple silicon to compare the guest's Hello
-and Home binaries byte-for-byte with the pinned Mac helper and check that
-starting Hello by program hash reuses the cached binary across a reboot.
+Run `gmake test-compiler-parity` on Apple silicon to check the packaged service's
+deadline against `cell/build.h`, compare the guest's Hello and Home binaries
+byte-for-byte with the pinned Mac helper and check that starting Hello by
+program hash reuses the cached binary across a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
@@ -121,7 +122,7 @@ recovery on a disposable profile. Add
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 
-To boot a root with another supervisor in the same profile, halt the
+To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the compiler device in both a checkout and an installed Garden.
 
@@ -146,13 +147,58 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio \
 
 Read the console for the cell's exit and expected output. For hello, look
 for `hello from cell`, both timing lines and `exit 0`. A guest power-off
-alone gives the runner status zero. If the runner exits 3 before `sv` asks
+alone gives the runner status zero. If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
 ## Replace one cell's runtime
 
-Boot a local instance with the current supervisor, init and gateway once.
+### Edit and build in Garden
+
+Use a running instance with Source, its trusted build port and the current
+`src` tree imported at `main`. The example edits just one definition in a
+draft. The original [three G functions](../src/sys/runtime.g) remain at
+`main`. The app and runtime builds stay inside Garden.
+
+```sh
+garden() { op=$1; shift; _build/garden "$op" -n dev "$@"; }
+garden src open main trial
+garden src show trial sys.runtime.memcmp
+garden src put trial sys.runtime <<'G'
+fn memcmp x str, y str -> int = {
+  for i in 0..x.len {
+    if x[i] != y[i] then return if x[i] < y[i] then -1 else 7
+  }
+  0
+}
+G
+runtime=$(garden src runtime trial)
+garden start tests.counter.main edit runtime="$runtime"
+garden start tests.counter.main edit
+```
+
+`tests.counter.main` commits a count and exits. The last command returns
+to the bootstrap runtime and reads the next count. For a running app use
+its existing label and repeat its start options. Init checks the pair
+before retiring the old writer. The replacement reopens the same label's
+committed state. Other cells keep their current runtime.
+
+`garden src runtime [where]` builds all three definitions at a ref, session
+or commit (default `main`). It prints the runtime's byte hash. A runtime
+alone is collectible. Use `runtime=<hash>` immediately after the label,
+followed by `at=<where>` to select an app revision other than `main`, then
+the usual flags. This path accepts a named G app without a `bedrock`
+declaration or direct `prog` dependencies. Catalog and boot starts are
+unchanged. The printed `linked` hash names the app binary. Use it directly
+for offline starts or pin it to keep a rollback build after replacement.
+
+Run `python3 tests/source-runtime.py` after `gmake` for the live two-cell
+example. It changes a specific array copy, switches back, rejects bad
+inputs, and restarts from disk without Source or the compiler.
+
+### Link on the host
+
+Boot a local instance with the current Bedrock, init and gateway once.
 For a running instance named `dev`, the following restarts the label
 `edit` with a modified `memcmp`. Its positive result changes from 1 to 7.
 Keep the old app hash to switch back. The witness keeps printing 1.
@@ -176,14 +222,30 @@ garden start "$(hash_file "$a/app.bin")" edit
 
 Use a G entry such as `APP=tests.hello.main` or a standalone C source.
 The host links just that caller and writes the pair in a fresh build
-directory. The installed SDK, guest compiler, boot and program catalog
+directory. The installed SDK, ordinary guest builds, boot and program catalog
 keep their original runtime. A fork inherits the selected runtime.
 A missing or malformed dependency fails before init stops a live label.
-Collection keeps the runtime during a live start and desktop recovery.
-To keep it after the last caller exits, use `garden pin seven "$(hash_file "$b/runtime.bin")"`
-before collecting, or push the artifact again. To run the complete test
-in a disposable instance, use `python3 tests/runtime-replace.py` after
-`gmake`.
+
+A successful start pins the app as `app/<label>`. Collection follows the
+binary's runtime digest even after the cell exits. In the example above
+rollback moves `app/edit` back to A. To keep B too, pin its **app** before
+collection. The runtime needs no pin of its own.
+
+```sh
+edited=$(hash_file "$b/app.bin")
+garden pin saved-edit "$edited"
+garden collect
+```
+
+After rebooting the same persistent store with `buildport=0` and
+`network=0`, run `garden start "$edited" edit` using the saved byte hash.
+`garden binaries` lists each pin and its hash. A start by byte hash needs
+neither Source nor the compiler. A cache containing authenticated compiled
+rows still needs the trusted build port for collection. See the
+[cache contract](store.md#the-binary-cache).
+
+Run `python3 tests/runtime-replace.py` after `gmake` to exercise live
+replacement, collection and offline starts on a disposable disk.
 
 ## Choose a run
 
@@ -203,7 +265,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | To exercise | Options or procedure |
 |---|---|
 | A single disposable boot | `incognito=1` runs on a copy-on-write clone of `_build/store.img` and discards it at power-off. Leave this off to verify a commit across boots on a test store. |
-| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell `sv` boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
+| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell Bedrock boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
 | Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
@@ -311,10 +373,12 @@ root naming `sys.home.main`, collects the binary cache, checks the surviving
 image over 1 MiB and boots again without the network or compiler.
 Only the test child starts. Home is in the catalog for the root to spawn.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
-root with that build's supervisor, init and gateway. Its supervisor must
+root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
 public asset catalog. Keep the three binaries from that build together.
-A supervisor with a shared runtime supplies the version its init and
+For a build from before the rename, pass a fixture directory containing
+that image's `/init` as `bedrock` and its matching `apps/` directory.
+A Bedrock binary with a shared runtime supplies the version its init and
 gateway require, even with the build port off. The current management
 boot activates the source slot because a version 2 init cannot read it.
 
@@ -326,8 +390,8 @@ name=g4-local-$(date +%s)
 export GARDEN_PROFILE=$(mktemp -d)
 tree=$(mktemp -d)
 cp tests/fixtures/g4/*.g "$tree/"
-sv=$(shasum -a 256 _build/sv | cut -d' ' -f1)
-printf 'const SV str = "%s"\n' "$sv" > "$tree/platform.g"
+bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
+printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
 garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$tree"
@@ -376,7 +440,7 @@ counts report completed, verified objects in the current conversation.
 The checked closure gets the usual installed source pin. Every boot uses
 the named instance's disk. The selected boot has no agent
 port, compiler or network device. The CLI reads init's exit status from
-the supervisor on a separate console. Init exits successfully after the
+Bedrock on a separate console. Init exits successfully after the
 G root signals readiness and exits successfully. Use `garden activate`
 to change current.
 
@@ -647,9 +711,9 @@ build the [offline origin](#installed-ranges-with-an-offline-origin) above,
 then run `python3 tools/sharing/test-desktop.py`. The origin also holds the
 catalog blobs and acknowledges publication of their verified descriptors.
 The test interrupts Gallery, reboots both peers, finishes the transfer,
-then fetches Home, Gallery and a supervisor referencing nine programs.
+then fetches Home, Gallery and a G root referencing nine programs.
 With the ordinary filesystem, no origin and no peer, it installs and builds
-all three by hash and checks collection after each drop. The supervisor
+all three by hash and checks collection after each drop. The G root
 exercises source capacity only. The [G4 test](#boot-a-shared-g-system)
 exercises the boot slots.
 
@@ -721,8 +785,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Concern | Tests and setups |
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
-| Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
-| The supervisor's ring, mailbox delivery, grants, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking `sv`. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what `sv` printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both supervisor tests with the libraries'. [Byte streams, mailbox model and checks](../sv/test/ring_test.c) |
+| Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
+| Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
@@ -758,7 +823,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's model | Boot `llm_gguf` beside `fs=` on a store that holds the model's blob. It parses the GGUF's header from the blob constant and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's tokenizer | Boot `llm_tok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
-| G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
+| G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.prog_reader.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G typed Memory | Run `./run.sh incognito=1 _build/tests/typed_memory.g.bin` for a live read-only clone and publication between cells. Run `./run.sh incognito=1 _build/tests/map_tile.g.bin` for the [pixel loop comparison](measurements/typed-memory.md). |
 | G timings and UI | `map_bench`, `link_bench`, `slice_bench`, `spawn_bench`, `wgpu_bench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `ui_assets` or `ui_demo` as a compositor client. [Kit recipe and expected output](../src/tests/ui_demo.g) |
@@ -777,6 +842,34 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 ./run.sh incognito=1 compositor=0 gpu=3 input=tests/clicker-scale.input \
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
+
+### Bedrock conformance and proofs
+
+The ordinary build and fuzzer run without Lean. For the two optional
+targets, use the Lean version in [the pin](../bedrock/spec/lean-toolchain).
+With Elan, run `elan toolchain install "$(cat bedrock/spec/lean-toolchain)"`
+from the repository root. The targets run Lean from `bedrock/spec/`.
+
+```sh
+gmake prove
+gmake conform
+gmake conform INPUT=_build/fuzz/ring/seed-1  # after gmake fuzz
+```
+
+`prove` checks attenuation and transitivity of the [clone rights
+rule](../bedrock/spec/Clone.lean). `conform` replays all 32 seeds once or the
+single file named by `INPUT` (up to 1 MiB). The harness writes each
+`CAP_CLONE` rights check after lookup and before reservation to
+`_build/clone.trace`. Each line gives the seed (0 for a file), byte
+position, object kind, source mask, requested mask and core decision
+(1 allows). Lean stops on a mismatch and reports the inputs. Other
+operations run in the harness without a Lean comparison.
+
+Both targets report a stale specification if the core, its test headers
+or the ring harness changed. Review the reported diff against the rule,
+update the model as needed, then copy `_build/bedrock-spec.sha256` to
+`bedrock/spec/sources.sha256` and rerun both targets. Include the updated
+hashes in the reviewed change.
 
 ### Frequently changing GUI text
 
@@ -1193,7 +1286,7 @@ gmake -C ../garden-blob-base -j12
 python3 tests/blob-read-versions.py ../garden-blob-base/_build
 ```
 
-The older runner writes the blobs and stages its own supervisor, init, gateway,
+The older runner writes the blobs and stages its own Bedrock, init, gateway,
 Source and filesystem on a disposable disk. Both runners boot that root by
 hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 

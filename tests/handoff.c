@@ -1,7 +1,7 @@
-/* tests/handoff: the hand-off (docs/m3.md 2; sv/cell.c, "The hand-off"):
+/* tests/handoff: the hand-off (docs/m3.md 2; bedrock/cell.c, "The hand-off"):
  * a cell that sends and waits in one doorbell lends its thread to the
  * cell it woke. One binary, its cells spawned from it; what a cell cannot
- * see, which thread runs it, sv's "hand-offs" line at the end says.
+ * see, which thread runs it, Bedrock's "hand-offs" line at the end says.
  *
  *   ./run.sh incognito=1 _build/tests/handoff.bin
  * The numbers first, PASSES times, against a cell that answers the way it
@@ -12,7 +12,7 @@
  * saying when it has the lender's message and so its thread:
  *   - it computes for 100 ms, and a third cell's message reaches the
  *     lender meanwhile, whose thread has to come out of it;
- *   - the same with an event from sv's flush thread, the COMMITTED of a
+ *   - the same with an event from Bedrock's flush thread, the COMMITTED of a
  *     commit the lender made without SYNC;
  *   - the same with the deadline of the lender's WAIT, 10 ms on, at which
  *     its thread comes out by itself and the WAIT ends with 0;
@@ -21,7 +21,7 @@
  *   - the lender is stopped; it runs on and finds the Channel closed;
  *   - it is stopped; the lender runs on;
  *   - it stops itself in the doorbell whose WAIT parks it, and is ended.
- * sv's line: 3008 taken, 2 recalled for an event, 1 ended by the lender's
+ * Bedrock's line: 3008 taken, 2 recalled for an event, 1 ended by the lender's
  * stop, 2 by the borrowed cell's, none for the holder, 1 at the deadline
  * of the lender's WAIT.
  *
@@ -30,7 +30,7 @@
  * lent nor lent to: 100 round trips with both in one doorbell a side, 200
  * hand-offs refused. The holder cannot transfer init's loan to a cell
  * running on a borrowed thread. The pair finishes on that thread.
- * sv's line: 1 taken, 0 ended by the Display's holder, 200 refused. */
+ * Bedrock's line: 1 taken, 0 ended by the Display's holder, 200 refused. */
 #include "cell/cell.h"
 
 #define SAY(s)      cell_write(s, sizeof s - 1)
@@ -100,7 +100,7 @@ static void tell(int64_t ep, char code, uint64_t value) {
     }
 }
 
-/* A note and a WAIT in one doorbell: sv serves a doorbell in one hold of
+/* A note and a WAIT in one doorbell: Bedrock serves a doorbell in one hold of
  * its lock, so the next doorbell of whoever reads the note finds this
  * cell waiting. The parent reads such a note without waiting for it
  * (next), so that the doorbell wakes nobody and hands nothing off. */
@@ -155,7 +155,7 @@ static void echo(void) {
 /* ---- Entry 2: the lender ----------------------------------------------- */
 
 /* A commit of the heap without SYNC: its COMMITTED comes with the flush,
- * which begins SYS_FLUSH_NS away, from sv's flush thread. */
+ * which begins SYS_FLUSH_NS away, from Bedrock's flush thread. */
 static void commit_later(int64_t heap) {
     volatile uint64_t* p = cell_root();
     if (p == NULL) {
@@ -276,7 +276,7 @@ static void borrowed(void) {
          * later, the doorbell, whatever became of the slot meanwhile. A
          * kick that takes this cell's vCPU from the lender's thread in
          * between must not have the slot served: the doorbell would find
-         * nothing pending, and sv would end the run. */
+         * nothing pending, and Bedrock would end the run. */
         hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
         spin_ms(SPIN_MS);
         cell_ring_doorbell();
@@ -304,7 +304,7 @@ static uint64_t got[128]; /* the value of the last note of each letter */
  * until it is there: this cell stays runnable, so a cell that says its
  * note and waits in one doorbell wakes nobody (tell_and_wait). */
 static char next(int polled) {
-    for (;;) { /* Bound: a note comes, or sv reports the deadlock */
+    for (;;) { /* Bound: a note comes, or Bedrock reports the deadlock */
         const struct sys_event* e = polled ? cell_event_next() : cell_event_wait();
         if (e == NULL) {
             continue;
@@ -636,7 +636,7 @@ static uint32_t boot_word(int64_t boot_ep, int64_t* cap) {
 }
 
 /* A doorbell that wakes two cells and waits is a fan-out: nothing is
- * handed off, which sv's count shows by not moving. */
+ * handed off, which Bedrock's count shows by not moving. */
 static void fan_out(void) {
     int64_t a = echo_start();
     int64_t b = echo_start();

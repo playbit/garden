@@ -1,6 +1,6 @@
 /* tests/captable: a cell's capability table grows as the cell takes
  * capabilities, a step at a time up to every index a handle has
- * (cell/sys.h, SYS_CAP_SLOTS; sv/cap.h, struct cap_table).
+ * (cell/sys.h, SYS_CAP_SLOTS; bedrock/cap.h, struct cap_table).
  *
  *   ./run.sh incognito=1 _build/tests/captable.bin
  *
@@ -13,7 +13,7 @@
  * timed with a few handles held and with the table full but one slot; a
  * message the cell sends itself and its event, with a few held and with
  * the table full, the same, since a delivery walks the cell's records of
- * the endpoints it takes from and not its table (sv/cap.h, struct
+ * the endpoints it takes from and not its table (bedrock/cap.h, struct
  * receiver). Then cells spawned from this binary, each filling its table
  * with clones of a clone of the Memory capability, all charged to this
  * cell's slot's share, until one is refused before its table is full: the
@@ -26,7 +26,7 @@
  * start, by what the share is at the boot: this cell holds RESERVE while
  * it spawns, and when a spawn is refused it drops that and spawns again,
  * so that the leaf then started has less of the share than a full table.
- * sv's "capability tables" line at the end says the largest table and the
+ * Bedrock's "capability tables" line at the end says the largest table and the
  * steps refused. Exit 0 when every count is what it should be. */
 #include "cell/cell.h"
 
@@ -108,7 +108,7 @@ static void batch(uint32_t op, const int64_t* as, int64_t a, uint64_t b, uint32_
     }
 }
 
-/* READ clones of m until sv refuses one: how many it gave, each in held,
+/* READ clones of m until Bedrock refuses one: how many it gave, each in held,
  * and the refusal at *refusal. */
 static uint64_t fill(int64_t m, int64_t* refusal) {
     int64_t out[BATCH];

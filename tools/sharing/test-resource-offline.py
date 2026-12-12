@@ -147,7 +147,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     recovery = (repo / "src/std/paint/backdrop.wgsl").read_bytes()
     g4 = repo / "tests/fixtures/g4"
     shutil.copyfile(g4 / "system.g", tree / "system.g")
-    (tree / "platform.g").write_text(f'const SV str = "{hashlib.sha256((build / "sv").read_bytes()).hexdigest()}"\n')
+    (tree / "platform.g").write_text(f'const BEDROCK str = "{hashlib.sha256((build / "bedrock").read_bytes()).hexdigest()}"\n')
     child = (g4 / "child.g").read_text().replace("  try send report", "  assert IMAGE.len > 0\n  try send report")
     (tree / "child.g").write_text(f'const IMAGE str = blob "{ident(recovery)}"\n\n' + child)
     (tree / "receipt.g").write_text(
@@ -376,7 +376,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
             if evidence:
                 time.sleep(1)
                 capture(friend, evidence)
-            adapter.wait_log(friend, b"sv: cell 4: exit 0:", 90)
+            adapter.wait_log(friend, b"bedrock: cell 4: exit 0:", 90)
             log = (build / f"{friend}.console").read_text()
             assert "then 1200 frames in" in log and "gpu_gradient: ok" in log
             print("\n".join(s for s in log.splitlines() if "gpu_gradient:" in s or "cell 4: exit 0:" in s))
@@ -390,7 +390,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         assert int(collected.split()[0]) > 0, collected
         pong.garden("input", friend, "key 42 down")
         adapter.wait_log(friend, b"verified large, empty and shader assets")
-        adapter.wait_log(friend, b"sv: cell 3: exit 0:")
+        adapter.wait_log(friend, b"bedrock: cell 3: exit 0:")
         print("Running cell verified both digests offline after its last source pin was collected", flush=True)
     finally:
         adapter.halt_guests(live)

@@ -146,7 +146,7 @@ struct def {
     uint32_t same;       /* how many definitions earlier in the program have its bare name: the
                             emitted C tells them apart by it (lang/emit.c def_cstr) */
     uint32_t node;       /* the definition node; a variant's N_VARIANT */
-    uint32_t supervisor; /* D_FN: string literal selecting the supervisor, or zero */
+    uint32_t bedrock;    /* D_FN: string literal selecting Bedrock, or zero */
     uint32_t owner;      /* D_VARIANT: the enum's definition */
     uint32_t tok;        /* the name */
     uint32_t type;       /* D_TYPE: a named type's structure, 0 for a rec or an enum, whose type is
@@ -716,7 +716,7 @@ enum sys_special {
     SB_DISPLAYINFO, /* std.display.info T d -> opt T: the Display's mode and last frame */
     SB_FRAMES,      /* std.display.frames T -> rchan T: the cell's frame events, typed */
     SB_INPUTS,      /* std.input.events T -> rchan T: the cell's input events, typed */
-    SB_SUPERVISOR,
+    SB_BEDROCK,
     SB_PROG /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
 };
 

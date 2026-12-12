@@ -124,7 +124,7 @@ static void runtime_space(int64_t gen) {
     uint64_t t1 = cell_ticks();
     EXPECT(tx > gen, "a commit of two blocks");
     EXPECT(cell_event_next() == NULL, "no event before the flush");
-    (void)cell_wait(); /* nothing else can run: sv flushes now */
+    (void)cell_wait(); /* nothing else can run: Bedrock flushes now */
     uint64_t t2 = cell_ticks();
     uint64_t flushed = committed_event(tx);
     SAY("space: COMMIT of 2 blocks without SYNC took ");
@@ -293,7 +293,7 @@ void cell_main(const struct sys_boot_info* boot) {
      * under an owner and a CAP_DROP of a Space capability. A Memory's
      * drop is refused there and served by the ring. SPACE_OPEN's other
      * forms are refused there as the ring refuses them to this cell:
-     * only init or the replicator could tell sv's two refusals apart. */
+     * only init or the replicator could tell Bedrock's two refusals apart. */
     int64_t page = cell_mem_create(SYS_PAGE_SIZE);
     EXPECT(page > 0, "a Memory object");
     EXPECT(

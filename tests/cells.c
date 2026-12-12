@@ -19,8 +19,8 @@
  * SYS_MEMORY_SIZE_MAX), which every cell of the tree is charged to, a
  * megabyte each with its Cell object and the Channels: 883 cells beside
  * the root in a share of 886 MiB (cell/sys.h, CELL_SPAWN); or the
- * machine's memory, which sv asks at every start (sv/room.h; its "memory"
- * line at the end counts what it refused); or sv's limit of slots,
+ * machine's memory, which Bedrock asks at every start (bedrock/room.h; its "memory"
+ * line at the end counts what it refused); or Bedrock's limit of slots,
  * cells=<n>. More cells than one share holds are several trees, this
  * binary several times on the line: each root has a share, and three of
  * them are some 2,600 cells, each tree at its share, which a machine of
@@ -30,7 +30,7 @@
  * 250.
  * Under init, first=<cell>, the burst is more ends than init's boot queue
  * and completion queue hold: every EXITED reaches init all the same, most
- * of them owed for a while, the root's last, as sv's "exits owed to init"
+ * of them owed for a while, the root's last, as Bedrock's "exits owed to init"
  * line says: none never told.
  *   ./run.sh incognito=1 _build/tests/cells.bin
  *   ./run.sh incognito=1 _build/tests/cells.bin _build/tests/cells.bin \
@@ -93,7 +93,7 @@ static uint64_t us_since(uint64_t t0) {
 /* A cell of the tree that only waits: until its parent's Cell handle to it
  * is dropped, which ends it. */
 static void stay(void) {
-    for (;;) { /* Bound: sv ends the cell */
+    for (;;) { /* Bound: Bedrock ends the cell */
         (void)cell_event_wait();
         cell_event_done();
     }

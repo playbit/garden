@@ -66,5 +66,5 @@ per mode, 1,000 per doorbell when batched. All runs completed.
 | Before | 1312 (1283–1354) | 7 (6–7) |
 | C2a | 1314 (1284–1323) | 7 (6–7) |
 
-The C test and supervisor path are unchanged. These runs check for
+The C test and Bedrock path are unchanged. These runs check for
 gross changes under load. They do not establish a change to NOP cost.

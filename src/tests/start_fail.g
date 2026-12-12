@@ -20,7 +20,7 @@
 -- run: start_fail: main holds 500 MiB and spawns a worker
 -- run: probe:1 memcreate failed
 -- run: (a fault record)
--- run: spawn cell worker: the cell ended in its start (faulted); sv's lines above say how
+-- run: spawn cell worker: the cell ended in its start (faulted); Bedrock's lines above say how
 -- run: (a fault record)
 
 global probe int = {

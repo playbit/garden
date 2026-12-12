@@ -456,7 +456,7 @@ int is_lent(const struct stacks* st, uint32_t n) {
  * context now owns. Decision: a binding that owns a child mapping or Memory capability
  * and moves takes what is rooted in it along, as its drop does
  * (shrunk_check): the view mapped from it dangles once the capability is
- * another holder's to drop, and at once when it leaves the cell, where sv
+ * another holder's to drop, and at once when it leaves the cell, where Bedrock
  * removes the mapping (docs/mailbox.md 5). Nothing is rooted in any other
  * handle, so their moves are checked for nothing. Two moves keep the view
  * alive and are let through (P_KEPT): the gift of sendraw, since a clone
@@ -2749,10 +2749,10 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             }
             return;
         case SB_EMPTY:
-        case SB_SUPERVISOR:
-        case SB_PROG:       return; /* prog f: a hash, rooted nowhere; f is no value */
+        case SB_BEDROCK:
+        case SB_PROG:    return; /* prog f: a hash, rooted nowhere; f is no value */
         case SB_PRINT:
-        case SB_COMMIT:     {
+        case SB_COMMIT:  {
             /* every argument evaluated before any is used (lang.md 4) */
             struct hold_save hs;
             hold_begin(st, &hs);
@@ -4020,7 +4020,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
      * A holder of slices is not: its new elements go behind the old ones,
      * which stay, so a slice borrowed from it reads what it read (lang.md
      * 3, "Slices"). A place holding a Memory capability likewise: the one
-     * it held is dropped where the new value lands, and sv unmaps it, so a
+     * it held is dropped where the new value lands, and Bedrock unmaps it, so a
      * view mapped through it may not be live, as at its drop (move_check). */
     if (is_resized(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mapping) {
         shrunk_check(st, &pl, e->a, 0);

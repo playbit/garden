@@ -85,8 +85,8 @@ def exercise(tmp, package):
     env = dict(os.environ, GARDEN_PROFILE=str(tmp), GARDEN_SOURCE_PEER=str(publisher))
     tree = tmp / "src"
     shutil.copytree(ROOT / "tests/fixtures/g4", tree)
-    supervisor = sha256((BUILD / "sv").read_bytes()).hexdigest()
-    (tree / "platform.g").write_text(f'const SV str = "{supervisor}"\n')
+    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
+    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
     child = tree / "child.g"
     root = tree / "system.g"
 
@@ -121,7 +121,7 @@ def exercise(tmp, package):
         return r.stdout
 
     def builds():
-        m = re.findall(r"sv: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
+        m = re.findall(r"bedrock: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
         assert m, console.read_text()[-3000:]
         print("Preparation build port (in, out)", m[-1], flush=True)
         return tuple(map(int, m[-1]))
@@ -264,16 +264,16 @@ def exercise(tmp, package):
         assert builds() == (120, 1)
 
         manage(a)
-        (tree / "platform.g").write_text(f'const SV str = "{"ee" * 32}"\n')
+        (tree / "platform.g").write_text(f'const BEDROCK str = "{"ee" * 32}"\n')
         incompatible = import_tree(a)
         garden(a, "src", "publish", incompatible)
         log = boot(incompatible, ok=False)
-        assert "verified transfer" in log and "source stage failed" in log and "supervisor" in log
+        assert "verified transfer" in log and "source stage failed" in log and "Bedrock" in log
         manage(b)
         assert garden(b, "roots") == after
         garden(b, "halt")
 
-        (tree / "platform.g").write_text(f'const SV str = "{supervisor}"\n')
+        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
         root.write_text(root.read_text().replace("  try send ready 1",
                         '  write "init: G root ready\\n"\n  if cpuTicks () > 0 then panic "unready"\n  try send ready 1'))
         edition = tree / "edition.g"
