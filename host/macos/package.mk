@@ -2,7 +2,6 @@
 # independently of the development compiler. Keep the ELF as the reference
 # for objcopy and for the same _start check as a development build.
 SDK_REF := $(B)/release-sdk
-SDK_HELPER := $(SDK_REF)/garden-llvm
 SDK_RES := lib/clang/$(firstword $(subst ., ,$(LLVM_RELEASE)))
 # clang reads CPATH and C_INCLUDE_PATH even for freestanding targets. Keep
 # host shell settings out of both builds, including driver configuration.
@@ -10,20 +9,16 @@ SDK_ENV := /usr/bin/env -i PATH=/usr/bin:/bin
 SDK_CLANG := clang --no-default-config -resource-dir
 SDK_TOOL := $(SDK_ENV) $(LLVM_PKG)/bin/llvm
 SDK_CC := $(SDK_TOOL) $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
-SDK_LINK := ld.lld -m aarch64elf --gc-sections -T $(SDK_REF)/cell/cell.ld
 SDK_OBJS := $(addprefix $(SDK_REF)/,$(CELL_OBJS))
+ifeq ($(TARGET),macos)
 SDK_PROGRAMS := apps/gpu.g apps/home.g apps/clipboard.g apps/quicprovider.g apps/gardenap.g apps/vault.g tests/counter.g
 SDK_PROGRAM_OBJS := $(SDK_PROGRAMS:%=$(SDK_REF)/%.o)
+endif
 ifeq ($(TARGET),web)
 SDK_GUEST_NOTICES := $(LLVM_SOURCE)/source.ok linux/compiler/musl-COPYRIGHT
 else
 SDK_GUEST_NOTICES := deps/llvm/guest-package $(GUEST_LLVM_PKG)/package.ok
 endif
-
-# The pin is also a prerequisite when switching back to a cached package.
-$(SDK_HELPER): deps/llvm/package $(LLVM_PKG)/package.ok
-	@mkdir -p $(@D)
-	@cp $(LLVM_PKG)/bin/garden-llvm $@
 
 # The Mac release package bakes in its cc1 flags. The web helper is built
 # locally using the browser target's flags.
@@ -56,7 +51,6 @@ $(addprefix $(SDK_REF)/,$(CELL_S_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.S
 $(addprefix $(SDK_REF)/,$(CELL_LIB_OBJS)): $(SDK_REF)/$(B)/obj/cell-lib/%.o: lib/%.c
 $(addprefix $(SDK_REF)/,$(CELL_C_OBJS) $(CELL_S_OBJS)): private SDK_REGS := -mgeneral-regs-only
 $(SDK_REF)/$(B)/obj/cell/start.o: private SDK_REGS := -mgeneral-regs-only $(CELL_ISA_FLAG)
-$(SDK_PROGRAM_OBJS): $(SDK_REF)/%.o: _build/obj/%.c
 $(SDK_OBJS) $(SDK_PROGRAM_OBJS): $(LLVM_PKG)/package.ok $(SDK_REF)/clang.ok Makefile host/macos/package.mk
 	@mkdir -p $(@D)
 	@$(SDK_CC) $(SDK_REGS) -MMD -MP -c $(filter %.c %.S,$^) -o $@
@@ -68,6 +62,17 @@ $(SDK_REF)/cell/cell.ld: cell/cell.ld Makefile host/macos/package.mk
 	@mkdir -p $(@D)
 	@{ cat $<; echo 'ASSERT(DEFINED(_start) && _start == 0x$(APP_START), "wrong cell entry address")'; } > $@.tmp
 	@mv $@.tmp $@
+
+ifeq ($(TARGET),macos)
+SDK_HELPER := $(SDK_REF)/garden-llvm
+SDK_LINK := ld.lld -m aarch64elf --gc-sections -T $(SDK_REF)/cell/cell.ld
+
+# The pin is also a prerequisite when switching back to a cached package.
+$(SDK_HELPER): deps/llvm/package $(LLVM_PKG)/package.ok
+	@mkdir -p $(@D)
+	@cp $(LLVM_PKG)/bin/garden-llvm $@
+
+$(SDK_PROGRAM_OBJS): $(SDK_REF)/%.o: _build/obj/%.c
 
 $(SDK_PROGRAMS:%=$(SDK_REF)/%.elf): $(SDK_REF)/%.elf: $(SDK_REF)/%.o $(SDK_OBJS) $(SDK_REF)/cell/cell.ld
 	@$(SDK_TOOL) $(SDK_LINK) $(SDK_OBJS) $< -o $@
@@ -83,3 +88,4 @@ release-sdk: $(SDK_PROGRAMS:%=$(SDK_REF)/%.bin)
 .PHONY: test-compiler-parity
 test-compiler-parity: build $(SDK_HELPER) $(SDK_OBJS) $(SDK_REF)/cell/cell.ld
 	python3 tests/compiler-parity.py $(SDK_HELPER) $(SDK_OBJS)
+endif
