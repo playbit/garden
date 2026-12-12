@@ -3174,7 +3174,8 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 /* A named view can precede the handle it belongs to. */
                 if (b)
                     bit_set(st->borrowed, b, 1);
-                if (v.type != TY_ERR && (b == 0 || !root_eq(v.root, root_of(R_BIND, b)))) {
+                if (v.type != TY_ERR && (b == 0 || v.wide || !root_eq(v.root, root_of(R_BIND, b))))
+                {
                     uint32_t rec = st->ck->defs[d].tok;
                     uint32_t f = at(st, p)->tok;
                     check_error(
@@ -3182,7 +3183,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                         E_ROOT,
                         "RootEscapes",
                         "%s -> %.*s.%.*s",
-                        root_name(st, v.root, buf),
+                        v.wide ? "a view with several possible roots" : root_name(st, v.root, buf),
                         tok_len(st->ck, rec),
                         tok_text(st->ck, rec),
                         tok_len(st->ck, f),

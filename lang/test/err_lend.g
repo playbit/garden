@@ -19,6 +19,7 @@
 -- expect: E022 duringview:1 Shrunk m under a reference into it held elsewhere
 -- expect: E022 beforeowner:1 Shrunk m under a reference into it held elsewhere
 -- expect: E022 replace:2 Shrunk m under a reference into it held elsewhere
+-- expect: E021 wide:1 RootEscapes a view with several possible roots -> Mapped.bytes
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -99,4 +100,11 @@ fn setm p ref cap Memory = { p = try memcreate 4096 }
 fn replace = {
   var m = try memcreate 4096
   let _ = Mapped { m, { setm m; try map m }, 1 }
+}
+fn wide tx wchan cap Memory, m cap Memory, other cap Memory, c bool = {
+  let _ = Mapped {
+    bytes = (if c then try map m else try map other),
+    n = { try send tx (lend other); await other; 1 },
+    m = m,
+  }
 }
