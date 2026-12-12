@@ -646,11 +646,11 @@ $(B)/ringtest: $(SV_CORE) sv/stdout.c sv/test/host.c sv/test/ring_test.c $(SV_TE
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
-$(B)/printtest: sv/print.c sv/test/print_test.c sv/print.h sv/host.h sv/test/print.h Makefile
+$(B)/printtest: sv/print.c sv/stdout.c sv/test/print_test.c $(SV_TEST_H) sv/test/print.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -DSV_PRINT_TEST $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -DSV_PRINT_TEST -DSV_STDOUT_TEST -pthread $(filter %.c,$^) -o $@
 
 $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok: $(B)/%.ok: $(B)/%
 	@echo "test $<"

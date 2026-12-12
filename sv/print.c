@@ -27,15 +27,21 @@ int64_t write_all(int64_t fd, const void* buf, uint64_t n) {
     return 0;
 }
 
+/* A record futex failed. Attempt one raw diagnostic without its lock. */
+_Noreturn void print_lock_failed(void) {
+    static const char msg[] = "sv: console record futex failed\n";
+    (void)linux_write(SV_STDERR, msg, sizeof msg - 1);
+    linux_exit_group(2);
+}
+
 static void print_or_die(int64_t fd, const char* buf, uint64_t n) {
-    if (write_all(fd, buf, n) < 0) {
+    if (write_record(fd, buf, n) < 0) {
         linux_exit_group(2);
     }
 }
 
-/* Submit the complete diagnostic to the tty together, including numeric
- * and fixed-length fields appended separately. write_all retries any short
- * write without losing the unwritten suffix.
+/* Submit the complete diagnostic as one record, including numeric and
+ * fixed-length fields appended separately.
  * A diagnostic with unexpectedly long text keeps its prefix and an ellipsis;
  * the next line always begins its own record. */
 void print_bytes(int64_t fd, const char* bytes, uint64_t n) {

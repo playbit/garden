@@ -1,4 +1,4 @@
-/* sv/stdout.c: serialized cell output, separate from sv's diagnostic writes. */
+/* sv/stdout.c: serialize records by the console or boot-report device they reach. */
 #include "sv/print.h"
 #include "sv/sv.h"
 
@@ -8,36 +8,40 @@
     #include "sv/linux.h"
 #endif
 
-/* Cell lines from different service threads share stdout. This lock is
- * deliberately independent of sv_lock: a back-pressured sink may stop
- * writers, but it cannot stop supervisor work for cells that are not writing. */
-static volatile uint32_t stdout_word;
+/* Both descriptors initially reach /dev/console. The boot report has its
+ * own device and lock from startup, before any service thread is started. */
+static volatile uint32_t console_word;
+static volatile uint32_t report_word;
+bool                     sv_boot_report;
 
-static void stdout_lock(void) {
+/* A signal or a change since the atomic load makes the caller retry. */
+static bool wait_for_change(volatile uint32_t* word, uint32_t expected) {
+    int64_t r = linux_futex_wait(word, expected);
+    return r == 0 || r == -LINUX_EAGAIN || r == -LINUX_EINTR;
+}
+
+static void record_lock(volatile uint32_t* word) {
     uint32_t c = 0;
-    if (!__atomic_compare_exchange_n(&stdout_word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    if (!__atomic_compare_exchange_n(word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
         if (c != 2) {
-            c = __atomic_exchange_n(&stdout_word, 2, __ATOMIC_ACQUIRE);
+            c = __atomic_exchange_n(word, 2, __ATOMIC_ACQUIRE);
         }
-        while (c != 0) { /* Bound: each wait ends when the current stdout write does */
-            (void)linux_futex_wait(&stdout_word, 2);
-            c = __atomic_exchange_n(&stdout_word, 2, __ATOMIC_ACQUIRE);
-        }
-    }
-}
-
-static void stdout_unlock(void) {
-    if (__atomic_exchange_n(&stdout_word, 0, __ATOMIC_RELEASE) == 2) {
-        if (linux_futex_wake(&stdout_word, 1) < 0) {
-            sv_die("futex wake failed");
+        while (c != 0) { /* Bound: each wait ends when the current record is written. */
+            if (!wait_for_change(word, 2))
+                print_lock_failed();
+            c = __atomic_exchange_n(word, 2, __ATOMIC_ACQUIRE);
         }
     }
 }
 
-int64_t write_stdout(const void* buf, uint64_t n) {
-    stdout_lock();
-    int64_t r = write_all(SV_STDOUT, buf, n);
-    stdout_unlock();
+int64_t write_record(int64_t fd, const void* buf, uint64_t n) {
+    volatile uint32_t* word = fd == SV_STDERR && sv_boot_report ? &report_word : &console_word;
+    record_lock(word);
+    int64_t r = write_all(fd, buf, n);
+    if (__atomic_exchange_n(word, 0, __ATOMIC_RELEASE) == 2) {
+        if (linux_futex_wake(word, 1) < 0)
+            print_lock_failed();
+    }
     return r;
 }
 
@@ -61,7 +65,8 @@ void init_stdout_wait(void) {
     uint32_t busy = 1;
     if (__atomic_compare_exchange_n(&init_write, &busy, 2, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
         while (__atomic_load_n(&init_write, __ATOMIC_ACQUIRE) != 0) {
-            (void)linux_futex_wait(&init_write, 2);
+            if (!wait_for_change(&init_write, 2))
+                sv_die("init stdout wait failed");
         }
     }
 }

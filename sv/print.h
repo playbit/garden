@@ -20,8 +20,10 @@ void               print_bytes(int64_t fd, const char* bytes, uint64_t n);
 
 /* Writes all n bytes, retrying short writes and EINTR. 0 or -errno. */
 int64_t write_all(int64_t fd, const void* buf, uint64_t n);
-/* The same for cell stdout, serialized without using the supervisor lock. */
-int64_t write_stdout(const void* buf, uint64_t n);
+/* Serialize complete records on each output device across short writes. */
+int64_t        write_record(int64_t fd, const void* buf, uint64_t n);
+extern bool    sv_boot_report;          /* set at startup when fd 2 reaches the boot-report port */
+_Noreturn void print_lock_failed(void); /* a broken record lock cannot print through itself */
 
 /* One drain at a time for init, registered under sv_lock before it unlocks.
  * Fatal init shutdown waits for that output to finish before powering off. */

@@ -4,6 +4,9 @@
 
 #include <stdint.h>
 
+#define LINUX_EINTR  4
+#define LINUX_EAGAIN 11
+
 int64_t linux_futex_wait(volatile uint32_t* word, uint32_t value);
 int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count);
 

@@ -260,6 +260,12 @@ struct cell {
      * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
     struct cell* lent;
     struct cell* borrower;
+    /* An output-producing exit handed back to this cell's own thread.
+     * owner_slots counts unserved slots of an already authorized doorbell;
+     * owner_exit holds a fault or terminal exit already returned by vm_run. */
+    uint32_t       owner_slots;
+    bool           has_owner_exit;
+    struct vm_exit owner_exit;
     /* The queue of a delivery (sv/mailbox.c, mailbox_deliver), under the lock: whether
      * the cell is in it, and the cell asked for after it. Clear in every
      * cell whenever no delivery runs. */

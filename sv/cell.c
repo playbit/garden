@@ -21,6 +21,7 @@
 #include "sv/sv.h"
 #include "sv/time.h"
 
+static void lend_end(struct cell* c);
 static void ram_charge_start(struct cell* c); /* "A cell's RAM", below */
 static void ram_release(struct cell* c);
 
@@ -73,6 +74,9 @@ static int64_t cell_out_drain(struct cell* c) {
     if (c->output_len == 0) {
         return 0;
     }
+    if (c->borrower != NULL) {
+        sv_die("bug: stdout drain on a borrowed thread");
+    }
     uint8_t  output[sizeof c->output];
     uint32_t n = c->output_len;
     memcpy(output, c->output, n);
@@ -82,7 +86,7 @@ static int64_t cell_out_drain(struct cell* c) {
     if (init)
         init_stdout_begin();
     sv_unlock();
-    int64_t r = write_stdout(output, n);
+    int64_t r = write_record(SV_STDOUT, output, n);
     if (init)
         init_stdout_end(); /* shutdown may be waiting with sv_lock held */
     sv_lock();
@@ -148,7 +152,7 @@ void cell_dead(struct cell* c, const char* why) {
          * line before the shutdown diagnostic. Keep delivery intact. */
         init_stdout_wait();
         if (c->output_len != 0) {
-            (void)write_all(SV_STDOUT, c->output, c->output_len);
+            (void)write_record(SV_STDOUT, c->output, c->output_len);
             c->output_len = 0;
         }
         stop_diagnostic(c);
@@ -455,6 +459,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
+    c->owner_slots = 0;
+    c->has_owner_exit = false;
     c->loans = 0;
     c->returned_count = 0;
     c->returned_head = 0;
@@ -2596,35 +2602,9 @@ static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }
 
-/* Serves the pending slots in order and publishes the tail. The task is
- * stopped while this runs, so the ring cannot change under us; each slot is
- * still copied out before validation. Serving stops at a WAIT with an empty
- * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
- * done). Two callers: the doorbell message (cell_drain), which starts a
- * doorbell and clears what pull_refused, send_refused, send_done and
- * send_waits say of the one before, and the thread that runs a cell
- * runnable again after its WAIT parked, which finishes the doorbell's
- * drain (cell_turn) and keeps them: a send before that WAIT and a
- * SYS_RECV_IF_SENT pull after it are the same doorbell's. (A WAIT parks
- * only with both refusals 0, so those two are 0 at a resume either way.) */
-static void serve_slots(struct cell* c) {
+static void serve_range(struct cell* c, uint32_t n) {
     volatile struct sys_ring* ring = c->ring;
-    uint32_t                  head = ring->head;
-    if (head >= SYS_RING_SLOT_COUNT) {
-        cell_dead(c, "ring head out of range");
-        return;
-    }
-    if (ring->tail != c->ring_tail) {
-        cell_dead(c, "cell wrote ring tail");
-        return;
-    }
-    if (ring->cq_head != c->cq_head) {
-        cell_dead(c, "cell wrote cq_head");
-        return;
-    }
-    mailbox_deliver(c); /* the cell may have released CQ entries since its last doorbell */
-    uint32_t pos = c->ring_tail;
-    uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
+    uint32_t                  pos = c->ring_tail;
     for (uint32_t i = 0; i < n && !c->stopping; i++) {
         volatile struct sys_slot* slot = &ring->slots[pos];
         struct sys_slot           s;
@@ -2637,6 +2617,18 @@ static void serve_slots(struct cell* c) {
         s.e = slot->e;
         s.f = slot->f;
         s.result = 0;
+        /* WRITE can block the service thread, as can the final partial line
+         * of a terminal call. Leave this slot pending and publish only the
+         * prefix already served. The owner's next step continues the same
+         * count even if a preceding op wrote into the ring header. */
+        if (c->borrower != NULL
+            && (s.op == SYS_OP_WRITE || s.op == SYS_OP_EXIT || s.op == SYS_OP_PANIC
+                || s.op == SYS_OP_INSTANCE_HALT))
+        {
+            c->owner_slots = n - i;
+            lend_end(c->borrower);
+            break;
+        }
         if (s.op == SYS_OP_WAIT && s.flags == 0) {
             int64_t r = op_wait(c, &s, slot);
             if (r == 0) {
@@ -2668,6 +2660,38 @@ static void serve_slots(struct cell* c) {
     c->ring_tail = pos;
     ring->tail = pos;
     __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the task resumes */
+}
+
+/* Serves the pending slots in order and publishes the tail. The task is
+ * stopped while this runs, so the ring cannot change under us; each slot is
+ * still copied out before validation. Serving stops at a WAIT with an empty
+ * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
+ * done). Two callers: the doorbell message (cell_drain), which starts a
+ * doorbell and clears what pull_refused, send_refused, send_done and
+ * send_waits say of the one before, and the thread that runs a cell
+ * runnable again after its WAIT parked, which finishes the doorbell's
+ * drain (cell_turn) and keeps them: a send before that WAIT and a
+ * SYS_RECV_IF_SENT pull after it are the same doorbell's. (A WAIT parks
+ * only with both refusals 0, so those two are 0 at a resume either way.) */
+static void serve_slots(struct cell* c) {
+    volatile struct sys_ring* ring = c->ring;
+    uint32_t                  head = ring->head;
+    if (head >= SYS_RING_SLOT_COUNT) {
+        cell_dead(c, "ring head out of range");
+        return;
+    }
+    if (ring->tail != c->ring_tail) {
+        cell_dead(c, "cell wrote ring tail");
+        return;
+    }
+    if (ring->cq_head != c->cq_head) {
+        cell_dead(c, "cell wrote cq_head");
+        return;
+    }
+    mailbox_deliver(c); /* the cell may have released CQ entries since its last doorbell */
+    uint32_t pos = c->ring_tail;
+    uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
+    serve_range(c, n);
 }
 
 /* Is the last slot c has pending a WAIT, the only way a doorbell can end
@@ -3396,6 +3420,23 @@ static void cell_fault_call(struct cell* c) {
     }
 }
 
+static void cell_handle_exit(struct cell* c, const struct vm_exit* e) {
+    switch (e->kind) {
+        case VM_EXIT_DOORBELL:   cell_drain(c); break;
+        case VM_EXIT_FAULT:      cell_access(c, e); break;
+        case VM_EXIT_FAULT_CALL: cell_fault_call(c); break;
+        case VM_EXIT_INTR:
+            /* A kick can precede the doorbell even after the cell has
+             * advanced head. Only a doorbell authorizes a new drain. */
+            break;
+        case VM_EXIT_FAILED:
+            cell_out_flush_now(c);
+            log_reason(c, "Cell task ended unexpectedly");
+            cell_finish(c, SYS_EXIT_FAULTED, 1);
+            break;
+    }
+}
+
 /* One supervisor thread resumes the task and awaits its next event outside
  * the lock. vm_run stops or reaps the task before dispatch under the lock.
  * Ownership of its next turn may pass between threads only at that point.
@@ -3413,20 +3454,15 @@ static void cell_run(struct cell* c) {
     if (c->stopping) {
         return; /* A stop raced this event. The cell's thread owns its teardown. */
     }
-    switch (e.kind) {
-        case VM_EXIT_DOORBELL:   cell_drain(c); break;
-        case VM_EXIT_FAULT:      cell_access(c, &e); break;
-        case VM_EXIT_FAULT_CALL: cell_fault_call(c); break;
-        case VM_EXIT_INTR:
-            /* A kick can precede the doorbell even after the cell has
-             * advanced head. Only a doorbell authorizes a new drain. */
-            break;
-        case VM_EXIT_FAILED:
-            cell_out_flush_now(c);
-            log_reason(c, "Cell task ended unexpectedly");
-            cell_finish(c, SYS_EXIT_FAULTED, 1);
-            break;
+    if (c->borrower != NULL && e.kind != VM_EXIT_INTR && e.kind != VM_EXIT_DOORBELL) {
+        /* Fault calls can WRITE or PANIC, and a fault can flush a partial
+         * line. The owner handles the actual exit before resuming the task. */
+        c->owner_exit = e;
+        c->has_owner_exit = true;
+        lend_end(c->borrower);
+        return;
     }
+    cell_handle_exit(c, &e);
 }
 
 /* The turn that ended c is over, cell_finish having run in it: the run
@@ -3465,7 +3501,14 @@ static void cell_ended(struct cell* c) {
  * sleeps on, as on any free slot (cell_ended, which keeps the slot when
  * the EXITED is owed). */
 static void cell_turn(struct cell* c) {
-    if (c->page_reply) {
+    if (c->owner_slots != 0) {
+        uint32_t n = c->owner_slots;
+        c->owner_slots = 0;
+        serve_range(c, n);
+    } else if (c->has_owner_exit) {
+        c->has_owner_exit = false;
+        cell_handle_exit(c, &c->owner_exit);
+    } else if (c->page_reply) {
         mailbox_page_finish(c);
     } else if (c->parked) {
         c->parked = 0; /* before the drain: its WAIT may park the cell again */
@@ -3605,6 +3648,7 @@ bool cell_step(struct cell* c) {
         return true; /* woken when the lend ends with the cell runnable or to stop (lend_end) */
     }
     if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+        lend_finish(c); /* free the peer before flushing the lender's own last line */
         cell_out_flush_now(c);
         stop_diagnostic(c);
         uint32_t fault = c->stopping == 2;

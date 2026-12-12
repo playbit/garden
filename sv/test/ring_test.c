@@ -161,6 +161,7 @@ static struct {
     bool           entering;       /* a thread goes on from a step to its task's door */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           mailbox;        /* a single prepared mailbox op in vm_run */
+    bool           fault_door;     /* the next modeled door is the dedicated fault call */
     bool           at_until;       /* a trace's task in vm_run runs to the deadline it is given */
     uint32_t       port_eof;       /* 1 + the endpoint owed a build-port EOF, 0 for none */
     bool           booting;        /* in boot, where the host refuses nothing */
@@ -772,10 +773,12 @@ void vm_run(struct vm* vm, struct vm_exit* e, uint64_t until) {
         return;
     }
     CHECK(!m.at_until);
-    if (m.mailbox)
-        e->kind = VM_EXIT_DOORBELL;
-    else
+    if (m.mailbox) {
+        e->kind = m.fault_door ? VM_EXIT_FAULT_CALL : VM_EXIT_DOORBELL;
+        m.fault_door = false;
+    } else {
         task_runs(cell_of(vm), e);
+    }
     if (vm->reaped)
         return;
     vm->stopped = 1;
@@ -848,6 +851,10 @@ int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
     CHECK(false);
 #endif
     return 0;
+}
+
+_Noreturn void print_lock_failed(void) {
+    fail("console record futex failed", __LINE__);
 }
 
 /* Every byte is read, so that one sv may not reach is a fault here. */
@@ -3005,8 +3012,7 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
  * with A resumed by a third cell, C, on its own thread: the resume kicks
  * A's thread out of B's task for the deadline (cell_pause, lend_kick). A
  * waits again, for B's answer. */
-static uint32_t lends[4]; /* the hand-offs taken: no deadline on A's WAIT, one, one and a
-                           * pause that B resumes, one and a pause that C resumes */
+static uint32_t lends[6]; /* untimed; timed; paused and resumed by B or C; output; fault call */
 
 /* A capability to the Instance with WRITE, for CELL_PAUSE and ASSETS_BIND:
  * one c holds, or a new one where c holds none that handle finds (cell 1's,
@@ -3018,6 +3024,86 @@ static uint64_t instance_of(struct cell* c) {
     if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0)
         return h;
     return (uint64_t)give(c, made(object_create_instance()), SYS_RIGHT_WRITE);
+}
+
+#ifndef RING_FUZZ
+static void* finish_borrowed_write(void* arg) {
+    struct cell* b = arg;
+    m.thread = b->index;
+    CHECK(!cell_step(b));
+    return NULL;
+}
+#endif
+
+/* A borrowed peer rings CLOCK, WRITE, NOP. Only the CLOCK can run on the
+ * lender. The pending write runs once on the peer's own thread, even if the
+ * lender's WAIT deadline passes with the console still blocked. */
+static void borrowed_output(struct cell* a, struct cell* b, uint64_t until) {
+    uint32_t pos = b->ring_tail;
+    uint32_t w = (pos + 1) % SYS_RING_SLOT_COUNT, end = (pos + 2) % SYS_RING_SLOT_COUNT;
+    uint64_t past = b->log_past, exits = b->exit_count;
+    const struct sys_slot ops[] = {
+        { .op = SYS_OP_CLOCK, .result = -1 },
+        { .op = SYS_OP_WRITE, .a = put(b, "hello\n", 6), .b = 6, .result = -1 },
+        { .op = SYS_OP_NOP, .result = -1 },
+    };
+    mail_ring(b->index, a->index, ops, 3);
+    CHECK(!a->lent && !b->borrower && b->ring_tail == w && b->ring->tail == w);
+    int64_t clock = b->ring->slots[pos].result;
+    CHECK(clock > 0 && b->ring->slots[w].result == -1 && b->ring->slots[end].result == -1);
+
+#ifndef RING_FUZZ
+    stdout_case.block = true;
+    stdout_case.entered = false;
+    stdout_case.resume = false;
+    pthread_t writer;
+    CHECK(pthread_create(&writer, NULL, finish_borrowed_write, b) == 0);
+    CHECK(pthread_mutex_lock(&stdout_case.mutex) == 0);
+    while (!stdout_case.entered)
+        CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
+    CHECK(stdout_case.bytes == 6);
+    sv_lock();
+#else
+    CHECK(!mail_step(b->index));
+#endif
+    uint32_t wait = a->ring_tail;
+    if (m.clock < until)
+        m.clock = until;
+    m.thread = a->index;
+    CHECK(!cell_step(a) && a->state == CELL_RUNNABLE);
+    CHECK(a->ring->slots[wait].result == 0 && a->ring_tail == a->ring->head);
+#ifndef RING_FUZZ
+    CHECK(b->ring->slots[w].result == -1 && b->ring->slots[end].result == -1);
+    m.thread = b->index;
+    sv_unlock();
+    stdout_case.resume = true;
+    CHECK(pthread_cond_broadcast(&stdout_case.changed) == 0);
+    CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
+    CHECK(pthread_join(writer, NULL) == 0);
+#endif
+    m.thread = NO_THREAD;
+    CHECK(b->ring_tail == b->ring->head && b->ring->slots[pos].result == clock);
+    CHECK(b->ring->slots[w].result == 6 && b->ring->slots[end].result == 0);
+    CHECK(b->log_past == past + 1 && b->exit_count == exits + 1);
+}
+
+/* The fault door services only its fixed slot, even with an ordinary
+ * batch pending. A retained exit must never resume the task to get it again. */
+static void borrowed_fault_call(struct cell* a, struct cell* b) {
+    struct sys_slot* fault = (void*)cell_ram_at(b, SYS_FAULT_SLOT_IPA);
+    *fault =
+        (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(b, "fault\n", 6), .b = 6, .result = -1 };
+    uint32_t pos = b->ring_tail;
+    b->ring->slots[pos] = (struct sys_slot){ .op = SYS_OP_NOP, .result = -1 };
+    b->ring->head = (pos + 1) % SYS_RING_SLOT_COUNT;
+    uint64_t exits = b->exit_count, past = b->log_past;
+    m.fault_door = true;
+    CHECK(!mail_step(a->index) && !m.fault_door && !a->lent && !b->borrower);
+    CHECK(fault->result == -1 && b->log_past == past);
+    CHECK(!mail_step(b->index));
+    CHECK(fault->result == 6 && b->log_past == past + 1 && b->exit_count == exits + 1);
+    CHECK(b->ring_tail == pos && b->ring->slots[pos].result == -1);
+    CHECK(!mail_step(b->index) && b->ring_tail == b->ring->head && b->ring->slots[pos].result == 0);
 }
 
 static void wait_deadline_handoff(void) {
@@ -3032,7 +3118,7 @@ static void wait_deadline_handoff(void) {
     struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
     struct sys_slot resume = pause;
     resume.c = SYS_RESUME;
-    for (uint32_t how = 0; how < 4; how++) {
+    for (uint32_t how = 0; how < 6; how++) {
         uint32_t timed = how != 0;
         if (how == 3) /* booted by the mailbox trace, its doorbells mail_op's alone */
             CHECK(
@@ -3051,6 +3137,16 @@ static void wait_deadline_handoff(void) {
         if (a->lent == NULL) { /* where a seed's world refuses the lend */
             CHECK(b->borrower == NULL);
             CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
+        } else if (how == 5) {
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE);
+            borrowed_fault_call(a, b);
+        } else if (how == 4) {
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE);
+            borrowed_output(a, b, until);
+            mail_ring(0, 0, &wait, 1);
+            CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
         } else if (timed) {
             CHECK(a->lent == b && b->borrower == a);
             lends[how]++;
@@ -4098,7 +4194,7 @@ static void* stdout_writer_run(void* arg) {
 
 static void* stdout_second_writer(void* unused) {
     (void)unused;
-    CHECK(write_stdout("ok\n", 3) == 0);
+    CHECK(write_record(SV_STDOUT, "ok\n", 3) == 0);
     return NULL;
 }
 
@@ -4179,7 +4275,7 @@ static void* finish_init_write(void* arg) {
     while (!stdout_case.waiting)
         CHECK(pthread_cond_wait(&stdout_case.changed, &stdout_case.mutex) == 0);
     CHECK(pthread_mutex_unlock(&stdout_case.mutex) == 0);
-    CHECK(write_stdout("prior\n", 6) == 0);
+    CHECK(write_record(SV_STDOUT, "prior\n", 6) == 0);
     init_stdout_end();
     return NULL;
 }
@@ -4237,7 +4333,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     room_waiters();
     space_charge_follows();
     /* A raw cell is refused past the fixed WRITE budget. The largest legal
-     * request still completes through production write_stdout, whose seam
+     * request still completes through production write_record, whose seam
      * above asserts it drains with the supervisor lock released. */
     struct cell* c = sv_cell(1);
     uint8_t      output[SYS_WRITE_MAX + 1];
@@ -4478,7 +4574,9 @@ int main(int argc, char** argv) {
     }
     /* wait_deadline_handoff lent, in every pass: where boot gave slot 0 no
      * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
-    CHECK(lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0);
+    CHECK(
+        lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0 && lends[4] != 0
+        && lends[5] != 0);
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }
