@@ -101,19 +101,31 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
 -- transmission. Only the link cell's Taken releases a lane's credit.
 -- An idle stream backs off to 32 ms between reads. A local
 -- transmission wakes it immediately, even at the longest wait.
-fn membership p ref Path, stream std.quic.Stream = {
+-- Even an idle link exchanges renewals every two seconds. Near
+-- may have no receipt outstanding when the relay disappears.
+-- Probe with a fresh Join before declaring the connection lost.
+fn membership p ref Path, stream std.quic.Stream, serial int = {
   use std.ap
   var s = stream
   var state = ap.Session { account = active.account, room = topic p.secret, root = p.secret, envelope = ap.LinkEnvelope }
-  var r = ap.Reader { }
-  if !ap.writeframe s ap.JOIN state.room || !ap.snapshot r s state then return
+  var r = ap.Reader { limit = monotime () + 5sec }
+  if !ap.writeframeuntil s ap.JOIN state.room r.limit || !ap.snapshot r s state then {
+    if monotime () >= r.limit then link.closed serial
+    return
+  }
+  r.limit = 0
   let zero = arr 16 byte
   var peer = store.peer state
   var phase = HelloPending
   var receipt = monotime ()
+  var quiet = monotime () + 6sec
   var idle = 0ms
   while live p {
-    if state.seq != state.ack && monotime () >= receipt then return
+    if state.seq != state.ack && monotime () >= receipt then {
+      link.closed serial
+      return
+    }
+    if p.started && state.seq == state.ack && monotime () >= quiet then return
     if !ap.equal peer zero && state.seq - state.ack < 4 then {
       var payload = copy ""
       if phase == HelloPending then {
@@ -149,6 +161,7 @@ fn membership p ref Path, stream std.quic.Stream = {
     r.deadline = monotime () + 5sec
     let n, op = ap.prefix r s
     if n == 0 || !live p then return
+    quiet = monotime () + 6sec
     if op == ap.MESSAGE then {
       if !message p state s r n peer phase then return
       continue
@@ -175,9 +188,10 @@ fn membership p ref Path, stream std.quic.Stream = {
 fn relay path Path -> int = {
   var p = path
   while live p {
-    if let stream = link.openstream () then {
+    let opened, serial = link.borrow ()
+    if let stream = opened then {
       if !live p then break
-      membership p stream
+      membership p stream serial
     }
     if live p then std.time.sleep 250ms
   }

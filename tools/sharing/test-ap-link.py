@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Real QUIC and AP, with a UDP cut between Ping's Garden and the relay."""
 import argparse
+import hashlib
+import hmac
 import importlib.util
 import os
 from pathlib import Path
@@ -74,6 +76,10 @@ def exercise(host, private, cut, a, b, c):
         mark = b"AP link ordered "
         ap.wait_log(a, mark, seconds=15, count=ap.count_log(a, mark) + 2)
 
+    def signal(value):
+        subprocess.run(["node", "host/macos/profile.mjs", "--record", ap.BUILD / (a + ".sock")],
+                       input=bytes([255, value]), check=True, timeout=15)
+
     print(cut, a, b, c, flush=True)
     try:
         boot(a, 1)
@@ -90,6 +96,16 @@ def exercise(host, private, cut, a, b, c):
         progress()
         routes = (private / "routes").read_text().splitlines()
         assert (private / "disconnected").exists() and len(set(row.split()[2] for row in routes)) >= 4
+        if cut == "both":
+            # No CONNECTION_CLOSE. The old QUIC idle timeout spans the lease.
+            relay.terminate()
+            relay.wait(timeout=5)
+            time.sleep(.5)
+            relay, newport = ap.start_relay(private, host, port)
+            assert newport == port
+            progress()
+            assert len((private / "routes").read_text().splitlines()) >= len(routes) + 2
+            print("Ordered progress after silent AP restart", flush=True)
         boot(c, 3)
         ap.wait_log(c, b"AP link outsider sent Hello", count=2)
         progress()
@@ -108,9 +124,20 @@ def exercise(host, private, cut, a, b, c):
             assert wire.drops[i] > prior[i]
         wire.cut = set()
         time.sleep(2)
-        subprocess.run(["node", "host/macos/profile.mjs", "--record", ap.BUILD / (a + ".sock")],
-                       input=bytes([255, 4]), check=True, timeout=15)
+        signal(4)
         ap.wait_log(a, b"AP link still closed")
+        # The port would also close if the worker never started.
+        account = bytes.fromhex((private / "alice.id").read_text())
+        seed = bytes.fromhex((private / "alice.seed").read_text())
+        name = hashlib.sha256(b"garden.fixture.idle").digest()
+        secret = hmac.digest(seed, b"garden.link.transport.v1\0" + account + name, "sha256")
+        room = hashlib.sha256(b"garden.link.topic.v1\0" + secret).hexdigest()
+        deadline = time.monotonic() + 25
+        while "10" + room not in (private / "capture").read_text().splitlines():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("idle service did not Join")
+            time.sleep(.05)
+        signal(5)
         ap.wait_log(a, b"AP link canceled")
         for name in live:
             assert not re.search(r"\bfault:|assert failed|panic:", console(name))

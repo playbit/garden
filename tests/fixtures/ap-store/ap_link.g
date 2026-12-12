@@ -149,7 +149,8 @@ fn main = {
     try send resume true
     let notify, waiting = channel wchan (sys.link.Offer int std.scene.Msg) 1
     let idle = spawn coro ap.channel.serve (vault.share v) (sha256 "garden.fixture.idle") { ready = Some notify }
-    std.time.sleep 250ms
+    let cancel = try recv profiles
+    assert cancel[1] == 5
     drop idle
     if let _ = recv waiting then panic "unexpected peer"
     print "AP link canceled\n"

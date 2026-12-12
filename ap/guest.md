@@ -276,6 +276,13 @@ exchange with fresh AP peer IDs and the original two nonces. A different
 nonce cannot replace a pinned peer. An account fence or dropping the
 serving task retires the link.
 
+If the AP fails to answer a Join or acknowledge a Send within five
+seconds, the connection owner can retire the connection that issued
+the stream. Reports about an older connection cannot close a newer
+one. After six quiet seconds on an established link with no receipt
+due, try a fresh Join. This also detects a silent AP restart when Near
+has nothing to send. Reconnecting does not extend the Channel lease.
+
 This has the selected store's trust model. The relay supplies unique
 membership IDs, account attribution and routing. It sees sizes and
 timing. The account key stays in the vault. Another holder of that key
@@ -290,7 +297,9 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 ```
 
 This boots separate Ping and Pong instances, interrupts UDP, replaces
-both AP connections, and admits a third account on the same topic.
+both AP connections, restarts the AP without notice and admits a third
+guest on a second account to the same topic. The test also observes
+an idle service joining a separate topic before canceling it.
 It measures the live Channels and cuts both directions and each
 direction alone through lease expiry. [Channel rules](../docs/concurrency.md#across-two-instances)
 

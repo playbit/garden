@@ -10,7 +10,11 @@ type Grant = rec
   token arr 32 byte,
   scope arr 32 byte
 
-type Reply = rec tx opt wchan arr byte, rx opt rchan arr byte, grant Grant
+type Reply = rec
+  tx opt wchan arr byte,
+  rx opt rchan arr byte,
+  grant Grant,
+  serial int
 
 type Request = rec
   reply opt wchan Reply,
@@ -76,12 +80,25 @@ fn request op Op, slot byte, email str -> Reply = {
   ask req
 }
 
-fn openstream -> opt std.quic.Stream = {
+fn borrow -> opt std.quic.Stream, int = {
   let version = epoch
-  if !account.settled account.attempts || epoch != version then return None
+  if !account.settled account.attempts || epoch != version then return None, 0
   var result = request Open active.slot ""
-  if let tx = result.tx then if let rx = result.rx then return Some std.quic.Stream { tx, rx }
-  None
+  if let tx = result.tx then if let rx = result.rx then return Some std.quic.Stream { tx, rx }, result.serial
+  None, 0
+}
+
+fn openstream -> opt std.quic.Stream = {
+  let opened, _ = borrow ()
+  opened
+}
+
+-- A stalled topic and the control reader can report the same loss.
+-- Only the owner retires the connection, and only that generation.
+fn closed serial int = {
+  if serial == generation then if let out = sender queue then {
+    let _ = send out Request { op = Closed, version = serial }
+  }
 }
 
 -- Home can show the restored identity while the owner connects to the AP.
@@ -146,9 +163,7 @@ fn watch stream std.quic.Stream, initial std.ap.Reader, serial int, slot byte, i
     if !ap.take r s token || serial != generation then break
     if active.enrolled && slot == active.slot && ap.equal id active.account then active.token = token
   }
-  if serial == generation then if let out = sender queue then {
-    let _ = send out Request { op = Closed, version = serial }
-  }
+  closed serial
   0
 }
 
@@ -291,7 +306,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     if status == std.quic.Lost || status == std.quic.Invalid then stop state
     if epoch == req.version && status == std.quic.Ok then if let stream = opened then {
       var s = stream
-      return Reply { tx = Some (clone s.out), rx = Some (clone s.inbox) }
+      return Reply { tx = Some (clone s.out), rx = Some (clone s.inbox), serial = generation }
     }
   }
   Reply { }
