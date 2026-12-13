@@ -475,7 +475,10 @@ void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
 }
 
 int64_t cell_kv_open_prepared(int64_t handle, struct kv* s) {
-    return open_view(handle, s, 0, 1, NULL);
+    int64_t r = open_view(handle, s, 0, 1, NULL);
+    if (!r)
+        s->prepare = cell_space_prepare;
+    return r;
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
@@ -517,8 +520,8 @@ static int64_t open_view(
             r = KV_E_BUSY;
     }
     /* A record publication asks for a writable default store now.
-     * Mounting an archive or replica only writes to format a blank
-     * store. Existing indexes must open even on a full device. */
+     * Other checked opens only write to format a blank store.
+     * Existing indexes must open even on a full device. */
     static const uint8_t zero[KV_PAGE_SIZE];
     if (r == 0 && prepare
         && (s == &default_store || !memcmp((void*)(uintptr_t)va, zero, sizeof zero)))

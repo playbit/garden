@@ -121,7 +121,6 @@ int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t
         cell_assert(!cell_space_close(h));
         return r;
     }
-    replica.prepare = cell_space_prepare;
     kvt_attach(&tree, &replica);
     if (create) {
         r = hcall(SYS_OP_RANDOM, (uintptr_t)&replica_id, sizeof replica_id, 0, 0, 0, 0);

@@ -564,15 +564,16 @@ static int64_t put_index(
     uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
     struct kv* s = &mounted_index;
-    int64_t    r = mounted ? cell_space_prepare(s->base) : cell_store_prepared(&s);
+    int64_t    r = mounted ? 0 : cell_store_prepared(&s);
     if (r < 0)
         return r;
     int64_t w = kv_begin_write(s, 0);
     if (w < 0)
         return w;
+    int64_t (*prepare)(const void*) = s->prepare;
     s->prepare = cell_space_prepare;
     r = kv_put(s, w, index, sizeof index, value, size);
-    s->prepare = NULL;
+    s->prepare = prepare;
     if (r < 0) {
         cell_assert(kv_abort(s, w) == 0);
         return r == KV_E_FULL && cell_space_grow_refused() ? SYS_E_DISK_FULL : r;

@@ -254,10 +254,10 @@ sequenceDiagram
   page, the next `txn`, and the tree flag and root hash when
   `kv_set_root_hash` was called in the transaction, else as they were),
   `frontier`, `blocks` and `txn`, and releases the writer: the
-  transaction's number. It is atomic on the drive because
-  nothing reaches the drive until `cell_commit`, when the cell is stopped
-  in its doorbell: the meta page on the drive is from before the whole of
-  it or after.
+  transaction's number. Bedrock can spill private bytes to the drive
+  before `cell_commit`. Only publication makes them reachable from the
+  committed Space. Recovery sees the meta page and its tree together,
+  either before the transaction or after it.
 - **Abort.** `kv_abort(w)` sets the frontier back to where the transaction
   began and releases the writer; the meta is untouched, the pages are
   garbage.
@@ -390,9 +390,10 @@ flowchart LR
 - **`cell/kv.c`**: `cell_kv_open(handle, &store)` reserves `KV_BLOCKS_MAX`
   slots, maps block 0, whose report says how many blocks the space has, as
   the heap's does (cell/heap.c), then the rest, and calls `kv_open` with
-  the report's rights and the mapping. Mounting an archive or replica
-  checks for a write grant when formatting a blank store. An existing
-  index can reopen for reads without one. `kv_host_grow` maps the next block,
+  the report's rights and the mapping. Archives, replicas and direct pulls
+  use `cell_kv_open_prepared` to check write admission when formatting a
+  blank store and on subsequent writes. An existing index can reopen for
+  reads without a grant. `kv_host_grow` maps the next block,
   growing the Space by one if the block is outside its extent. A retry
   after a refused map can reuse the block already grown. `kv_host_fail`
   uses the runtime's fault path (`cell_assert`). `cell_kv_close(&store)`

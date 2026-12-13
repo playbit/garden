@@ -67,6 +67,13 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     int64_t h = pressure();
     int64_t archive = cell_space_open(cell_store_handle(), ids->archive);
+    /* The same checked view used by direct pulls can open a populated
+     * index here. Starting a merge must return the refusal to the caller. */
+    static struct kv checked;
+    cell_assert(archive > 0 && !cell_kv_open_prepared(archive, &checked));
+    cell_assert(kv_begin_write(&checked, 0) == SYS_E_DISK_FULL);
+    cell_assert(!cell_kv_close(&checked));
+    archive = cell_space_open(cell_store_handle(), ids->archive);
     cell_assert(archive > 0 && !cell_record_mount(archive));
     uint8_t bytes[sizeof value];
     cell_assert(cell_record_read(key, sizeof key, 0, bytes, 1) == 1 && bytes[0] == value[0]);
