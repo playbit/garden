@@ -4,7 +4,6 @@
 #include "cell/cell.h"
 
 void cell_main(const struct sys_boot_info* boot) {
-    (void)boot;
     int64_t  h = cell_store_handle();
     uint8_t* first = cell_space_map(h, 0, 1);
     cell_assert(first != NULL);
@@ -27,6 +26,12 @@ void cell_main(const struct sys_boot_info* boot) {
         int64_t  r = cell_space_prepare(block);
         if (r == SYS_E_FULL) {
             cell_assert(b >= 1);
+            /* The boot pair runs before init's first cache lookup.
+             * Leave the disk full until the next boot. */
+            if (boot->boot_cap) {
+                cell_write("settleroom: full\n", sizeof "settleroom: full\n" - 1);
+                return;
+            }
             struct sys_block_range tail = { b - 1, 1 };
             cell_assert(cell_space_discard(h, &tail, 1) == 0);
             cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);

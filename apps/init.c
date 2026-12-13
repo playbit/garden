@@ -2964,21 +2964,52 @@ static int entry_spaced(const struct binary_entry* e) {
     return e->version == ENTRY_VERSION && (e->space[0] | e->space[1]) != 0;
 }
 
+/* Opening an empty cache formats block zero. Check admission for that
+ * write even on the first listing, but let an existing cache open on
+ * a full device so that collection can free its binaries. Init alone
+ * uses this handle and the cache has no other writer. */
+static struct kv* cache;
+
+static int64_t cache_open(void) {
+    if (cache)
+        return 0;
+    static const uint8_t zero[KV_PAGE_SIZE];
+    int64_t              h = cell_store_handle();
+    const void*          base = cell_space_map(h, 0, 1);
+    if (!base)
+        return SYS_E_FULL;
+    bool blank = !memcmp(base, zero, sizeof zero);
+    cell_space_unmap(h);
+    if (blank) {
+        int64_t r = cell_store_prepared(&cache);
+        if (r < 0)
+            return r;
+    } else {
+        cache = cell_store();
+    }
+    cache->prepare = cell_space_prepare;
+    return 0;
+}
+
+static int64_t cache_read(void) {
+    int64_t r = cache_open();
+    return r < 0 ? r : kv_begin_read(cache, 0);
+}
+
 /* The entry under hash into *e: 0, INIT_E_NOBINARY when the cache holds
  * none, KV_E_CORRUPT for a value that is no entry of this version, or the
  * store's error. */
 static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
-    struct kv* s = cell_store();
-    uint8_t    key[BINARY_KEY];
+    uint8_t key[BINARY_KEY];
     binary_key(key, hash);
-    int64_t t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
+    int64_t        n = kv_get(cache, t, key, BINARY_KEY, &value);
     int64_t        r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     return r < 0 ? r : 0;
 }
 
@@ -3009,13 +3040,13 @@ static int64_t pins_load(struct kv* s, int64_t txn) {
     return r == 0 || r == KV_E_NOTFOUND ? 0 : r;
 }
 
-static int64_t pins_read(struct kv* s) {
-    int64_t t = kv_begin_read(s, 0);
+static int64_t pins_read(void) {
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
-    int64_t r = pins_load(s, t);
-    (void)kv_end_read(s, t);
+    int64_t r = pins_load(cache, t);
+    (void)kv_end_read(cache, t);
     return r;
 }
 
@@ -3070,8 +3101,8 @@ static int64_t cache_full(struct kv* s, uint64_t bytes) {
  * last collection or a collection leaves the cache there, or the
  * collection's error. A collection leaves pins[] as the store has them. */
 static int64_t room(uint64_t bytes) {
-    struct kv* s = cell_store();
-    int64_t    full = cache_full(s, bytes);
+    cell_assert(cache != NULL);
+    int64_t full = cache_full(cache, bytes);
     if (full <= 0) {
         return full;
     }
@@ -3079,31 +3110,22 @@ static int64_t room(uint64_t bytes) {
     if (r < 0) {
         return r;
     }
-    full = cache_full(s, bytes);
+    full = cache_full(cache, bytes);
     return full < 0 ? full : full ? SYS_E_FULL : 0;
-}
-
-/* Cache writes must be able to refuse a full device before an ordinary
- * store would fault init. The same callback covers the map and its data. */
-static struct kv* cache_store(void) {
-    struct kv* db = cell_store();
-    db->prepare = cell_space_prepare;
-    return db;
 }
 
 /* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
  * Reopening an existing archive leaves the filesystem and init's store clean. */
 static int64_t fs_archive(uint64_t id[2]) {
     static const uint8_t key[] = "fs.mount.1";
-    struct kv*           db = cache_store();
-    int64_t              owner = cell_store_handle(), t = kv_begin_read(db, 0);
+    int64_t              owner = cell_store_handle(), t = cache_read();
     if (t < 0)
         return t;
     const uint8_t* bytes;
-    int64_t        n = kv_get(db, t, key, sizeof key - 1, &bytes);
+    int64_t        n = kv_get(cache, t, key, sizeof key - 1, &bytes);
     if (n == 16)
         memcpy(id, bytes, 16);
-    cell_assert(kv_end_read(db, t) == 0);
+    cell_assert(kv_end_read(cache, t) == 0);
     if (n == 16)
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
@@ -3111,22 +3133,22 @@ static int64_t fs_archive(uint64_t id[2]) {
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
-    int64_t r = kv_begin_write(db, 0);
+    int64_t r = kv_begin_write(cache, 0);
     if (r >= 0) {
         int64_t w = r;
-        r = kv_put(db, w, key, sizeof key - 1, (const uint8_t*)id, 16);
+        r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
         if (r < 0) {
-            cell_assert(kv_abort(db, w) == 0);
+            cell_assert(kv_abort(cache, w) == 0);
         } else {
             uint8_t before[KV_PAGE_SIZE];
-            memcpy(before, db->base, sizeof before);
-            cell_assert(kv_commit(db, w) >= 0);
+            memcpy(before, cache->base, sizeof before);
+            cell_assert(kv_commit(cache, w) >= 0);
             int64_t both[2] = { owner, archive };
             r = cell_commit(both, 2, SYS_COMMIT_SYNC);
             if (r < 0) {
-                memcpy(db->base, before, sizeof before);
-                w = kv_begin_write(db, 0);
-                cell_assert(w >= 0 && kv_abort(db, w) == 0);
+                memcpy(cache->base, before, sizeof before);
+                w = kv_begin_write(cache, 0);
+                cell_assert(w >= 0 && kv_abort(cache, w) == 0);
             }
         }
     }
@@ -3361,28 +3383,30 @@ static int64_t fs_boot(void) {
  * nothing, or the error with the store as it was. */
 static int64_t cache_write(
     const uint8_t* key, uint32_t key_len, const uint8_t* value, uint32_t len) {
+    int64_t opened = cache_open();
+    if (opened < 0)
+        return opened;
     int64_t r = value != NULL ? room(0) : 0;
     if (r < 0) {
         return r;
     }
-    struct kv* s = cache_store();
-    int64_t    w = kv_begin_write(s, 0);
+    int64_t w = kv_begin_write(cache, 0);
     if (w < 0) {
         return w;
     }
-    r = value != NULL ? kv_put(s, w, key, key_len, value, len) : kv_del(s, w, key, key_len);
+    r = value != NULL ? kv_put(cache, w, key, key_len, value, len) : kv_del(cache, w, key, key_len);
     if (r < 0) {
-        (void)kv_abort(s, w);
+        (void)kv_abort(cache, w);
         return store_error(r);
     }
-    r = kv_commit(s, w);
+    r = kv_commit(cache, w);
     return r < 0 ? r : changed();
 }
 
 /* Stage the pin before publishing a grant. Return its open writer, zero
  * for an unchanged pin, or the error with the store as it was. */
 static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SHA256_SIZE]) {
-    int64_t r = pins_read(cell_store());
+    int64_t r = pins_read();
     if (r < 0) {
         return r;
     }
@@ -3399,13 +3423,12 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     r = room(0);
     if (r < 0)
         return r;
-    struct kv* db = cache_store();
-    int64_t    writer = kv_begin_write(db, 0);
+    int64_t writer = kv_begin_write(cache, 0);
     if (writer < 0)
         return writer;
-    r = kv_put(db, writer, key, 1 + len, hash, SHA256_SIZE);
+    r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
     if (r < 0) {
-        cell_assert(kv_abort(db, writer) == 0);
+        cell_assert(kv_abort(cache, writer) == 0);
         return store_error(r);
     }
     garbage |= i >= 0;
@@ -3415,9 +3438,9 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
 static int64_t finish_pin(int64_t writer, int64_t result) {
     if (writer > 0) {
         if (result < 0)
-            cell_assert(kv_abort(cell_store(), writer) == 0);
+            cell_assert(kv_abort(cache, writer) == 0);
         else {
-            cell_assert(kv_commit(cell_store(), writer) >= 0);
+            cell_assert(kv_commit(cache, writer) >= 0);
             changed();
         }
     }
@@ -3450,7 +3473,7 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
         return SYS_E_BUSY;
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
-    int64_t  r = pins_read(cell_store());
+    int64_t  r = pins_read();
     if (r < 0)
         return r;
     int64_t at = pin_find(pin, n);
@@ -3779,19 +3802,18 @@ static int64_t sweep(struct kv* s, int* whole) {
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
-    struct kv* s = cache_store();
-    int64_t    r = slot_hashes_load(); /* without them a root's binaries would be garbage */
+    int64_t r = slot_hashes_load(); /* without them a root's binaries would be garbage */
     if (r == 0) {
-        r = pins_read(s);
+        r = pins_read();
     }
     if (r == 0)
         r = objects_held();
     int     whole = 0; /* the sweep reached the last entry: none is left that it would delete */
-    int64_t deleted = r < 0 ? r : sweep(s, &whole);
+    int64_t deleted = r < 0 ? r : sweep(cache, &whole);
     if (deleted < 0) {
         return deleted;
     }
-    r = kv_compact(s);
+    r = kv_compact(cache);
     int64_t c = cache_commit();
     if (r >= 0 && c >= 0 && whole) {
         garbage = 0;
@@ -3807,17 +3829,16 @@ static int64_t collect(void) {
  * 1, or 0, an error included, since the one caller only asks whether a
  * collection could free something. */
 static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
-    struct kv* s = cell_store();
-    uint8_t    key[BINARY_KEY];
+    uint8_t key[BINARY_KEY];
     binary_key(key, hash);
-    int64_t t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return 0;
     }
     struct kv_cursor c;
-    int64_t          r = kv_seek(s, t, &c, key, sizeof key);
+    int64_t          r = kv_seek(cache, t, &c, key, sizeof key);
     int              found = !r && c.key_len >= sizeof key && !memcmp(c.key, key, sizeof key);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     return found || (r < 0 && r != KV_E_NOTFOUND);
 }
 
@@ -4141,7 +4162,7 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     (void)entry_get(hash, &e);
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
-    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache_store(), 1);
+    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache, 1);
     if (r < 0 && r != KV_E_NOTFOUND) { /* else 1, the entry deleted, or there was none */
         SAY("init: a corrupt binary entry could not be deleted\n");
         return r;
@@ -4578,17 +4599,16 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
  * builds. KV_E_CORRUPT for a row whose binary is not B's bytes, not the
  * size it says or not P's, deleted too. */
 static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
-    struct kv* s = cell_store();
-    int64_t    t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0)
         return t;
     const uint8_t*         row;
-    int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
+    int64_t                len = kv_get(cache, t, key, COMPILED_KEY, &row);
     struct build_metadata* m = &result->meta;
     bool                   found = len >= 0 && authenticated(key, row, len, m);
     if (found)
         memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     if (!found)
         return len < 0 && len != KV_E_NOTFOUND ? len : INIT_E_NOBINARY;
     int64_t o = object_for(m->binary);
@@ -4705,15 +4725,14 @@ static int64_t binaries_request(void) {
     if (made < 0) {
         return made;
     }
-    struct kv* s = cell_store();
-    int64_t    t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     uint64_t at = sizeof(struct init_list);
-    int64_t  r = pins_load(s, t);
-    int64_t  n = r < 0 ? r : list_binaries(s, t, &at);
-    (void)kv_end_read(s, t);
+    int64_t  r = pins_load(cache, t);
+    int64_t  n = r < 0 ? r : list_binaries(cache, t, &at);
+    (void)kv_end_read(cache, t);
     if (n < 0) {
         return n;
     }

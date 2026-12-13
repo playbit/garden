@@ -1714,8 +1714,11 @@ entry whose Space is gone. The drop of a corrupt entry is the same
 `COMMIT` for one. A value of this version's shape that is no valid entry,
 its size past the limit for one, has its Space retired with it.
 
-Init prepares the map's metadata and data blocks before modifying
-the cache. When preparing the deletion or committing it with the map
+The first cache request may need to format an empty map. Init checks
+that it can write block zero in this case. Opening an existing map for
+reads takes no write reservation, even on a full device. Init prepares
+the map's metadata and data blocks before modifying the cache.
+When preparing the deletion or committing it with the map
 would exceed the available capacity, init first retires the Spaces
 alone, one `COMMIT` each. Each retirement needs 44 pages above the
 floor. Init then deletes their entries in memory for the map's next

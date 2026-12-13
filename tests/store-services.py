@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 
 root = Path(__file__).resolve().parents[1]
@@ -37,6 +38,30 @@ def write_pieces(directory, start):
     for i in range(98):
         text = str(start + i).zfill(5) * 8000
         (directory / f"piece{i}.g").write_text(f'fn part = "{text}"\n')
+
+
+# A boot pair fills the disk before init has even formatted its cache.
+# A listing must be able to refuse that write and leave the gateway alive.
+with disk.open("xb") as f:
+    f.truncate(256 << 20)
+try:
+    garden("boot", "offscreen=1", "service=0", "gateway=2", "_build/tests/settleroom.bin",
+           "_build/tests/hello.bin", "_build/apps/gateway.g.bin")
+    console = build / (name + ".console")
+    for _ in range(300):
+        if b"settleroom: full" in console.read_bytes():
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the boot pair did not fill the disk")
+    refused = garden("binaries", check=False)
+    assert refused.returncode and "listing was refused: -5" in refused.stderr, refused
+    garden("roots")
+    garden("halt")
+    subprocess.run([build / "storeverify", disk], check=True)
+finally:
+    garden("halt", check=False)
+    disk.unlink(missing_ok=True)
 
 
 with tempfile.TemporaryDirectory(dir=build) as temp:
