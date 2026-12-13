@@ -417,9 +417,10 @@ struct ostore {
     uint64_t free_pages; /* live zeros */
     uint64_t next_pages; /* bits set in next, and in prior */
     uint64_t prior_pages;
-    uint64_t reserve;    /* what a cell's operation leaves free (layout) */
-    uint64_t owed;       /* the pages the next flush takes at the most (own_mark) */
-    uint64_t run_cursor; /* extents: where a run, and a second copy, are looked for */
+    uint64_t temporary_pages; /* held in live, never in a flush */
+    uint64_t reserve;         /* what a cell's operation leaves free (layout) */
+    uint64_t owed;            /* the pages the next flush takes at the most (own_mark) */
+    uint64_t run_cursor;      /* extents: where a run, and a second copy, are looked for */
     uint64_t copy_cursor;
     uint8_t* bitmap_dirty;
     uint8_t* released;  /* REL_*: bits set in next, in prior */
@@ -478,6 +479,7 @@ struct ostore {
     uint8_t  hashes[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE]; /* a node's, to hash */
     uint8_t  page_state[OSTORE_BLOCK_PAGES];
     uint64_t page_new[OSTORE_BLOCK_PAGES];
+    struct ostore_block  scratch; /* one working leaf during staging or adoption */
     struct ostore_sort   sort[OSTORE_BLOCK_PAGES];
     struct ostore_node   walk[OSTORE_LEVELS + 1];      /* reads and ostore_block_next */
     struct ostore_node   rel[OSTORE_LEVELS + 1];       /* a relative's path */
@@ -515,6 +517,7 @@ struct ostore {
     uint64_t*            live;
     uint64_t*            next;
     uint64_t*            prior;
+    uint64_t*            temporary;
     uint16_t*            efree;
     struct ostore_tables table;
     void*                record_arena;
@@ -705,7 +708,7 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out);
  * store's own records checked without the time of reading everything.
  * reach is the caller's, an entry a page, filled with what each is. The
  * problems found, each reported. Only on a store as the drive holds it:
- * open, or flushed with nothing since. */
+ * open, or flushed with nothing since and no temporary pages. */
 uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages);
 
 #endif /* LIB_OSTORE_H */

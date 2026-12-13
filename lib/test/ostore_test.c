@@ -18,7 +18,7 @@
  * by name. A node of object 0 or 1 forged well formed in every way but one
  * must be refused. The refusals and the limits come after, and deleting's
  * own cases last. */
-#include "lib/ostore.h"
+#include "lib/ostore_private.h"
 
 #include <inttypes.h>
 #include <setjmp.h>
@@ -3506,6 +3506,146 @@ static void shared_whole(void) {
     op_reopen();
 }
 
+/* Cut the real journal on both sides of every sync. The old and new
+ * free counts come from the expected leaf costs, independently of the
+ * allocator's count and of the superblock it wrote. */
+static void private_cuts(uint64_t before, uint64_t after, uint8_t old, uint8_t published) {
+    uint64_t generation = st.flushed;
+    ostore_flush_write(&st);
+    check(!j_over && j_nsync == (st.fl_both ? 4 : 2), "every sync journaled");
+    for (uint32_t i = 0; i < j_nsync; i++) {
+        for (uint32_t pass = 0; pass < 3; pass++) {
+            int sb = view_build(j_sync[i] - (pass != 0), pass == 2);
+            check(ostore_open(&vst, &dview, dev_pages) == 0, "private cut opens");
+            check(vst.flushed == (sb ? st.fl_gen : generation), "generation at a sync cut");
+            check(vst.free_pages == (sb ? after : before), "exact free count at a sync cut");
+            check(!vst.temporary_pages && !ostore_verify(&vst, vreach, 1), "private cut verifies");
+            check(ostore_block_read(&vst, 2, 0, readbuf, &nodes[0]) == 0, "recovered leaf");
+            check(readbuf[0] == (sb ? published : old), "only the published edit recovered");
+            view_clear();
+            stat_cuts++;
+            stat_drops += pass == 2;
+        }
+    }
+    check(ostore_flush_end(&st) == st.fl_gen, "private flush ends");
+    journal_reset();
+}
+
+static void private_leaves(void) {
+    fresh_on(263, 2 * SMALL_PAGES, SMALL_PAGES);
+    check(m_create(BLOCK, 0) == 2 && m_create(BLOCK, 0) == 3, "two Spaces");
+    m_write(0, 0, 1);
+    check(m_clone(0) == 4, "a clone keeps the entire original extent");
+    op_flush(0);
+    phase = "private leaves";
+    uint64_t              free = st.free_pages;
+    uint64_t              gen = st.generation;
+    struct ostore_private a = { 0 }, b = { 0 };
+    check(!ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]), "the original block");
+    uint8_t old = srcbuf[0];
+    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && !st.temporary_pages, "unchanged");
+    srcbuf[0] ^= 1;
+    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && st.temporary_pages == 11, "borrow 511 pages");
+    srcbuf[0] ^= 2;
+    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && st.free_pages == free - 11, "overwrite");
+    check(
+        !ostore_reload(&st, &a, readbuf, &nodes[0]) && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
+        "reload replacement");
+    uint64_t page = nodes[0].place[0];
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint64_t p = nodes[0].place[i];
+        check((st.live[p / 64] >> (p % 64)) & 1, "every place live");
+        check(((st.temporary[p / 64] >> (p % 64)) & 1) == (i == 0), "borrowed pages stay public");
+    }
+    dmain.mem[page * PAGE] ^= 1;
+    reports_allowed = 1;
+    check(ostore_reload(&st, &a, readbuf, &nodes[0]) == OSTORE_E_IO, "no fallback on corruption");
+    struct ostore_tx_size size = { 0 };
+    ostore_tx_count(&st, &size, 2, 0, 0);
+    check(
+        !ostore_tx_begin(&st, size) && ostore_tx_adopt(&st, &a) == OSTORE_E_IO
+            && ostore_tx_end(&st) == (int64_t)gen,
+        "corruption refuses adoption");
+    reports_allowed = 0;
+    dmain.mem[page * PAGE] ^= 1;
+    ostore_abandon(&st, &a);
+    check(st.free_pages == free && !st.temporary_pages && !st.next_pages, "abort");
+    check(!ostore_stage(&st, &a, 2, 0, srcbuf), "stage again");
+    uint8_t edited = srcbuf[0];
+    check(!ostore_flush_begin(&st) && st.generation == gen, "no publication from staging");
+
+    m_write(1, 0, BLOCK);
+    check(flush_begin() > gen, "unrelated commit");
+    private_cuts(free, free - 3, old, old);
+    free -= 3;
+    check(st.free_pages == free - 11 && st.temporary_pages == 11, "still held after sync");
+
+    uint64_t end = st.area_end;
+    check(!ostore_expand(&st, dev_pages), "grow with a private leaf");
+    uint64_t grown = free + st.area_end - end;
+    check(flush_begin() != 0, "two fronts");
+    private_cuts(free, grown, old, old);
+    check(
+        st.free_pages == grown - 11 && !ostore_reload(&st, &a, readbuf, &nodes[0])
+            && readbuf[0] == edited,
+        "growth preserved the hold");
+
+    memset(srcbuf, 0, BLOCK_BYTES);
+    check(!ostore_stage(&st, &b, 3, 0, srcbuf) && !b.leaf.place[0], "private zero");
+    memset(srcbuf, 7, BLOCK_BYTES);
+    check(
+        !ostore_stage(&st, &b, 3, 0, srcbuf) && st.temporary_pages == 11 + BLOCK,
+        "a second Space holds a private extent");
+    uint32_t bitmap = (uint32_t)(forge_pg(a.leaf.place[0]) / OSTORE_BITMAP_BITS);
+    check(ostore_grow(&st, 2, BLOCK) == 2 * BLOCK, "a taller path around the base");
+    check(flush_begin() != 0, "freeze the old roots and allocation map");
+    size = (struct ostore_tx_size){ 0 };
+    ostore_tx_count(&st, &size, 2, 0, 0);
+    check(!ostore_tx_begin(&st, size), "reserve the taller path");
+    check(!ostore_tx_adopt(&st, &a) && ostore_tx_end(&st) > 0, "promote inside the older flush");
+    check(st.bitmap_dirty[bitmap], "promotion dirties the bitmap again");
+    check(!a.rec && st.temporary_pages == BLOCK, "only the selected places promoted");
+    private_cuts(grown, grown - 2, old, old);
+    check(flush_begin() != 0, "publish the new root");
+    private_cuts(grown - 2, grown - 13, old, edited);
+    check(
+        !ostore_reload(&st, &b, readbuf, &nodes[0]) && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
+        "the other private leaf survived both flushes");
+    ostore_abandon(&st, &b);
+    check(
+        !st.temporary_pages && st.free_pages == grown - 13 && !ostore_verify(&st, reach, 1),
+        "after abort the live allocator agrees exactly with recovery");
+}
+
+static void private_full(void) {
+    fresh(264);
+    phase = "private leaf allocation failure";
+    enum { COUNT = SMALL_PAGES / BLOCK };
+    struct ostore_private work[COUNT] = { 0 };
+    check(m_create(COUNT * BLOCK, 0) == 2, "space to fill the device");
+    flush_now();
+    journaling = 0;
+    uint64_t free = st.free_pages;
+    memset(srcbuf, 3, BLOCK_BYTES);
+    uint32_t n = 0;
+    while (n < COUNT && !ostore_stage(&st, &work[n], 2, n, srcbuf))
+        n++;
+    check(n && n < COUNT && !work[n].rec, "staging reached the reserve");
+    uint64_t left = st.free_pages;
+    srcbuf[0]++;
+    check(
+        ostore_stage(&st, &work[0], 2, 0, srcbuf) == OSTORE_E_FULL && st.free_pages == left,
+        "failed overwrite spends nothing");
+    check(
+        !ostore_reload(&st, &work[0], readbuf, &nodes[0]) && readbuf[0] == 3,
+        "failed overwrite retains the previous leaf");
+    for (uint32_t i = 0; i < n; i++)
+        ostore_abandon(&st, &work[i]);
+    check(
+        st.free_pages == free && !st.temporary_pages && !ostore_verify(&st, reach, 1),
+        "every temporary page returned");
+}
+
 /* The model's object k deleted, and let go of by whoever held it. */
 static void m_delete(uint32_t k) {
     check(ostore_delete(&st, live.o[k].rec) == 0, "a delete");
@@ -4427,6 +4567,8 @@ int main(int argc, char** argv) {
     if (getenv("OSTORE_DEBUG_PAGE") != NULL) {
         debug_page = strtoull(getenv("OSTORE_DEBUG_PAGE"), NULL, 10);
     }
+    private_leaves();
+    private_full();
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run_seed(seed, 4 * SMALL_PAGES, SMALL_PAGES, OPS);
     }

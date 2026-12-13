@@ -297,11 +297,11 @@ $(LIB_TESTS_OK): %.ok: %
 # lib/ostore.c is the store of format version 7 (lib/ostore.h), which Bedrock
 # keeps its store with (bedrock/store.c embeds it). Its model test runs under
 # ASan and UBSan, and a core that fails it builds no Bedrock.
-$(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
+$(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
-$(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h lib/sha256.h Makefile
+$(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
@@ -682,7 +682,7 @@ $(B)/bedrock: $(B)/bedrock-core.ok
 
 # The core, linked to the sequential test host under ASan and UBSan: the
 # capability table alone, and the ring's ops over a model of the shell.
-BEDROCK_TEST_H := $(wildcard bedrock/*.h) bedrock/test/host.h bedrock/test/stdout.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/sha256.h
+BEDROCK_TEST_H := $(wildcard bedrock/*.h) bedrock/test/host.h bedrock/test/stdout.h cell/sys.h cell/assets.h cell/namespace.h lib/ostore.h lib/ostore_private.h lib/sha256.h
 $(B)/captest: bedrock/cap.c bedrock/test/host.c bedrock/test/cap_test.c $(BEDROCK_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)

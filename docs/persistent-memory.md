@@ -17,8 +17,9 @@ beside a large one while space remains available.
 **Implemented here.** The first change gives every open Space one ordered
 set of pending blocks. These are still dirty units in RAM or staged
 zeros. The second separates building a leaf from installing it. Both
-steps still run together in an ordinary write. Private leaves and
-the remaining steps below are proposals. The dirty share,
+steps still run together in an ordinary write. The store can now hold
+a leaf privately across transactions and flushes. Bedrock does not yet
+spill live writes. The dirty share,
 transaction bound, mapping ABI, v7 bytes and crash behavior are
 unchanged. Mapping checks the existing 2,048-block Space ceiling
 even if a device record describes a larger object.
@@ -186,11 +187,11 @@ None of those results belongs to eviction.
 
 ### What reaches a flush
 
-Use one extra volatile bit per volume page, `temporary`, a subset of
+The store uses one extra volatile bit per volume page, `temporary`, a subset of
 `live` excluded from publication. At 8 GiB this costs 256 KiB, at
-1 TiB 32 MiB. Include it in `work_layout`, growth admission and
-reset. This cost compounds [existing bitmap debt](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store).
-Measure before committing to it for large devices.
+1 TiB 32 MiB. The workspace backs the bitmap with the volume
+and clears the added bits on growth. This cost compounds [existing bitmap debt](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store).
+The reader pin transitions below remain proposed.
 
 ```mermaid
 stateDiagram-v2
@@ -206,19 +207,21 @@ stateDiagram-v2
 
 | At flush begin | Bitmap written | Superblock free count |
 |---|---|---|
-| Today | `live & ~prior` | `free_pages + prior_pages` |
-| Proposed | `live & ~(prior \| temporary)` | `free_pages + prior_pages + temporary_pages` |
+| v7 | `live & ~(prior \| temporary)` | `free_pages + prior_pages + temporary_pages` |
 
-Keep temporary, next and prior disjoint. A taken private page is
-unavailable to every allocator, including metadata flushes. A borrowed
-committed page keeps its original classification. Adoption clears only
-the private bits belonging to the selected leaves and marks their
-bitmap pages dirty **even if an intervening flush cleared the dirty
-flag**. On abandonment free only private places. Use explicit ownership
-of runs or walk the verified leaf against its committed base. If a
-private node is lost, never guess which places to free. Keep a bounded
-allocation inventory for unwind or quarantine the affected pages until
-reopen. Never publish an unreadable leaf intentionally.
+Temporary, next and prior are disjoint. A private page stays allocated
+across an unrelated flush. Staging always builds against the committed
+base, so a private leaf never borrows from another private leaf.
+[Working state](../lib/ostore_private.h) keeps the position and two v7
+pointers. The embedder holds the object and serializes changes to that
+position. A failed replacement leaves its previous pointer intact.
+
+Reload and adoption verify through `leaf_read`. Adoption checks the base,
+clears only this leaf's temporary bits and marks their bitmap pages dirty
+even if an intervening flush cleared the flags. Abandonment reads the
+node to find its places and frees only temporary ones. If both node copies
+fail, the store reports the loss and keeps those pages temporary until
+reopen. A single 20 KiB scratch node serves all working leaves.
 
 Freeze records, bitmap and count at the same begin. Promotion during
 an older flush belongs wholly to the next flush. Only the end of a
@@ -355,20 +358,17 @@ history and the stored-data contract.
    boundary in [spacedirt](../tests/spacedirt.c).
 2. **Separate construction and installation of one leaf (implemented).**
    The [store](../lib/ostore.c) verifies a leaf by pointer in
-   `leaf_read` after `path_to` locates it. Construction still spends
-   an open transaction's reservation. The [model](../lib/test/ostore_test.c)
+   `leaf_read` after `path_to` locates it. The [model](../lib/test/ostore_test.c)
    changes one page of a cloned whole extent. The new leaf borrows
    511 pages. Clearing the clone releases exactly the old page.
    Repeating an unchanged write advances the transaction generation
    without allocating a new leaf or releasing the old one.
-3. **Give a private leaf a lifetime.** Add temporary ownership in the
-   same allocator, with stage, reload, adopt and abandon in the store
-   model. Delete the assumption in `free_flush` and `super_build` that
-   every unreleased allocation is durable. Test other-Space flush,
-   overwrite, abort, growth, promotion during a flush, both sync cuts
-   and exact free counts after reopen with `ostore_verify`. A4's
-   buffer host starts blank on each world and its sync is a no-op.
-   Use [ostore_test](../lib/test/ostore_test.c) for lost-write cuts.
+3. **Give a private leaf a lifetime (implemented).** The
+   [lost-write model](../lib/test/ostore_test.c) cuts the journal around
+   each sync during another object's flush, expansion, promotion inside
+   an older flush and publication. Each reopen checks the generation,
+   bytes, reachability and exact free count. It also exercises replacement,
+   corruption, abandonment and exhaustion at the reserve.
 4. **Admit and evict live writes.** First exercise with tiny pool
    pressure in A4. Extend the pending lookup to distinguish a private
    pointer from a staged zero. Give each Space a sparse index of
