@@ -958,7 +958,13 @@ sequenceDiagram
   channel. Init moves Display (read and write), Input (read), GPU ring
   (read and write) and GPU port (send and receive) in one reply, each
   transferable without duplication. A missing GPU port or failed
-  nonblocking reply ends the attempt. The root creates channels and
+  nonblocking reply ends the attempt. A separate request, 3, once
+  before readiness, supplies a writer for `sys.gateway.Operator`.
+  Init sends Instance READ to the selected reader. With an agent port
+  it also moves Input WRITE, the port with SEND and RECV, and a SEND-only
+  channel accepting just `INIT_HALT` with all other fields zero.
+  None of these grants permits duplication or transfer. A root can
+  select itself as reader. The root creates channels and
   starts children with `spawn prog`, choosing the program, the direction
   of each boot grant and any namespace bindings in G.
 - **The C bootstrap.** In a source slot, init admits the staged
@@ -966,31 +972,43 @@ sequenceDiagram
   root under the reserved label `#system`. Ordinary app starts and retirement
   exclude `#`, so the heap, default store and descendant table of an app
   labelled `system` remain its own. Init gives the root the readiness endpoint
-  and keeps the Instance, input injection and boot-space capabilities. Init copies
+  and keeps Instance WRITE and the boot space. Init copies
   current to good on readiness only when Bedrock selected current
   automatically for confirmation. The G root's exit ends init, so the
   existing attempt and fallback policy applies. Packaged systems retain
   their own init's role parser and service wiring.
 
-The minimal desktop uses the same GPU relay and Home as the packaged
-desktop. The relay makes a client stream when the root supplies a reply
-writer. Home runs its own compositor without a gateway. The root waits
-until a shown frame includes Home’s own presentation. An earlier cursor
-frame cannot confirm the boot. A second coroutine waits for the relay’s
-grant channel to close. Losing the relay ends the root even when Home
-is waiting for a display tick. A sleeping display leaves both channels
-open and the attempt pending. The names below are ordinary program
-references in [the G function](../src/sys/desktop/root.g).
+[The G desktop](../src/sys/desktop/root.g) creates two channels between
+Home and the gateway and shares a scene Memory object with them. The
+[desktop entry](../src/sys/gateway.g) attaches Home and runs the same
+gateway loop as the packaged entry. Home asks for the live cells and
+their capabilities even on a console boot without an agent port. It
+identifies its own row by the Display it holds. Init leaves the port
+unread until the root requests the grant or declares readiness without
+it. In the latter case init serves PING and HALT for a managed minimal
+root. Only one reader ever consumes a port's stream.
+
+The root waits for the gateway to accept its grants and for a shown
+frame containing Home's own presentation. An earlier cursor frame
+cannot confirm the boot. Losing the gateway or the relay ends the
+root even while Home is waiting for a display tick. A sleeping display
+leaves readiness pending and the managed gateway available.
 
 ```mermaid
 sequenceDiagram
     Init->>Root: Start #system with bootstrap writer
     Root->>Init: 2 and reply writer
     Init->>Root: Display, Input reader, GPU ring and port
+    Root->>Gateway: Spawn with Home link, scene reader and grant inbox
+    Root->>Init: 3 and writer for the grant inbox
+    Init->>Gateway: Inspector and optional operator grants
+    Gateway->>Root: Attached
     Root->>GPU: Spawn sys.gpu.main and send ring, port and reply writer
-    GPU->>Root: Client stream, keep grant writer open
-    Root->>Home: Spawn sys.home.main with control and presentation channels
-    Root->>Home: Display, Input reader and client stream
+    GPU->>Root: Client stream
+    Root->>Home: Spawn sys.home.main with gateway link and presentation channels
+    Root->>Home: Display, Input reader, scene writer and GPU stream
+    Home->>Gateway: CELLS
+    Gateway->>Home: Cell records and DONE
     Home->>GPU: Present
     Home->>Root: First frame shown
     Root->>Init: 1
@@ -998,9 +1016,9 @@ sequenceDiagram
         Init->>Init: Copy current to good
     end
     opt Managed VM
-        CLI->>Init: PING then HALT over the agent port
-        Init->>CLI: PONG then DONE
-        Init->>Init: Halt the instance
+        CLI->>Gateway: HALT
+        Gateway->>CLI: DONE
+        Gateway->>Init: INIT_HALT
     end
 ```
 

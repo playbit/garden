@@ -22,6 +22,37 @@ fn usage prefix str -> int, int
 -- Space retires the watch. Temporary failures keep the previous snapshot.
 fn watch slot int, id str, root view byte -> int
 
+-- Both Select and Pair carry a generation in the first eight body bytes.
+type Control = rec
+  kind u32,
+  reserved u32,
+  body arr 48 byte,
+  grant opt cap Space,
+  port opt cap Mailbox
+
+-- The account bootstrap brings two counted readers together. Install
+-- them before draining the queue, since Pair may already carry a peer
+-- with a waiting HELLO. Raw boots use the existing system slots.
+type Boot = rec
+  kind u32,
+  cell u32,
+  body arr 248 byte,
+  instance opt cap Instance,
+  pad arr 64 byte,
+  port opt cap Mailbox,
+  selection opt rchan Control,
+  pairs opt rchan Control
+
+fn bootstrap -> rchan replica.Boot
+
+-- Keep only SNAPSHOT and DUPLICATE on a selected child.
+fn restrict grant cap Space -> opt cap Space
+
+-- Watch committed block zero of a selected private child in slot zero.
+fn selected grant ref cap Space, root view byte -> int
+
+fn unwatch slot int
+
 -- Each set bit asks the reader to refresh that watch slot. Repeated
 -- revisions coalesce until read. Session snapshots never set a bit.
 fn revisions -> rchan u64

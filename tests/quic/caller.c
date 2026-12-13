@@ -199,10 +199,9 @@ static void say_number(uint64_t n) {
 
 /* The clock spans application WRITE through READ of the peer's FIN. Count
  * each verified echo byte once, excluding handshake and stream allocation. */
-static void bulk(struct endpoint s, int qualify) {
-    const uint32_t size = 256 * 1024;
-    uint32_t       sent = 0, read = 0;
-    uint64_t       start = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+static void bulk(struct endpoint s, uint32_t size, int qualify) {
+    uint32_t sent = 0, read = 0;
+    uint64_t start = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
     while (sent < size) {
         uint32_t r = write_bytes(s, sent, QUIC_DATA_MAX);
         EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "bulk send");
@@ -496,7 +495,7 @@ void cell_main(const struct sys_boot_info* boot) {
             && received.send > 0 && received.recv > 0 && reply_size == 0,
         "authenticated connection");
     struct endpoint conn = received;
-    if (CASE("bulk")) {
+    if (CASE("bulk") || CASE("stream")) {
         SAY("quic caller: CONNECT ");
         say_number((cell_ticks() - start) * 1000000000 / cell_ticks_per_second());
         SAY(" ns\n");
@@ -506,8 +505,8 @@ void cell_main(const struct sys_boot_info* boot) {
         implicit(conn, s);
     } else if (CASE("receive")) {
         slow_reader(conn, s);
-    } else if (CASE("bulk") || CASE("reorder")) {
-        bulk(s, CASE("bulk"));
+    } else if (CASE("bulk") || CASE("stream") || CASE("reorder")) {
+        bulk(s, CASE("stream") ? 4 * 1024 * 1024 : 256 * 1024, !CASE("reorder"));
     } else if (CASE("streams")) {
         streams(conn, s);
     } else if (CASE("disconnect") || CASE("restart") || CASE("restartlong") || CASE("cleanup")) {

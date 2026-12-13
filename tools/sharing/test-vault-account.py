@@ -100,7 +100,7 @@ def run(host):
                         "quic=2", "gardenap=3", "apsetup=1", "vault=4", "replicator=5",
                         "mac=" + mac.hex(":"), "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                         "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin", vault,
-                        "_build/apps/replicator.bin", *gui)
+                        "_build/apps/replicator.g.bin", *gui)
             live.append(name)
 
         def halt(name):
@@ -172,7 +172,7 @@ def run(host):
                                  "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
                                  "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin",
                                  "clipboard=_build/apps/clipboard.g.bin", "vault=_build/apps/vault.g.bin",
-                                 "replicator=_build/apps/replicator.bin")
+                                 "replicator=_build/apps/replicator.g.bin")
             staged = re.search(r"staged the root ([0-9a-f]{64})", result.stdout)[1]
             halt(a)
             halt(b)

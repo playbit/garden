@@ -6617,8 +6617,8 @@ static void lifecycle(const struct sys_event* e) {
 
 /* The selected root may request the graphical devices once, before
  * readiness. Move them together, with TRANSFER for the next hop but no
- * DUPLICATE. Input injection and the Instance stay here. The four slots
- * match Devices in sys.desktop.root. Never wait for a supplied reader. */
+ * DUPLICATE. The slots match Devices in sys.desktop.root. Never wait for
+ * a supplied reader. */
 static void source_devices(int64_t reply) {
     if (!gpu || !gpu_ring)
         fail("source root needs a GPU port (display=1 or offscreen=1)");
@@ -6636,10 +6636,40 @@ static void source_devices(int64_t reply) {
     drop(reply);
 }
 
-/* A managed VM retains its agent port across activation. Until G starts
- * a gateway, init answers only the bridge's synchronization PING and
- * HALT. The byte stream may split or combine records. Consume refused
- * payloads without interpreting them or reserving space for them. */
+/* sys.gateway.Operator. Deliver directly to the selected reader. Even a
+ * managed root gets no Instance WRITE, boot space or general init service.
+ * Leave the port counted with zero credit until its sole reader takes it. */
+static void source_operator(int64_t reply) {
+    int64_t inspector = cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    if (inspector < 0)
+        fail("cannot clone the inspector");
+    int64_t halt = 0;
+    if (agent) {
+        requests = cell_channel_create(
+            1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &halt);
+        if (requests < 0)
+            fail("cannot create halt channel");
+    }
+    struct sys_cap_slot         slots[4] = { 0 };
+    const struct sys_attachment caps[] = {
+        { (uint64_t)inspector, SYS_RIGHT_READ, SYS_CAP_MOVE },
+        { (uint64_t)input_write, SYS_RIGHT_WRITE, SYS_CAP_MOVE },
+        { (uint64_t)agent, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE },
+        { (uint64_t)halt, SYS_RIGHT_SEND, SYS_CAP_MOVE },
+    };
+    uint32_t n = agent ? 4 : 1;
+    for (uint32_t i = 0; i < n; i++)
+        slots[i].tag = 1;
+    if (cell_msg_send_attached(reply, slots, sizeof slots, caps, n, SYS_MSG_NOW) < 0)
+        fail("cannot deliver source operator grants");
+    if (agent)
+        input_write = agent = 0;
+    drop(reply);
+}
+
+/* A managed minimal root can declare readiness without taking the port.
+ * Only then answer the bridge's PING and HALT here. The byte stream may
+ * split or combine records. Consume refused payloads without buffering. */
 static void source_agent(const struct sys_event* e) {
     static struct agent_header header;
     static uint64_t            have;
@@ -6746,12 +6776,16 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
     if (index < 0)
         fail("cannot start the G system root");
     SAY("init: started G root\n");
-    if (agent)
-        cell_msg_recv(agent, 1);
-    bool confirmed = false;
+    bool confirmed = false, granted = false;
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && agent && e->endpoint == (uint64_t)agent) {
+        if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+            static const struct init_request halt = { .kind = INIT_HALT };
+            if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
+                fail("invalid source halt request");
+            hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
+            fail("INSTANCE_HALT returned");
+        } else if (e->kind == SYS_EVENT_MESSAGE && agent && e->endpoint == (uint64_t)agent) {
             source_agent(e);
         } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
             int64_t signal = 0;
@@ -6759,6 +6793,12 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
                 memcpy(&signal, e->payload, sizeof signal);
             if (!confirmed && signal == 2 && e->ncaps == 1 && display) {
                 source_devices((int64_t)e->caps[0]);
+                cell_event_done();
+                continue;
+            }
+            if (!confirmed && signal == 3 && e->ncaps == 1 && !granted) {
+                source_operator((int64_t)e->caps[0]);
+                granted = true;
                 cell_event_done();
                 continue;
             }
@@ -6771,6 +6811,8 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
                 SAY(", current copied to good");
             SAY("\n");
             confirmed = true;
+            if (agent)
+                cell_msg_recv(agent, 1);
         } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
             struct sys_boot_message m;
             boot_message(e, &m);

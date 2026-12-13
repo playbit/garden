@@ -58,7 +58,7 @@ def build(private):
         done
         for mode in 0 1 2; do
             $APP_CC -DCONTENTION=$mode -c tests/desktop/contention.c -o "$1/contention.o"
-            $APP_LD -Wl,--wrap=cell_event_wait $APP_OBJS _build/obj/apps/replicator.o "$1/contention.o" -o "$1/replicator.elf"
+            $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS _build/obj/apps/replicator.g.o "$1/contention.o" -o "$1/replicator.elf"
             $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator$mode.bin"
         done
         $APP_CC -c tests/desktop/witness.c -o "$1/witness.o"

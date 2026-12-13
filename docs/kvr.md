@@ -113,7 +113,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 ## 3) The replicator
 
 - **The raw-link cell.** A standalone `replicator=<cell>` names
-  `apps/replicator` and claims the peer port. On an AP desktop the same
+  `sys.replicator` and claims the peer port. On an AP desktop the same
   binary uses the [selected-store bootstrap](#booting-the-packaged-pair).
   On the raw link init starts it with `SYS_CELL_REPLICATOR`. Its boot
   endpoint carries PEER
@@ -130,8 +130,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   owner lets it alone do, maps block 0 as a snapshot and reads
   the meta page's root entry (`kv_root_hash`): a store with the magic of
   docs/store.md whose root 0 carries the tree flag is a tree store, and
-  the entry's hash is its root. The table is `KVR_STORES_MAX` (64)
-  entries of space id, the watch's handle and address, the committed
+  the entry's hash is its root. Up to 64 slots join a space id and watch to the committed
   root hash, the root hash last pulled from the other side and the root
   hash last hinted to it. Block 0 stays mapped for the `REVISION`
   events; a `REVISION` remaps it and reads the new root from the page,
@@ -306,7 +305,7 @@ frame give `KVTS_E_STATE`.
   to a copy of the puller's tree by the owner's rule, give the root hash
   of a normal pull; an empty puller in collect mode gets every leaf and
   the key.
-- **`apps/replicator`**: section 3.
+- **`sys.replicator`**: section 3.
 - **`tests/journal`**: writes one entry, `<identity>-<boot>`, into its
   default store's tree, making it one if it is none, commits heap and
   store, and prints every entry in key order. Without a sync Channel it
@@ -332,7 +331,7 @@ of `std.replica` stay pinned independently of those sessions.
    torn read, a fault record at the end.
 2. `_build/kvtstest` passes with the collect mode's checks.
 3. Two Gardens, `garden boot -n a gateway=0 replicator=1
-   _build/apps/gateway.g.bin _build/apps/replicator.bin
+   _build/apps/gateway.g.bin _build/apps/replicator.g.bin
    _build/tests/journal.bin`, the same as `b`, `garden link a b`: both
    journals exit at once, each with its own entry; the replicators sync
    the two stores while no journal runs; `garden load` of the journal on
@@ -360,7 +359,7 @@ unsent hint, the peer can wait until the next change.
 
 ### One selected replica
 
-The proposed [same-account protocol](sharing.md#account-sync-for-one-selected-store)
+The [same-account protocol](sharing.md#account-sync-for-one-selected-store)
 uses the KVR handoff below to bind a conversation to one local grant. The owner
 supplies a committed, cell-created `PRIVATE` child containing only the selected KVT at root 0.
 This gives the owner a whole replica it can retire. The existing general
@@ -378,6 +377,29 @@ edit, that a live map returns `SYS_E_RIGHTS`, and that aborting the edit
 leaves the exported root intact. [Space rights](../cell/sys.h) ·
 [Clone rules](../bedrock/cell.c) · [Space maps](../bedrock/space.c) ·
 [Local retirement contract](store.md#object-0-the-records)
+
+```mermaid
+sequenceDiagram
+    participant A as Garden AP
+    participant R as sys.replicator
+    participant O as Owner
+    A->>R: Pair 8, account B, peer mailbox
+    O->>R: Select B, logical ID, snapshot grant, apply mailbox
+    R->>A: HELLO v2, OPEN logical ID
+    A->>R: HAVE and KVTS replies
+    R->>O: APPLY batch
+    A->>R: End 8, Pair 9 for B
+    Note over R,O: The owner still holds the previous batch
+    O->>R: ACK
+    R->>O: Next batch can reuse the bytes
+```
+
+`std.replica.bootstrap` installs both control readers when the boot
+message arrives. This keeps an early Pair and its peer's HELLO in order.
+The G cell keeps one reader per binding and per pair. Closing the pair
+cancels its snapshot walk and releases its watch. Closing the binding
+also drops its batch Memory. An endpoint waiting for a later account
+generation can stay open until its own Select arrives.
 
 Bind the local account generation, logical store ID, snapshot grant and
 owner apply Channel together. In this mode route outgoing hints and both
@@ -416,14 +438,14 @@ open. No local timer message goes to the relay. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
 already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits
-for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../apps/replicator.c)
+for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../src/sys/replicator.g)
 
 **Guest acceptance.** Boot `tests/kvrowner` alone on a fresh store for
 clone, transfer, child-open, live-map refusal, the busy writer, and owner
 retry. Run the fixture peer alongside the ordinary production KVR cell:
 
 ```sh
-./run.sh incognito=1 _build/tests/kvrowner.bin _build/apps/replicator.bin
+./run.sh incognito=1 _build/tests/kvrowner.bin _build/apps/replicator.g.bin
 ```
 
 They pull in both directions across a reconnect with an outstanding owner

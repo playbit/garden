@@ -3,7 +3,7 @@
 Garden builds graph revisions on a cache miss (G2) and replaces a running
 app under its label (G3). A small system boots by G root source hash
 (G4), including on a recipient that fetches its source. A local root
-can start Home and its GPU relay. Packaged desktop conversion remains.
+can start Home, the gateway and the GPU relay. Packaged desktop conversion remains.
 
 ## Where it stands
 
@@ -74,22 +74,26 @@ The packaged desktop still boots `apps/init.c` and its line of role
 hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts children with `spawn prog`. The
-[minimal desktop](../src/sys/desktop/root.g) passes device grants to
-the GPU relay and Home. It confirms an activated current after Home
-presents. The boot runtime remains pinned to the selected Bedrock.
+[desktop](../src/sys/desktop/root.g) starts the gateway, GPU relay
+and Home. Home inspects live cells through the gateway. A managed
+instance also accepts CLI inspection, input and halt. The root confirms
+an activated current after Home presents. The boot runtime remains
+pinned to the selected Bedrock.
 [Run the local acceptance](running.md#boot-a-local-g-system)
 · [Local G boot measurements](measurements/g4-local-boot.md)
+· [Desktop gateway measurements](measurements/g4-desktop-gateway.md)
 
 Remaining desktop work:
 
-- **Builds:** Extend the local root's grants and `prog` support to the C binaries
-  it must start. Keep the packaged desktop as its transcript twin during conversion.
-- **Observable:** a boot from a function's hash. A root that names
-  another program: the root's hash changed with it, the new root tried
-  and activated.
-- **Deletes:** `apps/init.c`, once the twin prints its transcripts; the
-  line of words in a slot; the specification and this plan, their
-  content lifted into the permanent documents.
+1. Give the root a way to start the existing Source binary and connect
+   the gateway to it. Verify the same namespace read from Home and the CLI.
+2. Connect checked builds and labelled starts to the desktop. Exercise
+   replacement, retirement and recovery with the packaged transcript.
+3. Compose the remaining services as their program entries become
+   available. Change a child, stage the new root, activate it and boot
+   the previous desktop offline before switching the package.
+4. Remove `apps/init.c` and the role line once the G desktop passes
+   the packaged transcripts. Move the remaining contracts to permanent docs.
 
 ## Not in this plan
 

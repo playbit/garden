@@ -6,7 +6,7 @@ type Work = rec
   space int,
   pn int,
   size int,
-  frame arr 960 byte
+  frame arr streams.FRAME_MAX byte
 
 type State = rec
   result Status,
@@ -614,7 +614,7 @@ fn selectwork s ref State, now int -> int = {
     if !s.work[i].live then {
       let data = streams.next s.stream
       if data.len == 0 then return -1
-      assert data.len <= 960
+      assert data.len <= s.work[i].frame.len
       s.work[i].live = true
       s.work[i].space = 2
       s.work[i].pn = -1

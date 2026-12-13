@@ -214,6 +214,7 @@ struct emitter {
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
     bool     padded;                      /* the program calls std.mailbox.padded */
     uint32_t packet_tag, packet_send_tag; /* std.mailbox.packets: inbound value and byte writer */
+    uint32_t control_tag;                 /* local KVR handoff input */
     uint32_t revisions_tag;               /* std.replica.revisions, a bit per watched slot */
     uint32_t inputs_tag;                  /* the same of its std.input.events T */
     uint32_t inputs_type;
