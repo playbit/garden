@@ -4987,6 +4987,13 @@ static int64_t slots_commit(void) {
     return g < 0 ? g : 0;
 }
 
+/* Init keeps the boot handle. Once the old bytes are back, settle just
+ * that Space to release every successful PREPARE on a refused request. */
+static int64_t slots_restored(int64_t error) {
+    int64_t g = cell_commit(&boot_space, 1, 0);
+    return g < 0 ? g : error;
+}
+
 /* Every hash the slots name, their binaries' and their lines', for a
  * collection: 0, the map's refusal, or SYS_E_INVALID when a slot holds
  * what this init cannot read whole, a header of another version or a line
@@ -5093,16 +5100,19 @@ static int64_t stage_write(struct sys_boot_slot* h) {
             : stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, &corrupt);
     if (init_size < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        r = slots_restored(init_size);
         if (corrupt)
             (void)entry_drop(corrupt);
-        return init_size;
+        return r;
     }
     h->bedrock_size = (uint64_t)bedrock_size;
     h->init_size = (uint64_t)init_size;
     memcpy(b, h, sizeof *h);
     r = slots_commit();
-    if (r < 0)
+    if (r < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        return slots_restored(r);
+    }
     return r;
 }
 
@@ -5266,6 +5276,7 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
     res = slots_commit();
     if (res < 0) {
         memcpy(current, slot_save, SYS_BLOCK_SIZE);
+        return slots_restored(res);
     }
     return res;
 }
@@ -5286,10 +5297,11 @@ static int64_t good(void) {
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
     int64_t               res = cell_space_prepare(current);
-    if (res == 0)
-        res = cell_space_prepare(g);
     if (res < 0)
         return res;
+    res = cell_space_prepare(g);
+    if (res < 0)
+        return slots_restored(res);
     uint32_t attempts = current->attempts;
     memcpy(slot_save, g, SYS_BLOCK_SIZE);
     memcpy(g, current, SYS_BLOCK_SIZE);
@@ -5299,6 +5311,7 @@ static int64_t good(void) {
     if (res < 0) {
         memcpy(g, slot_save, SYS_BLOCK_SIZE);
         current->attempts = attempts;
+        return slots_restored(res);
     }
     return res;
 }

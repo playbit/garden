@@ -2,6 +2,8 @@
 """Exercise the source owner's rollback and init's collection on a nearly full store."""
 from pathlib import Path
 import re
+import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -29,6 +31,21 @@ def boot():
 def run_pressure(digest):
     result = garden("start", "-w", "30", digest, "settleroom").stdout
     assert "exited with 0" in result, result
+
+
+def missing_trial(gateway):
+    # STAGE a valid line with uncached Bedrock and init hashes. A failed
+    # trial must leave the last grant available to an unrelated writer.
+    payload = bytes(64) + f"gateway={gateway}".encode().ljust(1024, b"\0")
+    with socket.socket(socket.AF_UNIX) as port:
+        port.settimeout(30)
+        port.connect(str(build / (name + ".sock")))
+        port.sendall(struct.pack("<II", 16, len(payload)) + payload)
+        with port.makefile("rb") as reply:
+            kind, size = struct.unpack("<II", reply.read(8))
+            assert kind == 107  # DONE
+            result = struct.unpack_from("<q", reply.read(size), 8)[0]
+            assert result == -32, result  # INIT_E_NOBINARY
 
 
 def write_pieces(directory, start):
@@ -100,6 +117,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
             assert refused.returncode and "store refused write preparation (-5)" in detail, detail
             assert garden("src", "log", "main").stdout == baseline
             assert garden("src", "hash", "main", "large.piece0.part").stdout == old_part
+        missing_trial(pins["keep0"])
         run_pressure(pins["keep0"])
         assert "45 binaries deleted" in garden("collect").stdout
         pins["after"] = pins["keep0"]

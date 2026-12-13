@@ -2521,8 +2521,9 @@ file's history, not here.
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Init prepares every destination
-before changing any slot, so a refusal leaves all three intact. Each
-operation commits the boot space together with init's store with
+before changing any slot. On refusal after admission it restores the
+old bytes and commits the boot space alone to release the reservations.
+Each successful operation commits the boot space together with init's store with
 `SYNC`. Bedrock writes one field, current's attempts, and
 only while current is **on trial**. It compares packaged root hashes or
 source-slot build bindings to identify the build good holds.
