@@ -2,9 +2,11 @@
 -- Receive bytes stay in the reorder ring until the caller reads them.
 -- Unsent bytes stay in tx until next copies them into a recovery frame.
 -- Each sent frame keeps one end offset until the contiguous ACK passes it.
--- The ring matches recovery's 128 packet slots, with 924 stream bytes per frame.
-const RXWINDOW int = 8192
+-- The ring matches recovery's 128 packet slots, with 1024 stream bytes per frame.
+-- STREAM type, largest id and offset, two-byte length and half a full Write.
+const FRAME_MAX int = 1 + 8 + 8 + 2 + 1024
 
+const RXWINDOW int = 8192
 const MAXIMUM int = 0x3fffffffffffffff
 const MAXSTREAMS int = 0x1000000000000000
 
@@ -341,8 +343,10 @@ fn frame s ref State, kind int, body str, cursor ref int -> int = {
 -- The packet engine retains exactly this encoding until ACK, loss or a
 -- superseding frame. next commits the send offset and both flow limits
 -- once. Retransmitting retained bytes never consumes flow credit again.
+-- Batch returned credit while the peer has room. Other streams can
+-- hold almost the entire connection window, even across resets.
 fn next s ref State -> arr byte = {
-  var b = arr 950 byte
+  var b = arr FRAME_MAX byte
   var pos = 0
   if s.unicredit > s.uniremotemax then {
     s.uniremotemax = s.unicredit
@@ -356,7 +360,8 @@ fn next s ref State -> arr byte = {
     packet.put b pos s.remotemax
     return copy b[0..pos]
   }
-  if s.recvcredit - s.recvlimit >= 2048 then {
+  let credit = s.recvcredit - s.recvlimit
+  if credit >= 16384 || credit > 0 && s.recvlimit - s.recvbytes <= RXWINDOW then {
     s.recvlimit = s.recvcredit
     packet.put b pos 16
     packet.put b pos s.recvlimit
@@ -377,13 +382,13 @@ fn next s ref State -> arr byte = {
         packet.put b pos p.id
         packet.put b pos 0
         p.stopsent = true
-      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= 2048 then {
+      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= RXWINDOW / 2 then {
         p.rxlimit = minimum MAXIMUM (p.base + RXWINDOW)
         packet.put b pos 17
         packet.put b pos p.id
         packet.put b pos p.rxlimit
       } else if !p.resetting && !p.finsent then {
-        let room = if p.nframes < p.ends.len then 924 else 0
+        let room = if p.nframes < p.ends.len then 1024 else 0
         let count = minimum room (minimum (p.written - p.offered) (minimum (p.txlimit - p.offered) (s.sendlimit - s.sentbytes)))
         let fin = p.fin && p.offered + count == p.written
         if count > 0 || fin then {

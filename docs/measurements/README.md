@@ -10,9 +10,10 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 |---|---|---|
 | K4, 1,000 rows each way, two VMs | Direct 46.02 ms in G and 46.06 ms in C, live 59.52 and 56.62 ms. Medians of five pairs. | [Dec 12, replicator in G](kvr-g.md) |
 | Paired filesystem sync, two VMs, 27 groups after convergence | G 253.0 ms and C 245.7 ms, medians of ten pairs. Transport CPU across both cells was 2.92 ms and 2.26 ms in five more pairs. | [Dec 12, G filesystem transport](fs-transport.md) |
-| Channel through the AP, two Mac minis over Thunderbolt | 8.043 ms mean RTT, 0.388 MiB/s useful, medians of three pairs. | [Dec 12, Arm AES](network-aes.md) |
+| 4 MiB QUIC echo to a native peer | 7.564 MiB/s useful, median of three boots on the M5 Max. | [Dec 12, STREAM and credit](quic-stream.md) |
+| Channel through the AP, two Mac minis over Thunderbolt | 7.499 ms mean RTT, 0.412 MiB/s useful, medians of three pairs. | [Dec 12, STREAM and credit](quic-stream.md) · [Arm AES](network-aes.md) |
 | Channel through the AP, two Macs over Wi-Fi | 33.200 ms round trip (32.865–34.101), 79.9 KiB/s useful (72.1–88.0), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#two-macs-over-wi-fi) |
-| Channel through the AP, two VMs on one Mac | 6.072 ms mean RTT, 0.614 MiB/s useful, medians of three pairs. | [Dec 12, Arm AES](network-aes.md) |
+| Channel through the AP, two VMs on one Mac | 17.099 ms mean RTT, 0.222 MiB/s useful, medians of three pairs. | [Dec 12, STREAM and credit](quic-stream.md) · [Arm AES](network-aes.md) |
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
 | Staged G desktop, offline boot to readiness | M5 Max, 430 ms with live Home and 391 ms with sample Home, medians of five alternating pairs. | [Dec 12, G desktop gateway](g4-desktop-gateway.md) |
