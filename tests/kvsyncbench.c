@@ -19,14 +19,8 @@
         }                  \
     } while (0)
 
-static struct kvt        tree;
-static struct kvts_pull  pull;
-static struct kvts_serve serve;
-static int64_t           peer; /* the Channel to the other side */
-static uint8_t           piece[SYS_MSG_MAX];
-static uint64_t          replica;
-static uint64_t          peer_replica;
-static uint8_t           vbuf[32];
+static struct kvt tree;
+static uint8_t    vbuf[32];
 
 static void fail(const char* what) {
     SAY("kvsyncbench: FAILED: ");
@@ -78,88 +72,14 @@ static uint64_t us_of(uint64_t ticks) {
     return ticks * 1000000u / cell_ticks_per_second();
 }
 
-/* Ask for a message only when the CQ runs dry. A counted receiver
- * also hears CLOSED if its peer exits partway through the reply. */
-static const struct sys_event* peer_event(uint32_t kind) {
-    bool requested = false;
-    for (;;) {
-        const struct sys_event* e = cell_event_next();
-        if (e == NULL) {
-            if (kind == SYS_EVENT_MESSAGE && !requested) {
-                cell_msg_recv(peer, 1);
-                requested = true;
-            }
-            e = cell_event_wait();
-        }
-        if ((int64_t)e->endpoint == peer) {
-            EXPECT(e->kind != SYS_EVENT_CLOSED, "peer closed");
-            EXPECT(e->kind == kind, "unexpected peer event");
-            return e;
-        }
-        cell_event_done();
-    }
-}
-
-/* KVTS has advanced past this piece. Keep it until accepted. Only
- * AGAIN promises a wake, and ROOM reserves no slot. */
-static void send_bytes(const void* p, uint32_t n) {
-    for (;;) {
-        int64_t r = cell_msg_send(peer, p, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
-        if (r != SYS_E_AGAIN) {
-            EXPECT(r == 0, "a message to the peer");
-            return;
-        }
-        peer_event(SYS_EVENT_ROOM);
-        cell_event_done();
-    }
-}
-
-/* HELLO: 8 bytes of magic and the replica id, as tests/kvsync says it. */
-static void hello(void) {
-    uint8_t msg[16];
-    memcpy(msg, "kvsyncHI", 8);
-    for (uint32_t i = 0; i < 8; i++) {
-        msg[8 + i] = (uint8_t)(replica >> (56 - 8 * i));
-    }
-    send_bytes(msg, sizeof msg);
-    const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
-    EXPECT(e->size == 16 && memcmp(e->payload, "kvsyncHI", 8) == 0, "the peer's HELLO");
-    peer_replica = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        peer_replica = (peer_replica << 8) | e->payload[8 + i];
-    }
-    cell_event_done();
-    EXPECT(peer_replica != replica, "two replicas, two ids");
-}
-
-static void exchange_hash(const uint8_t mine[32]) {
-    uint8_t msg[40];
-    memcpy(msg, "kvsyncHS", 8);
-    memcpy(msg + 8, mine, 32);
-    send_bytes(msg, sizeof msg);
-    const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
-    EXPECT(e->size == 40 && memcmp(e->payload, "kvsyncHS", 8) == 0, "the peer's HASH");
-    EXPECT(memcmp(e->payload + 8, mine, 32) == 0, "one root hash on both sides");
-    cell_event_done();
-}
+#include "tests/kvsync.h"
 
 /* A pull, timed from the first frame out to the last in. */
 static void pull_session(const char* what, uint32_t expected) {
     uint64_t t0 = cell_ticks();
     EXPECT(
         kvts_pull_begin(&pull, &tree, 0, kvt_now_ms(cell_time()), replica) == 0, "the pull begins");
-    for (;;) {
-        uint32_t n;
-        while ((n = kvts_pull_out(&pull, piece, sizeof piece)) != 0) {
-            send_bytes(piece, n);
-        }
-        if (kvts_pull_status(&pull) != KVTS_WORKING) {
-            break;
-        }
-        const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
-        kvts_pull_in(&pull, e->payload, e->size);
-        cell_event_done();
-    }
+    run_pull(false);
     uint64_t frames_in = pull.io.frames_in;
     uint64_t bytes_in = pull.io.bytes_in;
     uint64_t frames_out = pull.io.frames_out;
@@ -188,18 +108,7 @@ static void pull_session(const char* what, uint32_t expected) {
 
 static void serve_session(void) {
     EXPECT(kvts_serve_begin(&serve, &tree, 0) == 0, "the server begins");
-    for (;;) {
-        uint32_t n;
-        while ((n = kvts_serve_out(&serve, piece, sizeof piece)) != 0) {
-            send_bytes(piece, n);
-        }
-        if (kvts_serve_status(&serve) != KVTS_WORKING) {
-            break;
-        }
-        const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
-        kvts_serve_in(&serve, e->payload, e->size);
-        cell_event_done();
-    }
+    run_serve();
     uint64_t frames = serve.io.frames_out;
     uint64_t bytes = serve.io.bytes_out;
     EXPECT(kvts_serve_end(&serve) == 0, "the server ends well");
@@ -267,7 +176,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     EXPECT(kv_end_read(tree.s, r) == 0, "the reader ends");
     EXPECT(live == BASE + SMALL + LARGE, "every entry on both sides");
-    exchange_hash(root);
+    exchange_hash(root, 0);
     SAY("kvsyncbench: one root hash ");
     put_hex(root, 8);
     SAY(" over ");

@@ -189,6 +189,15 @@ end, since one session at a time is the rule.
   the app sends in pieces of `SYS_MSG_MAX`. The loop is one `WAIT`, as
   the gateway's is. No boot message and no new kind: a program that
   syncs over the boot Channel syncs over the peer Channel unchanged.
+- **[The K3 tests](../tests/kvsync.h)** keep each outgoing piece until
+  accepted. A send with `SYS_MSG_NOW | SYS_MSG_ROOM` that returns
+  `SYS_E_AGAIN` waits for ROOM before retrying the same bytes. A device
+  port promises no wake on `SYS_E_FULL`. On input the tests keep the
+  unread tail of the current message across sessions. The change in
+  `io.bytes_in` gives the bytes KVTS consumed before stopping at BYE.
+  Both tests split HELLO across two sends. The small test sends the
+  last BYE and HASH together so a boot Channel exercises both boundaries
+  regardless of how a peer port groups its reads.
 - **`tests/kvsync`** holds a tree in its default store's root 0 and the
   peer Channel, or, beside a second `tests/kvsync` in one Garden, the boot
   Channel between the two cells, which carries the same bytes. Each side
