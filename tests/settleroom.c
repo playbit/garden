@@ -8,6 +8,10 @@ void cell_main(const struct sys_boot_info* boot) {
     uint8_t* first = cell_space_map(h, 0, 1);
     cell_assert(first != NULL);
     if (first[0]) {
+        /* The refused Source edit must have returned the grant before
+         * we free any more storage, even with Source still running. */
+        cell_assert(cell_space_prepare(first) == 0);
+        cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
         /* Release two more blocks without restarting either service. */
         struct sys_block_range room = { 1, 2 };
         cell_assert(

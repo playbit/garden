@@ -536,6 +536,9 @@ flowchart LR
   compaction or the Space commit fails, the source cell restores the
   committed revision through a snapshot mapping, one block at a time.
   This also rolls back earlier KV transactions in the same operation.
+  When a write grant succeeded, Source commits the restored bytes to
+  release its reservations. As with any unchanged write, a watch may see
+  a new Space generation with the same graph hash.
   The source cell commits a local pin change before it advertises a
   publication, stops serving one, or reports a completed install. A compaction moves
   pages and no entry, so the tree's root hash, all the replicator

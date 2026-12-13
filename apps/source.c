@@ -1119,10 +1119,14 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
 /* A graph operation can commit several KV transactions before it
  * settles the Space. A later refusal must roll all of them back. */
 static int64_t prepare_error;
+static int     prepared;
 
 static int64_t store_prepare(const void* block) {
-    if (!prepare_error)
+    if (!prepare_error) {
         prepare_error = cell_space_prepare(block);
+        if (!prepare_error)
+            prepared = 1;
+    }
     return prepare_error;
 }
 
@@ -1148,6 +1152,12 @@ static void store_restore(void) {
     if (cell_cap_drop(ro) < 0 || kv_open(s, s->base, s->blocks, s->capacity, 1, store) < 0)
         fail("cannot reopen the committed source store");
     s->prepare = store_prepare;
+    /* Copying the old bytes back leaves the admitted edits charged.
+     * Settle only the restored graph. Like any unchanged write this
+     * advances the Space generation, without changing its source hash. */
+    if (prepared && cell_commit(&store, 1, 0) < 0)
+        fail("cannot release the restored source store");
+    prepared = 0;
 }
 
 /* After an operation that changed the store: the compaction rule, then
@@ -1160,7 +1170,7 @@ static int store_settle(const struct kv_stat* before) {
         out_printf(&sink_err, "source: the store refused write preparation (%lld)\n", (long long)r);
         return 2;
     }
-    if (!graph.changed) {
+    if (!graph.changed && !prepared) {
         return 0;
     }
     graph.changed = 0;
@@ -1181,6 +1191,7 @@ static int store_settle(const struct kv_stat* before) {
         out_printf(&sink_err, "source: the store's commit failed (%lld)\n", (long long)c);
         return 2;
     }
+    prepared = 0;
     return 0;
 }
 
@@ -2236,8 +2247,8 @@ void cell_main(const struct sys_boot_info* boot) {
                     status = source_build(&graph, NULL);
             }
             /* A failed private build can also have tried to pin a root. */
-            if (!status || prepare_error)
-                status = store_settle(&before);
+            if (store_settle(&before) != 0)
+                status = 2;
             private_build = 0;
             build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;
             int64_t sent =
