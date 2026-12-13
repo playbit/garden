@@ -32,7 +32,7 @@ def run_boot(disk, marker, cut, program="blobs.g", peer=None, fork=False):
         command[3] = command[3].replace(" -- ", " fork=0 -- ")
     if peer:
         command[3] = ("console=hvc0 driver_async_probe=virtio-pci"
-                      f" replicator=0 first=2 -- /apps/replicator.bin /tests/{program}.bin /apps/init.bin")
+                      f" replicator=0 first=2 -- /apps/replicator.g.bin /tests/{program}.bin /apps/init.bin")
         command.append(f"peer={peer}")
     log = bytearray()
     deadline = time.monotonic() + 180
@@ -89,7 +89,7 @@ def journal_sync(disk, owned, private):
             instances.append(instance)
             cleanup.callback(stop_peer, instance)
             garden("boot", "-n", instance, "offscreen=1", "service=0", "gateway=0", "replicator=1",
-                   "_build/apps/gateway.g.bin", "_build/apps/replicator.bin", "_build/tests/journal.bin")
+                   "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin", "_build/tests/journal.bin")
         garden("link", "-w", "3", *instances)
         for index, instance in enumerate(instances):
             log = garden("console", "-n", instance, "-l", "400")

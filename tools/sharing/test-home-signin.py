@@ -125,7 +125,7 @@ def run(host, native, network, public_account, dual):
                 apps[-1] = "_build/tests/vault_end.g.bin"
             if dual and not vault_exit:
                 roles += ["fs=8", "replicator=9"]
-                apps += ["_build/apps/fs.g.bin", "_build/apps/replicator.bin"]
+                apps += ["_build/apps/fs.g.bin", "_build/apps/replicator.g.bin"]
             cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *roles, *apps)
         live = True
         if builtin:
@@ -315,7 +315,7 @@ def run(host, native, network, public_account, dual):
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.g.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
             "vault=_build/apps/vault.g.bin", *(["fs=_build/apps/fs.g.bin",
-            "replicator=_build/apps/replicator.bin"] if dual else []))).group(1)
+            "replicator=_build/apps/replicator.g.bin"] if dual else []))).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
         label("Email")

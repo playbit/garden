@@ -29,7 +29,7 @@ garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/bedrock \
   _build/apps/init.bin _build/apps/gateway.g.bin \
-  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
+  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.g.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
@@ -73,7 +73,7 @@ trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXI
 $garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
 $garden src -n package-check import "$part/src" >/dev/null
 # Compare the compiler in the shipping guest with the independent release ELF builds.
-for pair in "sys.gateway.main apps/gateway.g" "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
+for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
   set -- $pair
   built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
   cmp "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
@@ -96,7 +96,7 @@ set -- gateway=$ref/apps/gateway.g.bin source="$part/source.bin" gpu=$ref/apps/g
   clipboard=$ref/apps/clipboard.g.bin vault=$ref/apps/vault.g.bin
 stage_root "$@"
 $garden activate -n package "$root" >/dev/null
-stage_root "$@" replicator=_build/apps/replicator.bin
+stage_root "$@" replicator=$ref/apps/replicator.g.bin
 # The standalone host identifies the starter disk by its active root.
 echo "$root" > "$res/disk.version"
 $garden activate -n package "$root" >/dev/null

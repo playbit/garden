@@ -81,6 +81,8 @@ static void dfmt(struct emitter* em, const char* fmt, ...) {
 /* The tables and the names, per program. */
 static void rt_tables(struct emitter* em) {
     char rn[CX_MAX];
+    if (em->control_tag)
+        dput(em, "#include \"cell/kvr.h\"\n");
     dfmt(
         em,
         "\n/* ---- coroutines and channels (docs/lang.md 4): the generated runtime ---- */\n"
@@ -92,6 +94,7 @@ static void rt_tables(struct emitter* em) {
         "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
         "#define G_PADDED %u\n"
+        "#define G_CONTROL_TAG %u\n"
         "#define G_REVISIONS %u\n"
         "#define G_PACKET_TAG %u\n"
         "#define G_PACKET_SEND_TAG %u\n"
@@ -106,6 +109,7 @@ static void rt_tables(struct emitter* em) {
         (unsigned)em->mailbox_grants,
         em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
         (unsigned)em->padded,
+        em->control_tag,
         em->revisions_tag,
         em->packet_tag,
         em->packet_send_tag,

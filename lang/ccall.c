@@ -22,6 +22,20 @@ static const struct type* ty(const struct emitter* em, uint32_t t) {
     return &em->ck->types[t];
 }
 
+static bool record_layout(
+    struct emitter* em, const char* name, const uint32_t* types, unsigned count) {
+    uint32_t d = names_full(em->ck, name);
+    if (!d || ty(em, type_of_def(em->ck, d))->kind != TY_REC)
+        return false;
+    uint32_t f = at(em, at(em, em->ck->defs[d].node)->a)->a;
+    for (unsigned i = 0; i < count; i++) {
+        if (!f || field_type(em->ck, f) != types[i])
+            return false;
+        f = at(em, f)->next;
+    }
+    return !f;
+}
+
 static uint32_t ntype(const struct emitter* em, uint32_t n) {
     return em->ck->ntype[n];
 }
@@ -772,6 +786,16 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (!strcmp(bi->name, "std.kvts.cancel")) {
+        eline(em, "cell_kvts_cancel();");
+        return;
+    }
+    if (!strcmp(bi->name, "std.replica.unwatch")) {
+        char slot[CX_MAX];
+        xemit(em, args, slot);
+        eline(em, "cell_replica_unwatch(%s);", slot);
+        return;
+    }
     if (!strcmp(bi->name, "std.instance.identity")) {
         temp_new(em, ntype(em, n), out);
         eline(em, "memcpy(&%s, g_boot->identity, 16);", out);
@@ -790,6 +814,15 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* a = values[0];
         if (!strcmp(op, "begin"))
             eline(em, "%s = cell_kvts_begin(%s);", out, a);
+        else if (!strcmp(op, "selected"))
+            eline(
+                em,
+                "%s = cell_kvts_selected(*%s, g_slice_data(&%s), g_slice_len(&%s), %s);",
+                out,
+                a,
+                values[1],
+                values[1],
+                values[2]);
         else if (!strcmp(op, "snapshot"))
             eline(
                 em,
@@ -811,7 +844,55 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* op = bi->name + 12;
         const char* a = values[0];
         const char* b = values[1];
-        if (!strcmp(op, "watch"))
+        if (!strcmp(op, "bootstrap")) {
+            uint32_t boot = ty(em, ntype(em, n))->a;
+            uint32_t def = names_full(em->ck, "std.replica.Control");
+            uint32_t control = def ? type_of_def(em->ck, def) : TY_ERR;
+            uint32_t mailbox = type_new(
+                em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_MAILBOX, 0), 0);
+            uint32_t reader = type_new(em->ck, TY_OPT, type_new(em->ck, TY_RCHAN, control, 0), 0);
+            uint32_t header[] = {
+                TY_U32,
+                TY_U32,
+                type_new(em->ck, TY_FIX, TY_BYTE, 248),
+                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_INSTANCE, 0), 0),
+                type_new(em->ck, TY_FIX, TY_BYTE, 64),
+                mailbox,
+                reader,
+                reader
+            };
+            uint32_t message[] = {
+                TY_U32,
+                TY_U32,
+                type_new(em->ck, TY_FIX, TY_BYTE, 48),
+                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
+                mailbox
+            };
+            char elem[CX_MAX];
+            if (!msg_bedrock_ok(em, boot, elem, 1))
+                return;
+            if (!record_layout(em, "std.replica.Boot", header, sizeof header / sizeof header[0])
+                || !record_layout(
+                    em, "std.replica.Control", message, sizeof message / sizeof message[0])
+                || (em->boot_tag && em->boot_type != boot))
+            {
+                refuse(em, E_SCHEMA, "Schema", "expected the std.replica.Boot and Control layouts");
+                return;
+            }
+            em->boot_type = boot;
+            em->boot_tag = msg_tag(em, boot);
+            em->control_tag = msg_tag(em, control);
+            eline(em, "if (!g_boot_chan) G_FAIL(\"missing KVR boot input\\n\");");
+            eline(em, "%s = g_boot_chan;", out);
+        } else if (!strcmp(op, "restrict")) {
+            eline(
+                em, "%s.v = cell_cap_clone(%s, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);", out, a);
+            eline(em, "g_bedrock_drop(%s);", a);
+            eline(em, "%s.tag = %s.v > 0;", out, out);
+            eline(em, "if (!%s.tag) %s.v = 0;", out, out);
+        } else if (!strcmp(op, "selected"))
+            eline(em, "%s = cell_replica_selected(*%s, %s.data, %s.len);", out, a, b, b);
+        else if (!strcmp(op, "watch"))
             eline(
                 em,
                 "%s = cell_replica_watch(%s, g_slice_data(&%s), g_slice_len(&%s), %s.data, "

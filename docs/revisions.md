@@ -238,7 +238,7 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   after it splits nothing (docs/snapshots.md 6).
 - The apps of M2 to K4 unchanged: `tests/counter`, `tests/race`, `tests/bench`, `tests/notes`, `tests/board`,
   `tests/kv`, `tests/kvt`, `tests/kvsync`, `tests/revision` with
-  `tests/revreader`, `apps/replicator` with `tests/journal`; their numbers
+  `tests/revreader`, `sys.replicator` with `tests/journal`; their numbers
   taken again.
 
 ## 7) Acceptance
