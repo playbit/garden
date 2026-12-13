@@ -20,6 +20,9 @@
 -- expect: E022 beforeowner:1 Shrunk m under a reference into it held elsewhere
 -- expect: E022 replace:2 Shrunk m under a reference into it held elsewhere
 -- expect: E021 wide:1 RootEscapes a view with several possible roots -> Mapped.bytes
+-- expect: E027 rebind:2 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 rebind:2 Shrunk m under a reference into it held elsewhere
+-- expect: E022 rebind:2 Shrunk m under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -107,4 +110,11 @@ fn wide tx wchan cap Memory, m cap Memory, other cap Memory, c bool = {
     n = { try send tx (lend other); await other; 1 },
     m = m,
   }
+}
+
+type Mixed = rec old cap Memory, n int, pixels cap Memory
+fn rebind tx wchan Mixed = {
+  var m = try memcreate 4096
+  try send tx Mixed { m, { m = try memcreate 8192; 1 }, lend m }
+  await m
 }

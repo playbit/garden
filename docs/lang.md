@@ -705,7 +705,9 @@ operand can retain a place that a later operand changes. These forms have specif
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 
 A construction evaluates its ordinary fixed-size field operands before
-any store, even when assigning over its own inputs. Zero omitted fields
+any store, even when assigning over its own inputs. When a field takes a
+handle from a binding, another operand cannot assign over that binding
+before the field is stored (`E027`). Zero omitted fields
 individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a

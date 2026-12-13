@@ -3152,6 +3152,14 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             if (rb != 0) {
                 bit_set(st->rebuilt, rb, was);
             }
+            /* cons_values captures a fixed field but cons_store consumes
+             * its binding. A later operand must not overwrite that owner
+             * and drop the handle before the store. */
+            if (pass != 2 && v.place.kind == R_BIND && st->binds[v.place.id].mut
+                && moved_get(st, v.place.id) && has_handle(st, ft))
+            {
+                bit_set(st->borrowed, v.place.id, 1);
+            }
             place_text(st, value, buf, 0);
             copied_check(st, &v, !is_ref_type(st, ft), buf); /* a view field takes no copy */
             if (ty(st, ft)->kind == TY_SLICE) {
