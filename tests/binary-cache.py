@@ -135,7 +135,6 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert f"binary {digest}: {len(image)} bytes" in garden("binaries")
         store = re.search(r"owned by ([0-9a-f]{32})", garden("spaces"))[1]
         assert owned(store) == 1
-        assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
         # What a push refuses: a piece that does not begin a binary with none
         # begun, one out of order, one past the total, a total past the
@@ -158,8 +157,9 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert hashlib.sha256(b"abc").hexdigest() in listing and "2 binaries" in listing, listing
         assert owned(store) == 2
 
-        # A push is committed where it is stored: the VM killed, the store
-        # verified, and the binary starts from the store on the next boot.
+        # PUSH commits without SYNC. The big cell checks its bytes and
+        # waits for both pushes to be durable before we kill the VM.
+        assert "exited with 0" in garden("start", "-w", "30", digest, "big")
         kill(int((build / (name + ".pid")).read_text()))
         subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
         for turn in range(10):  # the killed VM's helper may hold the disk a moment longer
@@ -170,7 +170,9 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
                 if "storage device attachment is invalid" not in str(error) or turn == 9:
                     raise
                 time.sleep(1)
-        assert f"binary {digest}: {len(image)} bytes" in garden("binaries")
+        listing = garden("binaries")
+        assert f"binary {digest}: {len(image)} bytes" in listing
+        assert hashlib.sha256(b"abc").hexdigest() in listing and owned(store) == 2
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
         # A root with a role of more than 1 MiB, the gateway that answers here.

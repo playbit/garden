@@ -16,5 +16,7 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_exit(1);
         }
     }
+    /* Flush the earlier cache commits before the harness cuts power. */
+    cell_assert(cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) > 0);
     cell_write("big: 3145728 bytes as pushed\n", 29);
 }
