@@ -848,7 +848,8 @@
  * retirements publish in one generation. New owners must exist by then.
  * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
  * WRITE, SYS_E_BOUNDS for a list outside RAM, SYS_E_FULL for insufficient
- * room. Refusal publishes nothing. SYNC waits for durability, otherwise
+ * room, SYS_E_IO if a private leaf fails verification.
+ * Refusal publishes nothing. SYNC waits for durability, otherwise
  * COMMITTED announces it at or past the returned generation. */
 #define SYS_OP_COMMIT       15
 #define SYS_OP_DISPLAY_INFO 16     /* a = Display handle, b = IPA of a struct    */

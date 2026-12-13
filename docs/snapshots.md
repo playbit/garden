@@ -59,8 +59,8 @@ flowchart LR
 
 ## 2) The pool's rules
 
-The unit's fields stay: `space`, `index`, `maps`, `dirt`, `snapshot`,
-`shadow`, `shadow_of`. The pool has two kinds of unit
+Queue membership records whether a resident unit needs staging. A pending
+edit survives eviction in the Space's working set. The pool has two kinds of unit
 (docs/revisions.md 3): block 0 of a space is in a small unit, on the
 host's small pages, and every later block in a huge one. A block's
 shadow and old revisions are of its kind, so the rules below hold for
