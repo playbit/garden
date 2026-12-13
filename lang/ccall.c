@@ -1179,6 +1179,24 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xatomic(em, bi->name, n, out);
         return;
     }
+    if (strcmp(bi->name, "std.crypto.aes") == 0) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, ntype(em, n), out);
+        eline(
+            em,
+            "if (!aes_encrypt(g_slice_data(&%s), g_slice_len(&%s), "
+            "g_slice_data(&%s), g_slice_len(&%s), %s.a)) {",
+            a[0],
+            a[0],
+            a[1],
+            a[1],
+            out);
+        em->indent++;
+        emit_fail(em, "std.crypto.aes: invalid schedule or block size");
+        eclose(em);
+        return;
+    }
     if (strcmp(bi->name, "sha256") == 0) {
         xsha256(em, n, out);
         return;

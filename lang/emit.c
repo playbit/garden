@@ -1625,6 +1625,7 @@ static void emit_prologue(struct emitter* em) {
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "#include \"cell/obj.h\"\n"
+        "#include \"lib/aes.h\"\n"
         "#include \"lib/sha256.h\"\n"
         "\n"
         "#define G_FAIL(msg) \\\n"

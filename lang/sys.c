@@ -107,6 +107,7 @@ static const struct builtin builtins[] = {
     { "recorddrop", "str -> int", SB_NONE },
     { "recordgrant", "str -> int, opt cap Space", SB_NONE },
     { "recordmap", "cap Space, int -> int, str", SB_NONE },
+    { "std.crypto.aes", "str, str -> arr 16 byte", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
     { "int", "", SB_CONV },

@@ -33,7 +33,7 @@ fn crypt keys ref Keys, pn u64, off int, body view byte = {
   var pos = 0
   while pos < body.len {
     let ctr = counter pn (u32 ((pos + off) / 16 + 2))
-    let pad = quic.crypto.aes keys.cipher ctr
+    let pad = std.crypto.aes keys.cipher ctr
     for i in 0..16 { if pos + i < body.len then body[pos + i] = body[pos + i] ^ pad[i] }
     pos = pos + 16
   }
@@ -43,7 +43,7 @@ type GCM = rec h quic.crypto.Field, y quic.crypto.Field
 
 fn start keys ref Keys, header str -> GCM = {
   use quic.crypto
-  let hash = crypto.aes keys.cipher (arr 16 byte)
+  let hash = std.crypto.aes keys.cipher (arr 16 byte)
   let h = crypto.Field { crypto.paddedword hash 0, crypto.paddedword hash 8 }
   GCM { h, crypto.absorb { } h header }
 }
@@ -55,17 +55,16 @@ fn update g ref GCM, keys ref Keys, pn u64, pos int, body view byte, decrypt boo
 }
 
 fn finish g ref GCM, keys ref Keys, pn u64, aadsize int, total int -> arr 16 byte = {
-  use quic.crypto
   let h = g.h
   var y = g.y
   y.hi = y.hi ^ u64 aadsize << 3
   y.lo = y.lo ^ u64 total << 3
-  y = crypto.multiply y h
+  y = quic.crypto.multiply y h
   var out = arr 16 byte
-  crypto.putbe out[0..8] y.hi
-  crypto.putbe out[8..16] y.lo
+  quic.crypto.putbe out[0..8] y.hi
+  quic.crypto.putbe out[8..16] y.lo
   let ctr = counter pn 1
-  let mask = crypto.aes keys.cipher ctr
+  let mask = std.crypto.aes keys.cipher ctr
   for i in 0..16 { out[i] = out[i] ^ mask[i] }
   out
 }
