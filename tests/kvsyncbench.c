@@ -78,19 +78,40 @@ static uint64_t us_of(uint64_t ticks) {
     return ticks * 1000000u / cell_ticks_per_second();
 }
 
-/* The next message on the Channel, other events passed over. */
-static const struct sys_event* next_message(void) {
+/* Ask for a message only when the CQ runs dry. A counted receiver
+ * also hears CLOSED if its peer exits partway through the reply. */
+static const struct sys_event* peer_event(uint32_t kind) {
+    bool requested = false;
     for (;;) {
-        const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
+        const struct sys_event* e = cell_event_next();
+        if (e == NULL) {
+            if (kind == SYS_EVENT_MESSAGE && !requested) {
+                cell_msg_recv(peer, 1);
+                requested = true;
+            }
+            e = cell_event_wait();
+        }
+        if ((int64_t)e->endpoint == peer) {
+            EXPECT(e->kind != SYS_EVENT_CLOSED, "peer closed");
+            EXPECT(e->kind == kind, "unexpected peer event");
             return e;
         }
         cell_event_done();
     }
 }
 
+/* KVTS has advanced past this piece. Keep it until accepted. Only
+ * AGAIN promises a wake, and ROOM reserves no slot. */
 static void send_bytes(const void* p, uint32_t n) {
-    EXPECT(cell_msg_send(peer, p, n, NULL, 0, 0) == 0, "a message to the peer");
+    for (;;) {
+        int64_t r = cell_msg_send(peer, p, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
+        if (r != SYS_E_AGAIN) {
+            EXPECT(r == 0, "a message to the peer");
+            return;
+        }
+        peer_event(SYS_EVENT_ROOM);
+        cell_event_done();
+    }
 }
 
 /* HELLO: 8 bytes of magic and the replica id, as tests/kvsync says it. */
@@ -101,7 +122,7 @@ static void hello(void) {
         msg[8 + i] = (uint8_t)(replica >> (56 - 8 * i));
     }
     send_bytes(msg, sizeof msg);
-    const struct sys_event* e = next_message();
+    const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
     EXPECT(e->size == 16 && memcmp(e->payload, "kvsyncHI", 8) == 0, "the peer's HELLO");
     peer_replica = 0;
     for (uint32_t i = 0; i < 8; i++) {
@@ -116,14 +137,14 @@ static void exchange_hash(const uint8_t mine[32]) {
     memcpy(msg, "kvsyncHS", 8);
     memcpy(msg + 8, mine, 32);
     send_bytes(msg, sizeof msg);
-    const struct sys_event* e = next_message();
+    const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
     EXPECT(e->size == 40 && memcmp(e->payload, "kvsyncHS", 8) == 0, "the peer's HASH");
     EXPECT(memcmp(e->payload + 8, mine, 32) == 0, "one root hash on both sides");
     cell_event_done();
 }
 
 /* A pull, timed from the first frame out to the last in. */
-static void pull_session(const char* what) {
+static void pull_session(const char* what, uint32_t expected) {
     uint64_t t0 = cell_ticks();
     EXPECT(
         kvts_pull_begin(&pull, &tree, 0, kvt_now_ms(cell_time()), replica) == 0, "the pull begins");
@@ -135,7 +156,7 @@ static void pull_session(const char* what) {
         if (kvts_pull_status(&pull) != KVTS_WORKING) {
             break;
         }
-        const struct sys_event* e = next_message();
+        const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
         kvts_pull_in(&pull, e->payload, e->size);
         cell_event_done();
     }
@@ -145,7 +166,7 @@ static void pull_session(const char* what) {
     uint64_t bytes_out = pull.io.bytes_out;
     int64_t  applied = kvts_pull_finish(&pull);
     uint64_t us = us_of(cell_ticks() - t0);
-    EXPECT(applied >= 0, "the pull ends well");
+    EXPECT(applied == expected, "the pull applies every new entry");
     SAY("kvsyncbench: ");
     put_str(what);
     SAY(": ");
@@ -175,7 +196,7 @@ static void serve_session(void) {
         if (kvts_serve_status(&serve) != KVTS_WORKING) {
             break;
         }
-        const struct sys_event* e = next_message();
+        const struct sys_event* e = peer_event(SYS_EVENT_MESSAGE);
         kvts_serve_in(&serve, e->payload, e->size);
         cell_event_done();
     }
@@ -232,9 +253,9 @@ void cell_main(const struct sys_boot_info* boot) {
         serve_session();
     } else {
         SAY("kvsyncbench: the higher id: pulling\n");
-        pull_session("the snapshot of 10,000 entries");
-        pull_session("10 entries apart");
-        pull_session("1,000 entries apart");
+        pull_session("the snapshot of 10,000 entries", BASE);
+        pull_session("10 entries apart", SMALL);
+        pull_session("1,000 entries apart", LARGE);
     }
     EXPECT(kvt_verify(&tree, 0) == 0, "the tree verifies");
     int64_t r = kv_begin_read(tree.s, 0);
