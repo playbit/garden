@@ -20,7 +20,7 @@ name = "bincache" + uuid.uuid4().hex[:8]
 disk = build / (name + ".store.img")
 PIECE = (1 << 20) - 16  # AGENT_RECORD_MAX less a struct agent_push
 AGENT_PUSH, AGENT_PIN, AGENT_DONE = 10, 12, 107
-SYS_E_INVALID, INIT_E_TOOBIG = -1, -33
+SYS_E_INVALID, SYS_E_FULL, INIT_E_TOOBIG = -1, -5, -33
 MORE = 2  # AGENT_PUSH_MORE
 
 
@@ -196,13 +196,22 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         with socket.socket(socket.AF_UNIX) as port:
             port.connect(str(build / (name + ".sock")))
             port.settimeout(60)  # for one answer
+            last = bytes([3]) * 32
+            assert pin(port, last, "moved") == 0
             stored = 0
             for size in (64 << 20, 8 << 20, 1 << 20, 1 << 16):
                 while push(port, size, stored) == 0:
                     stored += 1
             assert stored > 6, stored
             for i in range(3000):
-                assert pin(port, bytes([1 + i % 2]) * 32, "moved") == 0
+                value = bytes([1 + i % 2]) * 32
+                result = pin(port, value, "moved")
+                if result == SYS_E_FULL:
+                    break
+                assert result == 0, result
+                last = value
+            assert result == SYS_E_FULL
+            assert f"pin moved: {last.hex()}, not cached" in garden("binaries").splitlines()
             assert f"{stored} binaries deleted" in garden("collect")
             assert owned(store) == before - 2
             for turn in range(50):

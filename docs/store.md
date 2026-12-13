@@ -1714,11 +1714,12 @@ entry whose Space is gone. The drop of a corrupt entry is the same
 `COMMIT` for one. A value of this version's shape that is no valid entry,
 its size past the limit for one, has its Space retired with it.
 
-That `COMMIT` writes the map, which needs the device's reserve, and a
-collection is what makes room on a full device. So when it is refused
-for room init retires the Spaces alone, first, a `COMMIT` each, which
-needs the floor a delete needs and 44 pages, and then deletes their
-entries in memory, for the map's next `COMMIT`. It stops at a Space the
+Init prepares the map's metadata and data blocks before modifying
+the cache. When preparing the deletion or committing it with the map
+would exceed the available capacity, init first retires the Spaces
+alone, one `COMMIT` each. Each retirement needs 44 pages above the
+floor. Init then deletes their entries in memory for the map's next
+`COMMIT`. It stops at a Space the
 device has no room to retire, and the next collection goes on from
 there once the store has reclaimed the pages. A collection that deleted
 binaries answers their count, though the map may not be written yet; one

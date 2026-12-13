@@ -708,6 +708,13 @@ int64_t kv_begin_write(struct kv* s, uint32_t root) {
     if (s->writer.open) {
         return KV_E_BUSY;
     }
+    /* Commit and even abort after growth write block zero. Admit it
+     * before the writer can allocate a page or change the mapping. */
+    if (s->prepare) {
+        int64_t r = s->prepare(s->base);
+        if (r < 0)
+            return r;
+    }
     struct kv_writer* w = &s->writer;
     memset(w, 0, sizeof *w);
     w->open = 1;
@@ -1485,6 +1492,11 @@ int64_t kv_compact(struct kv* s) {
     }
     if (s->writer.open || s->readers_open != 0) {
         return KV_E_BUSY;
+    }
+    if (s->prepare) {
+        int64_t r = s->prepare(s->base);
+        if (r < 0)
+            return r;
     }
     struct kv_alloc a;
     uint64_t        written[KV_BLOCKS_MAX / 64] = { 0 };

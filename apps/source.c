@@ -1116,10 +1116,21 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
 
 /* ---- the store ---------------------------------------------------------- */
 
+/* A graph operation can commit several KV transactions before it
+ * settles the Space. A later refusal must roll all of them back. */
+static int64_t prepare_error;
+
+static int64_t store_prepare(const void* block) {
+    if (!prepare_error)
+        prepare_error = cell_space_prepare(block);
+    return prepare_error;
+}
+
 /* Undo a refused settlement. Compaction can clear every page of an old
  * tree, so recover its data and meta from the last committed revision.
  * Pin one block at a time, and leave clean blocks clean. */
 static void store_restore(void) {
+    prepare_error = 0;
     struct kv* s = graph.s;
     int64_t    ro = cell_cap_clone(store, SYS_RIGHT_READ);
     if (ro < 0)
@@ -1136,11 +1147,19 @@ static void store_restore(void) {
     }
     if (cell_cap_drop(ro) < 0 || kv_open(s, s->base, s->blocks, s->capacity, 1, store) < 0)
         fail("cannot reopen the committed source store");
+    s->prepare = store_prepare;
 }
 
 /* After an operation that changed the store: the compaction rule, then
  * the space committed with SYNC. 0, or 2 said. */
 static int store_settle(const struct kv_stat* before) {
+    if (prepare_error) {
+        int64_t r = prepare_error;
+        graph.changed = 0;
+        store_restore();
+        out_printf(&sink_err, "source: the store refused write preparation (%lld)\n", (long long)r);
+        return 2;
+    }
     if (!graph.changed) {
         return 0;
     }
@@ -1284,6 +1303,7 @@ invalid:
  * which into an empty root 0 would leave no way to fork root 1 from it. */
 static void store_open(void) {
     struct kv* s = cell_store();
+    s->prepare = store_prepare;
     store = cell_store_handle();
     uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
     char*    work = cell_pool_run(pages);
@@ -2213,7 +2233,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 else
                     status = source_build(&graph, NULL);
             }
-            if (!status)
+            /* A failed private build can also have tried to pin a root. */
+            if (!status || prepare_error)
                 status = store_settle(&before);
             private_build = 0;
             build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;

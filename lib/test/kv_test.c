@@ -1154,6 +1154,11 @@ static void absent_delete(void) {
     printf("kvtest: a delete of an absent key grows nothing\n");
 }
 
+static int64_t refuse_meta(const void* block) {
+    check(block == buf, "the metadata block is prepared first");
+    return -5; /* an embedder's capacity refusal */
+}
+
 static void refusals(void) {
     phase = "refusals";
     seed_now = 0;
@@ -1165,6 +1170,11 @@ static void refusals(void) {
 
     check(kv_open(&store, buf, 1, SMALL, 0, 0) == KV_E_READONLY, "a new store without WRITE");
     check(kv_open(&store, buf, 1, SMALL, 1, 0) == 0, "the small store opens");
+    memcpy(vbuf, buf, KV_PAGE_SIZE);
+    store.prepare = refuse_meta;
+    check(kv_begin_write(&store, 0) == -5 && !store.writer.open, "refused writer");
+    check(kv_compact(&store) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused empty compaction");
+    store.prepare = NULL;
     int64_t w = kv_begin_write(&store, 0);
     check(w == KV_WRITER, "the small store's writer");
     check(kv_begin_write(&store, 0) == KV_E_BUSY, "a second writer");

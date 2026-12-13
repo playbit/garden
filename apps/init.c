@@ -3083,11 +3083,19 @@ static int64_t room(uint64_t bytes) {
     return full < 0 ? full : full ? SYS_E_FULL : 0;
 }
 
+/* Cache writes must be able to refuse a full device before an ordinary
+ * store would fault init. The same callback covers the map and its data. */
+static struct kv* cache_store(void) {
+    struct kv* db = cell_store();
+    db->prepare = cell_space_prepare;
+    return db;
+}
+
 /* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
  * Reopening an existing archive leaves the filesystem and init's store clean. */
 static int64_t fs_archive(uint64_t id[2]) {
     static const uint8_t key[] = "fs.mount.1";
-    struct kv*           db = cell_store();
+    struct kv*           db = cache_store();
     int64_t              owner = cell_store_handle(), t = kv_begin_read(db, 0);
     if (t < 0)
         return t;
@@ -3103,14 +3111,10 @@ static int64_t fs_archive(uint64_t id[2]) {
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
-    int64_t r = cell_space_prepare(db->base);
-    if (r == 0)
-        r = kv_begin_write(db, 0);
+    int64_t r = kv_begin_write(db, 0);
     if (r >= 0) {
         int64_t w = r;
-        db->prepare = cell_space_prepare;
         r = kv_put(db, w, key, sizeof key - 1, (const uint8_t*)id, 16);
-        db->prepare = NULL;
         if (r < 0) {
             cell_assert(kv_abort(db, w) == 0);
         } else {
@@ -3361,7 +3365,7 @@ static int64_t cache_write(
     if (r < 0) {
         return r;
     }
-    struct kv* s = cell_store();
+    struct kv* s = cache_store();
     int64_t    w = kv_begin_write(s, 0);
     if (w < 0) {
         return w;
@@ -3395,7 +3399,7 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     r = room(0);
     if (r < 0)
         return r;
-    struct kv* db = cell_store();
+    struct kv* db = cache_store();
     int64_t    writer = kv_begin_write(db, 0);
     if (writer < 0)
         return writer;
@@ -3709,10 +3713,11 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
             return n;
         }
         entries_restore(s);
-        if (r == SYS_E_FULL) {
-            return sweep_delete_full(s, n);
-        }
     }
+    /* Admission can fail before the first KV page is modified. Only
+     * retirement needs to fit below the ordinary write reserve. */
+    if (spaces && r == SYS_E_FULL)
+        return sweep_delete_full(s, n);
     for (uint32_t i = 0; i < spaces; i++) {
         cell_assert(cell_space_close(retire[i]) == 0);
     }
@@ -3774,7 +3779,7 @@ static int64_t sweep(struct kv* s, int* whole) {
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
-    struct kv* s = cell_store();
+    struct kv* s = cache_store();
     int64_t    r = slot_hashes_load(); /* without them a root's binaries would be garbage */
     if (r == 0) {
         r = pins_read(s);
@@ -3792,7 +3797,7 @@ static int64_t collect(void) {
         garbage = 0;
     }
     collected_held |= held != NULL;
-    if (deleted > 0 && (r >= 0 || r == KV_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
+    if (deleted > 0 && (r >= 0 || store_error(r) == SYS_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
         return deleted; /* their Spaces are retired; the store's COMMIT follows (sweep_delete) */
     }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
@@ -4136,7 +4141,7 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     (void)entry_get(hash, &e);
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
-    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
+    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache_store(), 1);
     if (r < 0 && r != KV_E_NOTFOUND) { /* else 1, the entry deleted, or there was none */
         SAY("init: a corrupt binary entry could not be deleted\n");
         return r;

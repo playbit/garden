@@ -62,6 +62,11 @@ flowchart TB
 - **One writer and `KV_READERS_MAX` readers** at a time. Readers pin a
   root's page in a table in RAM, never in the store: a reader does not
   survive a boot, and the format does not know one existed.
+- **Checked writes.** When the embedder supplies `prepare`, opening a
+  writer and starting compaction first prepare block zero. Even an abort
+  after growth updates its free bitmap. The allocator prepares the blocks
+  it may write before each edit. A refusal to prepare metadata leaves
+  the writer closed and the roots unchanged.
 - **Durability is the space's.** `kv_commit` writes memory. The app calls
   `cell_commit` on the store's handle when the drive should have it, with
   whatever other spaces belong in the same transaction, the heap among

@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         for _ in range(2):
             refused = garden("src", "import", source, check=False)
             detail = refused.stderr + refused.stdout
-            assert refused.returncode and "store's commit failed (-5)" in detail, detail
+            assert refused.returncode and "store refused write preparation (-5)" in detail, detail
             assert garden("src", "log", "main").stdout == baseline
             assert garden("src", "hash", "main", "large.piece0.part").stdout == old_part
         run_pressure(pins["keep0"])
