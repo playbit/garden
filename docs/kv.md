@@ -390,7 +390,9 @@ flowchart LR
 - **`cell/kv.c`**: `cell_kv_open(handle, &store)` reserves `KV_BLOCKS_MAX`
   slots, maps block 0, whose report says how many blocks the space has, as
   the heap's does (cell/heap.c), then the rest, and calls `kv_open` with
-  the report's rights and the mapping. `kv_host_grow` maps the next block,
+  the report's rights and the mapping. Mounting an archive or replica
+  checks for a write grant when formatting a blank store. An existing
+  index can reopen for reads without one. `kv_host_grow` maps the next block,
   growing the Space by one if the block is outside its extent. A retry
   after a refused map can reuse the block already grown. `kv_host_fail`
   uses the runtime's fault path (`cell_assert`). `cell_kv_close(&store)`

@@ -81,6 +81,13 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             f.truncate(size_mib << 20)
         check_compaction(disk, tight=size_mib == 256)
 
+    disk = Path(tmp) / "records.img"
+    with disk.open("wb") as f:
+        f.truncate(256 << 20)
+    for phase in ("retry", "reopen"):
+        assert f"recordroom: {phase} ok" in boot("recordroom", disk)
+    subprocess.run([build / "storeverify", disk], check=True)
+
     disk = Path(tmp) / "quota.img"
     with disk.open("wb") as f:
         f.truncate(2048 << 20)

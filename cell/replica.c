@@ -147,7 +147,8 @@ int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t
         return r;
     }
     quota_refused = 0;
-    memcpy(id, physical, 16);
+    if (create)
+        memcpy(id, physical, 16);
     return 0;
 }
 

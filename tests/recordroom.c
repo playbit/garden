@@ -1,0 +1,78 @@
+/* Two boots on 256 MiB. Exhaust write admission with a separate Space
+ * while an extent is open, then before reopening an archive and a replica. */
+#include "cell/record_internal.h"
+
+struct ids {
+    uint64_t archive[2];
+    uint8_t  replica[16];
+};
+
+static const uint8_t key[32] = { 42 }, logical[16] = { 1 };
+
+static int64_t pressure(void) {
+    uint64_t id[2];
+    int64_t  h = cell_space_create(cell_store_handle(), 128, SYS_SPACE_PRIVATE, id);
+    cell_assert(h > 0);
+    uint8_t* p = cell_space_map(h, 0, 128);
+    cell_assert(p && !cell_record_retry(1));
+    for (uint32_t i = 0; i < 128; i++) {
+        int64_t r = cell_space_prepare(p + i * SYS_BLOCK_SIZE);
+        if (r == SYS_E_DISK_FULL)
+            return h;
+        cell_assert(!r);
+    }
+    cell_assert(0);
+    return 0;
+}
+
+static void retry_write(void) {
+    uint8_t b = 17;
+    cell_assert(!cell_record_edit(0, 0, &b, 0));
+    cell_assert(!cell_record_edit(1, RECORD_PREFIX, &b, 1));
+    int64_t h = pressure();
+    int64_t off = RECORD_PREFIX + SYS_BLOCK_SIZE;
+    cell_assert(cell_record_edit(0, 0, &b, 1) == SYS_E_DISK_FULL);
+    cell_assert(cell_record_edit(1, off, &b, 1) == SYS_E_DISK_FULL);
+    cell_assert(!cell_space_close(h));
+    cell_assert(!cell_record_edit(0, 0, &b, 1));
+    cell_assert(!cell_record_edit(1, off, &b, 1));
+    cell_assert(cell_record_retry(0) == 1);
+    h = pressure();
+    off += SYS_BLOCK_SIZE;
+    cell_assert(cell_record_edit(1, off, &b, 1) == SYS_E_DISK_FULL);
+    cell_assert(cell_record_retry(0) == 1);
+    cell_assert(cell_record_edit(1, off, &b, 1) == SYS_E_FULL);
+    cell_assert(!cell_space_close(h));
+    cell_assert(!cell_record_adopt(0, 0) && !cell_record_adopt(1, 0));
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    (void)boot;
+    struct ids* ids = cell_root();
+    uint8_t     value[1074] = { 37 };
+    if (!ids) {
+        ids = cell_set_root(cell_palloc(sizeof *ids));
+        uint64_t archive[2];
+        int64_t  h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, archive);
+        cell_assert(h > 0 && cell_commit(&h, 1, 0) > 0 && !cell_record_mount(h));
+        memcpy(ids->archive, archive, sizeof archive);
+        cell_assert(!cell_record_stage(1) && !cell_record_write(0, value, 1));
+        cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
+        cell_assert(!cell_replica_open(logical, 16, ids->replica, 16, 1));
+        cell_assert(cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) > 0);
+        cell_assert(cell_replica_write(key, sizeof key, value, sizeof value) >= 0);
+        retry_write();
+        cell_write("recordroom: retry ok\n", sizeof "recordroom: retry ok\n" - 1);
+        return;
+    }
+    int64_t h = pressure();
+    int64_t archive = cell_space_open(cell_store_handle(), ids->archive);
+    cell_assert(archive > 0 && !cell_record_mount(archive));
+    uint8_t bytes[sizeof value];
+    cell_assert(cell_record_read(key, sizeof key, 0, bytes, 1) == 1 && bytes[0] == value[0]);
+    cell_assert(!cell_replica_open(logical, 16, ids->replica, 16, 0));
+    cell_assert(cell_replica_read(key, sizeof key, bytes, sizeof bytes) == sizeof bytes);
+    cell_assert(!memcmp(value, bytes, sizeof bytes));
+    cell_assert(cell_record_retry(0) == 1 && !cell_space_close(h));
+    cell_write("recordroom: reopen ok\n", sizeof "recordroom: reopen ok\n" - 1);
+}

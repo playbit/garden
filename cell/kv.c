@@ -516,7 +516,12 @@ static int64_t open_view(
         if (r == 0 && snapshot && rest.generation != kv_info.generation)
             r = KV_E_BUSY;
     }
-    if (r == 0 && prepare)
+    /* A record publication asks for a writable default store now.
+     * Mounting an archive or replica only writes to format a blank
+     * store. Existing indexes must open even on a full device. */
+    static const uint8_t zero[KV_PAGE_SIZE];
+    if (r == 0 && prepare
+        && (s == &default_store || !memcmp((void*)(uintptr_t)va, zero, sizeof zero)))
         r = cell_space_prepare((void*)(uintptr_t)va);
     if (r == 0) {
         if (info)
