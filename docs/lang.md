@@ -1581,7 +1581,11 @@ including inside `Some`. It cannot be saved, passed to a function,
 sent by `select` or given to a spawn. Other handles in the same message
 move as usual. Even on a local channel the entire message must meet
 the [cross-cell rules](#messages-are-flat) and the channel depth must
-fit Bedrock's limit of 16.
+fit Bedrock's limit of 16. If the channel is still local and has buffered
+messages, a loan returns `false` and leaves the queue intact. A buffered
+message may hold a borrowed handle that Bedrock cannot transfer. Drain
+the queue before retrying. Once the channel uses Bedrock, loans follow
+the usual buffering rules.
 
 ```
 type Job = rec pixels cap Memory, lo int, hi int

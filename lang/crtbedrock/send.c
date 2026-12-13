@@ -381,11 +381,17 @@ static int g_promote(struct g_chan* ch) {
 }
 
 /* Even a same-cell borrower needs a distinct, nondelegable grant.
- * Promote before the first loan just as when an endpoint leaves. */
+ * A local queue may already hold such a grant. Replaying it through
+ * Bedrock would lose a value whose sender has seen success. Refuse
+ * the first loan until the local reader drains the queue. */
 #if G_LOANS
 G_RT int g_send_lent(int64_t h, void* src, int64_t size, int64_t next) {
     struct g_chan* ch = g_chan_at(h);
     if (!ch->bedrock) {
+        if (ch->count) {
+            g_cos[g_current].refused = G_NO_WAY;
+            return 0;
+        }
         if (!ch->readers || !g_promote(ch)) {
             g_cos[g_current].refused = ch->readers ? G_NO_ROOM : 0;
             return 0;

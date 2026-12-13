@@ -187,6 +187,35 @@ fn nondelegable = {
   assert (try map u32 m)[0] == 41
 }
 
+-- Moving a borrowed grant locally is valid. A first loan on that queue
+-- must not try to forward the buffered grant through Bedrock.
+fn buffered = {
+  let offer, take = channel cap Memory 1
+  let m = try memcreate 4096
+  try send offer (lend m)
+  let borrowed = try recv take
+  let tx, rx = channel cap Memory 2
+  try send tx borrowed
+  let n = try memcreate 8192
+  assert !send tx (lend n)
+  await n
+  {
+    let first = try recv rx
+    assert memsize first == 4096
+  }
+  await m
+  try send tx (lend n)
+  try send tx (lend m)
+  drop tx
+  {
+    let second = try recv rx
+    let third = try recv rx
+    assert memsize second == 8192 && memsize third == 4096
+  }
+  await n
+  await m
+}
+
 -- Return the second loan first. Only its lender can release the first.
 fn ordered rx rchan cap Memory, held rchan int = {
   let a = try recv rx
@@ -265,6 +294,7 @@ fn main = {
   runnable ()
   abandon ()
   nondelegable ()
+  buffered ()
   clone_denied ()
   print "lend: ok\n"
 }
