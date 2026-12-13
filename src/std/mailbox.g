@@ -12,6 +12,10 @@ fn read port ref cap Mailbox, bytes view byte -> int, opt cap Memory
 -- is consumed on success or failure. No message is queued on refusal.
 fn write port ref cap Mailbox, bytes str, gift opt cap Memory -> bool
 
+-- A temporary SEND and RECV handle for a duplex port with DUPLICATE.
+-- Use one reader at a time. The new handle has no delegation rights.
+fn duplicate port ref cap Mailbox -> opt cap Mailbox
+
 -- Consume a received endpoint for local byte-stream I/O. Both directions
 -- share its capability. For a receive-only grant, discard the writer.
 fn open port cap Mailbox -> wchan arr byte, rchan arr byte
@@ -40,6 +44,10 @@ fn post output wchan T, message T -> bool
 -- Post bytes on a cross-cell writer. Returns the send sequence (0 if
 -- buffered or delivered) or the Bedrock error.
 fn submit writer ref wchan arr byte, bytes str -> int
+
+-- Submit bytes with a READ-only clone. The writer retains its Memory.
+-- Returns the send sequence (0 for delivery) or the Bedrock error.
+fn share writer ref wchan arr byte, bytes str, memory ref cap Memory -> int
 
 -- Post 1–16 equal-size messages from consecutive bytes in one doorbell.
 -- Each result is the send sequence or error for its message.

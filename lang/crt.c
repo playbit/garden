@@ -92,6 +92,7 @@ static void rt_tables(struct emitter* em) {
         "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
         "#define G_PADDED %u\n"
+        "#define G_REVISIONS %u\n"
         "#define G_PACKET_TAG %u\n"
         "#define G_PACKET_SEND_TAG %u\n"
         "#define G_WAIT_MAX %u\n"
@@ -105,6 +106,7 @@ static void rt_tables(struct emitter* em) {
         (unsigned)em->mailbox_grants,
         em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
         (unsigned)em->padded,
+        em->revisions_tag,
         em->packet_tag,
         em->packet_send_tag,
         em->co->select_max);
@@ -241,6 +243,7 @@ static void rt_tables(struct emitter* em) {
         "startup */\n"
         "static uint32_t      g_sleepers;      /* coroutines parked in a select with an until case "
         "*/\n"
+        "G_RT int64_t g_revisions_chan;\n"
         "G_RT int64_t g_boot_chan;     /* the program's own boot protocol */\n"
         "G_RT int64_t g_envelope_chan; /* init's marked service grants */\n"
         "static int64_t       g_frames_chan;   /* the frame events' record, when the program has "

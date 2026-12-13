@@ -2897,8 +2897,8 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         return;
     }
     if (!strncmp(bi->name, "std.mailbox.", 12) || !strncmp(bi->name, "std.replica.", 12)
-        || !strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")
-        || !strcmp(bi->name, "recordhashstep"))
+        || !strncmp(bi->name, "std.kvts.", 9) || !strcmp(bi->name, "recordread")
+        || !strcmp(bi->name, "recordhash") || !strcmp(bi->name, "recordhashstep"))
     {
         /* Native code retains the key view while evaluating the range. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;

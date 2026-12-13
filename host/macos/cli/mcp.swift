@@ -660,7 +660,7 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
         let boot = [
             "home": "home", "compositor": "compositor", "gateway": "gateway", "gpu": "gpu",
             "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "vault": "vault",
-            "fs": "fs", "fs.peer": "fspeer", "fs.transport": "fstransport",
+            "fs": "fs", "fs.peer": "fspeer", "fs.transport": "fstransport", "replicator": "replicator",
         ]
         switch namespace.first {
         case "sys":

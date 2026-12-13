@@ -394,6 +394,32 @@ G_COLD int g_bedrock_dispatch(void) {
             g_bedrock_note(e);
         } else if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             g_bedrock_cell(e);
+#if G_REVISIONS
+        } else if (e->kind == SYS_EVENT_REVISION) {
+            /* A watch is level triggered. Keep at most one mask while the
+             * reader is busy, even for a burst of commits to many stores. */
+            int64_t handle, size;
+            memcpy(&handle, e->payload, sizeof handle);
+            uint64_t       mask = cell_replica_revision(handle);
+            struct g_chan* ch = &g_chans[g_revisions_chan];
+            if (mask && ch->recvq) {
+                int32_t node = g_q_pop(&ch->recvq, &ch->recvq_tail);
+                memcpy(g_node(node)->data, &mask, sizeof mask);
+                g_fire(node, node % (int32_t)G_WAIT_MAX);
+            } else if (mask) {
+                uint8_t* dst = g_buf_first(ch, &size);
+                if (dst) {
+                    uint64_t pending;
+                    memcpy(&pending, dst, sizeof pending);
+                    mask |= pending;
+                } else {
+                    dst = g_stash_alloc(ch, sizeof mask);
+                    if (!dst)
+                        G_FAIL("revision: no room for the pending mask\n");
+                }
+                memcpy(dst, &mask, sizeof mask);
+            }
+#endif
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
             if (!g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL)) {
                 return 1;

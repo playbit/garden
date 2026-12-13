@@ -48,6 +48,7 @@ program_paths() {
       boot["sys.fs.invite.removal"] = "fsremoval"
       boot["sys.fs.peer"] = "fspeer"
       boot["sys.fs.transport"] = "fstransport"
+      boot["sys.replicator"] = "replicator"
       boot["sys.gateway"] = "gateway"
       boot["sys.gpu"] = "gpu"
       boot["sys.clipboard"] = "clipboard"
