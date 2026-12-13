@@ -2934,10 +2934,11 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         return;
     }
     if (!strncmp(bi->name, "std.mailbox.", 12) || !strncmp(bi->name, "std.replica.", 12)
-        || !strncmp(bi->name, "std.kvts.", 9) || !strcmp(bi->name, "recordread")
-        || !strcmp(bi->name, "recordhash") || !strcmp(bi->name, "recordhashstep"))
+        || !strncmp(bi->name, "std.kvts.", 9) || !strcmp(bi->name, "std.crypto.aes")
+        || !strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")
+        || !strcmp(bi->name, "recordhashstep"))
     {
-        /* Native code retains the key view while evaluating the range. */
+        /* Native calls read earlier views after evaluating later arguments. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;
         uint32_t na = walk_args(st, args, list, xa, 1, held);
         call_shrinks(st, args, list, xa, na, 0, held);
