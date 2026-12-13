@@ -304,8 +304,10 @@ in one lock hold, with one generation. Never issue a sequence of smaller
 public commits. Preserve the distinction between a dirty transaction
 that restored its original bytes and an empty transaction.
 
-Start with synchronous bounded single-block spills. Measure the worst
-lock hold and peer doorbell delay. Before allowing a large commit, bound
+Start with synchronous bounded single-block spills. [Dirty pool
+measurements](measurements/dirty-pool.md) cover peer doorbell delay
+during spill and the longest observed fill and publication intervals
+under the lock. Before allowing a large commit, bound
 the work under the lock. Freeze named Spaces, park conflicting writers
 and revalidate the frozen set, ownership and reservations after each
 unlock. Prepare paths in bounded batches outside the publication step.
@@ -395,7 +397,8 @@ history and the stored-data contract.
    corruption, abandonment and exhaustion at the reserve.
 4. **Admit and evict live writes (implemented).** The
    [A4 traces](../bedrock/test/ring_test.c) limit each kind to one,
-   two or three occupied units. They cover a busy peer, two WRITE handles,
+   two or three occupied units and exercise 513 deferred revocations
+   in a 576-frame huge pool. They cover a busy peer, two WRITE handles,
    a READ alias, snapshots on both sides of spill, rewrite after reload,
    failed prepare and retry, publication without a frame, a moved handle
    in transit, last close and slot reuse. [The small-disk guest](../tests/commitroom.c)

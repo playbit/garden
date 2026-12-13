@@ -74,9 +74,12 @@ delta extents are in this file's history.
   uses a unit filled in full. The pool has 512 small units,
   and huge ones half of what the machine holds at startup, never fewer
   than 512 (cell/sys.h, `SYS_BLOCK_POOL_LEAST`); a block's unit is found
-  by a table from its space and index, and a load's free unit, a
-  disposable shadow and the block to evict by lists, so that what they
-  cost does not grow with the pool (bedrock/space.c). A free small unit holds
+  by a table from its space and index. A bitmap tracks free units.
+  Each kind has separate lists for shadows, reloadable frames and dirty
+  frames. In an entirely dirty pool a miss can go straight to the oldest
+  spill candidate. Pinned windows, deferred revokes and the frame kept
+  for a crossing instruction can still require a scan of the kind.
+  A free small unit holds
   no data. Bedrock punches holes in its backing after revocation. A huge
   unit keeps its pages for the next block.
 - **Pending blocks.** One 256-byte bitmap per Space object names both

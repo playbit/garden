@@ -147,6 +147,27 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(t);
     SAY(": 256 blocks of the store dirty\n");
     __atomic_store_n(&s->turn, t + 1, __ATOMIC_SEQ_CST);
+    if (t == 0) {
+        /* The third writer starts with the 512-frame pool dirty.
+         * Time a peer doorbell while each new store needs a spill. */
+        wait_for(&s->turn, 2, "the third writer");
+        uint64_t start = cell_ticks(), longest = 0, count = 0;
+        while (__atomic_load_n(&s->turn, __ATOMIC_SEQ_CST) == 2) {
+            uint64_t before = cell_ticks();
+            if (before - start > WAIT_S * cell_ticks_per_second())
+                fail("peer progress");
+            cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
+            uint64_t elapsed = cell_ticks() - before;
+            if (elapsed > longest)
+                longest = elapsed;
+            count++;
+        }
+        SAY("spacedirt: peer calls ");
+        put_u64(count);
+        SAY(", longest us ");
+        put_u64(longest * 1000000 / cell_ticks_per_second());
+        SAY("\n");
+    }
     if (t == CELLS - 2) {
         check(store, s);
     }

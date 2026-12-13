@@ -496,10 +496,10 @@
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
- * access through a window that maps it, not at the map, and stays while a
- * window maps it, until a load finds no free unit and evicts it: a block
- * with writes not yet committed, or that a snapshot window maps, is not
- * evicted. Block 0 of every space is not in it: Bedrock holds it in a unit of
+ * access through a live window. A snapshot pins its frame. A live write
+ * can leave the pool after its grants are revoked and its bytes staged.
+ * The edit and its charge survive eviction.
+ * Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */

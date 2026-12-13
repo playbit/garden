@@ -1534,7 +1534,7 @@ uint8_t* host_map_zero(uint64_t size) {
 }
 
 uint64_t room_now(void) {
-    return SYS_BLOCK_POOL_LEAST * 2;
+    return 2 * 576 * SYS_BLOCK_SIZE; /* huge pool one word larger than the small pool */
 }
 
 void room_own(const uint8_t* at, uint64_t size, bool shared) {
@@ -5283,6 +5283,37 @@ static void while_reader_busy(struct sys_slot op) {
     CHECK(!m.unmap_at && !bedrock_cell(1)->windows_unsettled);
 }
 
+#ifndef RING_FUZZ
+/* B's 513 oldest frames all need a deferred revoke. A can still
+ * recycle its own oldest frame without waiting for B to resume. */
+static void busy_huge_pool(void) {
+    for (uint32_t k = 0; k < 2; k++) {
+        uint32_t slot = 1 - k;
+        uint64_t n = slot ? 513 : 64;
+        uint64_t h = (uint64_t)space_paid(bedrock_cell(slot), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+        CHECK(
+            mail_op(slot, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = h, .b = n - 1 })
+            == (int64_t)n + 1);
+        struct sys_slot map = {
+            .op = SYS_OP_SPACE_MAP,
+            .a = h,
+            .b = 1,
+            .c = n,
+            .d = out(sizeof(struct sys_space_info)),
+            .f = SYS_SPACE_VA
+        };
+        CHECK(mail_op(slot, map) == (int64_t)map.f);
+        for (uint64_t i = 0; i < (slot ? 513 : 63); i++)
+            trace_fault(slot, map.f + i * SYS_BLOCK_SIZE, false, false);
+    }
+    uint64_t last = SYS_SPACE_VA + 63 * SYS_BLOCK_SIZE;
+    while_reader_busy(
+        (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = last, .b = SYS_RIGHT_READ });
+    CHECK(grant_at(0, last) && !grant_at(0, SYS_SPACE_VA));
+    CHECK(!grant_at(1, SYS_SPACE_VA + 512 * SYS_BLOCK_SIZE));
+}
+#endif
+
 /* A writable block and the slot that publishes it. */
 static struct sys_slot dirty_block(uint32_t slot) {
     struct cell*    c = bedrock_cell(slot);
@@ -6087,6 +6118,11 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     final_output_order(true);
     world_end();
     run_start(bytes, size, seed);
+    if (seed == 1) {
+        busy_huge_pool();
+        world_end();
+        run_start(bytes, size, seed);
+    }
 #endif
     flush_trace();
     world_end();
