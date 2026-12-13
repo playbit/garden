@@ -105,10 +105,11 @@ The operations, each under Bedrock's lock:
 - **The commit** (`commit_write`): the diff against the shadow, or the
   hashing when there is none; then the shadow detached: `U.shadow` NONE,
   `S.shadow_of` NONE, `S` free when `S.maps` is 0, else `S.snapshot` 1.
-- **The discard under the replicator's watch** (`space_cap_gone`): a
-  space's dirty units are freed when the capabilities left to it are all
-  the replicator's and no window maps one of the units (docs/m6.md
-  decision 5), and the shadow of each is detached as at a commit, with
+- **The discard under the replicator's watch** (`space_cap_gone`):
+  pending writes are abandoned when only the replicator and snapshot
+  holders remain and the replicator has no live window onto a pending
+  data block. An evicted frame still has a bound window. Each shadow
+  detaches as at a commit, with
   no `REVISION`, since nothing was committed: free when `S.maps` is 0,
   else `S.snapshot` 1, the old revision the watch's window maps until
   the store's next commit.

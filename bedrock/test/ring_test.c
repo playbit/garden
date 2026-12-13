@@ -5542,7 +5542,7 @@ static void spill_move(void) {
             1,
             (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
         == 0);
-    int64_t         h = space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+    int64_t         h = space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
     struct sys_slot map = {
         .op = SYS_OP_SPACE_MAP,
         .a = (uint64_t)h,
@@ -5573,6 +5573,21 @@ static void spill_move(void) {
     trace_fault(0, pressure.f + block * SYS_BLOCK_SIZE, false, false);
     CHECK(!grant_at(0, va) && a->share.dirty[!block] == 1);
     space_test_limit = 0;
+
+    /* With only the replicator holding this Space, closing its watch
+     * must preserve the writer's spilled block until the live close. */
+    bedrock_replicator_cell = a;
+    struct sys_slot watch = map;
+    watch.a = (uint64_t)mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = map.a, .b = SYS_RIGHT_SNAPSHOT });
+    watch.e = SYS_SPACE_MAP_SNAPSHOT;
+    watch.f += 4 * SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, watch) == (int64_t)watch.f);
+    CHECK(!mapped_block(0, watch.f + block * SYS_BLOCK_SIZE, 1)[0]);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = watch.a }) == 0);
+    CHECK(!grant_at(0, va) && a->share.dirty[!block] == 1);
+    bedrock_replicator_cell = NULL;
+
     /* Cross a level boundary with a private leaf. The new ancestor
      * needs a pair before growth, refunded with the original path. */
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = map.a, .b = 511 }) == 513);

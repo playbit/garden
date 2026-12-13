@@ -1369,13 +1369,14 @@ static void abandon(uint32_t space, bool watched) {
         return;
     uint64_t* bits = pending[state->object];
     if (watched) {
-        for (uint32_t i = 0; i < BLOCK_WORDS; i++) {
-            for (uint64_t word = bits[i]; word; word &= word - 1) {
-                uint32_t u = unit_find(space, i * 64 + (uint32_t)__builtin_ctzll(word));
-                if (u != NONE && units[u].maps > units[u].snaps
-                    && store_edit(space, units[u].index))
-                    return;
-            }
+        /* A spill revokes grants but leaves live windows bound. A watch
+         * closing beside such a window must not undo its pending write. */
+        const struct cell* r = bedrock_replicator_cell;
+        for (uint32_t w = 0; r && w < r->space_window_top; w++) {
+            const struct window* win = &r->windows[w];
+            if (win->space == space && !(win->flags & WINDOW_SNAPSHOT)
+                && store_edit(space, win->index))
+                return;
         }
         if (state->discarded)
             discard_windows(space, bits);

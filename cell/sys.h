@@ -830,8 +830,9 @@
  * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
  * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
  * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
- * the space would exceed its transaction bound, or SYS_E_IO for a leaf
- * that cannot be read. A refusal preserves every working block. */
+ * the space would exceed its transaction bound or cannot reserve the
+ * replacement paths and record update, or SYS_E_IO for an unreadable
+ * leaf. A refusal preserves every working block. */
 #define SYS_OP_SPACE_DISCARD 36
 /* At most this many disjoint runs are needed to name alternating blocks. */
 #define SYS_DISCARD_RANGES_MAX (SYS_SPACE_BLOCKS_MAX / 2)
