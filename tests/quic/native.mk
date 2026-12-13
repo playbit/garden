@@ -6,7 +6,7 @@ QUIC_VECTORS := $(QUIC_CRYPTO_VECTORS) $(QUIC_WIRE_VECTORS)
 QUIC_VECTOR_APPS := $(addprefix tests/,$(addsuffix .g,$(QUIC_VECTORS)))
 QUIC_VECTOR_BINS := $(QUIC_VECTOR_APPS:%=$(B)/%.bin)
 # The extended corpus has its own entry point and runs on request.
-QUIC_VECTOR_APPS += tests/quic_schedule_long.g
+QUIC_VECTOR_APPS += tests/quic_schedule_long.g tests/quic_bench.g
 QUIC_VECTOR_TREE := _build/quic-vector-src/tree
 
 # The compiler follows these links. The test namespaces stay outside the
@@ -44,3 +44,11 @@ quic-schedules: $(B)/tests/quic_schedule_long.g.bin
 	   ! grep -q '^bedrock: cell 0: exit 0:' "$$log"; then cat "$$log"; exit 1; fi; \
 	grep '^quic_schedule:' "$$log"
 quic-conformance: quic-schedules
+
+.PHONY: quic-bench
+quic-bench: $(B)/tests/quic_bench.g.bin
+	@set -eu; log=$$(mktemp "$(B)/quic-bench-XXXXXX"); \
+	if ! ./run.sh incognito=1 $< > "$$log" 2>&1 || \
+	   ! grep -q '^quic_bench: .*batch 8,' "$$log" || \
+	   ! grep -q '^bedrock: cell 0: exit 0:' "$$log"; then cat "$$log"; exit 1; fi; \
+	grep '^quic_bench:' "$$log"
