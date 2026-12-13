@@ -118,8 +118,8 @@ The final receive capability's release closes the socket and timer.
 
 All fields have Garden's little-endian C layout. The operation and status
 are unsigned 32-bit values. Requests set status to zero. Each response
-echoes its operation. DRAIN has no response and can interrupt an outstanding
-input wait. Keep one outstanding request expecting a reply on each connection or
+echoes its operation. DRAIN and INTERRUPT have no response and can interrupt an
+outstanding input wait. Keep one outstanding request expecting a reply on each connection or
 stream, including across delegates. A request initially refused by
 `MSG_SEND` stays with the caller. A closed response Channel ends the
 corresponding conversation. The precise offsets and limits live in
@@ -136,6 +136,7 @@ corresponding conversation. The precise offsets and limits live in
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
 | Stream | WAIT_READ | Same ordered read as READ. Waits for data, EOF or reset for up to 200 ms, then returns AGAIN so the caller can service other channels. |
+| Stream | INTERRUPT | One-way. Finish a pending WAIT_READ with AGAIN. If the reply is already on its way, leave it alone. Always consume the original reply before issuing another request. |
 | Connection | CLOSE | Sends an application close with the supplied little-endian 62-bit code in a u64. The connection and stream endpoints then close. |
 | Stream | SEND_STATUS | Observe the local send direction. OK means open, EOF means locally finished, STREAM_RESET means canceled and INVALID means receive-only. |
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |

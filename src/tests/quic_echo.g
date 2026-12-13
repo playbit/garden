@@ -19,6 +19,12 @@ fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
   let opened, channelend = quic.open c
   assert opened == quic.Ok
   var s = try channelend
+  try send s.out (encode quic.Header { op = quic.WaitRead })
+  try send s.out (encode quic.Header { op = quic.Interrupt })
+  let reply = try recv s.inbox
+  let header = try decode quic.Header reply
+  assert header.op == quic.WaitRead && header.status == quic.Again
+  try send s.out (encode quic.Header { op = quic.Interrupt })
   let data = "Garden QUIC stream"
   var written = quic.Again
   for _ in 0..4096 {
