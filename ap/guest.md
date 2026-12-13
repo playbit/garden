@@ -277,6 +277,24 @@ exchange with fresh AP peer IDs and the original two nonces. A different
 nonce cannot replace a pinned peer. An account fence or dropping the
 serving task retires the link.
 
+At a frame boundary the client can wait for the link cell and QUIC
+together. It can have four Send receipts outstanding. A relay receipt
+frees a Send slot. Only Taken acknowledges local delivery.
+
+```mermaid
+sequenceDiagram
+  participant L as Link cell
+  participant A as AP client
+  participant Q as QUIC stream
+  A->>Q: WAIT_READ
+  L->>A: Prefix for record 1
+  A->>Q: INTERRUPT
+  Q-->>A: WAIT_READ reply with bytes or AGAIN
+  A->>Q: Sealed Prefix
+  L->>A: Tail for record 1
+  A->>Q: Sealed Tail
+```
+
 If the AP fails to answer a Join, acknowledge a Send or finish an
 incoming frame within five seconds, the owner can retire that connection.
 Reports about an older connection cannot close a newer one. After six
@@ -300,6 +318,12 @@ With the [Go fixture](#run-two-gardens) built and exported, run
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-link.py --host "$(ipconfig getifaddr en0)"
 ```
+
+Add `--benchmark` for three fresh pairs without cuts or restart.
+Each pair warms up with small and split records, times 100 sequential
+round trips and sends 512 × 4,000 bytes through a final confirmation.
+The console reports mean and nearest-rank p50, p95 and p99 in µs.
+The default acceptance keeps the 64-record transfer.
 
 This boots separate Ping and Pong instances, interrupts UDP, replaces
 both AP connections, restarts the AP without notice and admits a third

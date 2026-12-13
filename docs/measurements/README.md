@@ -11,9 +11,9 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | K4, 1,000 rows each way, two VMs | Direct 46.02 ms in G and 46.06 ms in C, live 59.52 and 56.62 ms. Medians of five pairs. | [Dec 12, replicator in G](kvr-g.md) |
 | Paired filesystem sync, two VMs, 27 groups after convergence | G 253.0 ms and C 245.7 ms, medians of ten pairs. Transport CPU across both cells was 2.92 ms and 2.26 ms in five more pairs. | [Dec 12, G filesystem transport](fs-transport.md) |
 | 4 MiB QUIC echo to a native peer | 7.564 MiB/s useful, median of three boots on the M5 Max. | [Dec 12, STREAM and credit](quic-stream.md) |
-| Channel through the AP, two Mac minis over Thunderbolt | 7.499 ms mean RTT, 0.412 MiB/s useful, medians of three pairs. | [Dec 12, STREAM and credit](quic-stream.md) · [Arm AES](network-aes.md) |
+| Channel through the AP, two Mac minis over Thunderbolt | 3.666 ms mean RTT, 3.739 MiB/s useful at 64 records, 5.509 at 512. Medians of three pairs. | [Dec 12, AP window](ap-window.md) · [QUIC](quic-stream.md) · [Arm AES](network-aes.md) |
 | Channel through the AP, two Macs over Wi-Fi | 33.200 ms round trip (32.865–34.101), 79.9 KiB/s useful (72.1–88.0), medians of three boot pairs. | [Dec 12, AP link](ap-link.md#two-macs-over-wi-fi) |
-| Channel through the AP, two VMs on one Mac | 17.099 ms mean RTT, 0.222 MiB/s useful, medians of three pairs. | [Dec 12, STREAM and credit](quic-stream.md) · [Arm AES](network-aes.md) |
+| Channel through the AP, two VMs on one Mac | 1.136 ms mean RTT, 5.463 MiB/s useful at 64 records, 4.500 at 512. Medians of three pairs. | [Dec 12, AP window](ap-window.md) · [QUIC](quic-stream.md) · [Arm AES](network-aes.md) |
 | G pixel worker, 4 MiB round trip | 359.35 µs lending, 351.59 µs moving back, 806.37 µs copying. Median of seven boots on M5 Max. Copying led through 256 KiB. | [Dec 12, G Memory loans](memory-lending.md) |
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
