@@ -191,6 +191,10 @@ fn run port ref Output, homeout ref Output, payload str = {
     done homeout kind (-1)
     return
   }
+  if port.offline then {
+    done homeout kind (-1)
+    return
+  }
   if running != 0 then {
     done homeout kind (-5)
     return

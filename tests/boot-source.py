@@ -394,12 +394,37 @@ fn finish = {
                     if time.monotonic() >= until:
                         raise RuntimeError(console.read_text()[-3000:])
                     time.sleep(.05)
-                garden("cells", ok=False)
+                cells = garden("cells")
+                # The two stateless children share their printed name.
+                # Find the inspector by its grants, then click its slot in Home.
+                home = re.search(r"cell (\d+): #system.home, .*holds the Display", cells)
+                children = re.findall(r"cell (\d+): #system#0,", cells)
+                assert home and len(children) == 2, cells
+                grants = {slot: garden("caps", slot) for slot in children}
+                inspector, = [slot for slot, caps in grants.items() if "Instance READ," in caps]
+                assert "Input WRITE," in grants[inspector], grants
+                assert "Instance" not in garden("caps", home[1])
+                label = re.escape(f'"#system#0 ({inspector})"')
+                while True:
+                    scene = garden("tree")
+                    row = re.search(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*{label}', scene)
+                    if row or time.monotonic() >= until:
+                        break
+                    time.sleep(.05)
+                assert row, scene
+                x, y = (round(float(v)) + 4 for v in row.groups())
+                garden("input", f"move {x} {y}", "down left", "up left")
+                while '"Instance"' not in (scene := garden("tree")):
+                    assert time.monotonic() < until, scene
+                    time.sleep(.05)
+                assert '"Capabilities"' in scene and '"Read"' in scene, scene
+                garden("good", ok=False)
                 garden("halt")
             return wait_off()
 
         activated = activate_offline(desktop, halt=True)
         assert "home: on screen" in activated and "current copied to good" in activated, activated
+        assert "gateway: halt:" in activated and "home: no gateway" not in activated, activated
 
         # Only Home changes. Observe both the pointer's effect on the
         # disclosure and the keyboard's text inside the actual composer.
@@ -408,13 +433,13 @@ fn finish = {
         # Give the compositor a cursor-only frame before the UI starts.
         # That frame must not release the root's readiness send.
         home = tree / "sys/home.g"
-        home.write_text(home.read_text().replace('  print "home: no gateway',
+        home.write_text(home.read_text().replace('  toggle SOURCEROW',
             '  select { until (monotime () + 1200000000) => print "G4 Home: drawing\\n" }\n'
-            '  print "home: no gateway'))
+            '  toggle SOURCEROW', 1))
         sidebar = tree / "sys/home/sidebar.g"
         sidebar.write_text(sidebar.read_text().replace('    ui.text "Source" look.ONCHROME',
             '''    ui.text "Garden source" look.ONCHROME
-    if !isclosed SOURCEROW && data.same drafttext[0..draft.len] "garden" then print "G4 Home: expanded Source and typed garden\\n"'''))
+    if data.live && data.cellsstate == data.Filled && !isclosed SOURCEROW && data.same drafttext[0..draft.len] "garden" then print "G4 Home: expanded Source and typed garden\\n"'''))
         manage()
         changed = stage()
         assert changed != desktop
@@ -441,6 +466,22 @@ fn finish = {
         assert lost.count("desktop: GPU stream ended") == 2, lost
         assert "booting good" in lost and f"{desktop} in slot good" in lost, lost
         relay.write_text(relay_text)
+
+        # Losing the gateway while Home is still starting must also
+        # abort both trials without confirming a desktop with no operator.
+        gateway = tree / "sys/gateway.g"
+        original = gateway.read_text()
+        gateway.write_text(original.replace("  try send link.ready 1",
+            "  try send link.ready 1\n    let _ = spawn coro crash ()")
+            + '\nfn crash = { select { until (monotime () + 400000000) => panic "G4 lost gateway" } }\n')
+        manage()
+        failed_gateway = stage()
+        garden("halt")
+        lost = activate_offline(failed_gateway)
+        report(lost)
+        assert lost.count("desktop: gateway ended") == 2, lost
+        assert "booting good" in lost and f"{desktop} in slot good" in lost, lost
+        gateway.write_text(original)
 
         # Fail between the first presentation and confirmation. Both
         # attempts and the return to good use the same VM without Source.

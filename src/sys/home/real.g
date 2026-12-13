@@ -324,8 +324,11 @@ fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && 
 -- the last part of its name, a root's role's or its binary's file name
 -- without ".bin" or ".g.bin"; its program, for a binary of the language
 -- built by tools/build-app.sh, is the namespace encoded in the binary path.
+-- A local display owner can be spawned by a parent that has no
+-- inspector and cannot supply the slot in INFO. Learn it from CELLS.
+-- Stateless program children can have the same entry and printed name.
 fn cell c std.gateway.Cell = {
-  use std.gateway
+  use std.scene.host std.gateway std.ui
   if c.state == gateway.Free || c.state == gateway.Exited then return
   if nfresh == 64 then {
     print "home: more than 64 cells: the rest are not shown\n"
@@ -341,13 +344,24 @@ fn cell c std.gateway.Cell = {
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
   row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
-  if starts whole "source-" && look.ishex whole[7..whole.len] then {
+  if starts whole "#system#" then {
+    data.add (ref row.label) whole
+    data.add (ref row.label) (look.num " (" row.id)
+    data.add (ref row.label) ")"
+  } else if starts whole "source-" && look.ishex whole[7..whole.len] then {
     data.add (ref row.label) "source-"
     data.add (ref row.label) (look.short (look.sourcehash whole[7..whole.len]))
   } else data.add (ref row.label) whole[s..e]
   if ends whole ".g.bin" then binaryprogram (ref row.program) whole[0..e]
   runlabel (ref row) whole
-  row.home = row.id == std.ui.mycell
+  if host.own >= 0 then {
+    row.home = c.flags & HOLDS_DISPLAY != 0
+    if row.home && ui.mycell != row.id then {
+      ui.mycell = row.id
+      host.clients[host.own].cell = c.index
+      std.scene.store.stamps[host.own].cell = c.index
+    }
+  } else row.home = row.id == ui.mycell
   if row.home then row.role = true
   fresh[nfresh] = row
   nfresh = nfresh + 1
@@ -374,7 +388,7 @@ const CLIENT u64 = 8
 const ROLEFLAGS u64 = 1 | 2 | 4 | 16
 
 -- Whether whole is the label of a role a root starts.
-fn rootrole whole str -> bool = data.same whole "compositor" || data.same whole "gateway" || data.same whole "replicator" || data.same whole "source" || data.same whole "gpu"
+fn rootrole whole str -> bool = data.same whole "#system" || starts whole "#system#" || starts whole "#system." || data.same whole "compositor" || data.same whole "gateway" || data.same whole "replicator" || data.same whole "source" || data.same whole "gpu"
 
 -- A run's cell, started under <program>@<where> (data.run, garden run):
 -- its row reads as the program, its namespace, and what it follows, the
