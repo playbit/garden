@@ -211,6 +211,9 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
                 assert result == 0, result
                 last = value
             assert result == SYS_E_FULL
+            roots = garden("roots")
+            assert "activation was refused: -5" in garden("activate", rooted, check=False)
+            assert garden("roots") == roots
             assert f"pin moved: {last.hex()}, not cached" in garden("binaries").splitlines()
             assert f"{stored} binaries deleted" in garden("collect")
             assert owned(store) == before - 2

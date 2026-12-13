@@ -5053,6 +5053,9 @@ static int64_t stage_binary(
 static int64_t stage_write(struct sys_boot_slot* h) {
     const uint8_t* corrupt = NULL;
     uint8_t*       b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
+    int64_t        r = cell_space_prepare(b);
+    if (r < 0)
+        return r;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
     memset(b, 0, SYS_BLOCK_SIZE);
     int64_t bedrock_size = stage_binary(
@@ -5070,7 +5073,7 @@ static int64_t stage_write(struct sys_boot_slot* h) {
     h->bedrock_size = (uint64_t)bedrock_size;
     h->init_size = (uint64_t)init_size;
     memcpy(b, h, sizeof *h);
-    int64_t r = slots_commit();
+    r = slots_commit();
     if (r < 0)
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
     return r;
@@ -5225,12 +5228,15 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
         return INIT_E_NOBINARY;
     }
     uint8_t* current = (uint8_t*)slot_at(SYS_BOOT_SLOT_CURRENT);
+    int64_t  res = cell_space_prepare(current);
+    if (res < 0)
+        return res;
     memcpy(slot_save, current, SYS_BLOCK_SIZE);
     if (k != SYS_BOOT_SLOT_CURRENT) {
         memcpy(current, slot_at((uint32_t)k), SYS_BLOCK_SIZE);
     }
     slot_at(SYS_BOOT_SLOT_CURRENT)->attempts = 0;
-    int64_t res = slots_commit();
+    res = slots_commit();
     if (res < 0) {
         memcpy(current, slot_save, SYS_BLOCK_SIZE);
     }
@@ -5252,12 +5258,17 @@ static int64_t good(void) {
     }
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
-    uint32_t              attempts = current->attempts;
+    int64_t               res = cell_space_prepare(current);
+    if (res == 0)
+        res = cell_space_prepare(g);
+    if (res < 0)
+        return res;
+    uint32_t attempts = current->attempts;
     memcpy(slot_save, g, SYS_BLOCK_SIZE);
     memcpy(g, current, SYS_BLOCK_SIZE);
     slot_at(SYS_BOOT_SLOT_GOOD)->attempts = 0;
     current->attempts = 0;
-    int64_t res = slots_commit();
+    res = slots_commit();
     if (res < 0) {
         memcpy(g, slot_save, SYS_BLOCK_SIZE);
         current->attempts = attempts;
@@ -6031,6 +6042,10 @@ static int64_t retire_data(const char* name) {
             break;
         roots[i] = r;
     }
+    /* Init's only heap allocation follows the header in block zero.
+     * Committing the intent releases its grant before the erase. */
+    if (r >= 0 && !init_data->retiring[0])
+        r = cell_space_prepare((void*)SYS_HEAP_VA);
     if (r >= 0 && !init_data->retiring[0]) {
         memcpy(init_data->retiring, name, n + 1);
         r = cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC);
@@ -6039,6 +6054,8 @@ static int64_t retire_data(const char* name) {
     }
     if (r >= 0)
         r = erase_compartment(name);
+    if (r == 0)
+        r = cell_space_prepare((void*)SYS_HEAP_VA);
     if (r == 0) {
         init_data->retiring[0] = 0;
         r = cell_commit_delete(&cell_heap, 1, roots, 2, SYS_COMMIT_SYNC);

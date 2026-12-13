@@ -2515,8 +2515,10 @@ file's history, not here.
 **Who writes what.** Init writes a slot whole: `STAGE` the trial from
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
-both with attempts 0 (cell/init.h). Each commits the boot space with its
-own store, with `SYNC`. Bedrock writes one field, current's attempts, and
+both with attempts 0 (cell/init.h). Init prepares every destination
+before changing any slot, so a refusal leaves all three intact. Each
+operation commits the boot space together with init's store with
+`SYNC`. Bedrock writes one field, current's attempts, and
 only while current is **on trial**. It compares packaged root hashes or
 source-slot build bindings to identify the build good holds.
 At a boot from a current on trial it adds one and commits with the flush
