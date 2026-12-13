@@ -23,6 +23,12 @@
 -- expect: E027 rebind:2 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 rebind:2 Shrunk m under a reference into it held elsewhere
 -- expect: E022 rebind:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 indexed:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 indexed:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 pushed:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 pushed:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 tooearly:2 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 tooearly:2 Shrunk m under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -117,4 +123,21 @@ fn rebind tx wchan Mixed = {
   var m = try memcreate 4096
   try send tx Mixed { m, { m = try memcreate 8192; 1 }, lend m }
   await m
+}
+
+type Row = rec old cap Memory
+fn indexed = {
+  var m = try memcreate 4096
+  var rows = arr 1 opt Row
+  rows[{ m = try memcreate 8192; 0 }] = Row { m }
+}
+fn pushed = {
+  var m = try memcreate 4096
+  var rows = arr 1 buffer 1 Row
+  push rows[{ m = try memcreate 8192; 0 }] Row { m }
+}
+type Label = rec old cap Memory, note arr byte
+fn tooearly = {
+  var m = try memcreate 4096
+  let _ = Label { note = { m = try memcreate 8192; copy "ok" }, old = m }
 }

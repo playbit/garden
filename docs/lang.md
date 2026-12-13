@@ -707,7 +707,9 @@ operand can retain a place that a later operand changes. These forms have specif
 A construction evaluates its ordinary fixed-size field operands before
 any store, even when assigning over its own inputs. When a field takes a
 handle from a binding, another operand cannot assign over that binding
-before the field is stored (`E027`). Zero omitted fields
+before the field is stored (`E027`). This includes evaluating the destination
+index of an assignment or `push`. A later variable-size field can assign
+to the binding once the handle has been stored. Zero omitted fields
 individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a

@@ -5,6 +5,7 @@
 -- run: lend ok
 type Report = rec size int, note arr byte
 type Job = rec lo int, hi int, pixels cap Memory
+type Label = rec old cap Memory, note arr byte
 fn call tx wchan Job, m cap Memory, lo int, hi int -> cap Memory = {
   try send tx Job { pixels: lend m, lo, hi }
   let r = Report { note = { assert memsize m == 4096; copy "ready" }, size = { await m; memsize m } }
@@ -19,7 +20,9 @@ fn worker rx rchan Job = {
 fn main = {
   let tx, rx = channel Job
   let _ = try spawn cell worker rx
-  let m = call tx (try memcreate 4096) 2 10
+  var m = call tx (try memcreate 4096) 2 10
   assert (try map u32 m)[9] == 9
+  let r = Label { m, { m = try memcreate 8192; copy "ok" } }
+  assert memsize r.old == 4096 && memsize m == 8192
   print "lend ok\n"
 }

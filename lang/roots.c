@@ -107,12 +107,13 @@ static int holds_links(struct stacks* st, uint32_t t) {
  * and changes no count here but the callee's. */
 #define P_VALUE 0u
 #define P_SINK  1u
-#define P_MOVE  2u  /* the context takes the value: a handle in it moves (lang.md 4) */
-#define P_KEPT  4u  /* with P_MOVE: what is mapped from the binding's capability stays valid */
-#define P_ALONG 8u  /* with P_MOVE: the views rooted in the binding go with it, into an in field */
-#define P_STMT  16u /* statement position (X_STMT): the value is unused (scope_end) */
-#define P_TAKEN 32u /* the form around uses or takes the value (inplace_check) */
-#define P_SEND  64u /* a send's value or a field constructed directly in it */
+#define P_MOVE  2u   /* the context takes the value: a handle in it moves (lang.md 4) */
+#define P_KEPT  4u   /* with P_MOVE: what is mapped from the binding's capability stays valid */
+#define P_ALONG 8u   /* with P_MOVE: the views rooted in the binding go with it, into an in field */
+#define P_STMT  16u  /* statement position (X_STMT): the value is unused (scope_end) */
+#define P_TAKEN 32u  /* the form around uses or takes the value (inplace_check) */
+#define P_SEND  64u  /* a send's value or a field constructed directly in it */
+#define P_PLACE 128u /* a construction stored after locating an assignment or push destination */
 
 /* A later operand cannot await or abandon an attachment before the send.
  * A nested send finishes only its own offers. */
@@ -2695,7 +2696,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
                 hold_wide(st, xa[0].place, xa[0].wide, 0);
                 xwalk(st, v, pos, &xa[1]);
             } else {
-                xwalk(st, v, pos, &xa[1]);
+                xwalk(st, v, pos | (at(st, v)->kind == N_CONS ? P_PLACE : 0), &xa[1]);
                 hold_before_place(st, &xa[1]);
                 xwalk(st, args, P_VALUE, &xa[0]);
             }
@@ -3110,10 +3111,18 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     } else if (d != 0) {
         fields = at(st, at(st, st->ck->defs[d].node)->a)->a;
     }
+    uint32_t captured[FN_PARAMS_MAX] = { 0 };
     uint32_t passes = is_varsize(st, ntype(st, n)) ? 3 : 2;
     for (uint32_t pass = 0; pass < passes; pass++) {
         uint32_t next = fields;
-        for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
+        uint32_t i = 0;
+        for (uint32_t a = e->a; a != 0; a = at(st, a)->next, i++) {
+            /* cons_store consumes a fixed field before building any
+             * variable-size fields that follow it in source order. */
+            if (pass == 2 && i < FN_PARAMS_MAX && captured[i]) {
+                uint32_t b = captured[i];
+                bit_set(st->borrowed, b, bit_get(hs.borrowed, b));
+            }
             uint32_t  value = at(st, a)->kind == N_NAMED ? at(st, a)->a : a;
             uint32_t  p = cons_field(st, fields, a, &next);
             uint32_t  ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
@@ -3159,6 +3168,8 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 && moved_get(st, v.place.id) && has_handle(st, ft))
             {
                 bit_set(st->borrowed, v.place.id, 1);
+                if (i < FN_PARAMS_MAX)
+                    captured[i] = v.place.id;
             }
             place_text(st, value, buf, 0);
             copied_check(st, &v, !is_ref_type(st, ft), buf); /* a view field takes no copy */
@@ -3233,7 +3244,10 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             }
         }
     }
-    hold_end(st, &hs);
+    /* assign_cons and push_cons still have to evaluate the destination.
+     * Their enclosing hold ends after that evaluation. */
+    if (!(pos & P_PLACE))
+        hold_end(st, &hs);
 }
 
 /* spawn cell f args: the arguments are the new cell's first message (lang.md 4,
@@ -4059,6 +4073,8 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         hold_wide(st, pl.place, pl.wide, 0);
         walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
     } else {
+        if (at(st, e->b)->kind == N_CONS && !is_varsize(st, pt))
+            vpos |= P_PLACE;
         walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
         if (aside) {
             item_add(st, 0, n, s, 0);
