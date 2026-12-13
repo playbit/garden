@@ -20,7 +20,10 @@ static const struct sys_event* peer_event(uint32_t kind) {
                 cell_msg_recv(peer, 1);
                 requested = true;
             }
-            e = cell_event_wait();
+            /* Flush a pushed credit even if a standing delivery raced
+             * the empty check. cell_event_wait could skip the doorbell. */
+            (void)cell_wait();
+            continue;
         }
         if ((int64_t)e->endpoint == peer) {
             EXPECT(e->kind != SYS_EVENT_CLOSED, "peer closed");
