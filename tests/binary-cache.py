@@ -6,6 +6,7 @@ from pathlib import Path
 import hashlib
 import os
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -189,6 +190,23 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert owned(store) == before - 2
         assert "runs big" not in garden("start", digest, "big", check=False)
 
+        # Open the disposable cache under its own label on an isolated
+        # share. The first sweep batch now has no Space to retire.
+        garden("halt")
+        share = temp / "share"
+        apps = share / "_build/apps"
+        apps.mkdir(parents=True)
+        shutil.copyfile(fixture(temp, "cache-stale"), apps / "init.bin")
+        seeded = subprocess.run([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
+                                 "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/apps/init.bin",
+                                 "2048", "4", f"share={share}", f"disk={disk}"], cwd=root,
+                                capture_output=True, text=True, check=True, timeout=60)
+        assert "cell 0: exit 0:" in seeded.stdout + seeded.stderr, seeded
+        boot()
+        stale = [f"binary {i:064x}:" for i in range(1, 17)]
+        listing = garden("binaries")
+        assert all(row in listing for row in stale)
+
         # A full device. Binaries are stored until the store has no room,
         # none pinned, and a pin is moved until init's own store has writes
         # the device has no room for either. The collection runs all the
@@ -215,7 +233,10 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
             assert "activation was refused: -5" in garden("activate", rooted, check=False)
             assert garden("roots") == roots
             assert f"pin moved: {last.hex()}, not cached" in garden("binaries").splitlines()
-            assert f"{stored} binaries deleted" in garden("collect")
+            result = garden("collect")
+            assert f"{stored + len(stale)} binaries deleted" in result, result
+            listing = garden("binaries")
+            assert all(row not in listing for row in stale)
             assert owned(store) == before - 2
             for turn in range(50):
                 if push(port, 4096, 0xffff) == 0:

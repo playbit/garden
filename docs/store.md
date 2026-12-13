@@ -1722,9 +1722,11 @@ When preparing the deletion or committing it with the map
 would exceed the available capacity, init first retires the Spaces
 alone, one `COMMIT` each. Each retirement needs 44 pages above the
 floor. Init then deletes their entries in memory for the map's next
-`COMMIT`. It stops at a Space the
-device has no room to retire, and the next collection goes on from
-there once the store has reclaimed the pages. A collection that deleted
+`COMMIT`. A batch of compiled rows or stale entries can have no Space
+to retire. When the map still cannot be written, the sweep advances
+past the batch and looks for later Spaces to retire. It revisits
+deferred entries once with the same marks. A later collection can
+continue once the store has reclaimed pages. A collection that deleted
 binaries answers their count, though the map may not be written yet; one
 that deleted none answers `SYS_E_FULL` while the device has no room to
 retire a Space or to write the map, which the Spaces retired may be too

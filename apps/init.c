@@ -3584,19 +3584,21 @@ struct doomed {
 };
 static struct doomed doomed[SYS_TX_DELETES_MAX];
 
-/* The next entries a sweep deletes, from the key at on, into doomed[],
+/* The next entries a sweep deletes, strictly after at, into doomed[],
  * SYS_TX_DELETES_MAX at the most: an 'i' entry that is not a binary's
  * valid entry that is rooted or marked, nor a compiled row that is marked.
- * Their count, with at the key the next call starts from once these are
- * deleted, or the error with no handle kept. */
-static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at_len) {
+ * Keep the last key even when the batch has to be deferred. An empty
+ * cursor starts at the first index key. Errors keep no handle. */
+static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len) {
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return t;
     }
     struct kv_cursor c;
     uint32_t         n = 0;
-    int64_t          r = kv_seek(s, t, &c, at, *at_len);
+    int64_t          r = kv_seek(s, t, &c, at, *at_len ? *at_len : 1);
+    if (!r && *at_len && c.key_len == *at_len && !memcmp(c.key, at, *at_len))
+        r = kv_next(s, &c);
     for (uint64_t turn = 0; r == 0 && n < SYS_TX_DELETES_MAX && c.key[0] == 'i'; turn++) {
         if (turn == ENTRIES_MAX) {
             fail("a sweep past ENTRIES_MAX");
@@ -3605,9 +3607,8 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
         uint32_t            len = c.key_len;
         int64_t             size = len == BINARY_KEY ? entry_read(c.value, c.value_len, &e) : 0;
         int                 keeps = (size > 0 || len == COMPILED_KEY) && marked(c.key, len);
-        memcpy(at, c.key, len); /* a deleted entry's own key, or the least key after a kept one */
-        at[len] = 0;
-        *at_len = len + (keeps ? 1 : 0);
+        memcpy(at, c.key, len);
+        *at_len = len;
         if (!keeps) {
             int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
             if (h < 0 && h != SYS_E_INVALID) {
@@ -3767,26 +3768,33 @@ static int64_t sweep(struct kv* s, int* whole) {
     if (r < 0) {
         return r;
     }
-    uint8_t  at[KV_KEY_MAX + 1] = { 'i' };
-    uint32_t at_len = 1;
-    int64_t  deleted = 0;
-    int64_t  n = SYS_TX_DELETES_MAX;
-    /* Bound: each round but the last deletes SYS_TX_DELETES_MAX entries. */
-    for (uint64_t round = 0; n == SYS_TX_DELETES_MAX; round++) {
-        if (round == ENTRIES_MAX) {
-            fail("a sweep past ENTRIES_MAX");
+    int64_t deleted = 0;
+    /* A batch of compiled rows or already retired Spaces cannot pay
+     * for its own index write. Advance past it to find a Space that can,
+     * then revisit deferred entries once, with the same mark set. */
+    for (unsigned pass = 0; pass < 2; pass++) {
+        uint8_t  at[KV_KEY_MAX] = { 'i' };
+        uint32_t at_len = 0;
+        bool     deferred = false;
+        int64_t  n = SYS_TX_DELETES_MAX;
+        for (uint64_t round = 0; n == SYS_TX_DELETES_MAX; round++) {
+            if (round > ENTRIES_MAX / SYS_TX_DELETES_MAX)
+                fail("a sweep past ENTRIES_MAX");
+            n = sweep_pick(s, at, &at_len);
+            r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
+            if (n > 0 && r == SYS_E_FULL && !pass) {
+                deferred = true;
+                continue;
+            }
+            if (r < 0)
+                return r == SYS_E_FULL && deleted > 0 ? deleted : r;
+            for (int64_t i = 0; i < r; i++)
+                deleted += doomed[i].key_len == BINARY_KEY;
+            if (r < n)
+                return deleted;
         }
-        n = sweep_pick(s, at, &at_len);
-        r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
-        if (r < 0) {
-            return r == SYS_E_FULL && deleted > 0 ? deleted : r;
-        }
-        for (int64_t i = 0; i < r; i++) {
-            deleted += doomed[i].key_len == BINARY_KEY;
-        }
-        if (r < n) {
-            return deleted;
-        }
+        if (!deferred)
+            break;
     }
     *whole = 1;
     return deleted;
