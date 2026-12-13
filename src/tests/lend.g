@@ -187,30 +187,49 @@ fn nondelegable = {
   assert (try map u32 m)[0] == 41
 }
 
--- Moving a borrowed grant locally is valid. A first loan on that queue
--- must not try to forward the buffered grant through Bedrock.
+type Envelope = rec loan cap Memory, stream wchan cap Memory
+type Bundle = rec loan cap Memory, streams rchan wchan cap Memory
+
+-- A borrowed grant can move locally. Neither a loan on that queue nor
+-- passing its writer in another loan can move the grant through Bedrock.
 fn buffered = {
   let offer, take = channel cap Memory 1
   let m = try memcreate 4096
   try send offer (lend m)
   let borrowed = try recv take
-  let tx, rx = channel cap Memory 2
+  let tx, rx = channel cap Memory 3
+  try send tx (try memcreate 16384)
   try send tx borrowed
   let n = try memcreate 8192
+  let outer, back = channel Envelope 1
+  assert !send outer Envelope { lend n, clone tx }
+  drop back
+  await n
+  let wrap, streams = channel wchan cap Memory 1
+  try send wrap (clone tx)
+  let bundles, inbox = channel Bundle 1
+  assert !send bundles Bundle { lend n, clone streams }
+  drop inbox
+  await n
+  let restored = try recv streams
+  drop restored
   assert !send tx (lend n)
   await n
   {
     let first = try recv rx
-    assert memsize first == 4096
+    let second = try recv rx
+    assert memsize first == 16384 && memsize second == 4096
   }
   await m
+  try send tx (try memcreate 32768)
   try send tx (lend n)
   try send tx (lend m)
   drop tx
   {
+    let first = try recv rx
     let second = try recv rx
     let third = try recv rx
-    assert memsize second == 8192 && memsize third == 4096
+    assert memsize first == 32768 && memsize second == 8192 && memsize third == 4096
   }
   await n
   await m

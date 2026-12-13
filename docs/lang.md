@@ -1581,11 +1581,7 @@ including inside `Some`. It cannot be saved, passed to a function,
 sent by `select` or given to a spawn. Other handles in the same message
 move as usual. Even on a local channel the entire message must meet
 the [cross-cell rules](#messages-are-flat) and the channel depth must
-fit Bedrock's limit of 16. If the channel is still local and has buffered
-messages, a loan returns `false` and leaves the queue intact. A buffered
-message may hold a borrowed handle that Bedrock cannot transfer. Drain
-the queue before retrying. Once the channel uses Bedrock, loans follow
-the usual buffering rules.
+fit Bedrock's limit of 16.
 
 ```
 type Job = rec pixels cap Memory, lo int, hi int
@@ -1686,8 +1682,18 @@ next `spawn coro`. RAM refused for a frame ends the cell.
 
 A channel stays local until a handle crosses in a message, `spawn cell` or
 `spawn prog`, or a send lends Memory. Even a same-cell loan needs a
-distinct grant with restricted rights. The
-runtime then creates Bedrock endpoints at the declared depth, transfers
+distinct grant with restricted rights. Before moving buffered values, the
+runtime checks their capabilities, including those in local channels
+carried by the values. If a buffer holds a borrowed Memory grant, a send
+that would transfer it returns `false` and leaves the queue intact. Drain
+that buffer before retrying. Transferable handles can stay queued.
+
+For buffered capabilities the check uses one temporary rendezvous
+channel. Its reader has no credit, so an immediate send checks transfer
+rights without delivering the value. The runtime releases both ends
+before creating the permanent channel. Empty queues skip this check.
+
+The runtime creates Bedrock endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through Bedrock. A cell holds one capability per side regardless of
 its local holder count. If Bedrock runs out of room transferring

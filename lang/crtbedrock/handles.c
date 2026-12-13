@@ -79,7 +79,6 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             return 0;
         }
         if (!ch->bedrock && !g_promote(ch)) {
-            g_refused = G_NO_ROOM;
             return 0;
         }
         int64_t own = kind == G_K_W ? ch->bedrock_w : ch->bedrock_r;
