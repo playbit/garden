@@ -1343,6 +1343,20 @@ static void refusals(void) {
     check(kv_compact(&copy_store) == KV_E_READONLY, "a read-only compaction");
     check(kv_verify(&copy_store) == 0, "a read-only mapping verifies");
 
+    /* Growth can be durable while block zero still describes one block. */
+    memcpy(copy, buf, KV_PAGE_SIZE);
+    check(kv_open(&copy_store, buf, SMALL, SMALL, 1, 0) == 0, "reopen after abandoned growth");
+    kv_stat(&copy_store, &st);
+    check(st.free_blocks == SMALL - 1 && !memcmp(copy, buf, KV_PAGE_SIZE), "read without adoption");
+    copy_store.prepare = refuse_meta;
+    check(
+        kv_begin_write(&copy_store, 0) == -5 && !memcmp(copy, buf, KV_PAGE_SIZE),
+        "refused adoption");
+    copy_store.prepare = NULL;
+    w = kv_begin_write(&copy_store, 0);
+    check(w >= 0 && kv_abort(&copy_store, w) == 0, "retry after abandoned growth");
+    check(memcmp(copy, buf, KV_PAGE_SIZE) && kv_verify(&copy_store) == 0, "adopt extra blocks");
+
     /* The meta page: a wrong magic, a wrong version, a frontier out of range. */
     memcpy(copy, buf, (uint64_t)SMALL * KV_BLOCK_SIZE);
     copy[0] ^= 1;

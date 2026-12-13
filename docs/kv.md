@@ -66,7 +66,9 @@ flowchart TB
   writer and starting compaction first prepare block zero. Even an abort
   after growth updates its free bitmap. The allocator prepares the blocks
   it may write before each edit. A refusal to prepare metadata leaves
-  the writer closed and the roots unchanged.
+  the writer closed and the roots unchanged. If growth survived an
+  abandoned write, reopening counts the excess blocks as free. The
+  next writer or compaction records them after preparing block zero.
 - **Durability is the space's.** `kv_commit` writes memory. The app calls
   `cell_commit` on the store's handle when the drive should have it, with
   whatever other spaces belong in the same transaction, the heap among

@@ -637,9 +637,6 @@ int64_t kv_open(
     if (!meta_ok(m, blocks)) {
         return KV_E_FORMAT;
     }
-    if (writable && m->blocks < blocks) {
-        meta_adopt_blocks(m, blocks);
-    }
     return 0;
 }
 
@@ -648,6 +645,8 @@ void kv_stat(const struct kv* s, struct kv_stat* st) {
     memset(st, 0, sizeof *st);
     st->blocks = s->blocks;
     st->free_blocks = free_count(m->free);
+    if (s->blocks > m->blocks)
+        st->free_blocks += s->blocks - m->blocks;
     st->frontier = m->frontier;
     st->txn = m->txn;
     for (uint32_t r = 0; r < KV_ROOTS_MAX; r++) {
@@ -715,6 +714,10 @@ int64_t kv_begin_write(struct kv* s, uint32_t root) {
         if (r < 0)
             return r;
     }
+    /* Growth can survive an abandoned writer. Reopening for a read
+     * needs no grant, so account for the extra blocks here. */
+    if (m->blocks < s->blocks)
+        meta_adopt_blocks(meta_of(s), s->blocks);
     struct kv_writer* w = &s->writer;
     memset(w, 0, sizeof *w);
     w->open = 1;
@@ -1498,6 +1501,8 @@ int64_t kv_compact(struct kv* s) {
         if (r < 0)
             return r;
     }
+    if (m->blocks < s->blocks)
+        meta_adopt_blocks(m, s->blocks);
     struct kv_alloc a;
     uint64_t        written[KV_BLOCKS_MAX / 64] = { 0 };
     uint32_t        pages[KV_ROOTS_MAX];
