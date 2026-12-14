@@ -1704,8 +1704,9 @@ endpoint clones after each check and releases both ends before creating
 the permanent channels. Empty queues need no probe.
 
 The runtime creates Bedrock endpoints at the declared depth for every
-local channel reached by the check. If it runs out of room creating them,
-it releases the new endpoints and leaves the queues local. Otherwise it
+local channel reached by the check. If it runs out of room preparing
+capabilities or creating endpoints before replay, it releases what it
+made and leaves the queues local. Otherwise it
 replays each FIFO before retrying any parked send on those channels.
 It holds both ends through replay, including when a buffered value
 carries the last local reader. A cell then holds one capability per side
@@ -1751,8 +1752,8 @@ send still receives its completion after the capability moves.
   canceled while it waits for room has sent nothing. An ordinary send
   parked before promotion returns `false` if its value exceeds the new
   payload or attachment limit. `send` gives `false`
-  on closure, insufficient room to create a channel for a handle in the
-  message, a disallowed handle transfer (including the channel’s own
+  on closure, insufficient room to prepare a channel or its capability,
+  a disallowed handle transfer (including the channel’s own
   handle), an empty payload to a port, a full clipboard or network
   device, or a send that needs a new pending slot when the cell has used
   all 128. A full byte-stream port supports the same wait for room.

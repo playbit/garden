@@ -19,8 +19,8 @@
 static int g_promote(struct g_chan* ch);
 
 /* Why g_bedrock_msg did not send, when no close did it: Bedrock has no room for the
- * message and says nothing of when it will (clipboard, network, or a cell
- * with as many sends pending as it may have), or Bedrock will not carry these
+ * message or its capabilities and says nothing of when it will (clipboard,
+ * network, or a cell at its pending limit), or Bedrock will not carry these
  * handles on this channel. A failed try names it (lang/cco.c try_fail). */
 enum { G_NO_ROOM = 1, G_NO_WAY, G_BUFFERED };
 static uint8_t g_refused;

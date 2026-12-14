@@ -329,23 +329,23 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
     uint8_t        seen[G_CHANNELS_MAX + 1] = { 0 };
     seen[todo[0] - g_chans] = 1;
     uint32_t count = 1;
-    int      ok = 1;
-    for (uint32_t i = 0; ok && i < count; i++) {
+    uint8_t  refused = 0;
+    for (uint32_t i = 0; !refused && i < count; i++) {
         struct g_chan        q = *todo[i];
         const struct g_msgt* m = &g_msgs[q.tag];
         int64_t              size = 0;
         if ((!m->size && !m->elem) || q.cap > SYS_CHANNEL_DEPTH) {
-            ok = 0;
+            refused = G_BUFFERED;
             break;
         }
-        while (ok && q.count) {
+        while (!refused && q.count) {
             uint8_t* p = g_buf_first(&q, &size);
             if (g_wire_refusal(m, p, size)) {
-                ok = 0;
+                refused = G_BUFFERED;
                 break;
             }
             struct g_xfer x = { 0 };
-            for (uint32_t k = 0; ok && k < m->ncaps; k++) {
+            for (uint32_t k = 0; !refused && k < m->ncaps; k++) {
                 const struct g_capd* d = &g_caps[m->caps + k];
                 if (d->opt && !p[d->opt - 1])
                     continue;
@@ -354,8 +354,10 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
                 if (d->kind == G_K_W || d->kind == G_K_R) {
                     struct g_chan* ch = g_chan_at(*field);
                     if (!ch->bedrock) {
-                        if (ch == todo[i] && d->kind == G_K_R)
-                            ok = 0;
+                        if (ch == todo[i] && d->kind == G_K_R) {
+                            refused = G_BUFFERED;
+                            break;
+                        }
                         if (!seen[*field]) {
                             todo[count++] = ch;
                             seen[*field] = 1;
@@ -364,14 +366,16 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
                     }
                     imported = ch->foreign;
                 }
-                ok = g_out_one(&x, field, d->kind);
-                if (ok && imported && !x.made[x.n - 1]) {
-                    ok = !seen[*field];
+                if (!g_out_one(&x, field, d->kind)) {
+                    refused = g_refused == G_NO_ROOM ? G_NO_ROOM : G_BUFFERED;
+                } else if (imported && !x.made[x.n - 1]) {
+                    if (seen[*field])
+                        refused = G_BUFFERED;
                     seen[*field] = 1;
                 }
             }
             g_buf_pop(&q);
-            if (!ok || !x.n) {
+            if (refused || !x.n) {
                 g_out_refused(&x);
                 continue;
             }
@@ -389,7 +393,7 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
             int64_t r = cell_msg_send_attached(writer, NULL, 0, x.caps, x.n, SYS_MSG_NOW);
             g_out_refused(&x);
             if (r == SYS_E_RIGHTS || r == SYS_E_INVALID) {
-                ok = 0;
+                refused = G_BUFFERED;
             } else if (r != SYS_E_FULL) {
                 G_FAIL("channel: unexpected result checking buffered handles\n");
             }
@@ -399,9 +403,9 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
         g_bedrock_drop((uint64_t)writer);
         g_bedrock_drop((uint64_t)reader);
     }
-    if (!ok)
-        g_refused = G_BUFFERED;
-    return ok ? count : 0;
+    if (refused)
+        g_refused = refused;
+    return refused ? 0 : count;
 }
 
 /* Only after every accepted FIFO has crossed may a parked send move an
