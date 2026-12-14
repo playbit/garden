@@ -69,9 +69,7 @@ struct agent_header {
  * kept by the gateway until the next SHOT, whichever connection asks;
  * its rows are asked for after, a record at a time, so that what the
  * port holds waiting stays one record for an agent that reads each DONE
- * before it asks again, as garden does. One that asks and does not read
- * fills the port's buffer, which ends the gateway, as with any reply
- * (src/sys/gateway.g, emit). */
+ * before it asks again, as garden does. */
 #define AGENT_SHOT 20 /* a struct agent_rect, zeros for the whole display: the rectangle of */
                       /* the picture, or of the frame presented last, taken and kept: a    */
                       /* SHOT_TAKEN, then DONE with its rows, 0 when nothing was presented  */

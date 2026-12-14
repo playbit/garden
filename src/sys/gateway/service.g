@@ -58,7 +58,6 @@ const HALT u32 = 8
 const STATUS_CHANGED u32 = 102
 const TRANSFER_SIZE int = 0x100000
 const INVALID int = -1
-const FULL int = -5
 const CLOSED int = -8
 const INIT_E_BUILD int = -37
 

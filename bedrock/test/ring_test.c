@@ -1400,7 +1400,9 @@ int64_t inspect_display(uint64_t rectangle, uint8_t* dst, uint64_t size) {
     return inspect_fill(dst, size);
 }
 
-/* The counted-port test binds an endpoint for the import check only. */
+/* Model the port ring by its available bytes. The port's endpoint
+ * has no RECV and uses only its queue's list of waiters. */
+static uint64_t port_space;
 static uint32_t bound_port_peer = UINT32_MAX;
 
 uint32_t port_of_endpoint(uint32_t endpoint) {
@@ -1408,14 +1410,19 @@ uint32_t port_of_endpoint(uint32_t endpoint) {
 }
 
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
-    (void)which;
-    (void)bytes;
-    (void)n;
-    fail("port_send with no port", 0);
+    CHECK(which == PORT_AGENT && bound_port_peer != UINT32_MAX && bytes && n);
+    if (n > port_space)
+        return SYS_E_FULL;
+    port_space -= n;
+    return 0;
 }
 
 void port_closed(uint32_t endpoint) {
-    (void)endpoint;
+    if (bound_port_peer != UINT32_MAX && object_at(bound_port_peer)->peer == endpoint) {
+        uint32_t peer = bound_port_peer;
+        bound_port_peer = UINT32_MAX;
+        cell_tell_room(peer);
+    }
 }
 
 uint32_t port_resume(void) {
@@ -2402,7 +2409,10 @@ static void audit(void) {
             cell = w->room_cell;
             slot = w->room_slot;
         }
-        CHECK(waiters == 0 || q->count >= m.objects[id].depth);
+        if (id == bound_port_peer)
+            CHECK(q->count == 0 && (!waiters || port_space < SYS_MSG_MAX));
+        else
+            CHECK(waiters == 0 || q->count >= m.objects[id].depth);
         CHECK(q->room_last_slot == last_slot && (last_slot == 0 || q->room_last_cell == last_cell));
         listed += waiters;
         for (uint32_t j = 0; j < q->count; j++) {
@@ -4510,6 +4520,48 @@ static void room_rendezvous(struct cell* t) {
     t->ring->cq_tail = t->cq_head;
 }
 
+/* Two senders refused at an empty message queue. A partial drain wakes
+ * both. The larger message still cannot fit. The smaller wins the next
+ * race too, then dropping the last RECV wakes the remaining writer. */
+static void room_port(void) {
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    uint32_t     left, right;
+    object_create_channel(SYS_CHANNEL_DEPTH, 0, &a->share, &left, &right);
+    uint64_t device = give(b, right, SYS_RIGHT_SEND);
+    uint64_t reader = give(b, left, SYS_RIGHT_RECV);
+    uint64_t x = give(a, left, SYS_RIGHT_SEND), y = give(b, left, SYS_RIGHT_SEND);
+    bound_port_peer = right;
+    port_space = 0;
+    struct sys_slot big = { .op = SYS_OP_MSG_SEND, .a = x, .b = put(a, "abc", 3), .c = 3 };
+    struct sys_slot small = { .op = SYS_OP_MSG_SEND, .a = y, .b = put(b, "d", 1), .c = 1 };
+    CHECK(mail_op(0, big) == SYS_E_FULL);
+    small.flags = SYS_MSG_NOW;
+    CHECK(mail_op(1, small) == SYS_E_FULL && !object_queue(right)->room_slot);
+    big.flags = SYS_MSG_ROOM;
+    small.flags |= SYS_MSG_ROOM;
+    uint32_t ah = a->cq_head, bh = b->cq_head;
+    CHECK(mail_op(0, big) == SYS_E_AGAIN && mail_op(0, big) == SYS_E_AGAIN);
+    CHECK(mail_op(1, small) == SYS_E_AGAIN);
+    port_space = 1;
+    cell_tell_room(right);
+    expect_room(a, ah++, x);
+    expect_room(b, bh, y);
+    CHECK(mail_op(0, big) == SYS_E_AGAIN && mail_op(1, small) == 0 && !port_space);
+    port_space = 3;
+    cell_tell_room(right);
+    expect_room(a, ah++, x);
+    CHECK(mail_op(1, small) == 0 && mail_op(0, big) == SYS_E_AGAIN && port_space == 2);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = reader }) == 0);
+    expect_room(a, ah, x);
+    CHECK(mail_op(0, big) == SYS_E_CLOSED);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = x }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = y }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = device }) == 0);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+}
+
 /* Room at a full queue (docs/mailbox.md 3), where the trace's two senders
  * do not reach: three cells wait at one queue, and a waiter leaves the
  * list from its middle, its end and its front, by a drop and by its
@@ -4528,6 +4580,7 @@ static void room_waiters(void) {
         bedrock_cell(k)->ring->cq_tail = bedrock_cell(k)->cq_head;
         had[k] = bedrock_cell(k)->pending;
     }
+    room_port();
     room_rendezvous(t);
     uint32_t sending, receiving;
     object_create_channel(0, 3, &t->share, &sending, &receiving);

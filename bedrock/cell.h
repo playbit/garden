@@ -554,6 +554,8 @@ void cell_deliver(struct cell* c);
  * drop. A drained, closed endpoint wakes credited takers for CLOSED. Under
  * the lock (docs/mailbox.md 2, 4). */
 void cell_offer(uint32_t endpoint);
+/* Notify all waiting senders at this endpoint of room or close. Under the lock. */
+void cell_tell_room(uint32_t endpoint);
 
 /* Complete the oldest pending send on a device channel. */
 void cell_device_complete(struct queue* q, uint32_t kind);

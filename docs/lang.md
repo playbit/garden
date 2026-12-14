@@ -1741,10 +1741,10 @@ send still receives its completion after the capability moves.
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to create a channel for a handle in the
   message, a disallowed handle transfer (including the channel’s own
-  handle), an empty payload to a port, a device’s end that has no room
-  (a port’s, the clipboard’s, the network’s), where Bedrock tells
-  of none, or a send that needs a new pending slot when the cell has used
-  all 128. A pending `sendraw` counts even after it returns. A pending send
+  handle), an empty payload to a port, a full clipboard or network
+  device, or a send that needs a new pending slot when the cell has used
+  all 128. A full byte-stream port supports the same wait for room.
+  A pending `sendraw` counts even after it returns. A pending send
   or a wait for room can also outlive a canceled coroutine.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send

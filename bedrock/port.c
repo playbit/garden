@@ -299,6 +299,8 @@ static void close_port(struct port* p) {
     p->open = 0;
     p->out_len = 0;
     p->eof = p->bound;
+    if (p->bound)
+        cell_tell_room(p->port_endpoint); /* retry sees CLOSED, even if EOF cannot queue yet */
 }
 
 static uint32_t queue_eof(struct port* p) {
@@ -324,13 +326,14 @@ void port_closed(uint32_t endpoint) {
             continue;
         }
         p->bound = 0;
+        p->eof = 0;
+        cell_tell_room(p->port_endpoint); /* SEND-only holders can still be waiting */
         p->endpoint = UINT32_MAX;
         p->port_endpoint = UINT32_MAX;
         p->reading = 0;
         if (p->close_key) {
             if (p->open)
                 close_port(p);
-            p->eof = 0;
             return;
         }
         interest(p);
@@ -343,6 +346,7 @@ void port_closed(uint32_t endpoint) {
 
 /* What waits goes out while the port takes it. */
 static void flush_out(struct port* p) {
+    uint64_t before = p->out_len;
     while (p->out_len != 0) { /* Bound: a write takes bytes or ends the loop */
         uint64_t n = p->out_len;
         if (p->out_head + n > p->out_max) {
@@ -365,6 +369,10 @@ static void flush_out(struct port* p) {
         p->out_bytes += (uint64_t)w;
     }
     interest(p);
+    /* Only a ring with less than a message free could have waiters.
+     * Even a partial write can make a smaller send fit. */
+    if (p->bound && p->out_len < before && p->out_max - before < SYS_MSG_MAX)
+        cell_tell_room(p->port_endpoint);
 }
 
 uint32_t port_of_endpoint(uint32_t endpoint) {
