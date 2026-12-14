@@ -33,6 +33,8 @@
 -- expect: E022 plain:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 wrapped:3 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 wrapped:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 skipped_move:4 Moved m moved at skipped_move:2
+-- expect: E027 skipped_move:5 Moved m moved at skipped_move:2
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -154,4 +156,11 @@ fn wrapped = {
   var m = try memcreate 4096
   var rows = arr 1 buffer 1 opt cap Memory
   push rows[{ m = try memcreate 8192; 0 }] (Some m)
+}
+fn skipped_move tx wchan cap Memory = {
+  var m = try memcreate 4096
+  let _ = m
+  let _ = false && { m = try memcreate 8192; true }
+  try send tx (lend m)
+  await m
 }

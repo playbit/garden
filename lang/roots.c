@@ -4361,16 +4361,16 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         case N_RANGE:
         case N_BINARY:
             xwalk(st, e->a, P_VALUE, &v);
-            if (st->co->loans
-                && (st->ck->u->toks[e->tok].kind == T_ANDAND
-                    || st->ck->u->toks[e->tok].kind == T_OROR))
+            if (st->ck->u->toks[e->tok].kind == T_ANDAND || st->ck->u->toks[e->tok].kind == T_OROR)
             {
-                /* The right operand may have been skipped. */
-                uint64_t left[SCOPE_MAX / 64];
-                memcpy(left, st->reserved, sizeof left);
+                /* As for an if with an empty else, preserve both moves
+                 * and loans on the path that skips the right operand. */
+                struct branches paths;
+                branches_begin(st, &paths);
                 xwalk(st, e->b, P_VALUE, &v);
-                for (uint32_t i = 0; i < SCOPE_MAX / 64; i++)
-                    st->reserved[i] |= left[i];
+                branch_end(st, &paths);
+                branch_end(st, &paths); /* skipped */
+                branches_join(st, &paths);
                 return;
             }
             xwalk(st, e->b, P_VALUE, &v);
