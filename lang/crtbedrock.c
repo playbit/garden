@@ -82,6 +82,8 @@
  *    program rings CELL_READY itself (cell_starts_itself, lang/emit.c), so a
  *    start is all that runs before the entry: the roots, the globals'
  *    initializers and, in a spawned cell, the check of its first message.
+ *    A Cell wait takes the result once on the object, parking on ENDED
+ *    while live. The handle can move after the old holder got the event.
  *  - Lending. Track the original Memory handle until RETURNED or drop.
  *    A waiting lender uses the same scan as a waiting spawn. Bedrock
  *    owns the grant even while the message is pending.
@@ -91,7 +93,7 @@
  *    it is passed on; neither ends the cell.
  *
  * Limits (lang.md 4): when the first message cannot be delivered, only
- * startup, loan return or a deadline can wake a reader. Wait for a change
+ * a Cell start or end, loan return or a deadline can wake a reader. Wait for a change
  * to the CQ head observed before dispatch (docs/m3.md 2). A full CQ can
  * make room once by holding that message in one pool page. If no wake is
  * possible the cell ends with a diagnostic. Two independently imported

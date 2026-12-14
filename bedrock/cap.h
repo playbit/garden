@@ -291,6 +291,7 @@ struct object {
             bool     ready;
             bool     ended;
             bool     tell;
+            bool     taken; /* CELL_TAKE consumed the code, independent of CQ delivery */
             int64_t  code;
         };
     };

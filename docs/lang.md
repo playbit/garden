@@ -1545,13 +1545,13 @@ drops the handles it held.
 
 | Operation | Ownership effect |
 |---|---|
-| `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value moves its handles except those explicitly lent. |
+| `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel and Cell operands | Use the bound handle in place. The sent value moves its handles except those explicitly lent. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
 | `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. The byte form faults on a write. A typed writable map returns `None` and `map slice T m` gives read-only access. If Bedrock refuses the clone, the cell ends with `clone failed`. |
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
-| Drop a `cell` | Stop the cell if it is still running. A handle to an ended cell is inert. |
+| Drop a `cell` | Stop the cell if it is still running. Give up any untaken result. |
 
 Only channel ends and Memory capabilities support `clone`.
 
@@ -1587,7 +1587,7 @@ remains that cell's responsibility. Explicit asynchronous submissions
 such as `std.mailbox.submit` have their own lifetime.
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
-task `await` complete when ready, otherwise return `None` or `false` without
+task or Cell `await` complete when ready, otherwise return `None` or `false` without
 waiting. A `select` has no cancellation result and continues to wait, to
 its [`until`](#timers) case's deadline when it has one. So a canceled
 coroutine whose loop only sleeps does not learn of it and runs on.
@@ -1689,7 +1689,7 @@ different channels. Endpoints close by holder count.
 | `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops moves and releases loans. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
-| `select { recv rx message => e; send tx x ok => e; until t => e; default => e }` | Choose the first operation that can complete, in source order. Otherwise run `default` if present, or suspend. The chosen arm supplies the value in expression position. |
+| `select { recv rx message => e; send tx x ok => e; await child code => e; until t => e; default => e }` | Choose the first operation that can complete, in source order. Otherwise run `default` if present, or suspend. The chosen arm supplies the value in expression position. |
 
 A receive binds the ordinary `opt T`. Every message gives `Some v`, including
 an empty array and a message whose value is itself `None`. After the buffer
@@ -1699,7 +1699,7 @@ refusal. An empty open receive or a send waiting for room or a taker
 cannot win yet. Both operations require a binding. Write `_` to discard
 the result or use `try` in the body when success is required.
 
-A case can use an `opt rchan T`, an `opt wchan T` or an `opt MonoTime`.
+A case can use an `opt rchan T`, an `opt wchan T`, an `opt cell` or an `opt MonoTime`.
 `None` disables that case. `Some` uses its contents in place. A closed
 endpoint stays ready, so a loop should exit, replace the endpoint or
 set it to `None`. With every case disabled and no default, the coroutine
@@ -1864,7 +1864,7 @@ send still receives its completion after the capability moves.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
   a message waits if there is no room to stash it or import its handles.
-  Spawn completions, loan returns and send completions can pass it. Each can wake a
+  Child starts and ends, loan returns and send completions can pass it. Each can wake a
   reader, as can a [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
   or for the earliest deadline. An arrival during the scan ends the wait
@@ -1889,6 +1889,29 @@ its roots when named, runs its global initializers, verifies the first
 message and signals `CELL_READY` before executing `f`. Returning from `f` ends the cell
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
+
+For either kind of spawn, `await child` borrows the Cell and returns
+`opt int`. The first successful wait gives `Some code`. Exit codes are
+0–255. External stop gives `std.cell.STOPPED` (−1) and a fault gives
+`std.cell.FAULTED` (−2). Further waits give `None`. When several
+coroutines borrow the same global, only one gets the code. Dropping
+the handle or transferring it to another cell wakes borrowers of the
+old handle with `None`. A canceled wait that would block gives `None` and
+leaves the result available.
+Use `await a, b` to wait in order.
+
+A `select` case `await child code => …` binds the same result. Only a
+winning case takes it. As with a closed Channel, disable a spent case
+with `None` or leave the loop. A pending choice survives cancellation.
+[The Cell test](../src/tests/cell_wait.g) races two children against a
+deadline and waits on the remaining child later. [The timer example](../src/tests/timer.g)
+gives up on a slow worker by dropping it after a deadline.
+
+The result follows the unique handle through moves, even when the child
+ended before the move. Dropping the handle gives up the result and
+requests a stop if still running. To wait for shutdown, ask the child
+to quit while retaining its handle. A Channel may close earlier or later.
+[Delivery and ownership](mailbox.md#6-cell_fork-and-the-cell-object)
 
 A local system root can begin its body with `bedrock digest`. This
 declaration requires a parameterless function and a string literal or
@@ -1959,8 +1982,7 @@ Drain the buffer before passing the channel. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
-already-ended handle. After `CELL_READY`, a parent can observe channel closure
-when the child was its last holder. Spawned cells charge resources to the
+already-ended handle. Spawned cells charge resources to the
 original program’s share, including RAM beyond each cell’s first 2 MiB,
 Memory objects, stack aliases and capability-table growth. Resources become
 available when the cell actually ends.
@@ -1980,8 +2002,9 @@ fn counter out wchan int = {
 
 fn main = {
   let out, inbox = channel int
-  let _ = try spawn cell counter "fred" out
+  let child = try spawn cell counter "fred" out
   print (try recv inbox) "\n"
+  assert try await child == 0
 }
 ```
 
