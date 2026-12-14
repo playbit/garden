@@ -87,13 +87,55 @@ runtime remains pinned to the selected Bedrock.
 · [Local G boot measurements](measurements/g4-local-boot.md)
 · [Desktop gateway measurements](measurements/g4-desktop-gateway.md)
 
-Remaining desktop work:
+The target is [composing a Garden in G](system.md). Freeze the desktop
+`Services` record. A person should be able to change the shell, boot a game
+or run headless by editing G alone. Keep each step runnable.
 
-1. Compose the remaining services as their program entries become
-   available. Change a child, stage the new root, activate it and boot
-   the previous desktop offline before switching the package.
-2. Remove `apps/init.c` and the role line once the G desktop passes
-   the packaged transcripts. Move the remaining contracts to permanent docs.
+1. **Observe a child ending.** Make the existing Cell completion usable
+   in G after spawn. Cover normal exit, fault and stop, including an exit
+   before the wait. Preserve startup diagnostics. Follow the unique handle
+   through a move, a full completion queue and a cancelled wait without
+   losing or delivering an end twice. Keep Instance-wide exit reporting
+   for callers that need the whole instance. [Cell events](mailbox.md#6-cell_fork-and-the-cell-object)
+2. **Lend the Display.** Extend [Memory lending](lang.md#lending-memory)
+   to the Display with a real display owner. Show that a fault returns
+   both loans and that the supervisor can reuse them once it has seen
+   both returns and the exit, in any order. Use the same Channel transfer
+   and cancellation rules.
+3. **Start an independently funded program from G.** Exercise one real
+   start with explicit data, budget, binary and boot grants. Refusal must
+   leave the starter's grants intact. Check replacement by incarnation,
+   reopening a label and isolation of distinct labels. Also restart
+   `home` beneath `#system` and verify the original child table reopens.
+   [Start contracts](system.md#two-ways-to-start-a-program)
+4. **Boot one headless system through a trusted G first cell.** Use a
+   staged source root and a checked local build. Verify the first cell
+   fits the [slot's 1 MiB region](store.md#the-boot-space), pin its digest
+   and Bedrock's, and boot without Source, a gateway or desktop roles.
+   Confirm on a useful reply. Fail before confirmation and boot the last
+   good system offline. Keep the packaged path working.
+5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
+   Check continuity of the counter and clipboard, fresh connections,
+   stable client data, first presentation, intentional exit and failed
+   replacement. Boot a game directly with the same primitives.
+6. **Move the remaining starter work to G.** Reuse the authenticated
+   [cache](store.md#the-binary-cache) and existing data identities.
+   Exercise a miss, a hit, replacement and retirement. Deliver restricted
+   grants only to verified recipients. Preserve the replicator's writer
+   exclusion until equivalent enforcement exists. Move session wiring
+   into the desktop. Remove each superseded exchange with its last caller.
+7. **Switch the package.** Pass the desktop, build, launch and recovery
+   transcripts. Change a child, stage and activate the new root, then boot
+   the previous desktop offline. Exercise existing version 2 and 3 slots
+   with their pinned binaries. Check Mac and web launches and bare tests.
+8. **Delete C init.** Remove `apps/init.c`, role-line production and
+   parsing for new boots, special desktop boot exchanges and obsolete
+   fixtures. Keep the [stored data contract](store.md#the-boot-space).
+   Move remaining facts into permanent docs and retire this plan.
+
+Steps 1 and 2 share runtime machinery. Sequence those edits. Step 3 and
+the slot and cache checks can start independently. The headless boot
+needs no Display work. Keep desktop recovery off its critical path.
 
 ## Not in this plan
 
