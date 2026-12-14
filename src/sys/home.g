@@ -37,7 +37,10 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let replies, inbox = channel scene.Msg 2
   var h = std.gateway.Home { out = clone out, inbox = clone inbox }
   var gateway = try recv boot
-  if let tx = gateway.send then if let rx = gateway.recv then h.gateway = Some std.gateway.Gateway { tx, rx }
+  if let tx = gateway.send then if let rx = gateway.recv then {
+    data.inspectonly = gateway.cell == 0xFFFFFFFF
+    h.gateway = Some std.gateway.Gateway { tx, rx }
+  }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash

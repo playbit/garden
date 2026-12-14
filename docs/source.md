@@ -962,26 +962,28 @@ sequenceDiagram
   channel. Init moves Display (read and write), Input (read), GPU ring
   (read and write) and GPU port (send and receive) in one reply, each
   transferable without duplication. A missing GPU port or failed
-  nonblocking reply ends the attempt. A separate request, 3, once
-  before readiness, supplies a writer for `sys.gateway.Operator`.
-  Init sends Instance READ to the selected reader. With an agent port
-  it also moves Input WRITE, the port with SEND and RECV, and a SEND-only
-  channel accepting just `INIT_HALT` with all other fields zero.
-  None of these grants permits duplication or transfer. A root can
-  select itself as reader. The root creates channels and
-  starts children with `spawn prog`, choosing the program, the direction
-  of each boot grant and any namespace bindings in G.
-- **Starting a C service.** Before readiness the root can send a 32-byte
-  binary digest with one reply writer. Init accepts it once, only for the
-  content leaf admitted at staging. The current grant is for Source.
-  Init opens the heap and default store under `source` as on a packaged boot,
-  starts the exact cached binary with one end of a duplex channel and gives
-  it the public asset catalog when present. Source signals `CELL_READY` after
-  opening the graph and restoring retained runs. Init then moves the other
-  end with SEND and RECV alone to the selected reader. A pending handoff
-  prevents confirmation. Init holds the Cell handle and fails the system
-  on its ENDED event, even while Home waits for a frame. No request
-  supplies a label, flags or executable bytes.
+  nonblocking reply ends the attempt.
+- **Desktop services.** After taking the devices and before readiness,
+  [the desktop root](../src/sys/desktop/root.g) sends the three identities
+  in `Services` and a buffered reply writer. The first identity is the
+  admitted Source content hash. The others are the G program hashes of
+  the gateway and vault. Init looks up each service it starts in the
+  selected slot and verifies its executable. The request supplies no
+  executable bytes, labels or flags. Init starts Source under `source`.
+  It waits for Source to open the graph and restore retained runs before
+  starting the gateway under `#gateway`. Init holds both Cell handles.
+  Either exit ends this system, including during startup.
+- **Management authority.** Init starts the gateway directly with a
+  private boot endpoint. The gateway gets Instance READ and the Source
+  channel. With an agent port it also gets the port and Input WRITE.
+  Only a managed boot with the [verified compiler grant](source-build.md#the-private-compiler-endpoint)
+  and an authenticated build of the image's gateway program gets the
+  application management channel. Otherwise the only init request available over the agent port
+  is HALT. The root cannot choose a reader for these grants.
+  When the vault port is present on a verified desktop, init checks the
+  selected vault's build the same way before granting the port. It reuses
+  the vault's recorded label and [retirement protocol](vault.md#retiring-a-programs-stored-data).
+  Boot-slot management stays with the staging boot.
 - **The C bootstrap.** In a source slot, init admits the staged
   G executables to the ordinary program catalog and directly starts the G
   root under the reserved label `#system`. Ordinary app starts and retirement
@@ -993,58 +995,57 @@ sequenceDiagram
   existing attempt and fallback policy applies. Packaged systems retain
   their own init's role parser and service wiring.
 
-[The G desktop](../src/sys/desktop/root.g) creates two channels between
-Home and the gateway and shares a scene Memory object with them. The
-[desktop entry](../src/sys/gateway.g) attaches Home and runs the same
-gateway loop as the packaged entry. Both entries open the Source endpoint
-with `std.mailbox.packets`. Home and the CLI share the gateway's existing
-request queue, reply Memory and PART/TAKEN/DONE exchange. Home asks for the live cells and
-their capabilities even on a console boot without an agent port. It
-identifies its own row by the Display it holds. Init leaves the port
-unread until the root requests the grant or declares readiness without
-it. In the latter case init serves PING and HALT for a managed minimal
-root. Only one reader ever consumes a port's stream.
+Both desktops use [the same gateway entry](../src/sys/gateway.g).
+Init creates the scene Memory and Home link. The G root gets the scene
+writer and Home's two directional channels. The gateway acknowledges
+attachment on the link before the root passes it to Home. The root
+chooses Home and the GPU relay with `spawn prog`. Home can inspect the
+instance and use Source. Its link cannot submit init requests on behalf
+of the operator. Home omits controls that would require that authority.
+The root can start other children before requesting desktop services.
+Bedrock chooses free slots for the services, and init targets controls
+at the recorded incarnation of each application. A minimal root that
+declares readiness without asking for services leaves the agent port
+with init for PING and HALT.
 
-The root waits for the gateway to accept its grants and for a shown
-frame containing Home's own presentation. An earlier cursor frame
-cannot confirm the boot. Losing the gateway or the relay ends the
-root even while Home is waiting for a display tick. A sleeping display
-leaves readiness pending and the managed gateway available.
+After Home's first shown presentation, the root sends readiness with
+the display control writer. Init sends CLIENT and GONE on that writer
+for ordinary graphical starts. A cursor frame cannot confirm a boot.
+A sleeping display leaves the gateway available while confirmation
+waits. The root monitors the GPU stream. Init handles exits, build
+requests, cache exports and label replacement in the same event loop
+as a packaged boot.
 
 ```mermaid
 sequenceDiagram
     Init->>Root: Start #system with bootstrap writer
     Root->>Init: 2 and reply writer
     Init->>Root: Display, Input reader, GPU ring and port
-    Root->>Gateway: Spawn with Home link, scene reader and grant inbox
-    Root->>Init: 3 and writer for the grant inbox
-    Init->>Gateway: Inspector and optional operator grants
-    Root->>Init: Source byte hash and writer to the gateway
-    Init->>Source: Start under source with duplex boot endpoint
+    Root->>Init: Source, gateway and vault hashes and reply writer
+    Init->>Source: Start exact front end and grant verified compiler if available
     Source->>Init: CELL_READY after graph open
-    Init->>Gateway: Other end with SEND and RECV
+    Init->>Gateway: Inspector, scene reader, Source and operator grants
+    opt Verified management and vault port
+        Init->>Vault: Start exact vault and grant unlock source
+    end
+    Init->>Gateway: Home link
+    Init->>Root: Scene writer and Home link
     Gateway->>Root: Attached
-    Root->>GPU: Spawn sys.gpu.main and send ring, port and reply writer
-    GPU->>Root: Client stream
-    Root->>Home: Spawn sys.home.main with gateway link and presentation channels
-    Root->>Home: Display, Input reader, scene writer and GPU stream
-    Home->>Gateway: CELLS
-    Gateway->>Home: Cell records and DONE
-    Home->>GPU: Present
+    Root->>GPU: Spawn relay and request client stream
+    Root->>Home: Spawn with Home link, display controls and GPU stream
     Home->>Root: First frame shown
-    Root->>Init: 1
+    Root->>Init: 1 and display control writer
     opt Automatic current
         Init->>Init: Copy current to good
     end
-    Home->>Gateway: List child
-    Gateway->>Source: SOURCE_LIST at main
-    Source-->>Gateway: Namespace records and DONE
-    Gateway-->>Home: Definitions with source hashes
-    opt Managed VM
-        CLI->>Gateway: HALT
-        Gateway->>CLI: DONE
-        Gateway->>Init: INIT_HALT
+    CLI->>Gateway: Start editor at notes
+    Gateway->>Init: Program hash and label
+    opt Cache miss
+        Init->>Source: Checked build
+        Source-->>Init: Verified result and binary pieces
     end
+    Init->>Home: CLIENT with scene channel and incarnation
+    Init-->>Gateway: Started cell and incarnation
 ```
 
 - **C programs are leaves.** `make` writes an entry of kind
@@ -1181,7 +1182,8 @@ sequenceDiagram
   starts and the [runtime each binary names](store.md#the-binary-cache).
   It deletes unreachable entries and compacts the store (`kv_compact`).
   Init collects when asked and when a write finds the store at its cap.
-  The hashes the boot space's slots name are roots too. On a boot without
+  Slots retain their binaries and the authenticated build records needed
+  to verify the local gateway and vault on restart. On a boot without
   a trusted compiler grant, collection refuses before deleting anything
   if it encounters compiled rows whose edges it cannot authenticate.
   The cap, 64 MiB, well

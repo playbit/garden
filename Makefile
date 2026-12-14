@@ -851,9 +851,13 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin
-	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 96
+# Exact bootstrap bytes, then G program identities. Init authenticates each
+# program's checked build for the active toolchain before granting authority.
+$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/src.ok
+	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
+	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
+	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 160
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
