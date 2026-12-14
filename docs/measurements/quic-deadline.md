@@ -1,0 +1,120 @@
+# 2026-12-13, QUIC dispatcher deadlines, verified goodput and idle CPU
+
+[Usual M5 Max Garden VM](README.md#november-2026-mac-setups), macOS 27.2,
+16 KiB host pages, Linux 7.3.3 with 4 KiB pages, 2 GiB, four vCPUs, EL0
+without nesting, VZ NAT. Same Mac for all guests, peer and relay.
+Other builds shared the host. These small samples and overlapping ranges
+cannot establish a throughput improvement. No budget changed.
+
+## What changed
+
+The control is merged #248, 27722c44, including the same pacer, PMULL and
+2 KiB write interface. The first candidate (b6afe0b0) replaces the device
+timer with the existing G wait. The final candidate (055aa75f) also skips the
+DNS clock read with an empty queue. Neither changes the stream or Channel
+windows. Measurements use the same caller and relay across each pair.
+The batch handoff prototypes are excluded.
+
+```mermaid
+flowchart LR
+    R[Retry, transport and stream deadlines] --> D[Pending DNS work]
+    D --> S[Select until earliest deadline]
+    S -->|One input| I[Handle packet, route or request]
+    I --> R
+    S -->|Due| R
+    S -->|Nothing due or ready| W[Cell WAIT]
+    W -->|Input or deadline| S
+```
+
+The old path submitted each changed deadline to Bedrock and got an expiry
+through the UDP queue. The new path removes one descriptor, one epoll
+registration and the expiry traffic. G checks the time to park a finite
+select. Timer removal alone can therefore increase cell exits.
+
+## Matched trials
+
+Run `gmake` and image hello on each revision. Alternate the images with
+their matching provider binaries. Each block uses a fresh boot for
+`gmake quic-echo QUIC_CASE=upload`, another for `QUIC_CASE=mixed` and
+a fresh pair for the [sustained AP fixture](https://github.com/playbit/garden/blob/d2baf4ea0594994fd6e425fd8d6c54eddddf3871/docs/measurements/ap-sustained.md) from #249
+with the Go relay at 5ece0831. Use one trial from the harness per pair
+and reuse only released fixture NICs. Use new stores and accounts.
+The same near-side Python UDP forwarder stays in both arms. For rotation
+the lab driver selects the saved initramfs and provider for each block,
+builds the same C caller against a fresh peer fixture and selects one
+AP trial at a time. The final provider matched the normal build byte for
+byte.
+
+Count 32 MiB checked by the native peer once, after 256 KiB warmup,
+through its receipt and FIN. Mixed adds 512 single-byte round trips
+before the transfer and 512 interleaved at 64 KiB intervals. AP counts
+8,192 × 4,000 bytes through the far Channel and final confirmation,
+31.25 MiB. The sequential AP latency series precedes that transfer.
+Setup is excluded. Both endpoints use local elapsed time, with no
+subtraction across clocks. All rates below use uninstrumented images.
+
+The first three pairs ran control, candidate, candidate, control,
+control, candidate. Median [minimum–maximum] across three boots per arm.
+
+| Quantity | #248 | G wait alone |
+|---|---:|---:|
+| Upload MiB/s | 22.66 [21.31–24.54] | 25.24 [15.54–26.04] |
+| Provider exits, upload | 190698 [190101–192103] | 224605 [221344–225420] |
+| Mixed MiB/s | 20.27 [12.62–22.60] | 21.46 [15.73–26.69] |
+| Loaded p99 µs | 442 [348–1968] | 379 [329–993] |
+| AP MiB/s | 3.56 [3.38–4.45] | 4.28 [3.56–4.71] |
+| Hello synchronous ns | 1204 [1140–1300] | 1141 [1113–1414] |
+| Hello batched ns | 6 [5–7] | 5 [5–7] |
+
+The second three pairs ran the final candidate first, reversing the
+order of each pair above. A fresh control in the same series matters.
+Each latency entry is the median [range] of per-boot percentiles in µs.
+
+| Quantity | #248 | G wait, skip empty DNS queue |
+|---|---:|---:|
+| Upload MiB/s | 20.01 [12.22–25.56] | 19.57 [18.80–21.24] |
+| Provider exits, upload | 190629 [187564–191144] | 195831 [194883–196740] |
+| Upload drain µs | 306 [249–379] | 368 [354–461] |
+| Mixed MiB/s | 18.75 [14.46–23.61] | 18.69 [16.56–19.08] |
+| Idle probe p50 | 276 [207–282] | 258 [249–268] |
+| Idle probe p95 | 419 [293–444] | 415 [391–477] |
+| Idle probe p99 | 505 [361–674] | 522 [454–617] |
+| Loaded probe p50 | 293 [215–354] | 290 [288–312] |
+| Loaded probe p95 | 423 [290–647] | 433 [429–659] |
+| Loaded probe p99 | 517 [375–1605] | 575 [517–1230] |
+| AP MiB/s | 4.01 [3.49–4.93] | 3.60 [3.26–4.05] |
+| AP p50 | 1198 [1048–1562] | 1240 [1214–1493] |
+| AP p95 | 1505 [1386–2427] | 1915 [1535–4422] |
+| AP p99 | 1709 [1660–2706] | 3362 [1671–6621] |
+| Hello synchronous ns | 1279 [1216–1356] | 1267 [1249–1285] |
+| Hello batched ns | 7 [6–8] | 7 [6–7] |
+
+All 36 transfers across these two series completed without a retry of
+setup or a missed deadline in the harness. The second series still had 2.7% more
+provider exits per upload than its control. A cell exit counts crossings
+into Bedrock, including clock reads. It cannot tell whether a thread
+slept. The higher AP p99 in particular warrants more paired boots on
+a quiet machine. Keep the simpler ownership model for its smaller
+trusted interface. There is no evidence here for weakening pacing or the
+four-credit delivery limit.
+
+## Idle cost
+
+A diagnostic caller held just the service grant and waited five seconds
+using its own cell WAIT before releasing it. No connections. Match the
+provider PID at exit with Linux wait4 resource usage. The diagnostic image
+adds that reporting at teardown only. Values cover the provider's entire
+lifetime, including startup, route discovery and closing. This excludes
+Bedrock and VM CPU.
+
+| Five-second idle trial | #248 | Final provider |
+|---|---:|---:|
+| Provider user + system µs | 260 [257–521] | 290 [256–294] |
+| Provider cell exits | 23 in all three | 20 in all three |
+| Whole task peak RSS KiB | 12980 [12980–13012] | 12852 [12852–12980] |
+
+Order was final, control, control, final, final, control. Six clean boots.
+Both medians are under 0.006% of one core, including startup and shutdown.
+The first version before skipping empty DNS had 23 exits in all three
+boots too. The [G scheduler](../../lang/crt.c#L1051-L1068) omits the NEVER deadline
+from the parked coroutine. No polling interval or periodic wake is needed.
