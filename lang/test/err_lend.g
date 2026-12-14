@@ -42,6 +42,8 @@
 -- expect: E027 captured_take:4 Moved slots[] out of a, whose handle its form uses after this
 -- expect: E022 captured_take_call:4 Shrunk slots under a reference into it held elsewhere
 -- expect: E027 captured_take_choice:8 Moved slots[] may take a handle out of a, which its form uses after this
+-- expect: E022 captured_field_take:5 Shrunk holder.slots[] is read out of holder
+-- expect: E022 captured_field_write:5 Shrunk holder.slots[] is read out of holder
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -234,4 +236,22 @@ fn captured_take_choice tx wchan int, other wchan int, first bool = {
   sb[0] = other
   let slots = if first then sa else sb
   let _ = spawn coro send_slots a (discard_direct slots[0])
+}
+
+type HeldSlots = rec slots view opt wchan int
+
+fn captured_field_take tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  var holder = HeldSlots { slots }
+  let _ = spawn coro send_slots a (discard_direct holder.slots[0])
+}
+
+fn captured_field_write tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  var holder = HeldSlots { slots }
+  let _ = spawn coro send_slots a (1 + { holder.slots[0] = other; 6 })
 }

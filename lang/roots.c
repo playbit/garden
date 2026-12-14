@@ -652,8 +652,8 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
             } else {
                 borrowed_check(st, held ? held : b, m);
             }
-            if (tinfo_get(st, out->type, 0)->has_mapping
-                && (!(pos & P_KEPT) || out->wide || out->far))
+            if (out->far
+                || (tinfo_get(st, out->type, 0)->has_mapping && (!(pos & P_KEPT) || out->wide)))
                 shrunk_check(st, out, m, 0);
             else
                 shrink_note(st, out->place); /* the caller loses the handle in this place */
@@ -4163,6 +4163,10 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     }
     if (!is_ref_type(st, pl.type) || !is_ref_type(st, v.type)) {
         /* a retarget, of a reference binding or a reference field, drops nothing */
+        if (pl.far && has_handle(st, type_through(st->ck, pl.type))) {
+            shrunk_check(st, &pl, e->a, 0);
+            return;
+        }
         assigned_check(st, &pl, e->a);
     }
     uint32_t b = at(st, e->a)->kind == N_NAME ? find_bind(st, at(st, e->a)->tok) : 0;

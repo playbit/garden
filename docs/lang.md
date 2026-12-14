@@ -772,7 +772,8 @@ rejects a shrink with a live borrow into the affected storage (`E022`).
   the possible roots through the scope. A reference read from a container
   is bounded by that container and may target any storage it references.
   The same restrictions apply to shrinking or storing through it, including
-  through a function result. A cursor cannot retarget to it. Reading a
+  through a function result. Taking or overwriting an owned handle through
+  such a reference is a shrink. A cursor cannot retarget to it. Reading a
   relative link has a known pool root.
 - A borrow in a construction, an earlier operand, an assigned value while locating
   its destination, or a loop’s borrowed collection protects its storage for
