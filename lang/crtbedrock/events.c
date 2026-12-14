@@ -320,11 +320,6 @@ static int g_bedrock_notice(const struct sys_event* e) {
 
 enum g_dispatch { G_DRAINED, G_BLOCKED, G_MORE, G_RECEIVED };
 
-/* An unchanged full CQ cannot even wait for a deadline. Hold its oldest
- * message in one pool page, still ahead of every ordinary event, to leave
- * Bedrock a slot for a wakeup. Never grow a second queue under pressure. */
-static struct sys_event* g_saved_message;
-
 static const struct sys_event* g_bedrock_next(void) {
     return g_saved_message && g_saved_message->kind ? g_saved_message : cell_event_next();
 }

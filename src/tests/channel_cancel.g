@@ -100,34 +100,38 @@ fn receivers tx wchan int, rx rchan int = {
 -- for the same Bedrock receiver. The first waiter owns their shared pull.
 fn giveback rx rchan int, sendback wchan rchan int = { try send sendback rx }
 
-fn aliases = {
+-- The last copy of the owner's handle goes either before the
+-- poll or after acceptance but before G dispatches the message.
+fn aliases both bool, resume bool = {
   let tx, rx = channel int
   let give, get = channel rchan int 1
   let _ = try spawn cell giveback (clone rx) give
   let alias = try recv get
   let report, done = channel bool 2
-  let owner = spawn coro take (clone rx) (clone report)
-  let other = spawn coro take (clone alias) report
+  let owner = spawn coro take rx (clone report)
+  let other = spawn coro take alias report
   yield ()
   drop owner
-  select {
-    send tx 8 ok => try ok
-    default => panic "lost alias demand"
+  if both then {
+    drop other
+    select {
+      send tx 9 _ => panic "left shared demand"
+      default => { }
+    }
+    assert !try recv done && !try recv done
+  } else {
+    if resume then yield ()
+    select {
+      send tx 8 ok => try ok
+      default => panic "lost alias demand"
+    }
+    let first = try recv done
+    select {
+      recv done second => assert first != try second
+      until (monotime () + 1sec) => panic "lost accepted value on alias"
+    }
+    try await other
   }
-  try await other
-  let first = try recv done
-  assert first != try recv done
-  let status, result = channel bool 2
-  let a = spawn coro take rx (clone status)
-  let b = spawn coro take alias status
-  yield ()
-  drop a
-  drop b
-  select {
-    send tx 9 _ => panic "left shared demand"
-    default => { }
-  }
-  assert !try recv result && !try recv result
 }
 
 fn gift tx wchan wchan int, end wchan int = { assert !send tx end }
@@ -181,7 +185,9 @@ fn main = {
   let i, j = channel int
   let _ = try spawn cell release (clone i)
   receivers i j
-  aliases ()
+  aliases false false
+  aliases false true
+  aliases true false
   disposed ()
   across ()
   print "channel_cancel: ok\n"

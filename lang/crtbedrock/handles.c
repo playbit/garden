@@ -179,6 +179,7 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
+                    g_reader_left(ch, x);
                     g_settled(ch);
                     ch->bedrock_r = 0;
                     ch->closed_r = 1;
@@ -314,12 +315,13 @@ G_COLD void g_bedrock_last_r(struct g_chan* ch) {
     ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
     ch->cap = 0;
     g_settled(ch);
-    ch->credits = 0;
     if (ch->bedrock_r != 0) {
         if (ch->bedrock_r != ch->bedrock_w)
             g_bedrock_drop((uint64_t)ch->bedrock_r);
+        g_reader_left(ch, NULL);
         ch->bedrock_r = 0;
     }
+    ch->credits = 0;
     if (ch->writers == 0) {
         ch->live = 0;
     }

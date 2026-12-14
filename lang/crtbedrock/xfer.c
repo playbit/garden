@@ -244,6 +244,56 @@ G_COLD void g_bedrock_pull(struct g_chan* ch) {
     }
 }
 
+/* First message held aside from a full CQ to leave a slot for a wakeup.
+ * It remains ahead of every ordinary event (g_bedrock_make_room). */
+static struct sys_event* g_saved_message;
+
+/* A shared pull can deliver to a handle whose last reader just left.
+ * Once the handle has moved, been dropped or retired its pulls, Bedrock
+ * can post nothing more for it. Keep already accepted messages in order,
+ * routing them to a surviving alias. Unread CQ slots belong to this cell
+ * (cell/sys.h, Protocol). Explicit polls stay with the original reader. */
+static void g_reader_left(struct g_chan* ch, const struct g_xfer* moved) {
+    if (!ch->aliased || ch->credits <= ch->polled)
+        return;
+    struct g_chan* next = NULL;
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (other == ch || !other->live || !other->bedrock_r || !other->readers
+            || other->receiver != ch->receiver || g_recv_dead(other))
+            continue;
+        /* A single send can move several aliases out together. */
+        if (moved) {
+            uint32_t k = 0;
+            while (k < moved->n && moved->caps[k].handle != (uint64_t)other->bedrock_r)
+                k++;
+            if (k != moved->n)
+                continue;
+        }
+        next = other;
+        if (other->recvq)
+            break;
+    }
+    if (!next)
+        return;
+    uint32_t skip = ch->polled;
+    for (uint32_t i = 0; i <= SYS_CQ_ENTRIES; i++) {
+        const struct sys_event* e = i == 0 ? g_saved_message : cell_event_peek(i - 1);
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)ch->bedrock_r)
+            continue;
+        if (skip) {
+            skip--;
+            continue;
+        }
+        ((struct sys_event*)e)->endpoint = (uint64_t)next->bedrock_r;
+        if (!next->settling)
+            next->credits++;
+    }
+    ch->credits = 0;
+    if (next->recvq)
+        g_bedrock_pull(next); /* replace an unused pull retired with the handle */
+}
+
 #if G_PREFETCH_BYTES
 /* Request a batch from a counted byte channel. Start with a drained stash
  * and enough space for every requested message, so even a caller that

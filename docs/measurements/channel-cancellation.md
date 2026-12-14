@@ -34,3 +34,32 @@ creation in the generated C. Neither run cancels a task.
 The [recorded baseline](channel-placement.md) was 19.40 ns direct
 and 4,721 ns through Bedrock. The control forces placement only in
 the measurement binary. Production still chooses the original path.
+
+## Balanced comparison
+
+The initial separate series gave different times on this shared host.
+I repeated the measurements in four pairs with the order AB, BA, BA,
+AB. A uses pooled I/O `243424a7`. B uses `f8d46258`, before the
+follow-up for the last alias of a shared reader. The benchmarks use
+no aliased readers. Each configuration ran hello, direct and forced
+Bedrock in separate boots. For A I rebuilt Bedrock and the compiler
+from the pooled tree, replaced `/init` in the same image manifest and
+used its generated C for both placement controls. Both builds used
+the same hello binary and cell runtime objects.
+
+| Quantity, ns | Pooled I/O | Median | With cancellation | Median |
+|---|---|---:|---|---:|
+| Synchronous NOP | 1414, 1442, 1679, 1392 | 1,428.00 | 1379, 1185, 1234, 1614 | 1,306.50 |
+| Batched NOP | 8, 7, 7, 8 | 7.5 | 7, 6, 6, 8 | 6.5 |
+| Direct rendezvous | 25.70, 28.89, 26.21, 26.90 | 26.555 | 24.08, 22.58, 21.31, 25.55 | 23.33 |
+| Forced Bedrock | 6492.61, 6715.87, 6796.70, 6539.98 | 6,627.92 | 5358.15, 5798.97, 8435.76, 7741.68 | 6,770.33 |
+
+Direct rendezvous took seven cell exits per boot. Forced Bedrock took
+4,000,015. The synchronous NOP comparison changed direction between
+the separate and paired runs. The ranges overlap, and the runs do not
+establish a speed change.
+
+After correcting delivery when the last copy of the pull handle leaves,
+five more hello boots reported 1,104, 1,114, 1,103, 1,111 and 1,095 ns
+synchronous and 5, 7, 5, 5 and 5 ns batched. The medians were 1,104
+and 5 ns. These boots had no alternating baseline.

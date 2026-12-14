@@ -66,8 +66,8 @@
  *    on an endpoint from the moment the capability is in its table until
  *    its first MSG_RECV, so what was sent in between came unasked, and a
  *    losing case or canceled receiver can retire only unused demand.
- *    A message already posted remains with the cell. A record made for an arrived capability is settling
- *    until the queue has been read out once: what is on it came unasked
+ *    A message already posted remains with the cell. An arrived record
+ *    settles once the queue drains. What is on it came unasked
  *    and consumes no credit. The boot channel's record is made before main
  *    runs, for the same reason. Decision: a value is taken when the cell
  *    has it (docs/mailbox.md decision 4), so what a cell stashed and never

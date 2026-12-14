@@ -1066,8 +1066,11 @@ to withdraw them nor their completions.
   parked coroutine with the WAIT. When two records identify the same
   receiver, they share a single pull once earlier credits drain. A
   canceled wait or losing case retires only surplus unused credit.
-  An already posted message may serve another parked alias. Messages
-  taken explicitly by NOW stay with their polling record. G retries
+  An already posted message may serve another parked alias. When the
+  pull's handle leaves, G reroutes its unread shared deliveries in place,
+  including the oldest saved message, and replaces unused demand on a
+  surviving reader. Messages taken explicitly by NOW stay with their
+  polling record. G retries
   deferred readers when it has drained the CQ. On a channel without
   aliases, an immediate send can ride with the next receive's credit
   and WAIT when nothing else in the cell would run or ring first.
