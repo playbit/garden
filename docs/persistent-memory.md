@@ -22,6 +22,12 @@ The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
 
+**[Step 7 design](#streaming-one-atomic-commit).** A Space owns its edits
+and their reservations. Staging turns a writable block into an immutable
+leaf. A commit publishes the prepared roots of the named Spaces together.
+A flush makes published revisions durable. Transaction scratch stays
+bounded independently of the number of blocks edited.
+
 ## What owns a byte?
 
 A **Space** has one committed tree and one set of pending replacements
@@ -296,31 +302,92 @@ share an existing pin even then. Readers of that revision share a
 reloadable frame. A live frame can coexist with it, keeping the writer
 independent of snapshot grants.
 
-The current 1,024-block bound pays for two things, Bedrock's
-transaction array and the core's worst-case node range array. Both
-are still needed after introducing spill. Stage leaves incrementally. Reserve upper nodes by
-distinct path while admitting changes. Stream sorted leaves through
-`path_move` and `level_finish` with one path of bounded height and a
-proposed top per named Space. Finish all fallible work before adoption
-and deferred releases. Install the roots, births and unlinks together
-in one lock hold, with one generation. Never issue a sequence of smaller
-public commits. Preserve the distinction between a dirty transaction
-that restored its original bytes and an empty transaction.
+## Streaming one atomic commit
 
-Start with synchronous bounded single-block spills. [Dirty pool
-measurements](measurements/dirty-pool.md) cover peer doorbell delay
-during spill. [Publication measurements](measurements/publication.md)
-cover the lock interval and a sibling waiting for REVISION at the
-1,024-block limit. Neither gives a time bound. Before allowing a large commit, bound
-the work under the lock. Freeze named Spaces, park conflicting writers
-and revalidate the frozen set, ownership and reservations after each
-unlock. Prepare paths in bounded batches outside the publication step.
-An unrelated flush must see the old roots and exclude the staged pages.
-Defer retirement walks with their old pointers until safe, and prevent
-a flush from recording unreferenced allocations. A concrete bound for
-publishing bitmap changes and release work is an acceptance condition
-for removing the transaction limit. Prebuilding paths alone does not
-bound the final walk. Keep the limit until this is demonstrated.
+The editor can save the image, update the project, create a thumbnail
+and retire its predecessor in one [COMMIT](../cell/sys.h). The application
+names the Spaces once. Bedrock can do the work in batches. No intermediate
+generation is visible. Keep the cell API and [v7 format](store.md#writing).
+
+```mermaid
+flowchart LR
+    D["Dirty frame 17"] -->|eviction or commit| S["Stage one block"]
+    S -->|private leaf 17| B["Build image tree in block order"]
+    E["Earlier spill"] -->|private leaf 620| B
+    Z["Discard"] -->|zero leaf 1400| B
+    B -->|proposed image root| P["Publish generation 8"]
+    M["Project root, thumbnail birth and retirement"] --> P
+    P -->|REVISION| W["Reader still pins 7"]
+    P --> F["Flush 8 or later"]
+    F -->|durable| C["SYNC returns or COMMITTED arrives"]
+```
+
+### Prepare the replacement roots
+
+1. Copy and validate both handle lists, deduplicate the publish list and
+   hold the combined metadata capacity for births and retirements. Freeze
+   the participating Spaces together. Prevent new writable grants, close
+   all writable aliases and park conflicting writers before sampling
+   bytes. Keep the objects alive. During preparation revalidate identity,
+   authority, ownership, reservations and retirement conditions such as
+   UNHELD after each unlock. Account for transfers, growth, last close
+   and writer exit. On refusal release any preparation scratch, preserve
+   the edits and their promises for retry and consume no handles.
+2. Stage remaining dirty frames through the same block writer used for
+   eviction. Keep the frame read-only and reloadable if useful. Preserve
+   cached base nodes, sparse block zero, diff shadows and checked rewrite
+   credits. A failed stage leaves the latest bytes authoritative. Once
+   staged, a replacement is just a block number and a leaf pointer.
+   A discard supplies the v7 zero subtree without allocating an edit.
+3. Walk each Space's pending bits and sorted edits together. Feed the
+   replacements directly to `path_move` and `level_finish`. In the example,
+   moving from 17 to 620 finishes the first group of 512 blocks. Moving
+   to 1400 finishes the second. Finish the third and then the root.
+   Consume each node's reserved pair where it is written and return
+   unused capacity when safe. Reuse one path of at most four levels
+   across Spaces. Save one proposed root per Space. Leave committed roots
+   and old places intact. An unrelated flush sees the old trees and excludes
+   all private leaves and upper nodes.
+
+### Account for pages and publish
+
+The hard case is block 17. Its new leaf may borrow 511 old pages. The
+replaced page might still belong to a clone, including one changing in
+this commit. Decide ownership by physical place across the whole family.
+Release each place losing its last durable owner exactly once. Pins and
+flush order still govern when it can be reused.
+
+**Open implementation question for 7c.** First try the existing
+`temporary`, `next` and `prior` bitmaps with one publisher. Finish all
+recoverable checks and stabilize their inputs before changing ownership.
+Defer new flush starts while applying adoptions and releases in bounded
+batches. A flush already writing its frozen image can continue.
+Keep conflicting pins, clone
+changes and reclamation from observing or invalidating partial accounting.
+Existing readers must remain usable. The publisher must be able to finish
+without waiting for a flush it prevents. Once accounting is irreversible,
+Bedrock must finish publication even if the caller exits.
+
+Prove this in the [store model](../lib/test/ostore_test.c) first. A
+successful precheck cannot guarantee that a later device read succeeds.
+If accounting still needs fallible reads, prepare the ownership changes
+privately before applying them. Measure the memory cost and bound the
+work to apply and discard them. One extra bit per device page would
+cost 32 MiB per TiB. Avoid a transaction-sized list of page changes.
+
+Install the roots, owner-first births and unlinks together under the
+lock. Assign one generation, make the matching allocation state available
+to the next flush and notify watchers once per watching handle. Preserve
+the existing generation rules for writes that restore the original bytes,
+metadata alone and empty commits. Readers keep their pins until close.
+Only SYNC waits for this commit to become durable.
+
+Bound work per lock hold, including revocation, bitmap changes, retirement,
+cleanup and notification. Measure the longest hold, the delay to a new
+flush and a small independent writer's progress. The current
+[spill](measurements/dirty-pool.md) and [publication](measurements/publication.md)
+measurements give baselines. Keep the 1,024-block limit until the bounds
+and progress checks hold.
 
 ## Pressure and addresses
 
@@ -421,15 +488,32 @@ history and the stored-data contract.
    [Guest checks](snapshots.md#5-checks) exercise
    revision readers, replicator watches and pressure.
    [Mapping, notification and memory costs](measurements/revision-pins.md)
-7. **Stream one atomic commit.** Remove `commit_blocks`,
-   `SPACE_DIRTY_MAX`, the combined refusal in `commit_check`,
-   `OSTORE_TX_BLOCKS_MAX`, `TX_RANGES` and the 8,192-entry
-   `tx_range` allocation. Replace the maximum-transaction growth
-   assertion in `bedrock/store.c`. Convert boot and RAM snapshot callers
-   to the same bounded path. Keep the independent 64 publish and
-   16 delete handle bounds. Exercise 1,025 blocks in one Space and
-   across Spaces, a coupled birth and retirement, and the full editor
-   example with a power cut at each publication edge.
+7. **[Stream one atomic commit](#streaming-one-atomic-commit).** Keep the
+   independent bounds of 64 publish and 16 delete handles.
+
+   - **7a. Share block staging.** Unify the resident commit and eviction
+     writers. Check identical bytes after reload, rewrite, refusal and
+     retry. Compare sparse and dense commits with and without eviction.
+     Check hashing and verification work as well as elapsed time.
+   - **7b. Stream ordered replacements.** Remove `commit_list`,
+     `commit_blocks`, transaction-wide sizing (`ostore_tx_size`) and
+     reservation gathering, `TX_RANGES` and the 8,192-entry `tx_range`
+     array. Convert boot and RAM snapshot writers to the same bounded
+     primitives. Retain the pending
+     bitmap and the existing admission limit.
+   - **7c. Separate preparation from publication.** Prove page accounting,
+     then bound lock holds in Bedrock. Interleave other flushes, two
+     changing relatives, pin release, read failure and writer exit.
+     Cut power at every publication edge. Reopen and check all roots,
+     generation, reachability and exact free counts. Exercise coupled
+     birth and retirement and measure an independent writer under load.
+   - **7d. Remove the block ceiling.** Delete `SPACE_DIRTY_MAX`,
+     `OSTORE_TX_BLOCKS_MAX`, the combined refusal in `commit_check` and
+     limit-specific diagnostics. Base growth checks on actual reservations
+     and bounded individual operations. Verify 1,025 blocks in one Space
+     and across Spaces. Run the full 3 GiB editor example on a 2 GiB guest,
+     including power cuts, abandonment and full-device refusal.
+
 8. **Make binding implicit.** First bind the heap at start and delete
    `map_try`, `map_blocks` and `map_grown` in `cell/heap.c`. Then
    bind guarded views on open, switch KV, G roots and extent callers

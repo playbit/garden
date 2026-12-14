@@ -11,15 +11,15 @@
  * promised already and the host has not backed yet, and what it keeps
  * free (bedrock/room.c, ROOM_KEPT), and says whether the rest holds what is
  * asked. A cell's start, a unit of a cell's RAM at its first touch, a
- * step of a cell's capability table, a Memory object's creation and a
+ * step of a cell's capability table, a Memory object or Channel's creation and a
  * unit of the block pool ask (bedrock/main.c, start_memory; bedrock/cell.c,
  * ram_access and cell_cap_grow; bedrock/cap.c, object_create_memory;
  * bedrock/space.c, unit_room), and the answer no is SYS_E_FULL to the cell,
  * for a unit of RAM its refusal (bedrock/cell.c, ram_refuse), or for a unit
  * the eviction of a clean block's (bedrock/space.c, unit_take).
  *
- * Four sums count missing pages for Bedrock's own mappings, Memory objects,
- * cell RAM past the first block, and sparse space units including
+ * Four sums count missing pages for Bedrock's own mappings, Memory objects
+ * and the I/O pool, cell RAM past the first block, and sparse space units including
  * shadows. A sparse unit retains its charge until it is released. Its
  * zero pages stay holes until accessed. Linux may allocate shmem on a
  * read, including a read through a read-only window. Recount shared
