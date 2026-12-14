@@ -134,6 +134,43 @@ fn aliases both bool, resume bool = {
   }
 }
 
+-- An immediately accepted send moves the owner of the shared pull.
+-- Waiting for the reply in that same doorbell would leave the child
+-- blocked sending 42 to the other reader before it can reply.
+fn trigger storage rchan rchan int, tx wchan int, reply wchan int = {
+  let moved = try recv storage
+  drop moved
+  try send tx 42
+  try send reply 1
+}
+
+fn timeout = {
+  std.time.sleep 1sec
+  panic "did not rearm alias before wait"
+}
+
+fn moveowner = {
+  let tx, rx = channel int
+  let give, get = channel rchan int 1
+  let _ = try spawn cell giveback (clone rx) give
+  let alias = try recv get
+  let store, input = channel rchan int 1
+  let reply, answer = channel int
+  let _ = try spawn cell trigger input tx reply
+  let report, done = channel bool 2
+  let timer = spawn coro timeout ()
+  let owner = spawn coro take (clone rx) (clone report)
+  let other = spawn coro take alias report
+  yield ()
+  drop owner
+  assert !try recv done
+  try send store rx
+  let value = try recv answer
+  assert value == 1 && try recv done
+  try await other
+  drop timer
+}
+
 fn gift tx wchan wchan int, end wchan int = { assert !send tx end }
 fn forget tx wchan wchan int = { drop tx }
 
@@ -190,5 +227,6 @@ fn main = {
   aliases true false
   disposed ()
   across ()
+  moveowner ()
   print "channel_cancel: ok\n"
 }

@@ -34,6 +34,10 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
             }
             continue;
         }
+        /* Moving the owner of a shared pull retires it in Bedrock.
+         * g_reader_left must rearm the alias before WAIT can sleep. */
+        if (x->kind[i] == G_K_R && ch->aliased && ch->credits > ch->polled)
+            return 0;
         int same = ch == rc && (x->kind[i] == G_K_R || rc->bedrock_w == rc->bedrock_r);
         if (same || held != 1 || ch->recvq != 0 || ch->sendq != 0
             || (x->kind[i] == G_K_R && ch->count != 0))
