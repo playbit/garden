@@ -47,6 +47,7 @@ struct store_edit {
     struct ostore_private work;
 };
 struct store_space_state {
+    struct space_pin*  pins;
     uint64_t           incarnation;
     uint32_t           units, dirty, discarded;
     uint32_t           object; /* pending bitmap row while dirty or discarded is nonzero */
@@ -139,6 +140,11 @@ uint64_t store_dying(void);
 
 /* ---- Blocks ----------------------------------------------------------- */
 
+/* The window owns the pin until close. Its leaf survives publication. */
+int64_t store_pin(
+    uint32_t space, uint32_t index, struct ostore_pin* pin, struct ostore_hold* words);
+int64_t store_pin_read(const struct ostore_pin* pin, uint8_t* dst, struct ostore_block* node);
+void    store_unpin(struct ostore_pin* pin);
 /* The block's content into dst (SYS_BLOCK_SIZE bytes) and its level-1
  * node into node, every page checked against its hash; zero, with the
  * zero page's hashes, when the block holds only zeros. -1 when it cannot
@@ -191,7 +197,8 @@ int64_t store_tx_end(void);
  * there is no flush. store_flush_write, by the thread that began, holding
  * no lock: the records and the free space, fsync, the superblock, fsync.
  * store_flush_end, under the lock, by whoever finds the flush written: the
- * places released before the begin are free; the generation on the drive.
+ * places released before the begin are free unless pinned. Returns the
+ * generation on the drive.
  * Transactions and record changes go on between a begin and its end, into
  * the next flush. */
 uint64_t store_flush_begin(void);

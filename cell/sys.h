@@ -481,8 +481,8 @@
 #define SYS_SPACE_PRIVATE   0x10 /* exclude from general tree discovery and id-only open */
 #define SYS_SPACE_DELETABLE 0x8  /* created by a cell with explicit retirement authority */
 /* SPACE_MAP's e (docs/kvr.md 2): the blocks at their committed revision,
- * read-only whatever the handle's rights and pinned there, each in a pool
- * unit of its own; 0 maps the live blocks. SYS_EVENT_REVISION says when
+ * read-only whatever the handle's rights. The revision survives eviction
+ * of the blocks. 0 maps the live blocks. SYS_EVENT_REVISION says when
  * the space commits a newer one. */
 #define SYS_SPACE_MAP_SNAPSHOT 0x1
 /* The largest space a cell may map at once: every window it has. */
@@ -495,7 +495,7 @@
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
- * access through a live window. A snapshot pins its frame. A live write
+ * access through a live or snapshot window. A live write
  * can leave the pool after its grants are revoked and its bytes staged.
  * The edit belongs to the Space across eviction and writer exit.
  * Pending blocks including discards must fit one COMMIT per Space.
@@ -801,16 +801,14 @@
                                 /* maps one of the blocks or the range is    */
                                 /* outside the space; SYS_E_BOUNDS when d is */
                                 /* not in RAM; SYS_E_FULL when the cell has  */
-                                /* no run of count free windows. A live map  */
-                                /* loads nothing: a block is loaded at the   */
-                                /* first access through its window, and the  */
-                                /* cell ends there when the block pool has   */
-                                /* no unit for it or the block cannot be     */
-                                /* read: a page fails its hash, or both      */
-                                /* copies of a node do. A SNAPSHOT map loads */
-                                /* its blocks: SYS_E_FULL when the pool has  */
-                                /* no unit, SYS_E_IO when a block cannot be  */
-                                /* read.                                     */
+                                /* no run of count free windows. A snapshot  */
+                                /* verifies and pins each committed leaf,    */
+                                /* returning SYS_E_FULL for lack of pin      */
+                                /* storage or SYS_E_IO on a failed read.     */
+                                /* Either view can fault on first access or  */
+                                /* after eviction. The cell ends on a fault  */
+                                /* if there is no frame or verification      */
+                                /* fails.                                    */
 #define SYS_OP_SPACE_GROW 14    /* a = handle (WRITE), b = blocks to add, at */
                                 /* least 1. result = the new block count, or */
                                 /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX or   */

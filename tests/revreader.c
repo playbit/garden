@@ -105,32 +105,37 @@ static uint64_t us_of(uint64_t ticks) {
     return ticks * 1000000u / cell_ticks_per_second();
 }
 
+struct snapshot_time {
+    uint64_t map, through_read; /* microseconds from the start of SPACE_MAP */
+};
+
 /* A snapshot of the space with id through a handle of its own, timed,
  * its bytes checked: the handle, for the caller to close. */
-static int64_t snapshot_timed(const uint64_t id[2], uint64_t blocks, uint64_t* us) {
+static int64_t snapshot_timed(const uint64_t id[2], uint64_t blocks, struct snapshot_time* time) {
     int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "a handle for a snapshot");
     uint64_t va = cell_space_reserve(h, blocks);
     EXPECT(va != 0, "slots for the snapshot");
     uint64_t t0 = cell_ticks();
     EXPECT(cell_space_snapshot_at(h, 0, blocks, va, NULL) == 0, "the snapshot maps");
-    *us = us_of(cell_ticks() - t0);
+    uint64_t mapped = cell_ticks();
     for (uint64_t b = 0; b < blocks; b++) {
         EXPECT(
             *(volatile uint8_t*)(va + b * SYS_BLOCK_SIZE) == (uint8_t)(b + 1),
             "the snapshot's bytes");
     }
+    uint64_t read = cell_ticks();
+    time->map = us_of(mapped - t0);
+    time->through_read = us_of(read - t0);
     return h;
 }
 
-/* A snapshot of blocks blocks of a space of its own, written and
- * committed first, three times (docs/snapshots.md 7): under the writer's
- * handle, which is the copy; with the writer's handle closed, which
- * shares the block's unit; and once nothing maps it, which reads the
- * drive. The costs in microseconds. */
-static void snapshot_cost(uint64_t blocks, uint64_t us[3]) {
-    uint64_t id[2];
-    int64_t  h = cell_space_create(cell_store_handle(), blocks, 0, id);
+/* Time a fresh pin under the writer, a second reader while the first
+ * still has grants, and a fresh pin after both readers close. */
+static void snapshot_cost(uint64_t blocks) {
+    struct snapshot_time us[3];
+    uint64_t             id[2];
+    int64_t              h = cell_space_create(cell_store_handle(), blocks, 0, id);
     EXPECT(h > 0, "a space of its own");
     uint8_t* p = cell_space_map(h, 0, blocks);
     EXPECT(p != NULL, "the space maps");
@@ -138,12 +143,22 @@ static void snapshot_cost(uint64_t blocks, uint64_t us[3]) {
         p[b * SYS_BLOCK_SIZE] = (uint8_t)(b + 1); /* every block a revision */
     }
     EXPECT(cell_commit(&h, 1, 0) > 0, "the space commits");
-    int64_t copy = snapshot_timed(id, blocks, &us[0]);
+    int64_t first = snapshot_timed(id, blocks, &us[0]);
     EXPECT(cell_space_close(h) == 0, "the writer's handle closes");
     int64_t shared = snapshot_timed(id, blocks, &us[1]);
-    EXPECT(cell_space_close(copy) == 0 && cell_space_close(shared) == 0, "the snapshots close");
+    EXPECT(cell_space_close(first) == 0 && cell_space_close(shared) == 0, "the snapshots close");
     int64_t drive = snapshot_timed(id, blocks, &us[2]);
     EXPECT(cell_space_close(drive) == 0, "the last snapshot closes");
+    SAY("revreader: snapshot blocks ");
+    put_u64(blocks);
+    SAY(", map / through first read of each block in us (writer open, shared, reopened)");
+    for (uint32_t i = 0; i < 3; i++) {
+        SAY(" ");
+        put_u64(us[i].map);
+        SAY("/");
+        put_u64(us[i].through_read);
+    }
+    SAY("\n");
 }
 
 /* CHECK i: the committed round is i, after i REVISION events. */
@@ -206,23 +221,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 SAY("revreader: a REVISION ");
                 put_u64(delay_sum / (ROUNDS - 1) / 1000); /* checks 1 to 9 measure one each */
                 SAY(" us after its commit's call on average over nine, by the host's clock\n");
-                uint64_t one[3];
-                uint64_t many[3];
-                snapshot_cost(1, one);
-                snapshot_cost(32, many);
-                SAY("revreader: a snapshot of 1 block in ");
-                put_u64(one[0]);
-                SAY(" us under the writer's handle, ");
-                put_u64(one[1]);
-                SAY(" us shared, ");
-                put_u64(one[2]);
-                SAY(" us from the drive; of 32 blocks in ");
-                put_u64(many[0]);
-                SAY(", ");
-                put_u64(many[1]);
-                SAY(" and ");
-                put_u64(many[2]);
-                SAY(" us\n");
+                snapshot_cost(1);
+                snapshot_cost(32);
                 SAY("revreader: ");
                 put_u64(ROUNDS);
                 SAY(" rounds read at their committed revisions, never the live one; now a "

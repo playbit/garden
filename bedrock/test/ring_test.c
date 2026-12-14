@@ -22,7 +22,7 @@
  * inside a large revoke and a reap. The RAM trace walks committed units
  * over the boot block, aliases high pages on a stack and reuses the slot.
  * The Space trace follows a live
- * writer and a pinned revision across a split, commit, discard, close
+ * writer and a pinned revision across eviction, commit, discard, close
  * and eviction over a buffer-backed store. Check the grants against the
  * live cells after each ring slot as well as at the end of each step.
  *
@@ -207,6 +207,7 @@ static struct {
     uint32_t       nshared;
     struct shared  shared[SHARED];
     uint32_t       unmap_at;           /* run peer_op during this large revoke */
+    bool           corrupt_reads;      /* damage both node copies in the read buffer */
     bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
     uint64_t       try_handle;         /* lender probes its reserved handle during reap */
     uint64_t       incarnation[CELLS]; /* the task made in each slot */
@@ -686,8 +687,8 @@ static void check_windows(struct cell* c, uint32_t windows) {
     CHECK(windows == maps - revoked); /* no other grant survives a close, move or loan */
 }
 
-/* A live window can be empty between faults. A snapshot must already
- * have its read-only grant. A busy task cannot run until the old grant
+/* Both live and snapshot frames can be evicted.
+ * A busy task cannot run until the old grant
  * of an unsettled window is replaced or revoked. */
 static void check_spaces(struct cell* c, uint32_t grants) {
     CHECK(c->space_window_top <= SYS_SPACE_WINDOWS);
@@ -706,7 +707,7 @@ static void check_spaces(struct cell* c, uint32_t grants) {
         store_space_info(w->space, id, &blocks, &generation, &flags);
         CHECK(w->index < blocks);
         uint64_t h = SYS_HANDLE(k->generation, w->cap);
-        bool     snapshot = w->flags & WINDOW_SNAPSHOT;
+        bool     snapshot = w->pin != NULL;
         bool     open = w->flags & WINDOW_OPEN;
         CHECK((k->rights & SYS_RIGHT_SNAPSHOT) ? snapshot : (k->rights & SYS_RIGHT_READ));
         CHECK(!!(w->flags & WINDOW_WRITABLE) == (!snapshot && !!(k->rights & SYS_RIGHT_WRITE)));
@@ -733,7 +734,7 @@ static void check_spaces(struct cell* c, uint32_t grants) {
             continue;
         }
         if (w->unit == UINT32_MAX) {
-            CHECK(!g && !snapshot && !open);
+            CHECK(!g && !open);
         } else if (!g) {
             CHECK(c->stopping); /* host refused the grant */
         } else {
@@ -1513,6 +1514,8 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
     memcpy(buf, (uint8_t*)dev + page * OSTORE_PAGE_SIZE, pages * OSTORE_PAGE_SIZE);
+    if (m.corrupt_reads && pages)
+        ((uint8_t*)buf)[0] ^= 1;
 }
 
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
@@ -5372,7 +5375,7 @@ static const uint8_t* mapped_block(uint32_t slot, uint64_t va, int prot) {
 
 /* Give B two views of the same Space. Its live READ handle sees writes,
  * its SNAPSHOT handle only committed bytes. Refuse the second snapshot
- * unit after mapping the first. Nothing of the failed range may survive. */
+ * pin after capturing the first. Nothing of the failed range may survive. */
 static struct sys_slot pin_snapshot(struct sys_slot map, uint64_t generation, uint64_t* reader) {
     struct cell*          a = bedrock_cell(0);
     struct cell*          b = bedrock_cell(1);
@@ -5402,7 +5405,10 @@ static struct sys_slot pin_snapshot(struct sys_slot map, uint64_t generation, ui
     snap.f = SYS_EXTENT_VA;
     CHECK(mail_op(1, snap) == SYS_E_RIGHTS);
     snap.e = SYS_SPACE_MAP_SNAPSHOT;
-    host_refuse = 3; /* room, task_map, room */
+    m.corrupt_reads = true;
+    CHECK(mail_op(1, snap) == SYS_E_IO && !b->space_window_top);
+    m.corrupt_reads = false;
+    host_refuse = 2; /* one room check per pin */
     CHECK(mail_op(1, snap) == SYS_E_FULL && !host_refuse && !b->space_window_top);
     CHECK(mail_op(1, snap) == (int64_t)snap.f);
     const struct sys_space_info* info = (void*)cell_ram_at(b, snap.d);
@@ -5500,13 +5506,14 @@ static void busy_huge_pool(void) {
 /* Two spills from B would leave both frames held. The only reusable
  * backing is A's unmapped write, after them in the dirty queue. */
 static void busy_dirty_pool(void) {
+    space_test_limit = 3;
     struct sys_slot map = {
         .op = SYS_OP_SPACE_MAP, .b = 1, .d = out(sizeof(struct sys_space_info)), .f = SYS_SPACE_VA
     };
     for (uint32_t k = 0; k < 2; k++) {
         uint32_t slot = 1 - k;
         map.a = (uint64_t)space_paid(bedrock_cell(slot), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
-        uint64_t grow = slot ? 1 : 574;
+        uint64_t grow = 1;
         CHECK(
             mail_op(slot, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = map.a, .b = grow })
             == (int64_t)grow + 2);
@@ -5518,13 +5525,6 @@ static void busy_dirty_pool(void) {
     ((uint8_t*)mapped_block(0, map.f, 3))[0] = 41;
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
     map.b = 2;
-    map.c = 573;
-    map.e = SYS_SPACE_MAP_SNAPSHOT;
-    CHECK(mail_op(0, map) == (int64_t)map.f);
-    map.b = 575;
-    map.c = 1;
-    map.e = 0;
-    map.f += 573 * SYS_BLOCK_SIZE;
     CHECK(mail_op(0, map) == (int64_t)map.f);
     while_reader_busy(
         (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f, .b = SYS_RIGHT_READ }, false);
@@ -5536,6 +5536,7 @@ static void busy_dirty_pool(void) {
     CHECK(mail_op(0, map) == (int64_t)map.f);
     trace_fault(0, map.f, false, false);
     CHECK(mapped_block(0, map.f, 1)[0] == 41);
+    space_test_limit = 0;
 }
 #endif
 
@@ -5690,6 +5691,8 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
         .f = SYS_EXTENT_VA
     };
     CHECK(mail_op(0, map) == (int64_t)map.f);
+    const struct sys_space_info* info = (void*)cell_ram_at(a, map.d);
+    CHECK(info->rights == (SYS_RIGHT_READ | SYS_RIGHT_WRITE));
     uint64_t high = map.f + SYS_BLOCK_SIZE;
     trace_fault(0, high + off, true, false);
     ((uint8_t*)mapped_block(0, high, 3))[off] = 41;
@@ -5706,6 +5709,9 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     CHECK(mail_op(0, commit) > 0 && mapped_block(0, va, 1)[off] == 42);
     map.e = SYS_SPACE_MAP_SNAPSHOT;
     CHECK(mail_op(0, map) == (int64_t)map.f);
+    CHECK(info->rights == SYS_RIGHT_READ);
+    trace_fault(0, high, false, false);
+    trace_fault(0, map.f, false, false);
     CHECK(!mapped_block(0, high, 1)[off] && !mapped_block(0, map.f, 1)[off]);
     CHECK(mail_op(0, unmap) == 0);
     struct sys_block_range range = { (uint32_t)((va - SYS_SPACE_VA) / SYS_BLOCK_SIZE), 1 };
@@ -5718,12 +5724,14 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     commit.b = 3;
     CHECK(mail_op(0, commit) > 0);
     CHECK(mail_op(0, map) == (int64_t)map.f);
+    trace_fault(0, high, false, false);
+    trace_fault(0, map.f, false, false);
     CHECK(mapped_block(0, high, 1)[off] == 41 && mapped_block(0, map.f, 1)[off] == 43);
     trace_fault(0, va + off, false, false);
     CHECK(!mapped_block(0, va, 1)[off]);
 }
 
-/* Keep just the working block and its pinned shadow. B is stopped
+/* Allow one frame of each kind. B is stopped
  * with an outstanding READ grant as A spills both WRITE aliases. */
 static void spill_trace(
     struct sys_slot map, uint64_t owner, uint64_t alias, uint32_t block, uint64_t off) {
@@ -5748,14 +5756,14 @@ static void spill_trace(
     struct sys_slot load = { .op = SYS_OP_SPACE_PREPARE, .a = pressure.f, .b = SYS_RIGHT_READ };
     uint64_t        gen = store_flush_target(), free = store_available();
     uint32_t        head = b->cq_head, events = a->cq_head;
-    space_test_limit = 2;
+    space_test_limit = 1;
     while_reader_busy(load, true);
     CHECK(!grant_at(0, va) && !grant_at(0, second.f) && !grant_at(1, va));
-    CHECK(mapped_block(1, pin, 1)[off] == 11);
+    CHECK(!grant_at(1, pin));
     CHECK(store_flush_target() == gen && store_available() == free);
     struct sys_slot prepare = { .op = SYS_OP_SPACE_PREPARE, .a = second.f };
     CHECK(mail_op(0, prepare) == SYS_E_FULL); /* pressure's grant is kept */
-    CHECK(!grant_at(0, second.f) && mapped_block(1, pin, 1)[off] == 11);
+    CHECK(!grant_at(0, second.f) && !grant_at(1, pin));
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = owner }) == 0);
     trace_fault(1, va, false, false);
     CHECK(mapped_block(1, va, 1)[off] == 22);
@@ -5765,20 +5773,19 @@ static void spill_trace(
     CHECK(mapped_block(1, va, 1)[off] == 23);
 
     /* Snapshot after reload. The earlier pin is still on revision 11. */
-    space_test_limit = 3;
     struct sys_slot late = second;
     late.a = (uint64_t)mail_op(
         0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = map.a, .b = SYS_RIGHT_SNAPSHOT });
     late.e = SYS_SPACE_MAP_SNAPSHOT;
     late.f += 2 * SYS_BLOCK_SIZE;
-    CHECK(mail_op(0, late) == (int64_t)late.f && mapped_block(0, late.f, 1)[off] == 11);
+    CHECK(mail_op(0, late) == (int64_t)late.f && !grant_at(0, late.f));
     CHECK(mail_op(0, pressure) == (int64_t)pressure.f);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
     CHECK(mail_op(0, map) == (int64_t)map.f);
     trace_fault(0, other, false, false);
     CHECK(mail_op(0, load) == 0 && !grant_at(0, second.f) && !grant_at(1, va));
     CHECK(store_flush_target() == gen && a->cq_head == events && b->cq_head == head);
-    CHECK(mapped_block(1, pin, 1)[off] == 11 && mapped_block(0, late.f, 1)[off] == 11);
+    CHECK(!grant_at(1, pin) && !grant_at(0, late.f));
     space_test_limit = 0;
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = late.a }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
@@ -5839,6 +5846,7 @@ static void spill_move(void) {
     watch.e = SYS_SPACE_MAP_SNAPSHOT;
     watch.f += 4 * SYS_BLOCK_SIZE;
     CHECK(mail_op(0, watch) == (int64_t)watch.f);
+    trace_fault(0, watch.f + block * SYS_BLOCK_SIZE, false, false);
     CHECK(!mapped_block(0, watch.f + block * SYS_BLOCK_SIZE, 1)[0]);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = watch.a }) == 0);
     CHECK(!grant_at(0, va));
@@ -5919,32 +5927,29 @@ static void space_trace(void) {
 
     uint64_t        reader;
     struct sys_slot snap = pin_snapshot(map, (uint64_t)first, &reader);
-    CHECK(
-        mapped_block(1, pin, 1)[off] == 11
-        && mapped_block(1, SYS_EXTENT_VA + (1 - block) * SYS_BLOCK_SIZE, 1)[off] == 0);
+    CHECK(!grant_at(1, pin));
     trace_fault(1, pin + off, true, true);
-
+    trace_fault(1, pin + off, false, false);
+    CHECK(mapped_block(1, pin, 1)[off] == 11);
+    /* A second reader shares B's frame. Evict both grants with one
+     * live load, even while B is stopped in a large revoke. */
+    struct sys_slot peer = snap;
+    peer.a = (uint64_t)mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = map.a, .b = SYS_RIGHT_SNAPSHOT });
+    CHECK(mail_op(0, peer) == (int64_t)peer.f);
+    CHECK(mapped_block(0, pin, 1) == mapped_block(1, pin, 1));
     CHECK(mail_op(0, map) == (int64_t)map.f);
-    /* B shares one clean unit through two handles. Only its snapshot
-     * moves to the shadow when A first writes. */
+    trace_fault(0, peer.f + (1 - block) * SYS_BLOCK_SIZE, false, false);
+    space_test_limit = 1;
+    while_reader_busy((struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va }, true);
+    CHECK(!grant_at(0, pin) && !grant_at(1, pin));
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = peer.a }) == 0);
+    space_test_limit = 0;
     trace_fault(1, va + off, false, false);
     trace_fault(1, va + off, true, true);
-    const uint8_t* before = mapped_block(1, pin, 1);
-    CHECK(mapped_block(1, va, 1) == before);
-    /* Deny a free unit of the same kind. The only clean block is
-     * pinned, so a snapshot of the owner's own block must fail. */
-    struct sys_slot competing = snap;
-    competing.a = owner;
-    competing.b = block;
-    competing.c = 1;
-    host_refuse = 1;
-    CHECK(mail_op(0, competing) == SYS_E_FULL && !host_refuse);
-    CHECK(
-        mapped_block(1, va, 1) == before && mapped_block(1, pin, 1) == before && before[off] == 11);
-    while_reader_busy((struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va }, true);
-    CHECK(mapped_block(0, va, 3) == before && mapped_block(1, pin, 1) != before);
+    CHECK(mapped_block(0, va, 3) == mapped_block(1, va, 1));
     ((uint8_t*)mapped_block(0, va, 3))[off] = 22;
-    CHECK(mapped_block(1, va, 1)[off] == 22 && mapped_block(1, pin, 1)[off] == 11);
+    CHECK(mapped_block(1, va, 1)[off] == 22 && !grant_at(1, pin));
     again = mail_op(
         0, (struct sys_slot){ .op = SYS_OP_SPACE_OPEN, .a = owner, .b = id[0], .c = id[1] });
     CHECK(again > 0);
@@ -5956,6 +5961,15 @@ static void space_trace(void) {
     uint64_t                revision[2] = { snap.a, (uint64_t)second };
     CHECK(event->kind == SYS_EVENT_REVISION && event->size == sizeof revision);
     CHECK(!memcmp(event->payload, revision, sizeof revision));
+    /* A damaged cold leaf fails checked preparation without losing
+     * the binding. Repair and retry must still return the old byte. */
+    m.corrupt_reads = true;
+    CHECK(
+        mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = pin, .b = SYS_RIGHT_READ })
+        == SYS_E_IO);
+    m.corrupt_reads = false;
+    CHECK(!grant_at(1, pin));
+    trace_fault(1, pin, false, false);
     CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
     trace_fault(0, va, false, false);
     CHECK(mapped_block(0, va, 1)[off] == 23);
@@ -5981,7 +5995,9 @@ static void space_trace(void) {
     CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
     CHECK(!grant_at(0, other));
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = snap.a }) == 0);
-    CHECK(mail_op(1, snap) == (int64_t)snap.f && mapped_block(1, pin, 1)[off] == 23);
+    CHECK(mail_op(1, snap) == (int64_t)snap.f);
+    trace_fault(1, pin, false, false);
+    CHECK(mapped_block(1, pin, 1)[off] == 23);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
 
     /* Reload after last close. Refusing a free unit forces eviction of
@@ -6133,7 +6149,9 @@ static void space_charge_follows(void) {
         .e = SYS_SPACE_MAP_SNAPSHOT,
         .f = SYS_SPACE_VA
     };
-    CHECK(mail_op(0, map) == (int64_t)map.f && grant_at(0, map.f));
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    trace_fault(0, map.f, false, false);
+    CHECK(grant_at(0, map.f));
     CHECK(as->objects == a0 + 1 && send_space(ah, h, SYS_CAP_MOVE) == 0);
     CHECK(!grant_at(0, map.f));
     CHECK(as->objects == a0 + 1 && bs->objects == b0); /* in transit: a's */
