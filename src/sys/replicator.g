@@ -328,7 +328,9 @@ fn complete result int = {
     print "replicator: served " frames " frames, " bytes " bytes\n"
   } else if result < 0 || lost || applied < 0 then {
     stores[active].want = true
-    print "replicator: pull failed, kept for the next change\n"
+    if result < 0 then {
+      print "replicator: pull failed, error " result ", kept for the next change\n"
+    } else print "replicator: pull failed, kept for the next change\n"
   } else {
     stores[active].synced = true
     stores[active].pulled = target

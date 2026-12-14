@@ -30,7 +30,15 @@ def check_owner(log, rows, total):
         raise RuntimeError(log[-3000:])
 
 
-def link(instances, cut, reload):
+def await_log(name, marker):
+    deadline = time.monotonic() + 20
+    while marker not in console(name):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(console(name)[-3000:])
+        time.sleep(.02)
+
+
+def link(instances, cut, reload, pressure=()):
     def exchange(writer=None):
         start = last = time.monotonic()
         if writer is not None:
@@ -96,6 +104,28 @@ def link(instances, cut, reload):
             peer.connect(str(BUILD / f"{name}.peer.sock"))
             peers.append(peer)
         exchange()
+        if pressure:
+            direct, live = instances
+            for name, refusal in ((direct, "pull failed, error -5"),
+                                  (live, "cell 2 refused a batch, error -5")):
+                log = console(name)
+                if (refusal not in log or "kept for the next change" not in log
+                        or "replicator: pulled " in log or "fault:" in log):
+                    raise RuntimeError(log[-3000:])
+            if not re.search(r"a notice at .*: 2010 in the tree", console(live)):
+                raise RuntimeError(console(live)[-3000:])
+            # Last close returns the two unrelated Spaces' grants. EXITED
+            # starts a round even though neither committed root changed.
+            for name, cell in zip(instances, pressure):
+                garden(name, "stop", "-w", "5", cell)
+            exchange()
+            if not re.search(r"pulled 2010 entries .*?, root ", console(direct)):
+                raise RuntimeError(console(direct)[-3000:])
+            log = console(live)
+            check_owner(log, 1000, 3010)
+            if "cell 2 ended" in log.split("kvrbench: staying")[-1]:
+                raise RuntimeError(log[-3000:])
+            print("direct and live-owner pulls resumed on the same link")
         if reload:
             # Keep the same idle link. The first commit reaches an unowned
             # store. The second must go back through the first live owner.
@@ -110,33 +140,46 @@ def link(instances, cut, reload):
             check_owner(console(instances[0]), 1000, 4020)
 
 
-def run(interrupt):
+def run(interrupt, tight=False):
     with ExitStack() as disks:
         names = []
         for _ in range(2):
             disk = tempfile.NamedTemporaryFile(dir=BUILD, prefix="kvr", suffix=".store.img",
                                                delete=False)
             with disk:
-                disk.truncate(2 << 30)
+                disk.truncate(256 << 20 if tight else 2 << 30)
             path = Path(disk.name)
             disks.callback(path.unlink, missing_ok=True)
             names.append(path.name.removesuffix(".store.img"))
-        for boot in range(1, 3 if interrupt else 5):
+        for boot in range(1, 3 if interrupt or tight else 5):
             with ExitStack() as guests:
                 for name in names:
                     guests.callback(garden, name, "halt")
                     garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
                            "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin",
                            "_build/tests/kvrbench.bin")
-                    deadline = time.monotonic() + 20
+                    if tight and boot == 2:
+                        # Each adds ten entries to the 3,010 committed before halt.
+                        await_log(name, "3020 in the tree, committed")
+                        continue
                     ready = "replicator: cell 2 ended" if boot <= 2 else "kvrbench: staying"
-                    while ready not in console(name):
-                        if time.monotonic() >= deadline:
-                            raise RuntimeError(console(name)[-3000:])
-                        time.sleep(.02)
+                    await_log(name, ready)
+                if tight and boot == 2:
+                    continue
+                pressure = []
+                if tight:
+                    # Only the second store has a live writer (boot 3).
+                    for marker in ("boot 2:", "kvrbench: staying"):
+                        garden(names[1], "load", "_build/tests/kvrbench.bin")
+                        await_log(names[1], marker)
+                    for name in names:
+                        garden(name, "load", "_build/tests/recordroom.bin")
+                        await_log(name, "recordroom: holding")
+                        pressure.append(re.search(r"cell (\d+): .*/recordroom.bin,",
+                                                  garden(name, "cells"))[1])
                 cut = interrupt and boot == 1
-                link(names, cut, reload=interrupt and not cut)
-                if cut:
+                link(names, cut, reload=interrupt and not cut, pressure=pressure)
+                if tight or cut:
                     continue
                 rows = 1010 if interrupt else 1000 if boot % 2 else 10
                 roots = set()
@@ -162,3 +205,4 @@ def run(interrupt):
 if __name__ == "__main__":
     run(True)
     run(False)
+    run(False, tight=True)
