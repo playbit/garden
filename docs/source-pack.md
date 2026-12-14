@@ -88,6 +88,11 @@ and requests going the other way. One allows for a partly drained
 first block. The queue is volatile and a disconnected byte link can
 leave bytes pending until a reader returns.
 
+If a publisher cannot allocate or map another block, it keeps the
+request ID in cell RAM and sends REFUSED after the queued prefix.
+The opening delimiter discards any partial frame. The recipient can
+retry with a fresh GET and reuse objects it already verified.
+
 ## Inventory limits
 
 Offers start at index zero with the requested root and cover the inventory

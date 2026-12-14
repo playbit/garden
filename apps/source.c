@@ -1046,6 +1046,9 @@ static struct peer_block {
     uint32_t start, end;
 } peer_blocks[PEER_BLOCKS];
 static uint32_t peer_count;
+/* One incoming request at a time. Its terminal reply must not depend
+ * on the memory that ran out. A fresh request supersedes the old ID. */
+static uint8_t peer_refusal[SHARE_HEADER];
 
 static int queue_peer(const uint8_t* bytes, uint32_t size) {
     struct peer_block* b = peer_count ? &peer_blocks[peer_count - 1] : NULL;
@@ -1090,6 +1093,16 @@ static void drain_peer(void) {
             peer_count--;
             memmove(peer_blocks, peer_blocks + 1, peer_count * sizeof *b);
         }
+    }
+    if (peer_refusal[0]) {
+        uint8_t  wire[SHARE_WIRE_MAX];
+        uint32_t n = share_encode(peer_refusal, sizeof peer_refusal, wire);
+        int64_t  r = cell_msg_send(peer_port, wire, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
+        if (r == SYS_E_AGAIN)
+            return;
+        if (r != 0)
+            fail("send peer refusal");
+        peer_refusal[0] = 0;
     }
 }
 
@@ -1173,18 +1186,28 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
         return send_ap(AP_RECORD, frame, size);
     uint8_t  wire[SHARE_WIRE_MAX];
     uint32_t n = share_encode(frame, size, wire);
-    if (peer_count)
-        return n && queue_peer(wire, n);
-    for (uint32_t i = 0; i < n;) {
+    uint32_t i = 0;
+    while (!peer_count && !peer_refusal[0] && i < n) {
         uint32_t step = n - i > SYS_MSG_MAX ? SYS_MSG_MAX : n - i;
         int64_t  r = cell_msg_send(peer_port, wire + i, step, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
         if (r == SYS_E_AGAIN)
-            return queue_peer(wire + i, n - i);
+            break;
         if (r != 0)
             return 0;
         i += step;
     }
-    return n != 0;
+    if (i == n)
+        return n != 0;
+    if (!peer_refusal[0] && queue_peer(wire + i, n - i))
+        return 1;
+    /* A GET or WANT fails our own fetch locally. For a response,
+     * finish the remote fetch after the queued prefix. The opening
+     * delimiter of REFUSED also discards an incomplete frame. */
+    if (frame[1] != SHARE_GET && frame[1] != SHARE_WANT) {
+        memcpy(peer_refusal, frame, SHARE_HEADER);
+        peer_refusal[1] = SHARE_REFUSED;
+    }
+    return 0;
 }
 
 /* ---- the store ---------------------------------------------------------- */
