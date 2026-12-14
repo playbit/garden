@@ -39,6 +39,9 @@
 -- expect: E022 captured_arg:2 Shrunk m under a reference into it held elsewhere
 -- expect: E027 captured_view:4 Moved slots[] assigned over, in a, whose handle its form uses after this
 -- expect: E022 captured_view_call:4 Shrunk slots under a reference into it held elsewhere
+-- expect: E027 captured_take:4 Moved slots[] out of a, whose handle its form uses after this
+-- expect: E022 captured_take_call:4 Shrunk slots under a reference into it held elsewhere
+-- expect: E027 captured_take_choice:8 Moved slots[] may take a handle out of a, which its form uses after this
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -196,4 +199,39 @@ fn captured_view_call tx wchan int, other wchan int = {
   let slots = a[0..1]
   slots[0] = tx
   let _ = spawn coro send_slots a (replace_slot slots other)
+}
+
+fn discard_direct value opt wchan int -> int = {
+  if let w = value then drop w
+  7
+}
+
+fn discard_indirect slots view opt wchan int -> int = {
+  if let w = slots[0] then drop w
+  7
+}
+
+fn captured_take tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (discard_direct slots[0])
+}
+
+fn captured_take_call tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (discard_indirect slots)
+}
+
+fn captured_take_choice tx wchan int, other wchan int, first bool = {
+  let a = arr 1 opt wchan int
+  let b = arr 1 opt wchan int
+  let sa = a[0..1]
+  let sb = b[0..1]
+  sa[0] = tx
+  sb[0] = other
+  let slots = if first then sa else sb
+  let _ = spawn coro send_slots a (discard_direct slots[0])
 }

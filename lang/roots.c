@@ -519,6 +519,22 @@ static void borrowed_check(struct stacks* st, uint32_t b, uint32_t n) {
         st->ck, E_MOVED, "Moved", "%s out of %s, whose handle its form uses after this", buf, name);
 }
 
+/* A borrowed binding that a place may reach, or 0. */
+static uint32_t borrowed_place(const struct stacks* st, const struct xr* pl) {
+    if (pl->place.kind != R_BIND)
+        return 0;
+    uint32_t r = pl->place.id;
+    if (bit_get(st->borrowed, r) || bit_get(st->wborrowed, r))
+        return r;
+    /* Bound: the bindings visible, at most SCOPE_MAX. */
+    for (uint32_t b = 1; pl->wide && b < st->bind_count; b++) {
+        if (st->binds[b].depth <= rank_of(st, pl->place)
+            && (bit_get(st->borrowed, b) || bit_get(st->wborrowed, b)))
+            return b;
+    }
+    return 0;
+}
+
 /* An assignment over place n, pl, which holds a handle, or what a
  * reference reaches written through it (not a retarget of the reference,
  * which its caller leaves out): the emitter drops the old handle before
@@ -539,24 +555,9 @@ static void borrowed_check(struct stacks* st, uint32_t b, uint32_t n) {
 static void assigned_check(struct stacks* st, const struct xr* pl, uint32_t n) {
     char buf[TYPE_STR_MAX];
     char name[TYPE_STR_MAX];
-    if (pl->type == TY_ERR || !has_handle(st, type_through(st->ck, pl->type))
-        || pl->place.kind != R_BIND)
-    {
+    if (pl->type == TY_ERR || !has_handle(st, type_through(st->ck, pl->type)))
         return;
-    }
-    uint32_t r = pl->place.id;
-    uint32_t held = 0; /* a binding the place may be that is borrowed */
-    if (bit_get(st->borrowed, r) || bit_get(st->wborrowed, r)) {
-        held = r;
-    }
-    /* Bound: the bindings visible, at most SCOPE_MAX. */
-    for (uint32_t b = 1; pl->wide && held == 0 && b < st->bind_count; b++) {
-        if (st->binds[b].depth <= rank_of(st, pl->place)
-            && (bit_get(st->borrowed, b) || bit_get(st->wborrowed, b)))
-        {
-            held = b;
-        }
-    }
+    uint32_t held = borrowed_place(st, pl);
     if (held == 0) {
         return;
     }
@@ -639,14 +640,23 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
          * whatever binding holds it (lang.md 2, "References are
          * read-write") */
         if (opt && b != 0 && (st->binds[b].mut || is_ref_type(st, st->binds[b].type))) {
-            borrowed_check(st, b, m);
-            if (tinfo_get(st, out->type, 0)->has_mapping) {
-                if (!(pos & P_KEPT) || out->wide || out->far) {
-                    shrunk_check(st, out, m, 0);
-                } else {
-                    shrink_note(st, out->place); /* kept here, gone from the caller's place */
-                }
+            uint32_t held = borrowed_place(st, out);
+            if (held != 0 && held != b && out->wide) {
+                check_error(
+                    st->ck,
+                    E_MOVED,
+                    "Moved",
+                    "%s may take a handle out of %s, which its form uses after this",
+                    buf,
+                    bind_name(st, held, root));
+            } else {
+                borrowed_check(st, held ? held : b, m);
             }
+            if (tinfo_get(st, out->type, 0)->has_mapping
+                && (!(pos & P_KEPT) || out->wide || out->far))
+                shrunk_check(st, out, m, 0);
+            else
+                shrink_note(st, out->place); /* the caller loses the handle in this place */
             st->take[m / 8] |= (uint8_t)(1u << (m % 8));
             return;
         }
