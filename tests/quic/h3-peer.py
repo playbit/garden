@@ -150,7 +150,7 @@ async def check(host, mac):
             init = re.search(r"^bedrock: cell (\d+) is init:", console, re.M)
             markers = ["bedrock: all cells exited", "h3_client: verified response after STOP during HEADERS write",
                        "h3_client: verified queued response after CLOSE before request FIN", "quicprovider.g.bin,", "h3_client: descriptor and payload verified through FIN",
-                       *(f"Bedrock: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
+                       *(f"bedrock: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
             if status or any(marker not in console for marker in markers):
                 raise RuntimeError(f"HTTP/3 guest failed\n{console}")
             timings = re.findall(r"h3_client: completion (\d+) us", console)

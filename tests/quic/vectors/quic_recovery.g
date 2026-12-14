@@ -161,15 +161,47 @@ fn sendlimits = {
     assert recovery.sendat s == 0
     assert recovery.sent s 0 i 0 1200 true
   }
-  assert recovery.sendat s == recovery.SEND_INTERVAL && !recovery.cansend s 1200
+  assert recovery.sendat s == MS / 10 && !recovery.cansend s 1200
   assert recovery.sent s 2 0 0 0 false
   acknowledge s 2 0 0 0 MS e
-  assert s.firstsample < 0 && recovery.sendat s == recovery.SEND_INTERVAL
+  assert s.firstsample < 0 && recovery.sendat s == MS / 10
   s.handshakekeys = true
   let a = recovery.timer s MS
   assert a.space == 1 && !a.loss
   recovery.expire s a a.time e
   assert e.probe
+}
+
+-- A full initial flight doubles the window. After the first sample,
+-- both an idle restart and a late wake respect the same burst bound.
+fn pacing = {
+  use std.quic.recovery
+  var s = recovery.State { }
+  var e = recovery.Events { }
+  recovery.init s 1200
+  for i in 0..10 { assert recovery.sent s 2 i 0 1200 true }
+  acknowledge s 2 0 9 0 MS e
+  assert s.window == 24000 && recovery.spacing s == 50000
+  let now = 20 * MS
+  for i in 10..20 {
+    assert recovery.sendat s <= now
+    assert recovery.sent s 2 i now 100 true
+  }
+  assert recovery.sendat s == now + 50000
+  assert recovery.sent s 2 20 now 0 false
+  assert recovery.sendat s == now + 50000
+  for i in 21..23 {
+    assert recovery.sendat s <= now + 125000
+    assert recovery.sent s 2 i (now + 125000) 100 true
+  }
+  assert recovery.sendat s == now + 150000
+  s.window = 12000
+  assert recovery.sendat s == now + 200000
+  s.smoothed = 0
+  assert recovery.spacing s == 1
+  assert recovery.sent s 2 23 (recovery.NEVER - 1) 100 true
+  for i in 24..33 { assert recovery.sent s 2 i (recovery.NEVER - 1) 100 true }
+  assert recovery.sendat s == recovery.NEVER
 }
 
 fn sparseacks = {
@@ -200,6 +232,7 @@ fn sparseacks = {
 
 fn main = {
   sendlimits ()
+  pacing ()
   sparseacks ()
   reportdelay ()
   early ()

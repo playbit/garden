@@ -290,6 +290,13 @@ most 8 KiB left across all streams.
 RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
+A connection can spend ten pacing tokens across turns. Before the first
+RTT sample a token returns every 100 µs. Then divide the smoothed RTT
+by the number of whole maximum datagrams in the congestion window,
+with a one-nanosecond floor. Each in-flight packet costs one token,
+including short ones. Pure ACKs are free. A PTO probe may still go
+through a closed window. The independent byte and packet limits apply
+even when a late wake has restored all ten tokens.
 
 The [client conformance table](quic-conformance.md) maps RFC obligations to evidence,
 profile limitations and open checks. Use a built checkout for the vectors and independent peers.

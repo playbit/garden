@@ -43,6 +43,7 @@ type State = rec
   backoff int,
   activity int,
   pacetime int,
+  debt int,
   validated bool,
   confirmed bool,
   handshakekeys bool
@@ -53,11 +54,30 @@ type Alarm = rec time int, space int, loss bool
 const NEVER int = 0x7fffffffffffffff
 const GRANULARITY int = 1000000
 
--- Bound a burst to ten in-flight datagrams. After that, release a token
--- every tenth of a timer tick. ACK-only packets consume no token.
-const SEND_INTERVAL int = GRANULARITY / 10
+-- RFC 9002 section 7.7. Budget one congestion window per smoothed
+-- RTT at full datagram size. A short packet still costs one token.
+-- Before the first sample keep the initial ten packets per timer tick.
+fn spacing s ref State -> int = {
+  if s.firstsample < 0 then return GRANULARITY / 10
+  larger 1 (s.smoothed / (s.window / s.mss))
+}
 
-fn sendat s ref State -> int = larger 0 (s.pacetime - 9 * SEND_INTERVAL)
+-- Whole tokens owed as of pacetime. Keep the partial interval while
+-- draining debt. An idle sender cannot save more than ten packets.
+fn sendat s ref State -> int = if s.debt < 10 then 0 else plus s.pacetime (spacing s)
+
+fn charge s ref State, now int = {
+  let interval = spacing s
+  let paid = (now - s.pacetime) / interval
+  if paid >= s.debt then {
+    s.pacetime = now
+    s.debt = 1
+  } else {
+    s.pacetime = s.pacetime + paid * interval
+    s.debt = smaller 10 (s.debt - paid + 1)
+  }
+}
+
 fn smaller a int, b int -> int = if a < b then a else b
 fn larger a int, b int -> int = if a > b then a else b
 fn plus a int, b int -> int = if a > NEVER - b then NEVER else a + b
@@ -100,7 +120,7 @@ fn sent s ref State, space int, pn int, now int, bytes int, eliciting bool -> bo
     q.pure[pn % 128] = Sample { pn + 1, now }
     return true
   }
-  s.pacetime = plus (larger now s.pacetime) SEND_INTERVAL
+  charge s now
   s.packets[s.npackets] = Sent { space, pn, now, bytes, eliciting }
   s.npackets = s.npackets + 1
   s.flight = s.flight + bytes
