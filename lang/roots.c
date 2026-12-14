@@ -1447,10 +1447,11 @@ uint32_t consumed_name(const struct stacks* st, uint32_t n) {
     return m;
 }
 
-/* A later operand must not drop a handle captured but not yet stored. */
+/* A later operand must not drop a handle captured but not yet stored.
+ * A writable view can change the elements of an immutable collection. */
 static uint32_t hold_capture(struct stacks* st, uint32_t n, const struct xr* v) {
-    if (v->place.kind != R_BIND || !st->binds[v->place.id].mut || !moved_get(st, v->place.id)
-        || !has_handle(st, v->type) || !consumed_name(st, n))
+    if (v->place.kind != R_BIND || !moved_get(st, v->place.id) || !has_handle(st, v->type)
+        || !consumed_name(st, n))
         return 0;
     bit_set(st->borrowed, v->place.id, 1);
     return v->place.id;

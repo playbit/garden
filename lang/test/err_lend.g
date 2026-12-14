@@ -37,6 +37,8 @@
 -- expect: E027 skipped_move:5 Moved m moved at skipped_move:2
 -- expect: E027 captured_arg:2 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 captured_arg:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 captured_view:4 Moved slots[] assigned over, in a, whose handle its form uses after this
+-- expect: E022 captured_view_call:4 Shrunk slots under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -170,4 +172,28 @@ fn use_arg m cap Memory, n int = { assert memsize m == n }
 fn captured_arg = {
   var m = try memcreate 4096
   let _ = spawn coro use_arg m (1 + { m = try memcreate 8192; 4095 })
+}
+
+fn send_slots values arr 1 opt wchan int, n int = {
+  var owned = values
+  if let w = owned[0] then try send w n
+}
+
+fn replace_slot slots view opt wchan int, w wchan int -> int = {
+  slots[0] = w
+  7
+}
+
+fn captured_view tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (1 + { slots[0] = other; 6 })
+}
+
+fn captured_view_call tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (replace_slot slots other)
 }
