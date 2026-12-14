@@ -404,6 +404,14 @@ the existing generation rules for writes that restore the original bytes,
 metadata alone and empty commits. Readers keep their pins until close.
 Only SYNC waits for this commit to become durable.
 
+Exercise [Cell completion](concurrency.md#cell-completion-and-observation)
+on both sides of the publication decision. Stop the writer during
+preparation and again during publication. By the time its owner observes
+completion, no remaining work may rely on that cell's handles or execution
+slot. Make any independent publisher holds explicit. Check that a new
+writer cannot race an unfinished publication and can proceed once those
+holds are released, even if nobody reads a global exit notice.
+
 Bound work per lock hold, including revocation, bitmap changes, retirement,
 cleanup and notification. Measure the longest hold, the delay to a new
 flush and a small independent writer's progress. The current
