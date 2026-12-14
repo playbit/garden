@@ -146,3 +146,30 @@ a regression risk when weighing the smaller Bedrock interface. A useful
 next check is to count clock reads, actual parks and ready-input returns
 in the G scheduler on a quiet host. Preserve the absolute wake deadline
 and the pre-input pumps in any such experiment.
+
+## Lower-load check
+
+After the host's one-minute load average fell, I ran three additional
+pairs with no experimental providers, control first, then reversed, then
+control first. At the start of each block the load average was between
+11.8 and 23.1 on the 18-core Mac. All transfers completed.
+
+| Median [range] | #248 | Final provider |
+|---|---:|---:|
+| Upload MiB/s | 22.88 [16.37–36.37] | 16.81 [11.81–34.72] |
+| Mixed MiB/s | 21.35 [19.99–32.54] | 18.19 [15.89–30.82] |
+| Loaded probe p99 µs | 354 [246–484] | 610 [268–1388] |
+| AP MiB/s | 5.32 [4.49–5.48] | 3.71 [3.50–5.09] |
+
+The direction of the differences persisted. Across all nine final pairs
+the corresponding medians were 20.01 vs 16.81 MiB/s upload, 18.75 vs
+16.56 mixed, 517 vs 1230 µs loaded p99 and 4.49 vs 3.60 MiB/s through
+the AP. Those are medians of individual trials across different host
+loads. None of the prototype handoffs is included.
+
+Separately, three pairs with the same wait4 reporting as the idle check
+measured active provider user plus system CPU per verified MiB. Charge the
+entire process lifetime, including setup and warmup, to 32 MiB. Order as
+above. Control 9.78 ms/MiB [9.52–10.18], final 9.40 [8.82–9.96].
+Median peak RSS was 12980 KiB in both. These figures omit the other tasks
+and time waiting for work. The full path still falls short of 100 MiB/s.
