@@ -112,6 +112,9 @@ fn prepare g ref wgpu.Gpu, kind text.FontKind, id int, coord int, target wgpu.Te
 
 -- A run of one outline face. Placements give the baseline in 26.6 units
 -- from x, y. Weight is the normalized design coordinate plus 16384.
+-- Only the quad shrinks. The shader still maps the whole padded box.
+-- Leave one quantization step for rounded control points and just over
+-- half a device pixel for antialiasing and rasterizer subpixel rounding.
 fn run g ref wgpu.Gpu, kind text.FontKind, k Clip, x float, y float, em f32, weight u32, color u64, placements str, dim u32, target wgpu.TextureView = {
   let units = if kind == text.Cjk then text.cjk.family.tt.units else text.face.units
   if units == 0 then return
@@ -127,8 +130,13 @@ fn run g ref wgpu.Gpu, kind text.FontKind, k Clip, x float, y float, em f32, wei
     let b = e.bounds
     if b.w == 0 then continue
     let box = outline.Bounds { b.x * scale, b.y * scale, b.w * scale, b.h * scale }
+    let left = f32 (x + float px / 64.0)
+    let baseline = f32 (y + float py / 64.0)
+    let pad = high box.w box.h * (outline.PAD / (1 + 2 * outline.PAD) - 1.0 / 65535.0)
+    let m = (f32 0.5 + 1.0 / 64.0) / batch.screen.scale - pad
+    let ink = clipto k (left + box.x - m) (baseline + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
     let next = batch.count
-    contour k (f32 (x + float px / 64.0)) (f32 (y + float py / 64.0)) box color atlas.group dim (u32 ((slot - 1) * outline.WIDTH))
+    contour ink left baseline box color atlas.group dim (u32 ((slot - 1) * outline.WIDTH))
     if batch.count > next then e.part = partnumber
   }
 }
