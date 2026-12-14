@@ -296,7 +296,18 @@ static int reply_header(void) {
         && build_reply.size <= sizeof(struct build_error) + BUILD_DIAG_MAX;
 }
 
+static int peer_event(const struct sys_event* e);
+
 static int compiler_event(const struct sys_event* e) {
+    if (e->kind == SYS_EVENT_ROOM) {
+        /* NOW | ROOM senders share the cell-wide retry at the pending
+         * limit. The raw peer may need it during a compiler wait too. */
+        if (!e->endpoint) {
+            peer_event(e);
+            return 1;
+        }
+        return e->endpoint == (uint64_t)compiler || e->endpoint == retired_compiler;
+    }
     if (e->kind != SYS_EVENT_MESSAGE)
         return 0;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
@@ -354,9 +365,11 @@ static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
+enum compiler_wait { WAIT_INFO, WAIT_ROOM, WAIT_REPLY };
+
 /* Leave unrelated events for the ordinary loop. Wait for arrivals after
  * the scan, even if those events are still unread. */
-static const char* wait_compiler(int info, uint64_t until) {
+static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
     while (compiler && build_now() < until) {
         uint32_t head = cell_event_head();
         bool     handled = false;
@@ -365,38 +378,46 @@ static const char* wait_compiler(int info, uint64_t until) {
             if (!e)
                 break;
             if (compiler_event(e)) {
+                bool room = e->kind == SYS_EVENT_ROOM;
                 cell_event_remove(i);
+                if (want == WAIT_ROOM && room)
+                    return NULL;
                 handled = true;
                 break;
             }
         }
-        if (compiler && (info ? info_ready : complete))
+        if (compiler && ((want == WAIT_INFO && info_ready) || (want == WAIT_REPLY && complete)))
             return NULL;
         if (!handled && cell_wait_after(head, until) == SYS_E_FULL)
             return "build completion queue is full";
     }
     if (!compiler)
         return port_failure ? port_failure : "build port unavailable";
-    return info ? "compiler INFO deadline expired" : "compiler reply deadline expired";
+    if (want == WAIT_ROOM)
+        return "compiler upload deadline expired";
+    return want == WAIT_INFO ? "compiler INFO deadline expired" : "compiler reply deadline expired";
 }
 
-static int send_unit(const void* data, uint32_t size, uint64_t until) {
+/* A ROOM is a hint. Retain this slice until the port accepts it. */
+static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
-    for (uint32_t at = 0; at < size && build_now() < until;) {
-        uint32_t n = size - at;
-        if (n > SYS_MSG_MAX)
-            n = SYS_MSG_MAX;
-        int64_t r;
-        do {
-            r = cell_msg_send(compiler, p + at, n, NULL, 0, 0);
-        } while (r == SYS_E_FULL && build_now() < until);
+    while (size) {
+        if (build_now() >= until)
+            return "compiler upload deadline expired";
+        uint32_t n = size > SYS_MSG_MAX ? SYS_MSG_MAX : size;
+        int64_t  r = cell_msg_send(compiler, p, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
+        if (r == SYS_E_AGAIN) {
+            const char* failure = wait_compiler(WAIT_ROOM, until);
+            if (failure)
+                return failure;
+            continue;
+        }
         if (r != 0)
-            return 0;
-        at += n;
-        if (at == size)
-            return 1;
+            return "build port send failed";
+        p += n;
+        size -= n;
     }
-    return 0;
+    return NULL;
 }
 
 /* Stop new deliveries and release any reply already in the CQ. */
@@ -821,15 +842,18 @@ submit:
     uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
     struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
     complete = 0;
-    const char* failure = wait_compiler(1, until);
-    awaiting_binary = !failure && h.id && send_unit(&h, sizeof h, until)
-                   && send_unit(build_buffer, unit_size, until);
+    const char* failure = wait_compiler(WAIT_INFO, until);
+    if (!failure && !h.id)
+        failure = "compiler job ID exhausted";
+    if (!failure)
+        failure = send_unit(&h, sizeof h, until);
+    if (!failure)
+        failure = send_unit(build_buffer, unit_size, until);
+    awaiting_binary = !failure;
     /* The worker enforces the job deadline. Leave one second for its terminal
      * timeout record to traverse the queues before retiring a silent peer. */
     if (awaiting_binary)
-        failure = wait_compiler(0, until + UINT64_C(1000000000));
-    else if (!failure)
-        failure = "build port send failed or deadline expired";
+        failure = wait_compiler(WAIT_REPLY, until + UINT64_C(1000000000));
     if (!failure) {
         awaiting_binary = 0;
         status = build_result(x);
@@ -958,7 +982,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
         return graph_end(g, 2);
     if (!info_ready) {
-        const char* failure = wait_compiler(1, build_now() + UINT64_C(1000000000));
+        const char* failure = wait_compiler(WAIT_INFO, build_now() + UINT64_C(1000000000));
         if (failure) {
             out_printf(g->err, "source: %s\n", failure);
             return graph_end(g, 2);
@@ -2340,7 +2364,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (lookup_expired())
                 out_put(&sink_err, "source: checked build request expired in the queue\n");
             else {
-                const char* failure = wait_compiler(1, build_now() + UINT64_C(1000000000));
+                const char* failure = wait_compiler(WAIT_INFO, build_now() + UINT64_C(1000000000));
                 if (failure)
                     out_printf(&sink_err, "source: %s\n", failure);
                 else
