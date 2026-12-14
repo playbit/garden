@@ -868,9 +868,11 @@ and CLOSED.
 | `SYS_OP_CAP_CLONE` | 26 | |
 | `SYS_OP_CELL_FORK` | 27 | |
 | `SYS_OP_CELL_READY` | 28 | section 6 |
+| `SYS_OP_MSG_WITHDRAW` | 46 | after `INPUT_CARET`, [withdraw an ordinary offer](#withdrawing-an-ordinary-pending-send) |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit after `SYS_MSG_NOW` |
-| `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
+| `SYS_MSG_OFFER` | 4 | next bit after ROOM, used with ROOM for ordinary sends |
+| `SYS_RECV_CANCEL` | 1 | clear all credit or retire a bounded number of unused pulls on the delivery handle |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_RECV_NOW` | 8 | `MSG_RECV`'s slot flag, the next bit |

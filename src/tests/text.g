@@ -77,9 +77,9 @@ fn main = {
 -- The reference coordinates come directly from Inter's default glyf table.
 -- Change the first child of eacute to eacute, keeping the sfnt valid.
 fn outlines = {
-  use std.text.truetype std.text std.text.inter std.wgpu
+  use std.text.truetype std.text std.text.inter
   var font = arr inter.SIZE byte
-  wgpu.blit font 0 inter.FONT 0 font.len
+  std.blit font inter.FONT
   let f = try truetype.open font
   let space = try truetype.glyph font f 32
   let empty = try truetype.path font f space 0
@@ -104,13 +104,13 @@ fn outlines = {
   if let _ = truetype.path font f accent 0 then panic "text: accepted cyclic glyph"
   font[f.loca.off + 2] = 255
   if let _ = truetype.open font then panic "text: accepted invalid table"
-  wgpu.blit font 0 inter.FONT 0 font.len
+  std.blit font inter.FONT
   let directory = truetype.be font 4 2
   for i in 0..directory {
     if truetype.be font (12 + 16 * i) 4 == 0x676C7966 then font[20 + 16 * i] = 255
   }
   if let _ = truetype.open font then panic "text: accepted invalid table"
-  wgpu.blit font 0 inter.FONT 0 font.len
+  std.blit font inter.FONT
   let last = 12 + 16 * (directory - 1)
   assert truetype.be font last 4 == 0x706F7374
   font[last + 8] = 255

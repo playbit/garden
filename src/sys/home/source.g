@@ -344,7 +344,7 @@ fn empty w int = {
       look.note "The source graph could not be read."
       ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
     }
-    sharing.hashbuttons ()
+    if !data.inspectonly then sharing.hashbuttons ()
   }
 }
 
@@ -377,7 +377,7 @@ fn column level int = {
   use std.ui
   let parent = if level == 0 then data.ROOT else path[level - 1]
   data.wantcolumn parent
-  if level == 0 && data.live then {
+  if level == 0 && data.live && !data.inspectonly then {
     ui.box { w = ui.FILL, padx = 8 } {
       ui.rect { h = 8 }
       sharing.hashbuttons ()
@@ -756,14 +756,14 @@ fn running e int = {
       if data.same data.cells[c].program full then {
         ui.box { row = true, w = ui.FILL, gap = look.GAP, across = ui.Center } {
           ui.box { w = ui.FILL } { runrow c true }
-          if look.button (72000 + data.cells[c].id) "Stop" false then {
+          if !data.inspectonly && look.button (72000 + data.cells[c].id) "Stop" false then {
             data.stop data.cells[c].id
             ui.again ()
           }
         }
       }
     }
-    ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
+    if !data.inspectonly then ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
       if state == data.RunAsked || state == data.RunBuilding then ui.text "Building..." look.GREY else if data.runout () then ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
         data.run full data.listedat
         ui.again ()

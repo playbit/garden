@@ -69,7 +69,8 @@ static const struct builtin builtins[] = {
       "-> rchan T",
       SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
-    { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
+    { "encode", "T -> arr byte", SB_NONE }, /* a flat value's bytes: the inverse of decode */
+    { "std.blit", "view byte, str", SB_NONE },
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
     /* atomics on shared bytes (lang.md 2, "Atomics"; src/std/atomic.g):

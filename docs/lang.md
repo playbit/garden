@@ -949,6 +949,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
+| `std.blit dst src` | none | Copy a `str` into a `view byte` of the same length. Different lengths end the cell before copying. Overlap within one array or mapping works in either direction. Keep distinct mappings of the same bytes disjoint. This bulk copy has no publication barrier. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
 | `recordedit slot off bytes` | `int` | Write to one of 34 independent private edits (slots 0–33). Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |

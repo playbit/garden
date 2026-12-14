@@ -343,7 +343,7 @@
  * 3); a Channel Bedrock makes has depth 16. */
 #define SYS_CHANNEL_DEPTH 16
 
-/* Each pending send holds a slot until its TAKEN or CLOSED reaches the CQ.
+/* A pending slot lasts until withdrawal or TAKEN or CLOSED reaches the CQ.
  * Count each active per-handle wait and each unposted per-handle ROOM
  * separately, even on the same handle. The cell-wide retry costs no slot.
  * 128 matches the language's coroutine table (docs/mailbox.md 3, 13). */
@@ -367,7 +367,8 @@
  * ends give no ROOM on SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* With ROOM, an ordinary blocking send. The sender may withdraw its
- * positive sequence until TAKEN or CLOSED. No deferred IF_SENT pull. */
+ * positive sequence until TAKEN or CLOSED. No deferred IF_SENT pull.
+ * The next bit after ROOM. */
 #define SYS_MSG_OFFER 0x4
 /* MSG_RECV: b = 0 clears all credit and returns zero. With b in
  * 1..SYS_CQ_ENTRIES, retire up to b unused credits on this delivery
@@ -377,8 +378,7 @@
  * before it in the same doorbell that no MSG_RECV with the flag followed
  * yet, and is made when that send completes: now when it completed at
  * once, else as its TAKEN or CLOSED is owed. Behind a pending OFFER,
- * a refused send, or
- * none, a slot checked as any MSG_RECV's is no op; a pull made now gives
+ * a refused send, or none, the pull does nothing. A pull made now gives
  * MSG_RECV's result, which is 0 too when a waiting message used the
  * credit, and one not made now gives 0 (docs/mailbox.md 4). A runtime
  * whose sender receives next asks for its answer in the send's doorbell,
@@ -937,8 +937,8 @@
                                    /* the number posted. With none: SYS_E_CLOSED */
                                    /* if drained and closed, SYS_E_BUSY if other */
                                    /* handle's credit remains, otherwise 0.      */
-                                   /* SYS_RECV_IF_SENT pulls when the doorbell's  */
-                                   /* send before it completes, if it does. The   */
+                                   /* SYS_RECV_IF_SENT skips pending OFFER and    */
+                                   /* refused sends. See flag above. The          */
                                    /* cell is counted on the endpoint from its     */
                                    /* first MSG_RECV (docs/mailbox.md 4). result = */
                                    /* the credits outstanding once what they let   */
@@ -1154,7 +1154,8 @@
 /* MSG_WITHDRAW(a = positive sequence from MSG_SEND with SYS_MSG_OFFER,
  * b..f = 0). One if withdrawn, with no completion owed. Zero if this
  * incarnation has no such pending offer. An earlier TAKEN or CLOSED
- * still determines the outcome, even after the writer has moved. */
+ * still determines the outcome, even after the writer has moved.
+ * Next operation after INPUT_CARET. */
 #define SYS_OP_MSG_WITHDRAW 46
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
@@ -1223,6 +1224,9 @@
  * path, and the compositor's end of the Channel to it as two
  * capabilities, a clone with SEND and one with RECV, which init makes and
  * drops the end; the cell holds the other end as its boot capability.
+ * A CLIENT sent to the gateway carries the Home link. Its cell is the
+ * Home index assigned by init, or UINT32_MAX for a root-supplied Home.
+ * The latter gets inspection and Source access without management.
  * GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
@@ -1250,7 +1254,8 @@
  * every cell's from Bedrock and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
- * is the agent port, with SEND and RECV; INSTANCE, the Instance with READ.
+ * is the agent port, with SEND and RECV. AGENT without a capability
+ * starts the gateway offline. INSTANCE carries the Instance with READ.
  * Init gets the Instance with READ and WRITE. In a quic= boot its second
  * capability is the network Channel, kept beside INSTANCE so every boot
  * message still fits the queue before init runs. */
@@ -1297,7 +1302,8 @@
  * Init's own slot comes next (bedrock/main.c, BEDROCK_INIT_SLOT). */
 #define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
- * records are cell/init.h's: the starts, stops and halts the agent asks for. */
+ * records are cell/init.h's: the starts, stops and halts the agent asks for.
+ * A gateway restricted to HALT gets only a SEND writer in send. */
 #define SYS_BOOT_INIT 13
 /* To the cell gpu= names (docs/m7.md 3, 4; cell/gpu.h): GPU_RING, the GPU
  * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
@@ -1325,8 +1331,9 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD \
-    19 /* build Channel; path to init contains Source, init and Bedrock digests */
+#define SYS_BOOT_BUILD                                                                        \
+    19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway and \
+          vault code hashes */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
@@ -1758,8 +1765,9 @@ struct sys_boot_message {
      * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel sent to init go beside the payload with no tag. Init gives
      * the GPU relay its duplex port in gpu_send. From init to the gateway,
-     * INSTANCE uses display, AGENT, INIT and SOURCE use gpu_send for a
-     * single duplex Channel, and AP_SETUP uses send for its writer. */
+     * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
+     * A halt-only INIT and AP_SETUP use send for their writers. An offline
+     * AGENT has no tag. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
