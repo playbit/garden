@@ -187,7 +187,7 @@ sequenceDiagram
 3. Lower a proven private Channel to direct operations only when the
    observable contract holds. Keep the existing support for values that
    must stay local, such as [WGPU events](../src/std/wgpu.g) and
-   [the gateway's optional bytes](../src/sys/gateway.g). Establish their
+   [optional bytes](../src/tests/select_recv.g). Establish their
    legality independently of optimization. A missed optimization must
    never turn a valid program into a compile error or a failed send.
 4. For everything placed in Bedrock, create the endpoints at the declared
@@ -196,11 +196,11 @@ sequenceDiagram
    probe Channel, recursive queue checks, replay of buffered and parked
    sends, and the select wait for a local queue to drain.
 
-**First check.** Report the placement and reason for each construction
-in a compiler experiment before changing code generation. Both Channels
-in `tests.ping_pong` should stay local through `spawn coro`. Both in
-`tests.ping` must start in Bedrock. Check the desktop example above
-and count the inconclusive sites in system programs.
+**First check.** The [compiler experiment](measurements/channel-escape.md)
+found both Channels in `tests.ping_pong` private through `spawn coro`
+and both in `tests.ping` exported at cell spawn. The
+[prefilled boot test](../src/tests/channel_boot.g) preserves the example
+above even when the desktop changes. Its five pairs all need Bedrock.
 
 **Acceptance.** Compare forced Bedrock and direct execution where both
 are legal. Check FIFO and declared depth, rendezvous, acceptance, close
@@ -217,6 +217,44 @@ for both placements.
 The choice of code generation must never decide any of these outcomes.
 Keep tests of rights, ownership and FIFO when retiring tests specific
 to migration.
+
+### Admission before lowering
+
+**Proposed, pending a language decision.** Determine whether a pair can
+cross from its message representation and declared depth, independently
+of escape analysis. Keep local storage for the
+[layouts and depths that require it](measurements/channel-escape.md#local-support).
+Refuse an attempt to export such an endpoint at the boundary. A missed
+optimization cannot make its creation fail. Keep the ordinary Channel
+API for both kinds of storage. A pair confined by its layout or depth
+cannot accept a fresh loan that requires Bedrock. Refuse a message
+carrying such a confined endpoint on a transferable pair at the
+original send, including when the carrier uses direct storage.
+
+For a pair that can cross, apply the same admission rules even when
+both ends stay here. These proposals change some currently successful
+local sends. Settle them before replacing the expectations in
+[`tests.lend`](../src/tests/lend.g).
+
+| Decision | Proposed rule and consequence |
+|---|---|
+| Borrowed Memory | A fresh `lend` requires Bedrock. Refuse forwarding a borrowed grant on a transferable pair, even to a local reader. Return the grant once and retain `await m`. Keeping local forwarding on that same pair would require a way to guarantee confinement independent of the optimizer. |
+| Cycles and copies | Refuse a pair's own reader at send. A distinct writer clone can go when its rights permit. A transfer-only endpoint moves once. An accepted send owns its transfer even if an earlier offer is still parked. A losing offer cannot consume that authority. Keep the [one-writer test](../src/tests/channel_promotion.g). |
+| Size and attachments | Check the actual payload and present attachments at send. Refuse more than 4,000 bytes or more than eight present attachments as a terminal failure. An earlier valid message remains accepted. No later attempt to pass the endpoint can inspect or reject its backlog. |
+| Depth | Each declared slot must accept one admissible message. A depth-one byte queue must accept the 2,052-byte web body. Today's local byte allowance can make that poll choose default. Use Bedrock from creation if direct storage cannot guarantee the declared capacity. Never clamp deeper private queues. |
+| Selection | Check cases in source order. A terminal refusal selects the send with `false`. A full buffer or missing taker leaves it pending. Validate and dispose of moves once, with no ownership transfer by a losing case. Preserve the ordinary cancellation rule and the separate lifetime of asynchronous posts. |
+
+Keep the [existing select rules](lang.md#channels). Prepare enabled
+offers once and drop losing values. A retry reuses the same offers.
+Dropping a task in a choice leaves it pending.
+
+Start direct lowering with private pairs for which those checks and
+storage are straightforward, such as a rendezvous of integers. Keep
+rights-sensitive transfers on Bedrock until direct delivery has the
+same ownership effects. Propagate that choice to all nested endpoints
+before allocation. For shared filesystem provider code, the same
+constructor can serve a local worker and an imported provider. If their
+uses cannot be separated, choose Bedrock for the shared site.
 
 ### C1 after fixed placement
 
