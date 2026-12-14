@@ -169,6 +169,7 @@ fn optional = {
   select {
     recv s.input _ => panic "disabled"
     send s.out holder.value _ => panic "disabled take"
+    send s.out { panic "evaluated a disabled send" } _ => panic "disabled"
     send s.out {
       calls = calls + 1
       Some (clone original)
@@ -293,10 +294,7 @@ fn cancel tx wchan int, gate wchan int = {
 fn abandon out opt wchan wchan int, gift wchan int = {
   select {
     send out gift _ => panic "sent"
-    until {
-      return
-      monotime ()
-    } => panic "deadline"
+    until { return } => panic "deadline"
   }
 }
 
@@ -307,7 +305,30 @@ fn wrap out opt wchan opt arr byte, bytes arr byte = {
   }
 }
 
+type Gift = rec tx wchan int, label arr byte
+
+-- Replacing the moved binding must not replace the prepared offer.
+fn replace out opt wchan Gift, first wchan int, second wchan int = {
+  var gift = Gift { first, copy "a" }
+  select {
+    send out gift ok => try ok
+    until {
+      gift = Gift { second, copy "b" }
+      monotime ()
+    } => panic "lost offer"
+  }
+}
+
 fn offers = {
+  let sendgift, gifts = channel Gift 1
+  let first, original = channel int 1
+  let second, replacement = channel int
+  replace (Some sendgift) first second
+  let sent = try recv gifts
+  assert sent.label[0] == 97
+  try send sent.tx 1
+  assert try recv original == 1
+  if let _ = recv replacement then panic "unexpected data"
   let out, input = channel wchan int 1
   let gift, check = channel int
   abandon (Some out) gift

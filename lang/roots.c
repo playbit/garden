@@ -3814,9 +3814,11 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     branch_end(st, &paths); /* None skips the entire value */
                     branches_join(st, &paths);
                 }
+                /* A later operand can overwrite a place even after moving
+                 * its handles. Calls and explicit copies own their storage. */
                 uint32_t elem = ty(st, ct)->a;
-                if (slice_message(st, v.type)
-                    || (elem != v.type && ty(st, elem)->kind == TY_OPT && is_varsize(st, elem)))
+                if (v.type != TY_NEVER && is_varsize(st, elem)
+                    && (slice_message(st, elem) || elem != v.type || !copied_out(st, cs->b)))
                 {
                     item_add(st, 0, c, stack_take(st, 1), 0); /* each send case owns its bytes */
                 }

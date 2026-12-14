@@ -743,35 +743,34 @@ static void send_slot(
     char*           slot,
     char*           size,
     const char*     why) {
-    int wrap = actual != elem && ty(em, elem)->kind == TY_OPT;
-    if (!wrap && !slice_message(em->st, elem)) {
+    char k[CX_MAX], cb[CX_MAX], init[CX_MAX * 2 + 32];
+    if (!stack_expr(em, site, k)) {
         snprintf(slot, CX_MAX, "%s", val);
         value_size(em, elem, slot, size);
         out_check(em, elem, slot, why);
-        return;
-    }
-    char k[CX_MAX], cb[CX_MAX], init[CX_MAX * 2 + 32];
-    if (!stack_expr(em, site, k)) {
-        check_error(em->ck, E_STACKS, "Stacks", "a send offer has no stack");
         return;
     }
     snprintf(init, sizeof init, "g_stack(%s, 1)", k);
     ctype(em, elem, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, slot);
-    if (wrap) {
+    if (slice_message(em->st, elem)) {
+        temp_new(em, TY_INT, size);
+        pack_message(em, elem, slot, val, size, why);
+        return;
+    }
+    if (actual != elem && ty(em, elem)->kind == TY_OPT) {
         /* The implicit Some needs its own header ahead of the payload. */
         char part[CX_MAX + 8];
         eline(em, "memset(%s, 0, sizeof *%s);", slot, slot);
         eline(em, "%s->tag = 1;", slot);
         snprintf(part, sizeof part, "(&%s->v)", slot);
         copy_line(em, actual, part, val);
-        value_size(em, elem, slot, size);
-        out_check(em, elem, slot, why);
     } else {
-        temp_new(em, TY_INT, size);
-        pack_message(em, elem, slot, val, size, why);
+        copy_line(em, elem, slot, val);
     }
+    value_size(em, elem, slot, size);
+    out_check(em, elem, slot, why);
 }
 
 /* channel T, channel T n: a channel of the cell's table and its two
@@ -1404,6 +1403,10 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             xemit(em, cs->a, t);
             uint32_t dt = ntype(em, cs->a);
             char     deadline[CX_MAX];
+            if (dt == TY_NEVER) {
+                strcpy(until, "0");
+                continue;
+            }
             temp_init(em, dt, t, deadline);
             if (ty(em, dt)->kind == TY_OPT)
                 snprintf(until, sizeof until, "%s.tag && g_sel_until(%s.v)", deadline, deadline);
@@ -1441,7 +1444,11 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
                 eline(em, "if (!%s) goto disabled%u;", chans[count], skip);
             }
         }
-        if (recv && varsize(em, elem)) {
+        int diverges = !recv && ntype(em, cs->b) == TY_NEVER;
+        if (diverges) {
+            eline(em, "(void)%s;", chans[count]);
+            xemit(em, cs->b, v);
+        } else if (recv && varsize(em, elem)) {
             /* the case's binding, on its own stack: the value lands there */
             char cb[CX_MAX];
             char k[CX_MAX];
@@ -1473,7 +1480,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         if (skip)
             eline(em, "disabled%u: ;", skip);
         /* An early exit in a later operand must also drop prepared offers. */
-        if (!recv && has_handle(em->st, elem)) {
+        if (!recv && !diverges && has_handle(em->st, elem)) {
             struct ebind* offer = bind_local(em, 0, "", elem, vals[count]);
             owners[count] = em->bind_count;
             snprintf(init, sizeof init, "!%s", chans[count]);
@@ -1505,6 +1512,12 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             em->indent++;
             eline(em, "%s = %u;", f, ndef);
             eclose(em);
+            continue;
+        }
+        /* A diverging offer can reach the choice only when disabled. */
+        if (cs->b && ntype(em, cs->b) == TY_NEVER) {
+            eline(em, "if (%s < 0) g_register(0, NULL, 0, 0);", f);
+            count++;
             continue;
         }
         uint32_t ct = ntype(em, cs->a);
