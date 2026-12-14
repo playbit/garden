@@ -57,39 +57,40 @@ delta extents are in this file's history.
 
 ## 3) The commit
 
-- **The pool.** A loaded block is in a unit of Bedrock's block pool, of
-  one of two kinds. A block is loaded at the first access through a
-  window that maps it, not at the map, and stays while a window maps it
-  or it holds writes not yet committed, until a commit writes them or
-  they go with the space's last capability, or its last but the
-  replicator's, half of each kind at most
-  for the cells charged to one slot (docs/m6.md decision 5,
-  `SYS_DIRTY_SHARE`). One space can have up to 1,024 dirty units and staged
-  block discards combined, across all slots. A single slot can reach this
-  bound with discards. A load that finds no unit of its
-  kind free takes a disposable shadow's (below), else evicts the clean
-  block taken longest ago from every window onto it, which loads it
-  again at its next access (docs/project.md 10; bedrock/space.c,
-  `unit_take`). A load reads the device through the kernel's page cache,
+- **The pool.** Live windows load a block on first access. Every alias
+  sees the same frame. Each slot pays for up to 256 pending blocks of
+  each kind, including spilled blocks. One Space can have up to 1,024
+  pending blocks including discards. A load tries a free unit, a disposable
+  shadow, the oldest reloadable block and finally a dirty victim.
+  Bedrock revokes every live grant before encoding a dirty frame. A
+  busy task settles its stale grant before resuming. A mapped snapshot
+  frame stays pinned. A load reads the device through the kernel's page cache,
   which is so a second cache behind the pool: a block that left the pool
   is read again in about 70 µs, where the device takes 350 at the least
-  ([measured](measurements/store-direct-reads.md)). A unit with dirt, a shadow or a snapshot window is not
-  evicted (docs/snapshots.md 2). Block zero uses a sparse
+  ([measured](measurements/store-direct-reads.md)). Block zero uses a sparse
   2 MiB shmem unit. Only nonzero pages are copied in. A later access,
   including a read of zeros, can make additional pages resident. Admission
   reserves enough memory for every page in the unit. Every later block
   uses a unit filled in full. The pool has 512 small units,
   and huge ones half of what the machine holds at startup, never fewer
   than 512 (cell/sys.h, `SYS_BLOCK_POOL_LEAST`); a block's unit is found
-  by a table from its space and index, and a load's free unit, a
-  disposable shadow and the block to evict by lists, so that what they
-  cost does not grow with the pool (bedrock/space.c). A free small unit holds
+  by a table from its space and index. A bitmap tracks free units.
+  Each kind has separate lists for shadows, reloadable frames and dirty
+  frames. In an entirely dirty pool a miss can go straight to the oldest
+  spill candidate. Pinned windows, deferred revokes and the frame kept
+  for a crossing instruction can still require a scan of the kind.
+  Before spending a spill on a full pool, Bedrock marks the grants
+  of stopped VMs, walks past those frames and clears the marks under
+  the same lock. Revoking one of those grants would leave its backing
+  held until the VM settles.
+  A free small unit holds
   no data. Bedrock punches holes in its backing after revocation. A huge
   unit keeps its pages for the next block.
 - **Pending blocks.** One 256-byte bitmap per Space object names both
-  dirty blocks and staged discards. A set bit with a dirty live unit
-  means data. Any other set bit means zeros, even if an old reader
-  still holds a frame. Overwriting a discard replaces it in place.
+  dirty blocks and staged discards. A set bit with a working descriptor
+  selects either resident bytes or a verified private leaf. Commit
+  adopts the latter without a frame. A bit alone means zeros, even
+  if an old reader still holds a frame. Overwriting a discard replaces it in place.
   Unmap leaves the set intact. Commit visits the named Spaces once
   each in handle order, enumerating blocks in increasing order within
   each Space. Last live close uses the same set to abandon its work.
@@ -104,14 +105,12 @@ delta extents are in this file's history.
   disposable: a load that finds no free unit of its kind takes such
   a shadow's before it evicts a block, and that block is hashed at its
   commit, so each kind holds as many loaded blocks as it did without
-  shadows, its units less the dirty ones, and a commit's line says how
+  shadows. A commit reports how
   many of its blocks were hashed without one. Snapshot windows
   map a shadow too, since it is the committed content, and keep it
   (docs/snapshots.md 2). Otherwise the shadow stays with the
-  unit until the commit that writes the block, through a cell's exit
-  like the dirt itself while another capability to the space lives, and
-  through a commit the store refused; it goes with the dirt when that
-  is discarded.
+  unit until spill, commit or discard. A private leaf always compares
+  against the committed base on its next rewrite.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
   page by page, every byte of a page folded into one, which Bedrock's
   compiler vectorizes (its `memcmp` is a byte loop), 2 MiB in well under
@@ -162,7 +161,7 @@ sequenceDiagram
   C->>S: first store to a window
   S->>S: the shadow: the unit copied to a free unit#59; the window opens
   C->>S: COMMIT
-  S->>S: the windows close#59; each dirty block against its shadow: the changed pages
+  S->>S: close grants#59; diff resident writes and adopt private leaves
   S->>S: hash the changed pages#59; the node from the old one#59; the fold#59; hash the node
   S->>D: one write: the node's first copy and the pages#59; its second copy#59; the nodes above
   S->>S: the record's top moved#59; the replaced places released#59; the shadow freed

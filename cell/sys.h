@@ -496,42 +496,21 @@
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
- * access through a window that maps it, not at the map, and stays while a
- * window maps it, until a load finds no free unit and evicts it: a block
- * with writes not yet committed, or that a snapshot window maps, is not
- * evicted. Block 0 of every space is not in it: Bedrock holds it in a unit of
+ * access through a live window. A snapshot pins its frame. A live write
+ * can leave the pool after its grants are revoked and its bytes staged.
+ * The edit and its charge survive eviction.
+ * Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
-/* A slot's share of the block pool's units that hold writes not yet
- * committed, in units of each kind: of the huge units, and as many of
- * the small ones that hold the spaces' blocks 0. A unit with such writes
- * cannot be evicted, so without it a program that stores and never
- * commits fills the pool, and every other cell's first access to a block
- * of the kind then ends that cell. A store that would make a clean block
- * dirty past the share ends the storing cell instead, with a line that
- * names it, since a store has no result to return (docs/project.md 10).
- * A dirty unit is charged to the slot of the cell whose store found it
- * clean, as a Memory object is charged, until a commit or a range discard
- * releases the dirty unit, or its
- * space's last live capability outside the replicator goes (bedrock/space.c,
- * space_cap_gone), which discards the writes, so that what
- * a cell leaves uncommitted at its end is charged on only while another
- * holder can still commit it. Half of the least pool, whatever the
- * machine, where a share of memory is a half of the machine: the largest
- * transaction a program makes, tests/bench's 512 MiB, is 255 huge units
- * and a small one, a slot's whole share is half of what one COMMIT writes
- * at the most (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on
- * the least
- * pool a program at its share leaves the other half to every other cell.
- * A quota and no reservation: two programs at theirs fill the least
- * pool. A space's dirty blocks and staged discards together must fit one
- * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). One slot can reach this bound
- * with discards, which have no dirty-memory charge. A store that adds a
- * block past it ends the cell. A commit naming more blocks across several
- * spaces returns SYS_E_FULL. Evicting uncommitted writes is future work
- * (docs/project.md 10). */
+/* A slot can dirty half the least pool of each kind, block zero and
+ * later blocks counted separately. The first writer pays until commit,
+ * discard or last live close outside the replicator, even across spill
+ * and transfer. An ordinary store past the share ends the writing cell.
+ * A Space's dirty blocks and staged discards together must fit one
+ * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). A commit naming more
+ * blocks across several Spaces returns SYS_E_FULL. */
 #define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
@@ -568,7 +547,7 @@
 #define SYS_COMMIT_SYNC 0x1
 /* Retire only Spaces held solely by the submitted handle. */
 #define SYS_COMMIT_UNHELD 0x2
-/* CREATE, GROW and COMMIT can distinguish a disk reservation refusal. */
+/* CREATE, GROW, write PREPARE and COMMIT can distinguish a disk reservation refusal. */
 #define SYS_REPORT_DISK_FULL 0x4
 
 /* ---- Data stacks and the page pool ----------------------------------- */
@@ -851,8 +830,9 @@
  * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
  * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
  * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
- * the space would exceed its transaction bound, or SYS_E_IO for a leaf
- * that cannot be read. A refusal preserves every working block. */
+ * the space would exceed its transaction bound or cannot reserve the
+ * replacement paths and record update, or SYS_E_IO for an unreadable
+ * leaf. A refusal preserves every working block. */
 #define SYS_OP_SPACE_DISCARD 36
 /* At most this many disjoint runs are needed to name alternating blocks. */
 #define SYS_DISCARD_RANGES_MAX (SYS_SPACE_BLOCKS_MAX / 2)
@@ -868,7 +848,8 @@
  * retirements publish in one generation. New owners must exist by then.
  * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
  * WRITE, SYS_E_BOUNDS for a list outside RAM, SYS_E_FULL for insufficient
- * room. Refusal publishes nothing. SYNC waits for durability, otherwise
+ * room, SYS_E_IO if a private leaf fails verification.
+ * Refusal publishes nothing. SYNC waits for durability, otherwise
  * COMMITTED announces it at or past the returned generation. */
 #define SYS_OP_COMMIT       15
 #define SYS_OP_DISPLAY_INFO 16     /* a = Display handle, b = IPA of a struct    */
@@ -1109,9 +1090,10 @@
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 
 /* Prepare the mapped window at the block-aligned VA in a, c..f = 0.
- * With b = 0 make it writable and hold the dirty block under the caller's
- * quota until commit or last close. With b = READ, load it for a read,
- * also from the fault slot. Both return FULL or IO on a failed fill. */
+ * With b = 0 admit a write and keep its disk reservation through eviction
+ * until commit, discard or last live close. SYS_REPORT_DISK_FULL selects
+ * DISK_FULL for disk refusal. With b = READ and flags = 0, load it for
+ * a read, also from the fault slot. Both can return FULL or IO. */
 #define SYS_OP_SPACE_PREPARE 37
 
 /* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length

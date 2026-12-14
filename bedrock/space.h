@@ -42,6 +42,7 @@ struct window {
 #define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 #ifdef BEDROCK_RING_TEST
+extern uint32_t space_test_limit;
 /* The host pages for a window whose unit still holds the right block. */
 const uint8_t* space_window_pages(const struct window* win);
 #endif
@@ -77,6 +78,7 @@ enum space_access {
                                 it into: the cell ends, the run goes on (space_access_say) */
     SPACE_ACCESS_UNREADABLE, /* the block cannot be read here, a page or a node of it
                                 failing, which the store reported: likewise */
+    SPACE_ACCESS_DISK,       /* no room for the next working leaf */
     SPACE_ACCESS_LIMIT,      /* a store would make a clean block dirty past the share of the
                                 storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE), or past
                                 what one COMMIT writes of its space's, every slot's

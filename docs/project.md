@@ -403,7 +403,7 @@ The design:
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A
-  block is loaded at the first access to it and evicted when clean.
+  block loads on first access and can spill privately before commit.
 - **Commit, not msync.** Persistence is explicit: `COMMIT(spaces)` on
   request, on quiesce, before hot reload. Bedrock knows the dirty blocks by
   write protection. A commit revokes writable mappings. The next store faults
@@ -467,21 +467,19 @@ and global graph beyond today's linked instances.
 10. **Persistent memory bounded by storage.** Today a window loads its
     block at first access. Block 0 uses one of 512 sparse units. Later
     blocks use 2 MiB units from a shared pool sized to half of startup
-    memory, with a minimum of 512 units. A load can evict the oldest clean
-    block. Dirty or pinned units stay resident. Each slot can dirty half
-    the units of each kind. A space's dirty blocks and staged discards
-    must fit a 1,024-block commit. An unsatisfied first access ends the
-    cell. The last live close outside the replicator discards its
-    uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·
+    memory, with a minimum of 512 units. A load prefers disposable
+    shadows and reloadable blocks before spilling a live write. Snapshot pins stay
+    resident. Each slot can dirty 256 blocks of each kind. A Space's
+    dirty blocks and staged discards must fit a 1,024-block commit.
+    An unsatisfied first access ends the cell. The last live close
+    outside the replicator discards its uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·
     [Sparse block measurements](measurements/pool-small-block-zero.md)
 
     The design calls for stable persistent addresses independent of
-    residency. Let uncommitted blocks spill to disk outside committed
-    trees so storage bounds a cell's writes. That would remove the dirty
-    share and explicit persistent mapping operation. Volatile Memory
-    objects remain transferable. Reserve room for new and replacement
-    pages at first write. Under RAM pressure, release unused units first,
-    then revoke clean mappings. Under disk pressure, reclaim only closed
+    residency. Private writes spill outside committed trees. Remaining
+    work includes removing the dirty share and explicit persistent
+    mapping operation. Volatile Memory objects remain transferable.
+    Bedrock reserves replacement capacity at first write. Under disk pressure, reclaim only closed
     data retained on another machine. Bound the wait locally and name
     the failing root if capacity runs out.
 

@@ -1,8 +1,7 @@
 # K6: snapshots in the pool, and the root in the meta page
 
-A snapshot window pins committed blocks read-only. Clean blocks share the
-live pool unit. When a writable and a snapshot window need different
-revisions, the pool splits them at map time and keeps the old unit until
+A snapshot window pins committed blocks read-only. Readers can share a committed live frame. When a writable and a snapshot window need different
+revisions, the pool separates them before granting write access and keeps the old unit until
 its last reader closes. The replicator reads a tree's root hash from its
 watch on the meta page. [Pool rules](#2-the-pools-rules) ·
 [Meta page format](store.md#the-meta-page-page-0) · [Snapshot measurements](measurements/k6-snapshots.md)
@@ -19,15 +18,17 @@ flowchart LR
   U -- "a writable window made under snapshots,<br/>or a snapshot taken under a writable window:<br/>a copy, 60 µs" --> S
   U -- "the first store with no snapshot sharing:<br/>a copy, as K5" --> S
   S -- "COMMIT: the diff against it#59; then pinned by its windows<br/>as the old revision, or freed" --> X["an old revision in a unit of its own,<br/>until its last window goes"]
-  D["the drive: a block not in the pool"] -- "one read, once" --> U
+  D["Committed tree"] -->|verified load| U
+  U -->|spill after revocation| P["Private leaf"]
+  P -->|verified live reload| U
+  P -->|adopt at commit| D
 ```
 
-- **A clean live unit** holds the committed content unless a whole-block
-  discard is pending. In that case it holds working zeros, costs no dirty
-  unit and a snapshot reads the previous committed block separately. A snapshot window onto a clean unit with
-  no writable window is the unit itself, shared with any read-only live
-  window: nothing can change it before a writable window touches it,
-  which splits first.
+- **Live reads** see a pending replacement when one exists. A private
+  leaf reloads read-only and a discard reads as zeros. In either case
+  a snapshot loads the committed block separately. Without a pending
+  edit, read-only live windows can share committed bytes with snapshots
+  until a writable window touches the block.
 - **The committed content parts from the live content by a copy**, into
   a free unit, the shadow of docs/revisions.md 3, which the commit diffs
   against. K5 took it at the first store, lazily, since a writable
@@ -58,8 +59,8 @@ flowchart LR
 
 ## 2) The pool's rules
 
-The unit's fields stay: `space`, `index`, `maps`, `dirt`, `snapshot`,
-`shadow`, `shadow_of`. The pool has two kinds of unit
+Queue membership records whether a resident unit needs staging. A pending
+edit survives eviction in the Space's working set. The pool has two kinds of unit
 (docs/revisions.md 3): block 0 of a space is in a small unit, on the
 host's small pages, and every later block in a huge one. A block's
 shadow and old revisions are of its kind, so the rules below hold for
@@ -75,9 +76,9 @@ The meaning of the fields after K6:
 The operations, each under Bedrock's lock:
 
 - **`SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`** of block *b*: `U` is the
-  block's unit, loaded if absent. With a pending discard, snapshot-only windows can share the original
+  block's unit, loaded if absent. With a pending replacement, snapshot-only windows can share the original
   unit until a live access or commit detaches it. If a live window maps
-  working zeros, the snapshot takes a shadow read from disk. For an
+  working bytes or zeros, the snapshot takes a shadow read from disk. For an
   ordinary dirty block: its
   shadow `S`, or, when it has none, a unit read from the committed
   revision that becomes its shadow; the window maps `S`. If `U` is clean
@@ -104,28 +105,24 @@ The operations, each under Bedrock's lock:
 - **The commit** (`commit_write`): the diff against the shadow, or the
   hashing when there is none; then the shadow detached: `U.shadow` NONE,
   `S.shadow_of` NONE, `S` free when `S.maps` is 0, else `S.snapshot` 1.
-- **The discard under the replicator's watch** (`space_cap_gone`): a
-  space's dirty units are freed when the capabilities left to it are all
-  the replicator's and no window maps one of the units (docs/m6.md
-  decision 5), and the shadow of each is detached as at a commit, with
+- **The discard under the replicator's watch** (`space_cap_gone`):
+  pending writes are abandoned when only the replicator and snapshot
+  holders remain and the replicator has no live window onto a pending
+  data block. An evicted frame still has a bound window. Each shadow
+  detaches as at a commit, with
   no `REVISION`, since nothing was committed: free when `S.maps` is 0,
   else `S.snapshot` 1, the old revision the watch's window maps until
   the store's next commit.
 - **A snapshot window released**: `S.maps` down by one; `S` free when
   that reaches 0 and `S` is an old revision; a shadow stays with its
   block, evictable while nothing maps it.
-- **A live window released**, the unit's last, the unit clean: the unit
-  is free; when it has a shadow, the shadow, which holds the same
-  content, takes over as the block's unit with the unit's node, its
-  snapshot windows sharing it, and is free too when nothing maps it. A
-  dirty unit keeps its dirt and its shadow, as K5 says.
-- **Eviction** (`unit_take`), of the kind the load needs: a shadow with
-  `maps` 0 first; else the block's unit taken longest ago that is
-  clean, has no shadow and no snapshot window maps, its live windows
-  losing their memslots (docs/project.md 10). Never a shadow with
-  windows, an old revision, or a unit a snapshot window maps.
-- **`REVISION`**: to every cell with a snapshot window onto the space, as
-  docs/kvr.md 2 says, whichever unit the window maps.
+- **Last live window released.** A dirty unit stays until spill,
+  abandonment or commit. A reloadable unit can go immediately. Its
+  shadow can take its place only if both still hold the same committed
+  content. Otherwise mapped shadows remain pinned separately.
+- **Eviction** prefers disposable shadows, then reloadable units, then
+  dirty units. All live grants leave before a spill. Snapshot windows
+  keep their original bytes and hear no event from eviction.
 
 ```mermaid
 stateDiagram-v2
@@ -134,6 +131,11 @@ stateDiagram-v2
   Clean --> Split: a writable window under snapshots, or a snapshot under a writable window (a copy)
   Clean --> Dirty: the first store (a copy if a unit is free, as K5)
   Split --> Dirty: the first store (no copy)
+  Dirty --> Private: spill after revocation
+  Private --> Private: verified live read
+  Private --> Dirty: admit rewrite
+  Private --> Clean: COMMIT adopts the leaf
+  Private --> [*]: last live close
   Dirty --> Clean: COMMIT (the shadow pinned as an old revision while mapped, else freed)
   Dirty --> [*]: the last capability but the replicator's goes (the unit freed, the shadow pinned as an old revision while mapped, else freed)
   Split --> Clean: the writable window and the live windows go: the shadow takes over as the block's unit, its snapshots sharing it

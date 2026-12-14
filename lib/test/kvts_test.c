@@ -514,6 +514,11 @@ static void copy_side(struct side* s) {
 
 /* ---- One seed ------------------------------------------------------------------- */
 
+static int64_t refuse_write(const void* block) {
+    check(block == B.kv.base, "admission starts at block zero");
+    return KV_E_FULL;
+}
+
 static void run_seed(uint64_t seed, uint8_t bf) {
     uint8_t key[32];
     uint8_t ha[32];
@@ -543,6 +548,13 @@ static void run_seed(uint64_t seed, uint8_t bf) {
     for (uint32_t t = 0; t < 6; t++) {
         side_edit(&A, 10 + rnd_below(40), 0, NULL);
     }
+    /* ROOT and the first LEAVES are one answer. A refusal between
+     * them would leave a stale frame on the link for the next turn. */
+    B.kv.prepare = refuse_write;
+    r = session(&B, &A, frag, 0);
+    check(r.pulled == KV_E_FULL && r.served == KVTS_E_PEER, "snapshot admission refused");
+    check(pull.io.frames_in == 2, "both snapshot frames consumed before refusal");
+    B.kv.prepare = NULL;
     r = session(&B, &A, frag, 0);
     check(r.pulled > 0 && r.served == 0, "B pulls the snapshot");
     B.m = A.m;
