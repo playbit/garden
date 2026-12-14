@@ -61,7 +61,8 @@ def stall(instances, peers):
     over = read_all(a, 8)
     assert over == frame(104)
 
-    request = opening + frame(1, b"\1\0\0\1" + bytes(48)) + frame(6)
+    pull = frame(1, b"\1\0\0\1" + bytes(48))
+    request = opening + pull + frame(6)
     answers = []
     for s in peers:
         s.sendall(request)
@@ -73,18 +74,30 @@ def stall(instances, peers):
         assert leaves == frame(5, leaves[8:])
         answers.append(have + root + leaves)
 
+    # The follower may send CHANGED while awaiting a snapshot. Its
+    # writer must finish before it reads ROOT and LEAVES. The leader
+    # must be able to return to reading despite the undrained reply.
+    a.sendall(opening)
+    assert read_all(a, 8) == frame(102)
+    unknown = bytes([store[0] ^ 1]) + store[1:]
+    hints = b"".join(frame(105, unknown + struct.pack("<Q", i) + bytes(24))
+                     for i in range(150000))
+    a.sendall(pull + hints + frame(6))
+    assert read_all(a, len(answers[leader]) - 8) == answers[leader][8:]
+
     for s in peers:
         s.sendall(request * 8)
-    for name in instances:
+    for i, name in enumerate(instances):
+        prior = 2 if i == leader else 1
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             log = console(name)
             assert "peer send failed" not in log and "fault:" not in log, log[-1200:]
-            served = log.count("replicator: served 2 frames")
-            if served >= 4 and re.search(r"cell 1: .*waiting,", garden(name, "cells")):
-                served = console(name).count("replicator: served 2 frames")
-                assert served < 9
-                print(name, "stalled after", served - 1, "undrained snapshots")
+            served = log.count("replicator: served 2 frames") - prior
+            if served >= 1 and re.search(r"cell 1: .*waiting,", garden(name, "cells")):
+                served = console(name).count("replicator: served 2 frames") - prior
+                assert served < 8
+                print(name, "stalled after", served, "undrained snapshots")
                 break
             time.sleep(.02)
         else:

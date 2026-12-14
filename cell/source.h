@@ -192,13 +192,8 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
 /* The most bytes one BLOB_READ answers: one range of the filesystem's
  * (apps/fs_wire.h, FS_WINDOW). A reader asks on from where the last
  * answer ended until one is shorter than this, so it takes a blob at its
- * own pace. An answer must fit the 4 MiB Bedrock keeps for the agent port
- * while the Mac does not read (bedrock/port.h, PORT_OUT_MAX), with its record
- * headers: the gateway ends on a send that buffer refuses, and the Mac
- * has read all of an answer before the next is asked for, so one that
- * fits is not refused for the Mac's reading late. Only records nobody
- * asked for share the buffer, a few hundred bytes a cell's exit. An
- * answer of 8 MiB was refused, on a busy Mac. */
+ * own pace. The gateway streams each record in pieces and waits for
+ * room when the agent port fills. */
 #define SOURCE_BLOB_RANGE   (UINT64_C(2) << 20)
 #define SOURCE_BLOB_READERS 32 /* one ongoing read per agent-port client */
 

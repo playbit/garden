@@ -7,14 +7,15 @@
  * endpoint, for its takers wherever the endpoint went (docs/mailbox.md 4), and a full queue pauses
  * the reading until a taker drains it, so the port's own buffer is the
  * back-pressure. Writes come from a MSG_SEND on the endpoint, on a cell's
- * thread: what the port does not take at once waits in a ring of
- * PORT_OUT_MAX bytes, which the main thread writes out when the port is
- * writable again. The port is bound while a capability with RECV on its
- * endpoint exists, in a table or in transit (Decision 18 of
- * docs/mailbox.md 13): the last one's release unbinds it. */
+ * thread: what the port does not take at once waits in a byte ring, which
+ * the main thread drains when the port is writable again. The port is
+ * bound while a capability with RECV on its endpoint exists, in a table
+ * or in transit (Decision 18 of docs/mailbox.md 13): the last one's
+ * release unbinds it. */
 #include "bedrock/port.h"
 
 #include "cell/sys.h"
+#include "lib/kvts.h"
 #include "bedrock/cap.h"
 #include "bedrock/cell.h"
 #include "bedrock/linux.h"
@@ -43,11 +44,18 @@ struct port {
 };
 
 static struct port ports[PORT_COUNT];
-/* The output rings, in .bss: one of PORT_OUT_MAX for each port but the
- * vault's, which is last and has its own of PORT_VAULT_OUT_MAX. */
-static uint8_t out_rings[PORT_VAULT][PORT_OUT_MAX];
-static uint8_t vault_ring[PORT_VAULT_OUT_MAX];
-_Static_assert(PORT_VAULT == PORT_COUNT - 1, "the vault port is the one without a whole ring");
+
+/* One whole send fits even on an idle port with a blocked writer. The raw
+ * peer must also accept ROOT and the first LEAVES before the follower
+ * reads: it may be sending CHANGED and need the leader to read (docs/kvr.md
+ * 3). Allow a leader turn of hints too, one per bit of the revision mask,
+ * each a header, a 16-byte store id and a 32-byte root. NEXT gates the rest. */
+_Static_assert(SYS_MSG_MAX <= SYS_PAGE_SIZE, "a port must accept a whole message");
+#define PEER_BURST (KVTS_HEADER + KVTS_ROOT_SIZE + KVTS_FRAME_MAX + 64 * (KVTS_HEADER + 16 + 32))
+_Alignas(SYS_PAGE_SIZE) static uint8_t
+    peer_ring[(PEER_BURST + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE];
+_Alignas(SYS_PAGE_SIZE) static uint8_t out_rings[PORT_COUNT - 1][SYS_PAGE_SIZE];
+
 #define BUILD_KEY        ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
 #define WORKER_WRITE_KEY ((UINT64_C(1) << 32) + 6)
 #define BLOB_KEY ((UINT64_C(1) << 32) + 5) /* the browser may close independently of Bedrock */
@@ -252,8 +260,13 @@ static int open_node(uint32_t which, uint32_t node) {
         bedrock_watch_event(p->writer, LINUX_EPOLL_CTL_ADD, 0, WORKER_WRITE_KEY);
     else
         p->writer = r;
-    p->out = which == PORT_VAULT ? vault_ring : out_rings[which];
-    p->out_max = which == PORT_VAULT ? PORT_VAULT_OUT_MAX : PORT_OUT_MAX;
+    if (which == PORT_PEER) {
+        p->out = peer_ring;
+        p->out_max = sizeof peer_ring;
+    } else {
+        p->out = out_rings[which < PORT_PEER ? which : which - 1];
+        p->out_max = sizeof out_rings[0];
+    }
     p->endpoint = UINT32_MAX;
     p->port_endpoint = UINT32_MAX;
     p->close_key = node == WEB_BLOB_VSOCK ? BLOB_KEY : which == PORT_BUILD ? BUILD_KEY : 0;
@@ -398,6 +411,8 @@ int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
     if (n > p->out_max - p->out_len) {
         return SYS_E_FULL;
     }
+    if (!p->out_len)
+        p->out_head = 0; /* reuse the first page when each send drains immediately */
     uint64_t at = (p->out_head + p->out_len) % p->out_max;
     uint64_t first = n;
     if (at + first > p->out_max) {

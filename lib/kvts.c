@@ -16,7 +16,6 @@ void* memset(void* dst, int c, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
 #define PULL_SIZE 52 /* version 2, bf 1, empty 1, fingerprint 8, root 32, clock 8 */
-#define ROOT_SIZE 80 /* status 1, levels 1, bf 1, zero 5, root 32, clock 8, key 32 */
 #define STEPS_MAX ((uint64_t)KV_PAGES_MAX * 408)
 
 static void require(int ok, const char* what) {
@@ -196,14 +195,14 @@ int64_t kvts_serve_begin(struct kvts_serve* s, struct kvt* t, uint32_t root) {
 /* ROOT: the answer to PULL. */
 static void serve_root(struct kvts_serve* s, uint8_t status) {
     uint8_t* p = frame_begin(&s->io, KVTS_ROOT);
-    memset(p, 0, ROOT_SIZE);
+    memset(p, 0, KVTS_ROOT_SIZE);
     p[0] = status;
     p[1] = (uint8_t)s->info.levels;
     p[2] = s->info.meta.branch_factor;
     memcpy(p + 8, s->info.root_hash, SHA256_SIZE);
     clock_store(p + 40, s->info.meta.clock);
     memcpy(p + 48, s->info.meta.hash_key, SHA256_SIZE);
-    frame_end(&s->io, ROOT_SIZE, 0);
+    frame_end(&s->io, KVTS_ROOT_SIZE, 0);
 }
 
 static void serve_pull(struct kvts_serve* s, const uint8_t* p, uint32_t len) {
@@ -529,7 +528,7 @@ static int64_t pull_writer(struct kvts_pull* p) {
 }
 
 static void pull_root(struct kvts_pull* p, const uint8_t* b, uint32_t len) {
-    if (len != ROOT_SIZE || b[1] > KVT_LEVELS_MAX) {
+    if (len != KVTS_ROOT_SIZE || b[1] > KVT_LEVELS_MAX) {
         pull_fail(p, KVTS_E_FRAME);
         return;
     }
