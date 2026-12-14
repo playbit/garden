@@ -1849,7 +1849,9 @@ send still receives its completion after the capability moves.
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
-  A message waits if there is no room to stash it or import its handles.
+  A probing `select` can receive the first message directly after older
+  readers, even when there is no room to stash it. Without a receiver,
+  a message waits if there is no room to stash it or import its handles.
   Only spawn completions and loan returns can pass it. Either can wake a
   reader, as can a [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)

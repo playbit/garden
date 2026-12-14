@@ -36,3 +36,19 @@ clone and the same NOP counts as above. All ten exited successfully.
 A separate desktop boot was compiling during these runs. The ranges
 overlap. The [lending test](../../src/tests/lend.g) exercises the G
 path for failed offers and retries after draining a local buffer.
+
+## Dec 14, direct receive
+
+After merging the queued-message scheduler, five alternating pairs of
+full images on the same Mac and guest configuration. Each pair ran
+`f6e628c5` followed by the change to receive a queued message directly
+into a select binding. The NOP counts were unchanged. All ten headless
+boots on fresh store clones finished.
+
+| `tests/hello`, ns per NOP | Before, median (range) | After, median (range) |
+|---|---:|---:|
+| Synchronous | 1,049 (1,046–1,062) | 1,047 (1,042–1,058) |
+| Batched | 5 (5–5) | 5 (5–5) |
+
+The ranges overlap. [Queued wait](../../src/tests/queued_wait.g) exercises
+the saved and queued messages when no stash fits.
