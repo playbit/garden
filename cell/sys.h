@@ -237,26 +237,19 @@
  * (SYS_HANDLE); an object lives while a capability names it, in a table or
  * in a queued message, and its entry is the next object's after that.
  *
- * How many objects there are at once is no constant: Bedrock's table of them
- * grows a step at a time as objects are made, the machine's memory asked
- * at each step and at a Channel for its two queues, and an op that would
- * make an object the machine has no memory for is SYS_E_FULL (bedrock/cap.c,
- * "The objects"). An object's index is below SYS_OBJECT_INDEX_LIMIT, which
- * bounds the address space Bedrock reserves for the table and the queues.
- * 1,048,576: an entry is 168 bytes and a Channel's two queues 136 KiB of
- * the host's memory, so the index space is more Channels than a host this
- * runs on holds, and the reserve, 128 KiB an index for a queue, is
- * 128 GiB of Bedrock's addresses that no page backs until a Channel is made
- * there. */
+ * Bedrock grows the object table a step at a time. SYS_OBJECT_INDEX_LIMIT
+ * bounds its address space and that of the I/O pool, at most one full
+ * FIFO per index. Bedrock checks machine room for each step and each
+ * Channel's usable directions at creation. A refusal is SYS_E_FULL. */
 #define SYS_CAP_SLOTS          65536
 #define SYS_OBJECT_INDEX_LIMIT 1048576
 /* What an object costs the slot that made it: no count of objects bounds a slot. The objects
  * its cells' ops made (MEM_CREATE one, CHANNEL_CREATE two, CELL_FORK one and a named spawn's
  * table one) that are not freed yet, and the Space capabilities its cells hold, below, are
  * charged to the slot's share of memory (SYS_MEMORY_SIZE_MAX) for the bytes Bedrock keeps for each:
- * an entry of its table and the entry's rows of the tables it keeps by object, 430 bytes, and
- * for a Channel endpoint its queue besides, 68 KiB on a host of 4 KiB pages, so 137 KiB a
- * Channel. An op whose object the share has no room for is SYS_E_FULL, as a MEM_CREATE past the
+ * an entry of its table and its rows of the side tables, plus SYS_CHANNEL_DEPTH
+ * records for each direction that can queue messages. Only occupied records
+ * need backing (bedrock/cap.c). An op past the share is SYS_E_FULL, as a MEM_CREATE past the
  * share is. Init makes Channels for the cells it wires, each of its own share. A spawned cell
  * has no share of its own: what it makes is
  * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
@@ -342,7 +335,7 @@
  * array is in every event. */
 #define SYS_MSG_CAPS 8
 
-/* The slots of an endpoint's queue: one page of payload each. A send into
+/* Each FIFO position admits a full message with attachments. A send into
  * a queue with all 16 used is SYS_E_FULL, or SYS_E_AGAIN for a send that
  * asks to be told of room (SYS_MSG_ROOM); nothing in Bedrock ever waits for
  * room. The depth CHANNEL_CREATE sets, 0 to SYS_CHANNEL_DEPTH, is how many

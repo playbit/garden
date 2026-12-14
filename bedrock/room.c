@@ -91,8 +91,7 @@ void room_init(uint64_t host_page) {
     }
     const uint8_t* from = (const uint8_t*)((uintptr_t)__bss_start & ~(uintptr_t)(page - 1));
     const uint8_t* to = (const uint8_t*)(((uintptr_t)_end + page - 1) & ~(uintptr_t)(page - 1));
-    room_own(
-        from, (uint64_t)(to - from), false); /* 107 MiB, most the endpoints' queues and the store */
+    room_own(from, (uint64_t)(to - from), false);
 }
 
 void room_own(const uint8_t* at, uint64_t size, bool shared) {
@@ -353,7 +352,7 @@ void room_report(void) {
         [ROOM_STACK] = "a data stack's mapping",
         [ROOM_TABLE] = "a step of a capability table",
         [ROOM_STORE] = "store record metadata",
-        [ROOM_OBJECTS] = "a step of the object table or a Channel's queues",
+        [ROOM_OBJECTS] = "an object table step or a Channel reservation",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {

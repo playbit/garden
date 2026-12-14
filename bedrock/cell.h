@@ -214,16 +214,16 @@ struct cell {
      * and per-handle ROOM notes (docs/mailbox.md 3). The cell-wide retry
      * uses needs_send_slot alone. */
     uint32_t pending;
-    uint32_t pull_refused; /* a MSG_RECV of this doorbell was refused: a WAIT after it */
-                           /* does not park (docs/mailbox.md 4) */
-    uint32_t send_refused; /* the latest MSG_SEND of this doorbell was refused: the */
-                           /* same (docs/mailbox.md 3) */
-    uint32_t send_done;    /* the latest MSG_SEND of this doorbell completed at once: */
-                           /* a MSG_RECV with SYS_RECV_IF_SENT pulls (docs/mailbox.md 4) */
-    int64_t  page_reply;   /* private counted RECV until the fault resolves or the cell ends */
-    uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
-                           /* thread finishes that drain once the cell is runnable */
-                           /* again, the one drain no doorbell starts (cell_turn) */
+    uint32_t pull_refused;  /* a MSG_RECV of this doorbell was refused: a WAIT after it */
+                            /* does not park (docs/mailbox.md 4) */
+    uint32_t send_refused;  /* the latest MSG_SEND of this doorbell was refused: the */
+                            /* same (docs/mailbox.md 3) */
+    uint32_t send_accepted; /* the latest MSG_SEND of this doorbell succeeded or is pending */
+                            /* and has no SYS_RECV_IF_SENT yet (docs/mailbox.md 4) */
+    int64_t  page_reply;    /* private counted RECV until the fault resolves or the cell ends */
+    uint32_t parked;        /* a WAIT stopped the drain with its slot at the tail: the */
+                            /* thread finishes that drain once the cell is runnable */
+                            /* again, the one drain no doorbell starts (cell_turn) */
 
     bool needs_send_slot; /* NOW with ROOM at the limit: one ROOM for the cell */
 
@@ -231,11 +231,10 @@ struct cell {
                          /* none: written at every park (op_wait), so it says */
                          /* something only while the state is CELL_WAITING */
     uint64_t wait_after; /* the observed CQ head plus 1, or 0 for any unread event */
-    /* The message the latest MSG_SEND of this doorbell left pending, and
-     * its seq; NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
+    /* The message the latest MSG_SEND of this doorbell left pending.
+     * NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
      * leaves its pull there, made when the send completes (op_msg_recv). */
     struct message*  send_waits;
-    uint64_t         send_waits_seq;
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;
