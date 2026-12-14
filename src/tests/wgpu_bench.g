@@ -82,7 +82,8 @@ fn bench g ref std.wgpu.Gpu = {
   var more = true
   while more {
     select {
-      recv g.events e => {
+      recv g.events message => {
+        let e = try message
         print "wgpu_bench: "
         wgpu.say e
         errors = errors + 1

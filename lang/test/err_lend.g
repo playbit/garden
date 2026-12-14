@@ -44,6 +44,7 @@
 -- expect: E027 captured_take_choice:8 Moved slots[] may take a handle out of a, which its form uses after this
 -- expect: E022 captured_field_take:5 Shrunk holder.slots[] is read out of holder
 -- expect: E022 captured_field_write:5 Shrunk holder.slots[] is read out of holder
+-- expect: E027 skippedawait:3 Moved m is lent
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -100,7 +101,7 @@ fn leave tx wchan cap Memory, m cap Memory = {
   }
 }
 fn chosen tx wchan cap Memory, m cap Memory = {
-  select { send tx (lend m) => 1; default => 0 }
+  select { send tx (lend m) _ => 1; default => 0 }
 }
 
 type Report = rec size int, note arr byte
@@ -254,4 +255,10 @@ fn captured_field_write tx wchan int, other wchan int = {
   slots[0] = tx
   var holder = HeldSlots { slots }
   let _ = spawn coro send_slots a (1 + { holder.slots[0] = other; 6 })
+}
+
+fn skippedawait tx wchan cap Memory, m cap Memory, optional opt wchan bool = {
+  try send tx (lend m)
+  select { send optional { await m; true } _ => {}; default => {} }
+  let _ = map m
 }

@@ -58,11 +58,11 @@
  *    a MSG_RECV with SYS_RECV_COUNTED when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of
  *    the scheduler flushes it. Separate records for the same receiver share
- *    their pulls (docs/mailbox.md 4). A message goes to the
- *    first parked receiver, else into the record's stash, the buffer of
- *    lang/crt.c, taken from the arena at its first value; when the stash,
- *    or the table for the records of the message's handles, has no room
- *    the message waits at the head of the queue. Decision: the stash
+ *    their pulls (docs/mailbox.md 4). A message goes to the first parked
+ *    receiver or, if none, directly to a select probing that record.
+ *    With neither, the record stashes it in a buffer from the arena
+ *    (lang/crt.c). If the stash or the table for the message's handles
+ *    has no room, the message waits at the head of the queue. The stash
  *    exists because a message can be here with no receiver: a cell stands
  *    on an endpoint from the moment the capability is in its table until
  *    its first MSG_RECV, so what was sent in between came unasked, and a

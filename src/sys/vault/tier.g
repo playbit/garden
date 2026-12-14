@@ -226,7 +226,7 @@ global published u64
 fn wakefilesystem h ref Ports = {
   if let tx = h.fsnotice then {
     select {
-      send tx std.vault.FsNotice { } => { }
+      send tx std.vault.FsNotice { } _ => { }
       default => { }
     }
     h.fsnotice = Some tx

@@ -13,7 +13,7 @@ fn main = {
   let _, boot = endpoint std.gateway.Boot
   select {
     recv boot m => {
-      var first = m
+      var first = try m
       start boot first
     }
     default => panic "home: FAILED: select the Home role with home=<cell>\n"
@@ -26,8 +26,7 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   } else {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
-    let _, copies = channel bool
-    let app = spawn coro desktop h w copies
+    let app = spawn coro desktop h w None
     assert await app
   }
 }
@@ -43,74 +42,46 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, selected }) commands
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, selected }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
-  let app = spawn coro desktop h w copies
+  let app = spawn coro desktop h w (Some copies)
   assert await app
 }
+
+type Services = rec
+  copies opt rchan bool,
+  clipboard opt rchan arr byte,
+  commands opt wchan std.scene.Msg,
+  account opt rchan std.scene.Msg,
+  deposits opt wchan std.scene.Msg,
+  vault opt rchan std.scene.Msg,
+  model opt rchan std.scene.Msg,
+  poked opt rchan int
 
 -- Both boot paths run the same UI coroutine. Its parent holds the local
 -- display task for the lifetime of the window.
 -- With the llm cell Home answers its threads with the G model (sys.home.llm).
-fn desktop connection std.gateway.Home, window std.ui.Window, copies rchan bool = {
+fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan bool = {
   var h = connection
   var w = window
   toggle SOURCEROW
   toggle DATAROW
-  let cliptx, cliprx = channel arr byte
-  var clipport = std.clipboard.Link { out = cliptx, inbox = cliprx }
-  if let endpoint = h.clipboard then {
-    clipport = endpoint
+  var services = Services { copies = copies }
+  if let port = h.clipboard then {
+    services.clipboard = Some (clone port.inbox)
+    h.clipboard = Some port
     clip.available = true
   }
   if let held = h.gateway then {
-    use std.scene
     var g = held
     data.live = true
     data.begin ()
     data.machines[0] = data.Machine { here = true }
     data.add (ref data.machines[0].name) "This instance"
     data.nmachines = 1
-    let idle, unused = channel scene.Msg
-    var accountout = idle
-    var accountin = unused
-    if let a = h.account then {
-      var owner = a
-      sharing.hasaccount = true
-      accountout = clone owner.out
-      accountin = clone owner.inbox
-    }
-    let tx, rx = channel scene.Msg
-    let _ = spawn coro accountreplies accountin tx
-    let closed, never = channel scene.Msg
-    var vaultout = closed
-    var vaultin = never
-    if let k = h.vault then {
-      var owner = k
-      sign_in.keeps = true
-      vaultout = clone owner.out
-      vaultin = clone owner.inbox
-    }
-    let ktx, krx = channel scene.Msg
-    let _ = spawn coro accountreplies vaultin ktx
-    let unasked, unanswered = channel scene.Msg
-    var llmout = unasked
-    var llmsource = unanswered
-    if let l = h.llm then {
-      var link = l
-      llm.on = true
-      data.agent = buffer 64 byte
-      data.add (ref data.agent) llm.AGENT
-      llmout = clone link.out
-      llmsource = clone link.inbox
-    }
-    let ltx, llmin = channel scene.Msg
-    let _ = spawn coro accountreplies llmsource ltx
-    let poke, poked = channel int 1
-    llm.ends = llm.Ends { out = Some llmout, poke = Some poke }
-    serve w (ref g) accountout rx vaultout krx (ref clipport) (clone copies) llmin poked
+    serve w (ref g) (ref h) services
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -123,20 +94,35 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies rchan bool 
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
     } else select {
-      recv w.inbox m => std.ui.handle m
-      recv copies _ => clip.selection (ref clipport) (sys.desktop.copied ())
-      recv clipport.inbox packet => clip.reply (ref clipport) packet
+      recv w.inbox m => std.ui.handle (try m)
+      recv services.copies event => selection h services event
+      recv services.clipboard packet => received h services packet
     }
   }
 }
 
--- A closed channel does not wake a select. Forward EOF as an empty reply
--- so loss of the AP, or of the vault, also releases a dialog waiting for
--- its final receipt, and loss of the llm cell the threads that wait for
--- the G model (sys.home.llm, gone).
-fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
-  for packet in inbox { if !send out packet then return }
-  let _ = send out (copy "")
+fn selection h ref std.gateway.Home, services ref Services, event opt bool = {
+  if event then {
+    if let link = h.clipboard then {
+      var port = link
+      clip.selection port (sys.desktop.copied ())
+      h.clipboard = Some port
+    }
+  } else services.copies = None
+}
+
+fn received h ref std.gateway.Home, services ref Services, packet opt arr byte = {
+  if let bytes = packet then {
+    if let link = h.clipboard then {
+      var port = link
+      clip.reply port bytes
+      h.clipboard = Some port
+    }
+  } else {
+    services.clipboard = None
+    h.clipboard = None
+    clip.gone ()
+  }
 }
 
 -- The loop with a gateway: the requests that wait sent, then the window
@@ -146,33 +132,52 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- A request never waits for its service, which would stop the window:
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
--- Channel closed. Sign-in asks nothing of a service this Garden lacks
--- (sign_in.submit, on available and keeps), so the stand-in channels
--- that desktop makes see no send.
--- The G model's coroutines are started in the pass and poke it when they
--- changed what is shown or queued a request (sys.home.llm).
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, copies rchan bool, llmin rchan std.scene.Msg, poked rchan int = {
+-- Channel closed.
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home, services ref Services = {
+  if let a = h.account then {
+    sharing.hasaccount = true
+    services.commands = Some (clone a.out)
+    services.account = Some (clone a.inbox)
+  }
+  if let k = h.vault then {
+    sign_in.keeps = true
+    services.deposits = Some (clone k.out)
+    services.vault = Some (clone k.inbox)
+  }
+  if let link = h.llm then {
+    let poke, poked = channel int 1
+    llm.on = true
+    data.agent = buffer 64 byte
+    data.add (ref data.agent) llm.AGENT
+    llm.ends = llm.Ends { out = Some (clone link.out), poke = Some poke }
+    services.poked = Some poked
+    services.model = Some (clone link.inbox)
+  }
   var frames = 0
   loop {
     if sign_in.outgoing.len > 0 then {
       let sent = select {
-        send vaultout (copy sign_in.outgoing[0..sign_in.outgoing.len]) => true
+        send services.deposits (copy sign_in.outgoing[0..sign_in.outgoing.len]) ok => ok
         default => false
       }
       for i in 0..sign_in.outgoing.len { sign_in.outgoing[i] = 0 }
       trim sign_in.outgoing
-      if !sent then sign_in.kept ""
+      if !sent then sign_in.vaultgone ()
     }
     if sign_in.command.len > 0 then {
       let sent = select {
-        send accountout (copy sign_in.command[0..sign_in.command.len]) => true
+        send services.commands (copy sign_in.command[0..sign_in.command.len]) ok => ok
         default => false
       }
       for i in 0..sign_in.command.len { sign_in.command[i] = 0 }
       trim sign_in.command
       if !sent then sign_in.disconnected ()
     }
-    clip.pump clipboard
+    if let link = h.clipboard then {
+      var port = link
+      clip.pump port
+      h.clipboard = Some port
+    } else clip.unavailable ()
     sharing.advance ()
     llm.pump ()
     real.pump g
@@ -184,14 +189,25 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
     } else {
       select {
         until (cell.deadline ()) => cell.poll ()
-        recv w.inbox m => std.ui.handle m
-        recv g.inbox a => real.take g a
-        recv llmin m => llm.take m
-        recv poked _ => { }
-        recv inbox reply => sign_in.reply reply
-        recv kept reply => sign_in.kept reply
-        recv copies _ => clip.selection clipboard (sys.desktop.copied ())
-        recv clipboard.inbox packet => clip.reply clipboard packet
+        recv w.inbox m => std.ui.handle (try m)
+        recv g.inbox a => real.take g (try a)
+        recv services.model m => if let packet = m then llm.take packet else {
+          services.model = None
+          llm.gone ()
+        }
+        recv services.poked event => if event then { } else services.poked = None
+        recv services.account reply => if let packet = reply then sign_in.reply packet else {
+          services.account = None
+          services.commands = None
+          sign_in.disconnected ()
+        }
+        recv services.vault reply => if let packet = reply then sign_in.kept packet else {
+          services.vault = None
+          services.deposits = None
+          sign_in.vaultgone ()
+        }
+        recv services.copies event => selection h services event
+        recv services.clipboard packet => received h services packet
       }
     }
   }

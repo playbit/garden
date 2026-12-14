@@ -16,9 +16,7 @@
 -- message it has no room for yet heads its queue: two of 3 KB sent before
 -- the cell started. It reads both after 20 ms. If it spins, exits on
 -- the console, thousands where the others have ten, say it went round
--- its WAIT meanwhile. Last, a select until NEVER on
--- a channel nobody sends on is
--- the deadlock it would be without the case, which the runtime reports.
+-- its WAIT meanwhile. Last, a fully disabled select is a deadlock.
 -- Exit 2, with the report.
 -- run: timer: slept
 -- run: timer: the heap, 64 in order
@@ -29,7 +27,7 @@
 -- run: timer: a sleeper woke under a send and its recv
 -- run: timer: slept on a full queue
 -- run: fatal: every coroutine is asleep
--- run:   main: select on channel <n>
+-- run:   main: select with no enabled cases
 
 fn main = {
   let t0 = monotime ()
@@ -42,11 +40,8 @@ fn main = {
   cells ()
   rides ()
   jams ()
-  let _, nothing = channel int
-  select {
-    recv nothing _ => panic "timer: a value from nowhere\n"
-    until std.timer.NEVER => panic "timer: never came\n"
-  }
+  var empty = std.timer.Timers { }
+  select { until (std.timer.next empty) => panic "empty set" }
 }
 
 -- 64 deadlines in an order no heap would have them in, 37 being prime to
@@ -60,16 +55,16 @@ fn heap = {
     assert id == i + 1
   }
   if let _ = timer.start ts base 0 then panic "timer: a 65th timer\n"
-  assert timer.next ts == base
+  assert try timer.next ts == base
   var last = base
   for _ in 0..timer.LIMIT {
-    let soonest = timer.next ts
+    let soonest = try timer.next ts
     assert soonest >= last
     last = soonest
     let id = try timer.due ts (base + 1sec)
     assert base + (id - 1) * 37 % 64 * 1ms == soonest
   }
-  assert timer.next ts == timer.NEVER
+  if timer.next ts then panic "unexpected deadline"
   if let _ = timer.due ts (base + 1sec) then panic "timer: an empty set had one due\n"
   print "timer: the heap, 64 in order\n"
 }
@@ -81,16 +76,16 @@ fn misses = {
   let once = try timer.start ts (base + 1ms) 0
   let often = try timer.start ts (base + 10ms) 10ms
   timer.stop ts once
-  assert timer.next ts == base + 10ms
+  assert try timer.next ts == base + 10ms
   if let _ = timer.due ts (base + 9ms) then panic "timer: due before its time\n"
   assert try timer.due ts (base + 10ms) == often
-  assert timer.next ts == base + 20ms
+  assert try timer.next ts == base + 20ms
   assert try timer.due ts (base + 55ms) == often
-  assert timer.next ts == base + 65ms
+  assert try timer.next ts == base + 65ms
   if let _ = timer.due ts (base + 55ms) then panic "timer: the turns it missed made up\n"
   timer.stop ts often
   timer.stop ts often
-  assert timer.next ts == timer.NEVER
+  if timer.next ts then panic "unexpected deadline"
   print "timer: stopped and missed\n"
 }
 
@@ -114,7 +109,7 @@ fn loops = {
   var done = false
   while !done {
     select {
-      recv rx v => values = values + v
+      recv rx v => values = values + try v
       until (timer.next ts) => {
         let now = monotime ()
         loop {
@@ -193,7 +188,7 @@ fn cells = {
   let _ = try spawn cell late 5ms a
   let t0 = monotime ()
   select {
-    recv heard _ => { }
+    recv heard value => assert try value == 1
     until (t0 + 1sec) => panic "timer: a second without the answer due at 5 ms\n"
   }
   let soon = monotime () - t0

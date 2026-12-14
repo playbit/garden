@@ -1023,7 +1023,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
 }
 
-/* select { recv a v => e; send b x => e; until t => e; default => e; }: cases
+/* select { recv a v => e; send b x ok => e; until t => e; default => e; }: cases
  * typed like recv and send, and at most one until, whose deadline is a
  * reading of the clock, what monotime gives (lang.md 4). */
 static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
@@ -1044,7 +1044,10 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
         uint32_t           mark = ck->scope_len;
         if (cs->a != 0 && tok_is(ck, cs->tok, "until")) {
             uint32_t want = sys_monotime(ck);
-            uint32_t t = check_expr(ck, cs->a, want, 0, NULL);
+            uint32_t hint = at(ck, cs->a)->kind == N_INT ? want : type_new(ck, TY_OPT, want, 0);
+            uint32_t t = check_expr(ck, cs->a, hint, 0, NULL);
+            if (ck->types[t].kind == TY_OPT)
+                t = ck->types[t].a;
             if (want != TY_ERR && !type_fits(ck, t, want, 0)) {
                 type_error(ck, want, t);
             }
@@ -1057,6 +1060,8 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
             uint32_t ch = check_expr(ck, cs->a, 0, 0, NULL);
             uint32_t elem = TY_ERR;
             uint8_t  want = tok_is(ck, cs->tok, "recv") ? TY_RCHAN : TY_WCHAN;
+            if (ck->types[ch].kind == TY_OPT)
+                ch = ck->types[ch].a;
             if (ck->types[ch].kind == want) {
                 elem = ck->types[ch].a;
             } else if (ch != TY_ERR) {
@@ -1069,14 +1074,16 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
                     tok_text(ck, cs->tok),
                     type_str(ck, ch, buf));
             }
-            if (tok_is(ck, cs->tok, "recv")) {
-                scope_bind(ck, B_LET, at(ck, cs->b)->tok, elem, 0);
+            uint32_t binding = TY_BOOL;
+            if (cs->b == 0) {
+                binding = type_new(ck, TY_OPT, elem, 0);
             } else {
                 uint32_t v = check_expr(ck, cs->b, elem, 0, NULL);
-                if (!type_fits(ck, v, elem, 0)) {
+                if (!type_fits(ck, v, elem, 0))
                     type_error(ck, elem, v);
-                }
             }
+            ck->ntype[cs->d] = (uint16_t)binding;
+            scope_bind(ck, B_LET, at(ck, cs->d)->tok, binding, 0);
         }
         uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), arms, NULL);
         scope_pop(ck, mark);

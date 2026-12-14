@@ -21,7 +21,7 @@ fn main = {
   drop jobs
   let out, inbox = endpoint Msg
   if let m = recv inbox then match m { Ping n => try send out (Pong { n + 1 }); Pong n => print "pong " n "\n" } else exit 1
-  let picked = select { recv work v => v; send done 1 => 0; default => 1 }
+  let picked = select { recv work v => (try v); send done 1 _ => 0; default => 1 }
   let ok = send done 1
   if ok then print "sent\n"
   let t = spawn coro worker (clone work) (clone done)

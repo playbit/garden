@@ -10,7 +10,8 @@ fn main = {
   assert !device.sendpacket grants broadcast "x"
   try device.route grants
   select {
-    recv grants.packets record => {
+    recv grants.packets message => {
+      let record = try message
       let route = try decode device.Route record
       assert route.kind == 3 && route.reserved == 0
     }

@@ -26,10 +26,10 @@ fn main = {
   if let v = value then {
     assert v.text.len == 22 && v.text[21] == 107
   } else panic "missing await result"
-  let fallback = select { recv rx v => v; default => Text { text = "default" } }
+  let fallback = select { recv rx v => (try v); default => Text { text = "default" } }
   assert fallback.text.len == 7
   try send tx Text { text = "a second queued long string" }
-  let picked = select { recv rx v => v; default => fallback }
+  let picked = select { recv rx v => (try v); default => fallback }
   assert picked.text.len == 27 && picked.text[2] == 115
   var owner = response ()
   let borrowed = borrowtext owner

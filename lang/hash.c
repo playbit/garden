@@ -706,13 +706,8 @@ static void put_case(struct hasher* h, uint32_t n) {
     put_u8(h, X_CASE);
     put_tok(h, e->tok);
     put_expr(h, e->a);
-    if (tok_is(h->ck, e->tok, "recv")) {
-        put_u8(h, 1);
-        put_u32(h, list_count(h, e->b));
-    } else {
-        put_u8(h, 0);
-        put_expr(h, e->b);
-    }
+    put_expr(h, e->b);
+    put_u32(h, list_count(h, e->d));
     put_expr(h, e->c);
 }
 

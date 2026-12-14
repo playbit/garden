@@ -70,7 +70,7 @@ type Links = rec
   control opt wchan std.scene.Msg,
   writer opt task int,
   controlwriter opt task int,
-  reader opt task int
+  reader opt rchan std.scene.Msg
 
 global outs arr ASKS Out
 
@@ -83,7 +83,7 @@ global serial u64
 global links Links
 global loaded bool
 
--- The coroutines that read the client and run the engine, and the
+-- The coroutine that runs the engine and the
 -- engine's wake channel until the engine starts (jobs).
 type Tasks = rec engine opt task int, jobs opt rchan int
 
@@ -92,41 +92,33 @@ type Tasks = rec engine opt task int, jobs opt rchan int
 -- drops what still waits of the one before it.
 fn main = {
   let _, boot = endpoint Grant
-  let _, unasked = channel std.scene.Msg
-  var clientrx = unasked
   let queue, jobs = channel int 1
   var tasks = Tasks { jobs = Some jobs }
   let l = ref links
   l.queue = Some queue
   loop {
     select {
-      recv boot g => {
-        var grant = g
+      recv boot message => {
+        var grant = try message
         match grant.kind {
           GRANT_GPU => {
             if let tx = grant.gputx then if let rx = grant.gpurx then if let j = tasks.jobs then tasks.engine = Some (spawn coro serve tx rx j)
           }
           GRANT_CLIENT => if let tx = grant.tx then if let rx = grant.rx then {
-            l.reader = None
-            let fromclient, records = channel std.scene.Msg
-            clientrx = records
+            l.reader = Some rx
             for i in 0..ASKS { outs[i] = Out { } }
             bindclient l tx
             if loaded then readyclient l
-            l.reader = Some (spawn coro forward rx fromclient)
           }
           _ => { }
         }
       }
-      recv clientrx m => if let client = l.client then {
-        l.client = Some client
-        asked l m
-      }
+      recv l.reader message => if let m = message then asked l m else l.reader = None
     }
   }
 }
 
--- A client's messages, each a record, to this cell's loop.
+-- Client replies, one record at a time, to the wire.
 fn forward inbox rchan std.scene.Msg, out wchan std.scene.Msg -> int = {
   for m in inbox { if !send out m then return 0 }
   0
@@ -154,7 +146,7 @@ fn readyclient l ref Links = tellclient l (encode std.llm.Header { magic = std.l
 
 fn tellclient l ref Links, reply std.scene.Msg = if let tx = l.control then {
   let accepted = select {
-    send tx reply => true
+    send tx reply ok => ok
     default => false
   }
   if accepted then l.control = Some tx else {
@@ -227,7 +219,7 @@ fn asked l ref Links, m str = {
     serial = serial + 1
     outs[i].serial = serial
     select {
-      send wake 1 => { }
+      send wake 1 _ => { }
       default => { }
     }
   }
@@ -448,7 +440,7 @@ fn finish j ref Job, status std.llm.Status, why str, prompttokens int, tokens in
 fn deliver j ref Job, record str -> bool = {
   if !mine j.place j.serial then return false
   if select {
-    send j.out (copy record) => true
+    send j.out (copy record) ok => ok
     default => false
   } then return true
   let ack, sent = channel bool 1
