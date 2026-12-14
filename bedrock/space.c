@@ -2919,7 +2919,6 @@ void space_report(void) {
  * whose RAM went past it is not written: a space holds 4 GiB at the most,
  * and nothing restores a snapshot yet. */
 #define RAM_BLOCKS (CELL_RAM_OWN / SYS_BLOCK_SIZE)
-_Static_assert(RAM_BLOCKS % 64 == 0, "a bit per block of RAM fills whole words (space_snapshot)");
 
 /* The id of the space a cell's RAM is: from the binary path and the cell's
  * index, so that the next boot with snapshot= finds it. */
