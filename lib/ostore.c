@@ -54,6 +54,7 @@ int   memcmp(const void* a, const void* b, size_t n);
 /* What a page of the bitmap has bits for among the released (s->released). */
 #define REL_NEXT  1 /* in next, released by the next flush to begin */
 #define REL_PRIOR 2 /* in prior, released by the flush in flight */
+#define REL_PLAN  4 /* both bits, ownership unchanged until the publisher decides */
 
 struct super { /* a superblock, 4,096 bytes */
     uint64_t          magic;
@@ -363,11 +364,37 @@ static void give_back(struct ostore* s, uint64_t page, uint64_t n) {
     s->free_pages += n;
 }
 
+/* Live pages cannot be retired by two flushes. Use the intersection as
+ * a reversible mark. Temporary identifies a promotion, otherwise the
+ * last owner is retiring. Neither the counts nor durable view change. */
+static void propose(struct ostore* s, uint64_t page, uint64_t n, int promote) {
+    need(s, s->plan->state == OSTORE_BUILD, "store: change after decision");
+    for (uint64_t p = page; p < page + n; p++) {
+        need(
+            s,
+            p >= s->area_first && p < s->area_end && bit(s->live, p) && !bit(s->next, p)
+                && !bit(s->prior, p) && bit(s->temporary, p) == promote,
+            "store: conflicting ownership proposal");
+        bit_set(s->next, p);
+        bit_set(s->prior, p);
+        uint32_t b = (uint32_t)(p / OSTORE_BITMAP_BITS);
+        s->released[b] |= REL_PLAN;
+        if (b < s->plan->bitmap)
+            s->plan->bitmap = b;
+        if (b >= s->plan->end)
+            s->plan->end = b + 1;
+    }
+}
+
 /* Pages no committed tree names any more: retire at the end of the next
  * flush to begin (prior 0), or of the one beginning (prior 1), since until
  * then a superblock on the drive names a tree that holds them. The
  * distinction is version 2's extent_pending, a page at a time. */
 static void release(struct ostore* s, uint64_t page, uint64_t n, int prior) {
+    if (s->plan && !prior) {
+        propose(s, page, n, 0);
+        return;
+    }
     for (uint64_t i = 0; i < n; i++) {
         uint64_t p = page + i;
         need(
@@ -491,9 +518,13 @@ static uint64_t find_whole(const struct ostore* s) {
 /* A private leaf borrows only from its committed base. New pages and
  * both node copies stay live across every flush, but no bitmap on the
  * drive owns them. Promotion may follow a flush that cleared dirty. */
-enum lifetime { STAGE, PROMOTE, ABANDON };
+enum lifetime { STAGE, PROMOTE, ABANDON, PROPOSE };
 
 static void temporary_range(struct ostore* s, uint64_t page, uint32_t n, enum lifetime how) {
+    if (how == PROPOSE) {
+        propose(s, page, n, 1);
+        return;
+    }
     for (uint64_t p = page; p < page + n; p++) {
         need(
             s,
@@ -539,9 +570,9 @@ static int pairs_take(struct ostore* s, struct ostore_pair* pairs, uint32_t n, u
     return 1;
 }
 
-/* Finish the preceding path before spending a leaf's pair. No two
- * nodes are encoded concurrently, even across an object boundary. */
-static void node_begin(struct ostore* s, struct ostore_pair* pair, uint32_t len) {
+/* Spend a leaf's reserved pair. Upper pairs stay with a prepared path. */
+static void node_begin(struct ostore* s, struct ostore_pair* pair) {
+    uint32_t len = OSTORE_NODE_PAGES;
     for (uint32_t c = 0; c < 2; c++) {
         uint64_t p = pair->page[c];
         need(s, p && !s->node_range[c].pages, "store: missing or overlapping node reservation");
@@ -888,21 +919,31 @@ static int node_read(
 /* A node of level level written now: no write when it is zeros, else two
  * copies from the next pair of ranges. Its pointer into out. */
 static void upper_write(
-    struct ostore* s, const struct ostore_node* n, uint32_t level, struct ostore_ptr* out) {
+    struct ostore*            s,
+    const struct ostore_node* n,
+    uint32_t                  level,
+    struct ostore_ptr*        out,
+    struct ostore_pair*       pair,
+    uint32_t                  pages) {
     uint32_t form = node_encode(s, n, level, 0, s->nenc);
     out->check = node_sums(s, s->nenc, form, n, out->hash);
-    if (hash_eq(out->hash, s->zero_hash[level])) {
+    uint32_t len = hash_eq(out->hash, s->zero_hash[level]) ? 0 : form_pages(form);
+    need(s, len <= pages, "store: short upper pair");
+    if (!len)
         set_zero(s, out, level);
-        return;
+    for (uint32_t c = 0; c < 2; c++) {
+        uint64_t at = pair->page[c];
+        if (len) {
+            temporary_range(s, at, len, s->plan ? PROPOSE : PROMOTE);
+            dev_write(s, at, s->nenc, len);
+            out->place[c] = mk(form, at);
+        }
+        if (!s->plan) {
+            temporary_range(s, at + len, pages - len, ABANDON);
+            pair->page[c] = 0;
+        }
     }
-    uint32_t len = form_pages(form);
-    uint64_t at[2];
-    node_places(s, len, 0, at);
-    dev_write(s, at[0], s->nenc, len);
-    dev_write(s, at[1], s->nenc, len);
-    out->place[0] = mk(form, at[0]);
-    out->place[1] = mk(form, at[1]);
-    s->st_nodes++;
+    s->st_nodes += len != 0;
     s->st_node_pages += 2 * len;
 }
 
@@ -1595,9 +1636,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
                 set_zero(s, &n->child[i], l - 1);
             }
             n->child[0] = r->top;
-            node_begin(s, &pairs[l - h - 1], 1);
-            upper_write(s, n, l, &r->top);
-            node_end(s);
+            upper_write(s, n, l, &r->top, &pairs[l - h - 1], 1);
         }
     } else if (to > h) {
         set_zero(s, &r->top, to);
@@ -1896,6 +1935,23 @@ int64_t ostore_block_pages(
 
 /* ---- Relatives -------------------------------------------------------- */
 
+/* The walk sees earlier replacements in publish order. Ordinary reads
+ * and flushes still start at the committed record. */
+static const struct ostore_ptr* proposed_top(const struct ostore* s, uint64_t rec) {
+    if (s->plan)
+        for (uint32_t i = 0; i < s->plan->count; i++)
+            if (s->plan->roots[i].rec == rec)
+                return &s->plan->roots[i].top;
+    return &s->table.rec[rec].top;
+}
+
+/* The deletion walk conservatively keeps places it cannot account for.
+ * Reversible preparation can refuse instead, even on the last upper read. */
+static void preparation_failed(struct ostore* s) {
+    if (s->plan)
+        s->plan->failed = 1;
+}
+
 /* What relative q holds of the path to block, from its top down to level
  * stop, against old, the object's pointers on that path before the
  * transaction (old[l] for the object's levels up to height h): ALL when
@@ -1922,7 +1978,7 @@ static uint32_t rel_walk(
     {
         return HOLDS_NONE; /* the walk let go of it, or passed it as another's */
     }
-    struct ostore_ptr cur = r->top;
+    struct ostore_ptr cur = *proposed_top(s, q);
     for (uint32_t l = hq; l >= stop; l--) {
         if (l <= h && same_places(&cur, &old[l])) {
             return HOLDS_ALL;
@@ -1935,6 +1991,7 @@ static uint32_t rel_walk(
             return HOLDS_NONE;
         }
         if (!node_read(s, &cur, l, &s->rel[l])) {
+            preparation_failed(s);
             return HOLDS_ALL;
         }
         cur = s->rel[l].child[child_of(block, l)];
@@ -1980,6 +2037,7 @@ static void release_block(
         }
         if (got == HOLDS_SOME) {
             if (!rel_pages(s, &x)) {
+                preparation_failed(s);
                 return;
             }
             for (uint32_t i = 0; i < BLOCK; i++) {
@@ -2062,9 +2120,7 @@ static void level_finish(struct ostore* s, uint32_t l, uint32_t h) {
         struct ostore_ptr nw;
         struct ostore_ptr old[OSTORE_LEVELS + 1];
         need(s, s->tx_paths, "store: missing upper node pair");
-        node_begin(s, &s->tx_path[--s->tx_paths], OSTORE_NODE_PAGES);
-        upper_write(s, &p->node, l, &nw);
-        node_end(s);
+        upper_write(s, &p->node, l, &nw, &s->tx_path[--s->tx_paths], OSTORE_NODE_PAGES);
         path_old(s, block_at(p->pos, l), old);
         release_upper(s, s->tx_rec, l, p->pos, old);
         if (l < h) {
@@ -2079,10 +2135,9 @@ static void level_finish(struct ostore* s, uint32_t l, uint32_t h) {
 }
 
 /* The path's nodes for block, those above level 1: the ones whose position
- * changed finished bottom up, then read top down. A node on the path of a
- * block its writer has just read that cannot be read now is fatal: the
- * transaction has written already. */
-static void path_move(struct ostore* s, uint64_t block) {
+ * changed finished bottom up, then read top down. A failed read refuses
+ * preparation. A direct writer has already changed ownership and must stop. */
+static int path_move(struct ostore* s, uint64_t block) {
     uint32_t h = (uint32_t)s->table.rec[s->tx_rec].height;
     uint32_t top = 0;
     for (uint32_t l = h; l >= 2; l--) {
@@ -2092,7 +2147,7 @@ static void path_move(struct ostore* s, uint64_t block) {
         }
     }
     if (top == 0) {
-        return;
+        return 1;
     }
     for (uint32_t l = 2; l <= top; l++) {
         level_finish(s, l, h);
@@ -2105,18 +2160,19 @@ static void path_move(struct ostore* s, uint64_t block) {
             for (uint32_t i = 0; i < BLOCK; i++) {
                 set_zero(s, &p->node.child[i], l - 1);
             }
-        } else {
-            need(
-                s,
-                p->old.place[0] != 0 && node_read(s, &p->old, l, &p->node),
-                "store: a node on a written block's path cannot be read");
+        } else if (!p->old.place[0] || !node_read(s, &p->old, l, &p->node)) {
+            need(s, s->plan != NULL, "store: a node on a written block's path cannot be read");
+            preparation_failed(s);
+            return 0;
         }
         p->valid = 1;
         p->dirty = 0;
     }
+    return 1;
 }
 
-/* The object being written: its path finished, its record moved on. */
+/* Finish the object's path. Save its proposed top for later relatives
+ * or, for a direct writer, update its record immediately. */
 static void object_finish(struct ostore* s) {
     if (s->tx_rec == 0) {
         return;
@@ -2126,10 +2182,16 @@ static void object_finish(struct ostore* s) {
     for (uint32_t l = 2; l <= h; l++) {
         level_finish(s, l, h);
     }
-    ostore_return_work(s, s->tx_path, s->tx_paths, OSTORE_OWED(1));
+    if (s->plan) {
+        struct ostore_root* root = &s->plan->roots[s->plan->count++];
+        root->top = s->tx_top;
+        root->changed = s->tx_obj;
+    } else {
+        ostore_return_work(s, s->tx_path, s->tx_paths, OSTORE_OWED(1));
+    }
     s->tx_path = NULL;
     s->tx_paths = 0;
-    if (s->tx_obj) {
+    if (!s->plan && s->tx_obj) {
         uint64_t limit = s->owed + OSTORE_OWED(1);
         r->top = s->tx_top;
         r->generation = s->tx_gen;
@@ -2147,6 +2209,15 @@ void ostore_tx_object(struct ostore* s, uint64_t rec, struct ostore_pair* path, 
         s,
         r && r->generation != s->tx_gen && s->promised >= OSTORE_OWED(1) && (!paths || path),
         "store: invalid or unreserved transaction object");
+    if (s->plan) {
+        struct ostore_plan* p = s->plan;
+        need(
+            s,
+            p->state == OSTORE_BUILD && p->count < OSTORE_PLAN_ROOTS
+                && proposed_top(s, rec) == &r->top,
+            "store: invalid prepared object");
+        p->roots[p->count] = (struct ostore_root){ .rec = rec, .path = path, .paths = paths };
+    }
     s->tx_path = path;
     s->tx_paths = paths;
     s->tx_rec = rec;
@@ -2428,6 +2499,8 @@ static void release_leaf(struct ostore* s, uint64_t rec, uint64_t b, const struc
         for (uint32_t i = 0; i < BLOCK; i++) {
             s->cand[i] = s->walk[1].child[i].place[0];
         }
+    } else {
+        preparation_failed(s);
     }
     release_block(s, rec, b, old);
 }
@@ -2459,7 +2532,7 @@ static void tx_install(
     s->tx_obj = 1;
 }
 
-static void tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct ostore_ptr* old) {
+static int tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct ostore_ptr* old) {
     need(
         s,
         s->tx_written < OSTORE_TX_BLOCKS_MAX && s->tx_rec == rec
@@ -2467,8 +2540,10 @@ static void tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct o
         "store: too many blocks or out of order");
     s->tx_written++;
     s->tx_block = block;
-    path_move(s, block);
+    if (!path_move(s, block))
+        return 0;
     path_old(s, block, old);
+    return 1;
 }
 
 int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block) {
@@ -2477,13 +2552,20 @@ int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block) {
     if (!r || block >= blocks_of(r))
         return OSTORE_E_INVALID;
     struct ostore_ptr old[OSTORE_LEVELS + 1];
-    tx_position(s, rec, block, old);
+    if (!tx_position(s, rec, block, old))
+        return OSTORE_E_IO;
     if (!zero_at(s, &old[1], 1)) {
         struct ostore_ptr leaf;
         set_zero(s, &leaf, 1);
         tx_install(s, old, &leaf, NULL, NULL);
     }
     return 0;
+}
+
+/* A reader or a new flush may still select the committed roots up to
+ * the decision. The bitmap changes during apply precede the root switch. */
+static int can_snapshot(const struct ostore* s) {
+    return !s->tx_open || (s->plan && s->plan->state != OSTORE_APPLY);
 }
 
 /* Volatile readers name physical places. The family walk still releases
@@ -2511,7 +2593,7 @@ int64_t ostore_pin(
     struct ostore_pin*  pin,
     struct ostore_hold* words,
     uint32_t            capacity) {
-    need(s, !s->tx_open && is_zero(&pin->leaf, sizeof pin->leaf), "store: invalid pin");
+    need(s, can_snapshot(s) && is_zero(&pin->leaf, sizeof pin->leaf), "store: invalid pin");
     struct ostore_pin next = { .words = words };
     int64_t           e = block_leaf(s, rec, block, &next.leaf);
     if (e < 0)
@@ -2536,7 +2618,7 @@ int64_t ostore_pin(
         need(
             s,
             (s->live[h->word] & h->mask) == h->mask
-                && !((s->next[h->word] | s->prior[h->word] | s->temporary[h->word]) & h->mask),
+                && !(((s->next[h->word] ^ s->prior[h->word]) | s->temporary[h->word]) & h->mask),
             "store: pin outside committed storage");
         h->next = s->pins[b];
         s->pins[b] = h;
@@ -2583,7 +2665,7 @@ void ostore_unpin(struct ostore* s, struct ostore_pin* pin) {
 }
 
 int ostore_reserve_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit) {
-    need(s, !s->tx_open && n <= OSTORE_LEVELS + 2, "store: invalid reservation");
+    need(s, (!s->tx_open || s->plan) && n <= OSTORE_LEVELS + 2, "store: invalid reservation");
     if (!room_for(s, credit + 2 * n * OSTORE_NODE_PAGES, 0)
         || !pairs_take(s, pairs, n, OSTORE_NODE_PAGES))
         return 0;
@@ -2638,7 +2720,7 @@ static void unretain(struct ostore* s, const struct ostore_private* work) {
 /* A checked rewrite recovers exactly its old pair, including the part
  * occupied by the leaf. Verify the inventory before consuming anything. */
 int ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair) {
-    need(s, !s->tx_open && work->retained[0].pages, "store: resume without a promise");
+    need(s, (!s->tx_open || s->plan) && work->retained[0].pages, "store: resume without a promise");
     if (!rel_pages(s, &work->leaf))
         return 0;
     private_places(s, work, s->rel_page, ABANDON);
@@ -2656,7 +2738,7 @@ int ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_p
 }
 
 void ostore_abandon(struct ostore* s, struct ostore_private* work) {
-    need(s, !s->tx_open, "store: abandonment inside a transaction");
+    need(s, !s->tx_open || s->plan, "store: abandonment inside a transaction");
     unretain(s, work);
     /* If both node copies failed, leave the temporary places quarantined
      * until reopen. Never infer their ownership from damaged bytes. */
@@ -2699,7 +2781,7 @@ int64_t ostore_stage(
     struct ostore_target target) {
     need(
         s,
-        target.pair && (target.work ? !s->tx_open : s->tx_open),
+        target.pair && (target.work ? !s->tx_open || s->plan : s->tx_open && !s->plan),
         "store: wrong staging destination");
     const struct ostore_record* r = object_at(s, rec);
     if (!r || block >= blocks_of(r) || !src || !node)
@@ -2735,7 +2817,7 @@ int64_t ostore_stage(
     need(s, s->promised >= OSTORE_RUN_PAGES, "store: missing data credits");
     s->promised -= OSTORE_RUN_PAGES;
     uint64_t free = s->free_pages;
-    node_begin(s, target.pair, OSTORE_NODE_PAGES);
+    node_begin(s, target.pair);
     struct ostore_ptr leaf;
     int               replaced = leaf_build(s, src, base, &leaf);
     if (target.work) {
@@ -2758,6 +2840,17 @@ int64_t ostore_stage(
     return 0;
 }
 
+/* The working leaf supplies the places to promote and its base supplies
+ * the places to retire. Keep both only until this replacement is marked. */
+static int64_t check_leaf(
+    struct ostore* s, const struct ostore_private* work, const struct ostore_ptr* base) {
+    if (memcmp(base, &work->base, sizeof *base))
+        return OSTORE_E_INVALID;
+    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, base))
+        return OSTORE_E_IO;
+    return 0;
+}
+
 int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work) {
     const struct ostore_record* r = object_at(s, work->rec);
     if (!r || work->block >= blocks_of(r))
@@ -2765,32 +2858,46 @@ int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work) {
     struct ostore_ptr base;
     if (path_to(s, r, work->block, &base) < 0)
         return OSTORE_E_IO;
-    if (memcmp(&base, &work->base, sizeof base))
-        return OSTORE_E_INVALID;
-    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, &base))
-        return OSTORE_E_IO;
-
-    return 0;
+    return check_leaf(s, work, &base);
 }
 
 int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
     need(s, s->tx_open, "store: adoption outside a transaction");
-    int64_t e = ostore_check_work(s, work);
-    if (e < 0)
-        return e;
-    unretain(s, work);
     struct ostore_ptr old[OSTORE_LEVELS + 1];
-    tx_position(s, work->rec, work->block, old);
+    if (s->plan) {
+        /* This path is reversible. Use it for verification too. */
+        const struct ostore_record* r = object_at(s, work->rec);
+        if (!r || work->block >= blocks_of(r))
+            return OSTORE_E_INVALID;
+        if (!tx_position(s, work->rec, work->block, old))
+            return OSTORE_E_IO;
+        int64_t e = check_leaf(s, work, &old[1]);
+        if (e < 0) {
+            preparation_failed(s);
+            return e;
+        }
+    } else {
+        int64_t e = ostore_check_work(s, work);
+        if (e < 0)
+            return e;
+        (void)tx_position(s, work->rec, work->block, old);
+    }
     if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
-        private_places(s, work, s->scratch.place, PROMOTE);
+        private_places(s, work, s->scratch.place, s->plan ? PROPOSE : PROMOTE);
         tx_install(s, old, &work->leaf, s->rel_page, s->scratch.place);
     }
-    memset(work, 0, sizeof *work);
+    if (!s->plan)
+        ostore_consumed(s, work);
     return 0;
 }
 
+void ostore_consumed(struct ostore* s, struct ostore_private* work) {
+    unretain(s, work);
+    memset(work, 0, sizeof *work);
+}
+
 int64_t ostore_tx_end(struct ostore* s) {
-    need(s, s->tx_open, "store: a transaction ended that was not begun");
+    need(s, s->tx_open && !s->plan, "store: a transaction ended that was not begun");
     object_finish(s);
     need(s, room_floor(s, 0), "store: transaction exhausted flush room");
     s->tx_open = 0;
@@ -2800,6 +2907,131 @@ int64_t ostore_tx_end(struct ostore* s) {
         s->changed = 1;
     }
     return (int64_t)s->generation;
+}
+
+/* ---- Reversible preparation ------------------------------------------- */
+
+void ostore_plan_begin(struct ostore* s, struct ostore_plan* plan) {
+    ostore_tx_begin(s);
+    plan->count = plan->cleanup = plan->end = 0;
+    plan->bitmap = s->bitmap_pages;
+    plan->state = OSTORE_BUILD;
+    plan->failed = 0;
+    plan->marks = 0;
+    s->plan = plan;
+}
+
+/* Finish even the last family's reads before deciding. The caller has
+ * validated the births and unlinks. Hold their debt across all batches
+ * until the caller takes it over under the last step's lock. */
+int64_t ostore_decide(struct ostore* s, int publish, uint64_t marks) {
+    struct ostore_plan* p = s->plan;
+    need(s, p && p->state == OSTORE_BUILD, "store: repeated publication decision");
+    if (publish && !p->failed)
+        object_finish(s);
+    s->tx_rec = 0;
+    s->tx_path = NULL;
+    s->tx_paths = 0;
+    p->state = OSTORE_CANCEL;
+    if (p->failed)
+        return OSTORE_E_IO;
+    if (!publish)
+        return 0;
+    if (marks > s->free_pages || !room_floor(s, marks))
+        return OSTORE_E_FULL;
+    s->promised += marks;
+    p->marks = marks;
+    p->state = OSTORE_APPLY;
+    return 0;
+}
+
+/* One bitmap page. Pending releases for other commits, including
+ * those of an older flush in flight, are disjoint from both masks. */
+static void settle_page(struct ostore* s, uint32_t b) {
+    s->released[b] &= (uint8_t)~REL_PLAN;
+    uint64_t w0 = (uint64_t)b * (PAGE / 8);
+    for (uint64_t w = w0; w < w0 + PAGE / 8; w++) {
+        uint64_t change = s->next[w] & s->prior[w];
+        if (!change)
+            continue;
+        s->prior[w] &= ~change;
+        if (s->plan->state == OSTORE_CANCEL) {
+            s->next[w] &= ~change;
+            continue;
+        }
+        uint64_t promote = change & s->temporary[w];
+        s->temporary[w] &= ~promote;
+        s->temporary_pages -= popcount(promote);
+        s->next[w] &= ~promote;
+        if (change != promote) {
+            s->released[b] |= REL_NEXT;
+            s->next_pages += popcount(change & ~promote);
+        }
+        s->bitmap_dirty[b] = 1;
+    }
+}
+
+/* Each path pair is still in its owner's hands. After promotion only
+ * its unused suffix is temporary, including both ranges for a zero. */
+static void path_refund(struct ostore* s, struct ostore_root* root) {
+    /* An object may have accumulated many small reservations. */
+    for (uint32_t i = 0; root->paths && i < OSTORE_LEVELS + 2; i++) {
+        struct ostore_pair* pair = &root->path[--root->paths];
+        for (uint32_t c = 0; c < 2; c++) {
+            uint64_t page = pair->page[c];
+            uint32_t n = 0;
+            while (n < OSTORE_NODE_PAGES && !bit(s->temporary, page + n))
+                n++;
+            temporary_range(s, page + n, OSTORE_NODE_PAGES - n, ABANDON);
+            pair->page[c] = 0;
+        }
+    }
+}
+
+/* No reads, allocation or refusal. Skip at most 64 empty summaries,
+ * process one bitmap page or one batch of path pairs, or switch the bounded root set. */
+int ostore_plan_step(struct ostore* s) {
+    struct ostore_plan* p = s->plan;
+    need(s, p && p->state != OSTORE_BUILD, "store: undecided publication");
+    if (p->bitmap < p->end) {
+        for (uint32_t i = 0; i < 64 && p->bitmap < p->end; i++) {
+            uint32_t b = p->bitmap++;
+            if (s->released[b] & REL_PLAN) {
+                settle_page(s, b);
+                break;
+            }
+        }
+        return 0;
+    }
+    if (p->state == OSTORE_CANCEL) {
+        s->tx_open = 0;
+        s->plan = NULL;
+        return 1;
+    }
+    if (p->cleanup < p->count) {
+        struct ostore_root* root = &p->roots[p->cleanup];
+        path_refund(s, root);
+        if (!root->paths)
+            p->cleanup++;
+        return 0;
+    }
+    s->tx_gen = s->generation + 1; /* an unrelated flush may have advanced it */
+    uint64_t debt = p->count * OSTORE_OWED(1);
+    uint64_t limit = s->owed + debt;
+    ostore_return_work(s, NULL, 0, debt + p->marks);
+    for (uint32_t i = 0; i < p->count; i++) {
+        const struct ostore_root* root = &p->roots[i];
+        if (root->changed) {
+            struct ostore_record* r = &s->table.rec[root->rec];
+            r->top = root->top;
+            r->generation = s->tx_gen;
+            rec_dirty(s, root->rec);
+        }
+    }
+    op_done(s, limit, OSTORE_FLOOR);
+    s->plan = NULL;
+    (void)ostore_tx_end(s);
+    return 1;
 }
 
 /* ---- Deleting --------------------------------------------------------- */
@@ -3295,7 +3527,10 @@ static void free_flush(struct ostore* s) {
         uint64_t* img = s->fl_item[b];
         uint64_t  w0 = (uint64_t)b * (PAGE / 8);
         for (uint32_t w = 0; w < PAGE / 8; w++) {
-            img[w] = s->live[w0 + w] & ~(s->prior[w0 + w] | s->temporary[w0 + w]);
+            uint64_t prior = s->prior[w0 + w];
+            if (s->released[b] & REL_PLAN)
+                prior &= ~s->next[w0 + w];
+            img[w] = s->live[w0 + w] & ~(prior | s->temporary[w0 + w]);
         }
         sha256(img, PAGE, s->fl_item_hash[b]);
         s->fl_item_written[b] = !hash_eq(s->fl_item_hash[b], s->item_hash[b]);
@@ -3333,7 +3568,7 @@ static void super_build(struct ostore* s) {
 uint64_t ostore_flush_begin(struct ostore* s) {
     need(
         s,
-        !s->tx_open && s->flush_state == FLUSH_IDLE,
+        can_snapshot(s) && s->flush_state == FLUSH_IDLE,
         "store: a flush begun inside a transaction or before the last one ended");
     if (!s->changed && !s->both) {
         return 0;
@@ -3351,11 +3586,12 @@ uint64_t ostore_flush_begin(struct ostore* s) {
         if ((s->released[b] & REL_NEXT) == 0) {
             continue;
         }
-        s->released[b] = REL_PRIOR;
+        s->released[b] = (s->released[b] & REL_PLAN) | REL_PRIOR;
         uint64_t w0 = (uint64_t)b * (PAGE / 8);
         for (uint32_t w = 0; w < PAGE / 8; w++) {
-            s->prior[w0 + w] = s->next[w0 + w];
-            s->next[w0 + w] = 0;
+            uint64_t next = s->next[w0 + w];
+            s->next[w0 + w] = (s->released[b] & REL_PLAN) ? next & s->prior[w0 + w] : 0;
+            s->prior[w0 + w] = next;
         }
     }
     s->prior_pages = s->next_pages;
@@ -3451,7 +3687,7 @@ uint64_t ostore_flush_end(struct ostore* s) {
         uint64_t left = s->pin_words;
         for (struct ostore_hold* h = s->pins[b]; h; h = h->next) {
             need(s, left-- > 0, "store: cycle in reader holds");
-            uint64_t keep = s->prior[h->word] & h->mask;
+            uint64_t keep = s->prior[h->word] & ~s->next[h->word] & h->mask;
             s->prior[h->word] &= ~keep;
             s->temporary[h->word] |= keep;
             s->temporary_pages += popcount(keep);
@@ -3459,10 +3695,12 @@ uint64_t ostore_flush_end(struct ostore* s) {
         uint64_t w0 = (uint64_t)b * (PAGE / 8);
         for (uint64_t w = w0; w < w0 + PAGE / 8; w++) {
             uint64_t freed = s->prior[w];
+            if (s->released[b] & REL_PLAN)
+                freed &= ~s->next[w];
             if (freed != 0) {
                 uint32_t n = popcount(freed);
                 s->live[w] &= ~freed;
-                s->prior[w] = 0;
+                s->prior[w] &= ~freed;
                 s->efree[w / (BLOCK / 64)] = (uint16_t)(s->efree[w / (BLOCK / 64)] + n);
                 s->free_pages += n;
             }

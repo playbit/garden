@@ -14,12 +14,13 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented through step 7b.** Each Space has an ordered pending
+**Bedrock implements through step 7b.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
 Snapshot windows retain verified leaves across eviction. Eviction and
 resident commit share one block encoder. Commit feeds replacements
-directly to the path writer under the existing lock.
+directly to the path writer under the existing lock. The store model
+also exercises [7c page accounting](#account-for-pages-and-publish).
 The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
@@ -271,9 +272,10 @@ stateDiagram-v2
 
 | At flush begin | Bitmap written | Superblock free count |
 |---|---|---|
-| v7 | `live & ~(prior \| temporary)` | `free_pages + prior_pages + temporary_pages` |
+| v7 | `live & ~((prior & ~next) \| temporary)` | `free_pages + prior_pages + temporary_pages` |
 
-Temporary, next and prior are disjoint. A private page stays allocated
+Temporary pages and actual releases are disjoint. Release counts exclude
+[proposals](#account-for-pages-and-publish). A private page stays allocated
 across an unrelated flush. Staging always builds against the committed
 base, so a private leaf never borrows from another private leaf.
 [Working state](../lib/ostore_private.h) keeps the position and two v7
@@ -310,7 +312,7 @@ The existing family walk decides when the last durable owner releases
 each physical page. This works even if a clone goes last or a sparse
 leaf borrows only part of a whole extent. No reader retains an ancestor,
 a family membership or a record slot. At flush end intersect the masks
-with the releases in `prior`. Move each matching bit to `temporary` once.
+with the releases in `prior & ~next`. Move each matching bit to `temporary` once.
 Last close removes the masks and gives back only temporary bits with
 no other reader. Close needs no I/O, even if both copies of a node
 have since failed. Neither the masks nor the temporary bits reach disk.
@@ -373,29 +375,64 @@ flowchart LR
 
 ### Account for pages and publish
 
-The hard case is block 17. Its new leaf may borrow 511 old pages. The
-replaced page might still belong to a clone, including one changing in
-this commit. Decide ownership by physical place across the whole family.
-Release each place losing its last durable owner exactly once. Pins and
-flush order still govern when it can be reused.
+The [store model](../lib/test/ostore_test.c) exercises one publisher.
+The [plan](../lib/ostore_private.h) borrows stable path reservations
+and keeps a proposed top per named Space. It has no list of page
+locations. Table changes, a second publisher, growth and the deletion
+walk wait. Other edits can reserve, spill, reload and be abandoned.
+Readers can still use and release their pins.
 
-**Open implementation question for 7c.** First try the existing
-`temporary`, `next` and `prior` bitmaps with one publisher. Finish all
-recoverable checks and stabilize their inputs before changing ownership.
-Defer new flush starts while applying adoptions and releases in bounded
-batches. A flush already writing its frozen image can continue.
-Keep conflicting pins, clone
-changes and reclamation from observing or invalidating partial accounting.
-Existing readers must remain usable. The publisher must be able to finish
-without waiting for a flush it prevents. Once accounting is irreversible,
-Bedrock must finish publication even if the caller exits.
+The family walk sees the proposed tops of relatives already prepared
+and the committed tops of later relatives. This is the order of the
+direct writer. In block 17, A and B both replace page zero. A still
+borrows page one. Preparing A finds B still holding both old pages.
+Preparing B sees A's replacement, so only page zero loses its last
+owner. Ordinary readers and flushes see neither proposal.
 
-Prove this in the [store model](../lib/test/ostore_test.c) first. A
-successful precheck cannot guarantee that a later device read succeeds.
-If accounting still needs fallible reads, prepare the ownership changes
-privately before applying them. Measure the memory cost and bound the
-work to apply and discard them. One extra bit per device page would
-cost 32 MiB per TiB. Avoid a transaction-sized list of page changes.
+```mermaid
+flowchart LR
+  A["A replaces page 0"] -->|B still owns it| B["B replaces pages 0 and 1"]
+  B -->|A borrows page 1| M["Mark old page 0 once"]
+  M -->|bad read or cancellation| C["Erase marks and retain edits"]
+  M -->|all checks and debt fit| D["Decide to publish"]
+  D --> S["Apply one bitmap page or refund up to six pairs"]
+  S -->|more| S
+  S --> P["Switch both roots, birth and unlink together"]
+  P --> F["Flush and last unpin allow reuse"]
+```
+
+A page cannot be released by two flushes. Use the otherwise impossible
+overlap of `next` and `prior` to mark a proposed change. A marked
+temporary page will be promoted. A marked committed page will be
+retired. Both stay live under their original ownership. A flush can
+begin and end while marks exist. It moves actual releases from `next`
+to `prior`, preserves the overlap and freezes the old roots. At flush
+end only `prior & ~next` can pass to readers or be freed.
+
+**The decision is irreversible.** Until `ostore_decide` succeeds with
+publication requested, even the final relative read can refuse the
+whole operation. Clear the overlap in batches. The original private
+leaves, checked rewrite credits and complete upper pairs remain with
+their Spaces. Writing a proposed upper node only overwrites bytes in
+its own reserved ranges. Cancellation needs no read or new allocation.
+Each spilled leaf can be verified once as its places are marked.
+[Model measurements](measurements/prepared-roots.md)
+
+After the decision, defer new pins and flush starts. An older flush may
+finish. Apply marks in batches, then refund unused path tails. Neither
+completion nor cancellation needs a device read. The last step samples
+the generation after any earlier flush and switches all roots under one
+lock. The embedder must apply the admitted births and unlinks before
+releasing that lock. Drop each consumed edit's remaining credits without
+rereading it. Only the next flush can make this publication durable.
+
+### Bedrock integration still to do
+
+Bedrock still uses the direct writer. Keep plan ownership, frozen Spaces
+and grants independent of the calling cell. On refusal restore access
+and leave handles available for retry. After the decision the publisher
+must run to completion even on exit, without waiting for a flush it
+defers. Bound cleanup and coordinate competing publishers.
 
 Install the roots, owner-first births and unlinks together under the
 lock. Assign one generation, make the matching allocation state available
@@ -518,12 +555,10 @@ history and the stored-data contract.
    - **7b. Stream ordered replacements.** [One path and one active pair](measurements/streamed-replacements.md)
      serve Space commits, boot attempts and RAM snapshots. The pending
      bitmap and the 1,024-block limit remain.
-   - **7c. Separate preparation from publication.** Prove page accounting,
-     then bound lock holds in Bedrock. Interleave other flushes, two
-     changing relatives, pin release, read failure and writer exit.
-     Cut power at every publication edge. Reopen and check all roots,
-     generation, reachability and exact free counts. Exercise coupled
-     birth and retirement and measure an independent writer under load.
+   - **7c. Separate preparation from publication.** The store model
+     covers [page accounting](#account-for-pages-and-publish). Next bound
+     lock holds in Bedrock. Exercise refusal, exit, flushes, coupled birth
+     and retirement, power cuts and an independent writer under load.
    - **7d. Remove the block ceiling.** Delete `SPACE_DIRTY_MAX`,
      `OSTORE_TX_BLOCKS_MAX`, the combined refusal in `commit_check` and
      limit-specific diagnostics. Base growth checks on actual reservations
