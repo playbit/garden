@@ -49,7 +49,7 @@ let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let INSPECT_NAME_MAX = 192 // struct sys_inspect_cell's name with its NUL: what the inspector shows of a name
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
-let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
+let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
@@ -1789,7 +1789,7 @@ func parseHash(_ s: String) throws -> [UInt8] {
 }
 
 func tooBig(_ what: String, _ bytes: Int) -> Failure {
-    Failure("\(what): \(bytes) bytes, more than the \(CACHE_BINARY_MAX) bytes of the largest binary the cache holds, which it stores in one commit (docs/store.md, \"The binary cache\")")
+    Failure("\(what): \(bytes) bytes, more than the \(CACHE_BINARY_MAX) bytes of the largest binary that fits in startup RAM (docs/store.md, \"The binary cache\")")
 }
 
 struct PushResult {

@@ -1307,7 +1307,7 @@ are build errors (`E030`). A direct start supplies no bindings.
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are
 opened through the snapshot capability and their committed values are
-copied into private working spaces, subject to the mapping and dirty
+copied into private working spaces, subject to the mapping and transaction
 limits. Startup maps through the last byte of the committed value, even
 when a trim has left the storage object larger. Compatible older object layouts are converted in that copy.
 Startup checks that the table generation still matches after copying
@@ -1370,11 +1370,10 @@ flowchart LR
   S --> D["Commit counts allocated minus live element bytes"]
 ```
 
-Growth beyond the run, the 2,048-block space limit, the cell’s 2,048 windows,
-the available block pool or the dirty-block limit ends the cell. Each
-slot can dirty 256 block-zero units and 256 later blocks. Bedrock can
-evict live writes before commit. The first writer's slot keeps the charge
-until commit, discard or last live close. A Space's dirty blocks and
+A growth fault ends the cell if it exceeds the run, the 2,048-block Space
+limit, the cell’s 2,048 windows or available memory or storage. Bedrock can
+evict live writes before commit. The Space keeps pending changes until
+commit, discard or last live close. A Space's dirty blocks and
 staged discards together cannot exceed 1,024 blocks across holders.
 
 ### A type that changed
@@ -1402,7 +1401,7 @@ that change and preserves the entry.
 | Same schema | Open in place for an object or validate and load an entry. |
 | Entry lacks fields | Convert known fields by position and supply the zero value for appended fields. |
 | Entry has fields or variants absent from the program | Read the known fields and retain the union schema and unknown data in a runtime Memory object for the next commit. An active unknown variant, or a known link into an unknown field, cannot be represented. |
-| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and dirty limits before commit. |
+| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and transaction limits before commit. |
 | Object in a later form, or any incompatible change | End startup with the root, path and reason. Leave the stored entry intact. |
 
 For an entry with unknown data, `commit` overlays known fields onto the

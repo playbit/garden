@@ -41,7 +41,7 @@ int64_t store_space_lookup(const uint64_t id[2]);
  * reserved pair. A spill exchanges it for a verified working leaf. */
 struct store_edit {
     struct store_edit*    next;
-    uint32_t              index, charged;
+    uint32_t              index;
     bool                  prepared;
     struct ostore_pair    pair;
     struct ostore_private work;
@@ -119,7 +119,7 @@ int                store_commit_room(uint32_t births, uint32_t deletes);
 bool               store_paths(uint32_t space, uint32_t groups);
 uint64_t           store_available(void);
 struct store_edit* store_edit(uint32_t space, uint32_t index);
-int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups, uint32_t charged);
+int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups);
 void               store_forget(uint32_t space, struct store_edit* e);
 int64_t            store_stage(uint32_t space, struct store_edit* e, const uint8_t* src);
 int64_t            store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node);

@@ -2837,14 +2837,6 @@ _Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
  * compaction always has room. */
 #define BINARY_CACHE_BYTES  (SYS_U64(1) << 30)
 #define BINARY_CACHE_BLOCKS 32
-/* What init may hold written and not committed beside a binary being
- * stored (cell/init.h, INIT_DIRTY_RESERVE): the store at its cap with the
- * block a write may add, as much again for a compaction's copy, and the
- * boot space's slots under a STAGE. A built binary's draft is one block,
- * the first of its Space, which Bedrock counts apart from these. */
-_Static_assert(
-    2 * (BINARY_CACHE_BLOCKS + 1) + SYS_BOOT_SLOTS <= INIT_DIRTY_RESERVE,
-    "init's own writes fit the reserve a binary leaves of the dirty share");
 /* Explicit pins and the app/<label> pin written by START share this table.
  * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
@@ -4282,10 +4274,7 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
 /* A binary being stored: a new Space of its size, mapped whole and written
  * from its byte 0 on, each write hashed from init's own copy of it. A Space
  * no COMMIT has named goes with its last handle (cell/sys.h, SPACE_CREATE),
- * so a draft dropped leaves nothing. Its blocks hold writes not yet
- * committed until its one COMMIT, which is what bounds a binary
- * (cell/init.h, INIT_BINARY_MAX): storing one in several commits needs a
- * record of the draft, so that a crash leaves no Space that nothing names. */
+ * so a draft dropped leaves nothing. Its birth and cache entry publish together. */
 struct draft {
     int64_t       space; /* its handle; 0 for no draft */
     uint64_t      id[2];

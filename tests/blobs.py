@@ -220,9 +220,6 @@ def large_files(growth=False):
                 dirty = max(map(int, re.findall(r"bedrock: commit \d+: (\d+) blocks", log)))
                 assert dirty <= 9, dirty
                 print(f"peak checkpoint: {dirty} dirty 2 MiB blocks", flush=True)
-                pool = re.search(r"bedrock: pool: writes not yet committed: ([^;]+)", log)
-                assert pool
-                print(pool[0], flush=True)
             identifiers = dict(re.findall(r"fs: blob (\w+) ([0-9a-f]{64})", log))
             assert identifiers.keys() == expected.keys()
             if grant:
@@ -317,12 +314,12 @@ def main():
         run_boot(duplicate, f"store {changing[:16]} is a tree now", True, "blobdiscovery",
                  Path(temp) / "retype.peer")
         print("ordinary raw child became a tree under its original watch")
-        quota = Path(temp) / "quota.img"
-        with quota.open("wb") as file:
-            file.truncate(1 << 30)
-        run_boot(quota, "dirty quota refused append and seal, owner recovered", False, "blobquota")
-        stopped(quota)
-        print("shared dirty-block quota refused append and index publication; owner recovered")
+        pressure = Path(temp) / "pressure.img"
+        with pressure.open("wb") as file:
+            file.truncate(256 << 20)
+        run_boot(pressure, "disk full at append and seal, retries verified", False, "blobroom")
+        stopped(pressure)
+        print("record append and seal recovered after releasing disk reservations")
         journal_sync(duplicate, owned, private)
     assert observed.keys() == fixtures.keys()
     print("four descriptor fixtures match Python SHA-256 and the guest")

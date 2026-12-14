@@ -1,10 +1,5 @@
-/* tests/tidy: the cell beside tests/hoard. At the hoard's knock, while the
- * hoard holds its share of the block pool dirty, it writes a space of as
- * many blocks as the pool has huge units, a byte in each and a commit
- * every 32, and reads every block back: a load evicts its own clean
- * blocks, and nothing of the hoard's. It answers, and waits until the
- * hoard has gone; then a cell it spawns does the same: a cell started
- * after the hoard's end has the pool. Its exit code is 0 when both did. */
+/* Write, commit and check a Space while the hoard holds more edits
+ * than the pool has frames. Repeat in a new cell after abandonment. */
 #include "cell/cell.h"
 
 #define BLOCKS (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE) /* 512: the pool of 2,048 MiB */
@@ -146,7 +141,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     int ok = round();
     put_str(
-        ok ? "tidy: wrote, committed and read 512 blocks beside the hoard's share\n"
+        ok ? "tidy: wrote, committed and read 512 blocks beside the hoard\n"
            : "tidy: FAILED: could not write its blocks beside the hoard\n");
     if (!ok) {
         cell_exit(1);
@@ -155,13 +150,10 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("tidy: FAILED: its answer to the hoard's knock\n");
         cell_exit(1);
     }
-    /* The hoard stores past its share as soon as it has the answer, so it
-     * may be gone before this pull. */
     pull(boot_cap);
     e = event();
     int gone = e->kind == SYS_EVENT_CLOSED;
     cell_event_done();
-    put_str(
-        gone ? "tidy: the hoard has gone\n" : "tidy: the hoard knocked again, holding the pool\n");
+    cell_assert(gone);
     cell_exit(round_after() ? 0 : 1);
 }

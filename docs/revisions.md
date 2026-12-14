@@ -58,8 +58,9 @@ delta extents are in this file's history.
 ## 3) The commit
 
 - **The pool.** Live windows load a block on first access. Every alias
-  sees the same frame. Each slot pays for up to 256 pending blocks of
-  each kind, including spilled blocks. One Space can have up to 1,024
+  sees the same frame. Pending data and rewrite reservations belong to
+  the Space across spill, unmap, handle transfer and writer exit.
+  One Space can have up to 1,024
   pending blocks including discards. A load tries a free unit, a disposable
   shadow, the oldest reloadable block and finally a dirty victim.
   Bedrock revokes every live grant before encoding a dirty frame. A
@@ -93,7 +94,8 @@ delta extents are in this file's history.
   if an old reader still holds a frame. Overwriting a discard replaces it in place.
   Unmap leaves the set intact. Commit visits the named Spaces once
   each in handle order, enumerating blocks in increasing order within
-  each Space. Last live close uses the same set to abandon its work.
+  each Space. Last live close outside the replicator uses the same set to abandon
+  its work. A replicator still mapping a pending write keeps it live.
   [Storage-bounded design](persistent-memory.md)
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before Bedrock opens the window it

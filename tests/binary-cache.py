@@ -149,7 +149,9 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
             assert piece(port, len(other), PIECE, other[PIECE:]) == SYS_E_INVALID  # that push ended
             assert piece(port, len(other), 0, other[:PIECE]) == MORE
             assert piece(port, len(other), PIECE, other[PIECE:] + b"x") == SYS_E_INVALID
-            assert piece(port, 160 * (2 << 20) + 1, 0, other[:4096]) == INIT_E_TOOBIG
+            maximum = 511 * (2 << 20) - (512 << 10)  # initial RAM less SYS_POOL_MIN
+            assert piece(port, maximum, 0, other[:4096]) == MORE
+            assert piece(port, maximum + 1, 0, other[:4096]) == INIT_E_TOOBIG
             # One begun and left: the next takes its place.
             assert piece(port, len(other), 0, other[:PIECE]) == MORE
             assert piece(port, 3, 0, b"abc") == 0
