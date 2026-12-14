@@ -190,7 +190,8 @@ static int g_bedrock_deliver(
 }
 
 /* A message to the record of its endpoint. */
-static int g_bedrock_message(const struct sys_event* e, struct g_chan* target, void* dst) {
+static int g_bedrock_message(
+    const struct sys_event* e, struct g_chan* target, void* dst, int waiting_only) {
     struct g_chan* ch = g_bedrock_record(e->endpoint, 1);
     if (ch && ch->aliased && !ch->recvq && ch->credits && !ch->polled) {
         for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
@@ -203,6 +204,8 @@ static int g_bedrock_message(const struct sys_event* e, struct g_chan* target, v
             }
         }
     }
+    if (waiting_only && (!ch || (!ch->recvq && ch != target)))
+        return 0;
     /* Older waiters take precedence. A probing receiver already has
      * storage, even when the arena cannot accommodate a stash. */
     return g_bedrock_deliver(ch, e, ch && ch == target && !ch->recvq ? dst : NULL, 0);
@@ -291,7 +294,7 @@ static int g_bedrock_program_reply(const struct sys_event* e) {
     return 0;
 }
 
-/* Only these completions can pass an unread message. They name a
+/* These completions can pass an unread message. They name a
  * particular waiter and never take a value from a Channel. */
 static int g_bedrock_notice(const struct sys_event* e) {
 #if G_LOANS
@@ -334,16 +337,18 @@ static void g_bedrock_make_room(void) {
     cell_event_done();
 }
 
-/* Dispatch in order until a message cannot fit. From there, and between
- * runnable turns, take only notices. Removal preserves the skipped prefix
- * and leaves the next event at the same offset. The budget includes both
+/* Dispatch in order until a message cannot fit. A receiver waiting on
+ * another handle has its own storage and can still take its next message.
+ * Between runnable turns take only notices. Removal preserves the skipped
+ * prefix and leaves the next event at the same offset. The budget includes both
  * skipped and consumed events. G_MORE always gets another turn before WAIT. */
 G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* target, void* dst) {
     uint32_t k = 0;
+    int      blocked = 0;
     for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
-        const struct sys_event* e = notices_only ? cell_event_peek(k) : g_bedrock_next();
+        const struct sys_event* e = notices_only || blocked ? cell_event_peek(k) : g_bedrock_next();
         if (!e) {
-            if (notices_only)
+            if (notices_only || blocked)
                 return G_BLOCKED;
             for (uint32_t i = 1; g_settling != 0 && i <= G_CHANNELS_MAX; i++) {
                 struct g_chan* ch = &g_chans[i]; /* Bound: the table */
@@ -368,6 +373,29 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
         }
         if (notices_only) {
             k++;
+            continue;
+        }
+        if (blocked) {
+            /* Nobody joins a receive queue during dispatch. For a reader
+             * with storage, every earlier delivery on its handle has gone
+             * first, including before CLOSED. Leave other handles in place. */
+            int taken = 0;
+            if (e->kind == SYS_EVENT_MESSAGE) {
+                taken = g_bedrock_message(e, target, dst, 1);
+            } else if (e->kind == SYS_EVENT_CLOSED) {
+                struct g_chan* ch = g_bedrock_record(e->endpoint, 1);
+                if (ch && (ch->recvq || ch == target)) {
+                    g_bedrock_closed(e);
+                    taken = 1;
+                }
+            }
+            if (!taken) {
+                k++;
+                continue;
+            }
+            cell_event_remove(k);
+            if (taken == 2)
+                return G_RECEIVED;
             continue;
         }
         if (e->kind == SYS_EVENT_ROOM) {
@@ -407,7 +435,7 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
         }
         int taken = 1;
         if (e->kind == SYS_EVENT_MESSAGE) {
-            taken = g_bedrock_message(e, target, dst);
+            taken = g_bedrock_message(e, target, dst, 0);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             g_bedrock_closed(e);
 #if G_REVISIONS
@@ -444,7 +472,7 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
             g_events_dropped++;
         }
         if (!taken) {
-            notices_only = 1;
+            blocked = 1;
             k = e == g_saved_message ? 0 : 1;
         } else if (e == g_saved_message) {
             g_saved_message->kind = 0;
@@ -455,6 +483,20 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
             return G_RECEIVED;
     }
     return G_MORE;
+}
+
+/* An immediate send can have delivered to a parked select in this cell.
+ * Finish that choice and retire its other pulls before the caller can
+ * send again. Only the outer send calls this, never a retry from dispatch. */
+static void g_bedrock_choices(void) {
+    if ((!g_saved_message || !g_saved_message->kind) && !cell_event_peek(0))
+        return;
+    for (uint32_t i = 1; i <= g_co_count; i++) {
+        if (g_cos[i].status == G_WAIT_SELECT) {
+            (void)g_bedrock_dispatch(0, NULL, NULL);
+            return;
+        }
+    }
 }
 
 /* Check before a competing case can win. Read queued events and ring any
@@ -504,7 +546,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
  * a record that crosses and is not closed, a send Bedrock holds pending or one
  * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start, which comes
  * whatever this cell does. */
-G_COLD int g_bedrock_waiting(int notices_only) {
+G_COLD int g_bedrock_waiting(int blocked) {
     if (g_spawns || g_loan_waiters) {
         return 1;
     }
@@ -514,9 +556,9 @@ G_COLD int g_bedrock_waiting(int notices_only) {
             continue;
         }
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
-            /* A pending send can still wake the reader of a blocked
-             * message, even after a drop lost to acceptance or close. */
-            if (notices_only && (!co->w[k].is_send || co->w[k].seq <= 0))
+            /* ROOM waits behind a blocked head. Direct deliveries and
+             * completions of pending sends can still wake a reader. */
+            if (blocked && co->w[k].is_send && co->w[k].seq <= 0)
                 continue;
             const struct g_chan* ch = &g_chans[co->w[k].ch];
             if (ch->live && ch->bedrock

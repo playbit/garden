@@ -5,7 +5,11 @@ fn canceled rx rchan cap Memory -> int = {
   0
 }
 
-fn release tx wchan int = { drop tx }
+fn release tx wchan int, report wchan bool = {
+  drop tx
+  drop report
+}
+
 fn offer tx wchan int, report wchan bool = { try send report (send tx 1) }
 
 fn borrower rx rchan cap Memory = {
@@ -24,6 +28,7 @@ fn borrower rx rchan cap Memory = {
 -- No grant can be stashed until the local buffer goes away.
 -- A sender completion, startup notice and loan returns pass the unread grants.
 -- Close wins before drop. Its completion needs a slot in the full CQ.
+-- The report must reach its waiting receiver behind the unread grants.
 fn main = {
   let tx, rx = channel cap Memory 16
   let m = try memcreate 4096
@@ -34,8 +39,8 @@ fn main = {
   }
   await m
   let out, input = channel int
-  let _ = try spawn cell release (clone out)
   let report, result = channel bool 1
+  let _ = try spawn cell release (clone out) (clone report)
   let sender = spawn coro offer out report
   let hold, held = channel arr 4080 byte 16
   {
@@ -47,6 +52,7 @@ fn main = {
   drop input
   drop sender
   assert !try recv result
+  if let _ = recv result then panic "report after closure"
   yield ()
   let deadline = monotime () + 10ms
   select { until deadline => { } }

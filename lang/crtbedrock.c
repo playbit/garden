@@ -90,8 +90,8 @@
  *    closed channel where it is used, and goes on whole, as it came, where
  *    it is passed on; neither ends the cell.
  *
- * Limits (lang.md 4): when the first message cannot be delivered, only
- * startup, loan return or a deadline can wake a reader. Wait for a change
+ * Limits (lang.md 4): when the first message cannot be delivered, a
+ * completion, deadline or direct delivery can wake a reader. Wait for a change
  * to the CQ head observed before dispatch (docs/m3.md 2). A full CQ can
  * make room once by holding that message in one pool page. If no wake is
  * possible the cell ends with a diagnostic. Two independently imported

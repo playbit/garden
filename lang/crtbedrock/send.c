@@ -527,6 +527,7 @@ G_COLD int g_bedrock_send(struct g_chan* ch, int64_t h, void* src, int64_t size,
         me->refused = g_refused;
         return 0;
     } else if (seq == 0) {
+        g_bedrock_choices();
         return 1;
     }
     me->nwait = 0;

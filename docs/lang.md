@@ -1861,8 +1861,10 @@ send still receives its completion after the capability moves.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
   a message waits if there is no room to stash it or import its handles.
-  Spawn completions, loan returns and send completions can pass it. Each can wake a
-  reader, as can a [deadline](#timers). The scheduler reads the queue head
+  Spawn completions, loan returns and send completions can pass it.
+  A waiting reader on another handle can also take its own messages
+  and closure in order. Each can wake a reader, as can a
+  [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
   or for the earliest deadline. An arrival during the scan ends the wait
   immediately. If the queue is full, the scheduler can hold the oldest
