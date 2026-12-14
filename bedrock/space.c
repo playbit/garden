@@ -1618,9 +1618,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     struct sys_space_info info = {
         .id = { id[0], id[1] },
         .blocks = blocks,
-        .rights = (cap->rights & SYS_RIGHT_SNAPSHOT)
-                    ? SYS_RIGHT_READ
-                    : cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
+        .rights = snapshot ? SYS_RIGHT_READ : cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
         .generation = generation,
         .flags = flags,
     };

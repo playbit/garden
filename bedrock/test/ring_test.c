@@ -5612,6 +5612,8 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
         .f = SYS_EXTENT_VA
     };
     CHECK(mail_op(0, map) == (int64_t)map.f);
+    const struct sys_space_info* info = (void*)cell_ram_at(a, map.d);
+    CHECK(info->rights == (SYS_RIGHT_READ | SYS_RIGHT_WRITE));
     uint64_t high = map.f + SYS_BLOCK_SIZE;
     trace_fault(0, high + off, true, false);
     ((uint8_t*)mapped_block(0, high, 3))[off] = 41;
@@ -5628,6 +5630,7 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     CHECK(mail_op(0, commit) > 0 && mapped_block(0, va, 1)[off] == 42);
     map.e = SYS_SPACE_MAP_SNAPSHOT;
     CHECK(mail_op(0, map) == (int64_t)map.f);
+    CHECK(info->rights == SYS_RIGHT_READ);
     trace_fault(0, high, false, false);
     trace_fault(0, map.f, false, false);
     CHECK(!mapped_block(0, high, 1)[off] && !mapped_block(0, map.f, 1)[off]);
