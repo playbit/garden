@@ -153,7 +153,11 @@ fn main = {
   let held, gone = channel bool
   let near = role[1] == 1
   let resume, restored = channel bool 1
-  let count = if role.len == 3 && role[2] == 1 then 512 else 64
+  var count = 64
+  if role.len == 3 then {
+    assert role[2] == 1 || role[2] == 2
+    count = if role[2] == 1 then 512 else 8192
+  }
   let client = if near then try spawn cell ping started restored count else try spawn cell pong sys.link.Reader { inbox, held } count
   let port = if near then sys.link.Port { ready = Some ready } else sys.link.Port { output = Some out, gone = Some gone }
   let path = spawn coro ap.channel.serve (vault.share v) name port
