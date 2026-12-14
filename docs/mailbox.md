@@ -817,6 +817,30 @@ sequenceDiagram
   finds them there. Init hears the same of every cell in its `EXITED`,
   whose `SYS_BOOT_EXITED_START` says the cell never rang `CELL_READY`
   (docs/m6.md 5).
+- **Taking the result.** `CELL_TAKE` on the Cell with WRITE takes its
+  code once, encoded as `code - SYS_EXIT_FAULTED` to keep errors distinct.
+  It returns `SYS_E_CLOSED` after that. While the child runs it returns
+  `SYS_E_AGAIN`. The existing `ENDED` wakes the waiter. Posting or reading
+  an event never takes the result. An event already posted stays in its
+  queue when the handle moves. The result stays on the object. This lets
+  [G](lang.md#cells) discard a notice when nobody waits, including a
+  folded startup notice, without another queue.
+
+  ```mermaid
+  sequenceDiagram
+    participant C as Worker
+    participant B as Bedrock Cell object
+    participant P as Parent
+    participant S as Supervisor
+    C->>B: exit 7
+    B-->>P: ENDED on old handle
+    P->>S: Move Cell
+    S->>B: CELL_TAKE on new handle
+    B-->>S: 9 decodes to Some 7
+    S->>B: CELL_TAKE again
+    B-->>S: SYS_E_CLOSED gives None
+  ```
+
 - **The name** of a spawned cell, in Bedrock's lines, in `EXITED` and in the
   inspector, is its parent's name, `.` and the word for a spawn with
   one, e.g. `/garden/_build/tests/spawn_count.g.bin.fred`. An unnamed
@@ -868,6 +892,7 @@ and CLOSED.
 | `SYS_OP_CAP_CLONE` | 26 | |
 | `SYS_OP_CELL_FORK` | 27 | |
 | `SYS_OP_CELL_READY` | 28 | section 6 |
+| `SYS_OP_CELL_TAKE` | 47 | section 6 |
 | `SYS_OP_MSG_WITHDRAW` | 46 | after `INPUT_CARET`, [withdraw an ordinary offer](#withdrawing-an-ordinary-pending-send) |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit after `SYS_MSG_NOW` |

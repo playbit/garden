@@ -1,0 +1,104 @@
+-- run: cell_wait: ok
+-- One deliberate fault after startup.
+
+fn delayed gate rchan int = exit (try recv gate)
+fn finish held wchan int = exit 37
+fn fail = { panic "cell_wait: deliberate child fault" }
+
+fn observe child cell, expected int = {
+  assert try await child == expected
+  if let _ = await child then panic "second completion"
+}
+
+fn canceled child cell, back wchan cell = {
+  if let _ = await child then panic "canceled wait took the end"
+  try send back child
+}
+
+fn choose child cell, gate rchan int -> cell = {
+  select {
+    await child _ => panic "child ran early"
+    recv gate v => assert try v == 1
+  }
+  child
+}
+
+-- EXIT ends the child before releasing its writer. By EOF the notice
+-- belongs to this CQ. Move the Cell into another cell before taking it.
+fn moved = {
+  let held, closed = channel int
+  let early = try spawn cell finish held
+  if let _ = recv closed then panic "unexpected data"
+  let observer = try spawn cell observe early 37
+  assert try await observer == 0
+  let out, input = channel cell
+  let receiver = try spawn cell receive input
+  let release, gate = channel int
+  let live = try spawn cell delayed gate
+  try send out live
+  try send release 255
+  assert try await receiver == 0
+}
+
+fn receive input rchan cell = observe (try recv input) 255
+
+global shared opt cell
+
+fn watching -> int = select { await shared code => if let n = code then n else 0 }
+
+fn borrowers = {
+  let open, gate = channel int
+  shared = spawn cell delayed gate
+  let a = spawn coro watching
+  let b = spawn coro watching
+  yield ()
+  try send open 23
+  let x, y = await a, b
+  assert try x + try y == 23
+  let _, held = channel int
+  shared = spawn cell delayed held
+  let c = spawn coro watching
+  yield ()
+  shared = None
+  assert try await c == 0
+  select {
+    await shared _ => panic "disabled case"
+    default => { }
+  }
+}
+
+fn main = {
+  borrowers ()
+  moved ()
+  let release, gate = channel int
+  let slow = try spawn cell delayed gate
+  let other, input = channel int 1
+  let fast = try spawn cell delayed input
+  select {
+    await slow _ => panic "blocked child ready"
+    default => { }
+  }
+  try send other 41
+  select {
+    await slow _ => panic "wrong child"
+    await fast status => assert try status == 41
+    until (monotime () + 2sec) => panic "missed end"
+  }
+  let next, ready = channel int
+  let choice = spawn coro choose slow ready
+  yield ()
+  try send next 1
+  let returned = try await choice
+  let back, inbox = channel cell 1
+  let waiting = spawn coro canceled returned back
+  yield ()
+  drop waiting
+  let child = try recv inbox
+  try send release 17
+  observe child 17
+  let fault = try spawn cell fail
+  let a, b = await fault, fast
+  assert try a == std.cell.FAULTED
+  if let _ = b then panic "selected twice"
+  print "cell_wait: ok\n"
+}

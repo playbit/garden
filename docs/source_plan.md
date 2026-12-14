@@ -91,12 +91,10 @@ The target is [composing a Garden in G](system.md). Freeze the desktop
 `Services` record. A person should be able to change the shell, boot a game
 or run headless by editing G alone. Keep each step runnable.
 
-1. **Observe a child ending.** Make the existing Cell completion usable
-   in G after spawn. Cover normal exit, fault and stop, including an exit
-   before the wait. Preserve startup diagnostics. Follow the unique handle
-   through a move, a full completion queue and a cancelled wait without
-   losing or delivering an end twice. Keep Instance-wide exit reporting
-   for callers that need the whole instance. [Cell events](mailbox.md#6-cell_fork-and-the-cell-object)
+1. **Observe a child ending (implemented).** [Await a Cell](lang.md#cells)
+   directly or in a `select` after spawn. [Acceptance tests](running.md#tests-by-subsystem)
+   cover exit, fault, stop, startup failure, cancellation, moves and a full
+   queue. Instance-wide exit reporting stays with init.
 2. **Lend the Display.** Extend [Memory lending](lang.md#lending-memory)
    to the Display with a real display owner. Show that a fault returns
    both loans and that the supervisor can reuse them once it has seen

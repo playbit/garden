@@ -33,22 +33,24 @@ fn main = {
   let tx, rx = channel arr byte 16
   let page = encode (arr 1000 byte)
   for _ in 0..16 { try send tx page }
-  let done, count = channel int 1
-  let r = try spawn cell reader rx done
+  let r = try spawn cell reader rx
   drop tx
-  print "start_fail: the reader read " (try recv count) " bytes after 20 spawns behind them\n"
-  drop r
+  assert try await r == 0
   let _ = try memcreate 524288000
   print "start_fail: main holds 500 MiB and spawns a worker\n"
   let _ = try spawn cell worker
   panic "start_fail: the spawn of a cell that ended in its start returned\n"
 }
 
-fn reader rx rchan arr byte, done wchan int = {
-  for _ in 0..20 { let _ = try spawn cell idle }
+fn reader rx rchan arr byte = {
+  for _ in 0..20 {
+    let child = try spawn cell idle
+    assert try await child == 0
+  }
   var n = 0
   for v in rx { n = n + v.len }
-  try send done n
+  assert n == 16000
+  print "start_fail: the reader read " n " bytes after 20 spawns behind them\n"
 }
 
 fn idle = { }

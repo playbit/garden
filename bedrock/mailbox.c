@@ -1929,6 +1929,25 @@ int64_t op_cell_ready(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+/* An ENDED already on a CQ belongs to that queue. Its result belongs
+ * to the Cell, even in transit and after the child slot is reused. */
+int64_t op_cell_take(struct cell* c, const struct sys_slot* s) {
+    if (s->b | s->c | s->d | s->e | s->f)
+        return SYS_E_INVALID;
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_CELL);
+    if (!k)
+        return SYS_E_INVALID;
+    if (!(k->rights & SYS_RIGHT_WRITE))
+        return SYS_E_RIGHTS;
+    struct object* o = object_at(k->object);
+    if (!o->ended)
+        return SYS_E_AGAIN;
+    if (o->taken)
+        return SYS_E_CLOSED;
+    o->taken = true;
+    return o->code - SYS_EXIT_FAULTED;
+}
+
 int64_t cell_endpoint_enter(struct cell* c, const struct msg_cap* endpoint) {
     int64_t h = cap_enter(c, endpoint->object, endpoint->rights);
     if (h < 0) {

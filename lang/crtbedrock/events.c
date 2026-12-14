@@ -239,15 +239,82 @@ static void g_bedrock_closed(const struct sys_event* e) {
     }
 }
 
-/* READY and ENDED (docs/mailbox.md 6), on a Cell capability this cell
- * holds: to the coroutine parked in the spawn that made it (g_spawn), as
- * its outcome, then woken. An end in the start is a failed spawn, but for
- * a stop, which is somebody's act and no failed start (lang.md 4,
- * "Cells"). An event no spawn waits for is the start or the end of a
- * cell whose spawn returned, which nothing in the language reads yet:
- * released, the handle inert from the end on. */
+/* One take at the choice, then sleep on ENDED if still live. The receipt
+ * may have been dispatched before observation or posted in another cell.
+ * As with a foreign Channel, a wrong grant acts closed. */
+static int g_cell_take(int64_t h, int64_t* dst) {
+    int64_t result = hcall(SYS_OP_CELL_TAKE, (uint64_t)h, 0, 0, 0, 0, 0);
+    if (result == SYS_E_AGAIN)
+        return 2;
+    if (result == SYS_E_CLOSED || result == SYS_E_INVALID || result == SYS_E_RIGHTS)
+        return 0;
+    if (result < 0)
+        G_FAIL("await: Bedrock refused Cell completion\n");
+    *dst = result + SYS_EXIT_FAULTED;
+    return 1;
+}
+
+G_RT int g_await_cell(int64_t h, int64_t* dst) {
+    int result = g_cell_take(h, dst);
+    if (result != 2)
+        return result;
+    if (g_cos[g_current].canceled)
+        return 0;
+    g_cos[g_current].nwait = 0;
+    g_register(0, dst, h, 0);
+    g_park(G_WAIT_CHAN, 1);
+    return 2;
+}
+
+G_RT int g_sel_cell(int64_t h, int64_t* dst, uint8_t* tag) {
+    int result = g_cell_take(h, dst);
+    *tag = result != 0;
+    if (result != 2)
+        return 1;
+    g_register(0, dst, h, 0);
+    return 0;
+}
+
+/* Several coroutines may borrow one global Cell. Only one can take its
+ * result. Wake the rest as closed, also when assignment drops the Cell. */
+static void g_cell_wake(uint64_t handle) {
+    for (uint32_t i = 1; i <= g_co_count; i++) {
+        struct g_co* co = &g_cos[i];
+        if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT && co->status != G_RUNNING)
+            continue;
+        for (uint32_t k = 0; k < co->nwait; k++) {
+            struct g_wait* w = &co->w[k];
+            if (w->ch || (uint64_t)w->cell != handle)
+                continue;
+            if (co->status == G_RUNNING) {
+                /* A later receive dispatched ENDED during the choice. */
+                w->seq = G_CELL_RETRY;
+            } else {
+                /* As on Channel close, a select retries to bind None. */
+                int result = g_cell_take(w->cell, w->data);
+                if (result == 2)
+                    G_FAIL("await: live Cell after ENDED or drop\n");
+                g_fire((int32_t)(i * G_WAIT_MAX + k), result ? (int32_t)k : -2);
+            }
+            break;
+        }
+    }
+}
+
+G_RT void g_cell_drop(int64_t h) {
+    if (h > 0) {
+        g_bedrock_drop((uint64_t)h);
+        if (g_cell_waiters)
+            g_cell_wake((uint64_t)h);
+    }
+}
+
+/* Spawn consumes the startup decision alone, including a folded READY.
+ * A later ENDED can pass a blocked message just like the start. */
 static void g_bedrock_cell(const struct sys_event* e) {
-    for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */
+    if (e->kind == SYS_EVENT_ENDED)
+        g_cell_wake(e->endpoint);
+    for (uint32_t i = 1; g_spawns && i <= g_co_count; i++) {
         struct g_co* co = &g_cos[i];
         if (co->status != G_WAIT_CELL || (uint64_t)co->task != e->endpoint) {
             continue;
@@ -502,10 +569,9 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
 
 /* Whether a coroutine waits on something only Bedrock can bring: a receive on
  * a record that crosses and is not closed, a send Bedrock holds pending or one
- * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start, which comes
- * whatever this cell does. */
+ * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start or end. */
 G_COLD int g_bedrock_waiting(int notices_only) {
-    if (g_spawns || g_loan_waiters) {
+    if (g_spawns || g_cell_waiters || g_loan_waiters) {
         return 1;
     }
     for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */

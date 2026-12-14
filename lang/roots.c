@@ -3838,7 +3838,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr ch;
             xwalk(st, cs->a, P_VALUE, &ch);
             hold_channel(st, cs->a, &ch);
-            if (tok_is(st->ck, cs->tok, "recv")) {
+            if (!cs->b) {
                 /* These tops are initialized before the choice, so two
                  * parked cases with different headers cannot share one. */
                 if (slice_message(st, ty(st, ntype(st, cs->d))->a)) {

@@ -6,10 +6,9 @@
 -- then a period on. Then one loop waits on a channel and on a set at
 -- once: a coroutine sends a value every 15 ms, a timer ticks every 10 ms
 -- and another ends the loop at 100 ms, so both cases ran and neither
--- starved the other. A cell that answers after 5 ms is heard before a
--- deadline of a second, and one that answers after 500 ms is given up on
--- at 5: the cell waits for the other cell's message no later than its
--- deadline. A coroutine's sleep is kept while another's send and recv
+-- starved the other. A child that sleeps 5 ms ends before a
+-- deadline of a second. Give up on a 500 ms child after 5 ms.
+-- A coroutine's sleep is kept while another's send and recv
 -- wait on a cell: the answer comes only once the sleeper has woken and
 -- sent the second number, so a cell that slept through the deadline in
 -- the send's own WAIT would wait for good. A cell may sleep while a
@@ -157,12 +156,11 @@ fn rides = {
 
 type Big = rec bytes arr 3000 byte, n int
 
-fn hoard rx rchan Big, done wchan int = {
+fn hoard rx rchan Big = {
   std.time.sleep 20ms
   let a = try recv rx
   let b = try recv rx
   assert a.n == 1 && b.n == 2
-  try send done (a.n + b.n)
 }
 
 -- What a channel holds when its rchan goes to a cell comes unasked: the
@@ -172,32 +170,26 @@ fn jams = {
   let tx, rx = channel Big 4
   try send tx Big { n = 1 }
   try send tx Big { n = 2 }
-  let done, sum = channel int 1
-  let _ = try spawn cell hoard rx done
-  assert try recv sum == 3
+  let child = try spawn cell hoard rx
+  assert try await child == 0
   print "timer: slept on a full queue\n"
 }
 
-fn late d Duration, answer wchan int = {
-  std.time.sleep d
-  if !send answer 1 then return
-}
+fn late d Duration = std.time.sleep d
 
 fn cells = {
-  let a, heard = channel int 1
-  let _ = try spawn cell late 5ms a
   let t0 = monotime ()
+  let fast = try spawn cell late 5ms
   select {
-    recv heard value => assert try value == 1
-    until (t0 + 1sec) => panic "timer: a second without the answer due at 5 ms\n"
+    await fast code => assert try code == 0
+    until (t0 + 1sec) => panic "timer: a second without the child due at 5 ms\n"
   }
   let soon = monotime () - t0
   assert soon >= 5ms
-  let b, unheard = channel int 1
-  let _ = try spawn cell late 500ms b
   let t1 = monotime ()
+  let slow = try spawn cell late 500ms
   select {
-    recv unheard _ => panic "timer: the answer due at 500 ms came by 5\n"
+    await slow _ => panic "timer: the child due at 500 ms ended by 5\n"
     until (t1 + 5ms) => { }
   }
   let gone = monotime () - t1

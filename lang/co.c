@@ -153,7 +153,7 @@ static void walk_select(struct co* co, uint32_t n) {
         } else {
             count++;
             xwalk(co, cs->a);
-            if (!tok_is(co->ck, cs->tok, "recv")) {
+            if (cs->b) {
                 xwalk(co, cs->b);
             }
         }

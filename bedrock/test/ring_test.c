@@ -4768,7 +4768,9 @@ static void room_waiters(void) {
         2, bedrock_cell(2)->incarnation, 2, &bedrock_cell(2)->share);
     CHECK(object >= 0); /* as a spawn names the cell it makes (spawn_root) */
     bedrock_cell(2)->cell_object = (uint32_t)object;
-    int64_t  ended = give(t, (uint32_t)object, SYS_RIGHT_READ);
+    int64_t         ended = give(t, (uint32_t)object, SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+    struct sys_slot take = { .op = SYS_OP_CELL_TAKE, .a = (uint64_t)ended };
+    CHECK(mail_op(3, take) == SYS_E_AGAIN);
     uint32_t head = t->cq_head;
     t->ring->cq_tail += 2;
     before[2] = bedrock_cell(2)->cq_head;
@@ -4780,7 +4782,18 @@ static void room_waiters(void) {
     CHECK(mail_event(t, head)->endpoint == (uint64_t)ended);
     CHECK(mail_event(t, head + 1)->kind == SYS_EVENT_MESSAGE);
     CHECK(q->count == SYS_CHANNEL_DEPTH - 1 && q->room_slot == 0 && q->room_last_slot == 0);
-    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)ended }) == 0);
+    /* Leave ENDED unread. Only the new holder can take the code, once. */
+    struct cell* holder = bedrock_cell(1);
+    CHECK(cell_cap_reserve(holder, 1) == 0);
+    int64_t moved = cell_cap_move(t, cap_lookup(&t->caps, take.a, SYS_OBJ_CELL), holder);
+    CHECK(mail_op(3, take) == SYS_E_INVALID);
+    take.a = (uint64_t)moved;
+    take.b = 1;
+    CHECK(mail_op(1, take) == SYS_E_INVALID);
+    take.b = 0;
+    CHECK(mail_op(1, take) == -SYS_EXIT_FAULTED);
+    CHECK(mail_op(1, take) == SYS_E_CLOSED);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
     cell_wake(boot_cell(2));
     had[2] = 0;
     audit();

@@ -1156,6 +1156,12 @@
  * Next operation after INPUT_CARET. */
 #define SYS_OP_MSG_WITHDRAW 46
 
+/* CELL_TAKE(a = Cell with WRITE, b..f = 0). Take the end once, even
+ * after ENDED was posted to a previous holder. Returns code minus
+ * SYS_EXIT_FAULTED so all outcomes are nonnegative. SYS_E_AGAIN while
+ * running (wait for ENDED), SYS_E_CLOSED if already taken. */
+#define SYS_OP_CELL_TAKE 47
+
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
 

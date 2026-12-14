@@ -1603,15 +1603,17 @@ static uint32_t parse_match(struct parser* p) {
     return n;
 }
 
-/* recv ch x => stmt, send ch v ok => stmt, until t => stmt or default => stmt:
- * one case. until is a word only here, as recv and send are. */
+/* recv ch x => stmt, send ch v ok => stmt, await child v => stmt, until t => stmt or default =>
+ * stmt: one case. until is a word only here, as recv and send are. */
 static uint32_t parse_case(struct parser* p) {
     uint32_t c = node(p, N_CASE, p->pos);
     uint32_t chan = 0;
     uint32_t arg = 0;
     if (kind(p) == T_DEFAULT) {
         advance(p);
-    } else if (tok_is_word(p, p->pos, "recv") || tok_is_word(p, p->pos, "send")) {
+    } else if (
+        kind(p) == T_AWAIT || tok_is_word(p, p->pos, "recv") || tok_is_word(p, p->pos, "send"))
+    {
         int send = tok_is_word(p, p->pos, "send");
         advance(p);
         chan = parse_atom(p);
@@ -1635,7 +1637,7 @@ static uint32_t parse_case(struct parser* p) {
             return 0;
         }
     } else {
-        unexpected(p, "\"recv\", \"send\", \"until\" or \"default\"");
+        unexpected(p, "\"recv\", \"send\", \"await\", \"until\" or \"default\"");
         return 0;
     }
     if (expect(p, T_FATARROW, "\"=>\"") == 0) {
