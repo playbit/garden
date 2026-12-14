@@ -968,16 +968,17 @@ sequenceDiagram
   Both boot paths then use the same session startup and private grants.
   A missing GPU port or loss of Source, the gateway or the GPU relay
   ends the source desktop.
-- **Home's store.** Init sends an empty channel's reader to the root,
-  which uses `spawn prog home.session` and keeps the Cell.
+- **Home's store.** Init asks for Home with 2. The root uses
+  `spawn prog home.session` and keeps the Cell.
   Every incarnation opens the child table `home` under `#system`.
   A direct start labelled `#system.home` would open a different store.
-  After each spawn the root sends 2. Init finds the live child in
-  the root's share by its reserved path and records its incarnation
-  before lending the Display. Init then moves the prepared boot reader
-  with RECV alone over the channel. Delaying the send keeps the queued
-  grants out of the parent's inbox. Both Home entries consume the same
-  grants. The root cannot register clipboard clients or unlock the vault.
+  After each spawn the root replies with 2 and the writer of the
+  child's unbuffered channel. Init sends an empty channel reader with
+  RECV alone. After delivery, init checks that the live named child in
+  the root's share holds that exact reader and records its incarnation.
+  Only then does init send Home's prepared grants on the private channel
+  and lend the Display. Init refuses starts as busy until DISPLAY precedes any CLIENT.
+  The root cannot register clipboard clients or unlock the vault.
 - **Session clipboard.** Init starts [the clipboard](clipboard.md) under
   `#clipboard`. An authenticated build of the image's clipboard is required
   for a managed desktop and for access to the native device. Without the
@@ -1035,9 +1036,11 @@ sequenceDiagram
         Init->>Vault: Start exact vault and grant unlock source
     end
     Init->>Clipboard: Home port
-    Init->>Root: Empty channel reader
+    Init->>Root: Request Home start
     Root->>Home: Spawn named child with reader
-    Root->>Init: 2 after startup
+    Root->>Init: 2 and writer after startup
+    Init->>Home: Nontransferable reader
+    Init->>Init: Verify holder and incarnation
     Init->>Home: Boot reader with control, inspection link and clipboard port
     Init->>Home: Display grants and GPU stream
     Init->>Gateway: Home link

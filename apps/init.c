@@ -132,7 +132,7 @@ static uint8_t       gateway_code[32], vault_code[32], clipboard_code[32];
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
 static struct {
-    int64_t  ready, replies, halt, home_boot, home_writer;
+    int64_t  ready, replies, halt, home_boot, home_writer, handoff;
     bool     confirmed, managed;
     uint32_t home_index;
     uint64_t home_incarnation;
@@ -1706,15 +1706,11 @@ static void grant_display(void) {
 
 static int64_t make_home_boot(int64_t end, int direct);
 
-/* Pass an empty reader through the root. A reader with queued grants
- * would deliver them to the root before it could spawn Home. */
+/* Home is a named child of the G root. Request its start, keeping
+ * the prepared grants here until its private reader is in place. */
 static void spawn_home(int64_t boot) {
-    int64_t reader;
-    system_root.home_writer = cell_channel_create(
-        1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
-    struct sys_cap_slot reply = { .tag = 1 };
-    if (system_root.home_writer < 0
-        || cell_msg_send(system_root.replies, &reply, sizeof reply, &reader, 1, SYS_MSG_NOW) < 0)
+    int64_t start = 2;
+    if (cell_msg_send(system_root.replies, &start, sizeof start, NULL, 0, SYS_MSG_NOW) < 0)
         fail("cannot request Home start");
     system_root.home_boot = boot;
 }
@@ -6360,7 +6356,8 @@ static int holds_role(uint64_t cell) {
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
 static int64_t start_request(struct init_request* q, int* later, uint64_t* incarnation) {
-    if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
+    /* Reserve the display record and send DISPLAY before the first CLIENT. */
+    if (desktop_count || system_root.home_boot)
         return SYS_E_BUSY;
     if (q->incarnation) {
         /* A build can outlive the app selected in Home. Never follow a
@@ -6841,7 +6838,7 @@ static void lifecycle(const struct sys_event* e) {
             && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
         {
             if (system_root.replies && !system_root.confirmed) {
-                struct sys_cap_slot shown = { 0 };
+                int64_t shown = 1;
                 if (cell_msg_send(system_root.replies, &shown, sizeof shown, NULL, 0, SYS_MSG_NOW)
                     < 0)
                     fail("cannot acknowledge desktop presentation");
@@ -7003,11 +7000,52 @@ static void source_services(const struct services* q) {
     source_cell = index;
 }
 
+/* Send only an empty, nontransferable reader over the parent's channel.
+ * Before sending any grants, check that the unique receiver is in the
+ * named child's table. A path or a reply from the parent proves neither. */
+static bool home_reader(uint32_t index) {
+    struct sys_inspect_cap writer;
+    uint64_t               slot = SYS_HANDLE_INDEX((uint64_t)system_root.home_writer);
+    if (hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)&writer,
+            sizeof writer,
+            SYS_INSPECT_CAPS,
+            self_index,
+            slot)
+            != 1
+        || writer.slot != slot || writer.peer < 0)
+        return false;
+    for (uint64_t first = 1; first <= UINT16_MAX;) {
+        int64_t n = hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)inspect_caps,
+            sizeof inspect_caps,
+            SYS_INSPECT_CAPS,
+            index,
+            first);
+        if (n <= 0)
+            return false;
+        for (int64_t i = 0; i < n; i++) {
+            const struct sys_inspect_cap* cap = &inspect_caps[i];
+            if (cap->object == writer.peer && cap->peer == writer.object
+                && cap->rights == SYS_RIGHT_RECV)
+                return true;
+        }
+        first = (uint64_t)inspect_caps[n - 1].slot + 1;
+    }
+    return false;
+}
+
 /* A source root cannot nominate another cell by index. Only its live
  * named child "home" can have this path in the root's share. Capture
  * the incarnation before lending the Display, just as CELL_SPAWN does
  * for init's own starts. */
 static void home_started(void) {
+    drop(system_root.handoff);
+    system_root.handoff = 0;
     struct sys_inspect_cell page[16];
     for (uint64_t first = 0; first < SYS_CELL_INDEX_LIMIT;) {
         int64_t n = hcall(
@@ -7025,6 +7063,19 @@ static void home_started(void) {
             if (c->share == 0 && !memcmp(c->name, "#system.home", sizeof "#system.home")
                 && (c->state == SYS_CELL_STATE_RUNNABLE || c->state == SYS_CELL_STATE_WAITING))
             {
+                struct sys_inspect_cell live;
+                if (!home_reader(c->index)
+                    || hcall(
+                           SYS_OP_INSTANCE_INSPECT,
+                           instance_,
+                           (uint64_t)&live,
+                           sizeof live,
+                           SYS_INSPECT_CELLS,
+                           c->index,
+                           0)
+                           != 1
+                    || live.index != c->index || live.incarnation != c->incarnation)
+                    fail("Home does not hold the grant reader");
                 system_root.home_index = c->index;
                 system_root.home_incarnation = c->incarnation;
                 return;
@@ -7063,6 +7114,12 @@ static void wire_home(void) {
 }
 
 static bool source_event(const struct sys_event* e) {
+    if (system_root.handoff && e->endpoint == (uint64_t)system_root.handoff
+        && e->kind == SYS_EVENT_TAKEN)
+    {
+        home_started();
+        return true;
+    }
     if (system_root.replies && !to_gateway && e->kind == SYS_EVENT_READY
         && e->endpoint == (uint64_t)cell_of(source_cell)->handle)
     {
@@ -7085,10 +7142,22 @@ static bool source_event(const struct sys_event* e) {
     if (e->endpoint != (uint64_t)system_root.ready)
         return false;
     int64_t signal = 0;
-    if (e->size == sizeof signal && !e->ncaps)
+    if (e->size == sizeof signal)
         memcpy(&signal, e->payload, sizeof signal);
-    if (signal == 2 && system_root.home_boot && !system_root.home_incarnation) {
-        home_started();
+    if (signal == 2 && e->ncaps == 1 && system_root.home_boot && !system_root.home_writer) {
+        system_root.handoff = (int64_t)e->caps[0];
+        int64_t reader;
+        system_root.home_writer = cell_channel_create(
+            1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
+        if (system_root.home_writer < 0)
+            fail("Home grant channel");
+        struct sys_attachment a = { (uint64_t)reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+        uint64_t              word = 0;
+        int64_t r = cell_msg_send_attached(system_root.handoff, &word, sizeof word, &a, 1, 0);
+        if (r < 0)
+            fail("cannot send Home grant reader");
+        if (!r)
+            home_started();
         return true;
     }
     if (system_root.confirmed || system_root.home_boot)
@@ -7100,7 +7169,7 @@ static bool source_event(const struct sys_event* e) {
         source_services(&q);
         return true;
     }
-    if (signal != 1 || (system_root.replies && (!to_gateway || awaiting_frame)))
+    if (signal != 1 || e->ncaps || (system_root.replies && (!to_gateway || awaiting_frame)))
         fail("invalid source root message");
     if (promote_source && good() < 0)
         fail("cannot commit good source root");

@@ -20,10 +20,11 @@ fn main = {
   }
 }
 
--- The parent passes an empty channel through spawn. Once we are running,
--- init moves the prepared reader directly here, with only RECV.
+-- Init checks that we hold the nontransferable reader before sending
+-- the prepared grants over it. The parent holds only the first writer.
 fn session = {
-  let _, inbox = endpoint rchan std.gateway.Boot
+  let _, handoff = endpoint rchan rchan std.gateway.Boot
+  let inbox = try recv handoff
   let boot = try recv inbox
   var first = try recv boot
   start boot first
