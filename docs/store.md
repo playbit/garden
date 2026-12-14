@@ -1754,14 +1754,21 @@ of corrupt entries. On a full device init can still unpin and collect.
 The live pins occupy the front of the 64-entry table. Names awaiting
 deletion follow them. Collection marks only the live pins along with
 its other roots, so retiring an unreferenced binary can fund the index
-write. Init applies the pending deletions before writing another pin
-or publishing the cache. An absent name opens no writer.
+write. An absent name opens no writer.
 
 A binary stored is committed there and then, its entry and its Space in
-one `COMMIT` without `SYNC`. A pin and an unpin change the store in
-memory only; they are committed with the next binary stored, at the end
-of a collection, and at a halt or init's own exit when anything changed
-since. The cache is derived from binaries that exist elsewhere, so a
+one `COMMIT` without `SYNC`. A pin or an unpin takes effect in memory.
+Init normally commits these changes with the next binary stored, at the
+end of a collection, or at halt or exit. It applies pending deletions
+before starting another KV writer or making a normal cache commit.
+
+If an index edit fails after write admission, init aborts the KV writer
+and commits the restored index alone to return the write grants. This
+can publish earlier successful edits. If the failed edit was a batch of
+unpins, the names remain absent from the live pins and pending in memory.
+Init retries them before the next writer or normal commit.
+
+The cache is derived from binaries that exist elsewhere, so a
 crash or a killed VM loses what was pinned since, and what the Mac's
 cache had not written, and costs a pin or a push again. A stage, an
 activation and a `GOOD` commit the store with the boot space in one
