@@ -112,12 +112,35 @@ or run headless by editing G alone. Keep each step runnable.
    reopening a label and isolation of distinct labels. Also restart
    `home` beneath `#system` and verify the original child table reopens.
    [Start contracts](system.md#two-ways-to-start-a-program)
-4. **Boot one headless system through a trusted G first cell.** Use a
-   staged source root and a checked local build. Verify the first cell
-   fits the [slot's 1 MiB region](store.md#the-boot-space), pin its digest
-   and Bedrock's, and boot without Source, a gateway or desktop roles.
-   Confirm on a useful reply. Fail before confirmation and boot the last
-   good system offline. Keep the packaged path working.
+4. **[Boot a staged headless system offline](system.md#booting-a-staged-system-offline).**
+   Keep the packaged path working. Prove each part on a disposable store.
+
+   - **4a. Receive typed initial grants.** Tag attachments in the real
+     sender. Test the Instance alone and with its second grant, ports
+     and the boot Space. Receive through ordinary G Channels. Delete
+     test-only retagging. Preserve counts, rights and restricted boots.
+   - **4b. Read one cached executable.** Run a G first cell without
+     `persist` on an existing populated store. Use a digest from the
+     selected slot to load the image through the checked KV and Space path.
+     Verify the bytes and trailer. Refuse a missing entry, a short
+     image and a digest mismatch without building or mutating the cache.
+   - **4c. Install the staged programs.** Publish the G closure and
+     start `#system` with step 3. Exercise assets and C content leaves.
+     Test sharing one frozen root image between catalog and launch.
+     Measure copies and retained Memory before removing duplicate storage.
+     Verify a refused start releases temporary resources.
+   - **4d. Confirm and recover.** Fit the trusted G image in the
+     [1 MiB region](store.md#the-boot-space). Stage and activate a real
+     source slot with that image and its pinned Bedrock. Disconnect the
+     compiler and network. Boot without Source, gateway or desktop.
+     Have the root check the child's 7, report readiness and exit
+     immediately. Observe completion with step 1. Exercise more exits
+     than the initial queue can hold with its reader closed.
+     Check failure before readiness, failed confirmation, explicit
+     selection without promotion and a rebuild of the same source hash.
+     Exhaust the attempt budget and boot the previous good system
+     offline. Verify the earlier cache, heap records and child data.
+
 5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
    Check continuity of the counter and clipboard, fresh connections,
    stable client data, first presentation, intentional exit and failed
@@ -137,9 +160,11 @@ or run headless by editing G alone. Keep each step runnable.
    fixtures. Keep the [stored data contract](store.md#the-boot-space).
    Move remaining facts into permanent docs and retire this plan.
 
-Steps 1 and 2 share runtime machinery. Sequence those edits. Step 3 and
-the slot and cache checks can start independently. The headless boot
-needs no Display work. Keep desktop recovery off its critical path.
+Steps 1 and 2 share runtime machinery. Sequence those edits. Develop
+4a alongside step 3. Start the cache reader in 4b independently with
+a known digest, then use 4a for the real slot. Step 4c joins 3 and 4b.
+Step 4d adds 1 and exercises the complete path. Display lending and
+desktop recovery can proceed independently of the headless boot.
 
 ## Not in this plan
 
