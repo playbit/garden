@@ -1433,6 +1433,11 @@ static void hold_channel(struct stacks* st, uint32_t n, const struct xr* ch) {
 static void hold_before_place(struct stacks* st, const struct xr* v) {
     hold_wide(st, v->root, v->wide, 0);
     hold_root(st, v->link);
+    /* A plain handle, also through Some or try, is consumed at the store.
+     * Computing the destination must not drop the captured handle. */
+    if (v->place.kind == R_BIND && st->binds[v->place.id].mut && moved_get(st, v->place.id)
+        && has_handle(st, v->type))
+        bit_set(st->borrowed, v->place.id, 1);
 }
 
 static int      by_address(struct stacks* st, uint32_t t);

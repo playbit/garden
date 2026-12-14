@@ -29,6 +29,10 @@
 -- expect: E022 pushed:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 tooearly:2 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 tooearly:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 plain:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 plain:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 wrapped:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 wrapped:3 Shrunk m under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -140,4 +144,14 @@ type Label = rec old cap Memory, note arr byte
 fn tooearly = {
   var m = try memcreate 4096
   let _ = Label { note = { m = try memcreate 8192; copy "ok" }, old = m }
+}
+fn plain = {
+  var m = try memcreate 4096
+  var rows = arr 1 opt cap Memory
+  rows[{ m = try memcreate 8192; 0 }] = m
+}
+fn wrapped = {
+  var m = try memcreate 4096
+  var rows = arr 1 buffer 1 opt cap Memory
+  push rows[{ m = try memcreate 8192; 0 }] (Some m)
 }
