@@ -72,9 +72,10 @@ static int g_mail_waiting(int64_t port) {
 static void g_mail_grant(int64_t port) {
     if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, port, 0, 0, 0, 0, 0) < 0)
         return; /* A capability without RECV cannot have standing messages. */
-    /* Slot zero holds the grant itself. Remove newest first and prepend, so
-     * the list delivers this endpoint's messages in their original order. */
-    for (uint32_t k = SYS_CQ_ENTRIES - 1; k != 0; k--) {
+    /* The grant may have left a full CQ, so its first message can be at
+     * offset zero. Remove newest first and prepend to preserve order. */
+    for (uint32_t i = SYS_CQ_ENTRIES; i > 0; i--) {
+        uint32_t                k = i - 1;
         const struct sys_event* e = cell_event_peek(k);
         if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
             continue;

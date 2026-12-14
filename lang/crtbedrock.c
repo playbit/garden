@@ -79,7 +79,7 @@
  *    cell, as a refused CELL_FORK does, when the cell ended in its start. The
  *    start is looked for between every two turns of the scheduler while a
  *    spawn waits, and behind a message the cell cannot take yet, and each
- *    READY and ENDED so read is taken out of the queue (g_bedrock_notices). The
+ *    READY and ENDED so read is taken out of the queue (g_bedrock_dispatch). The
  *    program rings CELL_READY itself (cell_starts_itself, lang/emit.c), so a
  *    start is all that runs before the entry: the roots, the globals'
  *    initializers and, in a spawned cell, the check of its first message.
@@ -91,19 +91,12 @@
  *    closed channel where it is used, and goes on whole, as it came, where
  *    it is passed on; neither ends the cell.
  *
- * Limits stated rather than built, each for want of something Bedrock does not
- * say (lang.md 8): a cell that waits on other cells while a message it has no room for
- * heads its queue ends with a message, which a
- * peer that sends it large or handle-laden messages unasked can bring
- * about, but for a spawn or loan waiting for a notice behind that message
- * (g_bedrock_notices) in a loop of WAITs that return at once, for want of an op
- * that sleeps until a new event, unless what came unasked fills the whole
- * queue, which leaves no room for the notice, and but for a cell with a
- * select that waits until a deadline, whose coroutine may receive the
- * message once awake, in the same loop until then; two rchans of one Channel
- * that reached a cell by different ways are two records, and Bedrock names
- * one of them in every event, so a receiver
- * on the other may sleep while its value sits in the first.
+ * Limits (lang.md 4): when the first message cannot be delivered, only
+ * startup, loan return or a deadline can wake a reader. Wait for a change
+ * to the CQ head observed before dispatch (docs/m3.md 2). A full CQ can
+ * make room once by holding that message in one pool page. If no wake is
+ * possible the cell ends with a diagnostic. Two independently imported
+ * readers have separate records, so a value may wait on the other record.
  * Decisions are marked "Decision:". */
 #include <stdio.h>
 #include <string.h>

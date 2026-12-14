@@ -7,45 +7,31 @@ data that crosses without a copy. Threads inside a cell were designed and
 set aside on 2026-12-04, because a thread could do no I/O and its fault
 would end the whole cell.
 
-Lines marked **Guess** are not checked against code or a measurement.
-Rasmus's decisions are marked **Decided** where they arose (2.1 and 4).
-Step C1 still waits on three choices of his (section 3).
+**Decided** marks design choices. **Guess** marks claims that still
+need checking against code or a measurement.
 
 [G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-cells-across-cores) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
 
 ## 1) Where G stands
 
-| Hand-off | Measured | Source |
-|---|---|---|
-| Two coroutines in one cell, one round trip | 19 to 21 ns | `tests.ping_pong` |
-| Two cells through the supervisor, one round trip | 91 to 104 µs | `tests.ping` |
-| Two running cells through a shared-memory ring, one round trip | 271 to 434 ns | prototype, not in the tree |
-| The same ring when the peer sleeps | 85 to 158 µs | prototype |
-| `spawn f` to the child's `CELL_READY`, median of 28 | 753 µs | timers in `sv`, not in the tree |
+A round trip between two coroutines in one cell took 19.4 ns on the
+M5 Max. Forcing both Channels through Bedrock in that same cell took
+4.72 µs. The latter needed four exits per round trip. In separate
+cells, the runtime can often combine a send with the next receive and
+wait. [Placement experiment](measurements/channel-placement.md) ·
+[Current two-cell measurements](measurements/README.md)
 
-All five were taken on 2026-12-04 on a Mac17,7 under heavy load from other
-work (guest with 4 vCPUs, kernel 7.3.3). They are good for orders of
-magnitude only. A run on a quiet machine comes before any of them becomes
-a [measurement entry](measurements/).
+For historical context, the December 4 prototype on a loaded Mac17,7
+with Linux 7.3.3 took 271–434 ns per round trip on a shared ring with
+both cells running and 85–158 µs with the peer asleep. Spawn to
+`CELL_READY` took 753 µs at the median of 28 starts. These numbers
+predate the current doorbell. Remeasure before using them to size jobs.
 
-What the numbers say:
-
-- A hand-off between cells costs about 5,000 times one inside a cell, so
-  today work is worth sending to another cell only in pieces of a
-  millisecond or more.
-- A ring removes Bedrock from the path while both cells run, which
-  is the case that matters for a busy pool of workers.
-- Starting a cell costs most of a millisecond. Programs that want many
-  cores keep their workers alive and feed them, they do not start one per
-  job.
-
-The remaining work for programs that use many cores is in sections 3 and 4:
-
-| A program that does this | Is held back today by | Step |
-|---|---|---|
-| Hands many small jobs to a pool: a build, a search, a server's requests | 100 µs for each hand-off | C1 |
-| Works in place on shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access. | C2b |
+| Work | Next step |
+|---|---|
+| Many small jobs for workers | Fix Channel placement, then reassess the benefit of a shared ring (C1). |
+| Loops over shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access (C2b). |
 
 ## 2) One word to start things: `spawn coro`, `spawn cell`, `spawn prog`
 
@@ -161,31 +147,84 @@ and stacks are per instance either way. **Guess:** what is left to save
 is page tables, well under 1 MiB a cell. Memory per idle worker cell is
 not measured. That measurement comes before any of this work.
 
-## 3) Step C1: a ring under cross-cell channels
+## 3) Channel placement
 
-In progress in its own design note (project thread "Speed up cross-cell
-channels with a ring"), which waits on three choices of yours. In short:
+**Decided 2026-12-14, implementation pending.** Keep `channel T`,
+`wchan T`, `rchan T` and the operations on them. Choose the queue once,
+at construction. [Lifetime rule](concurrency.md#channel-placement) ·
+[Current promotion](lang.md#channels-across-cells)
 
-- A cross-cell channel of fixed-size, handle-free values up to 240 bytes
-  moves them through two one-page Memory objects, one written by each
-  side, and uses its Bedrock Channel only to wake a peer that sleeps.
-- Version 1 serves one sending cell and one receiving cell. Cloning an end
-  to a third cell retires the ring, and the channel continues through
-  Bedrock in order.
-- Depth, close and failure results match today's, so a program sees no
-  difference but time.
-- No change to Bedrock, the Linux kernel hook, the launcher or seccomp. The work is
-  in lang/crtbedrock.c and the idle path of lang/crt.c.
+In [desktop startup](../src/sys/desktop/root.g), the launcher puts two
+messages containing other endpoints on Home's Channel before it starts
+Home. The compiler can see where the reader goes. Both messages go
+straight to the final queue. Starting Home transfers only the reader.
 
-Acceptance: a round trip between two running cells under 1 µs on a quiet
-machine, `tests/hello` unchanged, and no loss when the peer sleeps.
+```mermaid
+sequenceDiagram
+    participant L as Launcher
+    participant B as Bedrock
+    participant H as Home
+    L->>B: Create Home Channel, depth 2
+    L->>B: Boot with control and ready ends
+    L->>B: Boot with request and reply ends
+    L->>B: Spawn Home with reader
+    B->>H: Reader for the same FIFO
+    H->>B: Receive twice
+    B->>H: Control and ready, then request and reply
+```
 
-Left for after version 1, by need: one ring read by a pool of workers,
-values over 240 bytes, and how long an idle cell polls before it sleeps
-(the prototype ran from 355 ns to 4.1 µs a round trip on that choice).
+### Compiler and runtime
 
-The same ring serves `spawn cell` and `spawn prog` children alike. It
-treats the peer as untrusted in both cases.
+1. Classify each construction site. Follow **both** ends through clones,
+   calls and returns, coroutine arguments, globals, aggregates, queues and
+   choices. Mark sites reaching a cell or program spawn, a raw gift or
+   another export. A send with `lend` requires Bedrock even within one
+   cell. Imported endpoints already have a home.
+2. Propagate that requirement back through the values a Bedrock queue
+   may carry, including nested endpoints, until the set stops growing.
+   The same function can receive either kind of endpoint. Unknown uses of
+   transferable endpoints take the Bedrock path from creation.
+3. Lower a proven private Channel to direct operations only when the
+   observable contract holds. Keep the existing support for values that
+   must stay local, such as [WGPU events](../src/std/wgpu.g) and
+   [the gateway's optional bytes](../src/sys/gateway.g). Establish their
+   legality independently of optimization. A missed optimization must
+   never turn a valid program into a compile error or a failed send.
+4. For everything placed in Bedrock, create the endpoints at the declared
+   depth and count the reader before the first operation. Transfer the
+   endpoint by the ordinary holder rules. Delete promotion, the temporary
+   probe Channel, recursive queue checks, replay of buffered and parked
+   sends, and the select wait for a local queue to drain.
+
+**First check.** Report the placement and reason for each construction
+in a compiler experiment before changing code generation. Both Channels
+in `tests.ping_pong` should stay local through `spawn coro`. Both in
+`tests.ping` must start in Bedrock. Check the desktop example above
+and count the inconclusive sites in system programs.
+
+**Acceptance.** Compare forced Bedrock and direct execution where both
+are legal. Check FIFO and declared depth, rendezvous, acceptance, close
+after draining, cancellation, `select` with competing ready cases and
+the disposal of losing values. Include clones through helpers, a nested
+Channel inside a buffered message, a parked sender at spawn, a loan and
+a receiver that exits. Exercise desktop startup and the gateway.
+
+Resolve today's differences explicitly before switching the default.
+A borrowed grant can move locally but cannot be delegated. A local
+queue can hold its own reader. Bedrock limits depth to 16 and checks
+payload size and attachments. A canceled receive can leave a credit.
+The choice of code generation must never decide any of these outcomes.
+Keep tests of rights, ownership and FIFO when retiring tests specific
+to migration.
+
+### C1 after fixed placement
+
+Reconsider a shared queue only after measuring the remaining cost
+between cells. A third holder must be able to join without retiring
+a ring or moving queued values. Preserve the G interface and treat
+each peer as untrusted. The original performance goal remains a round
+trip under 1 µs between running cells on a quiet machine, with no loss
+when a peer sleeps and no regression in `tests/hello`.
 
 ## 4) Step C2: typed views of a Memory object
 
@@ -224,17 +263,15 @@ uses ordinary typed views. A result travels in a separate message.
 
 ```mermaid
 flowchart LR
-    C1["C1 ring"] --> C2a["C2a typed views"]
-    C2a --> C3["C3 lending"]
+    M["Same-cell measurements"] --> P["Fixed placement and removal of promotion"]
+    M --> B["Measure pooled I/O storage"]
+    P --> C1["Reassess C1"]
+    C2a["C2a typed views"] --> C3["C3 lending"]
     C3 --> C2b["C2b fast views with proven exclusivity"]
-    C1 -.-> M["measure on a quiet machine"]
 ```
 
-Each step is its own change with its own review, and each keeps the tree
-building and `tests/hello` running.
-
-Step C1 waits on three choices of Rasmus's in its design note (section
-3). No other step of this plan waits on a decision.
+[Buffer storage](mailbox.md#pooled-io-storage) can proceed independently.
+Keep each change buildable and reviewable on its own.
 
 ## 7) Out of scope
 
