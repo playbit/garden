@@ -674,7 +674,7 @@ static uint32_t unit_victim(int small, uint32_t keep) {
 }
 
 static void    window_detach(struct cell* c, uint32_t w);
-static int64_t unit_stage(uint32_t u, struct store_edit* spill);
+static int64_t unit_stage(uint32_t u, struct store_edit* edit);
 
 /* Unit u evicted: every window onto it, in every cell, loses its grant,
  * so that the cell's next access there exits and loads the block again
@@ -845,7 +845,7 @@ static void pages_present(const uint8_t* at, uint64_t pages[PAGE_WORDS]) {
 /* All writable grants are closed. Frame lifetime is the caller's choice.
  * A pending discard can leave the frame all zeros over nonzero base pages,
  * so include the base even when there is no shadow. */
-static int64_t unit_stage(uint32_t u, struct store_edit* spill) {
+static int64_t unit_stage(uint32_t u, struct store_edit* edit) {
     const struct unit* unit = &units[u];
     if (unit->list != LIST_DIRTY || unit->pin)
         bedrock_die("bug: staging a unit without a live write");
@@ -864,7 +864,7 @@ static int64_t unit_stage(uint32_t u, struct store_edit* spill) {
         &nodes[u],
         shadow,
         unit_small(u) ? held : NULL,
-        spill);
+        edit);
     if (result == 0)
         unit_reloadable(u);
     return result;
@@ -2159,74 +2159,57 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
 
 /* ---- COMMIT ------------------------------------------------------------- */
 
-struct commit_block {
-    uint32_t           space, index, unit;
-    struct store_edit* edit;
-};
-
-static struct commit_block commit_blocks[OSTORE_TX_BLOCKS_MAX]; /* a transaction's at the most */
-
-/* commit_handles deduplicates Spaces. The store needs each Space's
- * writes together and its blocks in increasing order, which the bitmap
- * gives directly. Check both counts before submitting any write. */
-static uint32_t commit_list(const uint32_t* spaces, uint32_t n) {
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t                        space = spaces[i];
-        const struct store_space_state* state = store_space_state(space);
-        if (!state->dirty && !state->discarded)
-            continue;
-        const uint64_t*    bits = pending[state->object];
-        struct store_edit* next = state->edits;
-        uint32_t           dirty = 0, discarded = 0;
-        for (uint32_t j = 0; j < BLOCK_WORDS; j++) {
-            for (uint64_t word = bits[j]; word; word &= word - 1) {
-                uint32_t           b = j * 64 + (uint32_t)__builtin_ctzll(word);
-                uint32_t           u = unit_find(space, b);
-                struct store_edit* e = next && next->index == b ? next : NULL;
-                if (e) {
-                    next = e->next;
-                    if ((u != NONE && units[u].list == LIST_DIRTY) == !!e->work.rec)
-                        bedrock_die("bug: pending block needs one source");
-                    dirty++;
-                } else {
-                    discarded++;
-                }
-                if (count == OSTORE_TX_BLOCKS_MAX)
-                    bedrock_die("bug: too many blocks in an admitted COMMIT");
-                commit_blocks[count++] = (struct commit_block){ space, b, u, e };
-            }
-        }
-        if (next || dirty != state->dirty || discarded != state->discarded)
-            bedrock_die("bug: pending data or discard count mismatch");
+/* All private leaves have verified. Consume the head edit with its
+ * pending bit. A bit without an edit supplies a zero subtree. */
+static void commit_block(uint32_t space, struct store_space_state* state, uint32_t index) {
+    struct store_edit* e = state->edits;
+    uint32_t           u = unit_find(space, index);
+    if (e && e->index < index)
+        bedrock_die("bug: edit without a pending bit");
+    if (e && e->index == index) {
+        if ((u != NONE && units[u].list == LIST_DIRTY) == !!e->work.rec)
+            bedrock_die("bug: pending block needs one source");
+        if (e->work.rec)
+            store_adopt(e);
+        else if (unit_stage(u, e) < 0)
+            bedrock_die("bug: resident write failed after admission");
+        edit_clean(space, e);
+    } else {
+        if (!state->discarded)
+            bedrock_die("bug: pending block without a discard");
+        store_tx_discard(space, index);
+        pending_remove(state, index);
+        state->discarded--;
+        if (u != NONE)
+            store_zero_node(&nodes[u]);
     }
-    return count;
+    if (u != NONE && !units[u].maps)
+        unit_release(u);
 }
 
-/* Grants are closed and the whole list has passed verification. */
-static void commit_write(uint32_t count) {
-    for (uint32_t k = 0; k < count; k++) {
-        struct commit_block b = commit_blocks[k];
-        uint32_t            u = b.unit;
-        if (!b.edit) {
-            store_tx_discard(b.space, b.index);
-            struct store_space_state* state = store_space_state(b.space);
-            pending_remove(state, b.index);
-            state->discarded--;
-        } else if (b.edit->work.rec) {
-            store_adopt(b.edit);
-        } else if (unit_stage(u, NULL) < 0) {
-            bedrock_die("bug: resident write failed after admission");
-        }
-        if (b.edit)
-            edit_clean(b.space, b.edit);
-        if (u == NONE)
+/* commit_handles deduplicated the Spaces. Each word is a copy since
+ * consuming a replacement clears the bit in the Space's bitmap. */
+static void commit_write(const struct commit* tx) {
+    uint32_t left = tx->dirty;
+    for (uint32_t i = 0; i < tx->count; i++) {
+        uint32_t                  space = tx->spaces[i];
+        struct store_space_state* state = store_space_state(space);
+        if (!state->dirty && !state->discarded)
             continue;
-        if (!b.edit)
-            store_zero_node(&nodes[u]);
-        if (!units[u].maps)
-            unit_release(u);
+        store_tx_space(space);
+        const uint64_t* bits = pending[state->object];
+        for (uint32_t j = 0; j < BLOCK_WORDS; j++) {
+            for (uint64_t word = bits[j]; word; word &= word - 1) {
+                if (!left--)
+                    bedrock_die("bug: too many pending blocks");
+                commit_block(space, state, j * 64 + (uint32_t)__builtin_ctzll(word));
+            }
+        }
+        if (state->edits || state->dirty || state->discarded)
+            bedrock_die("bug: pending data or discard count mismatch");
     }
+    if (left)
+        bedrock_die("bug: missing pending blocks");
 }
 
 /* Every handle with a snapshot window onto one of these spaces hears that
@@ -2354,15 +2337,12 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t start = bedrock_now_ns();
     commit_close(tx.spaces, tx.count);
-    uint32_t revisions = commit_list(tx.spaces, tx.count);
-    if (revisions != tx.dirty)
-        bedrock_die("bug: COMMIT dirty count changed under the lock");
-    if (revisions && store_publish(tx.spaces, tx.count, revisions) < 0)
+    if (tx.dirty && store_check(tx.spaces, tx.count) < 0)
         return SYS_E_IO;
-    commit_write(revisions);
+    commit_write(&tx);
     int64_t generation = store_tx_end();
     commit_metadata(c, &tx);
-    if (!revisions && (tx.births || tx.deletes))
+    if (!tx.dirty && (tx.births || tx.deletes))
         generation = (int64_t)store_flush_target();
     revision_notify(tx.spaces, tx.count, (uint64_t)generation);
     uint64_t ns = bedrock_now_ns() - start;
@@ -2370,7 +2350,7 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
         fills.publish_most = ns;
     if (s->flags & SYS_COMMIT_SYNC)
         generation = (int64_t)bedrock_flush_wait();
-    else if (revisions || tx.births || tx.deletes)
+    else if (tx.dirty || tx.births || tx.deletes)
         bedrock_flush_later(c);
     return generation;
 }
@@ -2939,7 +2919,6 @@ void space_report(void) {
  * whose RAM went past it is not written: a space holds 4 GiB at the most,
  * and nothing restores a snapshot yet. */
 #define RAM_BLOCKS (CELL_RAM_OWN / SYS_BLOCK_SIZE)
-_Static_assert(RAM_BLOCKS % 64 == 0, "a bit per block of RAM fills whole words (space_snapshot)");
 
 /* The id of the space a cell's RAM is: from the binary path and the cell's
  * index, so that the next boot with snapshot= finds it. */
@@ -3043,20 +3022,27 @@ static int snapshot_sized(const struct cell* c, const uint64_t id[2], uint32_t s
     return 0;
 }
 
-/* The blocks of c's RAM the snapshot writes, a bit each in write, and
- * their count: at least the binary's first block and the boot state's. */
-static uint32_t snapshot_blocks(const struct cell* c, uint32_t space, uint64_t write[]) {
+/* The snapshot Space is idle. Admit in descending order so insertion
+ * is always at the head. Its edits give the write order and own all the
+ * promises, including across growth. The RAM fits one level-two group. */
+static uint32_t snapshot_admit(const struct cell* c, uint32_t space) {
+    _Static_assert(RAM_BLOCKS <= STORE_PAGES, "one snapshot path");
     uint32_t count = 0;
-    for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
+    for (uint32_t i = RAM_BLOCKS; i > 0; i--) {
         uint64_t held[PAGE_WORDS];
-        if (snapshot_held(c, space, i, held)) {
-            write[i / 64] |= SYS_U64(1) << (i % 64);
-            count++;
+        if (!snapshot_held(c, space, i - 1, held))
+            continue;
+        if (store_admit(space, i - 1, 1) < 0) {
+            struct store_space_state* state = store_space_state(space);
+            for (uint32_t j = 0; j < count; j++)
+                store_forget(space, state->edits);
+            (void)store_paths(space, 0);
+            return 0;
         }
+        count++;
     }
-    if (count == 0) {
-        bedrock_die("bug: a cell's RAM with no page of its binary or its boot state");
-    }
+    if (!count)
+        bedrock_die("bug: empty RAM snapshot");
     return count;
 }
 
@@ -3086,9 +3072,8 @@ void space_snapshot(struct cell* c) {
     if (space >= 0 && !snapshot_sized(c, id, (uint32_t)space)) {
         return;
     }
-    uint64_t write[RAM_BLOCKS / 64] = { 0 }; /* a bit per block that has pages */
-    uint32_t count = space < 0 ? 0 : snapshot_blocks(c, (uint32_t)space, write);
-    if (space < 0 || store_tx_begin(ostore_tx_full(count)) < 0) {
+    uint32_t count = space < 0 ? 0 : snapshot_admit(c, (uint32_t)space);
+    if (!count) {
         say_snapshot(c, id);
         print_str(BEDROCK_STDERR, ": no room in the store, not taken\n");
         return;
@@ -3101,26 +3086,19 @@ void space_snapshot(struct cell* c) {
      * is the block's (lib/ostore.h). A block that cannot be read is not
      * written, the store having said why. */
     uint32_t unread = 0;
-    for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-        if (((write[i / 64] >> (i % 64)) & 1) == 0) {
-            continue;
-        }
-        uint64_t held[PAGE_WORDS];
+    store_tx_space((uint32_t)space);
+    struct store_space_state* state = store_space_state((uint32_t)space);
+    for (uint32_t k = 0; k < count; k++) {
+        struct store_edit* e = state->edits;
+        uint32_t           i = e->index;
+        uint64_t           held[PAGE_WORDS];
         (void)snapshot_held(c, (uint32_t)space, i, held);
-        if (store_block_read((uint32_t)space, i, staged, &ram_node) < 0) {
+        const uint8_t* src = c->ram + (uint64_t)i * SYS_BLOCK_SIZE;
+        if (store_block_read((uint32_t)space, i, staged, &ram_node) < 0)
             unread++;
-            continue;
-        }
-        if (store_stage(
-                (uint32_t)space,
-                i,
-                c->ram + (uint64_t)i * SYS_BLOCK_SIZE,
-                &ram_node,
-                NULL,
-                held,
-                NULL)
-            < 0)
+        else if (store_stage((uint32_t)space, i, src, &ram_node, NULL, held, e) < 0)
             bedrock_die("bug: RAM snapshot write failed after admission");
+        store_forget((uint32_t)space, e);
     }
     (void)store_tx_end();
     uint64_t generation = bedrock_flush();
