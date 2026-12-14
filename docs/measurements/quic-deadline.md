@@ -118,3 +118,31 @@ Both medians are under 0.006% of one core, including startup and shutdown.
 The first version before skipping empty DNS had 23 exits in all three
 boots too. The [G scheduler](../../lang/crt.c#L1051-L1068) omits the NEVER deadline
 from the parked coroutine. No polling interval or periodic wake is needed.
+
+## Follow-up under varying load
+
+I repeated three pairs of the same final wait and #248. The two arms
+were adjacent within a longer series, in control-first, candidate-first,
+control-first order. Two experimental batch providers also ran between
+pairs. None of their results enters either column. All six ordinary
+boots per workload completed. The new series alone measured median
+upload at 17.88 vs 13.18 MiB/s, AP at 4.14 vs 3.06 MiB/s and loaded
+probe p99 at 1091 vs 1986 µs, control first.
+
+Pooling both final comparisons, each row is a median [range] of six
+observations per arm. The first G wait without the DNS guard is excluded.
+
+| Quantity | #248 | Final provider |
+|---|---:|---:|
+| Upload MiB/s | 18.95 [12.22–28.09] | 17.76 [8.47–21.24] |
+| Provider exits, upload | 190706 [187564–192750] | 195245 [192857–196740] |
+| Mixed MiB/s | 17.30 [13.03–23.61] | 15.06 [10.37–19.08] |
+| Loaded probe p99 µs | 954 [375–2051] | 1435 [517–3656] |
+| AP MiB/s | 4.07 [3.32–4.93] | 3.43 [2.43–4.05] |
+
+The final provider used more exits on every upload. Throughput and
+latency ranges overlap, but the medians went the wrong way. Treat that as
+a regression risk when weighing the smaller Bedrock interface. A useful
+next check is to count clock reads, actual parks and ready-input returns
+in the G scheduler on a quiet host. Preserve the absolute wake deadline
+and the pre-input pumps in any such experiment.
