@@ -208,6 +208,8 @@ int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
  * cell_wait_until: the same, stopped no later than deadline, a reading of
  * SYS_OP_CLOCK that is not 0: 0 when the clock reached it with no event
  * unread, at once for one already reached.
+ * cell_wait_clock: wait as cell_wait_until does and return the reading
+ * of SYS_OP_CLOCK immediately after the WAIT, including on an event.
  * cell_event_wait: the oldest unread event, waiting for one if needed.
  * cell_event_peek: the unread event k places behind the oldest, 0 being
  * the oldest, or NULL past the newest; nothing is released and the sync
@@ -223,6 +225,7 @@ const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);
 int64_t                 cell_wait(void);
 int64_t                 cell_wait_until(uint64_t deadline);
+int64_t                 cell_wait_clock(uint64_t deadline);
 const struct sys_event* cell_event_wait(void);
 const struct sys_event* cell_event_peek(uint32_t k);
 void                    cell_event_remove(uint32_t k);
