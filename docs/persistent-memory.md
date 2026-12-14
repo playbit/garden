@@ -306,8 +306,9 @@ that restored its original bytes and an empty transaction.
 
 Start with synchronous bounded single-block spills. [Dirty pool
 measurements](measurements/dirty-pool.md) cover peer doorbell delay
-during spill and the longest observed fill and publication intervals
-under the lock. Before allowing a large commit, bound
+during spill. [Publication measurements](measurements/publication.md)
+cover the lock interval and a sibling waiting for REVISION at the
+1,024-block limit. Neither gives a time bound. Before allowing a large commit, bound
 the work under the lock. Freeze named Spaces, park conflicting writers
 and revalidate the frozen set, ownership and reservations after each
 unlock. Prepare paths in bounded batches outside the publication step.

@@ -28,8 +28,8 @@
 /* The words the cells share, at the start of the store's block 0. */
 struct shared {
     uint64_t tickets; /* numbers taken */
-    uint64_t ready;   /* 1 once the first grew the store */
-    uint64_t turn;    /* the number whose stores are next */
+    uint64_t ready;   /* 1 after growth, 2 once the publication observer is ready */
+    uint64_t turn;    /* next writer, then CELLS just before publication */
     uint64_t attempt; /* the last one's stores begun, the first 1: 256 once 255 landed */
 };
 
@@ -64,6 +64,44 @@ static void wait_for(const uint64_t* word, uint64_t want, const char* what) {
     }
 }
 
+/* Watch the committed block through publication. The gap between two
+ * completed calls includes scheduling as well as time waiting for the lock. */
+static void observe(int64_t store, struct shared* s) {
+    wait_for(&s->turn, CELLS, "publication");
+    int64_t h = cell_cap_clone(store, SYS_RIGHT_READ);
+    cell_assert(h > 0);
+    uint64_t va = cell_space_reserve(h, 1);
+    cell_assert(va && !cell_space_snapshot_at(h, 0, 1, va, NULL));
+    const volatile struct shared* old = (const volatile struct shared*)(uintptr_t)va;
+    cell_assert(!old->tickets);
+    uint64_t start = cell_ticks(), last = start, longest = 0, count = 0;
+    __atomic_store_n(&s->ready, 2, __ATOMIC_SEQ_CST);
+    for (;;) {
+        cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
+        uint64_t now = cell_ticks();
+        if (now - start > WAIT_S * cell_ticks_per_second())
+            fail("publication progress");
+        if (now - last > longest)
+            longest = now - last;
+        last = now;
+        count++;
+        const struct sys_event* e = cell_event_next();
+        if (!e)
+            continue;
+        bool revision = e->kind == SYS_EVENT_REVISION;
+        cell_event_done();
+        if (revision)
+            break;
+    }
+    cell_assert(!old->tickets && s->tickets == CELLS);
+    cell_assert(!cell_space_close(h));
+    SAY("spacedirt: calls until revision ");
+    put_u64(count);
+    SAY(", longest gap us ");
+    put_u64(longest * 1000000 / cell_ticks_per_second());
+    SAY("\n");
+}
+
 /* The third cell, after its own stores: COMMIT at the store's 1,024. */
 static void check(int64_t store, struct shared* s) {
     wait_for(&s->attempt, RANGE, "the last cell's 256th store");
@@ -93,12 +131,17 @@ static void check(int64_t store, struct shared* s) {
     uint64_t end = cell_ticks() + 2 * cell_ticks_per_second();
     while (cell_ticks() < end) {}
     cell_space_unmap(store); /* replace the third writer's range with the full view */
-    const volatile uint8_t* tags = cell_space_map(store, 1, BLOCKS - 1);
-    if (!tags)
+    s = cell_space_map(store, 0, BLOCKS);
+    if (!s)
         fail("the shared range maps");
+    const volatile uint8_t* tags = (const volatile uint8_t*)s + SYS_BLOCK_SIZE;
     for (unsigned pass = 0; pass < 2; pass++) {
-        if (pass && cell_commit(&store, 1, SYS_COMMIT_SYNC) <= 0)
-            fail("the store commits alone");
+        if (pass) {
+            __atomic_store_n(&s->turn, CELLS, __ATOMIC_SEQ_CST);
+            wait_for(&s->ready, 2, "the publication observer");
+            if (cell_commit(&store, 1, SYS_COMMIT_SYNC) <= 0)
+                fail("the store commits alone");
+        }
         for (uint64_t b = 0; b < BLOCKS - 1; b++) {
             if (tags[b * SYS_BLOCK_SIZE] != (b < BLOCKS - 2))
                 fail(pass ? "committed tag" : "live tag");
@@ -168,6 +211,8 @@ void cell_main(const struct sys_boot_info* boot) {
         put_u64(longest * 1000000 / cell_ticks_per_second());
         SAY("\n");
     }
+    if (t == 1)
+        observe(store, s);
     if (t == CELLS - 2) {
         check(store, s);
     }
