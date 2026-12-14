@@ -32,6 +32,24 @@ domain, own ring). A worker that crashes takes nothing but itself.
 Bulk numeric work goes to the GPU through the WebGPU subset's compute
 pipelines, which is also where it belongs on a Raspberry Pi.
 
+### Channel placement
+
+**Decided 2026-12-14.** A Channel has one identity, one authoritative
+FIFO per direction and one set of semantics for its lifetime. Passing
+an endpoint never moves or inspects queued messages. A clone adds a
+holder. Neither operation changes where the queue lives.
+
+Choose placement at creation. G keeps one API. When the compiler proves
+that both ends stay in one cell and direct delivery preserves the
+contract, it can use the cell's own storage and scheduler. Otherwise a
+transferable Channel starts in Bedrock. The rules for acceptance, order,
+ownership, selection and close travel with the Channel. A link between
+machines joins two Channels (section 6.1).
+
+This is the target for [B2 and A7](cells_plan.md#3-channel-placement).
+[Today's G runtime](lang.md#channels-across-cells) still promotes live
+queues. Pooling storage for I/O is an independent decision.
+
 ## 2) What a cell is, so that it can move
 
 A cell has fixed Garden addresses and capabilities. Its launcher seals the
