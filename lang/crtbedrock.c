@@ -39,8 +39,8 @@
  *    A blocking select asks for ROOM with NOW. Only the coroutine may
  *    retry its cases and commit one. A message whose
  *    handles Bedrock will not carry on that channel is false, and so is a send
- *    Bedrock has no room for and tells nothing more of: one toward a device's
- *    end, or of a cell with SYS_SENDS_PENDING_MAX sends pending. The
+ *    Bedrock has no room for and tells nothing more of, toward the clipboard
+ *    or network, or from a cell at SYS_SENDS_PENDING_MAX. The
  *    coroutine keeps which it was, and a failed try says so. A message is
  *    at most SYS_MSG_MAX bytes; a canceled ordinary send uses SYS_MSG_NOW
  *    and never waits; a send Bedrock holds pending cannot be taken back, so a
