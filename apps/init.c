@@ -2917,16 +2917,20 @@ static const uint8_t* held;
 
 static int64_t write_unpins(void);
 
-static int64_t cache_commit(void) {
-    int64_t r = write_unpins();
-    if (r < 0)
-        return r;
+/* A KV abort restores the index but keeps successful write grants.
+ * Settle that index even if writing the pending unpins just failed.
+ * Their names remain in memory for the next attempt. */
+static int64_t cache_settle(int64_t result) {
     int64_t handle = cell_store_handle();
     int64_t g = cell_commit(&handle, 1, 0);
-    if (g >= 0) {
-        dirty = 0;
-    }
-    return g < 0 ? g : 0;
+    if (g >= 0)
+        dirty = unpins != 0;
+    return g < 0 ? g : result;
+}
+
+static int64_t cache_commit(void) {
+    int64_t r = write_unpins();
+    return r < 0 ? r : cache_settle(0);
 }
 
 /* A change made in memory, committed later (above). */
@@ -3061,6 +3065,11 @@ static int64_t pin_find(const char* name, uint32_t len) {
 
 static int64_t collect(void);
 
+static int64_t cache_abort(int64_t writer, int64_t result) {
+    cell_assert(kv_abort(cache, writer) == 0);
+    return cache_settle(result);
+}
+
 /* Flush the suffix before another writer can change the pin set or
  * publish the cache. A failed batch leaves all its names pending. */
 static int64_t write_unpins(void) {
@@ -3074,10 +3083,8 @@ static int64_t write_unpins(void) {
     for (uint32_t i = pin_count; i < pin_count + unpins; i++) {
         memcpy(key + 1, pins[i].name, pins[i].len);
         int64_t r = kv_del(cache, w, key, 1 + pins[i].len);
-        if (r < 0) {
-            cell_assert(!kv_abort(cache, w));
-            return store_error(r);
-        }
+        if (r < 0)
+            return cache_abort(w, store_error(r));
     }
     cell_assert(kv_commit(cache, w) >= 0);
     unpins = 0;
@@ -3165,7 +3172,7 @@ static int64_t fs_archive(uint64_t id[2]) {
         int64_t w = r;
         r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
         if (r < 0) {
-            cell_assert(kv_abort(cache, w) == 0);
+            r = cache_abort(w, r);
         } else {
             uint8_t before[KV_PAGE_SIZE];
             memcpy(before, cache->base, sizeof before);
@@ -3175,7 +3182,8 @@ static int64_t fs_archive(uint64_t id[2]) {
             if (r < 0) {
                 memcpy(cache->base, before, sizeof before);
                 w = kv_begin_write(cache, 0);
-                cell_assert(w >= 0 && kv_abort(cache, w) == 0);
+                cell_assert(w >= 0);
+                r = cache_abort(w, r);
             }
         }
     }
@@ -3405,13 +3413,6 @@ static int64_t fs_boot(void) {
     return child;
 }
 
-/* A KV abort restores the index but keeps successful write grants.
- * Settle the cache before another owner needs that capacity. */
-static int64_t cache_settle(int64_t result) {
-    int64_t r = cache_commit();
-    return r < 0 ? r : result;
-}
-
 /* One put (value not NULL), after room, or delete of key, which the cap
  * never refuses, in its own transaction: 0, KV_E_NOTFOUND for a delete of
  * nothing, or the error with the store as it was. */
@@ -3429,10 +3430,8 @@ static int64_t cache_write(
         return w;
     }
     r = value != NULL ? kv_put(cache, w, key, key_len, value, len) : kv_del(cache, w, key, key_len);
-    if (r < 0) {
-        cell_assert(!kv_abort(cache, w));
-        return cache_settle(store_error(r));
-    }
+    if (r < 0)
+        return cache_abort(w, store_error(r));
     r = kv_commit(cache, w);
     return r < 0 ? r : changed();
 }
@@ -3461,20 +3460,16 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     if (writer < 0)
         return writer;
     r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
-    if (r < 0) {
-        cell_assert(kv_abort(cache, writer) == 0);
-        return cache_settle(store_error(r));
-    }
+    if (r < 0)
+        return cache_abort(writer, store_error(r));
     garbage |= i >= 0;
     return writer;
 }
 
 static int64_t finish_pin(int64_t writer, int64_t result) {
     if (writer > 0) {
-        if (result < 0) {
-            cell_assert(kv_abort(cache, writer) == 0);
-            return cache_settle(result);
-        }
+        if (result < 0)
+            return cache_abort(writer, result);
         cell_assert(kv_commit(cache, writer) >= 0);
         changed();
     }
@@ -3683,12 +3678,8 @@ static int64_t entries_delete(struct kv* s, uint32_t n) {
     for (uint32_t i = 0; i < n && r >= 0; i++) {
         r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
     }
-    if (r < 0) {
-        if (w >= 0) {
-            (void)kv_abort(s, w);
-        }
-        return store_error(r);
-    }
+    if (r < 0)
+        return w < 0 ? store_error(r) : cache_abort(w, store_error(r));
     memcpy(meta_before, s->base, sizeof meta_before);
     cell_assert(kv_commit(s, w) >= 0);
     return 0;
@@ -3696,10 +3687,11 @@ static int64_t entries_delete(struct kv* s, uint32_t n) {
 
 /* The store as it was before the entries_delete that just ran, whose
  * COMMIT was refused: its meta page put back, as fs_archive does. */
-static void entries_restore(struct kv* s) {
+static int64_t entries_restore(struct kv* s, int64_t result) {
     memcpy(s->base, meta_before, sizeof meta_before);
     int64_t w = kv_begin_write(s, 0);
-    cell_assert(w >= 0 && kv_abort(s, w) == 0);
+    cell_assert(w >= 0);
+    return cache_abort(w, result);
 }
 
 /* doomed[]'s first n on a device with no room for the store's own write:
@@ -3774,7 +3766,7 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
             dirty = 0; /* the store went with it */
             return n;
         }
-        entries_restore(s);
+        r = entries_restore(s, r);
     }
     /* Admission can fail before the first KV page is modified. Only
      * retirement needs to fit below the ordinary write reserve. */

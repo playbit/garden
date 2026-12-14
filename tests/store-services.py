@@ -111,6 +111,48 @@ finally:
     disk.unlink(missing_ok=True)
 
 
+# Move the index frontier beyond the 512 pages in block zero, then
+# leave just the metadata grant. Neither a failed pin nor a deferred
+# delete can keep it from the next writer. Retry after reclamation.
+with disk.open("xb") as f:
+    f.truncate(256 << 20)
+try:
+    boot()
+    pressure, other = [re.search(r"[0-9a-f]{64}", garden("push", build / "tests" / file).stdout)[0]
+                       for file in ("settleroom.bin", "counter.bin")]
+    garden("pin", "app/settleroom", pressure)
+    with socket.socket(socket.AF_UNIX) as port:
+        port.settimeout(30)
+        port.connect(str(build / (name + ".sock")))
+        with port.makefile("rb") as reply:
+            for i in range(544):
+                payload = bytes.fromhex(other if i % 2 else pressure) + b"churn".ljust(248, b"\0")
+                port.sendall(struct.pack("<II", 12, len(payload)) + payload)  # PIN
+                kind, size = struct.unpack("<II", reply.read(8))
+                assert kind == 107 and struct.unpack_from("<q", reply.read(size), 8)[0] == 0
+    garden("halt")
+    boot()
+    run_pressure(pressure)
+    for pending in (False, True):
+        if pending:
+            garden("unpin", "churn")
+        refused = garden("pin", "retry", other, check=False)
+        assert refused.returncode and "pin was refused (-5)" in refused.stderr, refused
+        listing = garden("binaries").stdout
+        assert "pin retry:" not in listing and ("pin churn:" in listing) == (not pending), listing
+    run_pressure(pressure)
+    garden("pin", "retry", other)
+    garden("halt")
+    boot()
+    listing = garden("binaries").stdout
+    assert f"pin retry: {other}" in listing and "pin churn:" not in listing, listing
+    garden("halt")
+    subprocess.run([build / "storeverify", disk], check=True)
+finally:
+    garden("halt", check=False)
+    disk.unlink(missing_ok=True)
+
+
 # Commit a single large binary under two names before exhausting the
 # device. Only the last unpin makes the Space available for collection.
 with disk.open("xb") as f:
