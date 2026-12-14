@@ -68,16 +68,53 @@ fn choose rx rchan int, gate rchan bool = {
   }
 }
 
-fn receivers tx wchan int, rx rchan int = {
+fn release_gate tx wchan bool = { drop tx }
+
+-- Both credits may be in Bedrock. The first send completes before
+-- the second poll and its delivery can still be on the event queue.
+fn winner tx wchan int, rx rchan int, cross bool, poll bool = {
   let open, gate = channel bool
-  let choice = spawn coro choose (clone rx) gate
+  if cross then { let _ = try spawn cell release_gate (clone open) }
+  let choice = spawn coro choose rx gate
   yield ()
-  try send open true
+  if poll then select {
+    send open true ok => try ok
+    default => panic "missing gate receiver"
+  } else try send open true
   select {
     send tx 7 _ => panic "losing case left credit"
     default => { }
   }
   try await choice
+}
+
+fn take_post rx rchan int, gate rchan cap Memory = {
+  select {
+    recv rx _ => panic "losing receive ran"
+    recv gate v => {
+      let m = try v
+      assert memsize m == 4096
+    }
+  }
+}
+
+fn posted tx wchan int, rx rchan int = {
+  let open, gate = channel cap Memory
+  let choice = spawn coro take_post rx gate
+  yield ()
+  assert std.mailbox.post open (try memcreate 4096)
+  select {
+    send tx 7 _ => panic "immediate post left losing credit"
+    default => { }
+  }
+  try await choice
+}
+
+fn receivers tx wchan int, rx rchan int = {
+  posted (clone tx) (clone rx)
+  winner (clone tx) (clone rx) false false
+  winner (clone tx) (clone rx) true false
+  winner (clone tx) (clone rx) true true
   let report, done = channel bool 2
   let a = spawn coro take (clone rx) (clone report)
   let b = spawn coro take rx report

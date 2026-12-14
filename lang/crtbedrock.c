@@ -8,7 +8,8 @@
  *
  *  - A record crosses. A channel is a record of the cell's table (lang/crt.c)
  *    until one of its handles leaves the cell, as a field of a message on a
- *    channel that crosses already or as an argument of spawn. Then the
+ *    channel that crosses already or as an argument of spawn. A loan or a
+ *    send needing Bedrock to check transfer rights also crosses. Then the
  *    record is promoted: CHANNEL_CREATE with its depth, SEND on one
  *    endpoint and RECV on the other, what it buffered and what its parked
  *    senders hold sent into the Channel in order, and from then on its
@@ -92,8 +93,8 @@
  *    closed channel where it is used, and goes on whole, as it came, where
  *    it is passed on; neither ends the cell.
  *
- * Limits (lang.md 4): when the first message cannot be delivered, only
- * a Cell start or end, loan return or a deadline can wake a reader. Wait for a change
+ * Limits (lang.md 4): when the first message cannot be delivered, a
+ * completion, deadline or direct delivery can wake a reader. Wait for a change
  * to the CQ head observed before dispatch (docs/m3.md 2). A full CQ can
  * make room once by holding that message in one pool page. If no wake is
  * possible the cell ends with a diagnostic. Two independently imported

@@ -1217,8 +1217,10 @@ fn main = {
 
 A message type must be **flat**. It can contain relative links and permitted
 handles. A fixed-layout record can own slices. A bare slice, a `ref` or
-a `view` would carry a borrow outside its holder and is refused. Values sent inside a
-cell may be variable-size. Crossing a cell boundary imposes further rules.
+a `view` would carry a borrow outside its holder and is refused. The message
+representation and declared depth determine whether a
+[Channel can cross cells](#channels-across-cells).
+A transferable Channel uses these rules even within one cell.
 
 | Data being transferred | Permitted representation |
 |---|---|
@@ -1235,7 +1237,9 @@ tag `0x40`, a seven-byte element count, and an eight-byte offset from its own
 header to the start of its elements. Append those elements to the payload
 at the next eight-byte boundary, with zero padding before them. The payload
 ends at the last live byte. The fixed record, padding and elements together
-must fit `SYS_MSG_MAX`, including for a local send or `encode`.
+must fit `SYS_MSG_MAX`. If the live tail would exceed this limit,
+the send completes with `false`.
+Encoding an oversized record ends the cell with a diagnostic.
 
 The reader checks the form, count, offset, padding and element values before
 taking any borrow. `decode` returns `None` on malformed input. Typed receipt
@@ -1257,10 +1261,11 @@ The compiler describes each handle’s offset and kind. Sending puts present
 handles into MOVE or [LEND](#lending-memory) attachments in descriptor order and zeros their payload slots.
 Receiving matches the attachment count to the descriptor and reconstructs
 the fields. A C peer uses `sys_cap_slot` for optional capabilities, with the
-presence tag set. A type descriptor can contain up to 16 capability fields. A message can
-carry at most `SYS_MSG_MAX` (4,000) bytes and `SYS_MSG_CAPS` (8) attachments. Capability kind and rights supplied by a
-peer are not independently discoverable. The operation using the handle
-enforces its actual rights.
+presence tag set. A type descriptor can contain up to 16 capability fields.
+A message on a transferable Channel can carry at most `SYS_MSG_MAX`
+(4,000) bytes and `SYS_MSG_CAPS` (8) attachments. Capability kind and
+rights supplied by a peer are not independently discoverable. The operation
+using the handle enforces its actual rights.
 
 `decode` and cross-cell receipt validate an aligned, private copy so a
 writer cannot change the checked bytes. Check size/framing, booleans, tags,
@@ -1638,7 +1643,9 @@ only its own bindings.
 Bedrock revokes the lender's mappings on acceptance. The receiver gets
 the same access to the whole object, without DUPLICATE or TRANSFER.
 A READ clone stays read-only. An attempted clone ends the borrowing cell
-and a send across cells that tries to move or lend the grant fails.
+and a send on any transferable Channel that tries to move or lend the
+grant fails. A refused move drops the grant. A refused loan leaves the
+original handle with the sender, subject to `await` as usual.
 Other handles to the object keep their mappings, so ordinary shared
 access rules still apply. A cell can have 32 loans out at once.
 
@@ -1686,7 +1693,7 @@ different channels. Endpoints close by holder count.
 
 | Form | Completion |
 |---|---|
-| `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops moves and releases loans. |
+| `send tx v -> bool` | A receiver takes the value or it enters the declared buffer. `false` on cancellation before acceptance, closure or [terminal refusal](#channels-across-cells). An undelivered value drops moves and releases loans. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
 | `select { recv rx message => e; send tx x ok => e; await child code => e; until t => e; default => e }` | Choose the first operation that can complete, in source order. Otherwise run `default` if present, or suspend. The chosen arm supplies the value in expression position. |
@@ -1725,33 +1732,60 @@ flowchart LR
 ```
 
 A local rendezvous copies from the sender’s stable storage directly to the
-receiver. A buffered variable-size channel uses a length-prefixed FIFO with
-1 KiB of byte capacity per depth slot. A value must fit the available bytes
-as well as the count. A cell has 128 coroutines at once (including entry),
-64 channel headers and 64 KiB for channel buffers. Programs that receive
-Input events reserve an additional 256 entries for that queue (62 KiB
-including entry headers). Exhaustion ends the cell. A coroutine's frame is the size of its root's, taken from the
+receiver. A transferable Channel reserves one complete admissible value
+per declared slot. A short value cannot consume room from the next slot.
+Locally buffered arrays reserve space for the length and 4,000 payload
+bytes. A local-only variable-size queue retains its shared allowance
+of 1 KiB per slot. Its value must fit the available bytes and count.
+A cell has 128 coroutines at once (including entry), 64 Channel headers
+and 64 KiB for ordinary local buffers and stashed deliveries.
+The first direct buffered Channel for transferable variable-size
+messages reserves a separate 64 KiB from the cell’s RAM pool for
+whole slots.
+The cell reuses that storage for its lifetime. This keeps a depth-16
+array queue from crowding out a later local-only queue. A transferable
+queue whose buffer does not fit its arena starts in Bedrock.
+Programs that receive Input events reserve an additional 256 entries
+for that queue (62 KiB including entry headers). Exhaustion ends the
+cell. A coroutine's frame is the size of its root's, taken from the
 cell's RAM at `spawn coro` and kept after the coroutine ends for that root's
 next `spawn coro`. RAM refused for a frame ends the cell.
 
 ### Channels across cells
 
-A channel stays local until a handle crosses in a message, `spawn cell` or
-`spawn prog`, or a send lends Memory. Even a same-cell loan needs a
-distinct grant with restricted rights. Before moving buffered values, the
-runtime checks their size and present attachments, including the values
-buffered in local channels they carry. If a queued value cannot cross, the
-send that would promote the channel returns `false` with the queues intact.
-Examples include a payload over 4,000 bytes, more than eight attachments,
-a borrowed Memory grant, a channel’s own reader and two copies of an
-imported endpoint that can move only once. Drain the offending value
-before retrying. A full queue alone does not prevent promotion.
+A Channel is **transferable** if its message has a
+[wire layout](#messages-are-flat), its fixed part fits `SYS_MSG_MAX`
+(4,000 bytes) and its depth is at most `SYS_CHANNEL_DEPTH` (16).
+Otherwise both ends must stay in the cell. Local-only Channels use
+the same G operations and keep their declared depth. A fresh loan
+requires Bedrock, so a local-only Channel refuses it. A transferable
+Channel refuses a message carrying a local-only endpoint.
 
-For buffered capabilities the check uses one temporary rendezvous
-channel. Its reader has no credit, so an immediate send checks transfer
-rights without delivering the value. The runtime drops any temporary
-endpoint clones after each check and releases both ends before creating
-the permanent channels. Empty queues need no probe.
+**Admission happens at the original send.** Check the actual payload
+and count only present attachments, at most eight, including endpoints.
+A byte array of length 4,000 fits. Its local count is outside the
+payload. A record includes its padding and live slice tail. Refuse
+a borrowed Memory grant, the Channel’s own reader (even a clone), or
+a capability that cannot transfer. A distinct clone of the writer
+can go when its rights allow. These refusals are terminal even on a
+full queue or a rendezvous with no waiting receiver. Earlier accepted
+messages stay accepted.
+
+```mermaid
+flowchart TD
+    S[Offer on a transferable Channel] --> A{Admissible value and rights?}
+    A -->|no| F[Return false and dispose of moves once]
+    A -->|yes| R{Receiver or free declared slot?}
+    R -->|yes| T[Accept irrevocably]
+    R -->|no| W[Wait or continue selection]
+```
+
+The current runtime promotes a queue when an endpoint crosses, a send
+lends Memory or a message requires a Bedrock rights check. The actual
+send checks opaque capabilities and imported ends. A direct send can
+validate local endpoints itself. During promotion the runtime still
+walks the buffered queues to prepare nested endpoints and checks
+existing capabilities on a temporary rendezvous before replay.
 
 The runtime creates Bedrock endpoints at the declared depth for every
 local channel reached by the check. If it runs out of room preparing
@@ -1800,13 +1834,10 @@ send still receives its completion after the capability moves.
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
   and the cell’s parked senders send in the order they parked. A sender
-  canceled while it waits for room has sent nothing. An ordinary send
-  parked before promotion returns `false` if its value exceeds the new
-  payload or attachment limit. `send` gives `false`
+  canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to prepare a channel or its capability,
-  a disallowed handle transfer (including the channel’s own
-  handle), an empty payload to a port, a full clipboard or network
-  device, or a send that needs a new pending slot when the cell has used
+  a disallowed handle transfer, an empty payload to a port, a full
+  clipboard or network device, or a send that needs a new pending slot when the cell has used
   all 128. A full byte-stream port supports the same wait for room.
   A pending `sendraw` counts even after it returns. A request for a
   room notification can outlive a canceled coroutine. It holds no value.
@@ -1817,17 +1848,14 @@ send still receives its completion after the capability moves.
 - **Select.** A send case succeeds when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. An offer over a
-  promoted Channel's payload or attachment limit wins with `false`. A blocking
+  A free pending slot alone cannot satisfy either case. An inadmissible
+  offer on any transferable Channel wins with `false`. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
   operands and deadline. Another sender may have gone first. A closed send
   wins with `false` and a drained closed receive with `None`. When another case
   wins, even a late wake cannot send the losing value. As for a local
   `select`, canceling the task leaves the choice pending.
-  As with ordinary `send`, an offer of a channel whose buffered values
-  cannot cross cells completes with `false`. To retry, keep a clone and
-  drain or discard those values before making a fresh offer.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
@@ -1864,8 +1892,10 @@ send still receives its completion after the capability moves.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
   a message waits if there is no room to stash it or import its handles.
-  Child starts and ends, loan returns and send completions can pass it. Each can wake a
-  reader, as can a [deadline](#timers). The scheduler reads the queue head
+  Child starts and ends, loan returns and send completions can pass it.
+  A waiting reader on another handle can also take its own messages
+  and closure in order. Each can wake a reader, as can a
+  [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
   or for the earliest deadline. An arrival during the scan ends the wait
   immediately. If the queue is full, the scheduler can hold the oldest
@@ -1976,9 +2006,8 @@ store changes.
 Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
-moved argument handles are dropped. Passing a channel whose local buffer
-holds a handle that cannot cross cells ends the spawner with a diagnostic.
-Drain the buffer before passing the channel. A `spawn cell` refused with
+moved argument handles are dropped. Passing a [local-only Channel](#channels-across-cells)
+to a child ends the spawner with a diagnostic. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an

@@ -22,14 +22,13 @@
  * until both of its handles have. Running out ends the cell with a message
  * naming the limit. Decision: what the program does say is derived from
  * it: the size of each frame, each buffer's count and element size, and
- * the most cases of one select. A buffered channel of a variable-size
- * value keeps its values in a byte queue of CO_CHANNEL_VBYTES per value of
- * its count (lang.md 4: a value that does not fit the room waits as if
- * there were none). */
+ * the most cases of one select. Transferable variable-size values get whole
+ * slots. Only a local-only variable-size queue shares a byte allowance
+ * across its slots (lang.md 4). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
 #define CO_CHANNELS_MAX      64u    /* channels live at once */
-#define CO_CHANNEL_BYTES_MAX 65536u /* the buffers of every channel, together */
-#define CO_CHANNEL_VBYTES    1024u  /* bytes of room per value of a variable-size buffer */
+#define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
+#define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
 /* ---- the diagnostics (lang.md 5) -------------------------------------------- */
 

@@ -256,44 +256,19 @@ the disposal of losing values. Include clones through helpers, a nested
 Channel inside a buffered message, a parked sender at spawn, a loan and
 a receiver that exits. Exercise desktop startup and the gateway.
 
-Resolve today's differences explicitly before switching the default.
-A borrowed grant can move locally but cannot be delegated. A local
-queue can hold its own reader. Bedrock limits depth to 16 and checks
-payload size and attachments. Preserve the [cancellation rule](lang.md#handles)
-for both placements.
-The choice of code generation must never decide any of these outcomes.
-Keep tests of rights, ownership and FIFO when retiring tests specific
-to migration.
-
 ### Admission before lowering
 
-**Proposed, pending a language decision.** Determine whether a pair can
-cross from its message representation and declared depth, independently
-of escape analysis. Keep local storage for the
-[layouts and depths that require it](measurements/channel-escape.md#local-support).
-Refuse an attempt to export such an endpoint at the boundary. A missed
-optimization cannot make its creation fail. Keep the ordinary Channel
-API for both kinds of storage. A pair confined by its layout or depth
-cannot accept a fresh loan that requires Bedrock. Refuse a message
-carrying such a confined endpoint on a transferable pair at the
-original send, including when the carrier uses direct storage.
+**Decided 2026-12-14.** The [Channel contract](lang.md#channels-across-cells)
+determines transferability from message representation and declared
+depth independently of escape analysis. Keep [local-only layouts and
+depths](measurements/channel-escape.md#local-support) supported. A missed
+optimization must never change message admission or cancellation.
 
-For a pair that can cross, apply the same admission rules even when
-both ends stay here. These proposals change some currently successful
-local sends. Settle them before replacing the expectations in
-[`tests.lend`](../src/tests/lend.g).
-
-| Decision | Proposed rule and consequence |
-|---|---|
-| Borrowed Memory | A fresh `lend` requires Bedrock. Refuse forwarding a borrowed grant on a transferable pair, even to a local reader. Return the grant once and retain `await m`. Keeping local forwarding on that same pair would require a way to guarantee confinement independent of the optimizer. |
-| Cycles and copies | Refuse a pair's own reader at send. A distinct writer clone can go when its rights permit. A transfer-only endpoint moves once. An accepted send owns its transfer even if an earlier offer is still parked. A losing offer cannot consume that authority. Keep the [one-writer test](../src/tests/channel_promotion.g). |
-| Size and attachments | Check the actual payload and present attachments at send. Refuse more than 4,000 bytes or more than eight present attachments as a terminal failure. An earlier valid message remains accepted. No later attempt to pass the endpoint can inspect or reject its backlog. |
-| Depth | Each declared slot must accept one admissible message. A depth-one byte queue must accept the 2,052-byte web body. Today's local byte allowance can make that poll choose default. Use Bedrock from creation if direct storage cannot guarantee the declared capacity. Never clamp deeper private queues. |
-| Selection | Check cases in source order. A terminal refusal selects the send with `false`. A full buffer or missing taker leaves it pending. Validate and dispose of moves once, with no ownership transfer by a losing case. Preserve the ordinary cancellation rule and the separate lifetime of asynchronous posts. |
-
-Keep the [existing select rules](lang.md#channels). Prepare enabled
-offers once and drop losing values. A retry reuses the same offers.
-Dropping a task in a choice leaves it pending.
+Keep [tests.channel_admission](../src/tests/channel_admission.g),
+[tests.lend](../src/tests/lend.g) and the
+[transfer-only writer test](../src/tests/channel_promotion.g) when
+removing migration. Repeat the [two placement controls](measurements/channel-admission.md)
+after lowering changes.
 
 Start direct lowering with private pairs for which those checks and
 storage are straightforward, such as a rendezvous of integers. Keep
