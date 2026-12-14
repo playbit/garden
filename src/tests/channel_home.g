@@ -1,5 +1,6 @@
 -- The only startup argument is the prefilled reader. Use both ends
 -- from each record and check that closing the writer follows the FIFO.
+-- Keep ready until exit. EOF then tells the launcher it can drop the Cell.
 fn main = {
   let _, boot = endpoint std.gateway.Boot
   var first = select {
@@ -20,4 +21,5 @@ fn main = {
   try send (try out) (encode (int 41))
   let answer = try decode int (try recv (try inbox))
   try send ready std.scene.host.Boot { cell = u32 answer }
+  exit 0
 }
