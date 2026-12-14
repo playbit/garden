@@ -63,10 +63,12 @@ It fetches the Linux kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
-CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to
-main, default manual runs and same-repository pull requests use Garden's
+The Tests workflow checks formatting and runs `gmake test-host test-lang-docs`.
+Pushes to main, default manual runs and same-repository pull requests use Garden's
 `playbit-mac` runners with GNU make, LLVM and lld preinstalled. Pull requests
 from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
+A separate [Bedrock conformance workflow](#bedrock-conformance-and-proofs)
+runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
 `gh workflow run tests.yml --ref main -f pool=secondary`. The default
@@ -963,11 +965,11 @@ position, object kind, source mask, requested mask and core decision
 (1 allows). Lean stops on a mismatch and reports the inputs. Other
 operations run in the harness without a Lean comparison.
 
-Both targets report a stale specification if the core, its test headers
-or the ring harness changed. Review the reported diff against the rule,
-update the model as needed, then copy `_build/bedrock-spec.sha256` to
-`bedrock/spec/sources.sha256` and rerun both targets. Include the updated
-hashes in the reviewed change.
+The [conformance workflow](../.github/workflows/conform.yml) runs
+`gmake conform` on pull requests and pushes to `main` that change the
+ring test's sources or headers, the Lean model or toolchain pin, the
+Makefile or the workflow itself. Keep its path filters in sync with
+the prerequisites of `_build/ringtest` in the Makefile.
 
 ### Frequently changing GUI text
 

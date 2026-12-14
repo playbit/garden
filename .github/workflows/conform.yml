@@ -1,0 +1,50 @@
+name: Bedrock conformance
+
+on:
+  pull_request:
+    # Inputs to ringtest and the Lean comparison in the Makefile.
+    paths: &inputs
+      - '.github/workflows/conform.yml'
+      - 'Makefile'
+      - 'bedrock/spec/**'
+      - 'bedrock/*.h'
+      - 'bedrock/cap.c'
+      - 'bedrock/cell.c'
+      - 'bedrock/keymap.c'
+      - 'bedrock/mailbox.c'
+      - 'bedrock/space.c'
+      - 'bedrock/stdout.c'
+      - 'bedrock/store.c'
+      - 'bedrock/test/host.c'
+      - 'bedrock/test/host.h'
+      - 'bedrock/test/ring_test.c'
+      - 'bedrock/test/stdout.h'
+      - 'cell/assets.h'
+      - 'cell/namespace.h'
+      - 'cell/sys.h'
+      - 'lib/ostore.*'
+      - 'lib/ostore_private.h'
+      - 'lib/sha256.*'
+  push:
+    branches: [main]
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  conform:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install build tools and pinned Lean
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        run: |
+          brew install make llvm elan-init
+          elan toolchain install "$(cat bedrock/spec/lean-toolchain)"
+      - run: gmake conform
