@@ -3453,10 +3453,15 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
+    /* A pending delete can use the last block under the cap. Check
+     * room on that frontier both before retirement and at installation. */
+    r = write_unpins();
+    if (r < 0)
+        return r;
     r = room(0);
     if (r < 0)
         return r;
-    int64_t writer = cache_writer();
+    int64_t writer = kv_begin_write(cache, 0);
     if (writer < 0)
         return writer;
     r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
