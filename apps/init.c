@@ -1743,6 +1743,15 @@ static int receive_build_grant(void) {
     return 1;
 }
 
+static void source_catalog(void) {
+    if (system_catalog) {
+        struct sys_boot_message m = { .kind = SYS_BOOT_SYSTEM_ASSETS, .code = catalog_size };
+        int64_t cap = cell_cap_clone(system_catalog, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        if (cap < 0 || cell_msg_send(source_end, &m, sizeof m, &cap, 1, 0) < 0)
+            fail("source public resource catalog");
+    }
+}
+
 static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
@@ -1760,12 +1769,7 @@ static void start_source(void) {
             fail("source asset grant");
         source_asset_session = 0;
     }
-    if (system_catalog) {
-        struct sys_boot_message m = { .kind = SYS_BOOT_SYSTEM_ASSETS, .code = catalog_size };
-        int64_t cap = cell_cap_clone(system_catalog, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
-        if (cap < 0 || cell_msg_send(source_end, &m, sizeof m, &cap, 1, 0) < 0)
-            fail("source public resource catalog");
-    }
+    source_catalog();
     if (build_port) {
         /* Direct boots and root_binaries both start from this private Memory.
          * Send the sole grant before giving the gateway its channel. */
@@ -4349,6 +4353,25 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     return r;
 }
 
+/* Store an exact content leaf independently of the compiler cache. */
+static int64_t store_artifact(const uint8_t* bytes, uint64_t size, const uint8_t hash[32]) {
+    struct draft* d = &built_draft;
+    int64_t       r = draft_begin(d, size);
+    if (!r)
+        r = draft_write(d, bytes, size);
+    if (!r) {
+        uint8_t digest[32];
+        sha256_final(&d->sum, digest);
+        if (!memcmp(digest, hash, 32)) {
+            r = draft_store(d, digest);
+            return r < 0 ? r : 0;
+        }
+        r = SYS_E_INVALID;
+    }
+    draft_drop(d);
+    return r;
+}
+
 /* PUSH: a piece of a binary (cell/init.h). Its header is copied out of
  * the gateway's reach before it is read, and its bytes into the draft,
  * where what init hashes is its own copy. The piece at offset 0 begins a
@@ -5130,8 +5153,11 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     memcpy(h->programs[0].code, answer.program, 32);
     h->program_count = 1;
     for (uint32_t i = 0; i < h->program_count; i++) {
+        struct sys_boot_program* p = &h->programs[i];
+        if (i && !memcmp(p->code, p->binary, 32))
+            continue; /* content leaf, already verified and stored */
         struct build_result build;
-        int64_t             o = resolve_code(h->programs[i].code, &build);
+        int64_t             o = resolve_code(p->code, &build);
         if (o < 0)
             return o;
         if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
@@ -5139,19 +5165,41 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         r = stage_program_image(o, h->programs[i].code, i == 0);
         if (r < 0)
             return r;
-        memcpy(h->programs[i].binary, build.meta.binary, 32);
+        memcpy(p->binary, build.meta.binary, 32);
         for (uint32_t j = 0; j < build.meta.count; j++) {
             const struct build_edge* edge = &build.edges[j];
-            if (edge->kind != BUILD_CODE)
+            bool                     content = edge->kind == BUILD_CONTENT;
+            if (!content && edge->kind != BUILD_CODE)
                 return SYS_E_UNSUPPORTED;
             uint32_t k = 0;
             while (k < h->program_count && memcmp(h->programs[k].code, edge->hash, 32))
                 k++;
-            if (k < h->program_count)
+            struct sys_boot_program* target = &h->programs[k];
+            if (k < h->program_count) {
+                if (content != !memcmp(target->code, target->binary, 32))
+                    return INIT_E_BUILD;
                 continue;
+            }
             if (k == BOOT_PROGRAMS_MAX)
                 return INIT_E_TOOBIG;
-            memcpy(h->programs[h->program_count++].code, edge->hash, 32);
+            memcpy(target->code, edge->hash, 32);
+            h->program_count++;
+            if (content) {
+                /* The only admitted C service is the verified front end.
+                 * Never let a pushed image claim its data label. */
+                if (source_cell == NONE || memcmp(edge->hash, source_digest, 32))
+                    return SYS_E_UNSUPPORTED;
+                const struct binary* source = &binaries[source_cell];
+                if (source->size > SYS_PROGRAM_SIZE_MAX)
+                    return INIT_E_TOOBIG;
+                const uint8_t* bytes = cell_mem_map(source->mem, NULL);
+                if (!bytes)
+                    return SYS_E_FULL;
+                memcpy(target->binary, edge->hash, 32);
+                r = store_artifact(bytes, source->size, target->binary);
+                if (r < 0)
+                    return r;
+            }
         }
     }
     boot_binding(h, h->binding);
@@ -6402,28 +6450,6 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     return 1;
 }
 
-/* Only the checked Source role has this channel. Store the page as an
- * ordinary artifact, without a program binding or a root of its own. */
-static int64_t store_runtime(const struct build_export* x) {
-    if (x->size < SYS_RUNTIME_HEADER + 4 || x->size > SYS_RUNTIME_MAX)
-        return SYS_E_INVALID;
-    struct draft* d = &built_draft;
-    int64_t       r = draft_begin(d, x->size);
-    if (!r)
-        r = draft_write(d, build_bytes, x->size);
-    if (!r) {
-        uint8_t digest[32];
-        sha256_final(&d->sum, digest);
-        if (!memcmp(digest, x->runtime, 32)) {
-            r = draft_store(d, digest);
-            return r < 0 ? r : 0;
-        }
-        r = SYS_E_INVALID;
-    }
-    draft_drop(d);
-    return r;
-}
-
 /* Read the exact dependency, even for a cache hit. A push may have
  * stored arbitrary bytes. Bedrock independently verifies the pair at start. */
 static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
@@ -6488,7 +6514,9 @@ static int export_request(const struct sys_event* e) {
     const void*         answer = &r;
     uint32_t            size = sizeof r;
     if (x.kind == EXPORT_RUNTIME) {
-        r = store_runtime(&x);
+        r = x.size < SYS_RUNTIME_HEADER + 4 || x.size > SYS_RUNTIME_MAX
+              ? SYS_E_INVALID
+              : store_artifact(build_bytes, x.size, x.runtime);
         goto done;
     }
     if (x.kind == EXPORT_LINK) {
@@ -6734,14 +6762,51 @@ static void source_agent(const struct sys_event* e) {
     cell_msg_recv(agent, 1);
 }
 
+/* A C leaf has no G trailer. Init alone can start it with the existing
+ * label and duplex boot endpoint. The slot binds both halves to its SHA. */
+static int64_t start_graph(const uint8_t hash[32]) {
+    int64_t o = object_for(hash);
+    if (o < 0)
+        fail("source service binary missing or corrupt");
+    int64_t child;
+    pair_or_fail(&source_end, &child);
+    source_catalog();
+    struct started made;
+    if (cell_start(
+            SYS_CELL_ANY,
+            0,
+            objects[o].mem,
+            objects[o].size,
+            "source",
+            child,
+            false,
+            0,
+            0,
+            &made,
+            NULL,
+            NULL,
+            NULL,
+            SYS_SPACE_OPEN_DEFAULT_STORE)
+        < 0)
+        fail("cannot start Source");
+    return made.handle;
+}
+
 /* The slot's build closure is a catalog, not a list of starts. Only G
- * chooses a child and moves grants. No compiler or source cell is needed. */
+ * chooses a child and the recipient of its grants. */
 static _Noreturn void source_boot(const struct sys_boot_slot* s) {
-    int64_t root = -1;
+    int64_t        root = -1;
+    const uint8_t* service = NULL;
     for (uint32_t i = s->program_count; i-- > 0;) {
         const struct sys_boot_program* p = &s->programs[i];
-        int64_t                        o = object_for(p->binary);
-        struct sys_program             trailer;
+        if (i && !memcmp(p->code, p->binary, 32)) {
+            if (service)
+                fail("unexpected second content leaf");
+            service = p->binary;
+            continue;
+        }
+        int64_t            o = object_for(p->binary);
+        struct sys_program trailer;
         if (o < 0 || objects[o].size < sizeof trailer)
             fail("source slot binary missing or corrupt");
         object_trailer(o, &trailer);
@@ -6776,10 +6841,22 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
     if (index < 0)
         fail("cannot start the G system root");
     SAY("init: started G root\n");
-    bool confirmed = false, granted = false;
+    bool    confirmed = false, granted = false;
+    int64_t graph = 0, pending = 0;
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+        if (graph && e->endpoint == (uint64_t)graph && e->kind == SYS_EVENT_ENDED)
+            fail("Source ended");
+        if (graph && e->endpoint == (uint64_t)graph && e->kind == SYS_EVENT_READY) {
+            struct sys_cap_slot   slot = { .tag = 1 };
+            struct sys_attachment port = {
+                (uint64_t)source_end, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE
+            };
+            if (cell_msg_send_attached(pending, &slot, sizeof slot, &port, 1, SYS_MSG_NOW) < 0)
+                fail("cannot grant Source channel");
+            drop(pending);
+            pending = source_end = 0;
+        } else if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
             static const struct init_request halt = { .kind = INIT_HALT };
             if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
                 fail("invalid source halt request");
@@ -6788,6 +6865,15 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         } else if (e->kind == SYS_EVENT_MESSAGE && agent && e->endpoint == (uint64_t)agent) {
             source_agent(e);
         } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
+            /* A binary program hash and a reply writer, once before ready. */
+            if (!confirmed && !graph && service && e->size == 32 && e->ncaps == 1
+                && !memcmp(e->payload, service, 32))
+            {
+                pending = (int64_t)e->caps[0];
+                graph = start_graph(service);
+                cell_event_done();
+                continue;
+            }
             int64_t signal = 0;
             if (e->size == sizeof signal)
                 memcpy(&signal, e->payload, sizeof signal);
@@ -6802,7 +6888,7 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
                 cell_event_done();
                 continue;
             }
-            if (signal != 1 || e->ncaps || confirmed)
+            if (signal != 1 || e->ncaps || confirmed || pending)
                 fail("invalid source root message");
             if (promote_source && good() < 0)
                 fail("cannot commit good source root");

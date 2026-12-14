@@ -1833,7 +1833,14 @@ Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
 startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
-on the same endpoint. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+
+`binary DIGEST` takes a named string constant containing a nonzero
+SHA-256 in 64 lowercase hexadecimal digits. It gives a `prog arr byte`
+with those 32 bytes and records a content dependency of this executable.
+The digest travels with the source closure. A C service needs a
+[bootstrap grant](source.md#8-init-and-the-root-function) for its duplex
+channel and data label. It has no G program trailer for ordinary child spawn.
 
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
