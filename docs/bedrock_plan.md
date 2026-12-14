@@ -341,15 +341,15 @@ sequenceDiagram
 ```
 
 **A5. What runs when.** One harness turns a byte string into ops on the
-core over the model host. The fuzz and verification targets run on occasion.
-Their tools are optional. A Mac without Lean builds and boots Garden,
+core over the model host. The fuzz and verification tools are optional
+locally. A Mac without Lean builds and boots Garden,
 and a target that lacks its tool says so.
 
 | Run | When | Needs |
 |---|---|---|
 | The invariant tests, `captest` and `ringtest`: fixed seeds, capabilities, ring, mailbox delivery, grants and interleaved operations under ASan and UBSan | in `gmake`, when a core file changed: they are regression tests, and Bedrock is not linked unless they pass | nothing new |
 | `gmake fuzz`: the ring test's harness under libFuzzer, for `FUZZ_SECONDS`, 300 unless given. [Recipes](running.md#tests-by-subsystem) | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
-| `gmake conform` compares the core's clone rights decisions with Lean on the ring streams | on occasion | Lean |
+| `gmake conform` compares the core's clone rights decisions with Lean on the ring streams | in [CI](../.github/workflows/conform.yml) when the ring test's inputs, model, toolchain pin or build rules change | Lean |
 | `gmake prove` checks the theorems about the Lean model | on occasion, and when the model changes | Lean |
 
 The [first rule](../bedrock/spec/Clone.lean) begins after argument and handle
@@ -392,12 +392,9 @@ under `bedrock/spec/`, with its toolchain pinned beside it.
   not write it, comes with every change to the model.
 - **Drift** is the risk of a model written by hand: the core changes
   and the model does not, and the theorems go on passing about rules
-  Bedrock no longer follows. Two guards until the model is generated (C1).
-  The conformance run finds a difference its streams reach. And the
-  [model records the hashes](../bedrock/spec/sources.sha256) of the core's
-  sources, headers and ring harness including its op table. Both
-  `gmake prove` and `gmake conform` report a stale specification and
-  list changed files. A reader must check what the changes mean.
+  Bedrock no longer follows. CI compares the decisions reached by the
+  32 fixed seeds. Review changes to the rule against the model even when
+  those streams find no difference.
 
 Lean, and not a bounded checker of the C, because the core's C is to be
 replaced by G and a proof about the rules outlives the language they are

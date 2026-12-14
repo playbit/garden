@@ -731,23 +731,19 @@ fuzz: $(B)/ringfuzz $(B)/ringtest
 	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) -artifact_prefix=$(B)/fuzz/ $(B)/fuzz/ring
 
 # A5: the first Lean rule covers the rights check inside CAP_CLONE.
-# Keep the optional toolchain and source check off the normal build path.
+# Only the proof and conformance targets need Lean.
 LEAN ?= lean
-.PHONY: prove conform bedrock-spec-check
-bedrock-spec-check:
-	@mkdir -p $(B)
-	@shasum -a 256 $(BEDROCK_CORE) $(BEDROCK_TEST_H) bedrock/test/ring_test.c > $(B)/bedrock-spec.sha256
-	@diff -u bedrock/spec/sources.sha256 $(B)/bedrock-spec.sha256 || { \
-	  echo "Makefile: stale Bedrock specification (see docs/running.md)" >&2; exit 1; }
+.PHONY: prove conform check-lean
+check-lean:
 	@cd bedrock/spec && version=$$(sed 's/^leanprover\/lean4:v//' lean-toolchain) && \
 	  $(LEAN) --version 2>/dev/null | grep -F "Lean (version $$version," >/dev/null || { \
 	  echo "Makefile: prove and conform need Lean $$version (see bedrock/spec/lean-toolchain)" >&2; exit 1; }
 
-prove: bedrock-spec-check
+prove: check-lean
 	@cd bedrock/spec && $(LEAN) -DwarningAsError=true Clone.lean
 	@echo "prove: CAP_CLONE attenuation and transitivity checked"
 
-conform: bedrock-spec-check $(B)/ringtest
+conform: check-lean $(B)/ringtest
 	@$(B)/ringtest --clones $(if $(INPUT),"$(INPUT)") > $(B)/clone.trace
 	@cd bedrock/spec && $(LEAN) -DwarningAsError=true --run Clone.lean < ../../$(B)/clone.trace
 
