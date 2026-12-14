@@ -3,6 +3,7 @@
  */
 #include "cell/cell.h"
 #include "cell/task.h"
+#include "lib/sha256.h"
 
 /* The ring and the doorbell are ABI constants, so nothing here needs
  * initialization: the fault path works from the first instruction of
@@ -327,6 +328,50 @@ int64_t cell_spawn(
         a.name[i] = word[i]; /* Bound: SYS_SPAWN_WORD_MAX */
     }
     return hcall(SYS_OP_CELL_SPAWN, (uint64_t)(uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+}
+
+int64_t cell_start_label(struct sys_cell_spawn* a, const void* label, uint64_t len) {
+    if (!len || len >= sizeof a->name)
+        return SYS_E_INVALID;
+    memcpy(a->name, label, len);
+    for (uint32_t i = 0; i < len; i++)
+        if (!a->name[i])
+            return SYS_E_INVALID;
+    a->name[len] = 0;
+    /* The original chain in bedrock/space.c includes the NUL of the salt. */
+    static const char salt[] = "garden table root";
+    struct sha256     key;
+    uint8_t           digest[SHA256_SIZE];
+    sha256_init(&key);
+    sha256_update(&key, salt, sizeof salt);
+    sha256_update(&key, a->name, len);
+    sha256_final(&key, digest);
+    memcpy(a->spawn_root, digest, sizeof a->spawn_root);
+    return 0;
+}
+
+int64_t cell_start_spaces(
+    int64_t     instance,
+    const void* label,
+    uint64_t    len,
+    uint32_t    kind,
+    int64_t*    heap,
+    int64_t*    store) {
+    static char name[SYS_BOOT_PATH_MAX]; /* A G slice may be outside cell RAM. */
+    if (!len || len >= sizeof name)
+        return SYS_E_INVALID;
+    memcpy(name, label, len);
+    int64_t h = hcall(SYS_OP_SPACE_OPEN, instance, (uintptr_t)name, len, SYS_SPACE_OPEN_HEAP, 0, 0);
+    if (h < 0)
+        return h;
+    int64_t s = hcall(SYS_OP_SPACE_OPEN, instance, (uintptr_t)name, len, kind, 0, 0);
+    if (s < 0) {
+        cell_assert(cell_cap_drop(h) == 0);
+        return s;
+    }
+    *heap = h;
+    *store = s;
+    return 0;
 }
 
 int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how) {

@@ -1248,6 +1248,79 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             a[3]);
         return;
     }
+    if (!strcmp(bi->name, "std.instance.start") || !strcmp(bi->name, "std.instance.spaces")
+        || !strcmp(bi->name, "std.instance.stop"))
+    {
+        char     a[FN_PARAMS_MAX][CX_MAX];
+        uint32_t bindings[FN_VARS_MAX] = { 0 };
+        if (!strcmp(bi->name, "std.instance.start")) {
+            /* Instantiate ref opt rchan T with the actual boot message type. */
+            uint32_t boot = args;
+            while (at(em, boot)->next)
+                boot = at(em, boot)->next;
+            uint32_t t = ntype(em, boot);
+            if (ty(em, t)->kind == TY_REF)
+                t = ty(em, t)->a;
+            bindings[0] = ty(em, ty(em, t)->a)->a;
+            char elem[CX_MAX];
+            if (!msg_bedrock_ok(em, bindings[0], elem, 1))
+                return;
+        }
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, bindings, a);
+        temp_new(em, ntype(em, n), out);
+        if (!strcmp(bi->name, "std.instance.stop")) {
+            eline(
+                em,
+                "%s = %s ? hcall(SYS_OP_CELL_STOP, *%s, %s, %s, 0, 0, 0) : SYS_E_INVALID;",
+                out,
+                a[2],
+                a[0],
+                a[1],
+                a[2]);
+        } else if (!strcmp(bi->name, "std.instance.spaces")) {
+            eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+            eline(
+                em,
+                "%s.r0 = cell_start_spaces(*%s, g_slice_data(&%s), g_slice_len(&%s), "
+                "SYS_SPACE_OPEN_DEFAULT_STORE, &%s.r1.v, &%s.r2.v);",
+                out,
+                a[0],
+                a[1],
+                a[1],
+                out,
+                out);
+            eline(em, "%s.r1.tag = %s.r2.tag = %s.r0 == 0;", out, out, out);
+        } else {
+            eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+            eline(
+                em,
+                "%s.r0 = %s->tag && %s->tag && %s->tag ? "
+                "g_instance_start(*%s, g_slice_data(&%s), g_slice_len(&%s), *%s, %s, %s, "
+                "%s->v, %s->v, %s->v, &%s.r1, &%s.r2.v) : SYS_E_INVALID;",
+                out,
+                a[5],
+                a[6],
+                a[7],
+                a[0],
+                a[1],
+                a[1],
+                a[2],
+                a[3],
+                a[4],
+                a[5],
+                a[6],
+                a[7],
+                out,
+                out);
+            eline(em, "if (%s.r0 >= 0) {", out);
+            em->indent++;
+            eline(em, "%s.r2.tag = 1;", out);
+            for (int i = 5; i <= 7; i++)
+                eline(em, "memset(%s, 0, sizeof *%s);", a[i], a[i]);
+            eclose(em);
+        }
+        return;
+    }
     if (strcmp(bi->name, "std.input.write") == 0) {
         char a[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);

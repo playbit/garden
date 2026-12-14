@@ -928,19 +928,10 @@ static int64_t cell_start(
     if (resource_refused)
         *resource_refused = false;
     uint64_t n = length(name, sizeof a.name);
-    if (!n || n >= sizeof a.name)
+    if (cell_start_label(&a, name, n) < 0)
         return SYS_E_INVALID;
     if (init_data && !memcmp(init_data->retiring, name, n + 1))
         return SYS_E_BUSY;
-    memcpy(a.name, name, n);
-    static const char salt[] = "garden table root";
-    struct sha256     key;
-    uint8_t           digest[SHA256_SIZE];
-    sha256_init(&key);
-    sha256_update(&key, salt, sizeof salt);
-    sha256_update(&key, name, n);
-    sha256_final(&key, digest);
-    memcpy(a.spawn_root, digest, sizeof a.spawn_root);
     /* A pager cannot serve the filesystem, transport or credential service
      * on which it depends. Catalog admission also runs during bootstrap. */
     bool remote =
@@ -967,18 +958,10 @@ static int64_t cell_start(
     if (replace_hash && !check)
         r = retire_label(name, replace_hash, made);
     while (r == 0) {
-        int64_t heap = hcall(
-            SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
-        if (heap < 0) {
-            r = heap;
+        int64_t heap, store;
+        r = cell_start_spaces(instance_, a.name, n, store_kind, &heap, &store);
+        if (r < 0)
             break;
-        }
-        int64_t store = hcall(SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, store_kind, 0, 0);
-        if (store < 0) {
-            drop(heap);
-            r = store;
-            break;
-        }
         a.heap = (uint64_t)heap;
         a.store = (uint64_t)store;
         struct program_offer  local = { 0 };
