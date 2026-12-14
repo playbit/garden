@@ -14,7 +14,6 @@ const PIXELS u32 = 114
 const XRGB8888 u32 = 1
 const RGBA16F u32 = 2
 const INVALID int = -1
-const FULL int = -5
 const BUSY int = -7
 const SHOT_MAX int = 0x2000000
 const SHOT_BUFFER int = 32 + SHOT_MAX

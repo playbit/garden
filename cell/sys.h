@@ -369,8 +369,9 @@
  * and names 0 if the handle leaves before posting. A new wait needs one
  * pending slot, else SYS_E_FULL for an ordinary send. At that limit
  * NOW with ROOM returns SYS_E_AGAIN and shares one cell-wide ROOM
- * (endpoint 0) when a pending slot frees. Device ends give no ROOM on
- * SYS_E_FULL. The next bit after NOW. */
+ * (endpoint 0) when a pending slot frees. A byte-stream port tells all
+ * waiters on any output drain or close. Clipboard and network device
+ * ends give no ROOM on SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */

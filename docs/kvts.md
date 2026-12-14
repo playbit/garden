@@ -191,8 +191,8 @@ end, since one session at a time is the rule.
   syncs over the boot Channel syncs over the peer Channel unchanged.
 - **[The K3 tests](../tests/kvsync.h)** keep each outgoing piece until
   accepted. A send with `SYS_MSG_NOW | SYS_MSG_ROOM` that returns
-  `SYS_E_AGAIN` waits for ROOM before retrying the same bytes. A device
-  port promises no wake on `SYS_E_FULL`. On input the tests keep the
+  `SYS_E_AGAIN` waits for ROOM before retrying the same bytes,
+  including on a peer port. On input the tests keep the
   unread tail of the current message across sessions. The change in
   `io.bytes_in` gives the bytes KVTS consumed before stopping at BYE.
   Both tests split HELLO across two sends. The small test sends the

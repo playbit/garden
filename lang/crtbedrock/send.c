@@ -145,7 +145,7 @@ static int64_t g_bedrock_ride(
  * 3 not now, with SYS_MSG_NOW. Decision: nothing a peer can bring about
  * ends the cell here. A full queue is a wait, since its depth and fill
  * are the other side's choice (docs/mailbox.md 3); a refusal for room Bedrock
- * tells nothing more of is false (G_NO_ROOM): a device's end, or a cell
+ * tells nothing more of is false (G_NO_ROOM): clipboard or network, or a cell
  * with SYS_SENDS_PENDING_MAX sends pending; a refusal of
  * the capability closes a record whose capability arrived, which is then
  * no endpoint with SEND; a refusal of a message with handles, or of an

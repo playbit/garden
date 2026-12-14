@@ -194,9 +194,9 @@ building and `tests/hello` running.
    buffer space or a receiver (`tests.select_send`). Both use
    [ROOM](mailbox.md#3-sending-depth-pending-sends-taken). Every waiter
    wakes to retry. `sys.ap.sendpart` puts its deadline before its send.
-   A sender that must never wait uses `default`. Two limits remain for
-   a future caller or link. `sendraw` never waits and a device's end
-   gives no wake for room.
+   A sender that must never wait uses `default`. Byte-stream ports wake
+   senders on a drain or close. Clipboard and network devices give no
+   wake for room. `sendraw` never waits.
 2. **A link on one instance.** Built in [sys.link](../src/sys/link.g).
    [tests.link](../src/tests/link.g) runs two link cells, delays, drops,
    reorders and cuts frames and drives both clocks. The same seed replays
