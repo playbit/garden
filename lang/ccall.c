@@ -1311,6 +1311,22 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xsendraw(em, n, out);
         return;
     }
+    if (!strcmp(bi->name, "std.blit")) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        eline(em, "if (%s.len != g_slice_len(&%s)) {", a[0], a[1]);
+        em->indent++;
+        emit_fail(em, "std.blit: different lengths");
+        eclose(em);
+        eline(
+            em,
+            "if (%s.len) memmove(%s.data, g_slice_data(&%s), (size_t)%s.len);",
+            a[0],
+            a[0],
+            a[1],
+            a[0]);
+        return;
+    }
     if (strcmp(bi->name, "store") == 0) {
         xstore(em, n);
         return;
