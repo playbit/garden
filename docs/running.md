@@ -888,7 +888,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
-| Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
+| Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, [look up the physical pages](revisions.md#6-programs) with `_build/storeverify disk.img --places` and use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable copy. |
 | Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that an ordinary raw child remains watched as it becomes a tree, and links two journals. Both converge while the private backup stays outside discovery. |
 | Global blob retention | Run the [local provider and two-store guest acceptance](../ap/guest.md#retained-blob-acceptance) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
 | Retained public blob eviction | [Drop, re-fetch and reclaim under disk pressure](#local-blob-cache-eviction). |
@@ -1326,7 +1326,9 @@ python3 tests/blobs.py --object-growth   # 257 GiB file, 272 GiB disposable gues
 
 The large run creates a disposable 32 GiB sparse disk under `_build`.
 Allow space for 23 GiB of payload and store metadata. Both files share one
-disk. Each 4 KiB page starts with its 64-bit file offset. Python computes
+disk. The test checks the writer boot’s peak transaction size in Bedrock’s
+shutdown report against the nine-block checkpoint limit. Each 4 KiB page
+starts with its 64-bit file offset. Python computes
 the independent whole-file SHA-256 values. After reboot a G client opens
 each path, compares all returned bytes in 2 MiB windows and checks short
 reads across the following offsets. EOF returns zero bytes.

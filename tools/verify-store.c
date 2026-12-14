@@ -89,8 +89,9 @@ static int allocate_workspace(int fd, off_t size) {
 int main(int argc, char** argv) {
     int ids = argc == 3 && strcmp(argv[2], "--cell-ids") == 0;
     int roots = argc == 3 && strcmp(argv[2], "--root-ids") == 0;
-    if (argc != 2 && !ids && !roots) {
-        fprintf(stderr, "usage: storeverify disk.img [--cell-ids|--root-ids]\n");
+    int places = argc == 3 && strcmp(argv[2], "--places") == 0;
+    if (argc != 2 && !ids && !roots && !places) {
+        fprintf(stderr, "usage: storeverify disk.img [--cell-ids|--root-ids|--places]\n");
         return 2;
     }
     FILE*       f = fopen(argv[1], "rb");
@@ -121,6 +122,23 @@ int main(int argc, char** argv) {
     }
     if (ostore_verify(&store, reach, 1) != 0)
         return 1;
+    if (places) {
+        /* Physical pages for tools/corrupt.sh, each under its first owner. */
+        for (uint64_t p = 0; p < store.pages; p++) {
+            const struct ostore_reach* r = &reach[p];
+            if (r->record < 2)
+                continue;
+            if (r->kind == OSTORE_AT_PAGE)
+                printf("record %u page %" PRIu64 " at %" PRIu64 "\n", r->record, r->pos, p);
+            if (r->kind == OSTORE_AT_NODE && r->level == 1)
+                printf(
+                    "record %u block %" PRIu64 " node copy %u at %" PRIu64 "\n",
+                    r->record,
+                    r->pos,
+                    r->copy,
+                    p);
+        }
+    }
     if (munmap(reach, size) || fclose(backing))
         return 1;
     struct ostore_stats stats;

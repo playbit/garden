@@ -1,6 +1,5 @@
 /* tests/objbench: the object store's numbers (docs/store_plan.md, step 2),
- * as the cell measures them with CNTVCT_EL0; the bytes each commit wrote
- * are in Bedrock's commit lines. A commit of one page, 200 times, into an
+ * timed with CNTVCT_EL0. A commit of one page, 200 times, into an
  * object of one page, into an object of one full block, and into an
  * object of 1 GiB with a page in every block and the written block full;
  * then objects of one page, a word written in each, created and committed

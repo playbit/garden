@@ -472,7 +472,6 @@ struct ostore {
     uint64_t            tx_rec;          /* the object being written, 0 for none yet */
     uint64_t            tx_block;
     struct ostore_ptr   tx_top;                  /* its new top so far */
-    struct ostore_ptr   tx_last;                 /* the level-1 pointer the last write stored */
     struct ostore_path  path[OSTORE_LEVELS + 1]; /* levels 2 to 4 */
     struct ostore_range tx_range[OSTORE_TX_BLOCKS_MAX * 8];
 
@@ -710,10 +709,6 @@ int64_t ostore_tx_write(
     const uint8_t*       src,
     const uint64_t*      changed,
     struct ostore_block* node);
-/* The level-1 pointer the last ostore_tx_write stored: its node's two
- * places, or its whole extent; zero when it stored nothing, a block
- * unchanged or of zeros. For a person's line. */
-void ostore_tx_last(const struct ostore* s, struct ostore_ptr* out);
 /* The nodes above the blocks written, twice, and the records: the
  * transaction's generation, a new one when a block was written, changed
  * or not, so that a commit of what was dirty is followed by a flush as

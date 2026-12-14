@@ -479,18 +479,19 @@ flowchart LR
   its rollback, a fork that diverges and is dropped, `kv_root_set`,
   `kv_verify`, `kv_compact`, then `cell_commit` of store and heap with
   `SYNC`; the next boot checks every entry. Every refusal; a line with the
-  store's blocks, free blocks and frontier. Bedrock's commit line says how
-  many blocks each store transaction had.
+  store's blocks, free blocks and frontier. Bedrock reports the largest
+  transaction in blocks at shutdown.
 - **`tests/notes`**, the small real program: each boot a note, `note/<n>`
   with its text and the id of a photo space of 8 blocks filled with a
   pattern, and `by/<author>/<n>`, one `kv_commit`, then `cell_commit` of
   heap, store and photo together without `SYNC` and the event; then a
   reader lists `note/` in order and opens every photo. With
   `tools/corrupt.sh super newer both` between two boots, both copies of
-  the newer superblock broken, the next boot runs from the older one and
-  the last note and its photo are gone together: the transaction held
-  across three spaces; with `super newer` alone the newer's copy at the
-  device's end serves and nothing is lost.
+  the newer superblock broken, check the generation Bedrock opens.
+  If the older generation still verifies, its heap count, notes and
+  photos must agree. Two flushes can cover the same last note, so
+  falling back one generation need not lose a note. With `super newer`
+  alone the copy at the device's end serves and nothing is lost.
 - **`tests/kvbench`**: the numbers of acceptance 5.
 
 ## 7) K2 and K3
