@@ -47,6 +47,7 @@
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
+#include "cell/kv_internal.h"
 #include "cell/agent.h"
 #include "cell/gpu.h"
 #include "cell/llm.h"
@@ -2964,31 +2965,17 @@ static int entry_spaced(const struct binary_entry* e) {
     return e->version == ENTRY_VERSION && (e->space[0] | e->space[1]) != 0;
 }
 
-/* Opening an empty cache formats block zero. Check admission for that
- * write even on the first listing, but let an existing cache open on
- * a full device so that collection can free its binaries. Init alone
- * uses this handle and the cache has no other writer. */
+/* Init is the only writer. Use the checked view even for the first
+ * listing, which may have to format a blank cache. */
 static struct kv* cache;
 
 static int64_t cache_open(void) {
     if (cache)
         return 0;
-    static const uint8_t zero[KV_PAGE_SIZE];
-    int64_t              h = cell_store_handle();
-    const void*          base = cell_space_map(h, 0, 1);
-    if (!base)
-        return SYS_E_FULL;
-    bool blank = !memcmp(base, zero, sizeof zero);
-    cell_space_unmap(h);
-    if (blank) {
-        int64_t r = cell_store_prepared(&cache);
-        if (r < 0)
-            return r;
-    } else {
-        cache = cell_store();
-    }
-    cache->prepare = cell_space_prepare;
-    return 0;
+    int64_t r = cell_store_checked(&cache);
+    if (!r)
+        cache->prepare = cell_space_prepare;
+    return r;
 }
 
 static int64_t cache_read(void) {
