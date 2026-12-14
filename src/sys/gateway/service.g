@@ -13,7 +13,7 @@ type Mapped = rec memory cap Memory, bytes view byte in memory
 type ReplyMemory = rec pending opt cap Memory, ready opt Mapped
 
 type State = rec
-  halt opt wchan Request,
+  halt opt wchan arr byte,
   initTx opt wchan arr byte,
   initRx opt rchan std.mailbox.Packet,
   sourceTx opt wchan arr byte,
@@ -189,7 +189,7 @@ fn handle state ref gateway.State, out ref Output, kind u32, payload str -> bool
     if payload.len != 0 then bad out kind (u32 payload.len) gateway.ErrorSize else {
       done out kind 0
       if let halt = state.service.halt then {
-        try send halt Request { kind = INIT_HALT }
+        try send halt (encode Request { kind = INIT_HALT })
         state.service.halt = Some halt
         return true
       }

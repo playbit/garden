@@ -14,6 +14,7 @@ const RAN u32 = 28
 const RUN_ASKED u32 = 123
 
 global active bool
+global management bool
 global generation int = 1
 global output arr OUT_SIZE byte
 global head int
@@ -49,8 +50,11 @@ global where arr 72 byte
 global outcome arr 3992 byte
 global resultsize int
 
-fn attach = {
+-- Only init can name a trusted Home. A root-supplied link cannot
+-- launch through init or forward a run to the operator.
+fn attach trusted bool = {
   assert !active
+  management = trusted
   active = true
 }
 
@@ -162,7 +166,8 @@ fn allowed kind u32, p str -> bool = {
   use std.gateway
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
   match op {
-    gateway.MsgPing | gateway.MsgStop | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgRun | gateway.MsgPause | gateway.MsgResume | gateway.MsgLog => true
+    gateway.MsgPing | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgLog => true
+    gateway.MsgStop | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgRun | gateway.MsgPause | gateway.MsgResume => management
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {

@@ -11,6 +11,10 @@
 -- the sample.
 global live bool = false
 
+-- A root-supplied Home link has inspection and Source, without cell
+-- management. The gateway enforces this independently of the UI.
+global inspectonly bool
+
 -- What a part of the tables is while it comes from the gateway: not asked
 -- for yet, asked for, filled, or refused (its answer said why).
 type LoadState = enum#u32 Unasked#0 | Asked#1 | Filled#2 | Refused#3
