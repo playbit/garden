@@ -686,7 +686,16 @@ static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
 static void await_one(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stack_node, char* out) {
     uint32_t t = ntype(em, a);
     uint32_t elem = ty(em, t)->kind == TY_TASK ? ty(em, t)->a : TY_UNIT;
-    if (elem != TY_UNIT && varsize(em, elem)) {
+    if (ty(em, t)->kind == TY_CELL) {
+        char h[CX_MAX], r[CX_MAX], init[CX_MAX * 2 + 64];
+        xemit(em, a, h);
+        temp_new(em, rt, out);
+        eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+        snprintf(init, sizeof init, "g_await_cell(%s, &%s.v)", h, out);
+        temp_c(em, "int", init, r);
+        park_glue(em, r, "g_chan_resume(co)");
+        eline(em, "%s.tag = (uint8_t)%s;", out, r);
+    } else if (elem != TY_UNIT && varsize(em, elem)) {
         await_var(em, a, rt, stack_node, out);
     } else {
         await_fixed(em, a, rt, out);
@@ -1525,7 +1534,15 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             ct = ty(em, ct)->a;
             eline(em, "if (%s < 0 && !%s) g_register(0, NULL, 0, 0); else", f, chans[count]);
         }
-        if (cs->b == 0) {
+        if (ty(em, ct)->kind == TY_CELL) {
+            eline(
+                em,
+                "if (%s < 0 && g_sel_cell(%s, &%s.v, &%s.tag)) {",
+                f,
+                chans[count],
+                vals[count],
+                vals[count]);
+        } else if (cs->b == 0) {
             const char* op = varsize(em, ntype(em, cs->d)) ? "->" : ".";
             eline(
                 em,

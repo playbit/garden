@@ -1018,9 +1018,8 @@
                                    /* a handle without WRITE; SYS_E_INVALID for    */
                                    /* any other argument, a slot not running, a    */
                                    /* cell of another incarnation than d, a cell   */
-                                   /* being stopped or ended (a Cell handle to it  */
-                                   /* is inert), init's cell (first=) and the      */
-                                   /* caller's own.                                */
+                                   /* being stopped or ended, init's cell (first=) */
+                                   /* and the caller's own.                        */
 /* STACK_UNMAP revokes a page-aligned range wholly within one usable
  * stack, a = VA and b = bytes. Stack growth uses a fault event and leaves
  * the ring pending. SPACE_UNMAP releases the windows of space handle a,
@@ -1155,6 +1154,12 @@
  * still determines the outcome, even after the writer has moved.
  * Next operation after INPUT_CARET. */
 #define SYS_OP_MSG_WITHDRAW 46
+
+/* CELL_TAKE(a = Cell with WRITE, b..f = 0). Take the end once, even
+ * after ENDED was posted to a previous holder. Returns code minus
+ * SYS_EXIT_FAULTED so all outcomes are nonnegative. SYS_E_AGAIN while
+ * running (wait for ENDED), SYS_E_CLOSED if already taken. */
+#define SYS_OP_CELL_TAKE 47
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -2118,7 +2123,7 @@ struct sys_event {
     #define SYS_EVENT_READY 8     /* a cell whose Cell capability this cell holds rang   */
                                   /* CELL_READY: endpoint that handle, size 0           */
     #define SYS_EVENT_ENDED 9     /* that cell ended: endpoint the handle, size 16, a    */
-                                  /* struct sys_ended; the handle is inert from here. A */
+                                  /* struct sys_ended. CELL_TAKE takes the result. A   */
                                   /* READY not yet on the CQ is folded into it, and     */
                                   /* one not yet on the CQ when the handle moves goes   */
                                   /* with it to its next holder (docs/mailbox.md 6)     */

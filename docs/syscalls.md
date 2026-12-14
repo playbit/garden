@@ -121,6 +121,7 @@ inspect the slot result to detect that error.
 | 27 | `CELL_FORK` | — | a new cell from this cell's binary at an entry; nothing of this cell's memory is copied | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a new cell of another program: a child under the caller from the catalog by code hash, or a root under the instance from a binary | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
+| 47 | `CELL_TAKE` | Cell, WRITE | takes the end code once | [Cell results](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 23 | `INSTANCE_INSPECT` | Instance, READ | inspects cells, capabilities, spaces, the display and recent cell output | [The inspector](m6.md#6-the-inspector) |
@@ -148,9 +149,9 @@ inspect the slot result to detect that error.
 | -5 | `SYS_E_FULL` | no room: a slot, an object, a queue, a share or the machine |
 | -6 | `SYS_E_RIGHTS` | the handle lacks the right |
 | -7 | `SYS_E_BUSY` | another writer holds the space or table |
-| -8 | `SYS_E_CLOSED` | the other side of a channel has no holder |
+| -8 | `SYS_E_CLOSED` | the other side of a channel has no holder, or a Cell result was taken |
 | -9 | `SYS_E_DISK_FULL` | the store refused admission for want of disk, reported with `SYS_REPORT_DISK_FULL` |
-| -10 | `SYS_E_AGAIN` | a `MSG_SEND` that asked for room found none; a `SYS_EVENT_ROOM` says when to send again |
+| -10 | `SYS_E_AGAIN` | a `MSG_SEND` that asked for room found none; a `SYS_EVENT_ROOM` says when to send again. For a running Cell, wait for `ENDED` |
 
 ## 4) Who calls them
 

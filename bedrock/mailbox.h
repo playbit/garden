@@ -20,6 +20,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_withdraw(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s);
 int64_t op_cell_ready(struct cell* c, const struct sys_slot* s);
+int64_t op_cell_take(struct cell* c, const struct sys_slot* s);
 int64_t read_handles(
     struct cell*      c,
     uint64_t          d,

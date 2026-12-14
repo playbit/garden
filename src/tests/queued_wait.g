@@ -22,7 +22,7 @@ fn borrower rx rchan cap Memory = {
 -- after Bedrock accepted the grants but before G dispatches them.
 -- Leave less than one stash free in the 64 KiB channel arena.
 -- No grant can be stashed until the local buffer goes away.
--- A sender completion, startup notice and loan returns pass the unread grants.
+-- A sender completion, child start and end, and loan returns pass the unread grants.
 -- Close wins before drop. Its completion needs a slot in the full CQ.
 fn main = {
   let tx, rx = channel cap Memory 16
@@ -52,10 +52,11 @@ fn main = {
   select { until deadline => { } }
   assert monotime () >= deadline
   let jobs, work = channel cap Memory 2
-  let _ = try spawn cell borrower work
+  let worker = try spawn cell borrower work
   let n = try memcreate 4096
   try send jobs (lend m)
   try send jobs (lend n)
+  assert try await worker == 0
   await n
   await m
   assert (try map u32 n)[0] == 2 && (try map u32 m)[0] == 1

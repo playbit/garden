@@ -10,9 +10,10 @@ fn main = {
   let data = encode target
   let frombytes = try decode prog int data
   let out, inbox = channel int
-  let _ = try launch frombytes out
+  let reader = try launch frombytes out
   let value = try recv inbox
   assert value == 41
+  assert try await reader == 0
   print "prog_spawn: committed " value "\n"
   let tx, rx = channel int
   let _ = try spawn prog prog_reader.main "receiver" rx in shared

@@ -26,13 +26,13 @@ game
   let game = start_game grants.devices (prog my.game.main)
   try recv game.first_frame
   confirm_boot
-  await game.child
+  try await game.child
 
 server
   let server = start_server grants.store grants.listener (prog my.web.main)
   try recv server.listening
   confirm_boot
-  await server.child
+  try await server.child
 ```
 
 For example, `start_game` creates a typed Channel, passes the reader to

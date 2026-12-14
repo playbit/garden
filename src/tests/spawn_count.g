@@ -4,7 +4,7 @@
 -- cell keeps it in its table, and a cell spawned under the name fred keeps
 -- it in fred's, the spawner's name and ".fred", counted across boots beside
 -- the spawner's. A second spawn under the name while fred lives is None;
--- once fred has ended, which the close of its channel says, a spawn under
+-- once fred has ended, which await reports, a spawn under
 -- the name finds what fred kept. keeper, spawned with no name given, is
 -- named by the last word of its namespace, "spawn_count", and keeps a root
 -- that is an object, a buffer of every boot's count. Four workers reach no
@@ -28,7 +28,7 @@ fn main = {
   let hold, wait = channel int
   let tx, rx = channel int
   var began = monotime ()
-  let _ = try spawn cell counter "fred" tx wait
+  let fred = try spawn cell counter "fred" tx wait
   var t = monotime () - began
   print "spawn_count: fred " (try recv rx) ", spawned in " (t / 1us) " us\n"
   let _, wait2 = channel int
@@ -37,7 +37,7 @@ fn main = {
     panic "spawn_count: a second fred while the first lives\n"
   } else print "spawn_count: a second fred refused while the first lives\n"
   drop hold
-  for _ in rx { panic "spawn_count: fred sent twice\n" }
+  assert try await fred == 0
   let hold3, wait3 = channel int
   let tx3, rx3 = channel int
   began = monotime ()
