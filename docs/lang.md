@@ -1748,7 +1748,9 @@ send still receives its completion after the capability moves.
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
   and the cell’s parked senders send in the order they parked. A sender
-  canceled while it waits for room has sent nothing. `send` gives `false`
+  canceled while it waits for room has sent nothing. An ordinary send
+  parked before promotion returns `false` if its value exceeds the new
+  payload or attachment limit. `send` gives `false`
   on closure, insufficient room to create a channel for a handle in the
   message, a disallowed handle transfer (including the channel’s own
   handle), an empty payload to a port, a full clipboard or network

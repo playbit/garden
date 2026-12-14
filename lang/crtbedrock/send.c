@@ -135,6 +135,24 @@ static int64_t g_bedrock_ride(
     return r;
 }
 
+/* Local sends can hold a larger payload or more attachments than Bedrock. */
+enum { G_WIRE_BYTES = 1, G_WIRE_CAPS };
+
+static int g_wire_refusal(const struct g_msgt* m, const uint8_t* p, int64_t size) {
+    int64_t bytes = size - (m->elem ? 8 : 0);
+    if (bytes < 0 || bytes > SYS_MSG_MAX)
+        return G_WIRE_BYTES;
+    if (m->ncaps <= SYS_MSG_CAPS)
+        return 0;
+    uint32_t present = 0;
+    for (uint32_t k = 0; k < m->ncaps; k++) {
+        const struct g_capd* d = &g_caps[m->caps + k];
+        if ((!d->opt || p[d->opt - 1]) && ++present > SYS_MSG_CAPS)
+            return G_WIRE_CAPS;
+    }
+    return 0;
+}
+
 /* The value at src, size bytes of the record's message type, as one
  * MSG_SEND: its bytes through RAM when they lie elsewhere or hold handles
  * (the copy goes with the handle fields zeroed), its handles as the
@@ -177,9 +195,11 @@ G_COLD int g_bedrock_msg(
     } else if (m->size == 0) {
         G_FAIL("send: a value of this type does not cross cells\n");
     }
-    if (n < 0 || n > (int64_t)SYS_MSG_MAX) {
+    int wire = g_wire_refusal(m, src, size);
+    if (wire == G_WIRE_BYTES)
         G_FAIL("send: a message larger than SYS_MSG_MAX\n");
-    }
+    if (wire == G_WIRE_CAPS)
+        G_FAIL("send: more than SYS_MSG_CAPS handles in a message\n");
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
@@ -319,21 +339,16 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
             break;
         }
         while (ok && q.count) {
-            uint8_t*      p = g_buf_first(&q, &size);
-            struct g_xfer x = { 0 };
-            uint32_t      present = 0;
-            if (size - (m->elem ? 8 : 0) > SYS_MSG_MAX) {
+            uint8_t* p = g_buf_first(&q, &size);
+            if (g_wire_refusal(m, p, size)) {
                 ok = 0;
                 break;
             }
+            struct g_xfer x = { 0 };
             for (uint32_t k = 0; ok && k < m->ncaps; k++) {
                 const struct g_capd* d = &g_caps[m->caps + k];
                 if (d->opt && !p[d->opt - 1])
                     continue;
-                if (++present > SYS_MSG_CAPS) {
-                    ok = 0;
-                    break;
-                }
                 int64_t* field = (int64_t*)(void*)(p + d->off);
                 int      imported = 0;
                 if (d->kind == G_K_W || d->kind == G_K_R) {
@@ -393,14 +408,20 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
  * imported endpoint whole. Selects retry all cases. Ordinary senders
  * keep their order and wait for ROOM or TAKEN as on any Bedrock send. */
 static void g_promote_resume(struct g_chan* ch) {
-    int32_t head = 0;
-    int32_t tail = 0;
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    int32_t              head = 0;
+    int32_t              tail = 0;
     for (int32_t n = g_q_pop(&ch->sendq, &ch->sendq_tail); n != 0;
          n = g_q_pop(&ch->sendq, &ch->sendq_tail)) { /* Bound: the parked senders */
-        if (g_cos[n / (int32_t)G_WAIT_MAX].status == G_WAIT_SELECT) {
+        struct g_co*   co = &g_cos[n / (int32_t)G_WAIT_MAX];
+        struct g_wait* offer = g_node(n);
+        if (co->status == G_WAIT_SELECT) {
             g_fire(n, -2);
+        } else if (!co->canceled && g_wire_refusal(m, offer->data, offer->size)) {
+            co->refused = G_NO_WAY;
+            g_fire(n, -3);
         } else {
-            g_node(n)->seq = G_SEQ_ROOM; /* sent below, in the order they parked */
+            offer->seq = G_SEQ_ROOM; /* sent below, in the order they parked */
             g_q_push(&head, &tail, n);
         }
     }

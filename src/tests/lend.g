@@ -442,8 +442,14 @@ fn drop_bytes tx wchan wchan arr byte = { drop tx }
 fn read_bytes rx rchan arr byte = { assert (try recv rx).len == 4096 }
 fn discard_bytes rx rchan arr byte = { drop rx }
 
+fn park_bytes tx wchan arr byte = {
+  let bytes = arr 4096 byte
+  assert !send tx (copy bytes[0..4096])
+}
+
 -- A byte array may fit locally but exceed the wire limit. Its removal
 -- must wake the send even though the array itself has no handles.
+-- A parked oversized offer never became part of the accepted FIFO.
 fn oversized = {
   let tx, rx = channel arr byte 5
   let bytes = arr 4096 byte
@@ -464,6 +470,15 @@ fn oversized = {
   try await dropping
   let closed = try recv back
   assert !send closed (copy bytes[0..1])
+  let full_tx, kept = channel arr byte 5
+  for n in 1..6 { try send full_tx (copy bytes[0..n]) }
+  let blocked = spawn coro park_bytes (clone full_tx)
+  yield ()
+  try send outer full_tx
+  let moved = try recv back
+  drop moved
+  for n in 1..6 { assert (try recv kept).len == n }
+  try await blocked
 }
 
 fn send_second tx wchan int = { try send tx 2 }
