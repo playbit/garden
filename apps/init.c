@@ -107,6 +107,7 @@ struct cell {
 struct started {
     uint64_t incarnation;
     int64_t  handle;
+    bool     prepared_pin;
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -519,7 +520,8 @@ static struct cell* live_label(const char* name) {
     return NULL;
 }
 
-static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
+static int64_t retire_label(
+    const char* name, const uint8_t hash[SHA256_SIZE], struct started* made);
 
 /* sys.fs's answer to a SHARE_GRANT: the Space a public blob's record is in
  * and the record's size into *record, 0 and no size for a blob of no
@@ -942,7 +944,7 @@ static int64_t cell_start(
     bool    check = replace_hash && live_label(name);
     int64_t r = 0;
     if (replace_hash && !check)
-        r = retire_label(name, replace_hash);
+        r = retire_label(name, replace_hash, made);
     while (r == 0) {
         int64_t heap = hcall(
             SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
@@ -1006,7 +1008,7 @@ static int64_t cell_start(
             break;
         /* Last close on EXITED discards the outgoing writer's uncommitted pages. */
         check = false;
-        r = retire_label(name, replace_hash);
+        r = retire_label(name, replace_hash, made);
     }
     drop(runtime);
     drop(assets);
@@ -3403,6 +3405,13 @@ static int64_t fs_boot(void) {
     return child;
 }
 
+/* A KV abort restores the index but keeps successful write grants.
+ * Settle the cache before another owner needs that capacity. */
+static int64_t cache_settle(int64_t result) {
+    int64_t r = cache_commit();
+    return r < 0 ? r : result;
+}
+
 /* One put (value not NULL), after room, or delete of key, which the cap
  * never refuses, in its own transaction: 0, KV_E_NOTFOUND for a delete of
  * nothing, or the error with the store as it was. */
@@ -3421,8 +3430,8 @@ static int64_t cache_write(
     }
     r = value != NULL ? kv_put(cache, w, key, key_len, value, len) : kv_del(cache, w, key, key_len);
     if (r < 0) {
-        (void)kv_abort(cache, w);
-        return store_error(r);
+        cell_assert(!kv_abort(cache, w));
+        return cache_settle(store_error(r));
     }
     r = kv_commit(cache, w);
     return r < 0 ? r : changed();
@@ -3454,7 +3463,7 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
     if (r < 0) {
         cell_assert(kv_abort(cache, writer) == 0);
-        return store_error(r);
+        return cache_settle(store_error(r));
     }
     garbage |= i >= 0;
     return writer;
@@ -3462,12 +3471,12 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
 
 static int64_t finish_pin(int64_t writer, int64_t result) {
     if (writer > 0) {
-        if (result < 0)
+        if (result < 0) {
             cell_assert(kv_abort(cache, writer) == 0);
-        else {
-            cell_assert(kv_commit(cache, writer) >= 0);
-            changed();
+            return cache_settle(result);
         }
+        cell_assert(kv_commit(cache, writer) >= 0);
+        changed();
     }
     return writer < 0 ? writer : result;
 }
@@ -3497,24 +3506,21 @@ static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
     return 4 + n;
 }
 
-/* Check that the label pin fits before stopping a writer. The boot line can
- * name a plain binary twice. Retire each exact incarnation and notify its
- * peers before wiring a replacement. */
-static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
+/* Exercise the actual pin edit before stopping a writer. Keep its Space
+ * grants for finish_start, but leave no KV writer open while we handle
+ * EXITED (which can itself finish a parked start). */
+static int64_t retire_label(
+    const char* name, const uint8_t hash[SHA256_SIZE], struct started* made) {
     if (desktop_count)
         return SYS_E_BUSY;
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
-    int64_t  r = pins_read();
+    int64_t  r = prepare_pin(pin, n, hash);
     if (r < 0)
         return r;
-    int64_t at = pin_find(pin, n);
-    if (at < 0 && pin_count == PINS_MAX)
-        return SYS_E_FULL;
-    if (at < 0 || memcmp(pins[at].hash, hash, SHA256_SIZE)) {
-        r = room(0);
-        if (r < 0)
-            return r;
+    if (r > 0) {
+        cell_assert(!kv_abort(cache, r));
+        made->prepared_pin = true;
     }
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
@@ -5515,7 +5521,7 @@ static int64_t finish_start(
     int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
     c->from = (uint8_t)(o + 1);
     if (r < 0)
-        return r;
+        return cache_settle(r);
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
     int64_t  writer = prepare_pin(pin, n, hash);
@@ -6268,13 +6274,13 @@ static int64_t start_request(struct init_request* q, int* later, uint64_t* incar
         drop(e1);
         drop(o0);
         drop(o1);
-        return r;
+        return made.prepared_pin ? cache_settle(r) : r;
     }
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
         int64_t parked = park(c, q->flags, &made, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
         *later = parked == 0;
-        return parked;
+        return parked < 0 && made.prepared_pin ? cache_settle(parked) : parked;
     }
     c = cell_add(r, &made);
     if (c == NULL) {

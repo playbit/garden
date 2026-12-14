@@ -85,6 +85,32 @@ finally:
     disk.unlink(missing_ok=True)
 
 
+# Persist the label's heap and pin. With both candidates cached, an
+# unchanged pin still works on a full device. Refuse a changed one before
+# stopping the waiting cell, even though the cache is below both caps.
+with disk.open("xb") as f:
+    f.truncate(256 << 20)
+try:
+    boot()
+    counter, wait = [re.search(r"[0-9a-f]{64}", garden("push", build / "tests" / file).stdout)[0]
+                     for file in ("counter.bin", "wait.bin")]
+    garden("start", "-w", "30", counter, "incumbent")
+    garden("start", wait, "incumbent")
+    garden("halt")
+    boot_full()
+    garden("start", wait, "incumbent")
+    before = re.search(r"cell [0-9]+: incumbent, waiting, [0-9]+ exits", garden("cells").stdout)[0]
+    refused = garden("start", counter, "incumbent", check=False)
+    assert refused.returncode and "start was refused (-5)" in refused.stderr, refused
+    assert before in garden("cells").stdout
+    assert f"pin app/incumbent: {wait}" in garden("binaries").stdout
+    garden("halt")
+    subprocess.run([build / "storeverify", disk], check=True)
+finally:
+    garden("halt", check=False)
+    disk.unlink(missing_ok=True)
+
+
 # Commit a single large binary under two names before exhausting the
 # device. Only the last unpin makes the Space available for collection.
 with disk.open("xb") as f:
