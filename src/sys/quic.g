@@ -643,6 +643,7 @@ fn dnsfinish lookup ref Lookup, connections ref arr 4 Connection, ip arr 4 byte 
 -- callers, so there can be at most four attempts in this turn.
 fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, next MonoTime -> MonoTime = {
   use std.quic.device
+  if lookup.count == 0 then return next
   let now = monotime ()
   if lookup.expires != 0 && now >= lookup.expires then dnsfinish lookup connections (arr 4 byte)
   while lookup.count > 0 && lookup.expires == 0 {
