@@ -3,7 +3,8 @@
 Garden builds graph revisions on a cache miss (G2) and replaces a running
 app under its label (G3). A small system boots by G root source hash
 (G4), including on a recipient that fetches its source. A local root
-can start Home, Source, the gateway and the GPU relay. Packaged desktop conversion remains.
+can start Home, Source, the gateway, vault, clipboard and GPU relay.
+Packaged desktop conversion remains.
 
 ## Where it stands
 
@@ -74,8 +75,11 @@ The packaged desktop still boots `apps/init.c` and its line of role
 hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts children with `spawn prog`. The
-[desktop](../src/sys/desktop/root.g) starts the GPU relay and Home
-and asks init to start Source, the gateway and the vault. Home inspects live cells and reads the same source graph
+[desktop](../src/sys/desktop/root.g) selects Source, the gateway, vault,
+clipboard, GPU relay and Home by program identity. Both boots share
+session startup, grants and recovery. Home receives a fresh private port
+on replacement and can paste from the surviving [clipboard](clipboard.md).
+Home inspects live cells and reads the same source graph
 as the CLI through the [gateway](source.md#8-init-and-the-root-function).
 The gateway uses one entry for both desktops. A managed instance
 with the verified gateway and Source can build, start and replace apps

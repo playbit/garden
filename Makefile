@@ -853,7 +853,8 @@ $(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/src
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 160
+	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 192
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)

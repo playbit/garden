@@ -477,6 +477,7 @@ static void give_port(uint32_t which, uint32_t kind) {
         memcpy(m.path + 64, build_grants[0], 32);
         memcpy(m.path + 96, build_grants[3], 32);
         memcpy(m.path + 128, build_grants[4], 32);
+        memcpy(m.path + 160, build_grants[5], 32);
     }
     bedrock_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);
@@ -706,7 +707,8 @@ static void give_init(
         bedrock_send(b1, &pub, public_assets, SYS_RIGHT_READ);
     }
     give_instance(b1, (uint32_t)instance, network, env_value(envp, "dhcp=") != NULL);
-    if (clipboard_probe()) {
+    /* Only a verified bootstrap can authenticate the source slot's clipboard. */
+    if ((!boot_root_source() || build) && clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
         if (clipboard < 0) {
             bedrock_die("no room for the clipboard");

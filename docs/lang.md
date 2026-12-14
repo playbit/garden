@@ -1893,7 +1893,7 @@ string constant containing the 64 lowercase hexadecimal digits of the
 Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
-startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
+startup complete. Before that it may [request desktop services](source.md#8-init-and-the-root-function)
 on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
 
 `binary DIGEST` takes a named string constant containing a nonzero

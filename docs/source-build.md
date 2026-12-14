@@ -34,11 +34,11 @@ content leaf of a G desktop. A Source mismatch withholds the compiler
 grant and an attempted build reports why. Restart and fallback end the
 old port session and repeat the checks before granting a fresh one.
 
-For a source slot the image also names the G code hashes of the gateway
-and vault. Init looks up each local code hash with the active toolchain
+For a source slot the image also names the G code hashes of the gateway,
+vault and clipboard. Init looks up each local code hash with the active toolchain
 and authenticates the cached build. Only a match with the slot's exact
-executable object qualifies for the application management channel or
-vault unlock port. This lookup never invokes the compiler. Collection
+executable object qualifies for the application management channel,
+vault unlock port or native clipboard device. This lookup never invokes the compiler. Collection
 retains those build records while a slot names the corresponding services.
 Across VM launches this requires the same persistent profile key.
 [Boot-slot selection](../bedrock/boot.c)

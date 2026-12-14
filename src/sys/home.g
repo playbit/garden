@@ -20,6 +20,16 @@ fn main = {
   }
 }
 
+-- Init checks that we hold the nontransferable reader before sending
+-- the prepared grants over it. The parent holds only the first writer.
+fn session = {
+  let _, handoff = endpoint rchan rchan std.gateway.Boot
+  let inbox = try recv handoff
+  let boot = try recv inbox
+  var first = try recv boot
+  start boot first
+}
+
 fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   if let control = first.control then {
     if let ready = first.ready then local boot control ready else panic "home: missing display acknowledgement channel\n"

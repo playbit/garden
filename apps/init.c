@@ -66,8 +66,9 @@ struct binary {
     int      present;
     int64_t  mem; /* the Memory object holding it, READ */
     uint64_t size;
-    uint8_t  object;     /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
-    uint8_t  gpu_client; /* its cell will be a client of the GPU's cell (start_gpu) */
+    uint8_t  object;        /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
+    bool     private_store; /* Bound to the binary before a dynamic launch assigns cell indices. */
+    uint8_t  gpu_client;    /* its cell will be a client of the GPU's cell (start_gpu) */
     char     path[SYS_BOOT_PATH_MAX];
 };
 
@@ -127,12 +128,14 @@ static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t       source_digest[32], bootstrap_digest[32], bedrock_digest[32];
 static bool          promote_source;
-static uint8_t       gateway_code[32], vault_code[32];
+static uint8_t       gateway_code[32], vault_code[32], clipboard_code[32];
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
 static struct {
-    int64_t ready, pending, halt;
-    bool    confirmed, managed;
+    int64_t  ready, replies, halt, home_boot, home_writer, handoff;
+    bool     confirmed, managed;
+    uint32_t home_index;
+    uint64_t home_incarnation;
 } system_root;
 static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
@@ -201,12 +204,9 @@ static int64_t home_gateway; /* the home's end of its Channel to the gateway, un
 #define ROLES                                                                                      \
     14 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
           clipboard, vault, store_owner, llm_cell */
-static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
-static int64_t to_gpu;                                /* the same, to the GPU's cell */
-/* With a compositor and a GPU's cell: the two ends of the Channel between
- * them, each until it is sent (gpu_clients, start_compositor, start_gpu). */
-static int64_t     display_gpu, gpu_display;
-static int64_t     requests; /* init's end of INIT, SEND and RECV */
+static int64_t     to_display, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t     to_gpu;                                /* the same, to the GPU's cell */
+static int64_t     requests;                              /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
 static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
 static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
@@ -414,7 +414,12 @@ static int64_t tell(
             m.gpu_send.tag = 1;
     }
     int64_t r;
-    if (endpoint == to_gateway && n == 1 && (system_root.ready || kind == SYS_BOOT_AGENT)) {
+    if (kind == SYS_BOOT_GPU_RING) {
+        struct sys_attachment ring = {
+            (uint64_t)cap, SYS_RIGHT_READ | SYS_RIGHT_WRITE, SYS_CAP_MOVE
+        };
+        r = cell_msg_send_attached(endpoint, &m, sizeof m, &ring, 1, 0);
+    } else if (endpoint == to_gateway && n == 1 && (system_root.ready || kind == SYS_BOOT_AGENT)) {
         /* A source-selected gateway cannot delegate these grants. The agent
          * port always has a single reader for batched receives. */
         uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
@@ -1042,7 +1047,11 @@ static int64_t finish(
     int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
-        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
+        /* A start parked behind EXITED can resume during a Home handoff.
+         * The new inbox cannot take CLIENT until it has DISPLAY. */
+        r = !to_display || system_root.home_boot
+              ? SYS_E_CLOSED
+              : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
         if (r >= 0) {
             e0 = 0; /* moved */
         }
@@ -1118,7 +1127,7 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
         &resource_refused,
         NULL,
         NULL,
-        k == vault ? SYS_SPACE_OPEN_PRIVATE_STORE : SYS_SPACE_OPEN_DEFAULT_STORE);
+        binaries[k].private_store ? SYS_SPACE_OPEN_PRIVATE_STORE : SYS_SPACE_OPEN_DEFAULT_STORE);
     if ((r == SYS_E_BUSY || resource_refused) && (plain(k) || k == llm_cell)) {
         if (resource_refused && !first_code)
             first_code = 1;
@@ -1189,6 +1198,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             memcpy(bedrock_digest, m->path + 64, 32);
             memcpy(gateway_code, m->path + 96, 32);
             memcpy(vault_code, m->path + 128, 32);
+            memcpy(clipboard_code, m->path + 160, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -1512,7 +1522,8 @@ static void system_labels(void) {
 static int system_label(const char* name) {
     uint64_t n = length(name, SYS_BOOT_PATH_MAX);
     if (system_root.ready
-        && ((n == 7 && !memcmp(name, "gateway", 7)) || (n == 5 && !memcmp(name, "vault", 5))))
+        && ((n == 7 && !memcmp(name, "gateway", 7)) || (n == 5 && !memcmp(name, "vault", 5))
+            || (n == 9 && !memcmp(name, "clipboard", 9))))
         return 1;
     if (init_data && !memcmp(init_data->vault_label, name, n + 1))
         return 1;
@@ -1621,10 +1632,10 @@ static void start_replicator(void) {
 
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
-    return !(system_root.ready && k == 0) && binaries[k].present && k != display_owner
-        && k != gateway && k != peer_cell && k != replicator && k != gpu_cell && k != source_cell
-        && k != quic && k != quic_client && k != clipboard && k != fs && k != fs_client
-        && k != vault && k != store_owner && k != llm_cell;
+    return !system_root.ready && binaries[k].present && k != display_owner && k != gateway
+        && k != peer_cell && k != replicator && k != gpu_cell && k != source_cell && k != quic
+        && k != quic_client && k != clipboard && k != fs && k != fs_client && k != vault
+        && k != store_owner && k != llm_cell;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1662,6 +1673,15 @@ static int64_t display_inbox(void) {
 }
 
 static void grant_display(void) {
+    int64_t display_gpu = 0;
+    /* Both initial and replacement displays now have their live cell index. */
+    if (to_gpu) {
+        int64_t peer;
+        if (pair_of(0, &peer, &display_gpu) < 0)
+            fail("GPU display Channel");
+        cell_of(display_owner)->gpu_client = 1;
+        tell_or_fail(to_gpu, SYS_BOOT_CLIENT, display_owner, 0, display_name, peer);
+    }
     compositor_clipboard = display_owner != home_cell && clipboard_admin != 0;
     display_cap(
         display,
@@ -1679,10 +1699,8 @@ static void grant_display(void) {
         display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
         tree_away = 1;
     }
-    if (display_gpu != 0) {
+    if (display_gpu != 0)
         tell_or_fail(to_display, SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
-        display_gpu = 0;
-    }
     say_cell(
         display_owner,
         display_owner == home_cell
@@ -1692,12 +1710,28 @@ static void grant_display(void) {
 
 static int64_t make_home_boot(int64_t end, int direct);
 
+/* Home is a named child of the G root. Request its start, keeping
+ * the prepared grants here until its private reader is in place. */
+static void spawn_home(int64_t boot) {
+    int64_t start = 2;
+    if (cell_msg_send(system_root.replies, &start, sizeof start, NULL, 0, SYS_MSG_NOW) < 0)
+        fail("cannot request Home start");
+    system_root.home_boot = boot;
+}
+
 static void start_display(void) {
     display_name = binaries[display_owner].path;
     int64_t child = display_inbox();
-    if (display_owner == home_cell)
+    bool    direct = display_owner == home_cell;
+    if (direct)
         child = make_home_boot(child, 1);
-    start_binary(display_owner, 0, child);
+    if (system_root.replies) {
+        spawn_home(child);
+        return;
+    }
+    display_owner = start_binary(display_owner, 0, child);
+    if (direct)
+        home_cell = display_owner;
     grant_display();
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (plain(k)) {
@@ -1911,8 +1945,7 @@ static void start_gateway(void) {
      * before a send from the home waits. In the other direction a single
      * gateway writer waits on a pending send, so a slow home leaves the
      * operator port available. Only the home gets this Channel. */
-    if ((home_cell != NONE || system_root.ready)
-        && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
+    if (home_cell != NONE && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
         fail("CHANNEL_CREATE");
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     if (!agent)
@@ -1921,12 +1954,10 @@ static void start_gateway(void) {
     say_cell(gateway, "is the gateway: the agent port, the Instance and the Input");
 }
 
-/* The clients of the GPU's cell (docs/m7.md 4, 7), before any binary
- * starts, since a cell's record says whether the GPU's cell hears its
- * end: without a compositor every plain binary, which holds its end of the
- * Channel to it as its boot capability; with one the compositor alone,
- * which is sent its end after its DISPLAY (start_compositor); and the llm
- * cell, which is sent its end in a grant (start_llm). That Channel has
+/* Mark the GPU clients while the role indices still name binaries.
+ * Without a display owner each plain binary gets a Channel as its boot
+ * capability. Otherwise the display owner gets its Channel after DISPLAY
+ * (grant_display). The llm cell gets one in its grant (start_llm). Each has
  * depth 0, so that a note of cell/gpu.h's that the other side cannot take
  * yet is a pending send, which a TAKEN ends, and never one more message
  * in a buffer that fills. */
@@ -1934,9 +1965,6 @@ static void gpu_clients(void) {
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         binaries[k].gpu_client =
             (display_owner == NONE ? plain(k) : k == display_owner) || k == llm_cell;
-    }
-    if (display_owner != NONE && pair_of(0, &gpu_display, &display_gpu) < 0) {
-        fail("CHANNEL_CREATE");
     }
 }
 
@@ -1946,7 +1974,7 @@ static void gpu_clients(void) {
 static void start_gpu(void) {
     int64_t child;
     to_gpu = boot_channel(&child);
-    start_binary(gpu_cell, 0, child);
+    gpu_cell = start_binary(gpu_cell, 0, child);
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
@@ -1957,24 +1985,21 @@ static void start_gpu(void) {
         m.code += binaries[k].gpu_client;
     }
     tell_or_fail(to_gpu, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
-    if (cell_msg_send(to_gpu, &m, sizeof m, &gpu, 1, 0) < 0) {
+    struct sys_attachment port = { (uint64_t)gpu, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE };
+    if (cell_msg_send_attached(to_gpu, &m, sizeof m, &port, 1, 0) < 0) {
         fail("a boot message to a cell init wires");
     }
     gpu = gpu_ring = 0;
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
-        if (binaries[k].gpu_client) {
-            int64_t e0 = gpu_display;
-            if (k != display_owner
-                && pair_of(0, &e0, k == llm_cell ? &llm_gpu : &client_boot[k]) < 0)
-            {
+        if (binaries[k].gpu_client && k != display_owner) {
+            int64_t e0;
+            if (pair_of(0, &e0, k == llm_cell ? &llm_gpu : &client_boot[k]) < 0)
                 fail("CHANNEL_CREATE");
-            }
             tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
             say_cell(k, "is a client of the GPU's cell");
         }
     }
-    gpu_display = 0;
 }
 
 /* Each grant becomes one private port of the session clipboard. Init alone
@@ -2086,14 +2111,14 @@ static void start_clipboard(void) {
         &child);
     if (clipboard_admin < 0 || uncounted(child) < 0)
         fail("clipboard administration Channel");
-    start_binary(clipboard, 0, child);
+    clipboard = start_binary(clipboard, 0, child);
     if (clipboard_device != 0) {
-        int64_t bridge = cell_cap_clone(
-            clipboard_device, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
-        if (bridge < 0)
-            fail("could not clone the clipboard device");
         const struct clipboard_grants grant = { .device.tag = 1 };
-        if (cell_msg_send(clipboard_admin, &grant, sizeof grant, &bridge, 1, 0) < 0)
+        uint32_t                      rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+        int64_t bridge = cell_cap_clone(clipboard_device, rights | SYS_RIGHT_TRANSFER);
+        const struct sys_attachment device = { (uint64_t)bridge, rights, SYS_CAP_MOVE };
+        if (bridge < 0
+            || cell_msg_send_attached(clipboard_admin, &grant, sizeof grant, &device, 1, 0) < 0)
             fail("could not grant the clipboard device to the session service");
     }
 }
@@ -2104,12 +2129,9 @@ static void start_clipboard(void) {
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
  * the vault's control channel and the llm cell's channel.
- * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
- * All are sent before the start, into the queue of the cell's end, on which init is counted with
- * no credit so that it never takes them, as Bedrock gives init a port's end (bedrock/main.c,
- * give_port): the home finds them there at its first instruction, and a cell that finds none is no
- * home (gateway.open). A start Bedrock refuses drops the end with them, and the capabilities they
- * hold. */
+ * Init takes no receive credit and drops its writer after queuing the grants.
+ * A packaged Home gets the reader at start. A source Home takes the same
+ * reader after its parent reports startup (wire_home). */
 static int64_t make_home_boot(int64_t end, int direct) {
     int64_t child;
     int64_t mine = boot_channel(&child);
@@ -2128,13 +2150,10 @@ static int64_t make_home_boot(int64_t end, int direct) {
     } else {
         tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
     }
+    /* NONE on both ends of the link means inspection only (connect_home). */
+    int64_t peer = home_gateway && !system_root.ready ? gateway : NONE;
     tell_or_fail(
-        mine,
-        SYS_BOOT_CLIENT,
-        home_gateway != 0 ? gateway : NONE,
-        0,
-        home_gateway != 0 ? binaries[gateway].path : NULL,
-        home_gateway);
+        mine, SYS_BOOT_CLIENT, peer, 0, peer == NONE ? NULL : binaries[peer].path, home_gateway);
     home_gateway = 0;
     if (clipboard_admin != 0 && offer_clipboard(mine, 1) < 0)
         fail("could not grant Home a clipboard port");
@@ -2328,8 +2347,8 @@ static int64_t program_boot(
  * A full queue leaves no offer behind; recovery can try again. */
 static int64_t vault_control(void) {
     int64_t end;
-    if (to_vault == 0)
-        return 0;
+    if (to_vault == 0 || system_root.ready)
+        return 0; /* A source-selected Home never receives vault control. */
     pair_or_fail(&home_vault, &end);
     int64_t r = vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0);
     if (r < 0) {
@@ -2590,7 +2609,13 @@ static void start_quic(void) {
  * The gateway may serve it once every boot or recovery client is visible to INSTANCE_INSPECT. */
 static void connect_home(void) {
     if (gateway_home != 0) {
-        tell_or_fail(to_gateway, SYS_BOOT_CLIENT, home_cell, 0, NULL, gateway_home);
+        tell_or_fail(
+            to_gateway,
+            SYS_BOOT_CLIENT,
+            system_root.ready ? NONE : home_cell,
+            0,
+            NULL,
+            gateway_home);
         gateway_home = 0;
     }
 }
@@ -2706,6 +2731,7 @@ static int64_t fs_payload_boot(int64_t root) {
 
 static void prepare_roles(void) {
     if (vault != NONE) {
+        binaries[vault].private_store = true;
         if (!init_data) {
             init_data = cell_set_root(cell_palloc(sizeof *init_data));
             memcpy(init_data->vault_label, binaries[vault].path, SYS_BOOT_PATH_MAX);
@@ -2715,7 +2741,7 @@ static void prepare_roles(void) {
         memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
     }
     system_labels();
-    if ((display_owner != NONE || system_root.ready) && gateway != NONE) {
+    if (display_owner != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
         tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (tree_read < 0) {
@@ -2723,13 +2749,14 @@ static void prepare_roles(void) {
         }
         SAY("init: the tree object: the compositor writes it, the gateway reads it\n");
     }
+    if (gpu_cell != NONE)
+        gpu_clients();
 }
+
+static void wire_session(void);
 
 static void wire(void) {
     prepare_roles();
-    if (gpu_cell != NONE) {
-        gpu_clients();
-    }
     if (replicator != NONE) {
         if (ap_client)
             start_paired_replicator();
@@ -2769,16 +2796,20 @@ static void wire(void) {
             fail("fs root grant");
         start_binary(fs_client, 0, grant);
     }
+    wire_session();
+}
+
+/* The packaged line and the source slot have selected their programs.
+ * Only the display and its graphical clients are replaced on a fault. */
+static void wire_session(void) {
     if (clipboard != NONE)
         start_clipboard();
+    if (gpu_cell != NONE)
+        start_gpu();
     if (display_owner != NONE && display_owner != home_cell)
         start_display();
-    if (gateway != NONE) {
+    if (gateway != NONE)
         start_gateway();
-    }
-    if (gpu_cell != NONE) {
-        start_gpu();
-    }
     if (vault != NONE) {
         start_vault();
     }
@@ -2834,7 +2865,8 @@ static void wire(void) {
      * a slot is the role's only while the cell runs, as after role_ended. */
     if (llm_cell != NONE && cell_of(llm_cell) == NULL)
         llm_cell = NONE;
-    connect_home();
+    if (!system_root.home_boot)
+        connect_home();
     /* What no role took: nobody holds the Display or reads the Input. */
     if (display_owner == NONE) {
         drop(display);
@@ -4892,6 +4924,7 @@ static const char* const root_labels[ROOT_ROLES] = {
 #define ROLE_HOME        5
 #define ROLE_QUIC        6
 #define ROLE_GARDENAP    7
+#define ROLE_CLIPBOARD   8
 #define ROLE_FS          9
 #define ROLE_FS_CLIENT   10
 #define ROLE_VAULT       11
@@ -5129,7 +5162,8 @@ static int64_t slot_hashes_load(void) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
                 /* A managed reboot also needs the authenticated build row. */
-                if (!memcmp(p->code, gateway_code, 32) || !memcmp(p->code, vault_code, 32))
+                if (!memcmp(p->code, gateway_code, 32) || !memcmp(p->code, vault_code, 32)
+                    || !memcmp(p->code, clipboard_code, 32))
                     memcpy(slot_hashes[slot_hash_count++], p->code, 32);
             }
             continue;
@@ -5930,8 +5964,6 @@ static void prepare_restart(struct restart* r) {
             memset(bytes + SCENE_PICTURE, 0, sizeof(struct scene_picture));
             /* The new loan removes this writable mapping. */
         }
-        if (to_gpu && pair_of(0, &gpu_display, &display_gpu) < 0)
-            fail("new GPU Channel");
         restarting.boot = display_inbox();
     } else {
         pair_or_fail(&restarting.scene, &restarting.boot);
@@ -5946,7 +5978,7 @@ static void prepare_restart(struct restart* r) {
 }
 
 static void restore_desktop(void) {
-    if (!desktop_count)
+    if (!desktop_count || system_root.home_boot)
         return;
     if (desktop_next == 0) {
         if (display_away || tree_away)
@@ -5980,6 +6012,11 @@ static void restore_desktop(void) {
                 }
                 prepare_restart(r);
             }
+            if (system_root.replies && r->home) {
+                spawn_home(restarting.boot);
+                restarting.boot = 0;
+                return;
+            }
             k = restart_cell(r);
         }
         if (k == SYS_E_BUSY)
@@ -6001,11 +6038,6 @@ static void restore_desktop(void) {
         if (desktop_next == 0) {
             display_owner = k;
             awaiting_frame = 1;
-            if (to_gpu) {
-                cell_of(k)->gpu_client = 1;
-                tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, display_name, gpu_display);
-                gpu_display = 0;
-            }
             grant_display();
         } else {
             tell_or_fail(
@@ -6034,6 +6066,10 @@ static void exited(const struct sys_boot_message* m) {
             fail("Source ended");
         if (k == gateway)
             fail("desktop: gateway ended");
+        if (k == gpu_cell)
+            fail("desktop: GPU stream ended");
+        if (k == display_owner && (!system_root.confirmed || !m->code))
+            fail("desktop: display owner ended");
     }
     if (to_gateway != 0 && !(ours && k == gateway) && (!system_root.ready || system_root.managed)) {
         struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
@@ -6324,7 +6360,8 @@ static int holds_role(uint64_t cell) {
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
 static int64_t start_request(struct init_request* q, int* later, uint64_t* incarnation) {
-    if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
+    /* Reserve the display record and send DISPLAY before the first CLIENT. */
+    if (desktop_count || system_root.home_boot)
         return SYS_E_BUSY;
     if (q->incarnation) {
         /* A build can outlive the app selected in Home. Never follow a
@@ -6804,7 +6841,14 @@ static void lifecycle(const struct sys_event* e) {
         if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
             && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
         {
-            SAY("init: replacement compositor presented its first frame\n");
+            if (system_root.replies && !system_root.confirmed) {
+                int64_t shown = 1;
+                if (cell_msg_send(system_root.replies, &shown, sizeof shown, NULL, 0, SYS_MSG_NOW)
+                    < 0)
+                    fail("cannot acknowledge desktop presentation");
+            } else {
+                SAY("init: replacement compositor presented its first frame\n");
+            }
             awaiting_frame = 0;
         }
         for (uint32_t i = 0; i < e->ncaps; i++)
@@ -6822,27 +6866,6 @@ static void lifecycle(const struct sys_event* e) {
             default:              fail("an event init does not expect");
         }
     }
-}
-
-/* The selected root may request the graphical devices once, before
- * readiness. Move them together, with TRANSFER for the next hop but no
- * DUPLICATE. The slots match Devices in sys.desktop.root. Never wait for
- * a supplied reader. */
-static void source_devices(int64_t reply) {
-    if (!gpu || !gpu_ring)
-        fail("source root needs a GPU port (display=1 or offscreen=1)");
-    const struct sys_cap_slot slots[4] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    const uint32_t            rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER;
-    const struct sys_attachment devices[] = {
-        { (uint64_t)display, rw, SYS_CAP_MOVE },
-        { (uint64_t)input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
-        { (uint64_t)gpu_ring, rw, SYS_CAP_MOVE },
-        { (uint64_t)gpu, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
-    };
-    if (cell_msg_send_attached(reply, slots, sizeof slots, devices, 4, SYS_MSG_NOW) < 0)
-        fail("cannot deliver source root devices");
-    display = input_read = gpu_ring = gpu = 0;
-    drop(reply);
 }
 
 /* A managed minimal root can declare readiness without taking the port.
@@ -6936,7 +6959,9 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
 /* A slot pins bytes. To grant authority, additionally require the local
  * program's authenticated build to name that very object. Never compile
  * while deciding which services can receive management endpoints. */
-static bool verified_service(int64_t slot, const uint8_t code[32]) {
+static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
+    if (!build_jobs || memcmp(code, expected, 32))
+        return false;
     uint8_t             key[COMPILED_KEY];
     struct build_result result;
     compiled_key(key, code, active_toolchain);
@@ -6944,22 +6969,33 @@ static bool verified_service(int64_t slot, const uint8_t code[32]) {
     return o >= 0 && o + 1 == binaries[slot].object;
 }
 
-/* sys.desktop.root.Services. Neither the root nor a forwarded writer
- * can stand in for the management gateway or the vault. */
+/* sys.desktop.root.Services. Init keeps the administration channels. */
 struct services {
-    uint8_t source[32], gateway[32], vault[32];
+    uint8_t source[32], gateway[32], vault[32], clipboard[32], gpu[32];
 };
 
 static void source_services(const struct services* q) {
+    if (!gpu || !gpu_ring)
+        fail("source root needs a GPU port (display=1 or offscreen=1)");
     source_cell = source_role(ROLE_SOURCE, q->source, "source");
     gateway = source_role(ROLE_GATEWAY, q->gateway, "#gateway");
+    clipboard = source_role(ROLE_CLIPBOARD, q->clipboard, "#clipboard");
+    gpu_cell = source_role(ROLE_GPU, q->gpu, "#gpu");
+    /* The G root contributes one display client, its named Home child. */
+    home_cell = display_owner = 0;
     int64_t index = start_source();
-    system_root.managed =
-        agent && build_jobs && !memcmp(q->gateway, gateway_code, 32)
-        && verified_service(gateway, gateway_code);
+    system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
+    /* An offline desktop can run a local session. Only the authenticated
+     * service may receive the device or serve operator-launched clients. */
+    if (!verified_service(clipboard, q->clipboard, clipboard_code)) {
+        if (system_root.managed)
+            fail("clipboard differs from boot manifest");
+        drop(clipboard_device);
+        clipboard_device = 0;
+    }
     if (system_root.managed && vault_port) {
         vault = source_role(ROLE_VAULT, q->vault, "vault");
-        if (memcmp(q->vault, vault_code, 32) || !verified_service(vault, vault_code))
+        if (!verified_service(vault, q->vault, vault_code))
             fail("vault differs from boot manifest");
     }
     /* Reserve the labels from the binary table before switching to the
@@ -6968,33 +7004,130 @@ static void source_services(const struct services* q) {
     source_cell = index;
 }
 
-/* Source has opened its graph. Only the scene writer and Home's
- * directional channels travel back through the root's reply writer. */
-static void source_link(void) {
-    start_gateway();
-    if (vault != NONE)
-        start_vault();
-    connect_home();
-    int64_t               tx = cell_cap_clone(home_gateway, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
-    struct sys_cap_slot   slots[3] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    struct sys_attachment caps[] = {
-        { (uint64_t)tree, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
-        { (uint64_t)tx, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
-        { (uint64_t)home_gateway, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE }
-    };
-    if (tx < 0
-        || cell_msg_send_attached(system_root.pending, slots, sizeof slots, caps, 3, SYS_MSG_NOW)
-               < 0)
-        fail("cannot deliver desktop link");
-    drop(system_root.pending);
-    system_root.pending = tree = home_gateway = 0;
+/* Send only an empty, nontransferable reader over the parent's channel.
+ * Before sending any grants, check that the unique receiver is in the
+ * named child's table. A path or a reply from the parent proves neither. */
+static bool home_reader(uint32_t index) {
+    struct sys_inspect_cap writer;
+    uint64_t               slot = SYS_HANDLE_INDEX((uint64_t)system_root.home_writer);
+    if (hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)&writer,
+            sizeof writer,
+            SYS_INSPECT_CAPS,
+            self_index,
+            slot)
+            != 1
+        || writer.slot != slot || writer.peer < 0)
+        return false;
+    for (uint64_t first = 1; first <= UINT16_MAX;) {
+        int64_t n = hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)inspect_caps,
+            sizeof inspect_caps,
+            SYS_INSPECT_CAPS,
+            index,
+            first);
+        if (n <= 0)
+            return false;
+        for (int64_t i = 0; i < n; i++) {
+            const struct sys_inspect_cap* cap = &inspect_caps[i];
+            if (cap->object == writer.peer && cap->peer == writer.object
+                && cap->rights == SYS_RIGHT_RECV)
+                return true;
+        }
+        first = (uint64_t)inspect_caps[n - 1].slot + 1;
+    }
+    return false;
+}
+
+/* A source root cannot nominate another cell by index. Only its live
+ * named child "home" can have this path in the root's share. Capture
+ * the incarnation before lending the Display, just as CELL_SPAWN does
+ * for init's own starts. */
+static void home_started(void) {
+    drop(system_root.handoff);
+    system_root.handoff = 0;
+    struct sys_inspect_cell page[16];
+    for (uint64_t first = 0; first < SYS_CELL_INDEX_LIMIT;) {
+        int64_t n = hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)page,
+            sizeof page,
+            SYS_INSPECT_CELLS,
+            first,
+            0);
+        if (n <= 0)
+            break;
+        for (int64_t i = 0; i < n; i++) {
+            const struct sys_inspect_cell* c = &page[i];
+            if (c->share == 0 && !memcmp(c->name, "#system.home", sizeof "#system.home")
+                && (c->state == SYS_CELL_STATE_RUNNABLE || c->state == SYS_CELL_STATE_WAITING))
+            {
+                struct sys_inspect_cell live;
+                if (!home_reader(c->index)
+                    || hcall(
+                           SYS_OP_INSTANCE_INSPECT,
+                           instance_,
+                           (uint64_t)&live,
+                           sizeof live,
+                           SYS_INSPECT_CELLS,
+                           c->index,
+                           0)
+                           != 1
+                    || live.index != c->index || live.incarnation != c->incarnation)
+                    fail("Home does not hold the grant reader");
+                system_root.home_index = c->index;
+                system_root.home_incarnation = c->incarnation;
+                return;
+            }
+        }
+        first = page[n - 1].index + 1;
+    }
+    fail("desktop: display owner ended during startup");
+}
+
+/* A previous occupant's EXITED can still be queued. Its record must
+ * retire before we wire the new owner or send GPU traffic for its slot. */
+static void wire_home(void) {
+    if (!system_root.home_incarnation || cell_of(system_root.home_index))
+        return;
+    home_cell = display_owner = system_root.home_index;
+    struct started made = { .incarnation = system_root.home_incarnation };
+    struct cell*   c = cell_add(home_cell, &made);
+    display_name = "#system.home";
+    if (!c || finish(c, 0, made.incarnation, 0, 0, display_name) != home_cell)
+        fail("cannot record Home");
+    system_root.home_incarnation = 0;
+    struct sys_attachment a = { (uint64_t)system_root.home_boot, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+    uint64_t              reader = 0;
+    if (cell_msg_send_attached(system_root.home_writer, &reader, sizeof reader, &a, 1, SYS_MSG_NOW)
+        < 0)
+        fail("cannot deliver Home grants");
+    drop(system_root.home_writer);
+    system_root.home_writer = system_root.home_boot = 0;
+    awaiting_frame = 1;
+    grant_display();
+    if (desktop_count)
+        desktop_next++;
+    else
+        connect_home();
 }
 
 static bool source_event(const struct sys_event* e) {
-    if (system_root.pending && e->kind == SYS_EVENT_READY
+    if (system_root.handoff && e->endpoint == (uint64_t)system_root.handoff
+        && e->kind == SYS_EVENT_TAKEN)
+    {
+        home_started();
+        return true;
+    }
+    if (system_root.replies && !to_gateway && e->kind == SYS_EVENT_READY
         && e->endpoint == (uint64_t)cell_of(source_cell)->handle)
     {
-        source_link();
+        wire_session();
         return true;
     }
     if (e->kind != SYS_EVENT_MESSAGE)
@@ -7012,26 +7145,36 @@ static bool source_event(const struct sys_event* e) {
     }
     if (e->endpoint != (uint64_t)system_root.ready)
         return false;
-    if (system_root.confirmed || system_root.pending)
-        fail("unexpected source root message");
-    if (e->size == sizeof(struct services) && e->ncaps == 1 && gateway == NONE && !display) {
-        struct services q;
-        memcpy(&q, e->payload, sizeof q);
-        system_root.pending = (int64_t)e->caps[0];
-        source_services(&q);
-        return true;
-    }
     int64_t signal = 0;
     if (e->size == sizeof signal)
         memcpy(&signal, e->payload, sizeof signal);
-    if (signal == 2 && e->ncaps == 1 && display && gateway == NONE) {
-        source_devices((int64_t)e->caps[0]);
+    if (signal == 2 && e->ncaps == 1 && system_root.home_boot && !system_root.home_writer) {
+        system_root.handoff = (int64_t)e->caps[0];
+        int64_t reader;
+        system_root.home_writer = cell_channel_create(
+            1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
+        if (system_root.home_writer < 0)
+            fail("Home grant channel");
+        struct sys_attachment a = { (uint64_t)reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+        uint64_t              word = 0;
+        int64_t r = cell_msg_send_attached(system_root.handoff, &word, sizeof word, &a, 1, 0);
+        if (r < 0)
+            fail("cannot send Home grant reader");
+        if (!r)
+            home_started();
         return true;
     }
-    if (signal != 1 || e->ncaps != (gateway != NONE))
+    if (system_root.confirmed || system_root.home_boot)
+        fail("unexpected source root message");
+    if (e->size == sizeof(struct services) && e->ncaps == 1 && !system_root.replies) {
+        struct services q;
+        memcpy(&q, e->payload, sizeof q);
+        system_root.replies = (int64_t)e->caps[0];
+        source_services(&q);
+        return true;
+    }
+    if (signal != 1 || e->ncaps || (system_root.replies && (!to_gateway || awaiting_frame)))
         fail("invalid source root message");
-    if (gateway != NONE)
-        to_display = (int64_t)e->caps[0];
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
     SAY("init: G root ready");
@@ -7127,6 +7270,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (vault_ending & (1u << i))
                 end_vault_client(i);
         restore_fs();
+        wire_home();
         restore_desktop();
         if (display_clipboard_reply != 0)
             deliver_display_clipboard();

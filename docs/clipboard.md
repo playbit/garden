@@ -2,7 +2,7 @@
 
 A clipboard offer lists items in order. Each item lists its representations in order. A representation has an exact UTF-8 type identifier and either eager bytes or a provider that can produce those bytes. Reading the offer's types never runs a provider. An offer with zero items clears the clipboard. Each item must declare at least one format. An empty representation completes successfully with zero bytes. A provider that has exited returns a failure.
 
-The desktop's clipboard cell owns eager bytes in session RAM. The compositor publishes the selected bytes of a selectable scene group on Command-C. It routes the other copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
+The desktop's clipboard cell owns eager bytes in session RAM. The compositor publishes the selected bytes of a selectable scene group on Command-C. It routes the other copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a read/write clone without delegation rights. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
 
 The optional `virt clipboard` grant accepts `READ`, `WRITE`, or both.
 `READ` authorizes native import and reading a representation from that
@@ -43,7 +43,11 @@ The fixed fields, limits and operation numbers are in [cell/clipboard.h](../cell
 
 ## Garden clients
 
-Init starts the optional `clipboard=` role and gives Home one private channel.
+The packaged `clipboard=` role and the [G desktop root](source.md#8-init-and-the-root-function)
+select the same `sys.clipboard.main`. Init alone holds the service’s
+administration channel. It grants Home one private channel. A source
+boot requires a [verified clipboard build](source-build.md#the-private-compiler-endpoint)
+for device access. Compiler-free boots use the local session.
 A program launched by `garden start HASH LABEL clipboard` or
 `garden load BINARY clipboard` obtains its independent channel using
 `std.clipboard.open`. Add `client` to receive the scene channel too. A
@@ -103,6 +107,15 @@ sequenceDiagram
 `gmake test-clipboard-macos` drives the production bridge with a native source and reader in separate processes and a unique private pasteboard. The fixture uses two items with different ordered type lists, embedded zeros and a 262,147-byte promised value that crosses Bedrock’s output ring four times. It checks callback counts after enumeration and after a selective read, repopulates the pasteboard from the imported bytes with promises, and verifies a native reader obtains every original byte. It also checks a replaced generation, focus loss and an unarmed Paste. Eight consecutive native requests time out after partial data. The test checks each cancellation, sends late replies, then reads an external replacement through the same session.
 
 `python3 tools/test-clipboard-roundtrip.py` drives the same fixture through the running Garden desktop. It builds an isolated `ClipboardTest.app` using the production VM runner, window and bridge. Its test-only keyboard driver supplies key-window state inside the fixture, dispatches synthetic AppKit events to the background window’s responder and acknowledges delivery. This test needs an unlocked macOS session. The test selects a private pasteboard with a UUID in `GARDEN_TEST_PASTEBOARD`. The regular Garden.app always uses the system pasteboard. The driver simulates focus loss with the window’s resign-key notification and replaces the source in a separate test. Both invalidate an outstanding read.
+
+`python3 tests/desktop-start.py` types in the source-booted Home composer,
+copies, clears and pastes the text, then clears it again. After a display
+fault the replacement Home pastes the same text from the surviving service.
+A second fault leaves eight reads pending until the provider stops. The
+reader then receives all eight provider-loss replies. The test also stages
+an edited service and checks that a managed boot refuses it.
+Add `--native` to inspect the device holders and read back text from a
+private AppKit pasteboard. This publication test works while the display sleeps.
 
 `python3 tests/desktop/clipboard.py` boots offscreen, where the virtual clipboard device is absent. It publishes eager text, empty bytes and a promise and reads all three locally. A separate provider publishes the same fixture. The test faults the running compositor, then reads all three representations from the restarted client. After the provider exits, its promise reports provider loss and both eager values remain available. A paused reader and an independent reader each verify a 32-format manifest and 100,001-byte eager and promised values. A paused provider can also be replaced while eight reads are outstanding.
 

@@ -379,7 +379,7 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming Home, the gateway, Source and the GPU relay, collects the binary
+root naming Home, the gateway, Source, vault, clipboard and GPU relay, collects the binary
 cache, checks the surviving Home image over 1 MiB and boots again without the network
 or compiler. In a copy of Home it changes a sidebar label and checks
 that a pointer click opens Source and typing reaches the composer. Losing
@@ -448,7 +448,7 @@ disk boots current twice, then boots good and prints the first edition.
 
 After `gmake`, put the Bedrock and Source digests and a root function
 beside a copy of the libraries. A management boot imports them. The hash
-names the whole desktop, including Home, Source, the gateway, vault and GPU relay.
+names the whole desktop, including Home, Source, the gateway, vault, clipboard and GPU relay.
 Use the profile's `disk.img` outside the guest share so the runner can
 [authenticate the staged builds](source-build.md#the-private-compiler-endpoint)
 on the next boot.
@@ -479,7 +479,8 @@ garden boot background=1 network=0 "$desktop"
 
 The CLI stages a missing selection on this disk and streams the console
 until interrupted. Under This instance, open `#gateway` to see
-the gateway’s read-only Instance. The GPU relay is `#system#0`.
+the gateway’s read-only Instance. The GPU relay is `#gpu` and the session
+clipboard is `#clipboard`.
 For unnamed children the number in parentheses is the slot in `garden cells`.
 Open Source and select `sys.desktop.root.run` to read its stored definition.
 Close the window or interrupt the foreground command.
@@ -518,7 +519,10 @@ and halt without application management.
 
 Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
-retirement and a modified gateway. `python3 tests/boot-source.py` exercises
+retirement and a modified gateway. The test also copies text in Home,
+faults the display owner and pastes into the replacement Home. Add
+`--native` to [verify the clipboard device](clipboard.md) with an isolated
+pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good.
 
 ### Boot a shared G system

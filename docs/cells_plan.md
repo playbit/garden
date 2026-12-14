@@ -154,7 +154,7 @@ not measured. That measurement comes before any of this work.
 at construction. [Lifetime rule](concurrency.md#channel-placement) ·
 [Current promotion](lang.md#channels-across-cells)
 
-In [desktop startup](../src/sys/desktop/root.g), the launcher puts two
+For example, suppose a G launcher puts two
 messages containing other endpoints on Home's Channel before it starts
 Home. The compiler can see where the reader goes. Both messages go
 straight to the final queue. Starting Home transfers only the reader.
