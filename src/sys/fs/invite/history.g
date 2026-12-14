@@ -79,7 +79,7 @@ fn sendbytes p ref Port, bytes str -> bool = {
     let n = if bytes.len - pos > 3000 then 3000 else bytes.len - pos
     var chunk = arr 3002 byte
     store chunk 0 (u16 n)
-    for i in 0..n { chunk[i + 2] = bytes[pos + i] }
+    std.blit chunk[2..2 + n] bytes[pos..pos + n]
     if !reply p 0 chunk[0..n + 2] then return false
     pos = pos + n
   }

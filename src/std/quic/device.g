@@ -9,7 +9,7 @@ fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
   if bytes.len == 0 || bytes.len > 1452 then return false
   var pkt = arr 1460 byte
   store pkt 0 Datagram { 1, peer.port, peer.ip }
-  for i in 0..bytes.len { pkt[8 + i] = bytes[i] }
+  blit pkt[8..8 + bytes.len] bytes
   sendraw g.udp pkt[0..8 + bytes.len] None
 }
 

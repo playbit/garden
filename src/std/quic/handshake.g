@@ -129,22 +129,22 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
     }
   } else {
     if let pub = p256dh.share otherseed then {
-      for i in 0..65 { other[i] = pub[i] }
-      for i in 0..32 { s.ephemeral.pscalar[i] = otherseed[i] }
+      blit other[0..65] pub
+      blit s.ephemeral.pscalar otherseed
     } else {
       s.failed = true
       return copy ""
     }
   }
-  for i in 0..32 { s.ephemeral.xscalar[i] = scalar[i] }
-  for i in 0..ca.len { s.ca[i] = ca[i] }
+  blit s.ephemeral.xscalar scalar
+  blit s.ca[0..ca.len] ca
   s.casize = ca.len
   s.pqpin = x509.mldsapin ca
-  for i in 0..name.len { s.host[i] = name[i] }
+  blit s.host[0..name.len] name
   s.hostsize = name.len
-  for i in 0..alpn.len { s.alpn[i] = alpn[i] }
+  blit s.alpn[0..alpn.len] alpn
   s.alpnsize = alpn.len
-  for i in 0..originaldcid.len { s.original[i] = originaldcid[i] }
+  blit s.original[0..originaldcid.len] originaldcid
   s.originalsize = originaldcid.len
   s.phase = 1
   var context = arr 96 byte
@@ -173,7 +173,7 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
     let secret = crypto.hmac (arr 32 byte) s.psk
     s.earlywrite = crypto.traffic (crypto.expand secret "c e traffic" (sha256 client) 32)
   }
-  for i in 0..client.len { s.transcript[i] = client[i] }
+  blit s.transcript[0..client.len] client
   s.used = client.len
   client
 }
@@ -200,7 +200,7 @@ fn refused s ref State, code int -> bool = {
 
 fn record s ref State, bytes str -> bool = {
   if bytes.len > s.transcript.len - s.used then return refused s errors.CRYPTO_BUFFER_EXCEEDED
-  for i in 0..bytes.len { s.transcript[s.used + i] = bytes[i] }
+  blit s.transcript[s.used..s.used + bytes.len] bytes
   s.used = s.used + bytes.len
   true
 }
@@ -237,7 +237,7 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
       }
       2 => {
         if n != 16 then return false
-        for i in 0..16 { out.token[i] = b[i] }
+        blit out.token b
         out.hastoken = true
       }
       12 => { if n != 0 then return false }
@@ -246,8 +246,8 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
         let size = int b[24]
         if x509.equal b[25..25 + size] peerscid then return false
         out.preferred = PeerID { valid = true, seq = 1, size = size }
-        for i in 0..size { out.preferred.bytes[i] = b[25 + i] }
-        for i in 0..16 { out.preferred.token[i] = b[25 + size + i] }
+        blit out.preferred.bytes[0..size] b[25..25 + size]
+        blit out.preferred.token b[25 + size..n]
       }
       _ => if kind <= 14 then {
         var pos = 0
@@ -480,7 +480,7 @@ fn ticket s ref State, bytes str, wall int, now int -> int = {
     var out = Ticket { size = size, ageadd = ageadd, received = now, issued = wall, authuntil = s.authuntil, authdeadline = s.authdeadline, scope = s.scope, early = early }
     out.validuntil = if wall + lifetime < s.authuntil then wall + lifetime else s.authuntil
     out.psk = crypto.expand s.resmaster "resumption" bytes[noncepos..noncepos + nonce] 32
-    for i in 0..size { out.bytes[i] = bytes[ticketpos + i] }
+    blit out.bytes[0..size] bytes[ticketpos..ticketpos + size]
     out.group = s.group
     out.params = Params { idlems = s.params.idlems, data = s.params.data, bidilocal = s.params.bidilocal, bidiremote = s.params.bidiremote, streams = s.params.streams, unidata = s.params.unidata, unistreams = s.params.unistreams, activeids = s.params.activeids }
     s.newticket = out
@@ -571,7 +571,7 @@ fn recordsize bytes str, pos int, end int, capacity int -> int = {
 fn slidetickets s ref State = {
   let count = s.tused
   assert count > 0 && count <= s.tready
-  for i in 0..s.tickets.len - count { s.tickets[i] = s.tickets[count + i] }
+  blit s.tickets[0..s.tickets.len - count] s.tickets[count..s.tickets.len]
   let shift = byte (count % 8)
   for i in 0..s.tseen.len {
     let j = i + count / 8

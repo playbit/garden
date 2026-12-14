@@ -72,7 +72,7 @@ fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
   store bytes 88 (publication.token row.fields.body.stamp)
   store bytes 112 (publication.token row.fields.kind.stamp)
   store bytes 136 (publication.token row.fields.alias.stamp)
-  for j in 0..row.name.len { bytes[160 + j] = row.name[j] }
+  std.blit bytes[160..160 + row.name.len] row.name
   var digest = sha256 bytes[0..160 + row.name.len]
   for h in heads {
     var next = arr 56 byte

@@ -87,6 +87,24 @@ fn snapshots = {
   finalbyte[8] = ap.JOINED
   assert send replies (copy finalbyte[0..9])
   assert (ap.readframe partial s).len == 0
+
+  -- The first length straddles reads. Its last payload byte arrives
+  -- with a complete second frame, which needs no further stream read.
+  let requests, _ = channel arr byte 2
+  let pieces, input = channel arr byte 2
+  var stream = quic.Stream { requests, input }
+  var split = ap.Reader { end = 3 }
+  var packet = arr 16 byte
+  store packet 0 quic.Header { op = quic.WaitRead }
+  packet[8] = 3
+  std.blit packet[9..11] "ab"
+  assert send pieces (copy packet[0..11])
+  std.blit packet[8..16] "c\0\0\0\0def"
+  packet[12] = 3
+  assert send pieces (copy packet[0..16])
+  drop pieces
+  assert ap.equal (ap.readframe split stream) "abc"
+  assert ap.equal (ap.readframe split stream) "def"
 }
 
 -- The full source record spans two local Channel messages. A new header

@@ -242,7 +242,7 @@ fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file
 -- session grant. Use next and close just as for a directory listing.
 fn refs s ref Session, blob Digest -> Result = {
   var q = Request { op = REFS, count = blob.len }
-  for i in 0..blob.len { q.data[i] = blob[i] }
+  blit q.data[0..blob.len] blob
   result (call s q)
 }
 
@@ -258,14 +258,14 @@ fn read s ref Session, file Token, offset int, dest view byte -> Status, int = {
   let n = if dest.len < CHUNK then dest.len else CHUNK
   var r = call s { op = GET, file = file, offset = offset, count = n }
   if r.count < 0 || r.count > n then return Damaged, 0
-  for i in 0..r.count { dest[i] = r.data[i] }
+  blit dest[0..r.count] r.data[0..r.count]
   return r.status, r.count
 }
 
 fn write s ref Session, file Token, offset int, bytes str -> Status, int = {
   let n = if bytes.len < CHUNK then bytes.len else CHUNK
   var q = Request { op = PUT, file = file, offset = offset, count = n }
-  for i in 0..n { q.data[i] = bytes[i] }
+  blit q.data[0..n] bytes[0..n]
   var r = call s q
   return r.status, r.count
 }
@@ -319,7 +319,7 @@ type BlobInfo = arr 64 byte
 fn blobinfo length int, created int, modified int, payload Digest -> BlobInfo = {
   assert length >= 0
   var d = arr 64 byte
-  for i in 0..8 { d[i] = "GRDNBLB1"[i] }
+  blit d[0..8] "GRDNBLB1"
   store d 8 length
   store d 16 created
   store d 24 modified

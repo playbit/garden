@@ -136,7 +136,7 @@ fn unpack bytes str, mode int -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > LIMIT || !blobs.same bytes[0..8] "GRDNCPY1" then return fs.Invalid
   var sourcefs = arr 16 byte
-  for i in 0..16 { sourcefs[i] = bytes[8 + i] }
+  std.blit sourcefs bytes[8..24]
   let count = load int bytes 24
   if count < 1 || count > tree.NODES || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Invalid
   if !copies.room nextid count lastid then return fs.Full
@@ -206,7 +206,7 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
     if size < q.count || size > LIMIT then return fs.Reply { status = fs.Invalid }
     if let bytes = map mem then {
       if let localmem = memcreate ((q.count + 4095) / 4096 * 4096) then if let packet = map localmem then {
-        for j in 0..q.count { packet[j] = bytes[j] }
+        std.blit packet[0..q.count] bytes[0..q.count]
         let end = q.count - TAG
         let tag = std.quic.crypto.hmac domain (sha256 packet[0..end])
         var different = byte 0

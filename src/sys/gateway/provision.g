@@ -28,8 +28,8 @@ fn apply state ref State, selectonly bool, p str -> int = {
     if result >= 0 && state.prefix == 0 then {
       state.prefix = prefix
       state.total = prefix + p.len - tail
-      for i in 0..prefix { state.profile[i] = p[i] }
-      for i in tail..p.len { state.profile[prefix + i - tail] = p[i] }
+      std.blit state.profile[0..prefix] p[0..prefix]
+      std.blit state.profile[prefix..state.total] p[tail..p.len]
     }
     return result
   }

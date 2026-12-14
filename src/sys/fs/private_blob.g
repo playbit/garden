@@ -39,7 +39,7 @@ fn cipher domain ref Domain, salt str, payload bool -> Cipher = {
   store c.aad 0 (load u64 "GRDNEBL1" 0)
   store c.aad 8 domain.filesystem
   store c.aad 24 domain.epoch
-  for i in 0..32 { c.aad[56 + i] = salt[i] }
+  std.blit c.aad[56..88] salt[0..32]
   c.aad[88] = if payload then byte 2 else byte 1
   let key = if payload then std.quic.crypto.hmac domain.payload c.aad[0..89] else std.quic.crypto.hmac domain.descriptor c.aad[0..89]
   c.rounds = std.ap.crypto.schedule key
@@ -65,7 +65,7 @@ fn parse domain ref Domain, bytes str -> blobs.Status, Revision = {
   if bytes.len != DESCRIPTOR || !blobs.same bytes[0..8] "GRDNEBL1" then return blobs.Integrity, Revision { }
   let c = cipher domain bytes[8..40] false
   var body = arr 112 byte
-  for i in 0..112 { body[i] = bytes[40 + i] }
+  std.blit body bytes[40..DESCRIPTOR]
   if !std.quic.crypto.gcmopen c.rounds (arr 12 byte) 0 c.aad[0..89] body then return blobs.Integrity, Revision { }
   if !blobs.same body[0..8] "GRDNBLB1" then return blobs.Integrity, Revision { }
   let size = load int body 8
@@ -120,7 +120,7 @@ fn draftchunk c ref Cipher, file int, size int, index int -> blobs.Status = {
     let read = cache.editread file (blobs.HEADER + pos) body[0..n]
     if read < 0 then return blobs.failure read
   } else {
-    for j in 0..n { body[j] = stages[file][pos + j] }
+    std.blit body[0..n] stages[file][pos..pos + n]
   }
   writechunk c (SEAL_SLOT + file) size index body[0..n + 16] true
 }
@@ -274,7 +274,7 @@ fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, pr
       for b in meta.base { push base b }
       if let input = meta.body then {
         let read = transfer.receivebody input bytes.len { pos data =>
-          for i in 0..data.len { bytes[pos + i] = data[i] }
+          std.blit bytes[pos..pos + data.len] data
           blobs.Ok
         }
         if read != blobs.Ok then return blobs.Result { status = read }

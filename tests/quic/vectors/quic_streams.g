@@ -172,6 +172,20 @@ fn sendwindow = {
   assert st.slots[0].acked == 131072 && quic.streams.needed st first && !quic.streams.needed st second
   quic.streams.acknowledge st first
   assert st.slots[0].acked == 131078
+
+  -- Leave three bytes at the end of the ring. Both the write and the
+  -- final STREAM frame must split at the same physical boundary.
+  let boundary = 131072 + st.slots[0].tx.len
+  while st.slots[0].written < boundary - 3 {
+    let n = quic.streams.minimum data.len (boundary - 3 - st.slots[0].written)
+    assert quic.streams.write st 0 data[0..n] == quic.Ok
+    let frame = quic.streams.next st
+    quic.streams.acknowledge st frame
+  }
+  assert quic.streams.write st 0 "abcdef" == quic.Ok
+  assert quic.streams.finish st 0 == quic.Ok
+  let last = quic.streams.next st
+  assert last[0] == 15 && same last[last.len - 6..last.len] "abcdef"
 }
 
 -- Reject malformed length and byte accounted beyond the connection cap.

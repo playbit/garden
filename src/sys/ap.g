@@ -65,8 +65,8 @@ fn publicprofile -> Profile = {
   let name = "ap.playbit.garden"
   var p = Profile { port = 443, uploadidport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_4.len }
   for b in "https://blob.garden" { push p.readbase b }
-  for i in 0..name.len { p.name[i] = name[i] }
-  for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_4[i] }
+  std.blit p.name[0..name.len] name
+  std.blit p.ca[0..p.casize] AMAZON_ROOT_CA_4
   p
 }
 
@@ -126,17 +126,17 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
   enrolling = Enrollment { }
   if parts.prefix != parts.suffix then {
     enrolling.slot = record[parts.prefix]
-    for i in 0..16 { enrolling.account[i] = record[parts.prefix + 1 + i] }
+    std.blit enrolling.account record[parts.prefix + 1..parts.prefix + 17]
     for b in record[parts.prefix + 17..parts.suffix] { push enrolling.email b }
   }
   if record[0] == 0 then return Some (publicprofile ())
   var p = Profile { port = wireport record 5, uploadidport = wireport record (record.len - 2), namesize = int record[7] }
-  for i in 0..4 { p.ip[i] = record[1 + i] }
-  for i in 0..p.namesize { p.name[i] = record[10 + i] }
+  std.blit p.ip record[1..5]
+  std.blit p.name[0..p.namesize] record[10..10 + p.namesize]
   p.casize = parts.prefix - 10 - p.namesize
-  for i in 0..p.casize { p.ca[i] = record[10 + p.namesize + i] }
+  std.blit p.ca[0..p.casize] record[10 + p.namesize..parts.prefix]
   p.readcasize = parts.readcaend - parts.suffix
-  for i in 0..p.readcasize { p.ca[p.casize + i] = record[parts.suffix + i] }
+  std.blit p.ca[p.casize..p.casize + p.readcasize] record[parts.suffix..parts.readcaend]
   for b in record[parts.readcaend + 2..parts.baseend] { push p.readbase b }
   Some p
 }
@@ -204,7 +204,7 @@ fn fragment source ref Source, chunk str -> arr byte = {
   if chunk.len == 1 && chunk[0] == 0 then return copy "\0"
   if chunk[0] == 255 then {
     if source.need == 0 || chunk.len != source.need - source.used + 1 then panic "source fragment"
-    for i in 1..chunk.len { source.pending[source.used + i - 1] = chunk[i] }
+    std.blit source.pending[source.used..source.need] chunk[1..chunk.len]
     let n = source.need
     source.need = 0
     return copy source.pending[0..n]
@@ -217,7 +217,7 @@ fn fragment source ref Source, chunk str -> arr byte = {
   if chunk.len != 4000 then panic "source fragment length"
   source.used = chunk.len - 2
   source.need = n
-  for i in 0..source.used { source.pending[i] = chunk[2 + i] }
+  std.blit source.pending[0..source.used] chunk[2..chunk.len]
   copy ""
 }
 
@@ -238,7 +238,7 @@ fn notify source ref Source, op byte, data str -> bool = {
   bytes[0] = byte (n / 256)
   bytes[1] = byte (n % 256)
   bytes[2] = op
-  for i in 0..data.len { bytes[3 + i] = data[i] }
+  std.blit bytes[3..3 + data.len] data
   let end = if 2 + n < 4000 then 2 + n else 4000
   let deadline = monotime () + 5sec
   if !sendpart source bytes[0..end] deadline then return false
@@ -263,8 +263,8 @@ fn choose t ref Transfer, source ref Source, data str -> bool = {
   if data.len == 0 then return false
   if data.len != 41 || !(data[0] == PUBLISH || data[0] == FETCH) then return false
   t = Transfer { mode = data[0] }
-  for i in 0..32 { t.root[i] = data[i + 1] }
-  for i in 0..8 { t.attempt[i] = data[33 + i] }
+  std.blit t.root data[1..33]
+  std.blit t.attempt data[33..41]
   true
 }
 
@@ -287,7 +287,7 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, ver
   let op = data[2]
   if t.mode == FETCH && op == GET then {
     if data.len != 43 || !std.ap.equal t.root data[11..43] then return true
-    for i in 0..8 { t.request[i] = id[i] }
+    std.blit t.request id
   } else if !std.ap.equal id t.request then return true
   if !transmit state s version t.peer data[1..data.len] then return false
   pending = PendingRecord { peer = t.peer, seq = state.seq, deadline = monotime () + 5sec }
@@ -331,12 +331,12 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, ve
     if event.data.len != 42 || ap.equal event.data[2..10] zeroid || !ap.equal event.data[10..42] t.root then return true
     if !ap.equal t.peer empty && (!ap.equal t.peer event.sender || !ap.equal t.request event.data[2..10]) then {
       var refused = arr 10 byte
-      for i in 0..10 { refused[i] = event.data[i] }
+      std.blit refused event.data[0..10]
       refused[1] = REFUSED
       return transmit state s version event.sender refused
     }
     t.peer = event.sender
-    for i in 0..8 { t.request[i] = event.data[2 + i] }
+    std.blit t.request event.data[2..10]
   }
   if !ap.equal event.sender t.peer || !ap.equal event.data[2..10] t.request then return true
   if t.mode == PUBLISH && op != GET && op != WANT then return true
@@ -388,7 +388,7 @@ fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime
 fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest str, data str -> bool = std.ap.sendstream state dest data.len { bytes =>
   writecurrent s bytes version (monotime () + 10sec)
 } { pos chunk =>
-  for i in 0..chunk.len { chunk[i] = data[pos + i] }
+  std.blit chunk data[pos..pos + chunk.len]
   true
 }
 
@@ -455,12 +455,11 @@ fn conversation t ref Transfer, s ref std.quic.Stream, r ref std.ap.Reader, stat
       if !outbound t state s version local pending then return
     }
     if r.begin == r.end then {
-      let piece = if local.len == 0 then std.quic.waitread s else std.quic.read s
-      if piece.status == std.quic.Ok then {
-        for i in 0..piece.bytes.len { r.pending[i] = piece.bytes[i] }
+      let status, size = std.quic.readinto s (local.len == 0) r.pending
+      if status == std.quic.Ok then {
         r.begin = 0
-        r.end = piece.bytes.len
-      } else if piece.status != std.quic.Again then return
+        r.end = size
+      } else if status != std.quic.Again then return
     }
     if r.begin != r.end && epoch == version then {
       r.deadline = monotime () + 10sec
@@ -470,7 +469,7 @@ fn conversation t ref Transfer, s ref std.quic.Stream, r ref std.ap.Reader, stat
         var body = arr 4096 byte
         let message = std.ap.readmessage state r s n "" { pos bytes =>
           if epoch != version || pending.seq != 0 && monotime () >= pending.deadline then return false
-          if n <= 89 + 4096 then { for i in 0..bytes.len { body[pos + i] = bytes[i] } }
+          if n <= 89 + 4096 then std.blit body[pos..pos + bytes.len] bytes
           true
         }
         if let verified = message then {

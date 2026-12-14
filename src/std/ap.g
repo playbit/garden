@@ -58,10 +58,10 @@ fn writeframe s ref quic.Stream, op byte, body str -> bool = writeframeuntil s o
 
 fn writeframeuntil s ref quic.Stream, op byte, body str, deadline MonoTime -> bool = {
   if body.len > 16440 then return false
-  var data = buffer 16445 byte
-  for b in header op body.len { push data b }
-  for b in body { push data b }
-  writebytesuntil s data deadline
+  var data = arr 16445 byte
+  store data 0 (header op body.len)
+  blit data[5..5 + body.len] body
+  writebytesuntil s data[0..5 + body.len] deadline
 }
 
 -- Returns false on a stream gap. readframe discards the reader on any error.
@@ -87,7 +87,7 @@ fn takestatus r ref Reader, s ref quic.Stream, dest view byte -> quic.Status = {
       continue
     }
     let n = if r.end - r.begin < dest.len - used then r.end - r.begin else dest.len - used
-    for i in 0..n { dest[used + i] = r.pending[r.begin + i] }
+    blit dest[used..used + n] r.pending[r.begin..r.begin + n]
     used = used + n
     r.begin = r.begin + n
   }
@@ -246,8 +246,8 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
     }
     pos = pos + width
   }
-  for i in 0..16 { state.account[i] = f[5 + i] }
-  for i in 0..32 { state.token[i] = f[21 + i] }
+  blit state.account f[5..21]
+  blit state.token f[21..53]
   for b in f[53..n] { push state.display b }
   Admitted
 }
@@ -282,7 +282,7 @@ fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {
     r.malformed = true
     return false
   }
-  for i in 0..16 { state.id[i] = f[33 + i] }
+  blit state.id f[33..49]
   for i in 0..(n - 49) / 33 {
     let off = 49 + 33 * i
     if f[off + 32] != 1 || !present state f[off..off + 32] then {
@@ -304,10 +304,8 @@ fn present state ref Session, record str -> bool = {
   let zero = arr 16 byte
   let slot = locate state zero
   if slot < 0 || equal id zero || equal id state.id || locate state id >= 0 then return false
-  for i in 0..16 {
-    state.peers[slot].peer[i] = id[i]
-    state.peers[slot].account[i] = record[16 + i]
-  }
+  blit state.peers[slot].peer id
+  blit state.peers[slot].account record[16..32]
   state.peers[slot].seq = 0
   true
 }
@@ -330,25 +328,25 @@ fn sendstream state ref Session, dest str, size int, write (fn str -> bool), fil
   state.seq = state.seq + 1
   var seq = arr 8 byte
   quic.crypto.putbe seq state.seq
-  var head = buffer 61 byte
-  for b in header SEND (size + 72) { push head b }
-  for b in state.room { push head b }
-  for b in dest { push head b }
-  for b in seq { push head b }
+  var head = arr 61 byte
+  store head 0 (header SEND (size + 72))
+  store head 5 state.room
+  blit head[37..53] dest
+  store head 53 seq
   var keys = key state.envelope state.root state.id
   let auth = aad state.room state.id dest state.seq size
   var gcm = crypto.start keys auth
-  var chunk = arr 2048 byte
   if size <= 1971 then {
-    var packet = buffer 2048 byte
-    for b in head { push packet b }
-    if !fill 0 chunk[0..size] then return false
-    crypto.update gcm keys state.seq 0 chunk[0..size] false
-    for b in chunk[0..size] { push packet b }
-    for b in crypto.finish gcm keys state.seq auth.len size { push packet b }
-    return write packet
+    var packet = arr 2048 byte
+    store packet 0 head
+    let body = packet[head.len..head.len + size]
+    if !fill 0 body then return false
+    crypto.update gcm keys state.seq 0 body false
+    store packet (head.len + size) (crypto.finish gcm keys state.seq auth.len size)
+    return write packet[0..head.len + size + 16]
   }
   if !write head then return false
+  var chunk = arr 2048 byte
   var pos = 0
   while pos < size {
     let n = if size - pos < 2048 then size - pos else 2048

@@ -159,13 +159,12 @@ fn watch stream std.quic.Stream, initial std.ap.Reader, serial int, slot byte, i
   while serial == generation {
     use std.ap
     if r.begin == r.end then {
-      let piece = std.quic.waitread s
+      let status, size = std.quic.readinto s true r.pending
       if serial != generation then return 0
-      if piece.status == std.quic.Again then continue
-      if piece.status != std.quic.Ok then break
+      if status == std.quic.Again then continue
+      if status != std.quic.Ok then break
       r.begin = 0
-      r.end = piece.bytes.len
-      for i in 0..piece.bytes.len { r.pending[i] = piece.bytes[i] }
+      r.end = size
     }
     r.deadline = monotime () + 10sec
     let n, op = ap.prefix r s

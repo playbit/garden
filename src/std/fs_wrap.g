@@ -61,16 +61,14 @@ fn cipher shared str, info str -> Cipher = {
   var context = arr 65 byte
   let pskid = extract "" "psk_id_hash" ""
   let infohash = extract "" "info_hash" info
-  for i in 0..32 {
-    context[1 + i] = pskid[i]
-    context[33 + i] = infohash[i]
-  }
+  store context 1 pskid
+  store context 33 infohash
   let secret = extract shared "secret" ""
   let key = expand secret "key" context 32
   let nonce = expand secret "base_nonce" context 12
   var out = Cipher { }
   out.rounds = ap.crypto.schedule key
-  for i in 0..12 { out.nonce[i] = nonce[i] }
+  blit out.nonce nonce[0..12]
   out
 }
 
@@ -126,11 +124,11 @@ scrub fn sealbound recipientkey str, context ref Context, coins str, secret str,
   let info = binding context
   let keys = cipher shared info
   var body = arr 48 byte
-  for i in 0..32 { body[i] = secret[i] }
+  blit body[0..32] secret
   if !quic.crypto.gcmseal keys.rounds keys.nonce 0 info body then return false
   out[0] = VERSION
-  for i in 0..32 { out[1089 + i] = xenc[i] }
-  for i in 0..48 { out[1121 + i] = body[i] }
+  blit out[1089..1121] xenc
+  blit out[1121..1169] body
   true
 }
 
@@ -162,8 +160,8 @@ scrub fn openbound seed str, context ref Context, wrapped str, out view byte -> 
   let info = binding context
   let keys = cipher shared info
   var body = arr 48 byte
-  for i in 0..48 { body[i] = wrapped[1121 + i] }
+  blit body wrapped[1121..1169]
   if !quic.crypto.gcmopen keys.rounds keys.nonce 0 info body then return false
-  for i in 0..32 { out[i] = body[i] }
+  blit out body[0..32]
   true
 }
