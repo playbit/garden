@@ -496,7 +496,7 @@ static int64_t refuse_import(
     return refusal;
 }
 
-static uint32_t receive_frame(void) {
+static uint32_t receive_message(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         CHECK(e->kind != SYS_EVENT_CLOSED || (int64_t)e->endpoint != data);
@@ -531,6 +531,13 @@ static uint32_t receive_frame(void) {
         CHECK(n >= 8 && n == size);
         if (wire[4] == 101 || wire[4] == 105)
             CHECK(n >= 24 && !memcmp(wire + 8, expected_id, 16));
+        return n;
+    }
+}
+
+static uint32_t receive_frame(void) {
+    for (;;) {
+        uint32_t n = receive_message();
         if (wire[4] != 105)
             return n;
         CHECK(n == 56);
@@ -547,7 +554,7 @@ static void expect_frame(uint16_t type, uint32_t size) {
 static void pair(uint64_t generation, uint64_t account_generation) {
     int64_t  end;
     uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    data = cell_channel_create(4, both, both | SYS_RIGHT_TRANSFER, &end);
+    data = cell_channel_create(SYS_CHANNEL_DEPTH, both, both | SYS_RIGHT_TRANSFER, &end);
     CHECK(data > 0);
     uint8_t m[56] = { KVR_PAIR };
     memcpy(m + 8, &generation, 8);
@@ -651,6 +658,32 @@ static void wait_closed(int64_t endpoint) {
     CHECK(!cell_cap_drop(endpoint));
 }
 
+/* Hold the answer to OPEN and stop taking messages as AP can while it
+ * awaits a relay receipt. The first hint proves KVR saw a revision. */
+static void stalled_ap(struct kvt* tree) {
+    CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, data, 0, 0, 0, 0, 0));
+    write_row(tree, 100);
+    CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
+    cell_msg_recv(data, 1);
+    CHECK(receive_message() == 56 && wire[4] == 105);
+    for (unsigned i = 0; i < 4 * SYS_CHANNEL_DEPTH; i++) {
+        write_row(tree, 101 + i);
+        CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
+    }
+    uint8_t root[32];
+    root_hash(tree, root);
+    int before = hints;
+    control_frame(103, NULL, 0);
+    cell_msg_recv(data, SYS_CHANNEL_DEPTH);
+    expect_frame(104, 8);
+    CHECK(hints == before);
+    control_frame(104, NULL, 0);
+    expect_frame(104, 8);
+    CHECK(hints == before + 1 && !memcmp(last_hint, root, 32));
+    control_frame(104, NULL, 0);
+    SAY("kvrowner: stalled AP got the latest committed root on the same Pair\n");
+}
+
 /* B's admission arrives while A is selected. Closing A's owner must
  * preserve the waiting B endpoint. A delayed admission for A after the
  * switch has a fresh pair generation and must still close without HELLO. */
@@ -682,9 +715,7 @@ static void replace_account(int64_t selection) {
     pair(14, account_a);
     wait_closed(data);
     data = current;
-    control_frame(103, NULL, 0);
-    expect_frame(104, 8);
-    control_frame(104, NULL, 0);
+    stalled_ap(&tree);
     end_pair(13);
     wait_closed(data);
     CHECK(!cell_kv_close(&replacement));
