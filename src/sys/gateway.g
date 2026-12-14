@@ -31,7 +31,7 @@ global records int
 global errors int
 
 -- Zero routes to the operator. A Home reply belongs to the generation that asked.
-type Output = rec channel wchan arr byte, homeGeneration int, offline bool
+type Output = rec channel opt wchan arr byte, homeGeneration int
 
 fn min a int, b int -> int = if a < b then a else b
 
@@ -40,7 +40,7 @@ fn min a int, b int -> int = if a < b then a else b
 -- The first eight bytes of a record precede payload[0].
 -- Bedrock holds the lock across these equal-size writes. Once one
 -- fails to fit, the rest cannot pass it. A short tail goes separately.
-fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte = {
+fn submit tx ref wchan arr byte, kind u32, payload str, start int -> int, opt arr byte = {
   var pos = start
   if pos == -8 then {
     var chunk = arr 4000 byte
@@ -48,7 +48,7 @@ fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte 
     store chunk 4 (u32 payload.len)
     pos = min 3992 payload.len
     std.blit chunk[8..8 + pos] payload[0..pos]
-    let result = std.mailbox.submit out.channel chunk[0..8 + pos]
+    let result = std.mailbox.submit tx chunk[0..8 + pos]
     if result == FULL then return pos, Some (copy chunk[0..8 + pos])
     assert result == 0
   }
@@ -56,7 +56,7 @@ fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte 
   while payload.len - pos >= 8000 {
     let count = min 16 ((payload.len - pos) / 4000)
     let end = pos + count * 4000
-    assert std.mailbox.submit_many out.channel payload[pos..end] 4000 results[0..count]
+    assert std.mailbox.submit_many tx payload[pos..end] 4000 results[0..count]
     for i in 0..count {
       if results[i] != 0 then {
         for j in i..count { assert results[j] == FULL }
@@ -67,7 +67,7 @@ fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte 
   }
   while pos < payload.len {
     let end = min (pos + 4000) payload.len
-    let result = std.mailbox.submit out.channel payload[pos..end]
+    let result = std.mailbox.submit tx payload[pos..end]
     if result == FULL then return end, Some (copy payload[pos..end])
     assert result == 0
     pos = end
@@ -75,16 +75,29 @@ fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte 
   pos, None
 }
 
+fn operator out ref Output -> opt wchan arr byte = {
+  if let tx = out.channel then {
+    let writer = clone tx
+    out.channel = Some tx
+    return Some writer
+  }
+  None
+}
+
 fn emit out ref Output, kind u32, payload str = {
   if out.homeGeneration != 0 then {
     if out.homeGeneration == home.generation then home.put kind payload
     return
   }
-  var pos = -8
-  while pos < payload.len {
-    let next, refused = submit out kind payload pos
-    if let bytes = refused then try send out.channel bytes
-    pos = next
+  if let tx = out.channel then {
+    var writer = tx
+    var pos = -8
+    while pos < payload.len {
+      let next, refused = submit writer kind payload pos
+      if let bytes = refused then try send writer bytes
+      pos = next
+    }
+    out.channel = Some writer
   }
 }
 
@@ -148,16 +161,20 @@ fn feed state ref State, tx ref Output, chunk str = {
   }
 }
 
+-- Init grants a Mailbox, which retains even a burst of full requests
+-- already delivered at handoff. The desktop root sends a typed channel.
+type HomeInputs = rec remote opt rchan arr byte, local opt rchan std.scene.Msg
+
 type State = rec
   inspect inspect.State,
   service service.State,
-  boots rchan Boot,
+  boots opt rchan Boot,
+  input opt rchan arr byte,
   ap provision.State,
   homeTx opt wchan arr byte,
-  homeRx opt rchan opt arr byte,
-  reader opt task int,
+  homeRx HomeInputs,
   writer opt task int,
-  written rchan bool,
+  written opt rchan bool,
   busy bool,
   homeCell u32,
   sourceCell int
@@ -172,35 +189,30 @@ type Exited = rec
 fn closehome state ref State, port ref Output = {
   home.close port
   state.homeTx = None
-  state.homeRx = None
-  state.reader = None
+  state.homeRx = HomeInputs { }
+  state.written = None
   state.busy = false
   state.writer = None
 }
 
-fn attach state ref State, writer wchan T, reader rchan T = {
-  let tx, incoming = channel opt arr byte
+fn attach state ref State, writer wchan T = {
   let output, messages = channel arr byte 1
   state.homeTx = Some output
   let ack, written = channel bool 1
-  state.written = written
+  state.written = Some written
   state.writer = Some (spawn coro writehome writer messages ack)
-  state.reader = Some (spawn coro readhome reader tx)
-  state.homeRx = Some incoming
   home.attach ()
 }
 
--- Init can grant the reader with several full Home messages already
--- delivered. Keep them with the Mailbox so a slow handoff from readhome
--- leaves the completion queue free for init and Source replies.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
     if let tx = b.tx then {
       if let reader = b.rx then {
-        let _, rx = std.mailbox.open reader
         state.homeCell = b.cell
-        attach state tx rx
+        let _, rx = std.mailbox.open reader
+        state.homeRx.remote = Some rx
+        attach state tx
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
@@ -218,7 +230,7 @@ fn event state ref State, b ref Boot, port ref Output = {
 
 fn servehome state ref State, port ref Output, msg str = {
   if home.active then {
-    var out = Output { channel = clone port.channel, homeGeneration = home.generation }
+    var out = Output { channel = operator port, homeGeneration = home.generation }
     if let bytes = home.request msg port out then record state out (load u32 bytes 0) bytes[8..bytes.len]
   }
 }
@@ -233,29 +245,18 @@ fn writehome tx wchan T, input rchan arr byte, ack wchan bool -> int = {
   0
 }
 
--- A closed direction does not wake a select arm. Forward the last receive
--- as None so a live Home can close its writer during a thread request.
-fn received bytes arr byte -> opt arr byte = Some bytes
-
-fn readhome rx rchan T, tx wchan opt arr byte -> int = {
-  for bytes in rx {
-    let msg = received bytes
-    if !send tx msg then return 0
-  }
-  let _ = send tx None
-  0
-}
-
 -- Each port message holds at most 4,000 bytes. Earlier messages in
 -- this batch cannot finish the record, even if Home takes a turn.
-fn run state ref State, port ref Output, reader rchan arr byte = {
-  var input = reader
-  let _, quiet = channel opt arr byte
-  let _, unused = channel std.mailbox.Packet
+fn run state ref State, port ref Output, reader opt rchan arr byte = {
+  var paused = HomeInputs { }
+  state.input = reader
   loop {
     let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
-    if left >= 8000 then { let _ = std.mailbox.prefetch input (min 16 (left / 4000)) }
-    var next = clone quiet
+    if left >= 8000 then if let rx = state.input then {
+      var stream = rx
+      let _ = std.mailbox.prefetch stream (min 16 (left / 4000))
+      state.input = Some stream
+    }
     if let tx = state.homeTx then {
       if !state.busy then {
         home.tell ()
@@ -271,32 +272,29 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
           continue
         }
       }
-      if !state.busy && home.ready () || home.relaying () then {
-        if let rx = state.homeRx then {
-          next = clone rx
-          state.homeRx = Some rx
-        }
-      }
     }
-    var source = clone unused
-    if let rx = state.service.sourceRx then {
-      source = clone rx
-      state.service.sourceRx = Some rx
-    }
+    let active = !state.busy && home.ready () || home.relaying ()
     select {
       recv state.boots msg => {
-        var b = msg
+        var b = try msg
         event state b port
       }
-      recv state.written ok => {
+      recv state.written result => if let sent = result then {
         state.busy = false
-        if !ok then closehome state port
+        if !sent then closehome state port
+      } else closehome state port
+      recv state.service.sourceRx reply => if let notice = reply then service.idle notice else {
+        state.service.sourceRx = None
+        state.service.sourceTx = None
+        home.share ()
       }
-      recv source reply => service.idle reply
-      recv next msg => {
+      recv (if active then ref state.homeRx else ref paused).remote msg => {
         if let bytes = msg then servehome state port bytes else closehome state port
       }
-      recv input bytes => feed state port bytes
+      recv (if active then ref state.homeRx else ref paused).local msg => {
+        if let bytes = msg then servehome state port bytes else closehome state port
+      }
+      recv state.input bytes => if let data = bytes then feed state port data else return
     }
   }
 }
@@ -329,28 +327,26 @@ fn desktop = {
   let _, boot = endpoint Desktop
   var link = try recv boot
   var grants = try recv link.grants
-  let _, idle = channel Boot
-  let _, written = channel bool
-  var state = State { written = written, sourceCell = -1, boots = idle }
+  var state = State { sourceCell = -1 }
   sourceport state (try try recv link.service)
   state.inspect.instance = grants.instance
   if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
   if let writer = link.tx then {
-    if let reader = link.rx then attach state writer reader else panic "gateway: missing Home reader"
+    if let reader = link.rx then {
+      state.homeRx.local = Some reader
+      attach state writer
+    } else panic "gateway: missing Home reader"
   } else panic "gateway: missing Home writer"
-  if let device = grants.port then {
+  var port = Output { }
+  let input = if let device = grants.port then {
     state.inspect.input = grants.input
     state.service.halt = grants.halt
     let tx, rx = std.mailbox.open device
-    var port = Output { channel = tx }
-    try send link.ready 1
-    run state port rx
-  } else {
-    let tx, rx = channel arr byte
-    var port = Output { channel = tx, offline = true }
-    try send link.ready 1
-    run state port rx
-  }
+    port.channel = Some tx
+    Some rx
+  } else None
+  try send link.ready 1
+  run state port input
 }
 
 -- Init grants the services before the operator port starts the event loop.
@@ -358,8 +354,7 @@ fn main = {
   let _, initial = endpoint Boot
   var boots = initial
   assert std.mailbox.padded boots 384 (u32 BootExited)
-  let _, written = channel bool
-  var state = State { written = written, sourceCell = -1, boots = clone boots }
+  var state = State { sourceCell = -1, boots = Some (clone boots) }
   for msg in boots {
     var b = msg
     match b.kind {
@@ -385,8 +380,8 @@ fn main = {
       6 => {
         if let device = b.port then {
           let tx, rx = std.mailbox.open device
-          var port = Output { channel = tx }
-          run state port rx
+          var port = Output { channel = Some tx }
+          run state port (Some rx)
           return
         }
         panic "gateway: missing agent port"

@@ -167,7 +167,8 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
 
 -- What the device said: nothing, or the compositor ends.
 fn said g ref std.wgpu.Gpu = select {
-  recv g.events e => {
+  recv g.events message => {
+    let e = try message
     print "compositor: FAILED: the GPU's device: "
     std.wgpu.say e
     exit 1

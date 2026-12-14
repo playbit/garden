@@ -17,10 +17,33 @@ fn main = {
   print "select_send: rendezvous\n"
   handles ()
   print "select_send: handles and close\n"
+  interleave ()
   fragments ()
   limit ()
   print "select_send: pending limit\n"
   print "select_send: ok\n"
+}
+
+-- A receive probe can pick up the earlier send's ROOM before park.
+-- The reply cannot arrive until the last offer has been accepted.
+fn interleave = {
+  let tx, rx = channel int 1
+  let reply, ack = channel bool
+  let _ = try spawn cell echo rx reply
+  let end = monotime () + 2sec
+  for i in 0..512 {
+    select {
+      send tx i ok => try ok
+      recv ack _ => panic "early acknowledgement"
+      until end => panic "lost wake"
+    }
+  }
+  assert try recv ack
+}
+
+fn echo rx rchan int, reply wchan bool = {
+  for i in 0..512 { assert try recv rx == i }
+  try send reply true
 }
 
 fn compete tx wchan int, rx rchan int, first int = {
@@ -29,7 +52,7 @@ fn compete tx wchan int, rx rchan int, first int = {
   let _ = try spawn cell drain rx gate report
   if first != 0 then try send tx first
   select {
-    send tx 99 => panic "unexpected send"
+    send tx 99 _ => panic "unexpected send"
     default => { }
   }
   let a = spawn coro offer (clone tx) 1
@@ -67,14 +90,17 @@ fn offer tx wchan int, v int -> int = {
   var calls = 0
   let which = select {
     until (monotime () + 2sec) => panic "send timed out"
-    send tx (counted calls v) => v
+    send tx (counted calls v) ok => {
+      try ok
+      v
+    }
   }
   assert calls == 1
   which
 }
 
 -- A timeout drops the unaccepted offer. Canceling a task leaves its
--- select waiting. After the peer exits only the deadline can win.
+-- select waiting. After the peer exits the offer completes with false.
 fn handles = {
   let tx, rx = channel wchan int
   let start, gate = channel int 1
@@ -82,15 +108,15 @@ fn handles = {
   let local, reader = channel int
   let take = spawn coro read reader
   select {
-    send local 7 => { }
-    send tx (clone local) => panic "gate still shut"
+    send local 7 ok => try ok
+    send tx (clone local) _ => panic "gate still shut"
     until (monotime () + 2sec) => panic "missed promotion"
   }
   assert try await take == 7
   let lost, empty = channel int
   let deadline = monotime () + 5ms
   select {
-    send tx lost => panic "no receiver yet"
+    send tx lost _ => panic "no receiver yet"
     until deadline => { }
   }
   assert monotime () >= deadline
@@ -105,8 +131,8 @@ fn handles = {
   if let _ = recv unused then panic "second offer"
   let late, closed = channel int
   select {
-    send tx late => panic "closed"
-    until (monotime () + 20ms) => { }
+    send tx late ok => assert !ok
+    until (monotime () + 2sec) => panic "missed close"
   }
   if let _ = recv closed then panic "late offer"
 }
@@ -119,8 +145,8 @@ fn read rx rchan int -> int = try recv rx
 -- The first offer wins on retry and the other handle must drop.
 fn choose tx wchan wchan int, win wchan int, other wchan int = {
   select {
-    send tx win => { }
-    send tx other => panic "second case"
+    send tx win ok => try ok
+    send tx other _ => panic "second case"
   }
 }
 
@@ -170,14 +196,14 @@ fn limit = {
   let held = fill pipes 15
   let local, ready = channel int 1
   select {
-    send held 1 => panic "pending send selected"
-    send local 1 => { }
+    send held 1 _ => panic "pending send selected"
+    send local 1 ok => try ok
   }
   assert try recv ready == 1
   let opener = spawn coro release start
   select {
     until (monotime () + 2sec) => panic "lost wait at pending limit"
-    send tx 42 => { }
+    send tx 42 ok => try ok
   }
   drop held
   try await opener

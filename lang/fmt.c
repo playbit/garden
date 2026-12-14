@@ -1076,6 +1076,10 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t in
                 put_s(f, " ");
                 fmt_expr(f, e->b, P_ATOM, flags, indent);
             }
+            if (e->d != 0) {
+                put_s(f, " ");
+                put_tok(f, at(f, e->d)->tok);
+            }
             put_s(f, " =>");
             break;
         default: break;

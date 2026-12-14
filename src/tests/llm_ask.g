@@ -189,7 +189,7 @@ fn blockedreply = {
     llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
     llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }
     select {
-      recv finished sent => assert !sent
+      recv finished sent => assert !try sent
       until (monotime () + 1000ms) => fail "cancel left a blocked sender"
     }
     let _ = await task

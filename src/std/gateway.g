@@ -38,7 +38,7 @@ type Boot = rec
 fn open -> opt Home = {
   let _, boot = endpoint Boot
   select {
-    recv boot m => {
+    recv boot message => if let m = message then {
       var first = m
       return remote boot first
     }
@@ -60,7 +60,7 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
   for _ in 0..4 {
     select {
-      recv boot next => {
+      recv boot message => if let next = message then {
         var grant = next
         if grant.kind != u32 sys.BootClient then return false
         match grant.flags {
@@ -75,8 +75,8 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           }
           _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
         }
-      }
-      default => { }
+      } else break
+      default => break
     }
   }
   true

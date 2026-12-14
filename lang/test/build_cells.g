@@ -138,9 +138,9 @@ fn main = {
   drop pass
   let out, far = channel int
   let _, near = channel int
-  let first = select { recv far v => v; default => 0 - 1 }
+  let first = select { recv far v => (try v); default => 0 - 1 }
   let _ = try spawn cell relay out
-  let second = select { recv near v => v; recv far v => v + 1 }
+  let second = select { recv near v => (try v); recv far v => (try v) + 1 }
   print "cells: select: " first " then " second "\n"
   let nums, numsrx = channel int
   let got, results = channel int 4
@@ -171,7 +171,7 @@ fn main = {
   try recv kstarted
   for i in 0..16 { try send ftx i }
   select {
-    send ftx 16 => panic "cells: the full queue accepted another value\n"
+    send ftx 16 _ => panic "cells: the full queue accepted another value\n"
     default => print "cells: a select send into a full queue took the default\n"
   }
   drop hup
@@ -188,7 +188,7 @@ fn main = {
   var seen = 0
   var polls = 0
   while seen < 6 {
-    select { recv prx v => { seen = seen + v }; default => { polls = polls + 1 } }
+    select { recv prx message => { let v = try message; seen = seen + v }; default => { polls = polls + 1 } }
     if polls > 1000000000 then panic "cells: a select with default never saw the other cell's values\n"
   }
   print "cells: a select with default received " seen " across cells\n"
@@ -217,7 +217,7 @@ fn main = {
   try recv kstarted2
   let tick, tickrx = channel int
   let _ = spawn coro nudge tick
-  let which = select { send ntx 5 => 0 - 1; recv tickrx v => v + 100 }
+  let which = select { send ntx 5 _ => 0 - 1; recv tickrx v => (try v) + 100 }
   print "cells: a select beside a send to a busy cell took its other case: " which "\n"
   drop hup2
   let _, vrx = channel int

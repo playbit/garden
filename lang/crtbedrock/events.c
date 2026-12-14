@@ -30,23 +30,17 @@ G_RT int g_bedrock_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind)
 
 #endif
 
-/* A message, or a frame event, to the record ch, 0 for none: verified as
- * a value of its record's type and its
- * capabilities counted against the descriptor, then copied to the first
- * parked receiver, whose binding has room for any size, or into the
- * stash, and its capabilities made the copy's handles. 1 consumed:
- * delivered, stashed, or dropped and counted (malformed, or for no record
- * of this cell: the last rchan dropped while it was on the queue); 0 it
- * waits at the head, since nothing receives and the stash, or the table
- * for the records of its handles, has no room: what came unasked takes
- * nothing the cell cannot spare. A message a credit asked for consumes
- * it; one on a settling record came unasked. Decision: a frame or input
- * event on a full stash drops the stash's oldest, and is dropped when
- * there is no room at all, never waiting at the head: Bedrock sends them for as
- * long as the Display or the Input is held, unasked, and one at the head
- * would stop every message and TAKEN behind it from reaching coroutines
- * that wait for them. */
-static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void* direct) {
+/* Verify a message against its descriptor before importing any handles.
+ * Return 2 for delivery into direct and 1 for a parked receiver, stash
+ * or discard. Return 0 to leave an unsolicited message at the head if
+ * the stash or handle table has no room. Standing mail and messages on
+ * a settling record consume no credit.
+ *
+ * Frame and input events arrive unasked while the cell holds the device.
+ * To keep later messages and TAKEN moving, discard the oldest stashed
+ * event if necessary, or the new event if even that leaves no room. */
+static int g_bedrock_deliver(
+    struct g_chan* ch, const struct sys_event* e, void* direct, int standing) {
     struct g_xfer x;
     g_xfer_event(&x, e);
     if (ch == (struct g_chan*)0) {
@@ -159,7 +153,7 @@ static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void*
             return 0;
         }
     }
-    if (!direct && !ch->settling && ch->credits != 0) {
+    if (!standing && !ch->settling && ch->credits != 0) {
         ch->credits--;
         if (ch->polled)
             ch->polled--;
@@ -186,7 +180,7 @@ static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void*
     x.i = 0;
     g_msg_in(ch->tag, dst, &x, 1);
     if (direct)
-        return 2; /* a standing message read directly into its receiver */
+        return 2; /* read directly into the current receiver */
     if (node != 0) {
         (void)g_q_pop(&ch->recvq, &ch->recvq_tail);
         g_fire(node, node % (int32_t)G_WAIT_MAX);
@@ -196,7 +190,7 @@ static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void*
 }
 
 /* A message to the record of its endpoint. */
-static int g_bedrock_message(const struct sys_event* e) {
+static int g_bedrock_message(const struct sys_event* e, struct g_chan* target, void* dst) {
     struct g_chan* ch = g_bedrock_record(e->endpoint, 1);
     if (ch && ch->aliased && !ch->recvq && ch->credits && !ch->polled) {
         for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
@@ -205,11 +199,13 @@ static int g_bedrock_message(const struct sys_event* e) {
                 && !other->credits && !other->settling && !g_recv_dead(other))
             {
                 ch->credits--;
-                return g_bedrock_deliver(other, e, NULL);
+                return g_bedrock_deliver(other, e, NULL, 0);
             }
         }
     }
-    return g_bedrock_deliver(ch, e, NULL);
+    /* Older waiters take precedence. A probing receiver already has
+     * storage, even when the arena cannot accommodate a stash. */
+    return g_bedrock_deliver(ch, e, ch && ch == target && !ch->recvq ? dst : NULL, 0);
 }
 
 /* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
@@ -343,7 +339,7 @@ static int g_bedrock_notice(const struct sys_event* e) {
     return g_bedrock_program_reply(e);
 }
 
-enum g_dispatch { G_DRAINED, G_BLOCKED, G_MORE };
+enum g_dispatch { G_DRAINED, G_BLOCKED, G_MORE, G_RECEIVED };
 
 /* An unchanged full CQ cannot even wait for a deadline. Hold its oldest
  * message in one pool page, still ahead of every ordinary event, to leave
@@ -368,7 +364,7 @@ static void g_bedrock_make_room(void) {
  * runnable turns, take only notices. Removal preserves the skipped prefix
  * and leaves the next event at the same offset. The budget includes both
  * skipped and consumed events. G_MORE always gets another turn before WAIT. */
-G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
+G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* target, void* dst) {
     uint32_t k = 0;
     for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
         const struct sys_event* e = notices_only ? cell_event_peek(k) : g_bedrock_next();
@@ -406,6 +402,15 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
             uint64_t       endpoint = e->endpoint;
             struct g_chan* ch = g_bedrock_record(endpoint, 0);
             cell_event_done();
+            /* A receive probe may dispatch ROOM for an earlier send in the
+             * same choice, registered but not on the queue yet. Make park
+             * retry it just as for a channel promoted during selection. */
+            struct g_co* me = &g_cos[g_current];
+            for (uint32_t k = 0; k < me->nwait; k++) {
+                struct g_wait* w = &me->w[k];
+                if (w->seq == G_SEQ_ROOM && (!endpoint || ch == &g_chans[w->ch]))
+                    w->seq = G_SEQ_LOCAL;
+            }
             if (ch != (struct g_chan*)0) {
                 g_bedrock_resend(ch);
             } else if (endpoint == 0) {
@@ -428,7 +433,7 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
         }
         int taken = 1;
         if (e->kind == SYS_EVENT_MESSAGE) {
-            taken = g_bedrock_message(e);
+            taken = g_bedrock_message(e, target, dst);
         } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
             g_bedrock_note(e);
 #if G_REVISIONS
@@ -458,9 +463,9 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
             }
 #endif
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
-            taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL);
+            taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL, 0);
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
-            taken = g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL);
+            taken = g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL, 0);
         } else {
             g_events_dropped++;
         }
@@ -472,11 +477,13 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
         } else {
             cell_event_done();
         }
+        if (taken == 2)
+            return G_RECEIVED;
     }
     return G_MORE;
 }
 
-/* A select with default never parks. Read queued events and ring any
+/* Check before a competing case can win. Read queued events and ring any
  * pending pull for this record. With no pull of its own, poll once:
  * earlier credits, including those on another handle for this endpoint,
  * receive first. Only a MESSAGE actually posted counts toward the stash. */
@@ -487,8 +494,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     if (!poll || g_recv_dead(ch)) {
         return 0;
     }
-    (void)g_bedrock_dispatch(0);
-    if (g_bedrock_stashed(ch, dst)) {
+    if (g_bedrock_dispatch(0, ch, dst) == G_RECEIVED || g_bedrock_stashed(ch, dst)) {
         return 1;
     }
     if (ch->bedrock_r == 0 || g_recv_dead(ch) || ch->settling) {
@@ -510,7 +516,10 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     }
     g_pulls = 0;
     g_rings++;
-    if (g_bedrock_dispatch(0) == G_DRAINED && result == SYS_E_CLOSED) {
+    enum g_dispatch state = g_bedrock_dispatch(0, ch, dst);
+    if (state == G_RECEIVED)
+        return 1;
+    if (state == G_DRAINED && result == SYS_E_CLOSED) {
         /* A completion or message owed by an earlier pull is read first. */
         ch->closed_r = 1;
         ch->then_seq = 0;
@@ -534,8 +543,7 @@ G_COLD int g_bedrock_waiting(void) {
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
             const struct g_chan* ch = &g_chans[co->w[k].ch];
             if (ch->live && ch->bedrock
-                && (co->w[k].is_send ? co->w[k].seq != 0 && co->w[k].seq != G_SEQ_DRAIN
-                                     : !g_recv_dead(ch)))
+                && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))
             {
                 return 1;
             }

@@ -77,7 +77,7 @@ fn memory_poll = {
   try send give mem
   try send output 42
   select {
-    recv ready value => assert value == 42
+    recv ready value => assert try value == 42
     default => panic "Memory grant hid a ready receive"
   }
   try send proceed 1
@@ -104,7 +104,7 @@ fn eager_alias port cap Mailbox, reader rchan arr byte, control wchan Grants, re
   assert try recv ready == 42
   for i in 0..16 {
     select {
-      recv reader later => assert later.len == 1 && int later[0] == 32 + i
+      recv reader later => assert (try later).len == 1 && int (try later)[0] == 32 + i
       default => panic "prefetch consumed a later byte"
     }
   }
@@ -161,7 +161,7 @@ fn duplicate control wchan Grants, grants rchan Grants, ready rchan int = {
     assert mailbox.submit writer "W" >= 0
     try sendraw control "Q" None
     select {
-      recv result value => assert value == 73
+      recv result value => assert try value == 73
       until (monotime () + 1sec) => panic "duplicate canceled original reader"
     }
     let _ = try await task
@@ -188,7 +188,7 @@ fn inherited control wchan Grants, grants rchan Grants, ready rchan int = {
   var pending = Grants { }
   select {
     recv reader _ => panic "unexpected early message"
-    recv grants grant => pending = grant
+    recv grants grant => pending = try grant
   }
   assert await task
   let port = pending.stream
@@ -225,7 +225,8 @@ fn blocking control wchan Grants, grants rchan Grants = {
   var seen = arr 17 bool
   for _ in 0..17 {
     select {
-      recv result value => {
+      recv result message => {
+        let value = try message
         assert !seen[value]
         seen[value] = true
       }
@@ -247,7 +248,7 @@ fn main = {
   try sendraw control "A" signal
   assert try recv ready == 42
   select {
-    recv grants grant => take grant (clone control) (clone ready)
+    recv grants grant => take (try grant) (clone control) (clone ready)
     default => panic "missing queued Mailboxes"
   }
   duplicate (clone control) (clone grants) (clone ready)

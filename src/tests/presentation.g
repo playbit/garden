@@ -32,7 +32,7 @@ fn refuseconfig g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.De
   wgpu.put wgpu.SurfaceConfigDesc { device = device.id, format = format, width = width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT } 48
   assert wgpu.queue.onsubmittedworkdone g queue
   select {
-    recv g.events e => match e {
+    recv g.events e => match try e {
       wgpu.Error d kind message => {
         assert d.id == device.id && kind == wgpu.ERROR_VALIDATION
         print "presentation: " message "\n"

@@ -15,7 +15,7 @@ fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack
   let task = spawn coro release control
   select {
     recv replies _ => panic "unexpected early reply"
-    recv ready n => assert n == 1
+    recv ready n => assert try n == 1
   }
   assert await task
   try send ack 2

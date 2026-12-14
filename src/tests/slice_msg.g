@@ -62,11 +62,16 @@ fn main = {
   try send sendq p
   let local = try recv inbox
   let borrow = local.text
-  select { send sendq Packet { label = "two", text = "another long string" } => { } }
+  select { send sendq Packet { label = "two", text = "another long string" } ok => try ok }
   let _, other = channel Small
   select {
-    recv inbox v => second v
+    recv inbox v => second (try v)
     recv other _ => panic "unexpected packet"
+  }
+  try send sendq p
+  select {
+    recv other _ => panic "unexpected packet or close"
+    recv inbox v => first (try v)
   }
   first local
   checktext borrow "the first long string"

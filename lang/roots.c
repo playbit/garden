@@ -2973,7 +2973,10 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], 1, "the message");
-        if (slice_message(st, xa[1].type)) {
+        uint32_t elem = ty(st, xa[0].type)->a;
+        if (slice_message(st, xa[1].type)
+            || (elem != xa[1].type && ty(st, elem)->kind == TY_OPT && is_varsize(st, elem)))
+        {
             item_add(st, 0, n, stack_take(st, 1), 0); /* packed message while send waits */
         }
         if (!strcmp(bi->name, "send"))
@@ -3838,8 +3841,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (tok_is(st->ck, cs->tok, "recv")) {
                 /* These tops are initialized before the choice, so two
                  * parked cases with different headers cannot share one. */
-                uint32_t ct = ntype(st, cs->a);
-                if (ty(st, ct)->kind == TY_RCHAN && slice_message(st, ty(st, ct)->a)) {
+                if (slice_message(st, ty(st, ntype(st, cs->d))->a)) {
                     if (nheld == FN_PARAMS_MAX) {
                         hold_end(st, &hs);
                         check_error(st->ck, 4, "Limit", "more than %u cases", FN_PARAMS_MAX);
@@ -3848,9 +3850,25 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     holders[nheld++] = stack_take(st, 1);
                 }
             } else {
+                uint32_t ct = ntype(st, cs->a);
+                int      optional = ty(st, ct)->kind == TY_OPT;
+                if (optional) {
+                    ct = ty(st, ct)->a;
+                    branches_begin(st, &paths);
+                }
                 xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
                 copied_check(st, &v, 1, "the message");
-                if (slice_message(st, v.type)) {
+                if (optional) {
+                    branch_end(st, &paths);
+                    branch_end(st, &paths); /* None skips the entire value */
+                    branches_join(st, &paths);
+                }
+                /* A later operand can overwrite a place even after moving
+                 * its handles. Calls and explicit copies own their storage. */
+                uint32_t elem = ty(st, ct)->a;
+                if (v.type != TY_NEVER && is_varsize(st, elem)
+                    && (slice_message(st, elem) || elem != v.type || !copied_out(st, cs->b)))
+                {
                     item_add(st, 0, c, stack_take(st, 1), 0); /* each send case owns its bytes */
                 }
             }
@@ -3870,13 +3888,12 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         const struct node* cs = at(st, c);
         uint32_t           mark = wscope_push(st);
         struct xr          v;
-        if (cs->a != 0 && tok_is(st->ck, cs->tok, "recv")) {
-            uint32_t ct = ntype(st, cs->a);
-            uint32_t elem = ty(st, ct)->kind == TY_RCHAN ? ty(st, ct)->a : TY_ERR;
-            if (slice_message(st, elem)) {
+        if (cs->d != 0) {
+            uint32_t t = ntype(st, cs->d);
+            if (cs->b == 0 && slice_message(st, ty(st, t)->a)) {
                 st->bind_stack = holders[held++];
             }
-            bind_new(st, WB_LOCAL, at(st, cs->b)->tok, NULL, cs->b, elem, NULL);
+            bind_new(st, WB_LOCAL, at(st, cs->d)->tok, NULL, cs->d, t, NULL);
         }
         xwalk(st, cs->c, pos, &v);
         as_borrow(st, ntype(st, n), &v);

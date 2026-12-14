@@ -235,7 +235,8 @@ sequenceDiagram
 ```
 - **`SYS_MSG_NOW`** makes a send succeed only if it completes at once.
   On refusal the sender keeps its handles and nothing queues. A
-  `select` with `default` uses NOW alone. A blocking one adds ROOM.
+  `select` adds ROOM even with `default` so `SYS_E_AGAIN` means the
+  send would block and a terminal refusal can finish with false.
   The coroutine keeps the offers and retries the whole choice when
   woken. If another case has already won, there is no offer to retry.
 

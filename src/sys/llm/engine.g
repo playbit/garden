@@ -383,7 +383,8 @@ fn quiet g ref std.wgpu.Gpu -> bool = {
   var more = true
   while more {
     select {
-      recv g.events e => {
+      recv g.events message => {
+        let e = try message
         print "sys.llm.engine: the device said: "
         std.wgpu.say e
         still = false

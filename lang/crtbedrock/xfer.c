@@ -302,14 +302,15 @@ static uint32_t g_chan_free(void) {
     return n;
 }
 
-static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void* direct);
+static int g_bedrock_deliver(
+    struct g_chan* ch, const struct sys_event* e, void* direct, int standing);
 
 /* The first stashed value into dst: 1, or 0 when there is none. */
 static int g_bedrock_stashed(struct g_chan* ch, void* dst) {
     if (ch->duplex) {
         const struct sys_event* e;
         while ((e = g_mail_take(ch->bedrock_r))) {
-            if (g_bedrock_deliver(ch, e, dst) == 2)
+            if (g_bedrock_deliver(ch, e, dst, 1) == 2)
                 return 1;
             if (ch->strict && ch->malformed)
                 return 0;

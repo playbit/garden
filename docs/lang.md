@@ -1674,7 +1674,40 @@ different channels. Endpoints close by holder count.
 | `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops moves and releases loans. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
-| `select { recv rx v => e; send tx x => e; until t => e; default => e }` | Evaluate channels, send values and the deadline once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. An `until` case is ready once the clock has reached `t` ([Timers](#timers)). Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
+| `select { recv rx message => e; send tx x ok => e; until t => e; default => e }` | Choose the first operation that can complete, in source order. Otherwise run `default` if present, or suspend. The chosen arm supplies the value in expression position. |
+
+A receive binds the ordinary `opt T`. Every message gives `Some v`, including
+an empty array and a message whose value is itself `None`. After the buffer
+drains and the last writer drops, the result is `None`. A send binds the
+ordinary `bool`, true on acceptance and false on closure or terminal
+refusal. An empty open receive or a send waiting for room or a taker
+cannot win yet. Both operations require a binding. Write `_` to discard
+the result or use `try` in the body when success is required.
+
+A case can use an `opt rchan T`, an `opt wchan T` or an `opt MonoTime`.
+`None` disables that case. `Some` uses its contents in place. A closed
+endpoint stays ready, so a loop should exit, replace the endpoint or
+set it to `None`. With every case disabled and no default, the coroutine
+sleeps indefinitely under the ordinary deadlock rules. Cancellation
+leaves a pending choice intact.
+
+Evaluate operands once in source order before choosing. Skip the value
+of a disabled send entirely. A possible move still counts statically.
+When skipped, the original binding keeps its handles for scope cleanup
+and a writable optional field keeps its value. Every enabled send
+prepares its offer even if an earlier case wins. A failed or losing
+offer drops its handles exactly once. A retry reuses the same offers.
+
+Home's model can finish a request just before it exits.
+
+```mermaid
+flowchart LR
+  M[Model] -->|Done| Q[Buffered Channel]
+  Q -->|Some Done| H[Home records the answer]
+  H -->|Next receive after drain| N[None]
+  N --> F[Fail unanswered requests]
+  F --> I[Set the model reader to None]
+```
 
 A local rendezvous copies from the sender’s stable storage directly to the
 receiver. A buffered variable-size channel uses a length-prefixed FIFO with
@@ -1765,28 +1798,28 @@ send still receives its completion after the capability moves.
   not wait for its peer, as a service that tells a client, writes the send
   as a `select` case beside a `default`: it goes only if it completes at
   once.
-- **Select.** A send case can win only when the Channel accepts its
+- **Select.** A send case succeeds when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
   A free pending slot alone cannot satisfy either case. An offer over a
-  promoted Channel's payload or attachment limit cannot win. A blocking
+  promoted Channel's payload or attachment limit wins with `false`. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
-  operands and deadline. Another sender may have gone first. A close
-  alone wins no case. When another case wins, even a late wake cannot
-  send the losing value. As for a local `select`, canceling the task
-  leaves the choice pending.
-  If a buffered value prevents the transfer of a channel, a blocking send
-  case retries when a local reader takes or discards a value from a queue
-  that can contain attachments or an oversized payload. The offending
-  value can be in a channel carried by another queued value.
+  operands and deadline. Another sender may have gone first. A closed send
+  wins with `false` and a drained closed receive with `None`. When another case
+  wins, even a late wake cannot send the losing value. As for a local
+  `select`, canceling the task leaves the choice pending.
+  As with ordinary `send`, an offer of a channel whose buffered values
+  cannot cross cells completes with `false`. To retry, keep a clone and
+  drain or discard those values before making a fresh offer.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
   their choices then, even if another Channel freed the slot. Until
-  then the other cases and deadline still apply. With `default` a send
-  asks for no wake and a receive checks the completion queue and polls
-  Bedrock once if it needs a message. An empty poll leaves earlier
+  then the other cases and deadline still apply. Even with `default`, a send
+  asks for ROOM to distinguish temporary pressure from a terminal
+  refusal. A receive before another case or in a choice with `default`
+  checks the completion queue and asks Bedrock once if it needs a message. An empty poll leaves earlier
   receive requests in place, including requests on another handle for
   the same endpoint. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
 - **A send and the receive after it.** A send whose next step is a
@@ -1817,7 +1850,9 @@ send still receives its completion after the capability moves.
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
-  A message waits if there is no room to stash it or import its handles.
+  A probing `select` can receive the first message directly after older
+  readers, even when there is no room to stash it. Without a receiver,
+  a message waits if there is no room to stash it or import its handles.
   Only spawn completions and loan returns can pass it. Either can wake a
   reader, as can a [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
@@ -1950,7 +1985,7 @@ soonest.
 fn patient rx rchan int -> int = {
   let deadline = monotime () + 250ms
   select {
-    recv rx v => v
+    recv rx v => try v
     until deadline => -1
   }
 }
@@ -1965,7 +2000,7 @@ flowchart LR
   dispatch --> a
 ```
 
-- **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
+- **The case.** `until t => e` takes a `MonoTime` or `opt MonoTime`, written as an atom like a
   channel operand. A `select` has at most one (`E034`): the earlier of two
   deadlines is one deadline.
 - **Ready.** The case is ready when the clock has reached `t`. Cases are
@@ -1983,10 +2018,9 @@ flowchart LR
   between two coroutines that keep one another running. Selects found due
   at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
-- **No deadline.** `std.timer.NEVER`, the largest `MonoTime`, is never
-  reached. A case with it is never ready and the cell waits as if the case
-  were not there, so a loop writes one `select` whether or not it has a
-  deadline.
+- **No deadline.** `until None` leaves the cell's wait untimed. An empty
+  timer set gives `None` from `std.timer.next`. An enabled deadline of
+  zero is already due.
 - **`std.time.sleep d`.** [`std.time`](../src/std/time.g)'s `sleep` is a
   `select` with only an `until` case, `d` from now: the calling coroutine
   waits and the cell's others run.
@@ -2014,8 +2048,7 @@ lends the cell's thread no later than the deadline
 cells then take 5.9 µs where they take 2.9, with one doorbell more, the
 clock's ([measured](measurements/wait-deadline-lend.md)), and a `yield ()`,
 which reads the clock, 1.3 µs where it takes 5 ns
-([measured](measurements/wait-deadline.md#g)). A deadline of `NEVER` is
-kept nowhere and costs nothing.
+([measured](measurements/wait-deadline.md#g)). A disabled deadline requires no clock reading.
 
 ### Scheduler
 

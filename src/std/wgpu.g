@@ -207,7 +207,8 @@ fn connect tx wchan Note, rx rchan Note, surface bool, body (fn ref Gpu) = {
   var more = true
   while more {
     select {
-      recv g.events e => {
+      recv g.events message => {
+        let e = try message
         print "wgpu: unread: "
         say e
       }
@@ -389,7 +390,7 @@ fn say e Event = match e {
 
 -- An Event to the program, if g.events has room for it, else printed.
 fn deliver g ref Gpu, e Event = select {
-  send g.post e => { }
+  send g.post e _ => { }
   default => {
     print "wgpu: g.events is full, so this is not on it: "
     say e

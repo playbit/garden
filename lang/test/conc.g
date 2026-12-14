@@ -25,17 +25,18 @@ fn actors = {
 fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10) } }
 fn selects a rchan int, b wchan int, x int -> int = {
   select {
-    recv a v => v
-    send b x => 0
+    recv a v => try v
+    send b x _ => 0
     default => 1
   }
   select {
-    recv a v => v
+    recv a v => try v
     until (monotime () + 5ms) => 2
   }
   select { }
   select {
-    recv a v => {
+    recv a message => {
+      let v = try message
       f v
       g v
     }

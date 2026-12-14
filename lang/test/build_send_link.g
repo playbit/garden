@@ -26,7 +26,7 @@ fn main = {
     let bytes = try map m
     store bytes 0 s
     print e.len "\n"
-    select { send w s => print "selected\n" }
+    select { send w s _ => print "selected\n" }
   }
   try send w s
   if let t = recv r then if let h = t.head then print "received: head " h.key "\n"
