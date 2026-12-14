@@ -88,7 +88,13 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
         assert f"recordroom: {phase} ok" in boot("recordroom", disk)
     subprocess.run([build / "storeverify", disk], check=True)
 
-    disk = Path(tmp) / "quota.img"
+    disk = Path(tmp) / "owner.img"
+    with disk.open("wb") as f:
+        f.truncate(256 << 20)
+    assert "disk refusal preserved the root, retry committed" in boot("kvrowner", disk)
+    subprocess.run([build / "storeverify", disk], check=True)
+
+    disk = Path(tmp) / "discard.img"
     with disk.open("wb") as f:
         f.truncate(2048 << 20)
     assert "spacediscard: ok" in boot("spacediscard", disk)

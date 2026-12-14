@@ -499,20 +499,14 @@
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
  * access through a live window. A snapshot pins its frame. A live write
  * can leave the pool after its grants are revoked and its bytes staged.
- * The edit and its charge survive eviction.
+ * The edit belongs to the Space across eviction and writer exit.
+ * Pending blocks including discards must fit one COMMIT per Space.
+ * Naming more across Spaces returns SYS_E_FULL without publication.
  * Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
-/* A slot can dirty half the least pool of each kind, block zero and
- * later blocks counted separately. The first writer pays until commit,
- * discard or last live close outside the replicator, even across spill
- * and transfer. An ordinary store past the share ends the writing cell.
- * A Space's dirty blocks and staged discards together must fit one
- * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). A commit naming more
- * blocks across several Spaces returns SYS_E_FULL. */
-#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
  * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
@@ -827,8 +821,8 @@
 /* SPACE_DISCARD: WRITE handle a; b/c point to/count sorted disjoint block
  * ranges in cell RAM. Atomically replace their live bytes with zeros. A
  * snapshot keeps its committed bytes. A later COMMIT naming the space
- * publishes the zeros with its writes. No dirty RAM is charged until a
- * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
+ * publishes the zeros with its writes. A discard needs no data frame.
+ * Returns 0, SYS_E_INVALID for bad
  * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
  * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
  * the space would exceed its transaction bound or cannot reserve the
@@ -1850,9 +1844,7 @@ struct sys_boot_slot {
      * SYS_CELL_ANY as the slot is the lowest free one, which is what a
      * load at run time asks for; init names the slot of a binary's place
      * on the line, so that a cell's index is the one typed. A slot is free
-     * for a root when no cell runs in it and its share holds no unit with
-     * writes not yet committed and no live cell spawned under it
-     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with,
+     * for a root when no cell runs in it and its share holds no live descendant,
      * and of what its cells made that is not freed yet (SYS_MEMORY_SIZE_MAX)
      * no more than one object's entry, which the Cell object of the root
      * that ran there is until its starter drops it.

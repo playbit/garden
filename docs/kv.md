@@ -345,7 +345,7 @@ flowchart LR
   copies stay available to the allocator.
 - **Durability and cost.** Live mappings read zeros in the discarded ranges.
   Garden records a bit per backed block. A later write starts from zeros and
-  takes the usual dirty-memory charge. The space commit publishes the new
+  reserves space for its replacement. The space commit publishes the new
   roots, copied blocks and discards together. Snapshots keep their committed
   bytes. The flush releases pages that no relative still uses. Dropping the
   working changes before commit leaves the previous revision on disk.

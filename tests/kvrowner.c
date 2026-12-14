@@ -3,6 +3,7 @@
  * See docs/kvr.md, "One selected replica". */
 #include "cell/cell.h"
 #include "cell/kvr.h"
+#include "tests/store_pressure.h"
 
 #define SAY(s) cell_write(s, sizeof(s) - 1)
 #define CHECK(expr)                              \
@@ -372,9 +373,9 @@ static void retry_and_rebind(void) {
     no_message();
 }
 
-/* The child allocates past block zero. Clean its allocation block, then
- * let a different Space use the cell's dirty allowance for large blocks. */
-static void dirty_quota(void) {
+/* A sibling holds checked reservations. With room the APPLY proceeds.
+ * On a small disk, the owner must preserve the old root and allow retry. */
+static void storage_pressure(void) {
     for (uint64_t key = 10; child.blocks == 1 && key < 14; key++) {
         int64_t w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
         CHECK(w == KV_WRITER);
@@ -385,21 +386,23 @@ static void dirty_quota(void) {
     int64_t w = send_while_busy(9);
     CHECK(kvt_abort(&selected, w) == 0);
     CHECK(cell_commit(&child.host, 1, 0) > 0);
-    uint64_t id[2];
-    int64_t  pressure = cell_space_create(
-        cell_store_handle(), SYS_DIRTY_SHARE + 1, SYS_SPACE_PRIVATE, id);
-    uint8_t* blocks = cell_space_map(pressure, 0, SYS_DIRTY_SHARE + 1);
-    CHECK(blocks != NULL);
-    for (uint64_t i = 1; i <= SYS_DIRTY_SHARE; i++)
-        CHECK(cell_space_prepare(blocks + i * SYS_BLOCK_SIZE) == 0);
-    struct sync_message ack = receive_ack(1);
-    CHECK(ack.applied == SYS_E_FULL && !ack.generation && !child.writer.open);
-    check_row(&selected, 9, 0);
-    CHECK(cell_space_close(pressure) == 0);
-    w = send_while_busy(9);
-    CHECK(kvt_abort(&selected, w) == 0);
-    check_ack(9, 1);
-    SAY("kvrowner: dirty quota refused a leaf and retry committed it\n");
+    uint32_t admitted;
+    int64_t  pressure = store_pressure(320, &admitted);
+    CHECK(cell_record_retry(0) == 1);
+    if (admitted < 320) {
+        struct sync_message ack = receive_ack(1);
+        CHECK(ack.applied == SYS_E_FULL && !ack.generation && !child.writer.open);
+        check_row(&selected, 9, 0);
+        CHECK(cell_space_close(pressure) == 0);
+        w = send_while_busy(9);
+        CHECK(kvt_abort(&selected, w) == 0);
+        check_ack(9, 1);
+        SAY("kvrowner: disk refusal preserved the root, retry committed\n");
+    } else {
+        check_ack(9, 1);
+        CHECK(cell_space_close(pressure) == 0);
+        SAY("kvrowner: committed beside 320 prepared blocks\n");
+    }
 }
 
 /* Space publication refuses a child whose parent has yet to be born.
@@ -434,7 +437,7 @@ static void refused_publication(void) {
     w = send_while_busy(8);
     CHECK(kvt_abort(&selected, w) == 0);
     check_ack(8, 1);
-    dirty_quota();
+    storage_pressure();
     CHECK(cell_kv_close(&child) == 0 && cell_space_close(parent) == 0);
     CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
     SAY("kvrowner: refused publication preserved the prior root; retry committed\n");

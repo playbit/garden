@@ -3522,7 +3522,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
 
 /* A reported fault requests a RAM unit or space window. If Bedrock grants it,
  * Linux restores the original signal context and the instruction retries
- * in the cell. Failure to load, verify or charge a block ends that cell. */
+ * in the cell. Failure to load, verify or admit a block ends that cell. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_CELL_RAM_IPA && e->addr < SYS_CELL_RAM_END) {
         ram_access(c, e);
@@ -3532,6 +3532,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     switch (r) {
         case SPACE_ACCESS_AGAIN:      return;
         case SPACE_ACCESS_DISK:
+        case SPACE_ACCESS_NO_EDIT:
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:

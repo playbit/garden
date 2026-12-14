@@ -310,9 +310,20 @@ void store_open(const char* path, uint64_t hwcap) {
         bedrock_die("store: the device is smaller than the format's 268435456 bytes");
     }
     if (!edits) {
-        uint64_t limit = SYS_CELL_INDEX_LIMIT * 2ull * SYS_DIRTY_SHARE;
-        edit_limit = (uint32_t)(pages < limit ? pages : limit);
-        edits = ostore_host_reserve(NULL, 0, (uint64_t)edit_limit * sizeof *edits);
+        /* Retained metadata, even after abandonment. Budget 1% of startup
+         * room, comparable to the decoded nodes per resident block. Cap
+         * at one edit per device page even for unchanged or zero leaves
+         * that spill without allocating a page. Admit backing separately. */
+        uint64_t page = room_page();
+        uint64_t limit = (room_now() / 100 / page * page) / sizeof *edits;
+        if (limit > pages)
+            limit = pages;
+        if (limit > UINT32_MAX)
+            limit = UINT32_MAX;
+        edit_limit = (uint32_t)limit;
+        uint64_t bytes = (limit * sizeof *edits + page - 1) / page * page;
+        if (bytes)
+            edits = ostore_host_reserve(NULL, 0, bytes);
         if (!edits)
             bedrock_die("store: cannot reserve working leaf descriptors");
     }
@@ -671,8 +682,7 @@ uint64_t store_available(void) {
     return st.free_pages < held ? 0 : st.free_pages - held;
 }
 
-/* The arena is reserved once, with a page of backing admitted at a time.
- * The dirty shares bound its entries even on a very large device. */
+/* Reuse returned entries before admitting another host page. */
 static struct store_edit* edit_take(void) {
     if (returned) {
         struct store_edit* edit = returned;
@@ -708,7 +718,7 @@ struct store_edit* store_edit(uint32_t space, uint32_t index) {
     return e && e->index == index ? e : NULL;
 }
 
-int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups, uint32_t charged) {
+int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
     locked();
     struct store_space_state* state = store_space_state(space);
     struct store_edit**       at = edit_at(state, index);
@@ -717,7 +727,7 @@ int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups, uint32_t ch
     if (!e)
         return SYS_E_FULL;
     if (fresh)
-        *e = (struct store_edit){ .index = index, .charged = charged, .next = *at };
+        *e = (struct store_edit){ .index = index, .next = *at };
     if (e->prepared) {
         if (!ostore_resume(&st, &e->work, &e->pair))
             return SYS_E_IO;
@@ -1152,6 +1162,10 @@ void store_report(void) {
         print_u64(BEDROCK_STDERR, store_available());
         print_str(BEDROCK_STDERR, " available, edit RAM bytes ");
         print_u64(BEDROCK_STDERR, edit_backed);
+        print_str(BEDROCK_STDERR, ", edit high water ");
+        print_u64(BEDROCK_STDERR, edit_count);
+        print_str(BEDROCK_STDERR, " of ");
+        print_u64(BEDROCK_STDERR, edit_limit);
         print_str(BEDROCK_STDERR, "\n");
     }
     if (s.commits == 0 && st_births == 0 && st_steps == 0 && s.dying == 0) {

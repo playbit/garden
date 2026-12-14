@@ -32,10 +32,9 @@
 #define UNITS_SMALL 512
 #define NONE        UINT32_MAX
 #define PAGE_WORDS  (STORE_PAGES / 64) /* a bit per page of a block */
-/* A space's dirty units and backed blocks staged for discard must fit one
- * COMMIT. Discards take no dirty-memory charge, so one slot can reach
- * this transaction bound. A commit naming more blocks across several
- * spaces returns SYS_E_FULL and keeps the working changes. */
+/* A Space's edits and staged discards must fit one COMMIT.
+ * A commit naming more blocks across several Spaces returns
+ * SYS_E_FULL and keeps the working changes. */
 #define SPACE_DIRTY_MAX OSTORE_TX_BLOCKS_MAX
 
 /* One block's pages, from a window's first access to the block until no
@@ -152,23 +151,20 @@ static uint8_t staged[SYS_BLOCK_SIZE];
 _Static_assert(
     UNITS_LEAST % 64 == 0 && UNITS_SMALL % 64 == 0, "the free map's kinds are whole words");
 
-/* What the windows' first accesses did (docs/project.md 10), and what the
- * slots held dirty, for the lines at the end of a run. */
+/* Window fills, publication and abandonment (docs/project.md 10). */
 static struct {
-    uint64_t fills;         /* first accesses, each a block given to a window */
-    uint64_t loads;         /* blocks put into a unit, read or zero, for a fill or a snapshot */
-    uint64_t fill_ns;       /* the time of the fills under the lock, together */
-    uint64_t publish_most;  /* longest publication under lock, including verification */
-    uint64_t fill_most;     /* and of the longest */
-    uint64_t evictions;     /* live units taken from their windows for another block */
-    uint32_t dirty_most[2]; /* the most units of each kind, huge and small, one slot's cells
-                               held dirty at once (cell/sys.h, SYS_DIRTY_SHARE) */
-    uint64_t discards;      /* dirty units whose writes went with their space's last capability */
-    uint64_t watched;       /* and with only snapshot readers or the replicator left */
-    uint64_t settled;       /* windows whose grant waited for their cell's VM, busy in a
-                               call the lock was given up for (window_update) */
-    uint64_t cleared;       /* small units freed while a busy VM may still map them: cleared
-                               in place, their pages not given back (unit_release) */
+    uint64_t fills;        /* first accesses, each a block given to a window */
+    uint64_t loads;        /* blocks put into a unit, read or zero, for a fill or a snapshot */
+    uint64_t fill_ns;      /* the time of the fills under the lock, together */
+    uint64_t publish_most; /* longest publication under lock, including verification */
+    uint64_t fill_most;    /* and of the longest */
+    uint64_t evictions;    /* live units taken from their windows for another block */
+    uint64_t discards;     /* edits whose writes went with their space's last capability */
+    uint64_t watched;      /* and with only snapshot readers or the replicator left */
+    uint64_t settled;      /* windows whose grant waited for their cell's VM, busy in a
+                              call the lock was given up for (window_update) */
+    uint64_t cleared;      /* small units freed while a busy VM may still map them: cleared
+                              in place, their pages not given back (unit_release) */
 } fills;
 
 /* The cells whose VM is busy in a call to the host that Bedrock's lock was
@@ -836,32 +832,13 @@ static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     units[s].newer = NONE;
 }
 
-/* ---- What a slot holds dirty (cell/sys.h, SYS_DIRTY_SHARE) ------------- */
-
-_Static_assert(
-    SYS_DIRTY_SHARE >= 1 && SYS_DIRTY_SHARE <= UNITS_LEAST && SYS_DIRTY_SHARE <= UNITS_SMALL,
-    "a slot's share of dirty units is at least one and no more than a kind has");
-
-/* The count of a share's that holds dirty units of kind k, unit_small's:
- * dirty[k] (bedrock/cap.h, struct share). */
-static enum share_count dirty_count_of(uint32_t k) {
-    switch (k) {
-        case 0: return SHARE_DIRTY_HUGE;
-        case 1: return SHARE_DIRTY_SMALL;
-    }
-    bedrock_die("bug: a kind of unit neither huge nor small");
-}
-
-/* The first write adds one replacement or takes over a staged zero.
- * All further writers share the first writer's charge until edit_clean. */
-static void unit_charge(struct cell* c, uint32_t u, uint32_t object) {
-    struct share*             share = cell_share(c);
-    uint32_t                  k = (uint32_t)unit_small(u);
+/* A new edit replaces a staged zero or adds one pending block. */
+static void edit_mark(uint32_t u, uint32_t object) {
     struct store_space_state* state = store_space_state(units[u].space);
     uint32_t                  index = units[u].index;
-    if (units[u].list == LIST_DIRTY || share->dirty[k] >= SYS_DIRTY_SHARE
-        || index >= SYS_SPACE_BLOCKS_MAX || object_at(object)->space != units[u].space)
-        bedrock_die("bug: invalid dirty unit charge");
+    if (units[u].list == LIST_DIRTY || index >= SYS_SPACE_BLOCKS_MAX
+        || object_at(object)->space != units[u].space)
+        bedrock_die("bug: invalid Space edit");
     state->object = object;
     if (marked(pending[object], index)) {
         if (!state->discarded)
@@ -869,25 +846,17 @@ static void unit_charge(struct cell* c, uint32_t u, uint32_t object) {
         state->discarded--;
     }
     if (state->dirty + state->discarded >= SPACE_DIRTY_MAX)
-        bedrock_die("bug: a space charged past its transaction limit");
+        bedrock_die("bug: a Space past its transaction limit");
     pending[object][index / 64] |= SYS_U64(1) << (index % 64);
     state->dirty++;
-    share_add(share, dirty_count_of(k), 1);
-    if (share->dirty[k] > fills.dirty_most[k]) {
-        fills.dirty_most[k] = share->dirty[k];
-    }
 }
 
-/* Commit, discard and abandonment each refund the original payer once. */
 static void edit_clean(uint32_t space, struct store_edit* e) {
-    struct share*             share = &bedrock_cell(e->charged)->share;
-    uint32_t                  k = (uint32_t)block_small(e->index);
     struct store_space_state* state = store_space_state(space);
-    if (!share->dirty[k] || !state->dirty)
-        bedrock_die("bug: cleaning an uncharged block");
+    if (!state->dirty)
+        bedrock_die("bug: no Space edit to clean");
     pending_remove(state, e->index);
     state->dirty--;
-    share_sub(share, dirty_count_of(k), 1);
     store_forget(space, e);
 }
 
@@ -1842,7 +1811,7 @@ int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     return store_space_grow(object_at(cap->object)->space, s->b, s->flags);
 }
 
-/* Check every range and committed leaf before changing a grant or charge.
+/* Check every range and committed leaf before changing a grant or reservation.
  * A dirty write over a committed hole only needs to be forgotten. */
 int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     locked();
@@ -2020,18 +1989,18 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint32_t space = units[u].space, index = units[u].index;
     uint32_t object = c->caps.slots[win->cap].object;
     bool     was_pending = working(space, index);
-    bool     charged = store_edit(space, index) != NULL;
+    bool     fresh = !was_pending || !store_edit(space, index);
     if (was_pending && units[u].shadow == NONE
         && store_block_read(space, index, staged, &ram_node) < 0)
         return SPACE_ACCESS_UNREADABLE;
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
-    int64_t r = store_admit(space, index, groups_of(after), c->charged);
+    int64_t r = store_admit(space, index, groups_of(after));
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)
-        return SPACE_ACCESS_NO_UNIT;
+        return SPACE_ACCESS_NO_EDIT;
     if (r == SYS_E_DISK_FULL)
         return SPACE_ACCESS_DISK;
     if (r)
@@ -2042,26 +2011,11 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     } else if (units[u].shadow == NONE) {
         (void)unit_shadow(u, 0);
     }
-    if (!charged)
-        unit_charge(c, u, object);
+    if (fresh)
+        edit_mark(u, object);
     list_remove(u);
     list_add(u, LIST_DIRTY);
     return SPACE_ACCESS_AGAIN;
-}
-
-/* Whether a store through window win of cell c is refused: c's share
- * holds SYS_DIRTY_SHARE units of the block's kind dirty already, or the
- * space already has SPACE_DIRTY_MAX dirty and discarded blocks together
- * and this block has no place in the transaction yet.
- * Asked before a load, so that a refused store loads nothing; the table
- * asked for a unit another window loaded only at a full share or space. */
-static int dirt_refused(struct cell* c, const struct window* win) {
-    const struct store_space_state* state = store_space_state(win->space);
-    if (cell_share(c)->dirty[block_small(win->index)] < SYS_DIRTY_SHARE
-        && (state->dirty + state->discarded < SPACE_DIRTY_MAX
-            || marked(pending[state->object], win->index)))
-        return 0;
-    return !store_edit(win->space, win->index);
 }
 
 /* Window w of cell c, writable, with a unit, after a store to it: its
@@ -2163,7 +2117,11 @@ static enum space_access try_store(struct cell* c, uint64_t ipa) {
     {
         return SPACE_ACCESS_DEAD;
     }
-    if (dirt_refused(c, &c->windows[w])) {
+    const struct window*            win = &c->windows[w];
+    const struct store_space_state* state = store_space_state(win->space);
+    if (state->dirty + state->discarded >= SPACE_DIRTY_MAX
+        && !marked(pending[state->object], win->index))
+    {
         return SPACE_ACCESS_LIMIT;
     }
     if (c->windows[w].unit == NONE) {
@@ -2214,6 +2172,7 @@ int64_t space_op_prepare(struct cell* c, const struct sys_slot* s) {
             return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
         case SPACE_ACCESS_DEAD:       return SYS_E_INVALID;
         case SPACE_ACCESS_NO_UNIT:
+        case SPACE_ACCESS_NO_EDIT:
         case SPACE_ACCESS_LIMIT:      return SYS_E_FULL;
         case SPACE_ACCESS_UNREADABLE: return SYS_E_IO;
     }
@@ -2232,36 +2191,15 @@ enum space_access space_load(struct cell* c, uint64_t ipa) {
     return SPACE_ACCESS_AGAIN;
 }
 
-/* The rest of SPACE_ACCESS_LIMIT's line for a store of cell c into a
- * block of space, of the small kind or not: the share that refused it, or
- * the space's transaction bound (dirt_refused). */
-static void say_limit(const struct cell* c, uint32_t space, int small) {
-    const struct share* share = &bedrock_cell(c->charged)->share;
-    if (share->dirty[small] < SYS_DIRTY_SHARE) {
-        print_str(
-            BEDROCK_STDERR, " is clean, and a store would exceed the space's COMMIT limit of ");
-        print_u64(BEDROCK_STDERR, SPACE_DIRTY_MAX);
-        print_str(BEDROCK_STDERR, " blocks (");
-        print_u64(BEDROCK_STDERR, store_space_state(space)->dirty);
-        print_str(BEDROCK_STDERR, " dirty, ");
-        print_u64(BEDROCK_STDERR, store_space_state(space)->discarded);
-        print_str(BEDROCK_STDERR, " staged for discard)\n");
-        return;
-    }
-    print_str(BEDROCK_STDERR, " is clean, and a store would make one ");
-    print_str(BEDROCK_STDERR, small ? "small" : "huge");
-    print_str(
-        BEDROCK_STDERR,
-        " unit more hold writes not yet committed than the share of the cells"
-        " charged to slot ");
-    print_u64(BEDROCK_STDERR, c->charged);
-    print_str(BEDROCK_STDERR, ", SYS_DIRTY_SHARE, ");
-    print_u64(BEDROCK_STDERR, SYS_DIRTY_SHARE);
-    print_str(BEDROCK_STDERR, " of each kind: they hold ");
-    print_u64(BEDROCK_STDERR, share->dirty[0]);
-    print_str(BEDROCK_STDERR, " huge and ");
-    print_u64(BEDROCK_STDERR, share->dirty[1]);
-    print_str(BEDROCK_STDERR, " small\n");
+static void say_limit(uint32_t space) {
+    const struct store_space_state* state = store_space_state(space);
+    print_str(BEDROCK_STDERR, " would exceed the Space's COMMIT limit of ");
+    print_u64(BEDROCK_STDERR, SPACE_DIRTY_MAX);
+    print_str(BEDROCK_STDERR, " blocks (");
+    print_u64(BEDROCK_STDERR, state->dirty);
+    print_str(BEDROCK_STDERR, " dirty, ");
+    print_u64(BEDROCK_STDERR, state->discarded);
+    print_str(BEDROCK_STDERR, " staged for discard)\n");
 }
 
 /* The rest of SPACE_ACCESS_NO_UNIT's line for a first access of cell c to
@@ -2316,7 +2254,8 @@ const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_acce
     uint32_t w = window_of(c, ipa);
     if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
         || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_UNREADABLE
-            && why != SPACE_ACCESS_DISK && why != SPACE_ACCESS_LIMIT))
+            && why != SPACE_ACCESS_NO_EDIT && why != SPACE_ACCESS_DISK
+            && why != SPACE_ACCESS_LIMIT))
     {
         bedrock_die("bug: a refused access said of no window, or not refused");
     }
@@ -2341,9 +2280,10 @@ const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_acce
         case SPACE_ACCESS_UNREADABLE:
             print_str(BEDROCK_STDERR, " cannot be read here, which the store said\n");
             return "Space block could not be read";
-        case SPACE_ACCESS_LIMIT:
-            say_limit(c, win->space, block_small(win->index));
-            return "Space dirty block limit reached";
+        case SPACE_ACCESS_NO_EDIT:
+            print_str(BEDROCK_STDERR, " needs an edit descriptor, no metadata room\n");
+            return "Space edit memory exhausted";
+        case SPACE_ACCESS_LIMIT: say_limit(win->space); return "Space commit limit reached";
         case SPACE_ACCESS_NO_UNIT:
             say_no_unit(c, block_small(win->index));
             return "No memory available for the space block";
@@ -3134,16 +3074,10 @@ void space_report(void) {
         }
         print_str(BEDROCK_STDERR, "\n");
     }
-    if (fills.dirty_most[0] + fills.dirty_most[1] != 0) {
-        print_str(BEDROCK_STDERR, "bedrock: pool: writes not yet committed: at most ");
-        print_u64(BEDROCK_STDERR, fills.dirty_most[0]);
-        print_str(BEDROCK_STDERR, " huge and ");
-        print_u64(BEDROCK_STDERR, fills.dirty_most[1]);
-        print_str(BEDROCK_STDERR, " small units held dirty by one slot's cells at once, of ");
-        print_u64(BEDROCK_STDERR, SYS_DIRTY_SHARE);
-        print_str(BEDROCK_STDERR, " of each kind; ");
+    if (fills.discards || fills.watched) {
+        print_str(BEDROCK_STDERR, "bedrock: pool: ");
         print_u64(BEDROCK_STDERR, fills.discards);
-        print_str(BEDROCK_STDERR, " dirty units discarded with their space's last capability");
+        print_str(BEDROCK_STDERR, " edits abandoned at last close");
         if (fills.watched != 0) {
             print_str(BEDROCK_STDERR, " and ");
             print_u64(BEDROCK_STDERR, fills.watched);

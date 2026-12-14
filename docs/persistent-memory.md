@@ -14,10 +14,10 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented through step 4.** Each Space has an ordered pending
+**Implemented through step 5.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
-The dirty share, transaction limit, eager snapshot pins, explicit windows
+The transaction limit, eager snapshot pins, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
 
@@ -150,16 +150,30 @@ flowchart LR
   P -->|read fault| R["Shared read-only frame"]
   R -->|admit rewrite| U
   P -->|commit| C["New revision"]
-  P -->|last live close| F["Return pages and charge"]
+  P -->|last live close| F["Return pages and descriptor"]
   S["Snapshot"] -->|pinned| O["Old revision"]
 ```
 
 The [store adapter](../bedrock/store.c) keeps a sorted list of edits
-per Space. An edit holds the charged slot and either a reservation for a
-resident writer or its private leaf. A pending bit without an edit means
-a discard. The descriptor arena reserves address space at startup up to
-the smaller of the device page count and all dirty shares together.
-Backing is admitted one host page at a time. Per-Space path reservations
+per Space. An edit holds either a reservation for a resident writer
+or its private leaf. A pending bit without an edit means a discard.
+An edit names no cell. A live handle in transit keeps the edits alive
+through writer exit. Once the receiver takes the handle and its charge,
+the writer's slot can be reused while the edits remain live.
+
+Bedrock budgets 1% of available memory at store open for edit descriptors,
+rounded down to host pages. This is comparable to the 20 KiB decoded node
+per 2 MiB resident block. At 200 bytes per edit, 1 MiB covers 5,242 edits.
+Cap the arena at one descriptor per device page, about 4.9% of device
+bytes even for a workload that spills only unchanged or zero leaves.
+These can cost no data pages, so disk reservations alone cannot bound
+their metadata. The 32-bit arena index also bounds the count. Reserve
+address space once and admit backing one host page at a time. Released
+entries are reused first. Backing stays at its high water mark.
+Exhaustion refuses a new edit with `SYS_E_FULL`. Existing edits remain
+available for rewrite, publication or abandonment.
+
+Per-Space path reservations
 cover up to four groups of 512 blocks and two levels above them.
 
 A checked write retains the unused ends of its two node ranges and any
@@ -372,10 +386,7 @@ history and the stored-data contract.
    alone is never a write. Keep the two counts to check the distinction.
    Iterate each deduplicated Space once, its bits low to high. The store
    needs consecutive writes per object and increasing blocks within it.
-   Delete `dirty_units`, `dirty_count`, `unit.dirty_at`, their pool
-   allocation, both global last-close scans, `commit_sift` and
-   `commit_sort`. Keep `commit_blocks` for admission retry, the dirty
-   share and all ABI limits. Check the bound before indexing the row,
+   Check the bound before indexing the row,
    clear it before object reuse, and assert the walk matches both counts.
    A4's [Space trace](../bedrock/test/ring_test.c) covers out-of-order
    blocks, mixed zeros and data, aliases, unmap, a commit naming only
@@ -406,20 +417,14 @@ history and the stored-data contract.
    failed prepare and retry, publication without a frame, a moved handle
    in transit, last close and slot reuse. [The small-disk guest](../tests/commitroom.c)
    exercises checked refusal, retry and ordinary writes under disk pressure.
-   Four [spacedirt](../tests/spacedirt.c) cells check the same tags before
-   and after a 1,024-block commit with 512 huge frames.
-5. **Release the dirty share.** Require a single writer to pass 256
-   blocks of each kind and 512 huge frames with dirty data intact.
-   Delete `SYS_DIRTY_SHARE`, `SHARE_DIRTY_HUGE/SMALL`, `share.dirty`,
-   `store_edit.charged`, `dirty_count_of`, share checks in `dirt_refused`,
-   the dirty condition on slot reuse in `bedrock/main.c`, charge reports
-   and the associated A4 teardown checks. Delete `INIT_DIRTY_RESERVE`
-   and the share-based `INIT_BINARY_MAX` calculation in `cell/init.h`,
-   plus the assertion in `apps/init.c`. Size the binary cache by its
-   real loading limits. Rewrite `dirty`, `hoard/tidy`, `blobquota`,
-   `kvrowner`, `kvbench`, `pressure` and `spacedirt` around storage
-   refusal, sibling progress and abandonment. Keep the atomic block
-   bound until step 7.
+5. **Space-owned edits (implemented).** [One writer](../tests/dirty.c)
+   holds 320 small and 600 huge edits together and verifies every tag
+   before publication and after reopen. [A peer](../tests/spacedirt.c)
+   times doorbells through spill and publication and reads its pinned
+   revision after the writer publishes 1,024 blocks. A4 exhausts the
+   descriptor arena, frees one entry and retries. It also moves a READ
+   through a mailbox, reuses the writer's slot and reloads the private
+   leaf. [Pressure and metadata costs](measurements/space-edits.md)
 6. **Pin revisions independently of frames.** Add the leaf holds and
    release checks above. Delete the pinned-frame veto, permanent
    `unit.snapshot` units, `unit_pin`, `unit_split`, snapshot-specific
