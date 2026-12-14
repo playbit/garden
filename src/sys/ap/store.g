@@ -112,10 +112,8 @@ fn pairheader generation u64, accountgeneration u64, local arr 16 byte, remote a
   store msg 0 (u32 2)
   store msg 8 generation
   store msg 16 accountgeneration
-  for i in 0..16 {
-    msg[24 + i] = local[i]
-    msg[40 + i] = remote[i]
-  }
+  store msg 24 local
+  store msg 40 remote
   msg
 }
 
@@ -189,7 +187,7 @@ fn receive state ref std.ap.Session, r ref std.ap.Reader, s ref std.quic.Stream,
         return false
       }
       staged.memory = memcreate ((size + 4095) / 4096 * 4096)
-      for i in 0..8 { staged.first[i] = bytes[i] }
+      std.blit staged.first bytes[0..8]
     }
     if let object = staged.memory then {
       let ok = memwrite object pos bytes
@@ -304,13 +302,12 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   while current version {
     if pair.pending != 0 && monotime () >= pair.deadline then return
     if r.begin == r.end then {
-      let chunk = std.quic.waitread s
+      let status, size = std.quic.readinto s true r.pending
       if !current version then return
-      if chunk.status == std.quic.Ok then {
-        for i in 0..chunk.bytes.len { r.pending[i] = chunk.bytes[i] }
+      if status == std.quic.Ok then {
         r.begin = 0
-        r.end = chunk.bytes.len
-      } else if chunk.status != std.quic.Again then return
+        r.end = size
+      } else if status != std.quic.Again then return
     }
     if r.begin != r.end then {
       r.limit = if pair.pending == 0 then 0 else pair.deadline

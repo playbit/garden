@@ -18,8 +18,9 @@ fn writerow row ref copies.Row, bytes view byte = {
   store bytes 72 row.info.descriptor
   store bytes 136 (u16 row.name.len)
   store bytes 138 (u16 row.info.kind.len)
-  for i in 0..row.name.len { bytes[ROW + i] = row.name[i] }
-  for i in 0..row.info.kind.len { bytes[ROW + row.name.len + i] = row.info.kind[i] }
+  let kind = ROW + row.name.len
+  std.blit bytes[ROW..kind] row.name
+  std.blit bytes[kind..kind + row.info.kind.len] row.info.kind
 }
 
 fn parserow wire str, fsid arr 16 byte, unnamed bool -> bool = {

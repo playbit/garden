@@ -71,7 +71,7 @@ fn queue s ref State, space int, data str -> bool = {
       s.work[i].space = space
       s.work[i].pn = -1
       s.work[i].size = data.len
-      for j in 0..data.len { s.work[i].frame[j] = data[j] }
+      blit s.work[i].frame[0..data.len] data
       return true
     }
   }
@@ -117,11 +117,9 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   if prefix.len > s.prefix.len then return Invalid
   if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != (if tls.requireshybrid alpn then 152 else 120) || now < 0 then return Invalid
   s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = idletimeout 0, probe = -1, prefixid = -1 }
-  for i in 0..12 {
-    s.original[i] = entropy[64 + i]
-    s.peer[i] = entropy[64 + i]
-    s.local[i] = entropy[76 + i]
-  }
+  blit s.original entropy[64..76]
+  blit s.peer[0..s.peersize] s.original
+  blit s.local entropy[76..88]
   var b = arr 128 byte
   var p = 0
   param b p 1 IDLE_MS
@@ -156,7 +154,7 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
     return s.result
   }
   s.prefixsize = prefix.len
-  for i in 0..prefix.len { s.prefix[i] = prefix[i] }
+  blit s.prefix[0..prefix.len] prefix
   if s.hs.earlyoffered then {
     s.idle = idletimeout limits.idlems
     streams.configure s.stream limits.data limits.bidilocal limits.bidiremote limits.streams
@@ -305,11 +303,11 @@ fn newcid s ref State, data str, cursor ref int -> int = {
   if existing < 0 then {
     if free < 0 then return errors.CONNECTION_ID_LIMIT
     s.cids[free] = handshake.PeerID { valid = true, seq = seq, size = n }
-    for i in 0..n { s.cids[free].bytes[i] = id[i] }
-    for i in 0..16 { s.cids[free].token[i] = token[i] }
+    blit s.cids[free].bytes[0..n] id
+    blit s.cids[free].token token
   }
   if s.currentseq < s.retirebefore then {
-    for i in 0..n { s.peer[i] = id[i] }
+    blit s.peer[0..n] id
     s.peersize = n
     s.currentseq = seq
     s.senttopeer = false
@@ -350,12 +348,10 @@ fn handleretry s ref State, bytes str, h ref retry.Header = {
   s.hs.retried = true
   s.hs.retrysize = cid.len
   s.peersize = cid.len
-  for i in 0..cid.len {
-    s.hs.retryid[i] = cid[i]
-    s.peer[i] = cid[i]
-  }
+  blit s.hs.retryid[0..cid.len] cid
+  blit s.peer[0..cid.len] cid
   s.tokensize = token.len
-  for i in 0..token.len { s.token[i] = token[i] }
+  blit s.token[0..token.len] token
   s.initialread = crypto.initial cid true
   s.initialwrite = crypto.initial cid false
   let initialpn = s.loss.spaces[0].next
@@ -424,7 +420,7 @@ fn installed s ref State -> bool = {
     s.cids[0].valid = true
     s.cids[0].size = s.peersize
     s.cids[0].token = p.token
-    for i in 0..s.peersize { s.cids[0].bytes[i] = s.peer[i] }
+    blit s.cids[0].bytes[0..s.peersize] s.peer[0..s.peersize]
     if !queue s 1 (cryptoframe 0 s.hs.clientflight[0..s.hs.clientsize]) then return false
     s.finishedsent = true
     s.result = Ok
@@ -493,7 +489,7 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
         if kind == 26 then {
           var response = arr 9 byte
           response[0] = 27
-          for i in 0..8 { response[i + 1] = data[p + i] }
+          blit response[1..9] data[p..p + 8]
           if !queue s 2 response then return errors.INTERNAL
         } else return errors.PROTOCOL_VIOLATION
         p = p + 8
@@ -550,7 +546,7 @@ fn input s ref State, data str, now int, wall int = {
         if space == 0 && !s.firstpeer then {
           let id = bytes[h.scid..h.scid + h.slen]
           s.initialpeersize = id.len
-          for i in 0..id.len { s.initialpeer[i] = id[i] }
+          blit s.initialpeer[0..id.len] id
           s.peersize = id.len
           s.peer = s.initialpeer
           s.firstpeer = true
@@ -619,7 +615,7 @@ fn selectwork s ref State, now int -> int = {
       s.work[i].space = 2
       s.work[i].pn = -1
       s.work[i].size = data.len
-      for j in 0..data.len { s.work[i].frame[j] = data[j] }
+      blit s.work[i].frame[0..data.len] data
       return i
     }
   }

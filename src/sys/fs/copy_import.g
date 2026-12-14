@@ -64,7 +64,7 @@ fn authorize keeper ref std.vault.Link, subject membership.journal.Subject, owne
     epoch_archive.discard ()
     if admissible != fs.Ok then return admissible
     if let mem = memcreate ((signed.len + 4095) / 4096 * 4096) then if let bytes = map mem then {
-      for j in 0..signed.len { bytes[j] = signed[j] }
+      std.blit bytes[0..signed.len] signed
       out.signed = signed.len
       out.proof = Some (clone mem)
       return fs.Ok
@@ -96,7 +96,7 @@ fn seal owner int, request Request, domain ref private_blob.Domain, inner std.fs
     let n = if payload.len - off < private_blob.CHUNK then payload.len - off else private_blob.CHUNK
     let start = private_blob.DESCRIPTOR + off + 16 * i
     let chunk = output[start..start + n + 16]
-    for j in 0..n { chunk[j] = payload[off + j] }
+    std.blit chunk[0..n] payload[off..off + n]
     if !private_blob.chunk c i payload.len n chunk true then return fs.Damaged
     if i + 1 < count then yield ()
   }
@@ -118,7 +118,7 @@ fn proposal rows slice copies.Row, stamp std.fs.Token, first int, parent int, re
   publication.domains = domains
   if result != fs.Ok then return result
   if event.len == 0 || event.len > stage.len then return fs.Invalid
-  for j in 0..event.len { stage[j] = event[j] }
+  std.blit stage[0..event.len] event
   request.event = event.len
   fs.Ok
 }

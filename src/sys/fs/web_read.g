@@ -13,7 +13,7 @@ fn fill p ref Port -> bool = {
     if data.len == 0 || data.len > p.bytes.len then return false
     p.pos = 0
     p.end = data.len
-    for i in 0..data.len { p.bytes[i] = data[i] }
+    std.blit p.bytes[0..data.len] data
     return true
   }
   false
@@ -51,7 +51,7 @@ fn exchange p ref Port, packet ref arr 72 byte, op byte, dst view byte -> int = 
     if !fill p then return -1
     let left = p.end - p.pos
     let n = if left < length - used then left else length - used
-    for i in 0..n { dst[used + i] = p.bytes[p.pos + i] }
+    std.blit dst[used..used + n] p.bytes[p.pos..p.pos + n]
     p.pos = p.pos + n
     used = used + n
   }
@@ -73,7 +73,7 @@ fn request p ref Port, q ref transfer.Open -> blobs.Status = {
   for i in 0..n { push base data[i] }
   let key = std.base58.encode q.digest
   packet[17] = byte key.len
-  for i in 0..key.len { packet[18 + i] = key[i] }
+  std.blit packet[18..18 + key.len] key
   store packet 64 q.size
   let result = exchange p packet 1 data[0..2048]
   if result != 0 then return if result < -1 then blobs.Integrity else blobs.Unavailable

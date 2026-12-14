@@ -257,7 +257,7 @@ fn writeat i int, offset int, bytes str -> std.fs.Reply = {
   let end = offset + bytes.len
   if !f.spilled && end <= STAGE_BYTES then {
     for p in f.size..offset { stages[i][p] = 0 }
-    for p in 0..bytes.len { stages[i][offset + p] = bytes[p] }
+    std.blit stages[i][offset..end] bytes
   } else {
     var code = 0
     if !f.spilled then {
@@ -526,7 +526,7 @@ fn nextentry owner int, scope int, slot int, iterator ref Handle -> std.fs.Reply
   if iterator.mode != fs.REFS || node != iterator.node then {
     reply.parent = tree.nodes[entry.parent].id
     reply.count = entry.name.len
-    for j in 0..entry.name.len { reply.data[j] = entry.name[j] }
+    std.blit reply.data[0..reply.count] entry.name
   }
   iterator.cursor = if iterator.mode == fs.REFS then iterator.cursor + 1 else entry.sibling
   reply

@@ -64,14 +64,13 @@ fn terminal frame str -> blobs.Status = {
 -- A terminal frame may be split and may arrive while a write is blocked.
 fn pollerror r ref std.ap.Reader, stream ref std.quic.Stream, stopped bool -> blobs.Status = {
   if r.begin == r.end then {
-    let result = std.quic.read stream
-    if result.status == std.quic.Again then {
+    let status, size = std.quic.readinto stream false r.pending
+    if status == std.quic.Again then {
       if !stopped then return blobs.Ok
     } else {
-      if result.status != std.quic.Ok then return blobs.Unavailable
-      for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
+      if status != std.quic.Ok then return blobs.Unavailable
       r.begin = 0
-      r.end = result.bytes.len
+      r.end = size
     }
   }
   r.deadline = monotime () + TIMEOUT
@@ -320,7 +319,7 @@ fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn ->
   var d = arr 64 byte
   if let input = meta.body then {
     let read = receivebody input d.len { pos bytes =>
-      for i in 0..bytes.len { d[pos + i] = bytes[i] }
+      std.blit d[pos..pos + bytes.len] bytes
       blobs.Ok
     }
     if read != blobs.Ok then return Fetched { status = read }

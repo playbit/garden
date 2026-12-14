@@ -216,7 +216,7 @@ fn start g ref Gateway, hash arr 32 byte, label str, client bool -> bool = {
   var a = AskStart { kind = MsgStart, size = 272, hash = hash }
   if client then a.flags = CLIENT
   if label.len >= 232 then return false
-  for i in 0..label.len { a.label[i] = label[i] }
+  blit a.label[0..label.len] label
   send g.out (encode a)
 }
 
@@ -235,7 +235,7 @@ fn restart g ref Gateway, program str, where str, runtime str, cell u64, incarna
   if !address (ref a) "" where program runtime then return false
   let b = encode a
   var q = AskRestart { kind = MsgStart, size = 48 + 1376, cell = cell, incarnation = incarnation }
-  for i in 0..1376 { q.link[i] = b[8 + i] }
+  blit q.link b[8..8 + q.link.len]
   send g.out (encode q)
 }
 
@@ -291,10 +291,10 @@ fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, na
 
 fn address a ref AskSource, session str, where str, name str, other str -> bool = {
   if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 then return false
-  for i in 0..session.len { a.session[i] = session[i] }
-  for i in 0..where.len { a.where[i] = where[i] }
-  for i in 0..name.len { a.name[i] = name[i] }
-  for i in 0..other.len { a.other[i] = other[i] }
+  blit a.session[0..session.len] session
+  blit a.where[0..where.len] where
+  blit a.name[0..name.len] name
+  blit a.other[0..other.len] other
   true
 }
 
@@ -303,7 +303,7 @@ fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, nam
   var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
   if text.len > (if kind == SourceReplaceAll then NAMESPACE_MAX else LONG_TEXT_MAX) || !address (ref a) session where name other then return false
   let first = if text.len < TEXT_MAX then text.len else TEXT_MAX
-  for i in 0..first { a.bytes[i] = text[i] }
+  blit a.bytes[0..first] text[0..first]
   a.size = u32 (1376 + text.len)
   let b = encode a
   if !send g.out (copy b[0..8 + 1376 + first]) then return false
@@ -442,8 +442,8 @@ const RUN_OUT int = -5
 fn run g ref Gateway, program str, where str -> bool = {
   if program.len >= 128 || where.len >= 72 then return false
   var a = AskRun { kind = MsgRun, size = 208 }
-  for i in 0..program.len { a.program[i] = program[i] }
-  for i in 0..where.len { a.where[i] = where[i] }
+  blit a.program[0..program.len] program
+  blit a.where[0..where.len] where
   send g.out (encode a)
 }
 
@@ -488,11 +488,11 @@ type TellThread = rec
 fn thread g ref Gateway, number u32, state ThreadState, messages u32, waiting u32, name str, summary str, branch str, session str, origin str -> bool = {
   if name.len >= 64 || summary.len >= 256 || branch.len >= 64 || session.len >= 64 || origin.len >= 64 then return false
   var t = TellThread { kind = MsgThread, size = 528, number = number, state = state, messages = messages, waiting = waiting }
-  for i in 0..name.len { t.name[i] = name[i] }
-  for i in 0..summary.len { t.summary[i] = summary[i] }
-  for i in 0..branch.len { t.branch[i] = branch[i] }
-  for i in 0..session.len { t.session[i] = session[i] }
-  for i in 0..origin.len { t.origin[i] = origin[i] }
+  blit t.name[0..name.len] name
+  blit t.summary[0..summary.len] summary
+  blit t.branch[0..branch.len] branch
+  blit t.session[0..session.len] session
+  blit t.origin[0..origin.len] origin
   send g.out (encode t)
 }
 
@@ -511,8 +511,8 @@ type TellMessage = rec
 fn threadmessage g ref Gateway, thread u32, sequence u32, who Author, author str, text str -> bool = {
   if author.len >= 32 || text.len == 0 || text.len > THREAD_TEXT_MAX then return false
   var a = TellMessage { kind = MsgThreadMessage, size = u32 (48 + text.len), thread = thread, sequence = sequence, who = who }
-  for i in 0..author.len { a.author[i] = author[i] }
-  for i in 0..text.len { a.bytes[i] = text[i] }
+  blit a.author[0..author.len] author
+  blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..56 + text.len])
 }

@@ -34,12 +34,12 @@ fn publish pin ref blobs.Pin, provider ref shared.Provider, retained (fn int) ->
       }
     } else if i == chunks then {
       n = manifest.len
-      for j in 0..n { window[j] = manifest[j] }
+      std.blit window[0..n] manifest
     } else store window 0 desc
     let digest = sha256 window[0..n]
     var carrier = transfer.carrier digest n
     let sent = shared.putobject carrier provider (arr 16 byte) epoch { pos dst =>
-      for j in 0..dst.len { dst[j] = window[pos + j] }
+      std.blit dst window[pos..pos + dst.len]
       blobs.Ok
     }
     if sent != blobs.Ok then return fs.Reply { status = status sent }
@@ -77,7 +77,7 @@ fn ensure id std.fs.Digest, size int, provider ref shared.Provider, base ref buf
     if base.len == 0 then for b in offer.base { push base b }
     if let input = offer.body then {
       let got = transfer.receivebody input size { pos bytes =>
-        for j in 0..bytes.len { window[pos + j] = bytes[j] }
+        std.blit window[pos..pos + bytes.len] bytes
         blobs.Ok
       }
       if got != blobs.Ok then return got

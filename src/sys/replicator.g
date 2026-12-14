@@ -93,8 +93,6 @@ fn short data str -> arr 16 byte = {
   result
 }
 
-fn copybytes dst view byte, src str = { for i in 0..src.len { dst[i] = src[i] } }
-
 fn refuse why str = {
   print "replicator: " why "\n"
   failed = true
@@ -128,7 +126,7 @@ fn sendframe kind u16, payload str = {
   var buf = arr 56 byte
   store buf 0 (u32 (payload.len + 8))
   store buf 4 kind
-  copybytes buf[8..56] payload
+  std.blit buf[8..8 + payload.len] payload
   emit buf[0..8 + payload.len]
 }
 
@@ -222,7 +220,7 @@ fn spaces discover bool = {
       let i = find page[p..p + 16]
       if discover && i < 0 then {
         var id = arr 16 byte
-        copybytes id page[p..p + 16]
+        std.blit id page[p..p + 16]
         add id
       } else if i >= 0 then {
         stores[i].object = load u32 page (p + 40)
@@ -325,7 +323,7 @@ fn append h ref Handles, n int = {
   let held = h.batch
   let mem = try held
   if let dst = map mem then {
-    copybytes dst[used..used + n] outgoing[0..n]
+    std.blit dst[used..used + n] outgoing[0..n]
     used = used + n
     count = count + 1
   } else lost = true
@@ -356,7 +354,7 @@ fn complete result int = {
       print "replicator: pulled " result " entries of " id[0..16] " through cell " ownercell ", " applied " applied there, in " frames " frames, " bytes " bytes, " elapsed " us from OPEN to the last ACK\n"
     } else {
       let quiet = same stores[active].root stores[active].hinted
-      copybytes stores[active].root outgoing[0..32]
+      std.blit stores[active].root outgoing[0..32]
       if quiet then stores[active].hinted = stores[active].root
       let digest = short stores[active].root
       print "replicator: pulled " result " entries of " id[0..16] " in " frames " frames, " bytes " bytes, root " digest[0..16] ", " elapsed " us from OPEN to the commit\n"
@@ -659,7 +657,7 @@ fn frame data str = {
   } else if !heard || account && !admission.said then refuse "frame before HELLO" else if kind == CHANGED && body.len == 48 then {
     let i = find body[0..16]
     if i < 0 then return
-    copybytes stores[i].remote body[16..48]
+    std.blit stores[i].remote body[16..48]
     stores[i].known = true
     stores[i].absent = false
     stores[i].want = !stores[i].synced || !same stores[i].remote stores[i].pulled
@@ -693,7 +691,7 @@ fn feed chunk str = {
       }
     }
     let n = if chunk.len - pos < end - have then chunk.len - pos else end - have
-    copybytes incoming[have..have + n] chunk[pos..pos + n]
+    std.blit incoming[have..have + n] chunk[pos..pos + n]
     pos = pos + n
     have = have + n
     if have == end && end > 4 then {
@@ -887,7 +885,7 @@ fn selectowner control std.replica.Control, generation u64 = {
   if generation == admission.selected && !same id admission.logical then return
   if owners[0].live then endselection ()
   admission.selected = generation
-  copybytes admission.logical id
+  std.blit admission.logical id
   let grant = msg.grant
   let port = msg.port
   if let space = std.replica.restrict (try grant) then {
@@ -918,8 +916,8 @@ fn pair control std.replica.Control, number u64 = {
   let local = msg.body[16..32]
   let remote = msg.body[32..48]
   if same local remote || same local zero || same remote zero then return
-  copybytes identity local
-  copybytes admission.remote remote
+  std.blit identity local
+  std.blit admission.remote remote
   admission.generation = generation
   let port = msg.port
   let tx, rx = std.mailbox.packets (try port)
@@ -990,7 +988,7 @@ fn receivepacket packet std.mailbox.Packet -> bool = {
       retryround what
       return true
     }
-    copybytes incoming msg.bytes[0..n]
+    std.blit incoming[0..n] msg.bytes[0..n]
   }
   if n < 8 || int (load u32 incoming 0) != n then return false
   let kind = load u16 incoming 4

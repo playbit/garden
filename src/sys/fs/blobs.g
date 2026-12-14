@@ -75,7 +75,7 @@ fn digest slot int, key str, size int, live (fn -> bool) -> Status, std.fs.Diges
     if done < 0 then return failure done, arr 32 byte
     if done == size then {
       var sum = arr 32 byte
-      for i in 0..32 { sum[i] = state[i] }
+      std.blit sum state[0..32]
       return Ok, sum
     }
     yield ()

@@ -66,8 +66,8 @@ fn proofreply encoded str, out ref ap.AccountProof -> bool = {
 fn submitproof v ref Link, slot byte, name str, email str, nonce str -> u32 = {
   if slot < 1 || slot > 2 || name.len > 253 || email.len < 1 || email.len > 254 || nonce.len != 32 then return 0
   var body = arr 286 byte
-  for i in 0..email.len { body[i] = email[i] }
-  for i in 0..32 { body[email.len + i] = nonce[i] }
+  blit body[0..email.len] email
+  blit body[email.len..email.len + 32] nonce
   submit v SignAccount Plain (account.keyname slot) "" body[0..32 + email.len] name
 }
 
@@ -123,7 +123,7 @@ fn signature reply str -> bool, arr 64 byte = {
   var bytes = arr 64 byte
   if let r = decode Reply reply then {
     if r.status == Ok && r.data.len == 64 then {
-      for i in 0..64 { bytes[i] = r.data[i] }
+      blit bytes r.data
       return true, bytes
     }
   }
@@ -135,7 +135,7 @@ fn derived reply str -> bool, arr 32 byte = {
   var bytes = arr 32 byte
   if let r = decode Reply reply then {
     if r.status == Ok && r.data.len == 32 then {
-      for i in 0..32 { bytes[i] = r.data[i] }
+      blit bytes r.data
       return true, bytes
     }
   }
@@ -293,7 +293,7 @@ fn fspacket id u32, op FsOp, role FsRole, name str, to str, context ref fs_wrap.
   for b in name { push q.name b }
   for b in to { push q.to b }
   for b in data { push q.data b }
-  for i in 0..commitment.len { q.commitment[i] = commitment[i] }
+  blit q.commitment[0..commitment.len] commitment
   encode q
 }
 
@@ -386,7 +386,7 @@ fn fsworking v ref Link, epochname str, usage FsUse -> Status, arr 32 byte = {
   var key = arr 32 byte
   if status != Ok then return status, key
   if data.len != 32 then return Invalid, key
-  for i in 0..32 { key[i] = data[i] }
+  blit key data
   Ok, key
 }
 

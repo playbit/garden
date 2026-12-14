@@ -71,7 +71,7 @@ fn text c ref Client, id u32, role Role, t str -> bool = {
   loop {
     let n = if t.len - off < TEXT_MAX then t.len - off else TEXT_MAX
     var r = TextRecord { magic = MAGIC, kind = Text, id = id, size = u32 (8 + n), role = role, flags = flags }
-    for i in 0..n { r.bytes[i] = t[off + i] }
+    blit r.bytes[0..n] t[off..off + n]
     let b = encode r
     if !send c.out (copy b[0..24 + n]) then return false
     off = off + n

@@ -61,7 +61,7 @@ fn put out view byte, cursor ref int, width int, value int = {
 fn append out view byte, cursor ref int, value str = {
   let p = copy cursor
   assert p >= 0 && p <= out.len - value.len
-  for i in 0..value.len { out[p + i] = value[i] }
+  blit out[p..p + value.len] value
   cursor = p + value.len
 }
 
@@ -166,7 +166,7 @@ fn hello random str, xshare str, other str, name str, alpn str, transport str, t
     let secret = crypto.hmac (arr 32 byte) psk
     let key = crypto.expand secret "res binder" (sha256 "") 32
     let mac = finished key (sha256 b[0..binder])
-    for i in 0..32 { b[binder + 3 + i] = mac[i] }
+    store b (binder + 3) mac
   }
   copy b[0..p]
 }

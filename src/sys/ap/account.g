@@ -27,7 +27,7 @@ fn held value str, p ref Profile -> bool = {
   let emailsize = int value[19 + labelsize]
   if emailsize > 254 || value.len != 20 + labelsize + emailsize then return false
   p.slot = value[1]
-  for i in 0..16 { p.account[i] = value[2 + i] }
+  std.blit p.account value[2..18]
   trim p.display
   trim p.email
   for i in 0..labelsize { push p.display value[19 + i] }
