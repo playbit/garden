@@ -172,7 +172,47 @@ fn competing = {
   try await t
 }
 
+-- Promotion schedules a retry, but the deadline must still win at
+-- yield, even when the next runnable task polls before the retry runs.
+fn due gate rchan int, side wchan int, deadline MonoTime, done wchan int, id int = {
+  select {
+    until deadline => try send done id
+    recv gate _ => panic "late delivery"
+    send side 7 _ => panic "unexpected receiver"
+  }
+}
+
+fn late sendto wchan int = {
+  select {
+    send sendto 1 ok => assert !ok
+    default => { }
+  }
+}
+
+fn deadlines = {
+  let out, gate = channel int
+  let side, take = channel int
+  let finished, results = channel int 2
+  let limit = monotime () + 50ms
+  let a = spawn coro due (clone gate) (clone side) limit (clone finished) 1
+  let b = spawn coro due gate (clone side) (limit - 5ms) finished 2
+  yield ()
+  let peer = spawn coro late out
+  let jobs, pending = channel Job 1
+  try send jobs Job { try memcreate 4096, side }
+  while monotime () < limit { }
+  yield ()
+  try await peer
+  assert try recv results == 2
+  assert try recv results == 1
+  try await a
+  try await b
+  drop pending
+  drop take
+}
+
 fn main = {
+  deadlines ()
   competing ()
   self ()
   sizes ()

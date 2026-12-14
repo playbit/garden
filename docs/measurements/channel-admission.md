@@ -17,10 +17,10 @@ Each boot measured a million operations or round trips.
 
 | Workload | Before | With admission |
 |---|---:|---:|
-| `tests/hello`, synchronous NOP | 1,318.5 (1,198–1,563) | 1,314 (1,220–1,619) |
-| Batched NOP | 7 (6–7) | 7 (6–8) |
-| `tests.ping_pong`, direct | 25.56 (23.38–26.05) | 26.795 (22.61–29.13) |
-| Same cell, forced Bedrock | 6,089.72 (5,956.85–6,560.26) | 6,209.97 (5,412.62–7,473.95) |
+| `tests/hello`, synchronous NOP | 1,191.5 (1,110–1,385) | 1,157 (1,102–1,457) |
+| Batched NOP | 5.5 (5–10) | 5 (5–7) |
+| `tests.ping_pong`, direct | 21.185 (20.76–24.56) | 20.36 (18.1–25.1) |
+| Same cell, forced Bedrock | 5,100.325 (4,889.93–5,652.93) | 4,964.415 (4,856.25–5,727.22) |
 
 [The original same-cell measurement](channel-placement.md) was
 19.40 ns direct and 4,721 ns forced. Both versions here still took
