@@ -1248,7 +1248,7 @@ void try_fail(struct emitter* em, uint32_t v) {
         eclose(em);
         eline(em, "if (co->refused == G_BUFFERED) {");
         em->indent++;
-        emit_fail(em, "send: a buffered handle cannot be transferred");
+        emit_fail(em, "send: a buffered value cannot be transferred");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;

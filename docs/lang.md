@@ -1689,25 +1689,28 @@ next `spawn coro`. RAM refused for a frame ends the cell.
 A channel stays local until a handle crosses in a message, `spawn cell` or
 `spawn prog`, or a send lends Memory. Even a same-cell loan needs a
 distinct grant with restricted rights. Before moving buffered values, the
-runtime checks their capabilities, including those in local channels
-carried by the values. If any queued value cannot cross, the send that
-would promote the channel returns `false` and leaves the queue intact.
-Examples include a borrowed Memory grant, a channel’s own reader and two
-copies of an imported endpoint that can move only once. Drain the
-offending value before retrying. Transferable values stay in order,
-ahead of parked senders. A full queue alone does not prevent promotion.
+runtime checks their size and present attachments, including the values
+buffered in local channels they carry. If a queued value cannot cross, the
+send that would promote the channel returns `false` with the queues intact.
+Examples include a payload over 4,000 bytes, more than eight attachments,
+a borrowed Memory grant, a channel’s own reader and two copies of an
+imported endpoint that can move only once. Drain the offending value
+before retrying. A full queue alone does not prevent promotion.
 
 For buffered capabilities the check uses one temporary rendezvous
 channel. Its reader has no credit, so an immediate send checks transfer
 rights without delivering the value. The runtime drops any temporary
 endpoint clones after each check and releases both ends before creating
-the permanent channel. Empty queues skip this check.
+the permanent channels. Empty queues need no probe.
 
-The runtime creates Bedrock endpoints at the declared depth, transfers
-buffered values and parked sends in order, and routes all local holders
-through Bedrock. A cell holds one capability per side regardless of
-its local holder count. If Bedrock runs out of room transferring
-a previously buffered value or a spawn argument, the cell ends with a
+The runtime creates Bedrock endpoints at the declared depth for every
+local channel reached by the check. If it runs out of room creating them,
+it releases the new endpoints and leaves the queues local. Otherwise it
+replays each FIFO before retrying any parked send on those channels.
+It holds both ends through replay, including when a buffered value
+carries the last local reader. A cell then holds one capability per side
+regardless of its local holder count. If Bedrock runs out of room during
+replay or while transferring a spawn argument, the cell ends with a
 capacity error. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
@@ -1767,10 +1770,10 @@ send still receives its completion after the capability moves.
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
   leaves the choice pending.
-  If a buffered handle prevents the transfer of a channel, a blocking
-  send case retries when a local reader takes or discards a value from
-  a queue whose messages can hold handles. The handle can be in a
-  channel carried by another queued value.
+  If a buffered value prevents the transfer of a channel, a blocking send
+  case retries when a local reader takes or discards a value from a queue
+  that can contain attachments or an oversized payload. The offending
+  value can be in a channel carried by another queued value.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry

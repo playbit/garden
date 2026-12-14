@@ -31,7 +31,7 @@ static void g_require_xfer_room(void) {
     if (g_refused == G_NO_ROOM)
         G_FAIL("channel: Bedrock has no room to transfer the channel value\n");
     if (g_refused == G_BUFFERED)
-        G_FAIL("channel: a buffered handle cannot be transferred\n");
+        G_FAIL("channel: a buffered value cannot be transferred\n");
 }
 
 /* A negative handle is a capability Bedrock refused the cell in an event, SYS_E_FULL in

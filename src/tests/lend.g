@@ -403,6 +403,88 @@ fn clone_denied = {
   assert (try map u32 m)[0] == 7
 }
 
+-- Nine present fields fit locally. Count even the endpoints which
+-- do not have Bedrock capabilities yet.
+type Many = rec
+  m cap Memory,
+  a opt wchan int,
+  b opt wchan int,
+  c opt wchan int,
+  d opt wchan int,
+  e opt wchan int,
+  f opt wchan int,
+  g opt wchan int,
+  h opt wchan int
+
+fn nine = {
+  let tx, rx = channel Many 2
+  let w, r = channel int 1
+  try send tx Many { try memcreate 4096, clone w, clone w, clone w, clone w, clone w, clone w, clone w, w }
+  let m = try memcreate 8192
+  assert !send tx Many { lend m, None, None, None, None, None, None, None, None }
+  await m
+  {
+    var first = try recv rx
+    assert memsize first.m == 4096
+    let last = if let h = first.h then h else panic "missing ninth attachment"
+    try send last 7
+    try send tx Many { try memcreate 12288, clone last, clone last, clone last, clone last, clone last, clone last, last, None }
+  }
+  assert try recv r == 7
+  try send tx Many { lend m, None, None, None, None, None, None, None, None }
+  let accepted = try recv rx
+  assert memsize accepted.m == 12288
+  drop rx
+  await m
+}
+
+fn drop_bytes tx wchan wchan arr byte = { drop tx }
+fn read_bytes rx rchan arr byte = { assert (try recv rx).len == 4096 }
+fn discard_bytes rx rchan arr byte = { drop rx }
+
+-- A byte array may fit locally but exceed the wire limit. Its removal
+-- must wake the send even though the array itself has no handles.
+fn oversized = {
+  let tx, rx = channel arr byte 5
+  let bytes = arr 4096 byte
+  try send tx (copy bytes[0..4096])
+  let outer, back = channel wchan arr byte 1
+  let _ = try spawn cell drop_bytes (clone outer)
+  assert !send outer (clone tx)
+  let t = spawn coro read_bytes (clone rx)
+  select { send outer tx => { } }
+  try await t
+  let w = try recv back
+  try send w (copy bytes[0..4000])
+  assert (try recv rx).len == 4000
+  let orphan, unread = channel arr byte 5
+  try send orphan (copy bytes[0..4096])
+  let dropping = spawn coro discard_bytes unread
+  select { send outer orphan => { } }
+  try await dropping
+  let closed = try recv back
+  assert !send closed (copy bytes[0..1])
+}
+
+fn send_second tx wchan int = { try send tx 2 }
+fn release_reader_sender tx wchan rchan int = { drop tx }
+
+-- The outer FIFO holds the only reader. Replay must copy the inner FIFO
+-- even after that reader has left the local Channel record.
+fn nested_reader = {
+  let tx, rx = channel int 1
+  try send tx 1
+  let pending = spawn coro send_second tx
+  yield ()
+  let outer, readers = channel rchan int 1
+  try send outer rx
+  let _ = try spawn cell release_reader_sender outer
+  let reader = try recv readers
+  assert try recv reader == 1
+  assert try recv reader == 2
+  try await pending
+}
+
 fn main = {
   pixels ()
   early ()
@@ -415,6 +497,9 @@ fn main = {
   nondelegable ()
   buffered ()
   own_reader ()
+  nested_reader ()
+  nine ()
+  oversized ()
   full false
   full true
   retry_writer ()
