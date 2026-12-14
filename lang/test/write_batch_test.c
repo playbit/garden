@@ -104,7 +104,13 @@ void cell_event_remove(uint32_t k) {
     fail("unexpected event removal", __LINE__);
 }
 
-int64_t cell_wait(void) {
+uint32_t cell_event_head(void) {
+    return 0;
+}
+
+int64_t cell_wait_after(uint32_t head, uint64_t deadline) {
+    (void)head;
+    (void)deadline;
     fail("unexpected wait", __LINE__);
 }
 
