@@ -23,13 +23,7 @@ struct record {
     uint64_t boots;
 };
 
-static struct kvt        tree;
-static struct kvts_pull  pull;
-static struct kvts_serve serve;
-static int64_t           peer; /* the Channel to the other side */
-static uint8_t           piece[SYS_MSG_MAX];
-static uint64_t          replica;
-static uint64_t          peer_replica;
+static struct kvt tree;
 
 static void fail(const char* what) {
     SAY("kvsync: FAILED: ");
@@ -77,66 +71,13 @@ static void put_hex64(uint64_t v) {
     put_hex(b, 8);
 }
 
-/* The next message on the Channel, other events passed over. */
-static const struct sys_event* next_message(void) {
-    for (;;) {
-        const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
-            return e;
-        }
-        cell_event_done();
-    }
-}
-
-static void send_bytes(const void* p, uint32_t n) {
-    EXPECT(cell_msg_send(peer, p, n, NULL, 0, 0) == 0, "a message to the peer");
-}
-
-/* HELLO: 8 bytes of magic and the replica id. HASH: 8 of magic and 32 of hash. */
-static void hello(void) {
-    uint8_t msg[16];
-    memcpy(msg, "kvsyncHI", 8);
-    for (uint32_t i = 0; i < 8; i++) {
-        msg[8 + i] = (uint8_t)(replica >> (56 - 8 * i));
-    }
-    send_bytes(msg, sizeof msg);
-    const struct sys_event* e = next_message();
-    EXPECT(e->size == 16 && memcmp(e->payload, "kvsyncHI", 8) == 0, "the peer's HELLO");
-    peer_replica = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        peer_replica = (peer_replica << 8) | e->payload[8 + i];
-    }
-    cell_event_done();
-    EXPECT(peer_replica != replica, "two replicas, two ids");
-}
-
-static void exchange_hash(const uint8_t mine[32]) {
-    uint8_t msg[40];
-    memcpy(msg, "kvsyncHS", 8);
-    memcpy(msg + 8, mine, 32);
-    send_bytes(msg, sizeof msg);
-    const struct sys_event* e = next_message();
-    EXPECT(e->size == 40 && memcmp(e->payload, "kvsyncHS", 8) == 0, "the peer's HASH");
-    EXPECT(memcmp(e->payload + 8, mine, 32) == 0, "one root hash on both sides");
-    cell_event_done();
-}
+#include "tests/kvsync.h"
 
 /* A session as the puller: the frames out in pieces, the peer's in. */
-static void pull_session(void) {
+static uint32_t pull_session(bool join_hash) {
     uint64_t now = kvt_now_ms(cell_time());
     EXPECT(kvts_pull_begin(&pull, &tree, 0, now, replica) == 0, "the pull begins");
-    for (;;) {
-        uint32_t n;
-        while ((n = kvts_pull_out(&pull, piece, sizeof piece)) != 0) {
-            send_bytes(piece, n);
-        }
-        if (kvts_pull_status(&pull) != KVTS_WORKING) {
-            break;
-        }
-        const struct sys_event* e = next_message();
-        kvts_pull_in(&pull, e->payload, e->size);
-        cell_event_done();
-    }
+    uint32_t prefix = run_pull(join_hash);
     uint64_t frames = pull.io.frames_in;
     uint64_t bytes = pull.io.bytes_in;
     int64_t  applied = kvts_pull_finish(&pull);
@@ -148,23 +89,13 @@ static void pull_session(void) {
     SAY(" frames, ");
     put_u64(bytes);
     SAY(" bytes\n");
+    return prefix;
 }
 
 /* A session as the server. */
 static void serve_session(void) {
     EXPECT(kvts_serve_begin(&serve, &tree, 0) == 0, "the server begins");
-    for (;;) {
-        uint32_t n;
-        while ((n = kvts_serve_out(&serve, piece, sizeof piece)) != 0) {
-            send_bytes(piece, n);
-        }
-        if (kvts_serve_status(&serve) != KVTS_WORKING) {
-            break;
-        }
-        const struct sys_event* e = next_message();
-        kvts_serve_in(&serve, e->payload, e->size);
-        cell_event_done();
-    }
+    run_serve();
     uint64_t frames = serve.io.frames_out;
     uint64_t bytes = serve.io.bytes_out;
     EXPECT(kvts_serve_end(&serve) == 0, "the server ends well");
@@ -219,6 +150,7 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t         r = kv_begin_read(tree.s, 0);
     int64_t         is_tree = kvt_info(&tree, r, &info);
     EXPECT(kv_end_read(tree.s, r) == 0, "the first reader ends");
+    uint32_t prefix = 0;
     if (replica < peer_replica) { /* the lower id: a tree of its own key, then the other pulls */
         SAY("kvsync: the lower id: serving first\n");
         if (is_tree == KV_E_INVALID) {
@@ -228,10 +160,10 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         write_entries(rec->boots);
         serve_session();
-        pull_session();
+        prefix = pull_session(true);
     } else {
         SAY("kvsync: the higher id: pulling first\n");
-        pull_session(); /* adopts the lower's tree when this root has none */
+        pull_session(false); /* adopts the lower's tree when this root has none */
         write_entries(rec->boots);
         serve_session();
     }
@@ -244,7 +176,7 @@ void cell_main(const struct sys_boot_info* boot) {
         live++;
     }
     EXPECT(kv_end_read(tree.s, r) == 0, "the reader ends");
-    exchange_hash(root);
+    exchange_hash(root, prefix);
     SAY("kvsync: one root hash ");
     put_hex(root, 8);
     SAY(" over ");
